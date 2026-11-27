@@ -8090,7 +8090,7 @@
   "backend_files": {
     ".agents/skills/moduleengine-debug/SKILL.md": "ab7c18c50c145df407e45fc41c488c845d91efede3831a43dbddfa1f3c7d93c4",
     ".codex/config.toml": "123ceca4ef6c3f3ef424a37849105348e26d5d70b0ebc9b9a8e983ef6d15f59d",
-    "AGENTS.md": "4990715eb9991eaa264e33efc1df5d2eb40ab29e1af9fd31ef70c279e2544bd3",
+    "AGENTS.md": "f255053216b69d5396dee501ff0aaa9e6adc4247454ffd2e750ada59e9cd60d5",
     "LICENSE": "8579e5e35afbb25b67dbb8bd714efa5a625f3c6002f30bf5e627c13de9738148",
     "README.md": "459c731d32a7b8f29481a83ef3c0c0789b9c2ba721ae445a41d77bbc9c38d8d5",
     "README.ru.md": "ccbcfa949f01f68c8890f2ae2a2528a86a2d9c633b79eb6f36d550a027d5bcd4",
@@ -8378,7 +8378,7 @@
     "docs/review-template.md": "7d2ebbcf21e270974621d7ea6ccf8a24c931aa09ea10ccde1418f43f16abf6f8",
     "docs/review.md": "eea7c37be1e1e65446440be0347ad261860d3982becfa78d55c29db287afea79",
     "docs/ru/README.md": "5afd858ef06413f79ad0a8dc165c236a80b01f7eca101bae66532a0f462e12fe",
-    "docs/ru/agent-guide.md": "d0b8a67550547c76f7a6a7288b08c44633d4a2de84febea09500292a5f6c7f08",
+    "docs/ru/agent-guide.md": "063281b4ec4e75a9c5503b897eab1bc84704b17b88e9abc2866263cdde08e5c0",
     "docs/ru/architecture.md": "4f551a315998272dfc6c33e774de6dbd88364c3ffcf8d3aea0643877db4b29ab",
     "docs/ru/artifact-maintenance.md": "61c1f61aec3cf819116a23aa3604fb4ad8945babb7369ee55470093e838b07e6",
     "docs/ru/asset-workspace-api.md": "9cdbed98d05910cd1b429b206eeeba1113066325d0fe6cff0424524c42437401",
