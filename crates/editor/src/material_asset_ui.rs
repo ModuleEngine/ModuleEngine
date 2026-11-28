@@ -131,34 +131,40 @@ impl MaterialDetails {
         let preview = self
             .preview
             .get_or_insert_with(|| MaterialPreview::new(self.backend.clone()));
-        let mut action = None;
-        let buttons = ui.horizontal_wrapped(|ui| {
-            let dirty = draft.dirty();
-            let apply = ui.add_enabled(writable && dirty, egui::Button::new("Apply"));
-            if apply.clicked() {
-                action = Some(draft.apply(&asset.id));
-            }
-            if dirty
-                && ui
-                    .add_enabled(!busy, egui::Button::new("Discard draft"))
-                    .clicked()
-            {
-                draft.value = draft.original.clone();
-            }
-            apply
-        });
-        ui.push_id(&asset.id, |ui| {
-            ui.add_enabled_ui(writable, |ui| {
-                edit_factor(ui, &mut draft.value, "roughness", "Roughness", 1., 0. ..=1.);
-            });
-            preview.show(ui, ui.available_width().clamp(56., 92.));
-            ui.add_enabled_ui(writable, |ui| edit_fields(ui, &mut draft.value, tiles));
-        });
+        let width = ui.available_width();
+        let (_sphere, (_apply, action)) = ui
+            .push_id(&asset.id, |ui| {
+                let top = if width >= 205. {
+                    let edge = (width * 0.31).clamp(56., 92.);
+                    let control_width = width - edge - ui.spacing().item_spacing.x;
+                    ui.horizontal_top(|ui| {
+                        let sphere = preview.show(ui, edge);
+                        let controls = ui
+                            .allocate_ui_with_layout(
+                                egui::vec2(control_width, 0.),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(control_width);
+                                    draft.controls(ui, &asset.id, writable, busy)
+                                },
+                            )
+                            .inner;
+                        (sphere, controls)
+                    })
+                    .inner
+                } else {
+                    let controls = draft.controls(ui, &asset.id, writable, busy);
+                    (preview.show(ui, width.clamp(1., 72.)), controls)
+                };
+                preview.show_status(ui);
+                ui.add_enabled_ui(writable, |ui| edit_fields(ui, &mut draft.value, tiles));
+                top
+            })
+            .inner;
         preview.update(ui.ctx(), &self.root, &draft.value, &document.asset_manifest);
 
         #[cfg(feature = "verification")]
         {
-            let apply = buttons.inner;
             let clip = ui.clip_rect().intersect(ui.ctx().content_rect());
             self.capture = ui
                 .ctx()
@@ -167,14 +173,12 @@ impl MaterialDetails {
                 .zip(draft.value["roughness"].as_f64())
                 .map(|(roughness, value)| MaterialDetailsCapture {
                     roughness,
-                    apply: (apply.enabled() && clip.contains_rect(apply.rect))
-                        .then_some(apply.rect),
+                    apply: (_apply.enabled() && clip.contains_rect(_apply.rect))
+                        .then_some(_apply.rect),
                     value,
-                    preview_ready: preview.has_current_texture(),
+                    preview_ready: preview.has_current_texture() && clip.contains_rect(_sphere),
                 });
         }
-        #[cfg(not(feature = "verification"))]
-        let _ = buttons;
         action
     }
 }
@@ -215,6 +219,32 @@ impl MaterialDraft {
 
     fn dirty(&self) -> bool {
         !same_component_json(Some(&self.original), Some(&self.value))
+    }
+
+    fn controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: &str,
+        writable: bool,
+        busy: bool,
+    ) -> (egui::Response, Option<BrowserAction>) {
+        ui.add_enabled_ui(writable, |ui| {
+            edit_factor(ui, &mut self.value, "roughness", "Roughness", 1., 0. ..=1.);
+        });
+        ui.horizontal_wrapped(|ui| {
+            let dirty = self.dirty();
+            let apply = ui.add_enabled(writable && dirty, egui::Button::new("Apply"));
+            let action = apply.clicked().then(|| self.apply(id));
+            if dirty
+                && ui
+                    .add_enabled(!busy, egui::Button::new("Discard draft"))
+                    .clicked()
+            {
+                self.value = self.original.clone();
+            }
+            (apply, action)
+        })
+        .inner
     }
 
     fn apply(&mut self, id: &str) -> BrowserAction {
