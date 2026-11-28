@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, path::Path};
 const WARMUP: usize = 90;
 const FRAMES: usize = 60;
 const BUDGET_MS: f64 = 2.0;
-const REFERENCE_ADAPTER: &str = "NVIDIA GeForce RTX 4080 SUPER";
+pub(super) const REFERENCE_ADAPTER: &str = "NVIDIA GeForce RTX 4080 SUPER";
 
 #[derive(Deserialize)]
 struct FixturePoint {
@@ -19,7 +19,7 @@ struct FixturePoint {
     range_m: f32,
 }
 
-fn summarize(mut values: Vec<f64>) -> Value {
+pub(super) fn summarize(mut values: Vec<f64>) -> Value {
     values.sort_by(f64::total_cmp);
     json!({
         "mean": values.iter().sum::<f64>() / values.len() as f64,
@@ -28,13 +28,12 @@ fn summarize(mut values: Vec<f64>) -> Value {
     })
 }
 
-pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
-    let mut fixture = Fixture::load("S4", root)?;
+pub(super) fn s4_lights(fixture: &Fixture) -> Result<Vec<SceneLight>, String> {
     let points: Vec<FixturePoint> =
         serde_json::from_value(fixture.inventory["point_lights"].clone())
             .map_err(|e| e.to_string())?;
     if points.len() != 256 {
-        return Err("R5.2 requires the original 256 S4 point lights".into());
+        return Err("Expected the original 256 S4 point lights".into());
     }
     let sun_direction = [-0.5_f32, 1., 0.7];
     let length = sun_direction.into_iter().map(|v| v * v).sum::<f32>().sqrt();
@@ -60,6 +59,13 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
         range: point.range_m,
         ..sun
     }));
+    Ok(lit)
+}
+
+pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
+    let mut fixture = Fixture::load("S4", root)?;
+    let lit = s4_lights(&fixture)?;
+    let sun = lit[0];
 
     let mut report = Vec::new();
     let mut adapter = None;

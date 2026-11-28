@@ -219,3 +219,31 @@ indexed paths can shade the clusters. If the device cannot fit the extra storage
 descriptors alongside indexed or resident resources, the renderer selects a
 compatible path. Use [the S4 check](bench.md#r52-checks) for an offscreen
 measurement on the reference GPU.
+
+<a id="shadow-maps"></a>
+
+## Shadow maps
+
+Attach the Vulkan `light_shadows` ECS component to a light to enable shadow
+maps. Its `cache_static` field defaults to `true`. The separate schema keeps
+the original `light` pins usable. Publishing a new Vulkan Engine profile
+includes the shadow schema.
+
+The stock renderer supports four texel-snapped cascades for one directional
+light, with overlap blending and 3×3 percentage-closer filtering. The
+4096×4096 D32 atlas reserves 48 local 512×512 tiles. A point light occupies six
+tiles, and a spot occupies one. An oversubscribed atlas or second shadowed
+directional light returns an explicit error. The directional shadow distance
+is 80 world units, with a fade at the far end.
+
+Opaque and alpha-masked cast geometry write the atlas. Alpha-blended surfaces
+receive shadows through the same lighting function as stock Forward and
+Deferred. Sampling uses private texture binding 10 and metadata appended to
+the stock light buffer. Devices near descriptor limits select the compatibility
+path. Sealed Player packages include the depth and receiver variants.
+
+Each retired frame slot can reuse an atlas tile when its projection and
+retained caster revision agree. Changes to casters invalidate that slot's
+tiles, and a light-only edit refreshes the affected projections. `Shadow atlas`
+is the timestamp name for depth updates. The [S4 route](bench.md#r53-checks)
+also measures the extra work in the lighting receiver.
