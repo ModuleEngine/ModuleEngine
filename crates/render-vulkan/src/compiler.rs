@@ -674,7 +674,8 @@ pub fn precompile_graph_at(
             let shader = compile_hlsl_at(root, source, entry, profile)?;
             jobs.insert(shader_key(root, source, entry, profile)?, shader.words);
         }
-        let sky = crate::graph::environment_sky_pass("sky".into(), "color".into(), "depth".into());
+        let sky =
+            crate::graph::environment_sky_pass(root, "sky".into(), "color".into(), "depth".into())?;
         let source = compatibility_source(&sky);
         let shader = compile_hlsl_at(root, &source, "main", "cs_6_0")?;
         verify_shader(&sky, &shader.words, false)?;

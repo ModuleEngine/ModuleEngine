@@ -13,6 +13,7 @@ pub enum AssetKind {
     Model,
     Material,
     Texture,
+    Environment,
     Audio,
     Shader,
     Other,
@@ -24,6 +25,7 @@ impl AssetKind {
             Self::Model => "Model",
             Self::Material => "Material",
             Self::Texture => "Texture",
+            Self::Environment => "Environment",
             Self::Audio => "Audio",
             Self::Shader => "Shader",
             Self::Other => "Other file",
@@ -35,6 +37,7 @@ impl AssetKind {
             Self::Model => "3D",
             Self::Material => "MAT",
             Self::Texture => "IMG",
+            Self::Environment => "HDR",
             Self::Audio => "WAV",
             Self::Shader => "HLSL",
             Self::Other => "FILE",
@@ -42,7 +45,7 @@ impl AssetKind {
         }
     }
     fn can_preview(self) -> bool {
-        matches!(self, Self::Model | Self::Texture)
+        matches!(self, Self::Model | Self::Texture | Self::Environment)
     }
 }
 
@@ -451,6 +454,7 @@ impl BrowserState {
                         AssetKind::Model,
                         AssetKind::Material,
                         AssetKind::Texture,
+                        AssetKind::Environment,
                         AssetKind::Audio,
                         AssetKind::Shader,
                         AssetKind::Other,
@@ -771,6 +775,7 @@ impl BrowserState {
                     "Drag into Scene to create an object. Replace its model in Inspector.",
                 AssetKind::Texture =>
                     "Drag onto an object in Scene or into Inspector to assign a texture.",
+                AssetKind::Environment => "Select this panorama in the Environment component.",
                 AssetKind::Material => "Assign through Surface Material in Inspector.",
                 _ => "Select a file to view details and usages.",
             }

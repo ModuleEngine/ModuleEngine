@@ -49,6 +49,7 @@ pub enum AssetKind {
     Model,
     Material,
     Texture,
+    Environment,
     Audio,
     Shader,
     Other,
@@ -64,7 +65,8 @@ impl AssetKind {
         {
             "gltf" | "glb" => Self::Model,
             MATERIAL_ASSET_EXTENSION => Self::Material,
-            "png" | "jpg" | "jpeg" | "hdr" => Self::Texture,
+            "png" | "jpg" | "jpeg" => Self::Texture,
+            "hdr" => Self::Environment,
             "wav" => Self::Audio,
             "hlsl" | "hlsli" => Self::Shader,
             _ => Self::Other,
