@@ -15,38 +15,181 @@ fn roughness_capture_id() -> egui::Id {
     egui::Id::new("material-capture-roughness")
 }
 
-pub(crate) struct MaterialDraft {
+#[cfg(feature = "verification")]
+#[derive(Clone, Copy)]
+pub(crate) struct MaterialDetailsCapture {
+    pub roughness: egui::Rect,
+    pub apply: Option<egui::Rect>,
+    pub value: f64,
+    pub preview_ready: bool,
+}
+
+pub(crate) struct MaterialDetails {
     root: PathBuf,
-    id: String,
-    path: String,
+    backend: PathBuf,
+    active: Option<String>,
+    drafts: std::collections::BTreeMap<String, MaterialDraft>,
+    preview: Option<MaterialPreview>,
+    load_error: Option<String>,
+    #[cfg(feature = "verification")]
+    pub capture: Option<MaterialDetailsCapture>,
+}
+
+impl MaterialDetails {
+    pub(crate) fn new(root: &Path, backend: &Path) -> Self {
+        Self {
+            root: root.into(),
+            backend: backend.into(),
+            active: None,
+            drafts: Default::default(),
+            preview: None,
+            load_error: None,
+            #[cfg(feature = "verification")]
+            capture: None,
+        }
+    }
+
+    pub(crate) fn matches(&self, root: &Path, backend: &Path) -> bool {
+        self.root == root && self.backend == backend
+    }
+
+    pub(crate) fn hide(&mut self) {
+        if let Some(id) = self.active.take()
+            && self.drafts.get(&id).is_some_and(|draft| !draft.dirty())
+        {
+            self.drafts.remove(&id);
+        }
+        self.preview = None;
+        self.load_error = None;
+        #[cfg(feature = "verification")]
+        {
+            self.capture = None;
+        }
+    }
+
+    pub(crate) fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        asset: &AssetTile,
+        document: &GraphDocument,
+        tiles: &[AssetTile],
+        busy: bool,
+    ) -> Option<BrowserAction> {
+        if self.active.as_deref() != Some(asset.id.as_str()) {
+            self.hide();
+            self.active = Some(asset.id.clone());
+        }
+        #[cfg(feature = "verification")]
+        {
+            self.capture = None;
+            ui.ctx()
+                .data_mut(|data| data.remove::<egui::Rect>(roughness_capture_id()));
+        }
+
+        let hash = document.asset_manifest["assets"][&asset.id]["sha256"].as_str();
+        if let Some(draft) = self.drafts.get_mut(&asset.id) {
+            draft.finish_apply(hash, busy);
+            if !busy && !draft.dirty() && hash != Some(draft.hash.as_str()) {
+                self.drafts.remove(&asset.id);
+                self.preview = None;
+            }
+        }
+        if !self.drafts.contains_key(&asset.id) && self.load_error.is_none() {
+            match MaterialDraft::open(&self.root, document, &asset.id) {
+                Ok(draft) => {
+                    self.drafts.insert(asset.id.clone(), draft);
+                }
+                Err(error) => self.load_error = Some(error),
+            }
+        }
+        if let Some(error) = &self.load_error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+            if ui.button("Retry material").clicked() {
+                self.load_error = None;
+            }
+            return None;
+        }
+
+        let draft = self
+            .drafts
+            .get_mut(&asset.id)
+            .expect("loaded selected material");
+        let stale = hash != Some(draft.hash.as_str());
+        let writable = ui.is_enabled() && !busy && !asset.protected && !stale;
+        if stale {
+            ui.colored_label(ui.visuals().error_fg_color, "Material changed on disk.");
+            if ui
+                .add_enabled(!busy, egui::Button::new("Discard draft and reload"))
+                .clicked()
+            {
+                self.drafts.remove(&asset.id);
+                self.preview = None;
+            }
+            return None;
+        }
+
+        let preview = self
+            .preview
+            .get_or_insert_with(|| MaterialPreview::new(self.backend.clone()));
+        let mut action = None;
+        let buttons = ui.horizontal_wrapped(|ui| {
+            let dirty = draft.dirty();
+            let apply = ui.add_enabled(writable && dirty, egui::Button::new("Apply"));
+            if apply.clicked() {
+                action = Some(draft.apply(&asset.id));
+            }
+            if dirty
+                && ui
+                    .add_enabled(!busy, egui::Button::new("Discard draft"))
+                    .clicked()
+            {
+                draft.value = draft.original.clone();
+            }
+            apply
+        });
+        ui.push_id(&asset.id, |ui| {
+            ui.add_enabled_ui(writable, |ui| {
+                edit_factor(ui, &mut draft.value, "roughness", "Roughness", 1., 0. ..=1.);
+            });
+            preview.show(ui, ui.available_width().clamp(56., 92.));
+            ui.add_enabled_ui(writable, |ui| edit_fields(ui, &mut draft.value, tiles));
+        });
+        preview.update(ui.ctx(), &self.root, &draft.value, &document.asset_manifest);
+
+        #[cfg(feature = "verification")]
+        {
+            let apply = buttons.inner;
+            let clip = ui.clip_rect().intersect(ui.ctx().content_rect());
+            self.capture = ui
+                .ctx()
+                .data_mut(|data| data.get_temp::<egui::Rect>(roughness_capture_id()))
+                .filter(|rect| rect.is_positive() && clip.contains_rect(*rect))
+                .zip(draft.value["roughness"].as_f64())
+                .map(|(roughness, value)| MaterialDetailsCapture {
+                    roughness,
+                    apply: (apply.enabled() && clip.contains_rect(apply.rect))
+                        .then_some(apply.rect),
+                    value,
+                    preview_ready: preview.has_current_texture(),
+                });
+        }
+        #[cfg(not(feature = "verification"))]
+        let _ = buttons;
+        action
+    }
+}
+
+struct MaterialDraft {
     hash: String,
     original: Value,
     value: Value,
     pending: Option<String>,
-    preview: MaterialPreview,
-    #[cfg(feature = "verification")]
-    capture_rect: Option<egui::Rect>,
 }
 
 impl MaterialDraft {
-    #[cfg(feature = "verification")]
-    pub(crate) fn has_preview(&self) -> bool {
-        self.preview.has_current_texture()
-    }
-
-    #[cfg(feature = "verification")]
-    pub(crate) fn capture_target(&self) -> Option<(egui::Rect, f64)> {
-        Some((self.capture_rect?, self.value["roughness"].as_f64()?))
-    }
-
-    pub(crate) fn open(
-        root: &Path,
-        backend: &Path,
-        document: &GraphDocument,
-        id: String,
-    ) -> Result<Self, String> {
+    fn open(root: &Path, document: &GraphDocument, id: &str) -> Result<Self, String> {
         let manifest = AssetManifest::from_value(&document.asset_manifest)?;
-        let entry = manifest.assets.get(&id).ok_or("Unknown material asset")?;
+        let entry = manifest.assets.get(id).ok_or("Unknown material asset")?;
         if module_engine_project::AssetKind::for_path(&entry.path)
             != module_engine_project::AssetKind::Material
         {
@@ -63,123 +206,36 @@ impl MaterialDraft {
         MaterialAsset::parse(&bytes)?;
         let value: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         Ok(Self {
-            root: root.into(),
-            id,
-            path: entry.path.clone(),
             hash: entry.sha256.clone(),
             original: value.clone(),
             value,
             pending: None,
-            preview: MaterialPreview::new(backend.into()),
-            #[cfg(feature = "verification")]
-            capture_rect: None,
         })
     }
 
-    pub(crate) fn ui(
-        &mut self,
-        ctx: &egui::Context,
-        root: &Path,
-        backend: &Path,
-        document: &GraphDocument,
-        tiles: &[AssetTile],
-        busy: bool,
-    ) -> (bool, Option<BrowserAction>) {
-        if self.root != root || !self.preview.matches_backend(backend) {
-            return (false, None);
+    fn dirty(&self) -> bool {
+        !same_component_json(Some(&self.original), Some(&self.value))
+    }
+
+    fn apply(&mut self, id: &str) -> BrowserAction {
+        let mut bytes = serde_json::to_vec_pretty(&self.value).expect("JSON value");
+        bytes.push(b'\n');
+        self.pending = Some(hash_bytes(&bytes));
+        BrowserAction::SaveMaterial {
+            id: id.into(),
+            expected_hash: self.hash.clone(),
+            bytes,
         }
-        let current_hash = document.asset_manifest["assets"][&self.id]["sha256"].as_str();
-        if !busy && self.pending.is_some() {
-            if current_hash == self.pending.as_deref() {
-                return (false, None);
-            }
-            self.pending = None;
-        }
-        let stale = current_hash != Some(&self.hash);
-        let mut close = false;
-        let mut action = None;
-        #[cfg(feature = "verification")]
-        ctx.data_mut(|data| data.remove::<egui::Rect>(roughness_capture_id()));
-        let response = egui::Modal::new(egui::Id::new("material-asset-editor").with(&self.id))
-            .show(ctx, |ui| {
-                let width = (ctx.content_rect().width() - 40.).clamp(160., 460.);
-                ui.set_width(width);
-                ui.heading("Edit material");
-                ui.add(egui::Label::new(&self.path).truncate())
-                    .on_hover_text(&self.path);
-                if stale {
-                    ui.colored_label(
-                        egui::Color32::LIGHT_RED,
-                        "Material changed. Open its current version to edit it.",
-                    );
-                }
-                let body_height = (ctx.content_rect().height() - 155.).clamp(64., 560.);
-                let mut fields = |ui: &mut egui::Ui, width, height| {
-                    ui.add_enabled_ui(!busy && !stale, |ui| {
-                        egui::ScrollArea::vertical()
-                            .max_width(width)
-                            .max_height(height)
-                            .show(ui, |ui| edit_fields(ui, &mut self.value, tiles));
-                    });
-                };
-                if width >= 400. {
-                    let preview_width = 154.;
-                    let fields_width = width - preview_width - ui.spacing().item_spacing.x;
-                    let column = egui::Layout::top_down(egui::Align::Min);
-                    ui.horizontal_top(|ui| {
-                        ui.allocate_ui_with_layout(egui::vec2(preview_width, 0.), column, |ui| {
-                            ui.set_width(preview_width);
-                            self.preview.show(ui, preview_width.min(body_height));
-                        });
-                        ui.allocate_ui_with_layout(egui::vec2(fields_width, 0.), column, |ui| {
-                            ui.set_width(fields_width);
-                            fields(ui, fields_width, body_height);
-                        });
-                    });
-                } else {
-                    let edge = width.min(146.).min(body_height * 0.45);
-                    self.preview.show(ui, edge);
-                    fields(ui, width, (body_height - edge - 26.).max(40.));
-                }
-                if !stale {
-                    self.preview
-                        .update(ctx, root, &self.value, &document.asset_manifest);
-                }
-                ui.add_enabled_ui(!busy && !stale, |ui| {
-                    let dirty = !same_component_json(Some(&self.original), Some(&self.value));
-                    if ui.add_enabled(dirty, egui::Button::new("Apply")).clicked() {
-                        let mut bytes = serde_json::to_vec_pretty(&self.value).expect("JSON value");
-                        bytes.push(b'\n');
-                        self.pending = Some(hash_bytes(&bytes));
-                        action = Some(BrowserAction::SaveMaterial {
-                            id: self.id.clone(),
-                            expected_hash: self.hash.clone(),
-                            bytes,
-                        });
-                    }
-                });
-                if busy {
-                    ui.spinner();
-                }
-                if ui.add_enabled(!busy, egui::Button::new("Cancel")).clicked() {
-                    close = true;
-                }
-            });
-        #[cfg(feature = "verification")]
+    }
+
+    fn finish_apply(&mut self, current: Option<&str>, busy: bool) {
+        if !busy
+            && let Some(expected) = self.pending.take()
+            && current == Some(expected.as_str())
         {
-            let viewport = ctx.content_rect();
-            self.capture_rect = ctx
-                .data_mut(|data| data.get_temp::<egui::Rect>(roughness_capture_id()))
-                .filter(|rect| {
-                    rect.is_positive()
-                        && viewport.contains_rect(*rect)
-                        && viewport.contains_rect(response.response.rect)
-                });
+            self.hash = expected;
+            self.original = self.value.clone();
         }
-        (
-            !(close || !busy && action.is_none() && response.should_close()),
-            action,
-        )
     }
 }
 
@@ -213,7 +269,6 @@ fn edit_fields(ui: &mut egui::Ui, value: &mut Value, tiles: &[AssetTile]) {
     }
     for (field, label, default, range) in [
         ("metallic", "Metallic", 1., 0. ..=1.),
-        ("roughness", "Roughness", 1., 0. ..=1.),
         (
             "normal_scale",
             "Normal scale",
@@ -223,24 +278,7 @@ fn edit_fields(ui: &mut egui::Ui, value: &mut Value, tiles: &[AssetTile]) {
         ("occlusion_strength", "Occlusion strength", 1., 0. ..=1.),
         ("alpha_cutoff", "Alpha cutoff", 0.5, 0. ..=f32::MAX as f64),
     ] {
-        ui.push_id(field, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if override_field(ui, value, field, label, json!(default)) {
-                    let mut factor = value[field].as_f64().expect("validated factor");
-                    let response =
-                        ui.add(egui::DragValue::new(&mut factor).range(range).speed(0.01));
-                    #[cfg(feature = "verification")]
-                    if field == "roughness" && response.enabled() {
-                        ui.ctx().data_mut(|data| {
-                            data.insert_temp(roughness_capture_id(), response.interact_rect);
-                        });
-                    }
-                    if response.changed() {
-                        value[field] = json!(factor);
-                    }
-                }
-            });
-        });
+        edit_factor(ui, value, field, label, default, range);
     }
     choice(
         ui,
@@ -293,6 +331,33 @@ fn edit_fields(ui: &mut egui::Ui, value: &mut Value, tiles: &[AssetTile]) {
             .response
             .on_hover_text(selected);
     }
+}
+
+fn edit_factor(
+    ui: &mut egui::Ui,
+    value: &mut Value,
+    field: &str,
+    label: &str,
+    default: f64,
+    range: std::ops::RangeInclusive<f64>,
+) {
+    ui.push_id(field, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            if override_field(ui, value, field, label, json!(default)) {
+                let mut factor = value[field].as_f64().expect("validated factor");
+                let response = ui.add(egui::DragValue::new(&mut factor).range(range).speed(0.01));
+                #[cfg(feature = "verification")]
+                if field == "roughness" && response.enabled() {
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(roughness_capture_id(), response.interact_rect);
+                    });
+                }
+                if response.changed() {
+                    value[field] = json!(factor);
+                }
+            }
+        });
+    });
 }
 
 fn override_field(
