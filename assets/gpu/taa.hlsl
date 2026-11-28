@@ -62,21 +62,6 @@ float4 reproject(float2 position, float previousZ, int2 limit) {
     return float4(result / max(totalWeight, 1e-5), totalWeight);
 }
 
-// A luminance-weighted history prevents a very bright subpixel highlight from
-// dominating nearby coverage. Decode back to scene-linear HDR for tone mapping.
-float luminance(float3 rgb) {
-    return dot(rgb, float3(0.2126, 0.7152, 0.0722));
-}
-
-float3 encodeHistory(float3 rgb) {
-    rgb = max(rgb, 0.0);
-    return rgb / (1.0 + luminance(rgb));
-}
-
-float3 decodeHistory(float3 rgb) {
-    return rgb / max(1.0 - luminance(rgb), 1e-7);
-}
-
 struct Neighborhood {
     float3 current;
     float3 low;
@@ -91,7 +76,7 @@ Neighborhood reconstructCurrent(int2 pixel, int2 limit, float3 center, float2 ji
         [unroll] for (int dx = -1; dx <= 1; ++dx) {
             float4 sample = color.Load(int3(clamp(pixel + int2(dx, dy), 0, limit), 0));
             // A transparent contribution has unknown depth and motion.
-            float3 sampleColor = sample.a < 0.0 ? center : encodeHistory(sample.rgb);
+            float3 sampleColor = sample.a < 0.0 ? center : sample.rgb;
             float2 offset = float2(dx, dy) - jitter;
             float weight = exp2(-3.6 * dot(offset, offset));
             reconstructed += sampleColor * weight;
@@ -121,8 +106,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     float4 current = color.Load(int3(pixel, 0));
     float z = depth.Load(int3(pixel, 0));
     bool reactive = current.a < 0.0;
-    float3 sample = encodeHistory(current.rgb);
-    float3 outputColor = current.rgb;
+    float3 sample = current.rgb;
     if (!reactive && config.values[3].z > 0.5 && config.values[0].x > 0.0) {
         Neighborhood local = reconstructCurrent(pixel, limit, sample, config.values[2].xy);
         sample = local.current;
@@ -135,8 +119,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             float3 history = clamp(accumulated.rgb, local.low, local.high);
             sample = lerp(sample, history, config.values[0].x * confidence);
         }
-        outputColor = decodeHistory(sample);
     }
-    resolved[pixel] = float4(outputColor, current.a);
+    resolved[pixel] = float4(sample, current.a);
     nextFrame[pixel] = float4(sample, reactive ? -1.0 : z);
 }
