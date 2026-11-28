@@ -1,4 +1,5 @@
 //! Source-only R0.2 fixtures using the existing native renderer and Player bridge.
+mod environment;
 mod fixtures;
 mod lighting;
 mod materials;
@@ -54,6 +55,7 @@ pub fn run(id: &str, folder: &Path) -> Result<(), String> {
         "S4-floor-deferred" => s4_floor(&root, &folder, RenderPath::Deferred, false),
         "R52-lighting" => lighting::run(&root, &folder),
         "R53-shadows" => shadows::run(&root, &folder),
+        "R54-environment" => environment::run(&root, &folder),
         "R2-textures" => materials::check(&root, &folder),
         "R23-structure" => structure::run(&root, &folder),
         "R24-visibility" => visibility::run(&root, &folder),

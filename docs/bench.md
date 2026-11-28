@@ -524,3 +524,21 @@ The output includes the exact Editor binary. Separate quality captures use the
 same geometry with only the three shadow-casting lights, 30 cd for each local
 light and an exposure multiplier of 0.65. Inspect the paired frames from the
 original, low nave and courtyard cameras for seams and surface artifacts.
+
+<a id="r54-checks"></a>
+
+## R5.4 environment comparison
+
+The `r54-environment` queue route compares the original DamagedHelmet and
+FlightHelmet assets with the [Khronos glTF Sample Renderer](https://github.com/KhronosGroup/glTF-Sample-Renderer)
+at the revision used by the Sample Viewer. Vulkan and Chromium use identical
+geometry bytes, camera position and 55° field of view, the pinned
+`Cannon_Exterior.hdr`, Narkowicz ACES, unit exposure and sRGB output at 640×640.
+The Engine captures both stock paths with the ambient-occlusion postprocess
+and FXAA disabled to isolate material response.
+
+Pixelmatch uses a color difference threshold of 0.1 within the intersection
+of the silhouettes, excluding two pixels from each boundary. The report
+retains silhouette IoU, the different-pixel fraction for each model and
+render path, the selected diagnostic limit and the diff images. Separate
+captures show how the physical sky changes between day and dusk.
