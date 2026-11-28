@@ -1,4 +1,5 @@
 use crate::assets_ui::{AssetKind, AssetTile, BrowserAction};
+use crate::material_preview::MaterialPreview;
 use eframe::egui;
 use module_engine_core::{GraphDocument, MaterialAsset, same_component_json};
 use module_engine_project::{AssetManifest, hash_bytes, resolve_relative};
@@ -17,10 +18,16 @@ pub(crate) struct MaterialDraft {
     original: Value,
     value: Value,
     pending: Option<String>,
+    preview: MaterialPreview,
 }
 
 impl MaterialDraft {
-    pub(crate) fn open(root: &Path, document: &GraphDocument, id: String) -> Result<Self, String> {
+    pub(crate) fn open(
+        root: &Path,
+        backend: &Path,
+        document: &GraphDocument,
+        id: String,
+    ) -> Result<Self, String> {
         let manifest = AssetManifest::from_value(&document.asset_manifest)?;
         let entry = manifest.assets.get(&id).ok_or("Unknown material asset")?;
         if module_engine_project::AssetKind::for_path(&entry.path)
@@ -46,6 +53,7 @@ impl MaterialDraft {
             original: value.clone(),
             value,
             pending: None,
+            preview: MaterialPreview::new(backend.into()),
         })
     }
 
@@ -53,11 +61,12 @@ impl MaterialDraft {
         &mut self,
         ctx: &egui::Context,
         root: &Path,
+        backend: &Path,
         document: &GraphDocument,
         tiles: &[AssetTile],
         busy: bool,
     ) -> (bool, Option<BrowserAction>) {
-        if self.root != root {
+        if self.root != root || !self.preview.matches_backend(backend) {
             return (false, None);
         }
         let current_hash = document.asset_manifest["assets"][&self.id]["sha256"].as_str();
@@ -81,10 +90,33 @@ impl MaterialDraft {
                         "Material changed. Open its current version to edit it.",
                     );
                 }
+                let body_height = (ctx.content_rect().height() - 155.).max(96.);
+                let mut fields = |ui: &mut egui::Ui, height| {
+                    ui.add_enabled_ui(!busy && !stale, |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(height)
+                            .show(ui, |ui| edit_fields(ui, &mut self.value, tiles));
+                    });
+                };
+                if ui.available_width() >= 400. {
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(154.);
+                            self.preview.show(ui, 154.);
+                        });
+                        ui.separator();
+                        fields(ui, body_height);
+                    });
+                } else {
+                    let edge = ui.available_width().min(146.).min(body_height * 0.45);
+                    self.preview.show(ui, edge);
+                    fields(ui, (body_height - edge - 26.).max(64.));
+                }
+                if !stale {
+                    self.preview
+                        .update(ctx, root, &self.value, &document.asset_manifest);
+                }
                 ui.add_enabled_ui(!busy && !stale, |ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height((ctx.content_rect().height() - 145.).max(80.))
-                        .show(ui, |ui| edit_fields(ui, &mut self.value, tiles));
                     let dirty = !same_component_json(Some(&self.original), Some(&self.value));
                     if ui.add_enabled(dirty, egui::Button::new("Apply")).clicked() {
                         let mut bytes = serde_json::to_vec_pretty(&self.value).expect("JSON value");

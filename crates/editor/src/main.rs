@@ -26,6 +26,7 @@ mod game_worker_verification;
 mod host;
 mod layout;
 mod material_asset_ui;
+mod material_preview;
 mod native_dialogs;
 mod player;
 #[cfg(feature = "verification")]

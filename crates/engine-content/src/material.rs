@@ -67,15 +67,21 @@ impl ContentLibrary {
             .and_then(|file| file.take(65_537).read_to_end(&mut bytes))
             .map_err(|e| format!("{path}: {e}"))?;
         let asset = MaterialAsset::parse(&bytes).map_err(|e| format!("{path}: {e}"))?;
+        let mut material = self.load_material_maps(asset)?;
+        material.dependencies.insert(path.clone());
+        let material = Arc::new(material);
+        self.materials.insert(path, material.clone());
+        Ok(material)
+    }
+
+    fn load_material_maps(&mut self, asset: MaterialAsset) -> Result<LoadedMaterial, String> {
         let mut read_texture = |reference: Option<&str>, encoding| {
             reference
                 .map(|reference| self.load_material_texture(reference, encoding))
                 .transpose()
         };
-        let mut dependencies = BTreeSet::from([path.clone()]);
-        dependencies.extend(asset.textures().map(|(_, path)| path.to_owned()));
         let material = LoadedMaterial {
-            dependencies,
+            dependencies: asset.textures().map(|(_, path)| path.to_owned()).collect(),
             metallic_roughness: read_texture(
                 asset.metallic_roughness_texture.as_deref(),
                 TextureEncoding::Linear,
@@ -91,8 +97,14 @@ impl ContentLibrary {
         if let Some(reference) = material.asset.base_color_texture.as_deref() {
             self.load_texture(reference)?;
         }
-        let material = Arc::new(material);
-        self.materials.insert(path, material.clone());
+        Ok(material)
+    }
+
+    /// Resolve an in-memory material draft as an override on a neutral mesh.
+    pub fn preview_material(&mut self, bytes: &[u8]) -> Result<Material, String> {
+        let loaded = self.load_material_maps(MaterialAsset::parse(bytes)?)?;
+        let mut material = Material::default();
+        self.apply_loaded_material(&mut material, Some(&loaded), None)?;
         Ok(material)
     }
 
@@ -106,18 +118,26 @@ impl ContentLibrary {
         if let Some(color) = color_override(legacy)? {
             material.base_color = color;
         }
-        let previous_encoding = material.base_color_encoding();
         let asset = material_reference(surface)
             .map(|path| self.load_material(path))
             .transpose()?;
-        if let Some(asset) = &asset {
+        self.apply_loaded_material(material, asset.as_deref(), texture_override(legacy))
+    }
+
+    fn apply_loaded_material(
+        &mut self,
+        material: &mut Material,
+        asset: Option<&LoadedMaterial>,
+        legacy_texture: Option<&str>,
+    ) -> Result<(), String> {
+        let previous_encoding = material.base_color_encoding();
+        if let Some(asset) = asset {
             asset.apply(material);
         }
         let encoding = material.base_color_encoding();
         let reference = asset
-            .as_ref()
             .and_then(|asset| asset.asset.base_color_texture.as_deref())
-            .or_else(|| texture_override(legacy));
+            .or(legacy_texture);
         if let Some(reference) = reference {
             material.base_color_texture = Some(self.load_material_texture(reference, encoding)?);
         } else if encoding != previous_encoding
