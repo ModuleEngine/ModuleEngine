@@ -63,7 +63,10 @@ rigid-object motion and checks history against linear depth. The resolve
 reconstructs the current sample around the unjittered pixel and clips history
 using the current neighborhood's color range and variance. Accumulating
 tone-mapped linear color preserves the coverage of bright subpixel detail
-through the exposure and tone curve. `history_weight` defaults to 0.88. Blend
+through the exposure and tone curve. Subpixel reprojection uses Catmull–Rom
+when contributing samples in the wider history footprint agree in depth and
+uses bilinear reconstruction from depth-matched samples near disocclusions.
+`history_weight` defaults to 0.88. Blend
 pixels use current color and changed mesh topology contributes no history.
 Resizing, rewinding, switching the input or making a camera cut resets accumulation.
 
@@ -235,7 +238,7 @@ Requires Vulkan 1.3, dynamicRendering, a graphics+compute queue, host-visible co
 
 Buffer/Image receive an RAII owner immediately after the first Vulkan handle is created. Failure in memory selection/allocation, binding or image view creation releases already created parts. The native regression injects failures at intermediate stages, checks handle/device-memory balance and a subsequent successful GPU frame; it does not require deliberately exhausting video memory.
 
-Viewport images have one layer, samples=1; maximum 4096 on each axis and 4 million pixels. MSAA/resolve and temporal AA are deferred. The window shell owns the swapchain and samples the graph image. Explicit CPU and diagnostic output reads pixels synchronously.
+Viewport images have one layer, samples=1; maximum 4096 on each axis and 4 million pixels. MSAA/resolve is deferred. The window shell owns the swapchain and samples the graph image. Explicit CPU and diagnostic output reads pixels synchronously.
 
 Clear/copy commands address pass_id.output_name and execute after the producer in submission order. An invalid resource, incompatible copy or write after the first consumer is rejected. A portable Rust enabled override takes priority over params.enabled; disabling is allowed only with a compatible single-image bypass.
 
