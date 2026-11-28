@@ -15,7 +15,7 @@ pub(crate) const SHADERS: [(&str, &str, &str); 3] = [
     (SOURCE, "maskVS", "vs_6_0"),
     (SOURCE, "maskPS", "ps_6_0"),
 ];
-pub(super) const SHADOW_BINDING: u32 = 10;
+pub(crate) const SHADOW_BINDING: u32 = 10;
 const FORMAT: vk::Format = vk::Format::D32_SFLOAT;
 const VERTEX: vk::ShaderStageFlags = vk::ShaderStageFlags::VERTEX;
 const FRAGMENT: vk::ShaderStageFlags = vk::ShaderStageFlags::FRAGMENT;
