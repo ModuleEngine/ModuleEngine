@@ -73,7 +73,10 @@ impl Editor {
                     changed = true;
                 }
             }
-            if node.module == "gpu.ssao" || node.module == "gpu.fxaa" {
+            if matches!(
+                node.module.as_str(),
+                "gpu.ssao" | "gpu.fxaa" | "gpu.taa" | "gpu.bloom" | "gpu.auto_exposure"
+            ) {
                 let mut enabled = params
                     .get("enabled")
                     .and_then(serde_json::Value::as_bool)

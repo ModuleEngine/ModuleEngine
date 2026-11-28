@@ -8,6 +8,7 @@ mod meshlets;
 mod s3_ecs;
 mod shadows;
 mod structure;
+mod temporal;
 mod visibility;
 
 use eframe::egui;
@@ -56,6 +57,7 @@ pub fn run(id: &str, folder: &Path) -> Result<(), String> {
         "R52-lighting" => lighting::run(&root, &folder),
         "R53-shadows" => shadows::run(&root, &folder),
         "R54-environment" => environment::run(&root, &folder),
+        "R55-temporal" => temporal::run(&root, &folder),
         "R2-textures" => materials::check(&root, &folder),
         "R23-structure" => structure::run(&root, &folder),
         "R24-visibility" => visibility::run(&root, &folder),
