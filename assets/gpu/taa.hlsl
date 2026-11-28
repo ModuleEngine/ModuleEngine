@@ -42,6 +42,21 @@ float4 motionVector(int2 pixel, float z, float2 size) {
     return float4(previousPixel - unjittered, z > 0.0 ? previousZ : 0.0, 1.0);
 }
 
+bool matchesDepth(float sampled, float projected) {
+    return sampled >= 0.0
+        && (sampled > 0.0) == (projected > 0.0)
+        && abs(sampled - projected) <= max(0.015, 0.015 * projected);
+}
+
+float4 cubicWeights(float t) {
+    float t2 = t * t;
+    float t3 = t2 * t;
+    return float4(-0.5 * t3 + t2 - 0.5 * t,
+                  1.5 * t3 - 2.5 * t2 + 1.0,
+                 -1.5 * t3 + 2.0 * t2 + 0.5 * t,
+                  0.5 * t3 - 0.5 * t2);
+}
+
 float4 reproject(float2 position, float previousZ, int2 limit) {
     int2 origin = int2(floor(position));
     float2 fraction = frac(position);
@@ -52,14 +67,33 @@ float4 reproject(float2 position, float previousZ, int2 limit) {
         int2 at = origin + delta;
         if (any(at < 0) || any(at > limit)) continue;
         float4 sampleColor = previousFrame.Load(int3(at, 0));
-        if (sampleColor.a < 0.0 || (sampleColor.a > 0.0) != (previousZ > 0.0)) continue;
-        if (abs(sampleColor.a - previousZ) > max(0.015, 0.015 * previousZ)) continue;
+        if (!matchesDepth(sampleColor.a, previousZ)) continue;
         float2 weight = lerp(1.0 - fraction, fraction, float2(delta));
         float bilinear = weight.x * weight.y;
         result += sampleColor.rgb * bilinear;
         totalWeight += bilinear;
     }
-    return float4(result / max(totalWeight, 1e-5), totalWeight);
+    float4 bilinear = float4(result / max(totalWeight, 1e-5), totalWeight);
+    if (totalWeight < 0.999 || any(origin < 1) || any(origin + 2 > limit)
+        || all(min(fraction, 1.0 - fraction) < 0.01)) {
+        return bilinear;
+    }
+
+    // Repeated bilinear resampling softens details in motion. The wider
+    // Catmull–Rom kernel is safe only while its footprint follows one surface.
+    float4 wx = cubicWeights(fraction.x);
+    float4 wy = cubicWeights(fraction.y);
+    float3 cubic = 0.0.xxx;
+    [loop] for (int dy = 0; dy < 4; ++dy) {
+        [unroll] for (int dx = 0; dx < 4; ++dx) {
+            float weight = wx[dx] * wy[dy];
+            if (abs(weight) < 1e-6) continue;
+            float4 tap = previousFrame.Load(int3(origin + int2(dx, dy) - 1, 0));
+            if (!matchesDepth(tap.a, previousZ)) return bilinear;
+            cubic += tap.rgb * weight;
+        }
+    }
+    return float4(cubic, totalWeight);
 }
 
 struct Neighborhood {
