@@ -5112,7 +5112,7 @@ struct Config { float4 camera[4]; float4 values[4]; };
 "#;
         let sources = BTreeMap::from([("test.hdr".into(), source.into())]);
         let mut renderer = VulkanRenderer::new().unwrap();
-        let mut render = |time, luminance, auto_enabled| {
+        let mut render = |time, luminance, auto_enabled, max_ev| {
             renderer
                 .render(
                     &SceneSnapshot {
@@ -5125,10 +5125,19 @@ struct Config { float4 camera[4]; float4 values[4]; };
                     &graph,
                     &sources,
                     &RenderOverrides {
-                        parameters: BTreeMap::from([(
-                            "known-hdr".into(),
-                            BTreeMap::from([("gain".into(), serde_json::json!(luminance))]),
-                        )]),
+                        parameters: BTreeMap::from([
+                            (
+                                "known-hdr".into(),
+                                BTreeMap::from([("gain".into(), serde_json::json!(luminance))]),
+                            ),
+                            (
+                                "meter".into(),
+                                BTreeMap::from([(
+                                    "max_compensation_ev".into(),
+                                    serde_json::json!(max_ev),
+                                )]),
+                            ),
+                        ]),
                         enabled: BTreeMap::from([("meter".into(), auto_enabled)]),
                         ..Default::default()
                     },
@@ -5136,11 +5145,11 @@ struct Config { float4 camera[4]; float4 values[4]; };
                 .unwrap()
                 .rgba[0]
         };
-        let original = render(0., 0.5, true);
-        let first_bright = render(1. / 60., 32., true);
+        let original = render(0., 0.5, true, 12.);
+        let first_bright = render(1. / 60., 32., true, 12.);
         let mut converged = first_bright;
         for frame in 1..=14 {
-            converged = render(1. / 60. + frame as f32 * 0.1, 32., true);
+            converged = render(1. / 60. + frame as f32 * 0.1, 32., true, 12.);
         }
         assert!(
             first_bright > original + 15,
@@ -5150,12 +5159,18 @@ struct Config { float4 camera[4]; float4 values[4]; };
             original.abs_diff(converged) <= 1,
             "meter failed to converge to the same gray"
         );
-        let reset = render(0., 32., true);
+        let reset = render(0., 32., true, 12.);
         assert!(
             original.abs_diff(reset) <= 1,
             "the reset retained the wrong meter state"
         );
-        assert!(render(0.25, 32., false) > reset + 15);
+        let clamped = render(1. / 60., 32., true, 0.);
+        let disabled = render(0.25, 32., false, 12.);
+        assert!(disabled > reset + 15);
+        assert_eq!(
+            clamped, disabled,
+            "a new zero limit must apply on its first frame"
+        );
     }
 
     #[test]
