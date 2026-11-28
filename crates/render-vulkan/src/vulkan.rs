@@ -5114,6 +5114,20 @@ mod content_player_tests {
             1
         );
         assert_ne!(lit.rgba, frame.rgba);
+        lit_scene.lights[0].shadows = Some(module_engine_core::LightShadows { cache_static: true });
+        let shadowed = renderer
+            .render(
+                &lit_scene,
+                Camera::default(),
+                96,
+                72,
+                &graph,
+                &sources,
+                &RenderOverrides::default(),
+            )
+            .unwrap();
+        assert_eq!(shadowed.rgba.len(), 96 * 72 * 4);
+        assert_eq!(renderer.last_frame_work().unwrap().shadow_views_redrawn, 6);
         if renderer.capabilities().gpu_frustum_culling {
             let mut retained = ResidentScene::default();
             retained

@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Artifacts,
-    [Parameter(Mandatory)][string]$FixtureRoot
+    [Parameter(Mandatory)][string]$FixtureRoot,
+    [ValidateSet('R52-lighting', 'R53-shadows')][string]$Benchmark = 'R52-lighting'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,5 +32,6 @@ if ($sha -cne (Get-FileHash -LiteralPath $built).Hash.ToLowerInvariant()) {
 }
 [pscustomobject]@{ editor_sha256 = $sha; sponza_revision = $manifest.commit } |
     ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $artifactsRoot 'lighting-binary.json')
-& $editor --bench-scene R52-lighting (Join-Path $artifactsRoot 'r52')
-if ($LASTEXITCODE -ne 0) { throw "The S4 lighting check exited with $LASTEXITCODE" }
+$folder = if ($Benchmark -eq 'R53-shadows') { 'r53' } else { 'r52' }
+& $editor --bench-scene $Benchmark (Join-Path $artifactsRoot $folder)
+if ($LASTEXITCODE -ne 0) { throw "The S4 $Benchmark check exited with $LASTEXITCODE" }

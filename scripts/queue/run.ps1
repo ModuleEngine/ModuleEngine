@@ -226,10 +226,16 @@ try {
             $materials = Read-QueueJson $materialReport
             $report.environment.actual_adapters = @($materials.captures.graphs.adapter | Sort-Object -Unique)
         }
-        $lightingReport = Join-Path $artifacts 'r52/lighting-report.json'
-        if ($request.check -eq 'r52-lighting' -and (Test-Path -LiteralPath $lightingReport -PathType Leaf)) {
-            $lighting = Read-QueueJson $lightingReport
-            $report.environment.actual_adapters = @($lighting.adapter | Where-Object { $_ })
+        $s4Reports = @{
+            'r52-lighting' = 'r52/lighting-report.json'
+            'r53-shadows' = 'r53/shadows-report.json'
+        }
+        if ($s4Reports.ContainsKey($request.check)) {
+            $s4Report = Join-Path $artifacts $s4Reports[$request.check]
+            if (Test-Path -LiteralPath $s4Report -PathType Leaf) {
+                $benchmark = Read-QueueJson $s4Report
+                $report.environment.actual_adapters = @($benchmark.adapter | Where-Object { $_ })
+            }
         }
         if ($report.environment.actual_adapters.Count) {
             $report.environment.selected_adapter_evidence = @($report.environment.actual_adapters | ForEach-Object {
