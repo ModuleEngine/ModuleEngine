@@ -468,6 +468,18 @@ pub fn builtin_manifest(module: &str) -> Option<PassManifest> {
             vec![output("ldr_linear")],
             &["exposure", "mode"],
         ),
+        CAMERA_TONEMAP => manifest(
+            "compute",
+            vec![hdr()],
+            vec![output("ldr_linear")],
+            &CAMERA_PARAMETERS.map(|(name, _, _, _)| name),
+        ),
+        BLOOM => manifest(
+            "compute",
+            vec![hdr()],
+            vec![output("hdr_linear")],
+            &BLOOM_PARAMETERS.map(|(name, _, _, _)| name),
+        ),
         "gpu.fxaa" => manifest("compute", vec![ldr()], vec![output("ldr_linear")], &[]),
         "gpu.color_encode" => manifest(
             "compute",
@@ -483,6 +495,43 @@ pub fn builtin_manifest(module: &str) -> Option<PassManifest> {
         _ => return None,
     })
 }
+pub(crate) const CAMERA_TONEMAP: &str = "gpu.camera_tonemap";
+pub(crate) const BLOOM: &str = "gpu.bloom";
+
+type ParameterSpec = (&'static str, f32, f64, f64);
+
+// Order matches camera_tonemap.hlsl push constants.
+const CAMERA_PARAMETERS: [ParameterSpec; 5] = [
+    ("f_number", 2.8, 0.5, 64.),
+    ("shutter_seconds", 1. / 60., 1. / 32000., 60.),
+    ("iso", 400., 12., 204800.),
+    ("compensation_ev", 0., -16., 16.),
+    ("tone_curve", 0., 0., 1.),
+];
+
+// Order matches bloom.hlsl push constants.
+const BLOOM_PARAMETERS: [ParameterSpec; 4] = [
+    ("threshold", 1., 0., 10000.),
+    ("knee", 0.5, 0., 10000.),
+    ("intensity", 0.12, 0., 4.),
+    ("radius_pixels", 3., 1., 32.),
+];
+
+pub(crate) fn postprocess_parameter(module: &str, name: &str) -> Option<ParameterSpec> {
+    let parameters: &[ParameterSpec] = match module {
+        CAMERA_TONEMAP => &CAMERA_PARAMETERS,
+        BLOOM => &BLOOM_PARAMETERS,
+        _ => return None,
+    };
+    parameters.iter().copied().find(|spec| spec.0 == name)
+}
+
+pub(crate) fn valid_postprocess_parameter(spec: ParameterSpec, value: f64) -> bool {
+    let (name, _, min, max) = spec;
+    (min..=max).contains(&value)
+        && (!matches!(name, "tone_curve" | "radius_pixels") || value.fract() == 0.)
+}
+
 pub fn port_type(spec: &ResourceSpec) -> &'static str {
     match spec.semantic.as_str() {
         "scene3d" => "Scene3D",
@@ -625,6 +674,16 @@ pub fn module_descriptors() -> Vec<ModuleDescriptor> {
             "gpu.tonemap",
             "Tone mapping",
             "Map high-dynamic-range lighting into the display range using the selected tone curve.",
+        ),
+        (
+            CAMERA_TONEMAP,
+            "Camera tone mapping",
+            "Expose HDR lighting using f-number, shutter and ISO, then map it with ACES or AgX.",
+        ),
+        (
+            BLOOM,
+            "HDR bloom",
+            "Spread bright highlights over nearby pixels before tone mapping.",
         ),
         (
             "gpu.fxaa",
@@ -951,7 +1010,11 @@ fn build_plan_impl(
         }
         for name in &m.parameters {
             if let Some(value) = node.params.get(name) {
-                let valid = if name == "mode" {
+                let valid = if let Some(spec) = postprocess_parameter(&node.module, name) {
+                    value
+                        .as_f64()
+                        .is_some_and(|v| valid_postprocess_parameter(spec, v))
+                } else if name == "mode" {
                     value
                         .as_str()
                         .is_some_and(|v| v == "aces" || v == "reinhard")
@@ -1165,6 +1228,8 @@ pub(crate) fn builtin_source(module: &str) -> &'static str {
         "gpu.deferred" => include_str!("../../../assets/gpu/deferred.hlsl"),
         "gpu.ssao" => include_str!("../../../assets/gpu/ssao.hlsl"),
         "gpu.tonemap" => include_str!("../../../assets/gpu/tonemap.hlsl"),
+        CAMERA_TONEMAP => include_str!("../../../assets/gpu/camera_tonemap.hlsl"),
+        BLOOM => include_str!("../../../assets/gpu/bloom.hlsl"),
         "gpu.fxaa" => include_str!("../../../assets/gpu/fxaa.hlsl"),
         "gpu.color_encode" => include_str!("../../../assets/gpu/color_encode.hlsl"),
         _ => "",

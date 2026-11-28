@@ -13,6 +13,8 @@
     "game.motion": "0.4.0",
     "game.movement": "0.4.0",
     "game.portals": "0.4.0",
+    "gpu.bloom": "0.4.0",
+    "gpu.camera_tonemap": "0.4.0",
     "gpu.color_encode": "0.4.0",
     "gpu.custom": "0.4.0",
     "gpu.deferred": "0.4.0",

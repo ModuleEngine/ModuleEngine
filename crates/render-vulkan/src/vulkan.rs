@@ -3698,7 +3698,14 @@ impl VulkanRenderer {
                         .get(&pass.id)
                         .and_then(|p| p.get(name))
                         .or_else(|| pass.params.get(name));
-                    constants[16 + i] = if name == "mode" {
+                    constants[16 + i] = if let Some((_, default, _, _)) =
+                        crate::graph::postprocess_parameter(&pass.module, name)
+                    {
+                        configured
+                            .and_then(|v| v.as_f64())
+                            .map(|v| v as f32)
+                            .unwrap_or(default)
+                    } else if name == "mode" {
                         match configured.and_then(|v| v.as_str()) {
                             Some("aces") => 1.,
                             Some("reinhard") => 0.,
@@ -4864,6 +4871,138 @@ mod content_player_tests {
     }
 
     #[test]
+    fn camera_exposure_stops_and_curves_reach_both_stock_render_paths() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        let mut scene = ObjectsWorld::demo().snapshot();
+        for item in &mut scene.items {
+            item.material.pbr = Some(module_engine_core::MetallicRoughness {
+                emissive: [18., 7., 2.],
+                ..Default::default()
+            });
+        }
+        let mut renderer = VulkanRenderer::new().unwrap();
+        for path in [RenderPath::Forward, RenderPath::Deferred] {
+            let mut graph = default_graph(path);
+            let tonemap = graph
+                .nodes
+                .iter_mut()
+                .find(|node| node.id == "tonemap")
+                .unwrap();
+            tonemap.module = crate::graph::CAMERA_TONEMAP.into();
+            tonemap.params = serde_json::json!({});
+            let mut render = |config: &[(&str, f64)]| {
+                renderer.render(
+                    &scene,
+                    Camera::default(),
+                    64,
+                    64,
+                    &graph,
+                    &BTreeMap::new(),
+                    &RenderOverrides {
+                        parameters: BTreeMap::from([(
+                            "tonemap".into(),
+                            config
+                                .iter()
+                                .map(|&(name, value)| (name.to_owned(), serde_json::json!(value)))
+                                .collect(),
+                        )]),
+                        ..Default::default()
+                    },
+                )
+            };
+            let base = render(&[]).unwrap();
+            let brighter = render(&[("compensation_ev", 1.)]).unwrap();
+            let longer = render(&[("shutter_seconds", 1. / 30.)]).unwrap();
+            assert_ne!(base.rgba, brighter.rgba, "{path:?}: exposure has no effect");
+            assert!(
+                brighter
+                    .rgba
+                    .iter()
+                    .zip(&longer.rgba)
+                    .all(|(&x, &y)| x.abs_diff(y) <= 1)
+            );
+            assert_ne!(base.rgba, render(&[("tone_curve", 1.)]).unwrap().rgba);
+            assert!(render(&[("f_number", 0.)]).is_err());
+        }
+    }
+
+    #[test]
+    fn hdr_bloom_adds_a_halo_and_zero_intensity_preserves_the_frame() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        use module_engine_core::{make_edge, make_node};
+        let mut scene = ObjectsWorld::demo().snapshot();
+        scene.items.truncate(1);
+        scene.items[0].material.pbr = Some(module_engine_core::MetallicRoughness {
+            emissive: [12., 3., 1.],
+            ..Default::default()
+        });
+        let mut baseline = default_graph(RenderPath::Forward);
+        baseline
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == "tonemap")
+            .unwrap()
+            .params["exposure"] = serde_json::json!(0.1);
+        let mut bloom = baseline.clone();
+        bloom.nodes.push(make_node(
+            "bloom",
+            crate::graph::BLOOM,
+            "Bloom",
+            [810., 90.],
+            serde_json::json!({}),
+        ));
+        bloom
+            .edges
+            .retain(|edge| edge.from_node != "ao" || edge.to_node != "tonemap");
+        bloom.edges.extend([
+            make_edge("ao", "color", "bloom", "color"),
+            make_edge("bloom", "color", "tonemap", "color"),
+        ]);
+        let mut renderer = VulkanRenderer::new().unwrap();
+        let mut render = |graph, intensity| {
+            let mut overrides = RenderOverrides {
+                enabled: BTreeMap::from([("aa".into(), false)]),
+                ..Default::default()
+            };
+            if let Some(intensity) = intensity {
+                overrides.parameters.insert(
+                    "bloom".into(),
+                    BTreeMap::from([("intensity".into(), serde_json::json!(intensity))]),
+                );
+            }
+            renderer
+                .render(
+                    &scene,
+                    Camera::default(),
+                    80,
+                    80,
+                    graph,
+                    &BTreeMap::new(),
+                    &overrides,
+                )
+                .unwrap()
+        };
+        let before = render(&baseline, None::<f32>);
+        let off = render(&bloom, Some(0.));
+        let after = render(&bloom, Some(1.));
+        assert_eq!(before.rgba, off.rgba);
+        let background = &before.rgba[..4];
+        assert!(
+            before
+                .rgba
+                .chunks_exact(4)
+                .zip(after.rgba.chunks_exact(4))
+                .any(|(original, bloomed)| {
+                    original == background
+                        && bloomed[0] > original[0]
+                        && bloomed[0].saturating_sub(original[0])
+                            > bloomed[1].saturating_sub(original[1])
+                }),
+            "bloom did not extend beyond the reddish emissive mesh"
+        );
+    }
+
+    #[test]
     fn actual_imported_uv_texture_changes_forward_and_deferred_gpu_pixels_and_cache_is_reused() {
         crate::requires_capabilities!(Vulkan, Dxc);
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -5582,9 +5721,13 @@ fn schedule_overrides(
         for (name, value) in params {
             if !pass.manifest.parameters.contains(name)
                 || !value.as_f64().is_some_and(|v| {
-                    v.is_finite()
-                        && v.abs() <= f32::MAX as f64
-                        && (name != "mode" || v == 0. || v == 1.)
+                    if let Some(spec) = crate::graph::postprocess_parameter(&pass.module, name) {
+                        crate::graph::valid_postprocess_parameter(spec, v)
+                    } else {
+                        v.is_finite()
+                            && v.abs() <= f32::MAX as f64
+                            && (name != "mode" || v == 0. || v == 1.)
+                    }
                 })
             {
                 return Err(VulkanError::Overrides(format!(

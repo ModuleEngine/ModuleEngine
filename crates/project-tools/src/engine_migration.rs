@@ -256,6 +256,8 @@ fn validate_source_contracts(
                 | "gpu.deferred"
                 | "gpu.ssao"
                 | "gpu.tonemap"
+                | "gpu.bloom"
+                | "gpu.camera_tonemap"
                 | "gpu.fxaa"
                 | "gpu.color_encode"
                 | "gpu.custom"
