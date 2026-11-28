@@ -13,7 +13,9 @@ The renderer executes raster and compute passes on Vulkan. In the editor, DXC co
 | gpu.deferred | G-buffer → HDR lighting. |
 | gpu.depth_normal | Scene3D → normals/depth. |
 | gpu.ssao | HDR + normals/depth → HDR with ambient occlusion. |
+| gpu.bloom | HDR → HDR, thresholded highlight bloom. |
 | gpu.tonemap | HDR → linear LDR; ACES/Reinhard modes, exposure. |
+| gpu.camera_tonemap | HDR → linear LDR; physical camera exposure and ACES/AgX. |
 | gpu.fxaa | Linear LDR → Linear LDR, spatial AA of the current frame. |
 | gpu.color_encode | Linear LDR → rgba8unorm/srgb_display. |
 | gpu.custom | Custom raster/compute pass with params.manifest and source_id. |
@@ -24,6 +26,22 @@ tangent plane and within the distance falloff; an unobstructed oblique plane
 must not darken itself. The eight screen offsets and strength remain the narrow
 built-in approximation, not a full physical occlusion model. See the
 [plane/halo regression and delivery](release-042-ssao-verification.md).
+
+To use physical camera exposure, connect `gpu.camera_tonemap` between the HDR
+color source and the LDR passes in an Engine render graph. Its settings are
+`f_number` (default 2.8), `shutter_seconds` (1/60), `iso` (400),
+`compensation_ev` (0), and `tone_curve` (0 for Narkowicz ACES, 1 for AgX Base).
+One additional stop doubles exposure. The graph still encodes sRGB at its
+display output. Existing `gpu.tonemap` graphs keep their original exposure
+multiplier and tone curve. The saturation-based calibration follows
+[Filament's physical camera model](https://google.github.io/filament/Filament.md.html#imagingpipeline/physicallybasedcamera).
+AgX uses a [real-time approximation](https://github.com/mrdoob/three.js/blob/4993e3af579a27cec950401b523b6e796eab93ec/src/renderers/shaders/ShaderChunk/tonemapping_pars_fragment.glsl.js#L71-L154).
+
+Place `gpu.bloom` on the HDR color path before tone mapping. `threshold`
+and `knee` use scene-linear luminance (defaults 1 and 0.5). `intensity`
+scales energy added to nearby pixels (default 0.12). `radius_pixels` is the
+filter's integer sampling step (default 3), and the outer taps reach twice
+that distance. An intensity of zero gives an exact copy of the input.
 
 <a id="редактирование-в-engine"></a>
 

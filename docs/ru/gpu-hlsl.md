@@ -11,7 +11,9 @@ Renderer исполняет raster и compute проходы на Vulkan. В р�
 | gpu.deferred | G-buffer → освещение HDR. |
 | gpu.depth_normal | Scene3D → нормали/глубина. |
 | gpu.ssao | HDR + normals/depth → HDR с ambient occlusion. |
+| gpu.bloom | HDR → HDR, ореол у бликов выше порога яркости. |
 | gpu.tonemap | HDR → linear LDR; режимы ACES/Reinhard, exposure. |
+| gpu.camera_tonemap | HDR → линейный LDR, физическая экспозиция камеры и ACES/AgX. |
 | gpu.fxaa | Linear LDR → Linear LDR, spatial AA текущего кадра. |
 | gpu.color_encode | Линейный LDR → rgba8unorm/srgb_display. |
 | gpu.custom | Собственный raster/compute проход с params.manifest и source_id. |
@@ -22,6 +24,23 @@ Renderer исполняет raster и compute проходы на Vulkan. В р�
 наклонная плоскость не должна затенять сама себя. Восемь экранных смещений и
 strength остаются ограниченным встроенным приближением, а не полной физической
 моделью окклюзии. См. [регрессию плоскости/ореолов и поставку](release-042-ssao-verification.md).
+
+Для физической экспозиции камеры подключите `gpu.camera_tonemap` между
+источником HDR-цвета и LDR-проходами графа Engine. Настройки прохода —
+`f_number` (2,8 по умолчанию), `shutter_seconds` (1/60), `iso` (400),
+`compensation_ev` (0) и `tone_curve` (0 для ACES по Наркевичу, 1 для AgX Base).
+Дополнительная ступень удваивает экспозицию. Кодирование sRGB по-прежнему
+выполняется на выходе графа. Существующие графы с `gpu.tonemap` сохраняют
+свой множитель экспозиции и оператор тональной компрессии. Для калибровки по
+насыщению используется [модель физической камеры Filament](https://google.github.io/filament/Filament.md.html#imagingpipeline/physicallybasedcamera).
+AgX использует [приближение для рендера в реальном времени](https://github.com/mrdoob/three.js/blob/4993e3af579a27cec950401b523b6e796eab93ec/src/renderers/shaders/ShaderChunk/tonemapping_pars_fragment.glsl.js#L71-L154).
+
+Размещайте `gpu.bloom` на пути HDR-цвета до тональной компрессии. `threshold`
+и `knee` задаются в единицах линейной яркости сцены (по умолчанию 1 и 0,5).
+`intensity` задаёт долю энергии, добавляемой к соседним пикселям (по умолчанию
+0,12). `radius_pixels` задаёт целочисленный шаг выборки фильтра (по умолчанию
+3), а дальние выборки отстоят на двойной шаг. При нулевой интенсивности
+проход точно копирует вход.
 
 ## Редактирование в Engine
 
