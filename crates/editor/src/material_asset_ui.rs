@@ -10,6 +10,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(feature = "verification")]
+fn roughness_capture_id() -> egui::Id {
+    egui::Id::new("material-capture-roughness")
+}
+
 pub(crate) struct MaterialDraft {
     root: PathBuf,
     id: String,
@@ -19,12 +24,19 @@ pub(crate) struct MaterialDraft {
     value: Value,
     pending: Option<String>,
     preview: MaterialPreview,
+    #[cfg(feature = "verification")]
+    capture_rect: Option<egui::Rect>,
 }
 
 impl MaterialDraft {
     #[cfg(feature = "verification")]
     pub(crate) fn has_preview(&self) -> bool {
-        self.preview.has_texture()
+        self.preview.has_current_texture()
+    }
+
+    #[cfg(feature = "verification")]
+    pub(crate) fn capture_target(&self) -> Option<(egui::Rect, f64)> {
+        Some((self.capture_rect?, self.value["roughness"].as_f64()?))
     }
 
     pub(crate) fn open(
@@ -59,6 +71,8 @@ impl MaterialDraft {
             value,
             pending: None,
             preview: MaterialPreview::new(backend.into()),
+            #[cfg(feature = "verification")]
+            capture_rect: None,
         })
     }
 
@@ -84,38 +98,47 @@ impl MaterialDraft {
         let stale = current_hash != Some(&self.hash);
         let mut close = false;
         let mut action = None;
+        #[cfg(feature = "verification")]
+        ctx.data_mut(|data| data.remove::<egui::Rect>(roughness_capture_id()));
         let response = egui::Modal::new(egui::Id::new("material-asset-editor").with(&self.id))
             .show(ctx, |ui| {
-                ui.set_width((ctx.content_rect().width() - 40.).clamp(180., 460.));
+                let width = (ctx.content_rect().width() - 40.).clamp(160., 460.);
+                ui.set_width(width);
                 ui.heading("Edit material");
-                ui.label(&self.path);
+                ui.add(egui::Label::new(&self.path).wrap());
                 if stale {
                     ui.colored_label(
                         egui::Color32::LIGHT_RED,
                         "Material changed. Open its current version to edit it.",
                     );
                 }
-                let body_height = (ctx.content_rect().height() - 155.).max(96.);
-                let mut fields = |ui: &mut egui::Ui, height| {
+                let body_height = (ctx.content_rect().height() - 155.).clamp(64., 560.);
+                let mut fields = |ui: &mut egui::Ui, width, height| {
                     ui.add_enabled_ui(!busy && !stale, |ui| {
                         egui::ScrollArea::vertical()
+                            .max_width(width)
                             .max_height(height)
                             .show(ui, |ui| edit_fields(ui, &mut self.value, tiles));
                     });
                 };
-                if ui.available_width() >= 400. {
+                if width >= 400. {
+                    let preview_width = 154.;
+                    let fields_width = width - preview_width - ui.spacing().item_spacing.x;
+                    let column = egui::Layout::top_down(egui::Align::Min);
                     ui.horizontal_top(|ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(154.);
-                            self.preview.show(ui, 154.);
+                        ui.allocate_ui_with_layout(egui::vec2(preview_width, 0.), column, |ui| {
+                            ui.set_width(preview_width);
+                            self.preview.show(ui, preview_width);
                         });
-                        ui.separator();
-                        fields(ui, body_height);
+                        ui.allocate_ui_with_layout(egui::vec2(fields_width, 0.), column, |ui| {
+                            ui.set_width(fields_width);
+                            fields(ui, fields_width, body_height);
+                        });
                     });
                 } else {
-                    let edge = ui.available_width().min(146.).min(body_height * 0.45);
+                    let edge = width.min(146.).min(body_height * 0.45);
                     self.preview.show(ui, edge);
-                    fields(ui, (body_height - edge - 26.).max(64.));
+                    fields(ui, width, (body_height - edge - 26.).max(40.));
                 }
                 if !stale {
                     self.preview
@@ -141,6 +164,17 @@ impl MaterialDraft {
                     close = true;
                 }
             });
+        #[cfg(feature = "verification")]
+        {
+            let viewport = ctx.content_rect();
+            self.capture_rect = ctx
+                .data_mut(|data| data.get_temp::<egui::Rect>(roughness_capture_id()))
+                .filter(|rect| {
+                    rect.is_positive()
+                        && viewport.contains_rect(*rect)
+                        && viewport.contains_rect(response.response.rect)
+                });
+        }
         (
             !(close || !busy && action.is_none() && response.should_close()),
             action,
@@ -192,10 +226,15 @@ fn edit_fields(ui: &mut egui::Ui, value: &mut Value, tiles: &[AssetTile]) {
             ui.horizontal_wrapped(|ui| {
                 if override_field(ui, value, field, label, json!(default)) {
                     let mut factor = value[field].as_f64().expect("validated factor");
-                    if ui
-                        .add(egui::DragValue::new(&mut factor).range(range).speed(0.01))
-                        .changed()
-                    {
+                    let response =
+                        ui.add(egui::DragValue::new(&mut factor).range(range).speed(0.01));
+                    #[cfg(feature = "verification")]
+                    if field == "roughness" && response.enabled() {
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(roughness_capture_id(), response.interact_rect);
+                        });
+                    }
+                    if response.changed() {
                         value[field] = json!(factor);
                     }
                 }
