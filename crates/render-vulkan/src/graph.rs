@@ -480,6 +480,12 @@ pub fn builtin_manifest(module: &str) -> Option<PassManifest> {
             vec![output("hdr_linear")],
             &BLOOM_PARAMETERS.map(|(name, _, _, _)| name),
         ),
+        AUTO_EXPOSURE => manifest(
+            "compute",
+            vec![hdr()],
+            vec![output("hdr_linear")],
+            &AUTO_EXPOSURE_PARAMETERS.map(|(name, _, _, _)| name),
+        ),
         "gpu.fxaa" => manifest("compute", vec![ldr()], vec![output("ldr_linear")], &[]),
         "gpu.color_encode" => manifest(
             "compute",
@@ -497,6 +503,8 @@ pub fn builtin_manifest(module: &str) -> Option<PassManifest> {
 }
 pub(crate) const CAMERA_TONEMAP: &str = "gpu.camera_tonemap";
 pub(crate) const BLOOM: &str = "gpu.bloom";
+pub(crate) const AUTO_EXPOSURE: &str = "gpu.auto_exposure";
+pub(crate) const EXPOSURE_HISTORY_BINDING: u32 = 2;
 
 type ParameterSpec = (&'static str, f64, f64, f64);
 
@@ -531,10 +539,17 @@ const BLOOM_PARAMETERS: [ParameterSpec; 4] = [
     ("radius_pixels", 3., 1., 32.),
 ];
 
+const AUTO_EXPOSURE_PARAMETERS: [ParameterSpec; 3] = [
+    ("target_luminance", 12.5, 0.01, 10000.),
+    ("adaptation_half_life", 0.35, 0.05, 10.),
+    ("max_compensation_ev", 12., 0., 16.),
+];
+
 pub fn builtin_scalar(module: &str, name: &str) -> Option<BuiltinScalar> {
     let parameters: &[ParameterSpec] = match module {
         CAMERA_TONEMAP => &CAMERA_PARAMETERS,
         BLOOM => &BLOOM_PARAMETERS,
+        AUTO_EXPOSURE => &AUTO_EXPOSURE_PARAMETERS,
         _ => return None,
     };
     parameters.iter().find_map(|&(key, default, min, max)| {
@@ -699,6 +714,11 @@ pub fn module_descriptors() -> Vec<ModuleDescriptor> {
             BLOOM,
             "HDR bloom",
             "Spread bright highlights over nearby pixels before tone mapping.",
+        ),
+        (
+            AUTO_EXPOSURE,
+            "Automatic exposure",
+            "Meter HDR scene luminance and adapt the exposure before tone mapping.",
         ),
         (
             "gpu.fxaa",
@@ -1243,6 +1263,7 @@ pub(crate) fn builtin_source(module: &str) -> &'static str {
         "gpu.tonemap" => include_str!("../../../assets/gpu/tonemap.hlsl"),
         CAMERA_TONEMAP => include_str!("../../../assets/gpu/camera_tonemap.hlsl"),
         BLOOM => include_str!("../../../assets/gpu/bloom.hlsl"),
+        AUTO_EXPOSURE => include_str!("../../../assets/gpu/auto_exposure.hlsl"),
         "gpu.fxaa" => include_str!("../../../assets/gpu/fxaa.hlsl"),
         "gpu.color_encode" => include_str!("../../../assets/gpu/color_encode.hlsl"),
         _ => "",
@@ -1268,7 +1289,9 @@ pub fn demo_custom_fullscreen_source() -> String {
 /// Return the exact shipped HLSL so an installed pass can be converted into an
 /// editable Custom instance without changing its resource contract or graph ID.
 pub fn builtin_hlsl_source(module: &str) -> Option<&'static str> {
-    builtin_manifest(module).map(|_| builtin_source(module))
+    builtin_manifest(module)
+        .filter(|_| module != AUTO_EXPOSURE)
+        .map(|_| builtin_source(module))
 }
 
 #[cfg(test)]

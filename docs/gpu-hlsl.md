@@ -13,6 +13,7 @@ The renderer executes raster and compute passes on Vulkan. In the editor, DXC co
 | gpu.deferred | G-buffer → HDR lighting. |
 | gpu.depth_normal | Scene3D → normals/depth. |
 | gpu.ssao | HDR + normals/depth → HDR with ambient occlusion. |
+| gpu.auto_exposure | HDR → HDR; temporal exposure compensation from scene luminance. |
 | gpu.bloom | HDR → HDR, thresholded highlight bloom. |
 | gpu.tonemap | HDR → linear LDR; ACES/Reinhard modes, exposure. |
 | gpu.camera_tonemap | HDR → linear LDR; physical camera exposure and ACES/AgX. |
@@ -44,6 +45,15 @@ and `knee` use scene-linear luminance (defaults 1 and 0.5). `intensity`
 scales energy added to nearby pixels (default 0.12). `radius_pixels` is the
 filter step rounded to whole pixels (default 3), and the outer taps reach
 twice that distance. An intensity of zero gives an exact copy of the input.
+
+`gpu.auto_exposure` meters a 16×16 grid of scene-linear samples and adapts
+exposure compensation in stops using their geometric mean. Place it on the
+HDR path before `gpu.camera_tonemap`. `target_luminance` defaults to 12.5,
+`adaptation_half_life` to 0.35 seconds, and `max_compensation_ev` to 12 stops
+in each direction. The first frame meters immediately. Subsequent submitted
+frames adapt smoothly, using the presentation clock while the scene time is
+stationary. Disabling the node, changing resolution or its input, and rewinding
+time reset its history. The Engine owns this pass's GPU history buffer.
 
 <a id="редактирование-в-engine"></a>
 
