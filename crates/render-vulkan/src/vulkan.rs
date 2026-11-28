@@ -3698,30 +3698,26 @@ impl VulkanRenderer {
                         .get(&pass.id)
                         .and_then(|p| p.get(name))
                         .or_else(|| pass.params.get(name));
-                    constants[16 + i] = if let Some((_, default, _, _)) =
-                        crate::graph::postprocess_parameter(&pass.module, name)
-                    {
-                        configured
-                            .and_then(|v| v.as_f64())
-                            .map(|v| v as f32)
-                            .unwrap_or(default)
-                    } else if name == "mode" {
-                        match configured.and_then(|v| v.as_str()) {
-                            Some("aces") => 1.,
-                            Some("reinhard") => 0.,
-                            None => configured.and_then(|v| v.as_f64()).unwrap_or(1.) as f32,
-                            Some(other) => {
-                                return Err(VulkanError::Overrides(format!(
-                                    "Unknown tone mapping mode {other}"
-                                )));
+                    constants[16 + i] =
+                        if let Some(spec) = crate::builtin_scalar(&pass.module, name) {
+                            configured.and_then(|v| v.as_f64()).unwrap_or(spec.default) as f32
+                        } else if name == "mode" {
+                            match configured.and_then(|v| v.as_str()) {
+                                Some("aces") => 1.,
+                                Some("reinhard") => 0.,
+                                None => configured.and_then(|v| v.as_f64()).unwrap_or(1.) as f32,
+                                Some(other) => {
+                                    return Err(VulkanError::Overrides(format!(
+                                        "Unknown tone mapping mode {other}"
+                                    )));
+                                }
                             }
-                        }
-                    } else {
-                        configured
-                            .and_then(|v| v.as_f64())
-                            .unwrap_or(if name == "shift" { 0. } else { 1. })
-                            as f32
-                    };
+                        } else {
+                            configured
+                                .and_then(|v| v.as_f64())
+                                .unwrap_or(if name == "shift" { 0. } else { 1. })
+                                as f32
+                        };
                 }
                 if pipeline.bindless_materials {
                     constants[31] = f32::from_bits(materials::FIRST_MATERIAL_ROW);
@@ -5721,8 +5717,8 @@ fn schedule_overrides(
         for (name, value) in params {
             if !pass.manifest.parameters.contains(name)
                 || !value.as_f64().is_some_and(|v| {
-                    if let Some(spec) = crate::graph::postprocess_parameter(&pass.module, name) {
-                        crate::graph::valid_postprocess_parameter(spec, v)
+                    if let Some(spec) = crate::builtin_scalar(&pass.module, name) {
+                        spec.accepts(v)
                     } else {
                         v.is_finite()
                             && v.abs() <= f32::MAX as f64

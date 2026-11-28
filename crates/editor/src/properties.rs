@@ -141,7 +141,7 @@ fn gpu_variant_candidates(
     for node in &graph.nodes {
         let base = match node.module.as_str() {
             "gpu.fxaa" => "antialiasing",
-            "gpu.tonemap" => "tonemap",
+            "gpu.tonemap" | "gpu.camera_tonemap" => "tonemap",
             _ => continue,
         };
         let compatible_command = |command: &module_engine_core::RenderCommand| match command {
@@ -149,7 +149,14 @@ fn gpu_variant_candidates(
                 base == "antialiasing" && pass == &node.id
             }
             module_engine_core::RenderCommand::SetParameter { pass, name, .. } => {
-                base == "tonemap" && pass == &node.id && name == "mode"
+                base == "tonemap"
+                    && pass == &node.id
+                    && name
+                        == if node.module == "gpu.camera_tonemap" {
+                            "tone_curve"
+                        } else {
+                            "mode"
+                        }
             }
             _ => false,
         };
@@ -162,10 +169,34 @@ fn gpu_variant_candidates(
         let id = existing
             .map(|(id, _)| id.clone())
             .unwrap_or_else(|| unused_control_id(&reserved, base, &node.id));
-        let mut group = module_engine_core::default_renderer_exposure(&node.id, &node.id)
-            .variants
-            .remove(base)
-            .unwrap();
+        let mut group = if node.module == "gpu.camera_tonemap" {
+            let curve = node.params.get("tone_curve").and_then(Value::as_f64);
+            module_engine_core::VariantGroup {
+                label: "Tone mapping".into(),
+                default: if curve == Some(1.) { "agx" } else { "aces" }.into(),
+                options: [("aces", "ACES", 0.), ("agx", "AgX", 1.)]
+                    .into_iter()
+                    .map(|(id, label, value)| {
+                        (
+                            id.into(),
+                            module_engine_core::ReadyVariant {
+                                label: label.into(),
+                                commands: vec![module_engine_core::RenderCommand::SetParameter {
+                                    pass: node.id.clone(),
+                                    name: "tone_curve".into(),
+                                    value: json!(value),
+                                }],
+                            },
+                        )
+                    })
+                    .collect(),
+            }
+        } else {
+            module_engine_core::default_renderer_exposure(&node.id, &node.id)
+                .variants
+                .remove(base)
+                .unwrap()
+        };
         if node.module == "gpu.fxaa"
             && node.params.get("enabled").and_then(Value::as_bool) == Some(false)
         {
@@ -237,7 +268,10 @@ pub(super) fn expose_new_gpu_pass(document: &mut GraphDocument, pass_id: &str) {
             document.engine.exposure.variants.insert(id, group);
         }
     }
-    if matches!(node.module.as_str(), "gpu.fxaa" | "gpu.tonemap") {
+    if matches!(
+        node.module.as_str(),
+        "gpu.fxaa" | "gpu.tonemap" | "gpu.camera_tonemap"
+    ) {
         document.engine.initialized = true;
     }
 }
@@ -1032,7 +1066,9 @@ impl Editor {
                 };
                 if let Some(manifest) = manifest {
                     for parameter in manifest.parameters {
+                        let spec = module_engine_vulkan::builtin_scalar(&node.module, &parameter);
                         if (parameter == "mode" && node.module != "gpu.custom")
+                            || spec.is_some_and(|spec| spec.integer)
                             || exposed_targets.contains(&(node.id.clone(), parameter.clone()))
                         {
                             continue;
@@ -1050,15 +1086,16 @@ impl Editor {
                                 .params
                                 .get(&parameter)
                                 .and_then(Value::as_f64)
-                                .unwrap_or(1.0);
+                                .unwrap_or_else(|| spec.map_or(1., |spec| spec.default));
+                            let (min, max) = spec.map_or_else(
+                                || (default.min(0.), default.max(8.)),
+                                |spec| (spec.min, spec.max),
+                            );
                             candidate.engine.exposure.parameters.insert(
                                 id.clone(),
                                 module_engine_core::ExposedParameter {
                                     label: id,
-                                    value_type: PropertyType::Number {
-                                        min: default.min(0.0),
-                                        max: default.max(8.0),
-                                    },
+                                    value_type: PropertyType::Number { min, max },
                                     default: json!(default),
                                     target: module_engine_core::RenderParameterTarget {
                                         pass: node.id.clone(),
@@ -1698,5 +1735,39 @@ mod tests {
                 value: json!(0.),
             }]
         );
+    }
+
+    #[test]
+    fn camera_tonemap_exposes_aces_and_agx_on_its_own_parameter() {
+        let mut document = crate::host::gpu_document(WorldKind::Objects, RenderPath::Forward);
+        let graph = document
+            .root
+            .nodes
+            .iter_mut()
+            .find(|node| node.module == "render.vulkan")
+            .unwrap()
+            .subgraph
+            .as_deref_mut()
+            .unwrap();
+        let tonemap = graph
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == "tonemap")
+            .unwrap();
+        tonemap.module = "gpu.camera_tonemap".into();
+        tonemap.params = json!({"tone_curve": 1.});
+        let variants = gpu_variant_candidates(&document);
+        let group = &variants["tonemap"];
+        assert_eq!(group.default, "agx");
+        for (curve, raw) in [("aces", 0.), ("agx", 1.)] {
+            assert_eq!(
+                group.options[curve].commands,
+                vec![module_engine_core::RenderCommand::SetParameter {
+                    pass: "tonemap".into(),
+                    name: "tone_curve".into(),
+                    value: json!(raw),
+                }]
+            );
+        }
     }
 }
