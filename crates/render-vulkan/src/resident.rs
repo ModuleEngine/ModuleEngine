@@ -27,6 +27,7 @@ pub struct ResidentScene {
     rebuild: bool,
     moved: Vec<usize>,
     changed_groups: HashSet<u64>,
+    shadow_revision: u64,
 }
 
 impl Default for ResidentScene {
@@ -38,6 +39,7 @@ impl Default for ResidentScene {
             rebuild: true,
             moved: Vec::new(),
             changed_groups: HashSet::new(),
+            shadow_revision: 0,
         }
     }
 }
@@ -76,6 +78,9 @@ impl ResidentScene {
                 self.moved.extend(range);
             }
         })?;
+        if changes.is_none_or(|changes| !changes.is_empty()) {
+            self.shadow_revision = self.shadow_revision.wrapping_add(1);
+        }
         if let Some(changes) = changes {
             if !self.rebuild && !incremental_model {
                 self.changed_groups.extend(
@@ -101,6 +106,10 @@ impl ResidentScene {
         self.rebuild = true;
         self.moved.clear();
         self.changed_groups.clear();
+    }
+
+    pub(super) fn shadow_key(&self) -> (u64, u64) {
+        (self.id, self.shadow_revision)
     }
 
     fn accepted(&mut self) {

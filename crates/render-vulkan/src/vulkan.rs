@@ -61,6 +61,10 @@ pub(crate) mod culling;
 pub use culling::{CullingStats, SceneCulling};
 #[path = "lighting.rs"]
 pub(crate) mod lighting;
+#[path = "shadow_projection.rs"]
+mod shadow_projection;
+#[path = "shadows.rs"]
+pub(crate) mod shadows;
 
 #[cfg(feature = "bench")]
 #[path = "meshlet_probe.rs"]
@@ -261,6 +265,7 @@ struct FrameResources {
     staging: Option<Buffer>,
     culling: Option<culling::Frame>,
     lighting: Option<lighting::Frame>,
+    shadows: Option<shadows::Frame>,
 }
 
 /// A graph-owned image's bound Vulkan range, for the synchronous benchmark.
@@ -457,6 +462,7 @@ struct ProducerFlight {
     _pipelines: Vec<Arc<Pipeline>>,
     _culling_pipelines: Option<Arc<culling::Pipelines>>,
     _light_pipeline: Option<Arc<lighting::Pipeline>>,
+    _shadow_pipelines: Option<Arc<shadows::Pipelines>>,
     _context: Arc<DeviceLifetime>,
     size: [usize; 2],
     stats: RenderStats,
@@ -547,6 +553,8 @@ pub struct FrameWork {
     pub material_bc7_images: usize,
     pub punctual_lights: usize,
     pub clustered_local_lights: usize,
+    pub shadow_views: usize,
+    pub shadow_views_redrawn: usize,
     pub material_bc5_images: usize,
     pub material_uploaded_images: usize,
     pub material_upload_bytes: usize,
@@ -691,6 +699,7 @@ pub struct VulkanRenderer {
     gpu_scene: resident::GpuScene,
     culling_pipelines: Option<Arc<culling::Pipelines>>,
     light_pipeline: Option<Arc<lighting::Pipeline>>,
+    shadow_pipelines: Option<Arc<shadows::Pipelines>>,
     #[cfg(any(test, feature = "bench"))]
     exhaustive_light_reference: bool,
     culling_mode: SceneCulling,
@@ -1089,6 +1098,7 @@ impl VulkanRenderer {
                 gpu_scene: resident::GpuScene::default(),
                 culling_pipelines: None,
                 light_pipeline: None,
+                shadow_pipelines: None,
                 culling_mode: SceneCulling::default(),
                 culling_stats: false,
                 #[cfg(feature = "bench")]
@@ -2132,6 +2142,19 @@ impl VulkanRenderer {
                         })
                 }));
             }
+            if pass.shadow_atlas {
+                bindings.push(
+                    vk::DescriptorSetLayoutBinding::default()
+                        .binding(shadows::SHADOW_BINDING)
+                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                        .descriptor_count(1)
+                        .stage_flags(if compute {
+                            vk::ShaderStageFlags::COMPUTE
+                        } else {
+                            vk::ShaderStageFlags::FRAGMENT
+                        }),
+                );
+            }
             if geometry != Geometry::Expanded {
                 let last_binding = if geometry == Geometry::Culled || geometry.meshlets() {
                     5
@@ -2706,6 +2729,10 @@ impl VulkanRenderer {
         let prepare_started = Instant::now();
         self.performance.render_calls += 1;
         self.prepare_for_render(graph, sources)?;
+        let shadow_scene_key = match &input {
+            SceneInput::Retained(source) => Some(source.shadow_key()),
+            _ => None,
+        };
         let scene = input.snapshot()?;
         let mut has_surfaces = false;
         let mut has_blend = false;
@@ -2733,7 +2760,17 @@ impl VulkanRenderer {
         if has_blend {
             plan = plan.with_transparency(&self.resource_root)?;
         }
-        let clustered = has_lights && plan.enable_clustered_lights();
+        let want_shadows = has_lights && scene.lights.iter().any(|light| light.shadows.is_some());
+        let clustered = has_lights && plan.enable_clustered_lights(want_shadows);
+        let light_camera = geometry::camera_constants(camera, width, height);
+        let shadow_plan = if clustered && want_shadows {
+            Some(shadow_projection::Plan::new(&scene.lights, &light_camera)?)
+        } else {
+            None
+        };
+        if shadow_plan.is_some() && self.shadow_pipelines.is_none() {
+            self.shadow_pipelines = Some(Arc::new(shadows::Pipelines::new(self)?));
+        }
         if clustered && self.light_pipeline.is_none() {
             self.light_pipeline = Some(Arc::new(lighting::Pipeline::new(self)?));
         }
@@ -2959,7 +2996,6 @@ impl VulkanRenderer {
         let mut vertex = reused
             .as_mut()
             .and_then(|resources| resources.vertex.take());
-        let light_camera = geometry::camera_constants(camera, width, height);
         let frame_lighting = if clustered {
             Some(lighting::Frame::prepare(
                 self,
@@ -2969,10 +3005,22 @@ impl VulkanRenderer {
                 &scene.lights,
                 &light_camera,
                 [width as u32, height as u32],
+                shadow_plan.as_ref(),
             )?)
         } else {
             None
         };
+        let mut frame_shadows = shadow_plan
+            .map(|plan| {
+                shadows::Frame::prepare(
+                    self,
+                    reused.as_mut().and_then(|r| r.shadows.take()),
+                    scene,
+                    shadow_scene_key,
+                    plan,
+                )
+            })
+            .transpose()?;
         let mut scene_culling = if resident
             .as_ref()
             .is_some_and(|r| r.buffers.culling.is_some())
@@ -3114,7 +3162,12 @@ impl VulkanRenderer {
         let has_grid = frame_lighting
             .as_ref()
             .is_some_and(|frame| frame.local_count() != 0);
-        let extra_scopes = culling_scope + u32::from(has_grid);
+        let shadow_scope = culling_scope + u32::from(has_grid) + 1;
+        let extra_scopes = shadow_scope - 1 + u32::from(frame_shadows.is_some());
+        if let Some(frame) = &frame_shadows {
+            frame_work.shadow_views = frame.view_count();
+            frame_work.shadow_views_redrawn = frame.redrawn_views();
+        }
         if let Some(frame) = &frame_lighting {
             frame_work.punctual_lights = scene.lights.len();
             frame_work.clustered_local_lights = frame.local_count();
@@ -3130,6 +3183,11 @@ impl VulkanRenderer {
                     .map(|_| ("Scene culling".into(), false))
                     .into_iter()
                     .chain(has_grid.then(|| ("Light clustering".into(), false)))
+                    .chain(
+                        frame_shadows
+                            .as_ref()
+                            .map(|frame| ("Shadow atlas".into(), frame.redrawn_views() == 0)),
+                    )
                     .chain(
                         plan.passes
                             .iter()
@@ -3265,6 +3323,20 @@ impl VulkanRenderer {
             )?;
             if let Some(timestamps) = timestamps {
                 timestamps.end(command, 1 + culling_scope);
+            }
+        }
+        if let Some(shadows) = &mut frame_shadows {
+            if let Some(timestamps) = timestamps {
+                timestamps.begin(command, shadow_scope);
+            }
+            shadows.record(
+                &self.device,
+                command,
+                descriptor_pool,
+                self.shadow_pipelines.as_deref().unwrap(),
+            )?;
+            if let Some(timestamps) = timestamps {
+                timestamps.end(command, shadow_scope);
             }
         }
         let mut recorder = graph_record::Recorder {
@@ -3518,6 +3590,17 @@ impl VulkanRenderer {
                                 .buffer_info(std::slice::from_ref(info))
                         },
                     ));
+                }
+                let shadow_info;
+                if pass.shadow_atlas {
+                    shadow_info = [frame_shadows.as_ref().unwrap().descriptor()];
+                    writes.push(
+                        vk::WriteDescriptorSet::default()
+                            .dst_set(set)
+                            .dst_binding(shadows::SHADOW_BINDING)
+                            .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                            .image_info(&shadow_info),
+                    );
                 }
                 let mut constants = light_camera;
                 for (i, name) in pass.manifest.parameters.iter().enumerate() {
@@ -3868,6 +3951,7 @@ impl VulkanRenderer {
             resources.vertex = vertex;
             resources.culling = scene_culling;
             resources.lighting = frame_lighting;
+            resources.shadows = frame_shadows;
             resources
         } else {
             FrameResources {
@@ -3877,6 +3961,7 @@ impl VulkanRenderer {
                 staging: new_staging,
                 culling: scene_culling,
                 lighting: frame_lighting,
+                shadows: frame_shadows,
             }
         };
         let ticket = if direct {
@@ -3926,6 +4011,7 @@ impl VulkanRenderer {
             _pipelines: self.pipelines.values().cloned().collect(),
             _culling_pipelines: self.culling_pipelines.clone(),
             _light_pipeline: self.light_pipeline.clone(),
+            _shadow_pipelines: self.shadow_pipelines.clone(),
             _context: self.context.clone(),
             size: [width, height],
             stats: RenderStats {
@@ -4213,6 +4299,7 @@ mod content_player_tests {
             range: 4.,
             inner_angle_cos: 0.97,
             outer_angle_cos: 0.8,
+            shadows: None,
         };
         let camera = Camera {
             yaw: 0.,
@@ -4328,6 +4415,174 @@ mod content_player_tests {
                 );
                 renderer.set_exhaustive_light_reference(false);
             }
+        }
+    }
+
+    #[test]
+    fn shadow_atlas_projects_all_light_types_and_reuses_unchanged_tiles() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        use module_engine_core::{
+            AlphaMode, LightKind, LightShadows, Material, Mesh, MetallicRoughness, RenderItem,
+            SceneLight, SceneUpdate, identity_matrix,
+        };
+        let quad = |id, x, y, z, radius| RenderItem {
+            id,
+            mesh: Mesh {
+                vertices: vec![
+                    [x - radius, y - radius, z],
+                    [x + radius, y - radius, z],
+                    [x + radius, y + radius, z],
+                    [x - radius, y + radius, z],
+                ],
+                triangles: vec![[0, 1, 2], [0, 2, 3]],
+                ..Default::default()
+            },
+            model: identity_matrix(),
+            color: [255; 4],
+            material: Material::default(),
+        };
+        let receiver = quad(1, 0., 0., 0., 3.);
+        let caster = quad(2, 0., 0., 1.5, 0.45);
+        let camera = Camera {
+            yaw: 0.,
+            pitch: 0.,
+            distance: 6.,
+            target: [0.; 3],
+        };
+        let light = SceneLight {
+            id: 10,
+            kind: LightKind::Directional,
+            position: [-2., 0., 3.5],
+            direction: [0.6, 0., -0.8],
+            color: [1.; 3],
+            intensity: 8.,
+            range: 10.,
+            inner_angle_cos: 0.866,
+            outer_angle_cos: 0.7,
+            shadows: None,
+        };
+        let mut renderer = VulkanRenderer::new().unwrap();
+        renderer.set_detailed_stats(false);
+        for route in [RenderPath::Forward, RenderPath::Deferred] {
+            let graph = default_graph(route);
+            let render = |renderer: &mut VulkanRenderer, resident: &mut ResidentScene| {
+                renderer
+                    .render_scene(
+                        SceneInput::Retained(resident),
+                        camera,
+                        192,
+                        144,
+                        &graph,
+                        &BTreeMap::new(),
+                        &RenderOverrides::default(),
+                    )
+                    .unwrap()
+                    .rgba
+            };
+            for (kind, views) in [
+                (LightKind::Directional, 4),
+                (LightKind::Point, 6),
+                (LightKind::Spot, 1),
+            ] {
+                let mut resident = ResidentScene::default();
+                let unshadowed = SceneLight { kind, ..light };
+                resident
+                    .apply(SceneUpdate::Reset {
+                        revision: 0,
+                        snapshot: SceneSnapshot {
+                            items: vec![receiver.clone(), caster.clone()],
+                            lights: vec![unshadowed],
+                            time: 0.,
+                        },
+                    })
+                    .unwrap();
+                let baseline = render(&mut renderer, &mut resident);
+                let shadowed = SceneLight {
+                    shadows: Some(LightShadows { cache_static: true }),
+                    ..unshadowed
+                };
+                resident
+                    .apply(SceneUpdate::Delta {
+                        base: 0,
+                        revision: 1,
+                        time: 0.,
+                        lights: &[shadowed],
+                        changes: &[],
+                    })
+                    .unwrap();
+                let shadow_image = render(&mut renderer, &mut resident);
+                let work = renderer.last_frame_work().unwrap();
+                assert_eq!(work.shadow_views, views);
+                assert_eq!(work.shadow_views_redrawn, views);
+                let dimmed = shadow_image
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(baseline.as_chunks::<4>().0)
+                    .filter(|(lit, plain)| lit[0].saturating_add(5) < plain[0])
+                    .count();
+                assert!(dimmed > 18, "{route:?} {kind:?}: {dimmed} dimmed pixels");
+                assert_eq!(render(&mut renderer, &mut resident), shadow_image);
+                assert_eq!(renderer.last_frame_work().unwrap().shadow_views_redrawn, 0);
+                let moved = SceneLight {
+                    direction: [-0.6, 0., -0.8],
+                    position: [2., 0., 3.5],
+                    ..shadowed
+                };
+                resident
+                    .apply(SceneUpdate::Delta {
+                        base: 1,
+                        revision: 2,
+                        time: 0.,
+                        lights: &[moved],
+                        changes: &[],
+                    })
+                    .unwrap();
+                assert_ne!(render(&mut renderer, &mut resident), shadow_image);
+                assert_eq!(
+                    renderer.last_frame_work().unwrap().shadow_views_redrawn,
+                    views
+                );
+            }
+            let mut resident = ResidentScene::default();
+            let mut cutout = caster.clone();
+            cutout.material.pbr = Some(MetallicRoughness {
+                alpha_mode: AlphaMode::Mask,
+                ..Default::default()
+            });
+            cutout.material.base_color[3] = 0.;
+            resident
+                .apply(SceneUpdate::Reset {
+                    revision: 0,
+                    snapshot: SceneSnapshot {
+                        items: vec![receiver.clone(), cutout],
+                        lights: vec![light],
+                        time: 0.,
+                    },
+                })
+                .unwrap();
+            let baseline = render(&mut renderer, &mut resident);
+            resident
+                .apply(SceneUpdate::Delta {
+                    base: 0,
+                    revision: 1,
+                    time: 0.,
+                    lights: &[SceneLight {
+                        shadows: Some(LightShadows { cache_static: true }),
+                        ..light
+                    }],
+                    changes: &[],
+                })
+                .unwrap();
+            let shadow = render(&mut renderer, &mut resident);
+            let false_shadow = shadow
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(baseline.as_chunks::<4>().0)
+                .filter(|(lit, plain)| lit[0].saturating_add(5) < plain[0])
+                .count();
+            assert_eq!(false_shadow, 0, "{route:?}");
         }
     }
 
@@ -4834,6 +5089,7 @@ mod content_player_tests {
             range: 6.,
             inner_angle_cos: 1.,
             outer_angle_cos: 0.,
+            shadows: None,
         });
         let lit = renderer
             .render(
@@ -4951,6 +5207,7 @@ fn pipeline_key(pass: &Pass) -> String {
     pass.source.hash(&mut h);
     pass.dependency_hash.hash(&mut h);
     pass.clustered_lights.hash(&mut h);
+    pass.shadow_atlas.hash(&mut h);
     serde_json::to_string(&pass.manifest).unwrap().hash(&mut h);
     format!("{:016x}", h.finish())
 }

@@ -265,7 +265,11 @@ impl CompositionContext {
         // Explicit publication offers new stock Vulkan components even when
         // an older exact profile did not publish their schemas.
         if crate::connected_modules(document).contains("render.vulkan") {
-            for name in [crate::MATERIAL_ASSET_COMPONENT, crate::LIGHT_COMPONENT] {
+            for name in [
+                crate::MATERIAL_ASSET_COMPONENT,
+                crate::LIGHT_COMPONENT,
+                crate::LIGHT_SHADOWS_COMPONENT,
+            ] {
                 if let Some(schema) = self.systems.components().schema(name) {
                     component_schemas.insert(name.into(), SchemaPin::capture(schema)?);
                 }

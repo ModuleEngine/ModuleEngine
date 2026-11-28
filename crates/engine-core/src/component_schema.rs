@@ -746,6 +746,15 @@ pub fn register_builtin_component_schemas(registry: &mut ComponentRegistry) -> R
                 .map_err(|error| format!("Object {} light: {error}", entity.object.id))?;
         settings.validate()
     })?;
+    let mut shadows = schema(
+        crate::LIGHT_SHADOWS_COMPONENT,
+        "scene.extract",
+        json!({"cache_static":true}),
+        vec![("cache_static", PropertyType::Boolean)],
+    );
+    shadows.label = "Light Shadows".into();
+    shadows.fields[0].label = "Cache static shadow maps".into();
+    registry.register(shadows)?;
     Ok(())
 }
 
@@ -901,7 +910,8 @@ mod tests {
                 "material",
                 "mesh",
                 crate::MATERIAL_ASSET_COMPONENT,
-                crate::LIGHT_COMPONENT
+                crate::LIGHT_COMPONENT,
+                crate::LIGHT_SHADOWS_COMPONENT,
             ])
         );
         let active = BTreeSet::from(["material".into()]);

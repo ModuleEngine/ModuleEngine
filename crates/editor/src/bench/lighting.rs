@@ -48,6 +48,7 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
         range: 1.,
         inner_angle_cos: 1.,
         outer_angle_cos: 0.,
+        shadows: None,
     };
     let mut lit = vec![sun];
     lit.extend(points.into_iter().map(|point| SceneLight {

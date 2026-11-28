@@ -192,7 +192,7 @@ impl Layout {
         self.keep_pipeline(result)
     }
 
-    fn keep_pipeline(
+    pub(super) fn keep_pipeline(
         &mut self,
         result: Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)>,
     ) -> Result<vk::Pipeline, VulkanError> {

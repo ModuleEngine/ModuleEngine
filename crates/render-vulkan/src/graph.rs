@@ -73,6 +73,7 @@ pub(crate) struct Pass {
     pub dependency_hash: u64,
     pub params: serde_json::Value,
     pub clustered_lights: bool,
+    pub shadow_atlas: bool,
 }
 impl Pass {
     pub fn resource(&self, name: &str) -> String {
@@ -130,10 +131,11 @@ pub(crate) struct Plan {
 const SURFACE_PAYLOAD: &str = "__surface";
 
 impl Plan {
-    pub fn enable_clustered_lights(&mut self) -> bool {
+    pub fn enable_clustered_lights(&mut self, shadow_atlas: bool) -> bool {
         let mut any = false;
         for pass in &mut self.passes {
             pass.clustered_lights = pass.light_receiver();
+            pass.shadow_atlas = pass.clustered_lights && shadow_atlas;
             any |= pass.clustered_lights;
         }
         any
@@ -268,6 +270,7 @@ impl Plan {
                     dependency_hash,
                     params: serde_json::Value::Null,
                     clustered_lights: false,
+                    shadow_atlas: false,
                 });
             }
         }
@@ -936,6 +939,7 @@ fn build_plan_impl(
             dependency_hash,
             params: node.params.clone(),
             clustered_lights: false,
+            shadow_atlas: false,
         });
     }
     let output = output.ok_or(VulkanError::Graph("GPU frame output missing".into()))?;

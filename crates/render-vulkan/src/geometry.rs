@@ -52,11 +52,22 @@ pub(crate) fn texture_keys(scene: &SceneSnapshot) -> Vec<usize> {
     keys
 }
 pub(crate) fn texture_atlas(scene: &SceneSnapshot) -> Result<TextureAtlas, VulkanError> {
+    pack_texture_atlas(
+        scene
+            .items
+            .iter()
+            .flat_map(|item| texture_sources(&item.material)),
+    )
+}
+
+pub(super) fn pack_texture_atlas<'a>(
+    sources: impl Iterator<Item = &'a Arc<TextureImage>>,
+) -> Result<TextureAtlas, VulkanError> {
     let mut textures = BTreeMap::new();
-    for item in &scene.items {
-        for t in texture_sources(&item.material) {
-            textures.entry(Arc::as_ptr(t) as usize).or_insert(t.clone());
-        }
+    for texture in sources {
+        textures
+            .entry(Arc::as_ptr(texture) as usize)
+            .or_insert_with(|| texture.clone());
     }
     for t in textures.values() {
         let bytes = (t.width as usize)
