@@ -53,6 +53,7 @@ Windows permissions as its daemon.
 | r5-materials | gpu | Offscreen run of the original Khronos helmets, BC7/BC5, and the saved Editor material in the exported Player. |
 | r52-lighting | gpu | Offscreen S4 timestamps and captures with 256 point lights on the reference GPU. |
 | r53-shadows | gpu | Offscreen S4 timestamps and captures with cached and redrawn directional, point and spot shadows. |
+| r54-environment | gpu | Paired Engine and Khronos Viewer captures of pinned helmets under the same HDR environment, plus physical sky images. |
 | window-graph | gpu | Release Player graph probe in a native window with the selected adapter and presentation mode. |
 | bench-once | gpu | S1–S5 diagnostic pass with benchmark artifacts. Three-run repeatability and acceptance require their own benchmark evidence. |
 | queue-probe | gpu | Short diagnostic for ordering and Windows session evidence. It launches no renderer. |
@@ -165,3 +166,10 @@ inside the queue root using the files in the
 their SHA-256 values and stages them in the queue snapshot. The job retains
 its exact Editor, adapter, timestamp report and S4 captures. See the
 [lighting](bench.md#r52-checks) and [shadow](bench.md#r53-checks) measurements.
+
+The `r54-environment` route uses the original helmet fixtures for
+`r5-materials` and the pinned Sample Renderer source and HDR panorama under
+`fixtures/khronos-ibl/35f36a9a5469c6da73dc639fa3f013b11f8398d1`.
+Install the official Node dependencies from its package lock in that fixture.
+The route builds the Engine and the reference, captures Chrome and Vulkan
+frames offscreen and retains their [comparison](bench.md#r54-checks).
