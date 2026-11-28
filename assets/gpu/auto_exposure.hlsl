@@ -38,7 +38,8 @@ void main(uint3 pixel : SV_DispatchThreadID, uint3 thread : SV_GroupThreadID, ui
             float desired = clamp(log2(settings.x) - logLuminance[0] / 256.0, -settings.z, settings.z);
             if (config.values[3].z > 0.5) {
                 float weight = 1.0 - exp2(-config.values[3].x / settings.y);
-                desired = lerp(exposureHistory[0], desired, weight);
+                float boundedHistory = clamp(exposureHistory[0], -settings.z, settings.z);
+                desired = lerp(boundedHistory, desired, weight);
             }
             exposureHistory[0] = desired;
         }
