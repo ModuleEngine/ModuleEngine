@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const LIGHT_COMPONENT: &str = "light";
+pub const LIGHT_SHADOWS_COMPONENT: &str = "light_shadows";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -10,6 +11,12 @@ pub enum LightKind {
     Directional,
     Point,
     Spot,
+}
+
+/// Opt-in shadow settings on an entity that publishes a light.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct LightShadows {
+    pub cache_static: bool,
 }
 
 /// World-space light for a completed render snapshot. The direction follows
@@ -26,6 +33,8 @@ pub struct SceneLight {
     pub range: f32,
     pub inner_angle_cos: f32,
     pub outer_angle_cos: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadows: Option<LightShadows>,
 }
 
 #[derive(Deserialize)]
@@ -55,7 +64,12 @@ impl LightSettings {
         Ok(())
     }
 
-    fn scene_light(self, id: u64, model: [[f32; 4]; 4]) -> SceneLight {
+    fn scene_light(
+        self,
+        id: u64,
+        model: [[f32; 4]; 4],
+        shadows: Option<LightShadows>,
+    ) -> SceneLight {
         let direction = [-model[0][2], -model[1][2], -model[2][2]];
         let length_sq = direction.into_iter().map(|v| v * v).sum::<f32>();
         let direction = if length_sq > 0. && length_sq.is_finite() {
@@ -73,6 +87,7 @@ impl LightSettings {
             range: self.range,
             inner_angle_cos: self.inner_angle_degrees.to_radians().cos(),
             outer_angle_cos: self.outer_angle_degrees.to_radians().cos(),
+            shadows,
         }
     }
 }
@@ -101,7 +116,11 @@ impl EcsWorld {
                     .get(&id)
                     .copied()
                     .unwrap_or_else(|| self.render_model(id, &mut models));
-                Some(light.scene_light(id, model))
+                let shadows = self
+                    .decode_component::<LightShadows>(id, LIGHT_SHADOWS_COMPONENT)
+                    .ok()
+                    .flatten();
+                Some(light.scene_light(id, model, shadows))
             })
             .collect()
     }
@@ -158,6 +177,16 @@ mod tests {
         assert_eq!(light.position, [4., 2., 1.]);
         assert_eq!(light.direction, [0., 0., -1.]);
         assert!(light.inner_angle_cos > light.outer_angle_cos);
+        assert_eq!(light.shadows, None);
+        world
+            .insert_component(2, LIGHT_SHADOWS_COMPONENT, json!({"cache_static":true}))
+            .unwrap();
+        assert_eq!(
+            world.snapshot().lights[0].shadows,
+            Some(LightShadows { cache_static: true })
+        );
+        world.remove_component(2, LIGHT_SHADOWS_COMPONENT).unwrap();
+        assert_eq!(world.snapshot().lights[0].shadows, None);
         world.remove_component(2, LIGHT_COMPONENT).unwrap();
         assert!(world.snapshot().lights.is_empty());
         assert_eq!(world.snapshot().items.len(), 2);

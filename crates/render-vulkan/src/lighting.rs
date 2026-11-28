@@ -65,6 +65,7 @@ impl Frame {
         lights: &[SceneLight],
         camera: &[f32; 32],
         size: [u32; 2],
+        shadows: Option<&super::shadow_projection::Plan>,
     ) -> Result<Self, VulkanError> {
         if lights.len() > MAX_LIGHTS {
             return Err(VulkanError::Resource(format!(
@@ -89,12 +90,15 @@ impl Frame {
             ]
             .map(f32::from_bits),
         );
-        rows.push([size[0], size[1], words, 0].map(f32::from_bits));
-        for light in directional.chain(
+        let record_end = 2 + lights.len() * 4;
+        let shadow_table = shadows.map_or(0, |_| record_end as u32);
+        rows.push([size[0], size[1], words, shadow_table].map(f32::from_bits));
+        let order = directional.chain(
             lights
                 .iter()
                 .filter(|light| light.kind != LightKind::Directional),
-        ) {
+        );
+        for light in order.clone() {
             let position = light.position;
             let local = std::array::from_fn::<_, 3, _>(|i| position[i] - camera[i]);
             let view = [4, 8, 12].map(|start| {
@@ -122,6 +126,22 @@ impl Frame {
                 [x, y, z, light.outer_angle_cos],
                 [view[0], view[1], view[2], light.range],
             ]);
+        }
+        if let Some(plan) = shadows {
+            let view_base = record_end + lights.len();
+            rows.extend(order.map(|light| {
+                let row = plan
+                    .light_views
+                    .get(&light.id)
+                    .map_or(0, |&index| view_base + index * 6);
+                [f32::from_bits(row as u32), 0., 0., 0.]
+            }));
+            for view in &plan.views {
+                rows.extend(view.clip);
+                let [x, y] = view.tile.offset;
+                rows.push([x as f32, y as f32, view.tile.size as f32, 0.]);
+                rows.push([view.blend[0], view.blend[1], 0., 0.]);
+            }
         }
         let bytes = std::mem::size_of_val(rows.as_slice());
         let grid_bytes =

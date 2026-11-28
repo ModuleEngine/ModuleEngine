@@ -1136,6 +1136,8 @@ const NATIVE_FILES: &[&str] = &[
     "assets/gpu/surface_material.hlsli",
     "assets/gpu/cluster_lights.hlsli",
     "assets/gpu/cluster_lights.hlsl",
+    "assets/gpu/shadow_depth.hlsl",
+    "assets/gpu/shadow_surface.hlsli",
     "crates/render-vulkan/src/lighting.rs",
     "assets/gpu/fullscreen.hlsl",
     "assets/gpu/depth_normal.hlsl",
