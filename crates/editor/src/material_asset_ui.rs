@@ -105,7 +105,8 @@ impl MaterialDraft {
                 let width = (ctx.content_rect().width() - 40.).clamp(160., 460.);
                 ui.set_width(width);
                 ui.heading("Edit material");
-                ui.add(egui::Label::new(&self.path).wrap());
+                ui.add(egui::Label::new(&self.path).truncate())
+                    .on_hover_text(&self.path);
                 if stale {
                     ui.colored_label(
                         egui::Color32::LIGHT_RED,
@@ -128,7 +129,7 @@ impl MaterialDraft {
                     ui.horizontal_top(|ui| {
                         ui.allocate_ui_with_layout(egui::vec2(preview_width, 0.), column, |ui| {
                             ui.set_width(preview_width);
-                            self.preview.show(ui, preview_width);
+                            self.preview.show(ui, preview_width.min(body_height));
                         });
                         ui.allocate_ui_with_layout(egui::vec2(fields_width, 0.), column, |ui| {
                             ui.set_width(fields_width);
@@ -274,6 +275,7 @@ fn edit_fields(ui: &mut egui::Ui, value: &mut Value, tiles: &[AssetTile]) {
         egui::ComboBox::from_id_salt(field)
             .selected_text(&selected)
             .width(ui.available_width())
+            .truncate()
             .show_ui(ui, |ui| {
                 let inherit = value[field].is_null();
                 if ui.selectable_label(inherit, "Inherited").clicked() && !inherit {
@@ -287,7 +289,9 @@ fn edit_fields(ui: &mut egui::Ui, value: &mut Value, tiles: &[AssetTile]) {
                         value[field] = json!(tile.path);
                     }
                 }
-            });
+            })
+            .response
+            .on_hover_text(selected);
     }
 }
 
