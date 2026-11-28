@@ -2803,7 +2803,7 @@ impl VulkanRenderer {
             (has_lights || has_environment) && plan.enable_clustered_lights(want_shadows);
         let environment_active = clustered && has_environment;
         if environment_active {
-            plan = plan.with_environment()?;
+            plan = plan.with_environment(&self.resource_root)?;
         }
         let indexed_lights = if environment_active {
             self.capabilities.environment_indexed_materials

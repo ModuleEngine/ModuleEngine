@@ -1814,14 +1814,17 @@ fn import_resource_transaction<T>(
         .to_ascii_lowercase();
     if !matches!(
         extension.as_str(),
-        "glb" | "gltf" | "png" | "jpg" | "jpeg" | "wav"
+        "glb" | "gltf" | "png" | "jpg" | "jpeg" | "hdr" | "wav"
     ) {
-        return Err("Supported formats: glTF/GLB, PNG/JPEG, and WAV".into());
+        return Err("Supported formats: glTF/GLB, PNG/JPEG, Radiance HDR, and WAV".into());
     }
     if extension == "wav"
         && (bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE")
     {
         return Err("Expected a RIFF WAV file".into());
+    }
+    if extension == "hdr" {
+        module_engine_content::decode_panorama(bytes.as_slice())?;
     }
     let root = root.canonicalize().map_err(|error| error.to_string())?;
     let parent = root.join(&folder);
@@ -1864,7 +1867,7 @@ fn import_resource_transaction<T>(
             "png" | "jpg" | "jpeg" => {
                 library.import_texture(source, &format!("{directory}/{name}"))
             }
-            "wav" => AssetWorkspace::new(&root, Vec::<String>::new())?
+            "hdr" | "wav" => AssetWorkspace::new(&root, Vec::<String>::new())?
                 .write_new_file(&format!("{directory}/{name}"), &bytes),
             _ => unreachable!(),
         }?;

@@ -1274,6 +1274,13 @@ impl GameHost {
                     {
                         content.load_model(path)?;
                     }
+                    if context.active_components.is_some_and(|components| {
+                        components.contains(module_engine_core::ENVIRONMENT_COMPONENT)
+                    }) {
+                        content.validate_environment_component(
+                            e.components.get(module_engine_core::ENVIRONMENT_COMPONENT),
+                        )?;
+                    }
                 }
             }
         }
@@ -1445,7 +1452,7 @@ impl GameHost {
         };
         let old_assets =
             module_engine_project::AssetManifest::from_value(&self.document.asset_manifest)?;
-        let mut staged_content = if assets.asset_paths() != old_assets.asset_paths() {
+        let mut staged_content = if assets.assets != old_assets.assets {
             let mut content = ContentLibrary::new(&self.root)?;
             content.set_asset_paths(assets.asset_paths());
             Some(content)
@@ -1510,6 +1517,16 @@ impl GameHost {
                             .components
                             .get(module_engine_core::MATERIAL_ASSET_COMPONENT),
                     )?;
+                    if activity
+                        .components
+                        .contains(module_engine_core::ENVIRONMENT_COMPONENT)
+                    {
+                        content.validate_environment_component(
+                            entity
+                                .components
+                                .get(module_engine_core::ENVIRONMENT_COMPONENT),
+                        )?;
+                    }
                 }
             }
         }
@@ -1846,26 +1863,10 @@ impl GameHost {
         content: &mut ContentLibrary,
         world: &module_engine_core::EcsWorld,
     ) -> Result<Option<module_engine_core::RenderEnvironment>, String> {
-        use module_engine_core::{EnvironmentKind, EnvironmentSource, RenderEnvironment};
-        let Some(settings) = world.environment_settings() else {
-            return Ok(None);
-        };
-        let source = match settings.kind {
-            EnvironmentKind::PhysicalSky => EnvironmentSource::PhysicalSky(settings.sky),
-            EnvironmentKind::Panorama => EnvironmentSource::Panorama(
-                content.load_panorama(
-                    settings
-                        .panorama
-                        .as_deref()
-                        .ok_or("Environment needs a .hdr asset")?,
-                )?,
-            ),
-        };
-        Ok(Some(RenderEnvironment {
-            source,
-            intensity: settings.intensity,
-            rotation_degrees: settings.rotation_degrees,
-        }))
+        world
+            .environment_settings()
+            .map(|settings| content.prepare_environment(settings))
+            .transpose()
     }
 
     fn enrich_items(

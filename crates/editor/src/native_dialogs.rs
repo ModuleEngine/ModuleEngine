@@ -495,9 +495,13 @@ mod platform {
                 &[("ModuleEngine project (*.json)", "*.json")]
             }
             DialogKind::ImportAsset => &[
-                ("Supported assets", "*.gltf;*.glb;*.png;*.jpg;*.jpeg;*.wav"),
+                (
+                    "Supported assets",
+                    "*.gltf;*.glb;*.png;*.jpg;*.jpeg;*.hdr;*.wav",
+                ),
                 ("3D models (*.gltf;*.glb)", "*.gltf;*.glb"),
                 ("Textures (*.png;*.jpg;*.jpeg)", "*.png;*.jpg;*.jpeg"),
+                ("Radiance panoramas (*.hdr)", "*.hdr"),
                 ("Audio (*.wav)", "*.wav"),
             ],
         };

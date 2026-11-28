@@ -925,6 +925,11 @@ fn prepare_files(
     let manifest = AssetManifest::from_value(&document.asset_manifest)?;
     let mut library = ContentLibrary::new(asset_root)?;
     library.set_asset_paths(manifest.asset_paths());
+    let composition = crate::host::composition_at(backend_root)?;
+    let environment_active = composition
+        .activity(document)?
+        .components
+        .contains(module_engine_core::ENVIRONMENT_COMPONENT);
     let mut models = vec![];
     let mut assets = BTreeSet::new();
     for reference in crate::host::component_asset_references(document, backend_root)? {
@@ -947,9 +952,15 @@ fn prepare_files(
                     .get(module_engine_core::MATERIAL_ASSET_COMPONENT),
             )?,
         );
+        if environment_active {
+            library.validate_environment_component(
+                entity
+                    .components
+                    .get(module_engine_core::ENVIRONMENT_COMPONENT),
+            )?;
+        }
     }
     assets.extend(library.dependencies(models)?);
-    let composition = crate::host::composition_at(backend_root)?;
     for contribution in composition
         .systems
         .active_game_contributions(&game.execution)

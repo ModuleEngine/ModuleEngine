@@ -286,7 +286,7 @@ impl Plan {
     }
 
     /// Fill background pixels before stock transparency or a linear-color consumer.
-    pub fn with_environment(&self) -> Result<Self, VulkanError> {
+    pub fn with_environment(&self, root: &std::path::Path) -> Result<Self, VulkanError> {
         let mut plan = Self {
             output: self.output.clone(),
             passes: Vec::new(),
@@ -316,7 +316,8 @@ impl Plan {
                     id.push('_');
                 }
                 routed.insert(color.clone(), format!("{id}.color"));
-                plan.passes.push(environment_sky_pass(id, color, depth));
+                plan.passes
+                    .push(environment_sky_pass(root, id, color, depth)?);
             }
         }
         if let Some(sky) = routed.get(&plan.output) {
@@ -329,7 +330,14 @@ impl Plan {
     }
 }
 
-pub(crate) fn environment_sky_pass(id: String, color: String, depth: String) -> Pass {
+pub(crate) fn environment_sky_pass(
+    root: &std::path::Path,
+    id: String,
+    color: String,
+    depth: String,
+) -> Result<Pass, VulkanError> {
+    let source = include_str!("../../../assets/gpu/environment_sky.hlsl");
+    let dependency_hash = crate::compiler::dependency_fingerprint_at(root, source)?;
     let manifest = manifest(
         "compute",
         vec![
@@ -355,18 +363,18 @@ pub(crate) fn environment_sky_pass(id: String, color: String, depth: String) -> 
         .cloned()
         .zip([color, depth])
         .collect();
-    Pass {
+    Ok(Pass {
         id,
         module: "gpu.internal_sky".into(),
         manifest,
         inputs,
-        source: include_str!("../../../assets/gpu/environment_sky.hlsl").into(),
-        dependency_hash: 0,
+        source: source.into(),
+        dependency_hash,
         params: serde_json::Value::Null,
         clustered_lights: false,
         shadow_atlas: false,
         environment: true,
-    }
+    })
 }
 fn resource(name: &str, format: &str, semantic: &str, access: &str) -> ResourceSpec {
     ResourceSpec {
