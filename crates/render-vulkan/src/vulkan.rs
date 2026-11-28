@@ -2762,6 +2762,16 @@ impl VulkanRenderer {
         }
         let want_shadows = has_lights && scene.lights.iter().any(|light| light.shadows.is_some());
         let clustered = has_lights && plan.enable_clustered_lights(want_shadows);
+        let indexed_lights = if want_shadows {
+            self.capabilities.shadowed_indexed_materials
+        } else {
+            self.capabilities.clustered_indexed_materials
+        };
+        let resident_lights = if want_shadows {
+            self.capabilities.shadowed_resident_scene
+        } else {
+            self.capabilities.clustered_resident_scene
+        };
         let light_camera = geometry::camera_constants(camera, width, height);
         let shadow_plan = if clustered && want_shadows {
             Some(shadow_projection::Plan::new(&scene.lights, &light_camera)?)
@@ -2785,12 +2795,12 @@ impl VulkanRenderer {
                 self.prepare_pipeline(
                     pass,
                     key.clone(),
-                    !pass.clustered_lights || self.capabilities.clustered_indexed_materials,
+                    !pass.clustered_lights || indexed_lights,
                     Geometry::Expanded,
                 )?;
                 if pass.resident_geometry()
                     && self.capabilities.resident_scene
-                    && (!clustered || self.capabilities.clustered_resident_scene)
+                    && (!clustered || resident_lights)
                 {
                     self.prepare_pipeline(
                         pass,
@@ -2870,7 +2880,7 @@ impl VulkanRenderer {
         let resident = match &input {
             SceneInput::Retained(source)
                 if self.capabilities.resident_scene
-                    && (!clustered || self.capabilities.clustered_resident_scene)
+                    && (!clustered || resident_lights)
                     && active_passes().any(Pass::geometry)
                     && active_passes()
                         .filter(|pass| pass.geometry())
@@ -2887,10 +2897,7 @@ impl VulkanRenderer {
         let objects = scene.items.len();
         let wants_indexed =
             self.material_layout.is_some() && active_passes().any(Pass::has_bindless_variant);
-        let indexed = if resident.is_none()
-            && wants_indexed
-            && (!clustered || self.capabilities.clustered_indexed_materials)
-        {
+        let indexed = if resident.is_none() && wants_indexed && (!clustered || indexed_lights) {
             self.prepare_materials(scene)?
         } else {
             None
@@ -4425,7 +4432,7 @@ mod content_player_tests {
             AlphaMode, LightKind, LightShadows, Material, Mesh, MetallicRoughness, RenderItem,
             SceneLight, SceneUpdate, identity_matrix,
         };
-        let quad = |id, x, y, z, radius| RenderItem {
+        let quad = |id, x: f32, y: f32, z: f32, radius: f32| RenderItem {
             id,
             mesh: Mesh {
                 vertices: vec![
