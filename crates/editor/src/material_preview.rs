@@ -25,6 +25,11 @@ pub(crate) struct MaterialPreview {
 }
 
 impl MaterialPreview {
+    #[cfg(feature = "verification")]
+    pub(crate) fn has_texture(&self) -> bool {
+        self.texture.is_some()
+    }
+
     pub(crate) fn new(backend: PathBuf) -> Self {
         Self {
             backend,

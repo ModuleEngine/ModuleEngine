@@ -51,6 +51,7 @@ Windows permissions as its daemon.
 | quick, contracts, clippy, native, package | gpu | Named verification profile and its own scope, logs and reports. |
 | render | gpu | Offscreen profile with required capabilities, including retained Host and Vulkan checks. |
 | r5-materials | gpu | Offscreen run of the original Khronos helmets, BC7/BC5, and the saved Editor material in the exported Player. |
+| r56-material-window | gpu | Windows Editor captures before and after opening the material preview through the Assets context menu on the disposable Khronos project. |
 | r52-lighting | gpu | Offscreen S4 timestamps and captures with 256 point lights on the reference GPU. |
 | r53-shadows | gpu | Offscreen S4 timestamps and captures with cached and redrawn directional, point and spot shadows. |
 | r54-environment | gpu | Paired Engine and Khronos Viewer captures of pinned helmets under the same HDR environment, plus physical sky images. |
