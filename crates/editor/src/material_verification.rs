@@ -129,7 +129,7 @@ pub fn run(source: &Path, fixtures: &Path, output: &Path) -> Result<Value, Strin
     if !editor.save_workflow() {
         return Err(editor.status.clone());
     }
-    let lighting = edit_light_in_retained_preview(&mut editor, output)?;
+    let lighting = edit_light_in_retained_preview(&mut editor, &output)?;
 
     let mut captures = Vec::new();
     for (label, roughness) in [("before", 0.95), ("after", 0.12)] {
