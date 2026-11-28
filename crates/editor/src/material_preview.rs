@@ -102,16 +102,21 @@ impl MaterialPreview {
         }
     }
 
-    pub(crate) fn show(&self, ui: &mut egui::Ui, edge: f32) {
+    pub(crate) fn show(&self, ui: &mut egui::Ui, edge: f32) -> egui::Rect {
         let size = egui::Vec2::splat(edge);
         if let Some(texture) = &self.texture {
             ui.image((texture.id(), size))
-                .on_hover_text("Material sphere under studio lighting");
+                .on_hover_text("Material sphere under studio lighting")
+                .rect
         } else {
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             ui.painter()
                 .rect_filled(rect, 4., ui.visuals().extreme_bg_color);
+            rect
         }
+    }
+
+    pub(crate) fn show_status(&self, ui: &mut egui::Ui) {
         if self.pending {
             ui.horizontal(|ui| {
                 ui.spinner();
