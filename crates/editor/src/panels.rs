@@ -124,11 +124,10 @@ impl Editor {
                     self.set_custom_shader_template(&node.id, true);
                 }
             });
-        } else if ui.button("Replace with editable Custom HLSL").clicked()
-            && let (Some(source), Some(mut manifest)) = (
-                module_engine_vulkan::builtin_hlsl_source(&node.module),
-                module_engine_vulkan::builtin_manifest(&node.module),
-            )
+        } else if let (Some(source), Some(mut manifest)) = (
+            module_engine_vulkan::builtin_hlsl_source(&node.module),
+            module_engine_vulkan::builtin_manifest(&node.module),
+        ) && ui.button("Replace with editable Custom HLSL").clicked()
         {
             if manifest.stage == "raster" {
                 manifest.vertex_entry = Some("mainVS".into());

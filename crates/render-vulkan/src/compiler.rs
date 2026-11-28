@@ -1145,8 +1145,8 @@ pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<
             32 if a.len() >= 3 => {
                 pointer_types.insert(a[0], a[2]);
             }
-            59 if a.len() >= 2 => {
-                variables.insert(a[1], a[0]);
+            59 if a.len() >= 3 => {
+                variables.insert(a[1], (a[0], a[2]));
             }
             22 if a.len() >= 2 && a[1] == 32 => {
                 float_types.insert(a[0]);
@@ -1178,7 +1178,20 @@ pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<
         } else {
             0
         };
+    let history_binding = (!vertex && pass.module == crate::graph::AUTO_EXPOSURE)
+        .then_some(crate::graph::EXPOSURE_HISTORY_BINDING);
+    let mut history_found = false;
     for (id, binding) in &bindings {
+        if Some(*binding) == history_binding && sets.get(id) == Some(&0) {
+            if history_found || !variables.get(id).is_some_and(|(_, class)| *class == 12) {
+                return Err(ShaderError::ShaderInterface(format!(
+                    "Pass {} needs exactly one exposure history storage buffer",
+                    pass.id
+                )));
+            }
+            history_found = true;
+            continue;
+        }
         if sets.get(id) != Some(&0) || *binding as usize >= expected {
             return Err(ShaderError::ShaderInterface(format!(
                 "Pass {} shader binding set={:?}, binding={} outside declared resources",
@@ -1187,9 +1200,12 @@ pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<
                 binding
             )));
         }
-        let type_id = variables.get(id).and_then(|v| pointer_types.get(v)).ok_or(
-            ShaderError::ShaderInterface("Shader resource is not a declared image".into()),
-        )?;
+        let type_id = variables
+            .get(id)
+            .and_then(|(pointer, _)| pointer_types.get(pointer))
+            .ok_or(ShaderError::ShaderInterface(
+                "Shader resource is not a declared image".into(),
+            ))?;
         let (sampled, format, component, dimension, arrayed, multisampled) = image_types
             .get(type_id)
             .ok_or(ShaderError::ShaderInterface(
@@ -1230,6 +1246,12 @@ pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<
                 )));
             }
         }
+    }
+    if history_binding.is_some() && !history_found {
+        return Err(ShaderError::ShaderInterface(format!(
+            "Pass {} lacks its exposure history storage buffer",
+            pass.id
+        )));
     }
     if pass.manifest.stage == "compute" && !vertex {
         for binding in images.len()..expected {
