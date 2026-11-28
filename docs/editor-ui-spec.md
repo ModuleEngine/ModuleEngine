@@ -234,6 +234,10 @@ hover as the only way to discover a critical error or destructive consequence.
 Coordinates below are relative to the **image content rectangle**, after the
 32-point pane header. They do not reserve another full-width Scene tool row.
 
+With Play stopped, edit a Light component in Scene Inspector. The accepted
+value updates the authored Scene preview. Use **Frame timings** in Game to see
+the GPU cost of each measured pass of the displayed frame.
+
 | Group | Geometry and placement |
 | --- | --- |
 | Transform rail | Left/top inset 8; width 44 = padding 4 + hit box 36 + padding 4. Three buttons, gap 4: total height 124. Glyphs 20, vertically centred. |
