@@ -264,6 +264,11 @@ view/roughness-dependent split sum. Both Forward and Deferred use these
 resources in linear light, with material occlusion and emissive preserved.
 The sky pass fills uncovered pixels before alpha blending and tone mapping.
 
+The [Khronos regression check](bench.md#r54-checks) applies the 4% core glTF
+image tolerance independently to DamagedHelmet and FlightHelmet in Forward
+and Deferred. It also records FlightHelmet with the reference lens transmission
+active as a separate diagnostic.
+
 The physical sky integrates single Rayleigh and aerosol scattering in an
 Earth-scale atmosphere, including sunlight attenuation and a solar disc.
 Elevation, azimuth and turbidity are editable. This approximation uses a

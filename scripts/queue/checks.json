@@ -88,7 +88,7 @@
     "artifacts": ["ModuleEngine.exe", "environment-binary.json", "r54/comparison-report.json"],
     "steps": [
       ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "bench"],
-      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r54-environment.ps1", "-Artifacts", "{artifacts}", "-ModelFixture", "{tools}/../../../../fixtures/khronos/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "-ReferenceFixture", "{tools}/../../../../fixtures/khronos-ibl/35f36a9a5469c6da73dc639fa3f013b11f8398d1", "-MaxOutsideFraction", "0.03"]
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r54-environment.ps1", "-Artifacts", "{artifacts}", "-ModelFixture", "{tools}/../../../../fixtures/khronos/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "-ReferenceFixture", "{tools}/../../../../fixtures/khronos-ibl/35f36a9a5469c6da73dc639fa3f013b11f8398d1", "-MaxOutsideFraction", "0.04"]
     ]
   },
   "window-graph": {

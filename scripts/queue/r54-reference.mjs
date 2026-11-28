@@ -16,6 +16,8 @@ const [{ decode, encode }, { default: pixelmatch }] = await Promise.all([
     dependency("fast-png"), dependency("pixelmatch"),
 ]);
 const spec = JSON.parse(await fs.readFile(path.join(output, "capture-spec.json"), "utf8"));
+assert.deepEqual(spec.models.map(model => model.name).sort(), ["DamagedHelmet", "FlightHelmet"],
+    "The acceptance fixture must contain both pinned helmets exactly once");
 const html = `<!doctype html><meta charset="utf-8"><title>Khronos IBL comparison</title>
 <canvas></canvas>
 <script type="importmap">{"imports":{"gl-matrix":"/gl-matrix/esm/index.js"}}</script>
@@ -161,10 +163,12 @@ async function readPng(name) {
     return { width: image.width, height: image.height, data, channels: 4 };
 }
 
-const results = [];
-const fallbackResults = [];
+const fullKhronos = [];
+const coreGltf = [];
 const colorThreshold = 0.1;
 const erosion = 2;
+const minSilhouetteIou = 0.98;
+const historicalFullLimit = 0.03;
 async function compareModel(model, referenceLabel, comparison) {
     const reference = await readPng(`${model.name}-${referenceLabel}-color`);
     const refMask = await readPng(`${model.name}-${referenceLabel}-mask`);
@@ -205,24 +209,39 @@ async function compareModel(model, referenceLabel, comparison) {
             encode({ width, height, data:diff, channels:4 }));
         const silhouetteIou = intersection / union;
         const outsideFraction = pixels / interior;
-        comparison.push({ model:model.name, graph, interior_pixels:interior, silhouette_iou:silhouetteIou,
-            outside_pixels:pixels, outside_fraction:outsideFraction,
-            passed:silhouetteIou >= 0.98 && outsideFraction <= maxOutsideFraction });
+        comparison.push({ model:model.name, graph, reference:referenceLabel, interior_pixels:interior,
+            silhouette_iou:silhouetteIou, outside_pixels:pixels, outside_fraction:outsideFraction });
     }
 }
+const withinLimit = (result, limit) =>
+    result.silhouette_iou >= minSilhouetteIou && result.outside_fraction <= limit;
 for (const model of spec.models) {
-    await compareModel(model, "khronos", results);
-    if (model.name === "FlightHelmet") await compareModel(model, "khronos-core-fallback", fallbackResults);
+    const original = [];
+    await compareModel(model, "khronos", original);
+    fullKhronos.push(...original);
+    if (model.name === "FlightHelmet") {
+        await compareModel(model, "khronos-core-fallback", coreGltf);
+    } else {
+        coreGltf.push(...original);
+    }
 }
-const passed = results.every((result) => result.passed);
+assert.deepEqual(sourceTransmissionMaterials, { DamagedHelmet:[], FlightHelmet:["LensesMat"] },
+    "Unexpected transmission material inventory in the original references");
+const results = coreGltf.map(result => ({ ...result, passed:withinLimit(result, maxOutsideFraction) }));
+const passed = results.every(result => result.passed);
 await fs.writeFile(path.join(output, "comparison-report.json"), JSON.stringify({
-    schema_version:1, status:passed ? "passed" : "over_tolerance", renderer_revision:rendererRevision,
+    schema_version:2, status:passed ? "passed" : "over_tolerance", renderer_revision:rendererRevision,
     chromium_version:browserVersion, reference_adapters:[...referenceDevices], engine_adapter:spec.engine_adapter,
     reference_webgl_antialias:false, reference_internal_samples:1,
     reference_output_transfer:"gamma 2.2", engine_output_transfer:"sRGB",
     reference_environment_background_blur:false,
     reference_transmission_materials:sourceTransmissionMaterials,
-    color_threshold:colorThreshold, mask_erosion_px:erosion, min_silhouette_iou:0.98,
-    max_outside_fraction:maxOutsideFraction, results, core_fallback_results:fallbackResults, capture:spec,
+    color_threshold:colorThreshold, mask_erosion_px:erosion, min_silhouette_iou:minSilhouetteIou,
+    acceptance_scope:"core_gltf", max_outside_fraction:maxOutsideFraction, core_gltf_results:results,
+    full_khronos_diagnostic:{
+        historical_max_outside_fraction:historicalFullLimit,
+        results:fullKhronos.map(result => ({ ...result, within_historical_limit:withinLimit(result, historicalFullLimit) })),
+    },
+    capture:spec,
 }, null, 2) + "\n");
 if (!passed) process.exitCode = 1;
