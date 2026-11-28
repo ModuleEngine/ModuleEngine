@@ -837,6 +837,14 @@ fn run() -> Result<(), String> {
         .with_inner_size(initial_size)
         .with_min_inner_size([320.0, 240.0])
         .with_clamp_size_to_monitor_size(true);
+    #[cfg(feature = "verification")]
+    let viewport = if capture_geometry.is_some()
+        && std::env::var_os("MODULE_ENGINE_CAPTURE_MATERIAL").is_some()
+    {
+        viewport.with_active(false)
+    } else {
+        viewport
+    };
     let open_custom = std::env::var_os("MODULE_ENGINE_SHOW_CUSTOM").is_some();
     module_engine_native_ui::run(
         distribution.package_root.clone(),

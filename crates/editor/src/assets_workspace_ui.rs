@@ -96,6 +96,29 @@ pub struct AssetsWorkbench {
     material_draft: Option<MaterialDraft>,
 }
 impl AssetsWorkbench {
+    #[cfg(feature = "verification")]
+    pub(super) fn capture_material_target(&self, menu: bool) -> Option<egui::Rect> {
+        if self.scan.is_some() {
+            return None;
+        }
+        let tile = self
+            .tiles
+            .iter()
+            .find(|tile| tile.path == "assets/Helmet surface.material")?;
+        let prefix = if menu { "material-context" } else { "asset" };
+        let key = format!("{prefix}:{}", tile.id);
+        self.browsers
+            .values()
+            .find_map(|browser| browser.hit_targets.get(&key).copied())
+    }
+
+    #[cfg(feature = "verification")]
+    pub(super) fn capture_material_ready(&self) -> bool {
+        self.material_draft
+            .as_ref()
+            .is_some_and(MaterialDraft::has_preview)
+    }
+
     pub(super) fn reveal_source(&mut self, key: (String, u64), id: &str, path: &str) {
         let browser = self.browsers.entry(key).or_default();
         browser.selected = Some(id.into());

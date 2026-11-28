@@ -133,12 +133,24 @@ pub struct Workflow {
     menu_rects: BTreeMap<String, egui::Rect>,
     #[cfg(feature = "verification")]
     capture_menu: Option<String>,
+    #[cfg(feature = "verification")]
+    capture_material: Option<MaterialCapture>,
     asset_history: BTreeMap<u64, AssetOperationRecord>,
     #[cfg(test)]
     picker_result: Option<Result<Option<PathBuf>, String>>,
     #[cfg(test)]
     picker_requests: Vec<(DialogPurpose, PathBuf)>,
 }
+
+#[cfg(feature = "verification")]
+enum MaterialCapture {
+    Before,
+    Tile,
+    Menu,
+    Opened(std::time::Instant),
+    Settled,
+}
+
 impl Workflow {
     pub fn new(document: GraphDocument) -> Self {
         Self {
@@ -161,6 +173,16 @@ impl Workflow {
                 || std::env::var_os("MODULE_ENGINE_UI_SCREENSHOT_TO").is_some()
             {
                 std::env::var("MODULE_ENGINE_CAPTURE_MENU").ok()
+            } else {
+                None
+            },
+            #[cfg(feature = "verification")]
+            capture_material: if std::env::var_os("MODULE_ENGINE_UI_SCREENSHOT_TO").is_some() {
+                match std::env::var("MODULE_ENGINE_CAPTURE_MATERIAL").as_deref() {
+                    Ok("before") => Some(MaterialCapture::Before),
+                    Ok("open") => Some(MaterialCapture::Tile),
+                    _ => None,
+                }
             } else {
                 None
             },
@@ -949,7 +971,8 @@ impl Editor {
             let capture_ready = (std::env::var_os("MODULE_ENGINE_CAPTURE_WAIT_READY").is_none()
                 || !self.game_workbench.has_pending_preparation())
                 && (!self.ui_capture.requires_game_timings()
-                    || self.game_workbench.has_displayed_play_timings());
+                    || self.game_workbench.has_displayed_play_timings())
+                && self.material_capture_ready();
             match self.ui_capture.tick(ctx, capture_ready) {
                 Ok(true) => {
                     self.workflow.allow_close = true;
@@ -1650,30 +1673,75 @@ impl Editor {
     /// receives these events, never other desktop windows.
     #[cfg(feature = "verification")]
     pub(super) fn workflow_capture_input(&mut self, input: &mut egui::RawInput) {
+        if self.workflow.capture_material.is_some() {
+            input.focused = true;
+        }
+        let material_click = match self.workflow.capture_material {
+            Some(MaterialCapture::Tile) => Some((false, egui::PointerButton::Secondary)),
+            Some(MaterialCapture::Menu) => Some((true, egui::PointerButton::Primary)),
+            _ => None,
+        };
+        if let Some((menu, button)) = material_click
+            && let Some(rect) = self.assets.capture_material_target(menu)
+        {
+            Self::add_capture_click(input, rect.center(), button);
+            self.workflow.capture_material = Some(if menu {
+                eprintln!("Material window diagnostic: clicked Edit material in context menu");
+                MaterialCapture::Opened(std::time::Instant::now())
+            } else {
+                eprintln!("Material window diagnostic: opened asset context menu");
+                MaterialCapture::Menu
+            });
+            return;
+        }
         let Some(menu) = &self.workflow.capture_menu else {
             return;
         };
         let Some(rect) = self.workflow.menu_rects.get(menu) else {
             return;
         };
-        let pos = rect.center();
+        Self::add_capture_click(input, rect.center(), egui::PointerButton::Primary);
+        self.workflow.capture_menu = None;
+    }
+
+    #[cfg(feature = "verification")]
+    fn add_capture_click(input: &mut egui::RawInput, pos: egui::Pos2, button: egui::PointerButton) {
         input.focused = true;
         input.events.extend([
             egui::Event::PointerMoved(pos),
             egui::Event::PointerButton {
                 pos,
-                button: egui::PointerButton::Primary,
+                button,
                 pressed: true,
                 modifiers: Modifiers::NONE,
             },
             egui::Event::PointerButton {
                 pos,
-                button: egui::PointerButton::Primary,
+                button,
                 pressed: false,
                 modifiers: Modifiers::NONE,
             },
         ]);
-        self.workflow.capture_menu = None;
+    }
+
+    #[cfg(feature = "verification")]
+    fn material_capture_ready(&mut self) -> bool {
+        match self.workflow.capture_material {
+            None | Some(MaterialCapture::Settled) => true,
+            Some(MaterialCapture::Before) => self.assets.capture_material_target(false).is_some(),
+            Some(MaterialCapture::Opened(started)) => {
+                if self.assets.capture_material_ready() {
+                    eprintln!("Material window diagnostic: sphere ready");
+                } else if started.elapsed() >= std::time::Duration::from_secs(15) {
+                    eprintln!("Material window diagnostic: sphere unavailable after click");
+                } else {
+                    return false;
+                }
+                self.workflow.capture_material = Some(MaterialCapture::Settled);
+                true
+            }
+            Some(MaterialCapture::Tile | MaterialCapture::Menu) => false,
+        }
     }
     pub(super) fn draw_workflow_modals(&mut self, ctx: &egui::Context) {
         use crate::team_custom_consent::Choice;

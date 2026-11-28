@@ -22,6 +22,11 @@ pub(crate) struct MaterialDraft {
 }
 
 impl MaterialDraft {
+    #[cfg(feature = "verification")]
+    pub(crate) fn has_preview(&self) -> bool {
+        self.preview.has_texture()
+    }
+
     pub(crate) fn open(
         root: &Path,
         backend: &Path,

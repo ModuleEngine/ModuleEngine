@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Artifacts,
-    [Parameter(Mandatory)][string]$FixtureRoot
+    [Parameter(Mandatory)][string]$FixtureRoot,
+    [switch]$MaterialWindow
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,3 +48,52 @@ if (Test-Path -LiteralPath $project) { throw "Verification starter already exist
 if ($LASTEXITCODE -ne 0) { throw "Creating the current SDK project failed: $LASTEXITCODE" }
 & $editor --material-check $project $fixtures $evidence
 if ($LASTEXITCODE -ne 0) { throw "Material verification exited with $LASTEXITCODE" }
+
+if ($MaterialWindow) {
+    $probe = Join-Path $artifactsRoot 'material-window'
+    New-Item -ItemType Directory -Path $probe | Out-Null
+    $author = Join-Path $evidence 'author/project.json'
+    $material = Join-Path $evidence 'author/assets/Helmet surface.material'
+    $sourcePins = (Get-FileHash -LiteralPath $author,$material).Hash -join ','
+    foreach ($phase in 'before', 'open') {
+        $personal = Join-Path $probe "$phase-personal"
+        New-Item -ItemType Directory -Path $personal | Out-Null
+        $capture = Join-Path $probe "$phase.png"
+        $info = [Diagnostics.ProcessStartInfo]::new($editor)
+        $info.ArgumentList.Add($author)
+        $info.WorkingDirectory = $full
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $info.Environment['MODULE_ENGINE_DIAGNOSTIC_USER_ROOT'] = $personal
+        $info.Environment['MODULE_ENGINE_UI_SCREENSHOT_TO'] = $capture
+        $info.Environment['MODULE_ENGINE_CAPTURE_SIZE'] = '1280x960'
+        $info.Environment['MODULE_ENGINE_CAPTURE_VIEW'] = 'assets'
+        $info.Environment['MODULE_ENGINE_CAPTURE_MATERIAL'] = $phase
+        $process = [Diagnostics.Process]::Start($info)
+        try {
+            $stdout = $process.StandardOutput.ReadToEndAsync()
+            $stderr = $process.StandardError.ReadToEndAsync()
+            $completed = $process.WaitForExit(90000)
+            if (!$completed) {
+                $process.Kill()
+                $process.WaitForExit()
+            }
+            $stdout.Result | Set-Content -LiteralPath (Join-Path $probe "$phase.stdout.log") -Encoding utf8
+            $stderr.Result | Set-Content -LiteralPath (Join-Path $probe "$phase.stderr.log") -Encoding utf8
+            if (!$completed -or $process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $capture -PathType Leaf)) {
+                throw "Material window capture failed at $phase. See $probe."
+            }
+        } finally {
+            $process.Dispose()
+        }
+    }
+    if (((Get-FileHash -LiteralPath $author,$material).Hash -join ',') -cne $sourcePins) {
+        throw 'Opening the material window changed authored data.'
+    }
+    $observations = Get-Content -Raw -LiteralPath (Join-Path $probe 'open.stderr.log')
+    if ($observations -notmatch 'clicked Edit material in context menu' -or $observations -notmatch 'sphere ready') {
+        throw "The material context menu did not produce a ready sphere. See $probe."
+    }
+}

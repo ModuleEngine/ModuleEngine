@@ -867,16 +867,20 @@ impl BrowserState {
             return;
         }
 
-        if asset.kind == AssetKind::Material
-            && ui
-                .add_enabled(!asset.protected, egui::Button::new("Edit material…"))
-                .clicked()
-        {
-            actions.push(BrowserAction::OpenMaterial {
-                id: asset.id.clone(),
-            });
-            if popup {
-                ui.close();
+        if asset.kind == AssetKind::Material {
+            let edit = ui.add_enabled(!asset.protected, egui::Button::new("Edit material…"));
+            #[cfg(feature = "verification")]
+            if popup && edit.enabled() && edit.rect.is_positive() && ui.is_rect_visible(edit.rect) {
+                self.hit_targets
+                    .insert(format!("material-context:{}", asset.id), edit.rect);
+            }
+            if edit.clicked() {
+                actions.push(BrowserAction::OpenMaterial {
+                    id: asset.id.clone(),
+                });
+                if popup {
+                    ui.close();
+                }
             }
         }
 
