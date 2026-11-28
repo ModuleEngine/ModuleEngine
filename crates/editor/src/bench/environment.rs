@@ -27,13 +27,6 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
     let adapter = renderer.device_name().to_owned();
     let overrides = RenderOverrides {
         enabled: BTreeMap::from([("ao".into(), false), ("aa".into(), false)]),
-        parameters: BTreeMap::from([(
-            "tonemap".into(),
-            BTreeMap::from([
-                ("mode".into(), json!("aces")),
-                ("exposure".into(), json!(1.)),
-            ]),
-        )]),
         ..Default::default()
     };
     let mut models = Vec::new();
@@ -80,6 +73,19 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
             ("deferred", RenderPath::Deferred),
         ] {
             let graph = default_graph(route);
+            if graph
+                .nodes
+                .iter()
+                .find(|node| node.id == "tonemap")
+                .is_none_or(|node| {
+                    node.params.get("mode") != Some(&json!("aces"))
+                        || node.params.get("exposure").and_then(|value| value.as_f64()) != Some(1.)
+                })
+            {
+                return Err(format!(
+                    "{label} no longer defaults to unit-exposure Narkowicz ACES"
+                ));
+            }
             for (mode, scene) in [("color", &scene), ("mask", &mask)] {
                 let mut frame = None;
                 for _ in 0..2 {

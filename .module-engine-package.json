@@ -48,7 +48,7 @@
     "crates/editor/src/assets_ui.rs": "e2dcea87c778f2207ea3c29ed97f045216d3663af2cf9eda84abf2687a18d688",
     "crates/editor/src/assets_workspace_ui.rs": "6d7c36a93926e29360f02dde4d019df8bc7a1158179c4242f366363db6357aa3",
     "crates/editor/src/authoring.rs": "6a6acaea6319a696bfa43a315b5ae247188efabb675fc7592c0cd9782c6cba5b",
-    "crates/editor/src/bench/environment.rs": "116a1c7b776f73798ece41fa1668b590e584536d3d4650970fc516b19e5165ea",
+    "crates/editor/src/bench/environment.rs": "e955dc9d2e918236e628206bbbd85344f41bc9f9de3aecf63ed459727b7416af",
     "crates/editor/src/bench/fixtures.rs": "b2aa9691adc569b91541c0186e5742a54092c999d69df2adad4f4598e17ebe02",
     "crates/editor/src/bench/lighting.rs": "a292131f5c419e7524b9a9514e03520b3bef1c5d8d36e9931417606fcd6865fd",
     "crates/editor/src/bench/materials.rs": "11b6970b311a14a39d4c02d1aa0c4178ea8ab169ce6538547e4c944245448e35",
