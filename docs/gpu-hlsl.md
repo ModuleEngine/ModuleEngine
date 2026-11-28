@@ -59,10 +59,13 @@ time reset its history. The Engine owns this pass's GPU history buffer.
 `gpu.taa` connects to the HDR color chain before tone mapping. Its `normals`
 and `depth` inputs come from the same stock Forward or G-buffer pass. It
 reprojects a jittered camera sample into the prior frame using camera and
-rigid-object motion, checks history against linear depth and clips accumulated
-color to the current neighborhood. `history_weight` defaults to 0.88. Blend
-pixels and changed mesh topology start with current color. Resizing, rewinding,
-switching the input or making a camera cut resets accumulation.
+rigid-object motion and checks history against linear depth. The resolve
+reconstructs the current sample around the unjittered pixel and clips history
+using the current neighborhood's color range and variance. Luminance weighting
+of the temporal samples reduces persistence of bright highlights before the
+resolve returns scene-linear HDR. `history_weight` defaults to 0.88. Blend
+pixels use current color and changed mesh topology contributes no history.
+Resizing, rewinding, switching the input or making a camera cut resets accumulation.
 
 The `temporal_graph` stock graph starts with TAA enabled and FXAA bypassed.
 To select the previous FXAA profile, bypass `gpu.taa` and enable the existing
