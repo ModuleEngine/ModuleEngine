@@ -60,7 +60,7 @@
     "crates/editor/src/bench/mod.rs": "2e0e0e3e33cf30ff14bebf20bee237ed5b82e9c69b4ac1d3a81b74a0dc2fc69b",
     "crates/editor/src/bench/shadows.rs": "0892a03423eff71a7e52e31b5499a1cd74716b848bba6dfa274c71767d4967f6",
     "crates/editor/src/bench/structure.rs": "4ad9556698fd73b67faa50058c7a1a95ca1aa641c3dc602c88fd083eaeb52565",
-    "crates/editor/src/bench/temporal.rs": "bcf2a3752c54d6b5ddf3a9d6eda72210660feb77501655debc6cccab6f263189",
+    "crates/editor/src/bench/temporal.rs": "c3cb0cea5976bb964754cf7fb42c9c313c762cbf9661007fd194f3a1ebe4dd52",
     "crates/editor/src/bench/visibility.rs": "e6f99985c9a7971c010afefae9e8c5bd532153e13265ab4f95d219912e277ff2",
     "crates/editor/src/canvas.rs": "4a8eb7a67fafa103fe5c378355f1f3d362ec141319d2751594c0d4bcbdf1e1b6",
     "crates/editor/src/distribution.rs": "5ecf6be90c37eac2778d36295db69dedbb95c4bc19552a98f05bef85a3d2582d",

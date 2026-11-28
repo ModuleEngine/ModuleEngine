@@ -118,25 +118,7 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
                 [2 * SIZE[0], 2 * SIZE[1]],
                 2,
             )?;
-            let reference_luma = downsample_luma(&reference, &linear);
-            let errors = current
-                .rgba
-                .chunks_exact(4)
-                .zip(legacy.rgba.chunks_exact(4))
-                .zip(no_history.rgba.chunks_exact(4))
-                .zip(&reference_luma)
-                .map(|(((t, f), j), &r)| {
-                    [
-                        luma(t, &linear) - r,
-                        luma(f, &linear) - r,
-                        luma(j, &linear) - r,
-                    ]
-                })
-                .collect::<Vec<_>>();
-            let samples = EdgeSamples {
-                reference: reference_luma,
-                errors,
-            };
+            let samples = edge_samples([&current, &legacy, &no_history], &reference, &linear);
             let score = score_edges(&samples, previous.as_ref());
             let num = index - WARMUP;
             crate::write_png(&folder.join(format!("taa-{num:02}.png")), &current)?;
@@ -159,8 +141,40 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
             && total.churn[0] < total.churn[1]
             && total.error[0] <= total.error[1] * 1.05;
         passed &= good;
-        graphs
-            .push(json!({"path":label,"passed":good,"aggregate":total.summary(),"frames":scores}));
+
+        // A bypass followed by the first enabled frame isolates the ordinary
+        // geometry path with zero jitter and zero temporal weight.
+        let camera = camera_at(fixture.camera, WARMUP + FRAMES - 1);
+        let ordinary = draw(&mut jitter, &mut jitter_scene, camera, SIZE, 2)?;
+        let unjittered = draw(&mut jitter, &mut jitter_scene, camera, SIZE, 3)?;
+        let changed_pixels = ordinary
+            .rgba
+            .chunks_exact(4)
+            .zip(unjittered.rgba.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        draw(&mut taa, &mut taa_scene, camera, SIZE, 2)?;
+        let reference = draw(
+            &mut spatial,
+            &mut spatial_scene,
+            camera,
+            [2 * SIZE[0], 2 * SIZE[1]],
+            2,
+        )?;
+        let legacy = draw(&mut fxaa, &mut fxaa_scene, camera, SIZE, 1)?;
+        let mut held = Score::default();
+        let mut previous = None;
+        for frame in 0..WARMUP + FRAMES {
+            let current = draw(&mut taa, &mut taa_scene, camera, SIZE, 0)?;
+            let no_history = draw(&mut jitter, &mut jitter_scene, camera, SIZE, 3)?;
+            if frame >= WARMUP {
+                let samples = edge_samples([&current, &legacy, &no_history], &reference, &linear);
+                held.accumulate(score_edges(&samples, previous.as_ref()));
+                previous = Some(samples);
+            }
+        }
+        graphs.push(json!({"path":label,"passed":good,"aggregate":total.summary(),"frames":scores,
+            "diagnostic":{"unjittered_geometry_path_changed_pixels":changed_pixels,"held_camera":held.summary()}}));
     }
     write(
         &output.join("temporal-report.json"),
@@ -222,6 +236,25 @@ fn downsample_luma(frame: &Frame, linear: &[f32; 256]) -> Vec<f32> {
         );
     }
     output
+}
+
+fn edge_samples(frames: [&Frame; 3], reference: &Frame, linear: &[f32; 256]) -> EdgeSamples {
+    let reference = downsample_luma(reference, linear);
+    let errors = frames[0]
+        .rgba
+        .chunks_exact(4)
+        .zip(frames[1].rgba.chunks_exact(4))
+        .zip(frames[2].rgba.chunks_exact(4))
+        .zip(&reference)
+        .map(|(((t, f), j), &r)| {
+            [
+                luma(t, linear) - r,
+                luma(f, linear) - r,
+                luma(j, linear) - r,
+            ]
+        })
+        .collect();
+    EdgeSamples { reference, errors }
 }
 
 #[derive(Default)]
