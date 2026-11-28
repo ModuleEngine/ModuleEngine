@@ -597,6 +597,7 @@ impl Fixture<'_> {
             })?;
             let a_ticket = submit(SceneInput::Retained(&mut retained))?;
             retained.apply(SceneUpdate::Delta {
+                environment: None,
                 lights: &[],
                 base: 0,
                 revision: 1,
@@ -690,6 +691,7 @@ impl Fixture<'_> {
                 "Cancelled transform positive control did not change pixels",
             )?;
             retained.apply(SceneUpdate::Delta {
+                environment: None,
                 lights: &[],
                 base: 1,
                 revision: 2,

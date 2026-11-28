@@ -1629,6 +1629,7 @@ mod tests {
     }
     fn snapshot() -> SceneSnapshot {
         SceneSnapshot {
+            environment: None,
             lights: Vec::new(),
             items: vec![RenderItem {
                 id: 7,

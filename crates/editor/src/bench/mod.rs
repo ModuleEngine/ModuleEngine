@@ -706,6 +706,7 @@ impl SceneApp {
                         })
                         .collect();
                     retained.apply(SceneUpdate::Delta {
+                        environment: None,
                         lights: &[],
                         base: self.submitted as u64,
                         revision: self.submitted as u64 + 1,

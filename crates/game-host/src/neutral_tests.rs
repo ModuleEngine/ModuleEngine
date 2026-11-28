@@ -622,6 +622,7 @@ impl WorldProvider for SourceWorld {
             });
         }
         SceneSnapshot {
+            environment: None,
             lights: Vec::new(),
             items,
             time: 0.,
