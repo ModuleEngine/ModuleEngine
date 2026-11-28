@@ -4557,7 +4557,12 @@ mod content_player_tests {
                 alpha_mode: AlphaMode::Mask,
                 ..Default::default()
             });
-            cutout.material.base_color[3] = 0.;
+            cutout.material.base_color_texture = Some(Arc::new(module_engine_core::TextureImage {
+                width: 1,
+                height: 1,
+                rgba8: vec![255, 255, 255, 0],
+                blocks: None,
+            }));
             resident
                 .apply(SceneUpdate::Reset {
                     revision: 0,

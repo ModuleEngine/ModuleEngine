@@ -12,6 +12,8 @@ const BUDGET_MS: f64 = 2.5;
 const SHADOWED_POINT: u64 = 60;
 const SPOT: u64 = 258;
 const EXPECTED_VIEWS: usize = 11;
+const QUALITY_EXPOSURE: f32 = 0.65;
+const QUALITY_LOCAL_INTENSITY: f32 = 30.;
 type CaseStats = (Value, f64, Vec<u8>);
 
 fn scene_with_lights(fixture: &Fixture, lights: &[SceneLight]) -> Result<ResidentScene, String> {
@@ -138,7 +140,7 @@ fn measure(
 }
 
 pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
-    let fixture = Fixture::load("S4", root)?;
+    let mut fixture = Fixture::load("S4", root)?;
     let mut baseline_lights = lighting::s4_lights(&fixture)?;
     baseline_lights.push(SceneLight {
         id: SPOT,
@@ -152,6 +154,60 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
         outer_angle_cos: 35.0_f32.to_radians().cos(),
         shadows: None,
     });
+    let casts_shadow = |light: &SceneLight| {
+        light.kind == LightKind::Directional || [SHADOWED_POINT, SPOT].contains(&light.id)
+    };
+    let quality_control: Vec<_> = baseline_lights
+        .iter()
+        .filter(|light| casts_shadow(light))
+        .map(|&light| SceneLight {
+            intensity: if light.kind == LightKind::Directional {
+                light.intensity
+            } else {
+                QUALITY_LOCAL_INTENSITY
+            },
+            ..light
+        })
+        .collect();
+    let quality_shadowed: Vec<_> = quality_control
+        .iter()
+        .map(|&light| SceneLight {
+            shadows: Some(LightShadows {
+                cache_static: false,
+            }),
+            ..light
+        })
+        .collect();
+    let quality_cameras = [
+        ("original", fixture.camera),
+        (
+            "low-nave",
+            Camera {
+                pitch: -0.05,
+                distance: 11.,
+                target: [-4., 1.6, 0.],
+                ..fixture.camera
+            },
+        ),
+        (
+            "courtyard",
+            Camera {
+                yaw: 1.22,
+                pitch: 0.13,
+                distance: 9.,
+                target: [0., 4., 1.1],
+                ..fixture.camera
+            },
+        ),
+    ];
+    let standard = RenderOverrides::default();
+    let quality = RenderOverrides {
+        parameters: BTreeMap::from([(
+            "tonemap".into(),
+            BTreeMap::from([("exposure".into(), json!(QUALITY_EXPOSURE))]),
+        )]),
+        ..Default::default()
+    };
     let mut adapter = String::new();
     let mut results = Vec::new();
     let mut passed = true;
@@ -177,19 +233,20 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
             renderer.set_frame_profiling(true);
         }
         let graph = default_graph(route);
-        let render = |renderer: &mut VulkanRenderer, scene: &mut ResidentScene, camera| {
-            renderer
-                .render_scene(
-                    SceneInput::Retained(scene),
-                    camera,
-                    SIZE[0],
-                    SIZE[1],
-                    &graph,
-                    &BTreeMap::new(),
-                    &RenderOverrides::default(),
-                )
-                .map_err(|e| e.to_string())
-        };
+        let render =
+            |renderer: &mut VulkanRenderer, scene: &mut ResidentScene, camera, overrides| {
+                renderer
+                    .render_scene(
+                        SceneInput::Retained(scene),
+                        camera,
+                        SIZE[0],
+                        SIZE[1],
+                        &graph,
+                        &BTreeMap::new(),
+                        overrides,
+                    )
+                    .map_err(|e| e.to_string())
+            };
         let mut control_scene = scene_with_lights(&fixture, &baseline_lights)?;
         let mut candidate_scene = scene_with_lights(&fixture, &baseline_lights)?;
         let mut modes = Vec::new();
@@ -201,9 +258,7 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
             let lights: Vec<_> = baseline_lights
                 .iter()
                 .map(|&light| SceneLight {
-                    shadows: (light.kind == LightKind::Directional
-                        || [SHADOWED_POINT, SPOT].contains(&light.id))
-                    .then_some(LightShadows { cache_static }),
+                    shadows: casts_shadow(&light).then_some(LightShadows { cache_static }),
                     ..light
                 })
                 .collect();
@@ -218,9 +273,14 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
                 (label, mode, !cache_static),
                 &fixture,
                 scope,
-                |camera| render(&mut control_renderer, &mut control_scene, camera),
+                |camera| render(&mut control_renderer, &mut control_scene, camera, &standard),
                 |camera| {
-                    let frame = render(&mut candidate_renderer, &mut candidate_scene, camera)?;
+                    let frame = render(
+                        &mut candidate_renderer,
+                        &mut candidate_scene,
+                        camera,
+                        &standard,
+                    )?;
                     let work = candidate_renderer
                         .last_frame_work()
                         .ok_or("R5.3 missing completed work")?;
@@ -242,32 +302,46 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
             passed &= p95 <= BUDGET_MS;
             modes.push(stats);
         }
-        for (name, camera) in [
-            (
-                "low-nave",
-                Camera {
-                    pitch: -0.05,
-                    distance: 11.,
-                    target: [-4., 1.6, 0.],
-                    ..fixture.camera
-                },
-            ),
-            (
-                "courtyard",
-                Camera {
-                    yaw: 1.22,
-                    pitch: 0.13,
-                    distance: 9.,
-                    target: [0., 4., 1.1],
-                    ..fixture.camera
-                },
-            ),
-        ] {
-            let frame = render(&mut candidate_renderer, &mut candidate_scene, camera)?;
-            crate::write_png(&output.join(format!("{label}-{name}.png")), &frame)?;
+        control_scene.apply(SceneUpdate::Delta {
+            base: 0,
+            revision: 1,
+            time: 0.,
+            lights: &quality_control,
+            changes: &[],
+        })?;
+        candidate_scene.apply(SceneUpdate::Delta {
+            base: 2,
+            revision: 3,
+            time: 0.,
+            lights: &quality_shadowed,
+            changes: &[],
+        })?;
+        for (name, camera) in quality_cameras {
+            let baseline = render(&mut control_renderer, &mut control_scene, camera, &quality)?;
+            let candidate = render(
+                &mut candidate_renderer,
+                &mut candidate_scene,
+                camera,
+                &quality,
+            )?;
+            crate::write_png(
+                &output.join(format!("{label}-quality-{name}-control.png")),
+                &baseline,
+            )?;
+            crate::write_png(
+                &output.join(format!("{label}-quality-{name}-shadows.png")),
+                &candidate,
+            )?;
         }
         results.push(json!({"path":label,"receiver":scope,"modes":modes,"identical_cached_and_redrawn_rgba8":true}));
     }
+    let inventory = fixture
+        .inventory
+        .as_object_mut()
+        .ok_or("Invalid S4 fixture inventory")?;
+    inventory.remove("point_lights_rendered");
+    inventory.insert("point_lights_submitted".into(), json!(256));
+    fixture.inventory["sun"]["binding"] = json!("ECS-compatible directional record in every mode");
     write(
         &output.join("shadows-report.json"),
         &json!({
@@ -276,6 +350,7 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
             "camera":fixture.camera,"shadowed_point":SHADOWED_POINT,"spot":baseline_lights.last(),
             "sun_cascades":4,"atlas_views":EXPECTED_VIEWS,"budget_p95_ms":BUDGET_MS,
             "warmup_pairs":WARMUP,"pairs_per_mode":SAMPLES,"graphs":results,
+            "quality_captures":{"camera_presets":quality_cameras,"lights":quality_shadowed,"exposure":QUALITY_EXPOSURE},
         }),
     )?;
     if !passed {

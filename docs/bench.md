@@ -518,5 +518,9 @@ pairs followed by 60 measured pairs per series.
 The 2.5 ms p95 budget includes the `Shadow atlas` timestamp and the positive
 receiver-time increment over the matching shadow-disabled frame. Each graph
 requires identical cached and redrawn pixels and visible shadow contribution.
-The output includes the exact Editor binary and captures from the original,
-low nave and courtyard cameras for inspecting seams and surface artifacts.
+The standard S4 fixture draws three Sponza mask materials as opaque. The native
+render suite checks alpha-tested casting with a separate texture fixture.
+The output includes the exact Editor binary. Separate quality captures use the
+same geometry with only the three shadow-casting lights, 30 cd for each local
+light and an exposure multiplier of 0.65. Inspect the paired frames from the
+original, low nave and courtyard cameras for seams and surface artifacts.
