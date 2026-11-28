@@ -561,6 +561,10 @@ camera at 3840×2160 without antialiasing and averages each 2×2 block in linear
 display light. All three runs bypass SSAO so its screen-space radius stays out
 of the comparison across resolutions.
 
+The three paths use `gpu.camera_tonemap` with ACES, f/1.4, 1/60 s and ISO 400.
+Diagnostic results include a jittered comparison with zero history, a held
+camera, and an unjittered comparison of the two raster paths.
+
 At edges detected in the spatial control, the check measures absolute
 luminance error and the change in that error between consecutive frames.
 TAA must reduce the latter relative to FXAA in both graphs and stay within
