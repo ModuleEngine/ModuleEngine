@@ -135,6 +135,8 @@ pub struct Workflow {
     capture_menu: Option<String>,
     #[cfg(feature = "verification")]
     capture_material: Option<MaterialCapture>,
+    #[cfg(feature = "verification")]
+    capture_roughness_edit: bool,
     asset_history: BTreeMap<u64, AssetOperationRecord>,
     #[cfg(test)]
     picker_result: Option<Result<Option<PathBuf>, String>>,
@@ -147,7 +149,13 @@ enum MaterialCapture {
     Before,
     Tile,
     Menu,
-    Opened(std::time::Instant),
+    Opened,
+    Drag {
+        start: egui::Pos2,
+        value: f64,
+        step: u8,
+    },
+    Edited(f64),
     Settled,
 }
 
@@ -180,12 +188,15 @@ impl Workflow {
             capture_material: if std::env::var_os("MODULE_ENGINE_UI_SCREENSHOT_TO").is_some() {
                 match std::env::var("MODULE_ENGINE_CAPTURE_MATERIAL").as_deref() {
                     Ok("before") => Some(MaterialCapture::Before),
-                    Ok("open") => Some(MaterialCapture::Tile),
+                    Ok("open" | "edit") => Some(MaterialCapture::Tile),
                     _ => None,
                 }
             } else {
                 None
             },
+            #[cfg(feature = "verification")]
+            capture_roughness_edit: std::env::var("MODULE_ENGINE_CAPTURE_MATERIAL").as_deref()
+                == Ok("edit"),
             asset_history: BTreeMap::new(),
             #[cfg(test)]
             picker_result: None,
@@ -1676,6 +1687,29 @@ impl Editor {
         if self.workflow.capture_material.is_some() {
             input.focused = true;
         }
+        if let Some(MaterialCapture::Drag { start, value, step }) = self.workflow.capture_material {
+            // Keep the button down across frames so the real DragValue owns the pointer.
+            let pos = start + egui::vec2([0., 12., 80., 80.][usize::from(step)], 0.);
+            input.events.push(egui::Event::PointerMoved(pos));
+            if step == 0 || step == 3 {
+                input.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: step == 0,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            self.workflow.capture_material = Some(if step == 3 {
+                MaterialCapture::Edited(value)
+            } else {
+                MaterialCapture::Drag {
+                    start,
+                    value,
+                    step: step + 1,
+                }
+            });
+            return;
+        }
         let material_click = match self.workflow.capture_material {
             Some(MaterialCapture::Tile) => Some((false, egui::PointerButton::Secondary)),
             Some(MaterialCapture::Menu) => Some((true, egui::PointerButton::Primary)),
@@ -1687,7 +1721,7 @@ impl Editor {
             Self::add_capture_click(input, rect.center(), button);
             self.workflow.capture_material = Some(if menu {
                 eprintln!("Material window diagnostic: clicked Edit material in context menu");
-                MaterialCapture::Opened(std::time::Instant::now())
+                MaterialCapture::Opened
             } else {
                 eprintln!("Material window diagnostic: opened asset context menu");
                 MaterialCapture::Menu
@@ -1727,20 +1761,45 @@ impl Editor {
     #[cfg(feature = "verification")]
     fn material_capture_ready(&mut self) -> bool {
         match self.workflow.capture_material {
-            None | Some(MaterialCapture::Settled) => true,
+            None => true,
+            Some(MaterialCapture::Settled) => self.assets.capture_roughness_target().is_some(),
             Some(MaterialCapture::Before) => self.assets.capture_material_target(false).is_some(),
-            Some(MaterialCapture::Opened(started)) => {
-                if self.assets.capture_material_ready() {
-                    eprintln!("Material window diagnostic: sphere ready");
-                } else if started.elapsed() >= std::time::Duration::from_secs(15) {
-                    eprintln!("Material window diagnostic: sphere unavailable after click");
-                } else {
+            Some(MaterialCapture::Opened) => {
+                if let Some((rect, value)) = self.assets.capture_roughness_target()
+                    && self.assets.capture_material_ready()
+                {
+                    eprintln!(
+                        "Material window diagnostic: sphere ready and Roughness visible ({value})"
+                    );
+                    if self.workflow.capture_roughness_edit {
+                        self.workflow.capture_material = Some(MaterialCapture::Drag {
+                            start: rect.center(),
+                            value,
+                            step: 0,
+                        });
+                        return false;
+                    }
+                    self.workflow.capture_material = Some(MaterialCapture::Settled);
+                    return true;
+                }
+                false
+            }
+            Some(MaterialCapture::Edited(original)) => {
+                let Some((_, value)) = self.assets.capture_roughness_target() else {
+                    return false;
+                };
+                if (value - original).abs() < 0.1 || !self.assets.capture_material_ready() {
                     return false;
                 }
+                eprintln!(
+                    "Material window diagnostic: dragged Roughness {original} -> {value}, sphere ready"
+                );
                 self.workflow.capture_material = Some(MaterialCapture::Settled);
                 true
             }
-            Some(MaterialCapture::Tile | MaterialCapture::Menu) => false,
+            Some(MaterialCapture::Tile | MaterialCapture::Menu | MaterialCapture::Drag { .. }) => {
+                false
+            }
         }
     }
     pub(super) fn draw_workflow_modals(&mut self, ctx: &egui::Context) {

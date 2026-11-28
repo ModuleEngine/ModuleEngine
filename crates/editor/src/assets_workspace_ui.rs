@@ -119,6 +119,11 @@ impl AssetsWorkbench {
             .is_some_and(MaterialDraft::has_preview)
     }
 
+    #[cfg(feature = "verification")]
+    pub(super) fn capture_roughness_target(&self) -> Option<(egui::Rect, f64)> {
+        self.material_draft.as_ref()?.capture_target()
+    }
+
     pub(super) fn reveal_source(&mut self, key: (String, u64), id: &str, path: &str) {
         let browser = self.browsers.entry(key).or_default();
         browser.selected = Some(id.into());

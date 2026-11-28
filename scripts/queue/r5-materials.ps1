@@ -55,7 +55,7 @@ if ($MaterialWindow) {
     $author = Join-Path $evidence 'author/project.json'
     $material = Join-Path $evidence 'author/assets/Helmet surface.material'
     $sourcePins = (Get-FileHash -LiteralPath $author,$material).Hash -join ','
-    foreach ($phase in 'before', 'open') {
+    foreach ($phase in 'before', 'open', 'edit') {
         $personal = Join-Path $probe "$phase-personal"
         New-Item -ItemType Directory -Path $personal | Out-Null
         $capture = Join-Path $probe "$phase.png"
@@ -90,10 +90,14 @@ if ($MaterialWindow) {
         }
     }
     if (((Get-FileHash -LiteralPath $author,$material).Hash -join ',') -cne $sourcePins) {
-        throw 'Opening the material window changed authored data.'
+        throw 'Opening the material window or editing its draft changed authored data.'
     }
     $observations = Get-Content -Raw -LiteralPath (Join-Path $probe 'open.stderr.log')
-    if ($observations -notmatch 'clicked Edit material in context menu' -or $observations -notmatch 'sphere ready') {
-        throw "The material context menu did not produce a ready sphere. See $probe."
+    if ($observations -notmatch 'clicked Edit material in context menu' -or $observations -notmatch 'sphere ready and Roughness visible') {
+        throw "The material context menu did not produce a visible dialog with a ready sphere. See $probe."
+    }
+    $edit = Get-Content -Raw -LiteralPath (Join-Path $probe 'edit.stderr.log')
+    if ($edit -notmatch 'dragged Roughness [0-9.]+ -> [0-9.]+, sphere ready') {
+        throw "Dragging Roughness did not update the draft and sphere. See $probe."
     }
 }
