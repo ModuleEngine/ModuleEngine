@@ -1,11 +1,11 @@
 //! End-to-end material authoring and Player capture on pinned Khronos models.
 use super::{BrowserAction, Editor, import_resource_transaction};
-use crate::{distribution, game_host, game_package, project, workspace_files};
+use crate::{distribution, game_package, project, workspace_files};
 use eframe::egui;
 use module_engine_content::{ContentLibrary, LoadedModel};
 use module_engine_core::{
-    AuthoredObject, GpuTimings, MATERIAL_ASSET_COMPONENT, TextureEncoding, Transform, WorldObject,
-    transform_point,
+    AuthoredName, AuthoredObject, GpuTimings, LIGHT_COMPONENT, MATERIAL_ASSET_COMPONENT,
+    TextureEncoding, Transform, WorldObject, transform_point,
 };
 use module_engine_project::{AssetManifest, AssetWorkspace, asset_reference, hash_file};
 use serde_json::{Value, json};
@@ -79,6 +79,7 @@ pub fn run(source: &Path, fixtures: &Path, output: &Path) -> Result<Value, Strin
             transform: frame_sample(&model, if ordinal == 0 { -1.15 } else { 1.15 })?,
             color: [255; 4],
         });
+        object.name = AuthoredName::Text(name.into());
         object
             .components
             .insert("mesh".into(), json!({"path": asset_reference(id)}));
@@ -128,6 +129,7 @@ pub fn run(source: &Path, fixtures: &Path, output: &Path) -> Result<Value, Strin
     if !editor.save_workflow() {
         return Err(editor.status.clone());
     }
+    let lighting = edit_light_in_retained_preview(&mut editor, output)?;
 
     let mut captures = Vec::new();
     for (label, roughness) in [("before", 0.95), ("after", 0.12)] {
@@ -160,10 +162,18 @@ pub fn run(source: &Path, fixtures: &Path, output: &Path) -> Result<Value, Strin
             },
         )?;
         let document = project::read(&created.path)?;
-        let world = game_host::selected_world_kind(&document, &editor.registry)?;
-        let mut authored =
-            game_host::new_at(document.clone(), root, backend, Some(&compiler), world)?;
-        authored.set_services_enabled(false);
+        let (preview_root, preview_compiler, world) = editor.game_context()?;
+        editor.game_workbench.ensure_preview(
+            &editor.document,
+            &preview_root,
+            preview_compiler.as_deref(),
+            world,
+        )?;
+        let authored = editor
+            .game_workbench
+            .preview_host
+            .as_mut()
+            .ok_or("Authored preview was not retained")?;
         let snapshot = authored.author_snapshot()?;
         if snapshot
             .items
@@ -230,7 +240,6 @@ pub fn run(source: &Path, fixtures: &Path, output: &Path) -> Result<Value, Strin
         }
         module_engine_player::write_png(&preview, &frame)?;
         drop(gpu);
-        drop(authored);
 
         let player = game_package::export(
             &document,
@@ -302,14 +311,86 @@ pub fn run(source: &Path, fixtures: &Path, output: &Path) -> Result<Value, Strin
     if hash_file(&source)? != original_hash {
         return Err("Material check changed the input project".into());
     }
-    let report = json!({"schema_version":2,"check":"Khronos material draft, Editor and Player", "khronos_revision":REVISION,
-        "fixture_hashes":source_hashes,"models":inventory,"captures":captures,"input_project_unchanged":true});
+    let report = json!({"schema_version":3,"check":"Khronos material draft, live Editor light and Player", "khronos_revision":REVISION,
+        "fixture_hashes":source_hashes,"models":inventory,"lighting":lighting,"captures":captures,"input_project_unchanged":true});
     fs::write(
         output.join("material-report.json"),
         serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
     Ok(report)
+}
+
+fn edit_light_in_retained_preview(editor: &mut Editor, output: &Path) -> Result<Value, String> {
+    let mut candidate = editor.document.clone();
+    let game = candidate.game.as_mut().ok_or("No authored game project")?;
+    let mut key = AuthoredObject::new(WorldObject {
+        id: 3,
+        parent: None,
+        color: [255; 4],
+        transform: Transform {
+            translation: [-1.6, 2.0, 2.8],
+            ..Default::default()
+        },
+    });
+    key.name = AuthoredName::Text("Key light".into());
+    let starting_value = json!({"kind":"point", "color":[1.,0.91,0.78], "intensity":1.,
+        "range":12.,"inner_angle_degrees":20.,"outer_angle_degrees":35.});
+    key.components
+        .insert(LIGHT_COMPONENT.into(), starting_value);
+    game.scenes
+        .get_mut(&game.entry_scene)
+        .ok_or("No authored entry scene")?
+        .objects
+        .push(key);
+    editor.commit_scene_document(candidate, "Add point light")?;
+    let (root, compiler, world) = editor.game_context()?;
+    editor
+        .game_workbench
+        .ensure_preview(&editor.document, &root, compiler.as_deref(), world)?;
+
+    let mut captures = Vec::new();
+    for (label, intensity) in [("before", 1.), ("after", 35.)] {
+        let mut candidate = editor.document.clone();
+        let game = candidate.game.as_mut().unwrap();
+        let scene = game.scenes.get_mut(&game.entry_scene).unwrap();
+        scene
+            .objects
+            .iter_mut()
+            .find(|object| object.object.id == 3)
+            .unwrap()
+            .components
+            .get_mut(LIGHT_COMPONENT)
+            .unwrap()["intensity"] = json!(intensity);
+        editor.commit_scene_document(candidate, "Scene light intensity changed")?;
+        let host = editor
+            .game_workbench
+            .preview_host
+            .as_mut()
+            .ok_or("No retained authored scene")?;
+        let snapshot = host.author_snapshot()?;
+        if !snapshot
+            .lights
+            .iter()
+            .any(|light| light.id == 3 && light.intensity == intensity)
+            || snapshot.items.iter().any(|item| item.id == 3)
+        {
+            return Err("The live editor scene did not receive the light intensity edit".into());
+        }
+        let frame = host.render(960, 540)?;
+        let path = output.join(format!("{label}-authored-light.png"));
+        module_engine_player::write_png(&path, &frame)?;
+        captures.push(
+            json!({"intensity_cd":intensity,"file":path.file_name(),"sha256":hash_file(&path)?}),
+        );
+    }
+    if captures[0]["sha256"] == captures[1]["sha256"] {
+        return Err("The accepted light intensity edit produced identical preview pixels".into());
+    }
+    if !editor.save_workflow() {
+        return Err(editor.status.clone());
+    }
+    Ok(json!({"light_id":3,"captures":captures,"material_comparison_intensity_cd":35.}))
 }
 
 fn verify_originals(fixtures: &Path) -> Result<Value, String> {
