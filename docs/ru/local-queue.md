@@ -172,4 +172,4 @@ $config = 'E:\ModuleEngine-queue\pueue.yml'
 `fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea` внутри корня очереди.
 Маршрут сверяет SHA-256 и подготавливает входы внутри снимка. Заявка сохраняет
 точный Editor, выбранный адаптер, отчёт GPU timestamps и кадры S4.
-См. [контракт измерения](bench.md#r52-checks).
+См. проверки [освещения](bench.md#r52-checks) и [теней](bench.md#r53-checks).
