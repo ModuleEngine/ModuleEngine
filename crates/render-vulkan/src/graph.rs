@@ -498,7 +498,21 @@ pub fn builtin_manifest(module: &str) -> Option<PassManifest> {
 pub(crate) const CAMERA_TONEMAP: &str = "gpu.camera_tonemap";
 pub(crate) const BLOOM: &str = "gpu.bloom";
 
-type ParameterSpec = (&'static str, f32, f64, f64);
+type ParameterSpec = (&'static str, f64, f64, f64);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BuiltinScalar {
+    pub default: f64,
+    pub min: f64,
+    pub max: f64,
+    pub integer: bool,
+}
+
+impl BuiltinScalar {
+    pub(crate) fn accepts(self, value: f64) -> bool {
+        (self.min..=self.max).contains(&value) && (!self.integer || value.fract() == 0.)
+    }
+}
 
 // Order matches camera_tonemap.hlsl push constants.
 const CAMERA_PARAMETERS: [ParameterSpec; 5] = [
@@ -517,19 +531,20 @@ const BLOOM_PARAMETERS: [ParameterSpec; 4] = [
     ("radius_pixels", 3., 1., 32.),
 ];
 
-pub(crate) fn postprocess_parameter(module: &str, name: &str) -> Option<ParameterSpec> {
+pub fn builtin_scalar(module: &str, name: &str) -> Option<BuiltinScalar> {
     let parameters: &[ParameterSpec] = match module {
         CAMERA_TONEMAP => &CAMERA_PARAMETERS,
         BLOOM => &BLOOM_PARAMETERS,
         _ => return None,
     };
-    parameters.iter().copied().find(|spec| spec.0 == name)
-}
-
-pub(crate) fn valid_postprocess_parameter(spec: ParameterSpec, value: f64) -> bool {
-    let (name, _, min, max) = spec;
-    (min..=max).contains(&value)
-        && (!matches!(name, "tone_curve" | "radius_pixels") || value.fract() == 0.)
+    parameters.iter().find_map(|&(key, default, min, max)| {
+        (key == name).then_some(BuiltinScalar {
+            default,
+            min,
+            max,
+            integer: key == "tone_curve",
+        })
+    })
 }
 
 pub fn port_type(spec: &ResourceSpec) -> &'static str {
@@ -1010,10 +1025,8 @@ fn build_plan_impl(
         }
         for name in &m.parameters {
             if let Some(value) = node.params.get(name) {
-                let valid = if let Some(spec) = postprocess_parameter(&node.module, name) {
-                    value
-                        .as_f64()
-                        .is_some_and(|v| valid_postprocess_parameter(spec, v))
+                let valid = if let Some(spec) = builtin_scalar(&node.module, name) {
+                    value.as_f64().is_some_and(|v| spec.accepts(v))
                 } else if name == "mode" {
                     value
                         .as_str()
