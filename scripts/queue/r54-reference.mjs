@@ -22,7 +22,7 @@ const html = `<!doctype html><meta charset="utf-8"><title>Khronos IBL comparison
 <script type="module">
 import { mat4 } from "gl-matrix";
 import { GltfView, GltfState } from "/dist/gltf-viewer.module.js";
-window.captureModel = async (model, spec) => {
+window.captureModel = async (model, spec, coreFallback) => {
     const canvas = document.querySelector("canvas");
     [canvas.width, canvas.height] = spec.size;
     const gl = canvas.getContext("webgl2", {alpha:true, antialias:false, preserveDrawingBuffer:true});
@@ -32,6 +32,17 @@ window.captureModel = async (model, spec) => {
     const state = view.createState();
     state.environment = await loader.loadEnvironment("/resources/" + spec.environment);
     state.gltf = await loader.loadGltf("/resources/" + model.path, undefined, false);
+    const extension = "KHR_materials_transmission";
+    const transmissionMaterials = state.gltf.materials.filter(material => material.extensions?.[extension]);
+    if (coreFallback) {
+        if (transmissionMaterials.length !== 1 || transmissionMaterials[0].name !== "LensesMat") {
+            throw new Error("Unexpected FlightHelmet transmission material inventory");
+        }
+        // The renderer sorts drawables by the presence of the extension before looking at shader flags.
+        // Remove it only from this diagnostic renderer state so the lens uses the core opaque draw path.
+        delete transmissionMaterials[0].extensions[extension];
+        state.renderingParameters.enabledExtensions[extension] = false;
+    }
     state.sceneIndex = state.gltf.scene ?? 0;
     state.gltf.scenes[state.sceneIndex].applyTransformHierarchy(state.gltf);
     const eye = mat4.lookAt(mat4.create(), model.eye, model.center, [0,1,0]);
@@ -58,13 +69,15 @@ window.captureModel = async (model, spec) => {
     parameters.internalMSAA = 1;
     state.internalMSAA = 1;
     parameters.renderEnvironmentMap = true;
+    parameters.blurEnvironmentMap = false;
     const color = await draw();
     parameters.renderEnvironmentMap = false;
     parameters.clearColor = [0,0,0,0];
     const mask = await draw();
     const debug = gl.getExtension("WEBGL_debug_renderer_info");
     const gpu = gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
-    return { color, mask, gpu, contextAntialias: gl.getContextAttributes().antialias };
+    return { color, mask, gpu, contextAntialias: gl.getContextAttributes().antialias,
+        transmissionMaterials: transmissionMaterials.map(material => material.name) };
 };
 </script>`;
 
@@ -108,18 +121,26 @@ await new Promise((resolve, reject) => server.once("error", reject).listen(0, "1
 let browser;
 let browserVersion;
 const referenceDevices = new Set();
+const sourceTransmissionMaterials = {};
 try {
     browser = await chromium.launch({ executablePath: chromePath, headless: true, args: ["--use-angle=d3d11"] });
     browserVersion = browser.version();
     const page = await browser.newPage({ viewport: { width: spec.size[0], height: spec.size[1] } });
     for (const model of spec.models) {
-        await page.goto(`http://127.0.0.1:${server.address().port}/`);
-        await page.waitForFunction(() => typeof window.captureModel === "function");
-        const result = await page.evaluate(({ model, spec }) => window.captureModel(model, spec), { model, spec });
-        assert.equal(result.contextAntialias, false, `${model.name}: the WebGL context enables antialiasing`);
-        referenceDevices.add(result.gpu);
-        for (const kind of ["color", "mask"]) {
-            await fs.writeFile(path.join(output, `${model.name}-khronos-${kind}.png`), Buffer.from(result[kind], "base64"));
+        for (const coreFallback of (model.name === "FlightHelmet" ? [false, true] : [false])) {
+            const reference = coreFallback ? "khronos-core-fallback" : "khronos";
+            await page.goto(`http://127.0.0.1:${server.address().port}/`);
+            await page.waitForFunction(() => typeof window.captureModel === "function");
+            const result = await page.evaluate(
+                ({ model, spec, coreFallback }) => window.captureModel(model, spec, coreFallback),
+                { model, spec, coreFallback },
+            );
+            assert.equal(result.contextAntialias, false, `${model.name}: the WebGL context enables antialiasing`);
+            referenceDevices.add(result.gpu);
+            if (!coreFallback) sourceTransmissionMaterials[model.name] = result.transmissionMaterials;
+            for (const kind of ["color", "mask"]) {
+                await fs.writeFile(path.join(output, `${model.name}-${reference}-${kind}.png`), Buffer.from(result[kind], "base64"));
+            }
         }
     }
 } finally {
@@ -141,11 +162,12 @@ async function readPng(name) {
 }
 
 const results = [];
+const fallbackResults = [];
 const colorThreshold = 0.1;
 const erosion = 2;
-for (const model of spec.models) {
-    const reference = await readPng(model.name + "-khronos-color");
-    const refMask = await readPng(model.name + "-khronos-mask");
+async function compareModel(model, referenceLabel, comparison) {
+    const reference = await readPng(`${model.name}-${referenceLabel}-color`);
+    const refMask = await readPng(`${model.name}-${referenceLabel}-mask`);
     const { width, height } = reference;
     assert(refMask.data.some((value, i) => i % 4 === 3 && value === 0), `${model.name}: no transparent reference background`);
     for (const graph of ["forward", "deferred"]) {
@@ -178,14 +200,19 @@ for (const model of spec.models) {
         const pixels = pixelmatch(maskedReference, maskedCandidate, diff, width, height, {
             includeAA:true, threshold:colorThreshold, diffMask:true,
         });
-        await fs.writeFile(path.join(output, `${model.name}-${graph}-diff.png`),
+        const diffLabel = referenceLabel === "khronos" ? "diff" : "core-fallback-diff";
+        await fs.writeFile(path.join(output, `${model.name}-${graph}-${diffLabel}.png`),
             encode({ width, height, data:diff, channels:4 }));
         const silhouetteIou = intersection / union;
         const outsideFraction = pixels / interior;
-        results.push({ model:model.name, graph, interior_pixels:interior, silhouette_iou:silhouetteIou,
+        comparison.push({ model:model.name, graph, interior_pixels:interior, silhouette_iou:silhouetteIou,
             outside_pixels:pixels, outside_fraction:outsideFraction,
             passed:silhouetteIou >= 0.98 && outsideFraction <= maxOutsideFraction });
     }
+}
+for (const model of spec.models) {
+    await compareModel(model, "khronos", results);
+    if (model.name === "FlightHelmet") await compareModel(model, "khronos-core-fallback", fallbackResults);
 }
 const passed = results.every((result) => result.passed);
 await fs.writeFile(path.join(output, "comparison-report.json"), JSON.stringify({
@@ -193,7 +220,9 @@ await fs.writeFile(path.join(output, "comparison-report.json"), JSON.stringify({
     chromium_version:browserVersion, reference_adapters:[...referenceDevices], engine_adapter:spec.engine_adapter,
     reference_webgl_antialias:false, reference_internal_samples:1,
     reference_output_transfer:"gamma 2.2", engine_output_transfer:"sRGB",
+    reference_environment_background_blur:false,
+    reference_transmission_materials:sourceTransmissionMaterials,
     color_threshold:colorThreshold, mask_erosion_px:erosion, min_silhouette_iou:0.98,
-    max_outside_fraction:maxOutsideFraction, results, capture:spec,
+    max_outside_fraction:maxOutsideFraction, results, core_fallback_results:fallbackResults, capture:spec,
 }, null, 2) + "\n");
 if (!passed) process.exitCode = 1;
