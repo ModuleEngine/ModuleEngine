@@ -41,6 +41,8 @@ pub use game::*;
 pub use game_contributions::*;
 pub use graph::*;
 pub use lighting::*;
+mod environment;
+pub use environment::*;
 pub use material_asset::*;
 pub use physics::*;
 pub use presentation::*;

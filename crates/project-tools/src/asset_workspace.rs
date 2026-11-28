@@ -64,7 +64,7 @@ impl AssetKind {
         {
             "gltf" | "glb" => Self::Model,
             MATERIAL_ASSET_EXTENSION => Self::Material,
-            "png" | "jpg" | "jpeg" => Self::Texture,
+            "png" | "jpg" | "jpeg" | "hdr" => Self::Texture,
             "wav" => Self::Audio,
             "hlsl" | "hlsli" => Self::Shader,
             _ => Self::Other,

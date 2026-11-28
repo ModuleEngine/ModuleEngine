@@ -1809,9 +1809,11 @@ impl GameHost {
         let state = self.session.state();
         let contributions = &self.contributions;
         let lights = state.world.render_lights(models);
-        self.retained.project(models, time, lights, |snapshot| {
-            Self::enrich_items(content, state, contributions, snapshot)
-        })
+        let environment = Self::project_environment(content, &state.world)?;
+        self.retained
+            .project(models, time, lights, environment, |snapshot| {
+                Self::enrich_items(content, state, contributions, snapshot)
+            })
     }
     /// The exact renderer-neutral geometry/materials displayed by Scene and Game.
     /// Imported primitives retain their authored object IDs for picking.
@@ -1825,7 +1827,12 @@ impl GameHost {
         };
         self.enrich_presentation(snapshot)
     }
-    fn enrich_presentation(&mut self, snapshot: SceneSnapshot) -> Result<SceneSnapshot, String> {
+    fn enrich_presentation(
+        &mut self,
+        mut snapshot: SceneSnapshot,
+    ) -> Result<SceneSnapshot, String> {
+        snapshot.environment =
+            Self::project_environment(&mut self.content, &self.session.state().world)?;
         Self::enrich_items(
             &mut self.content,
             self.session.state(),
@@ -1833,6 +1840,32 @@ impl GameHost {
             snapshot,
         )
         .map(|(snapshot, _)| snapshot)
+    }
+
+    fn project_environment(
+        content: &mut ContentLibrary,
+        world: &module_engine_core::EcsWorld,
+    ) -> Result<Option<module_engine_core::RenderEnvironment>, String> {
+        use module_engine_core::{EnvironmentKind, EnvironmentSource, RenderEnvironment};
+        let Some(settings) = world.environment_settings() else {
+            return Ok(None);
+        };
+        let source = match settings.kind {
+            EnvironmentKind::PhysicalSky => EnvironmentSource::PhysicalSky(settings.sky),
+            EnvironmentKind::Panorama => EnvironmentSource::Panorama(
+                content.load_panorama(
+                    settings
+                        .panorama
+                        .as_deref()
+                        .ok_or("Environment needs a .hdr asset")?,
+                )?,
+            ),
+        };
+        Ok(Some(RenderEnvironment {
+            source,
+            intensity: settings.intensity,
+            rotation_degrees: settings.rotation_degrees,
+        }))
     }
 
     fn enrich_items(
@@ -1845,6 +1878,11 @@ impl GameHost {
             snapshot
                 .items
                 .retain(|item| !state.world.is_light_only(item.id));
+        }
+        if state.world.has_environment() {
+            snapshot
+                .items
+                .retain(|item| !state.world.is_environment_only(item.id));
         }
         let animated = content.enrich_animated_items(&mut snapshot, |id| {
             state.world.component(id, "mesh")?.get("path")?.as_str()

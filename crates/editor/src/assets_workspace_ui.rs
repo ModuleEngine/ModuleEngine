@@ -949,6 +949,7 @@ fn make_thumbnail(
         [0., 0., 0., 1.],
     ];
     let scene = SceneSnapshot {
+        environment: None,
         lights: Vec::new(),
         time: 0.0,
         items: model

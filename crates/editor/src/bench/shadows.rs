@@ -266,6 +266,7 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
                 base: index as u64,
                 revision: index as u64 + 1,
                 time: 0.,
+                environment: None,
                 lights: &lights,
                 changes: &[],
             })?;
@@ -306,6 +307,7 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
             base: 0,
             revision: 1,
             time: 0.,
+            environment: None,
             lights: &quality_control,
             changes: &[],
         })?;
@@ -313,6 +315,7 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
             base: 2,
             revision: 3,
             time: 0.,
+            environment: None,
             lights: &quality_shadowed,
             changes: &[],
         })?;

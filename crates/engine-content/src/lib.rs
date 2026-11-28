@@ -56,6 +56,7 @@ pub struct ContentLibrary {
     root: PathBuf,
     asset_paths: BTreeMap<String, String>,
     models: BTreeMap<String, Arc<LoadedModel>>,
+    panoramas: BTreeMap<String, Arc<module_engine_core::HdrPanorama>>,
     textures: BTreeMap<String, Arc<TextureImage>>,
     texture_encodings: BTreeMap<(String, TextureEncoding), Arc<TextureImage>>,
     materials: BTreeMap<String, Arc<material::LoadedMaterial>>,
@@ -72,6 +73,7 @@ impl ContentLibrary {
             root,
             asset_paths: BTreeMap::new(),
             models: BTreeMap::new(),
+            panoramas: BTreeMap::new(),
             textures: BTreeMap::new(),
             texture_encodings: BTreeMap::new(),
             materials: BTreeMap::new(),
@@ -80,6 +82,7 @@ impl ContentLibrary {
     }
     pub fn invalidate(&mut self) {
         self.models.clear();
+        self.panoramas.clear();
         self.textures.clear();
         self.texture_encodings.clear();
         self.materials.clear();
@@ -121,6 +124,62 @@ impl ContentLibrary {
         let model = Arc::new(model);
         self.models.insert(path.into(), model.clone());
         Ok(model)
+    }
+
+    /// Decode Radiance RGBE into scene-linear RGB through the current asset root.
+    pub fn load_panorama(
+        &mut self,
+        reference: &str,
+    ) -> Result<Arc<module_engine_core::HdrPanorama>, String> {
+        use image::ImageDecoder;
+        let path = self.resolve_reference(reference)?;
+        if let Some(image) = self.panoramas.get(&path) {
+            return Ok(image.clone());
+        }
+        let path_on_disk = owned_path(&self.root, &path)?;
+        if !path_on_disk
+            .extension()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("hdr"))
+        {
+            return Err(format!("Environment is not a Radiance .hdr asset: {path}"));
+        }
+        let file = std::fs::File::open(path_on_disk)
+            .map_err(|error| format!("Panorama {path}: {error}"))?;
+        let decoder = image::codecs::hdr::HdrDecoder::new(std::io::BufReader::new(file))
+            .map_err(|error| format!("Panorama {path}: {error}"))?;
+        let (width, height) = decoder.dimensions();
+        let texels = u64::from(width) * u64::from(height);
+        if width == 0 || height == 0 || texels > 16_777_216 {
+            return Err(format!(
+                "Panorama {path} must contain 1 to 16,777,216 pixels"
+            ));
+        }
+        let mut bytes = vec![0; texels as usize * 12];
+        decoder
+            .read_image(&mut bytes)
+            .map_err(|error| format!("Panorama {path}: {error}"))?;
+        let pixels: Vec<_> = bytes
+            .as_chunks::<12>()
+            .0
+            .iter()
+            .map(|pixel| {
+                std::array::from_fn(|channel| {
+                    let index = 4 * channel;
+                    f32::from_ne_bytes(pixel[index..index + 4].try_into().unwrap())
+                })
+            })
+            .collect();
+        if pixels.iter().flatten().any(|x| !x.is_finite()) {
+            return Err(format!("Panorama {path} contains non-finite radiance"));
+        }
+        let image = Arc::new(module_engine_core::HdrPanorama {
+            width,
+            height,
+            pixels,
+        });
+        self.panoramas.insert(path, image.clone());
+        Ok(image)
     }
     /// Load a standalone PNG/JPEG for an authored material override.
     pub fn load_texture(&mut self, path: &str) -> Result<Arc<TextureImage>, String> {

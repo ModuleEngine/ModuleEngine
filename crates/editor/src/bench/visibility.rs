@@ -94,6 +94,7 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
                         cube(i as u64 + 110, position, [0.18; 3], [117, 27, 143, 255])
                     }));
                     let scene = SceneSnapshot {
+                        environment: None,
                         lights: Vec::new(),
                         items,
                         time: 0.,
@@ -128,6 +129,7 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
                     }];
                     for scene in [&mut expected_scene, &mut actual_scene] {
                         scene.apply(SceneUpdate::Delta {
+                            environment: None,
                             lights: &[],
                             base: 0,
                             revision: 1,
@@ -160,6 +162,7 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
                             }];
                             for scene in [&mut expected_scene, &mut actual_scene] {
                                 scene.apply(SceneUpdate::Delta {
+                                    environment: None,
                                     lights: &[],
                                     base: 1,
                                     revision: 2,
