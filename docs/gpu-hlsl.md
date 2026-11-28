@@ -17,7 +17,7 @@ The renderer executes raster and compute passes on Vulkan. In the editor, DXC co
 | gpu.bloom | HDR → HDR, thresholded highlight bloom. |
 | gpu.tonemap | HDR → linear LDR; ACES/Reinhard modes, exposure. |
 | gpu.camera_tonemap | HDR → linear LDR; physical camera exposure and ACES/AgX. |
-| gpu.taa | HDR + normals/depth → temporally resolved HDR, before tone mapping. |
+| gpu.taa | Tone-mapped linear display color + normals/depth → temporally resolved linear display color. |
 | gpu.fxaa | Linear LDR → Linear LDR, spatial AA of the current frame. |
 | gpu.color_encode | Linear LDR → rgba8unorm/srgb_display. |
 | gpu.custom | Custom raster/compute pass with params.manifest and source_id. |
@@ -56,14 +56,14 @@ frames adapt smoothly, using the presentation clock while the scene time is
 stationary. Disabling the node, changing resolution or its input, and rewinding
 time reset its history. The Engine owns this pass's GPU history buffer.
 
-`gpu.taa` connects to the HDR color chain before tone mapping. Its `normals`
+`gpu.taa` connects after tone mapping and before sRGB encoding. Its `normals`
 and `depth` inputs come from the same stock Forward or G-buffer pass. It
 reprojects a jittered camera sample into the prior frame using camera and
 rigid-object motion and checks history against linear depth. The resolve
 reconstructs the current sample around the unjittered pixel and clips history
-using the current neighborhood's color range and variance. Luminance weighting
-of the temporal samples reduces persistence of bright highlights before the
-resolve returns scene-linear HDR. `history_weight` defaults to 0.88. Blend
+using the current neighborhood's color range and variance. Accumulating
+tone-mapped linear color preserves the coverage of bright subpixel detail
+through the exposure and tone curve. `history_weight` defaults to 0.88. Blend
 pixels use current color and changed mesh topology contributes no history.
 Resizing, rewinding, switching the input or making a camera cut resets accumulation.
 

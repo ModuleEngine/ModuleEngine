@@ -491,8 +491,8 @@ pub fn builtin_manifest(module: &str) -> Option<PassManifest> {
         ),
         TEMPORAL_AA => manifest(
             "compute",
-            vec![hdr(), normal(), depth()],
-            vec![output("hdr_linear")],
+            vec![ldr(), normal(), depth()],
+            vec![output("ldr_linear")],
             &TEMPORAL_PARAMETERS.map(|(name, _, _, _)| name),
         ),
         "gpu.fxaa" => manifest("compute", vec![ldr()], vec![output("ldr_linear")], &[]),
@@ -739,7 +739,7 @@ pub fn module_descriptors() -> Vec<ModuleDescriptor> {
         (
             TEMPORAL_AA,
             "Anti-aliasing (TAA)",
-            "Reproject scene-linear history using camera and rigid-object motion.",
+            "Reproject tone-mapped, linear-display history using camera and rigid-object motion.",
         ),
         (
             "gpu.fxaa",
@@ -857,7 +857,7 @@ pub fn default_graph(path: RenderPath) -> Graph {
     graph
 }
 
-/// Opt into temporal antialiasing on the stock HDR path. The existing FXAA
+/// Opt into temporal antialiasing on the stock display path. The existing FXAA
 /// pass can be selected again by bypassing TAA and enabling FXAA.
 pub fn temporal_graph(path: RenderPath) -> Graph {
     let mut graph = default_graph(path);
@@ -865,23 +865,28 @@ pub fn temporal_graph(path: RenderPath) -> Graph {
         "taa",
         TEMPORAL_AA,
         "Temporal anti-aliasing",
-        [815., 90.],
+        [1145., 90.],
         json!({}),
     ));
-    graph
-        .nodes
-        .iter_mut()
-        .find(|node| node.id == "aa")
-        .unwrap()
-        .params["enabled"] = json!(false);
+    for node in &mut graph.nodes {
+        match node.id.as_str() {
+            "aa" => {
+                node.params["enabled"] = json!(false);
+                node.position[0] = 1370.;
+            }
+            "encode" => node.position[0] = 1595.,
+            "frame" => node.position[0] = 1820.,
+            _ => {}
+        }
+    }
     graph
         .edges
-        .retain(|edge| edge.from_node != "ao" || edge.to_node != "tonemap");
+        .retain(|edge| edge.from_node != "tonemap" || edge.to_node != "aa");
     graph.edges.extend([
-        make_edge("ao", "color", "taa", "color"),
+        make_edge("tonemap", "color", "taa", "color"),
         make_edge("geometry", "normals", "taa", "normals"),
         make_edge("geometry", "depth", "taa", "depth"),
-        make_edge("taa", "color", "tonemap", "color"),
+        make_edge("taa", "color", "aa", "color"),
     ]);
     graph
 }
