@@ -255,6 +255,7 @@ fn validate_source_contracts(
                 | "gpu.depth_normal"
                 | "gpu.deferred"
                 | "gpu.ssao"
+                | "gpu.taa"
                 | "gpu.tonemap"
                 | "gpu.auto_exposure"
                 | "gpu.bloom"

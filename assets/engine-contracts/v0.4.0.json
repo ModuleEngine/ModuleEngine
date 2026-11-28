@@ -24,6 +24,7 @@
     "gpu.fxaa": "0.4.0",
     "gpu.gbuffer": "0.4.0",
     "gpu.ssao": "0.4.0",
+    "gpu.taa": "0.4.0",
     "gpu.tonemap": "0.4.0",
     "interface.input": "0.4.0",
     "interface.output": "0.4.0",
