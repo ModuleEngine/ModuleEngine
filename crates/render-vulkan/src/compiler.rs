@@ -1178,21 +1178,33 @@ pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<
         } else {
             0
         };
-    let history_binding = (!vertex && pass.module == crate::graph::AUTO_EXPOSURE)
-        .then_some(crate::graph::EXPOSURE_HISTORY_BINDING);
-    let mut history_found = false;
+    let temporal = !vertex && pass.module == crate::graph::TEMPORAL_AA;
+    let extra_buffer = if temporal {
+        Some(crate::graph::TEMPORAL_RECORDS_BINDING)
+    } else if !vertex && pass.module == crate::graph::AUTO_EXPOSURE {
+        Some(crate::graph::EXPOSURE_HISTORY_BINDING)
+    } else {
+        None
+    };
+    let mut private_bindings = std::collections::BTreeSet::new();
     for (id, binding) in &bindings {
-        if Some(*binding) == history_binding && sets.get(id) == Some(&0) {
-            if history_found || !variables.get(id).is_some_and(|(_, class)| *class == 12) {
+        if Some(*binding) == extra_buffer && sets.get(id) == Some(&0) {
+            if !private_bindings.insert(*binding)
+                || !variables.get(id).is_some_and(|(_, class)| *class == 12)
+            {
                 return Err(ShaderError::ShaderInterface(format!(
-                    "Pass {} needs exactly one exposure history storage buffer",
+                    "Pass {} needs exactly one declared temporal storage buffer",
                     pass.id
                 )));
             }
-            history_found = true;
             continue;
         }
-        if sets.get(id) != Some(&0) || *binding as usize >= expected {
+        let extra_image = temporal
+            && matches!(
+                *binding,
+                crate::graph::TEMPORAL_READ_BINDING | crate::graph::TEMPORAL_WRITE_BINDING
+            );
+        if sets.get(id) != Some(&0) || (*binding as usize >= expected && !extra_image) {
             return Err(ShaderError::ShaderInterface(format!(
                 "Pass {} shader binding set={:?}, binding={} outside declared resources",
                 pass.id,
@@ -1221,13 +1233,31 @@ pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<
                     .into(),
             ));
         }
-        let output = *binding as usize >= images.len() + material_input;
+        let output = if extra_image {
+            if !private_bindings.insert(*binding) {
+                return Err(ShaderError::ShaderInterface(format!(
+                    "Pass {} reuses a temporal image binding",
+                    pass.id
+                )));
+            }
+            *binding == crate::graph::TEMPORAL_WRITE_BINDING
+        } else {
+            *binding as usize >= images.len() + material_input
+        };
         if *sampled != if output { 2 } else { 1 } {
             return Err(ShaderError::ShaderInterface(
                 "Compiled HLSL sampled/storage image type conflicts with declared access".into(),
             ));
         }
         if output {
+            if extra_image {
+                if *format != 1 {
+                    return Err(ShaderError::ShaderInterface(
+                        "TAA history requires rgba32f".into(),
+                    ));
+                }
+                continue;
+            }
             let spec = &pass.manifest.outputs[*binding as usize - images.len()];
             let expected_format = match spec.format.as_str() {
                 "rgba32float" => 1,
@@ -1247,9 +1277,14 @@ pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<
             }
         }
     }
-    if history_binding.is_some() && !history_found {
+    let expected_private_count = if temporal {
+        3
+    } else {
+        usize::from(extra_buffer.is_some())
+    };
+    if private_bindings.len() != expected_private_count {
         return Err(ShaderError::ShaderInterface(format!(
-            "Pass {} lacks its exposure history storage buffer",
+            "Pass {} lacks declared temporal resources",
             pass.id
         )));
     }

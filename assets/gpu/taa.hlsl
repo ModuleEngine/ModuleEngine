@@ -1,0 +1,102 @@
+struct Config {
+    float4 eyeNear;
+    float4 rightAspect;
+    float4 upFar;
+    float4 forwardFocal;
+    float4 values[4];
+};
+[[vk::push_constant]] ConstantBuffer<Config> config;
+[[vk::binding(0, 0)]] Texture2D<float4> color;
+[[vk::binding(1, 0)]] Texture2D<float4> normals;
+[[vk::binding(2, 0)]] Texture2D<float> depth;
+[[vk::binding(3, 0), vk::image_format("rgba32f")]] RWTexture2D<float4> resolved;
+[[vk::binding(4, 0)]] Texture2D<float4> previousFrame;
+[[vk::binding(5, 0), vk::image_format("rgba32f")]] RWTexture2D<float4> nextFrame;
+[[vk::binding(6, 0)]] StructuredBuffer<float4> previousScene;
+
+// Motion uses unjittered screen space. Current raster jitter supplies different
+// coverage each frame; it must not translate the accumulated image.
+float4 motionVector(int2 pixel, float z, float2 size) {
+    float2 unjittered = float2(pixel) - config.values[2].xy;
+    float2 ndc = (unjittered + 0.5) / size * 2.0 - 1.0;
+    float3 ray = config.forwardFocal.xyz
+        + config.rightAspect.xyz * (ndc.x * config.rightAspect.w / config.forwardFocal.w)
+        - config.upFar.xyz * (ndc.y / config.forwardFocal.w);
+    float3 fromPreviousEye = ray;
+    if (z > 0.0) {
+        float ordinal = normals.Load(int3(pixel, 0)).w;
+        if (ordinal < 1.0 || ordinal > previousScene[4].x) return 0.0.xxxx;
+        uint firstRow = 5u + (uint(ordinal) - 1u) * 4u;
+        if (previousScene[firstRow + 3u].x < 0.5) return 0.0.xxxx;
+        float4 current = float4(config.eyeNear.xyz + z * ray, 1.0);
+        fromPreviousEye = float3(dot(previousScene[firstRow], current),
+            dot(previousScene[firstRow + 1u], current), dot(previousScene[firstRow + 2u], current))
+            - previousScene[0].xyz;
+    }
+    float previousZ = dot(fromPreviousEye, previousScene[3].xyz);
+    if (previousZ <= (z > 0.0 ? previousScene[0].w : 0.0001)) return 0.0.xxxx;
+    float focal = previousScene[3].w / previousZ;
+    float2 projected = float2(dot(fromPreviousEye, previousScene[1].xyz) / previousScene[1].w,
+                              -dot(fromPreviousEye, previousScene[2].xyz)) * focal;
+    float2 previousPixel = (projected + 1.0) * size * 0.5 - 0.5;
+    return float4(previousPixel - unjittered, z > 0.0 ? previousZ : 0.0, 1.0);
+}
+
+float4 reproject(float2 position, float previousZ, int2 limit) {
+    int2 origin = int2(floor(position));
+    float2 fraction = frac(position);
+    float3 result = 0.0.xxx;
+    float totalWeight = 0.0;
+    [unroll] for (uint tap = 0; tap < 4; ++tap) {
+        int2 delta = int2(tap & 1u, tap >> 1u);
+        int2 at = origin + delta;
+        if (any(at < 0) || any(at > limit)) continue;
+        float4 sampleColor = previousFrame.Load(int3(at, 0));
+        if (sampleColor.a < 0.0 || (sampleColor.a > 0.0) != (previousZ > 0.0)) continue;
+        if (abs(sampleColor.a - previousZ) > max(0.015, 0.015 * previousZ)) continue;
+        float2 weight = lerp(1.0 - fraction, fraction, float2(delta));
+        float bilinear = weight.x * weight.y;
+        result += sampleColor.rgb * bilinear;
+        totalWeight += bilinear;
+    }
+    return float4(result / max(totalWeight, 1e-5), totalWeight);
+}
+
+float3 clampToNeighborhood(float3 accumulated, int2 pixel, int2 limit, float3 center) {
+    float3 lo = center;
+    float3 hi = center;
+    [unroll] for (int dy = -1; dy <= 1; ++dy) {
+        [unroll] for (int dx = -1; dx <= 1; ++dx) {
+            float3 sampleColor = color.Load(int3(clamp(pixel + int2(dx, dy), 0, limit), 0)).rgb;
+            lo = min(lo, sampleColor);
+            hi = max(hi, sampleColor);
+        }
+    }
+    return clamp(accumulated, lo, hi);
+}
+
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    uint2 size;
+    resolved.GetDimensions(size.x, size.y);
+    if (any(id.xy >= size)) return;
+    int2 pixel = int2(id.xy);
+    int2 limit = int2(size) - 1;
+    float4 current = color.Load(int3(pixel, 0));
+    float z = depth.Load(int3(pixel, 0));
+    bool reactive = current.a < 0.0;
+    float3 filtered = current.rgb;
+    if (!reactive && config.values[3].z > 0.5) {
+        float4 motion = motionVector(pixel, z, float2(size));
+        float2 position = float2(pixel) + motion.xy;
+        if (motion.w > 0.5 && all(isfinite(position)) && all(position >= -1.0)
+            && all(position <= float2(size))) {
+            float4 accumulated = reproject(position, motion.z, limit);
+            float confidence = saturate(accumulated.a) * rcp(1.0 + 0.03 * length(motion.xy));
+            float3 history = clampToNeighborhood(accumulated.rgb, pixel, limit, current.rgb);
+            filtered = lerp(current.rgb, history, config.values[0].x * confidence);
+        }
+    }
+    resolved[pixel] = float4(filtered, current.a);
+    nextFrame[pixel] = float4(filtered, reactive ? -1.0 : z);
+}

@@ -17,6 +17,7 @@ The renderer executes raster and compute passes on Vulkan. In the editor, DXC co
 | gpu.bloom | HDR → HDR, thresholded highlight bloom. |
 | gpu.tonemap | HDR → linear LDR; ACES/Reinhard modes, exposure. |
 | gpu.camera_tonemap | HDR → linear LDR; physical camera exposure and ACES/AgX. |
+| gpu.taa | HDR + normals/depth → temporally resolved HDR, before tone mapping. |
 | gpu.fxaa | Linear LDR → Linear LDR, spatial AA of the current frame. |
 | gpu.color_encode | Linear LDR → rgba8unorm/srgb_display. |
 | gpu.custom | Custom raster/compute pass with params.manifest and source_id. |
@@ -54,6 +55,20 @@ in each direction. The first frame meters immediately. Subsequent submitted
 frames adapt smoothly, using the presentation clock while the scene time is
 stationary. Disabling the node, changing resolution or its input, and rewinding
 time reset its history. The Engine owns this pass's GPU history buffer.
+
+`gpu.taa` connects to the HDR color chain before tone mapping. Its `normals`
+and `depth` inputs come from the same stock Forward or G-buffer pass. It
+reprojects a jittered camera sample into the prior frame using camera and
+rigid-object motion, checks history against linear depth and clips accumulated
+color to the current neighborhood. `history_weight` defaults to 0.88. Blend
+pixels and changed mesh topology start with current color. Resizing, rewinding,
+switching the input or making a camera cut resets accumulation.
+
+The `temporal_graph` stock graph starts with TAA enabled and FXAA bypassed.
+To select the previous FXAA profile, bypass `gpu.taa` and enable the existing
+`gpu.fxaa` node. FXAA runs on tone-mapped color. Temporal raster samples use
+the ordinary resident geometry path. The integer-aligned resident GPU culling
+path remains available in frames without TAA.
 
 <a id="редактирование-в-engine"></a>
 

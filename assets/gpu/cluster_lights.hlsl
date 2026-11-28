@@ -10,8 +10,9 @@ groupshared uint masks[32];
 void clusterLights(uint3 cell : SV_GroupID, uint lane : SV_GroupIndex) {
     uint4 counts = lightCounts();
     uint4 extent = lightExtent();
-    float2 lo = float2(cell.xy * LIGHT_TILE) / float2(extent.xy) * 2.0 - 1.0;
-    float2 hi = float2(min((cell.xy + 1u) * LIGHT_TILE, extent.xy)) / float2(extent.xy) * 2.0 - 1.0;
+    float2 jitter = config.values[2].xy;
+    float2 lo = (float2(cell.xy * LIGHT_TILE) - jitter) / float2(extent.xy) * 2.0 - 1.0;
+    float2 hi = (float2(min((cell.xy + 1u) * LIGHT_TILE, extent.xy)) - jitter) / float2(extent.xy) * 2.0 - 1.0;
     float4 slopes = float4(lo.x, hi.x, -hi.y, -lo.y)
         * float4(config.rightAspect.ww, 1.0, 1.0) / config.forwardFocal.w;
     float4 radiusScale = sqrt(1.0 + slopes * slopes);
