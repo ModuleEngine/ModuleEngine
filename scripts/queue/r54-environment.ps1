@@ -22,6 +22,43 @@ if ((Get-FileHash -LiteralPath $archive).Hash.ToLowerInvariant() -cne $archiveSh
     throw 'A pinned Khronos fixture has a different hash'
 }
 
+function Test-RendererSource([string]$Archive, [string]$Renderer) {
+    $file = [IO.File]::OpenRead($Archive)
+    try {
+        $gzip = [IO.Compression.GZipStream]::new($file, [IO.Compression.CompressionMode]::Decompress)
+        $tar = [System.Formats.Tar.TarReader]::new($gzip)
+        try {
+            $directory = Split-Path -Leaf $Renderer
+            $verified = 0
+            $emptyHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]]::new(0)))
+            while ($null -ne ($entry = $tar.GetNextEntry())) {
+                if ($entry.EntryType -notin @('RegularFile', 'V7RegularFile')) { continue }
+                $parts = $entry.Name -split '/'
+                if ($parts.Count -lt 2 -or $parts[0] -cne $directory -or $parts -contains '..') {
+                    throw "Unexpected renderer archive path: $($entry.Name)"
+                }
+                $installed = Join-Path $Renderer ($parts[1..($parts.Count - 1)] -join '/')
+                $archivedHash = if ($entry.Length -eq 0) {
+                    $emptyHash
+                } else {
+                    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.Stream]$entry.DataStream))
+                }
+                if ((Get-FileHash -LiteralPath $installed).Hash -cne $archivedHash) {
+                    throw "The installed renderer source differs: $installed"
+                }
+                $verified++
+            }
+            if ($verified -eq 0) { throw 'The pinned renderer archive contains no files' }
+            return $verified
+        } finally {
+            $tar.Dispose()
+        }
+    } finally {
+        $file.Dispose()
+    }
+}
+$verifiedSourceFiles = Test-RendererSource $archive $renderer
+
 $assetRoot = Join-Path (Get-Location).Path '.tools/bench-assets/r54'
 New-Item -ItemType Directory -Path $assetRoot | Out-Null
 foreach ($line in Get-Content -LiteralPath 'crates/editor/src/material_khronos_sha256.txt') {
@@ -72,6 +109,7 @@ $distFiles = @(Get-ChildItem -LiteralPath $dist -File -Recurse | ForEach-Object 
     khronos_renderer_archive_sha256 = $archiveSha
     panorama_sha256 = $panoramaSha
     package_lock_sha256 = $lockSha
+    renderer_source_files_verified = [int]$verifiedSourceFiles
     dist = $distFiles
 } | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $output 'environment-binary.json')
 $captures = Join-Path $output 'r54'

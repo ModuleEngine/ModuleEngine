@@ -56,6 +56,7 @@ window.captureModel = async (model, spec) => {
     parameters.exposure = spec.exposure;
     parameters.toneMap = GltfState.ToneMaps[spec.tone_map];
     parameters.internalMSAA = 1;
+    state.internalMSAA = 1;
     parameters.renderEnvironmentMap = true;
     const color = await draw();
     parameters.renderEnvironmentMap = false;
@@ -63,7 +64,7 @@ window.captureModel = async (model, spec) => {
     const mask = await draw();
     const debug = gl.getExtension("WEBGL_debug_renderer_info");
     const gpu = gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
-    return { color, mask, gpu };
+    return { color, mask, gpu, contextAntialias: gl.getContextAttributes().antialias };
 };
 </script>`;
 
@@ -115,6 +116,7 @@ try {
         await page.goto(`http://127.0.0.1:${server.address().port}/`);
         await page.waitForFunction(() => typeof window.captureModel === "function");
         const result = await page.evaluate(({ model, spec }) => window.captureModel(model, spec), { model, spec });
+        assert.equal(result.contextAntialias, false, `${model.name}: the WebGL context enables antialiasing`);
         referenceDevices.add(result.gpu);
         for (const kind of ["color", "mask"]) {
             await fs.writeFile(path.join(output, `${model.name}-khronos-${kind}.png`), Buffer.from(result[kind], "base64"));
@@ -189,6 +191,8 @@ const passed = results.every((result) => result.passed);
 await fs.writeFile(path.join(output, "comparison-report.json"), JSON.stringify({
     schema_version:1, status:passed ? "passed" : "over_tolerance", renderer_revision:rendererRevision,
     chromium_version:browserVersion, reference_adapters:[...referenceDevices], engine_adapter:spec.engine_adapter,
+    reference_webgl_antialias:false, reference_internal_samples:1,
+    reference_output_transfer:"gamma 2.2", engine_output_transfer:"sRGB",
     color_threshold:colorThreshold, mask_erosion_px:erosion, min_silhouette_iou:0.98,
     max_outside_fraction:maxOutsideFraction, results, capture:spec,
 }, null, 2) + "\n");
