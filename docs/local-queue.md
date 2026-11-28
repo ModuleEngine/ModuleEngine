@@ -171,5 +171,6 @@ The `r54-environment` route uses the original helmet fixtures for
 `r5-materials` and the pinned Sample Renderer source and HDR panorama under
 `fixtures/khronos-ibl/35f36a9a5469c6da73dc639fa3f013b11f8398d1`.
 Install the official Node dependencies from its package lock in that fixture.
-The route builds the Engine and the reference, captures Chrome and Vulkan
-frames offscreen and retains their [comparison](bench.md#r54-checks).
+The route checks the unpacked reference sources against the pinned archive
+before building. It builds the Engine and the reference, captures Chrome and
+Vulkan frames offscreen and retains their [comparison](bench.md#r54-checks).

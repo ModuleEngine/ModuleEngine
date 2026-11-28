@@ -533,9 +533,11 @@ The `r54-environment` queue route compares the original DamagedHelmet and
 FlightHelmet assets with the [Khronos glTF Sample Renderer](https://github.com/KhronosGroup/glTF-Sample-Renderer)
 at the revision used by the Sample Viewer. Vulkan and Chromium use identical
 geometry bytes, camera position and 55° field of view, the pinned
-`Cannon_Exterior.hdr`, Narkowicz ACES, unit exposure and sRGB output at 640×640.
-The Engine captures both stock paths with the ambient-occlusion postprocess
-and FXAA disabled to isolate material response.
+`Cannon_Exterior.hdr`, Narkowicz ACES, unit exposure and 640×640 output. The
+reference uses a gamma 2.2 output curve and the Engine uses the sRGB transfer
+curve. The reference uses one sample. The Engine captures both stock paths
+with the ambient-occlusion postprocess and FXAA disabled to isolate material
+response.
 
 Pixelmatch uses a color difference threshold of 0.1 within the intersection
 of the silhouettes, excluding two pixels from each boundary. The report

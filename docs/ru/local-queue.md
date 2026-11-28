@@ -179,5 +179,6 @@ $config = 'E:\ModuleEngine-queue\pueue.yml'
 закреплённый исходник Sample Renderer и HDR-панораму в
 `fixtures/khronos-ibl/35f36a9a5469c6da73dc639fa3f013b11f8398d1`.
 Установите в этой фикстуре зависимости Node по официальному package lock.
-Маршрут собирает Engine и эталон, сохраняет offscreen-кадры Chrome и Vulkan и
-их [сравнение](bench.md#r54-checks).
+Перед сборкой маршрут сверяет распакованные исходники эталона с закреплённым
+архивом. Он собирает Engine и эталон, сохраняет offscreen-кадры Chrome и
+Vulkan и их [сравнение](bench.md#r54-checks).
