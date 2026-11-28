@@ -41,10 +41,6 @@ impl MaterialPreview {
         }
     }
 
-    pub(crate) fn matches_backend(&self, backend: &Path) -> bool {
-        self.backend == backend
-    }
-
     pub(crate) fn update(
         &mut self,
         ctx: &egui::Context,

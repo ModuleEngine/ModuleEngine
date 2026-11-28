@@ -137,6 +137,8 @@ pub struct Workflow {
     capture_material: Option<MaterialCapture>,
     #[cfg(feature = "verification")]
     capture_roughness_edit: bool,
+    #[cfg(feature = "verification")]
+    capture_roughness_apply: bool,
     asset_history: BTreeMap<u64, AssetOperationRecord>,
     #[cfg(test)]
     picker_result: Option<Result<Option<PathBuf>, String>>,
@@ -148,7 +150,6 @@ pub struct Workflow {
 enum MaterialCapture {
     Before,
     Tile,
-    Menu,
     Opened,
     Drag {
         start: egui::Pos2,
@@ -156,6 +157,11 @@ enum MaterialCapture {
         step: u8,
     },
     Edited(f64),
+    Apply(egui::Rect, f64),
+    Applied(f64),
+    OpenFileMenu,
+    CheckFileMenu,
+    CloseFileMenu,
     Settled,
 }
 
@@ -188,15 +194,20 @@ impl Workflow {
             capture_material: if std::env::var_os("MODULE_ENGINE_UI_SCREENSHOT_TO").is_some() {
                 match std::env::var("MODULE_ENGINE_CAPTURE_MATERIAL").as_deref() {
                     Ok("before") => Some(MaterialCapture::Before),
-                    Ok("open" | "edit") => Some(MaterialCapture::Tile),
+                    Ok("open" | "edit" | "apply") => Some(MaterialCapture::Tile),
                     _ => None,
                 }
             } else {
                 None
             },
             #[cfg(feature = "verification")]
-            capture_roughness_edit: std::env::var("MODULE_ENGINE_CAPTURE_MATERIAL").as_deref()
-                == Ok("edit"),
+            capture_roughness_edit: matches!(
+                std::env::var("MODULE_ENGINE_CAPTURE_MATERIAL").as_deref(),
+                Ok("edit" | "apply")
+            ),
+            #[cfg(feature = "verification")]
+            capture_roughness_apply: std::env::var("MODULE_ENGINE_CAPTURE_MATERIAL").as_deref()
+                == Ok("apply"),
             asset_history: BTreeMap::new(),
             #[cfg(test)]
             picker_result: None,
@@ -983,7 +994,7 @@ impl Editor {
                 || !self.game_workbench.has_pending_preparation())
                 && (!self.ui_capture.requires_game_timings()
                     || self.game_workbench.has_displayed_play_timings())
-                && self.material_capture_ready();
+                && self.material_capture_ready(ctx);
             match self.ui_capture.tick(ctx, capture_ready) {
                 Ok(true) => {
                     self.workflow.allow_close = true;
@@ -1710,22 +1721,37 @@ impl Editor {
             });
             return;
         }
-        let material_click = match self.workflow.capture_material {
-            Some(MaterialCapture::Tile) => Some((false, egui::PointerButton::Secondary)),
-            Some(MaterialCapture::Menu) => Some((true, egui::PointerButton::Primary)),
-            _ => None,
-        };
-        if let Some((menu, button)) = material_click
-            && let Some(rect) = self.assets.capture_material_target(menu)
+        if let Some(MaterialCapture::Tile) = self.workflow.capture_material
+            && let Some(rect) = self.assets.capture_material_target()
         {
-            Self::add_capture_click(input, rect.center(), button);
-            self.workflow.capture_material = Some(if menu {
-                eprintln!("Material window diagnostic: clicked Edit material in context menu");
-                MaterialCapture::Opened
-            } else {
-                eprintln!("Material window diagnostic: opened asset context menu");
-                MaterialCapture::Menu
-            });
+            Self::add_capture_click(input, rect.center(), egui::PointerButton::Primary);
+            eprintln!("Material Details diagnostic: clicked Helmet surface.material once");
+            self.workflow.capture_material = Some(MaterialCapture::Opened);
+            return;
+        }
+        if let Some(MaterialCapture::Apply(rect, roughness)) = self.workflow.capture_material {
+            Self::add_capture_click(input, rect.center(), egui::PointerButton::Primary);
+            self.workflow.capture_material = Some(MaterialCapture::Applied(roughness));
+            return;
+        }
+        if let Some(MaterialCapture::OpenFileMenu) = self.workflow.capture_material
+            && let Some(rect) = self.workflow.menu_rects.get("File")
+        {
+            Self::add_capture_click(input, rect.center(), egui::PointerButton::Primary);
+            self.workflow.capture_material = Some(MaterialCapture::CheckFileMenu);
+            return;
+        }
+        if let Some(MaterialCapture::CloseFileMenu) = self.workflow.capture_material {
+            for pressed in [true, false] {
+                input.events.push(egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            self.workflow.capture_material = Some(MaterialCapture::Settled);
             return;
         }
         let Some(menu) = &self.workflow.capture_menu else {
@@ -1759,47 +1785,92 @@ impl Editor {
     }
 
     #[cfg(feature = "verification")]
-    fn material_capture_ready(&mut self) -> bool {
+    fn material_capture_ready(&mut self, ctx: &egui::Context) -> bool {
         match self.workflow.capture_material {
             None => true,
-            Some(MaterialCapture::Settled) => self.assets.capture_roughness_target().is_some(),
-            Some(MaterialCapture::Before) => self.assets.capture_material_target(false).is_some(),
+            Some(MaterialCapture::Settled) => {
+                !egui::Popup::is_any_open(ctx)
+                    && self
+                        .assets
+                        .capture_material_details()
+                        .is_some_and(|details| details.preview_ready)
+            }
+            Some(MaterialCapture::Before) => self.assets.capture_material_target().is_some(),
             Some(MaterialCapture::Opened) => {
-                if let Some((rect, value)) = self.assets.capture_roughness_target()
-                    && self.assets.capture_material_ready()
+                if let Some(details) = self.assets.capture_material_details()
+                    && details.preview_ready
                 {
                     eprintln!(
-                        "Material window diagnostic: sphere ready and Roughness visible ({value})"
+                        "Material Details diagnostic: sphere ready and Roughness visible ({})",
+                        details.value
                     );
                     if self.workflow.capture_roughness_edit {
                         self.workflow.capture_material = Some(MaterialCapture::Drag {
-                            start: rect.center(),
-                            value,
+                            start: details.roughness.center(),
+                            value: details.value,
                             step: 0,
                         });
                         return false;
                     }
+                    self.workflow.capture_material = Some(MaterialCapture::OpenFileMenu);
+                    return false;
+                }
+                false
+            }
+            Some(MaterialCapture::Edited(original)) => {
+                let Some(details) = self.assets.capture_material_details() else {
+                    return false;
+                };
+                if (details.value - original).abs() < 0.1 || !details.preview_ready {
+                    return false;
+                }
+                eprintln!(
+                    "Material Details diagnostic: dragged Roughness {original} -> {}, sphere ready",
+                    details.value
+                );
+                if self.workflow.capture_roughness_apply {
+                    if let Some(rect) = details.apply {
+                        self.workflow.capture_material =
+                            Some(MaterialCapture::Apply(rect, details.value));
+                    }
+                    return false;
+                }
+                self.workflow.capture_material = Some(MaterialCapture::Settled);
+                true
+            }
+            Some(MaterialCapture::Applied(roughness)) => {
+                if !self.workflow.blocks_document_edits()
+                    && self
+                        .assets
+                        .capture_material_details()
+                        .is_some_and(|details| {
+                            details.apply.is_none()
+                                && details.preview_ready
+                                && details.value == roughness
+                        })
+                {
+                    eprintln!(
+                        "Material Details diagnostic: Apply completed with Roughness {roughness}"
+                    );
                     self.workflow.capture_material = Some(MaterialCapture::Settled);
                     return true;
                 }
                 false
             }
-            Some(MaterialCapture::Edited(original)) => {
-                let Some((_, value)) = self.assets.capture_roughness_target() else {
-                    return false;
-                };
-                if (value - original).abs() < 0.1 || !self.assets.capture_material_ready() {
-                    return false;
+            Some(MaterialCapture::CheckFileMenu) => {
+                if egui::Popup::is_any_open(ctx) {
+                    eprintln!("Material Details diagnostic: File menu opened with Details visible");
+                    self.workflow.capture_material = Some(MaterialCapture::CloseFileMenu);
                 }
-                eprintln!(
-                    "Material window diagnostic: dragged Roughness {original} -> {value}, sphere ready"
-                );
-                self.workflow.capture_material = Some(MaterialCapture::Settled);
-                true
-            }
-            Some(MaterialCapture::Tile | MaterialCapture::Menu | MaterialCapture::Drag { .. }) => {
                 false
             }
+            Some(
+                MaterialCapture::Tile
+                | MaterialCapture::Apply(..)
+                | MaterialCapture::Drag { .. }
+                | MaterialCapture::OpenFileMenu
+                | MaterialCapture::CloseFileMenu,
+            ) => false,
         }
     }
     pub(super) fn draw_workflow_modals(&mut self, ctx: &egui::Context) {

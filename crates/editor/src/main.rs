@@ -172,6 +172,7 @@ fn run() -> Result<(), String> {
                 | "--editor-benchmark"
                 | "--scene-assets-check"
                 | "--material-check"
+                | "--material-applied-check"
                 | "--player-benchmark"
                 | "--game-check"
                 | "--editor-ui-check"
@@ -435,6 +436,20 @@ fn run() -> Result<(), String> {
             );
             let report =
                 app::editor_workflow::material_verification::run(project, fixtures, output)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?
+            );
+            return Ok(());
+        }
+        #[cfg(feature = "verification")]
+        Some("--material-applied-check") => {
+            let project = Path::new(args.get(1).ok_or("Provide the saved project")?);
+            let baseline = Path::new(args.get(2).ok_or("Provide the baseline Game capture")?);
+            let output = Path::new(args.get(3).ok_or("Provide a new evidence directory")?);
+            let report = app::editor_workflow::material_verification::run_applied(
+                project, baseline, output,
+            )?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?

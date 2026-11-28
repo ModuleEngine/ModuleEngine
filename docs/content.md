@@ -50,7 +50,7 @@ The `material` component is optional: glTF materials are used without it. Overri
 
 ## Surface Material Assets
 
-In Assets, choose **New material…**, then select the file and open **Edit material…**. In Inspector, add **Surface Material** to the object and assign the asset. Apply the Inspector change and edit the asset while Play is stopped. A file edit updates every object that uses the stable asset ID. Save and export to use those values in Player. For a Full project with an older Vulkan profile, use **Publish Engine profile / update contracts**. Team uses its installed profile and exact pins.
+In Assets, choose **New material…**, then click the file once to open its sphere and editable properties in **Details**. In a compact Assets pane, use **Back to files** to return to the list. In Inspector, add **Surface Material** to the object and assign the asset. Apply the Inspector change and edit the asset while Play is stopped. **Apply** in Details updates every object that uses the stable asset ID. Save and export to use those values in Player. For a Full project with an older Vulkan profile, use **Publish Engine profile / update contracts**. Team uses its installed profile and exact pins.
 
 ```json
 {

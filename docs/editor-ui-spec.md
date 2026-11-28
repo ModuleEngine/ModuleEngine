@@ -353,6 +353,9 @@ Address/breadcrumb row height 32. Details start at 240 and can collapse.
 Below Assets width 640, collapse the details region first and offer its explicit
 Details command. If tree and content still cannot fit, use one column with a
 Folders/back route. Search/filter, current folder and selection stay visible.
+Click a material once to show its editable properties and sphere in Details.
+In a compact Assets pane this opens Details in place of the file list and
+**Back to files** returns to browsing.
 Breadcrumb overflow preserves root/current folder; hidden middle segments go
 into a menu. Address display and copy use the same canonical current location.
 Relative/absolute format and switching gesture remain the open product choices
