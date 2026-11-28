@@ -116,6 +116,8 @@ Optional `KHR_materials_transmission` is allowed during import registration and 
 
 A `.material` file links PNG/JPEG maps by project-relative path. Move and compatible replacement update these fields and preserve the asset ID. Create and Apply use the file transaction journal and reject a stale draft before replacing bytes. A map used inside a model, material or shader requires compatible replacement or removal of the reference before deleting that file. [Surface Material](content.md#surface-materials).
 
+Edit Material renders the draft on a sphere with fixed studio lighting when the selected Engine has Vulkan Forward. The preview uses the same material factors, maps and alpha handling as the scene. An inherited field uses the sphere's neutral material in this preview and the original model material in the scene. Draft rendering runs in the background. Apply saves the shared asset and refreshes its scene users. Cancel discards the draft.
+
 Arbitrary Rust cannot be reliably rewritten through string search. If Custom contains a literal old path or computed file access without `asset_path`, moving/deleting is rejected with Custom identified. Mixed code that uses the ID API while also constructing other paths manually still requires author review: a helper's presence does not turn Rust into a fully analyzable dependency description. The service does not modify program text itself.
 
 <a id="документ-файлы-и-undoredo"></a>

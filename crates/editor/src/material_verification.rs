@@ -1,10 +1,10 @@
-//! End-to-end R5.1 capture on unmodified, pinned Khronos source models.
+//! End-to-end material authoring and Player capture on pinned Khronos models.
 use super::{BrowserAction, Editor, import_resource_transaction};
 use crate::{distribution, game_host, game_package, project, workspace_files};
 use eframe::egui;
 use module_engine_content::{ContentLibrary, LoadedModel};
 use module_engine_core::{
-    AuthoredObject, MATERIAL_ASSET_COMPONENT, TextureEncoding, Transform, WorldObject,
+    AuthoredObject, GpuTimings, MATERIAL_ASSET_COMPONENT, TextureEncoding, Transform, WorldObject,
     transform_point,
 };
 use module_engine_project::{AssetManifest, AssetWorkspace, asset_reference, hash_file};
@@ -132,8 +132,24 @@ pub fn run(source: &Path, fixtures: &Path, output: &Path) -> Result<Value, Strin
     let mut captures = Vec::new();
     for (label, roughness) in [("before", 0.95), ("after", 0.12)] {
         let manifest = AssetManifest::from_value(&editor.document.asset_manifest)?;
-        let bytes = serde_json::to_vec_pretty(&json!({"schema_version":1,"roughness":roughness}))
-            .map_err(|e| e.to_string())?;
+        let draft = json!({"schema_version":1,"roughness":roughness});
+        let (sphere_adapter, sphere) = crate::material_preview::capture_draft(
+            root,
+            backend,
+            &draft,
+            &editor.document.asset_manifest,
+        )?;
+        if sphere.stats.triangles == 0
+            || hash_file(&root.join(material_path))? != manifest.assets[material_id].sha256
+        {
+            return Err(
+                "Draft preview did not render without changing the authored material".into(),
+            );
+        }
+        let sphere_path = output.join(format!("{label}-draft-sphere.png"));
+        module_engine_player::write_png(&sphere_path, &sphere)?;
+        let sphere_hash = hash_file(&sphere_path)?;
+        let bytes = serde_json::to_vec_pretty(&draft).map_err(|e| e.to_string())?;
         asset_command(
             &mut editor,
             &context,
@@ -200,7 +216,18 @@ pub fn run(source: &Path, fixtures: &Path, output: &Path) -> Result<Value, Strin
                 "file":evidence.file_name(),"sha256":hash_file(&evidence)?,"work":work}));
         }
         let preview = output.join(format!("{label}-authored.png"));
+        authored.set_frame_profiling(true);
         let frame = authored.render(960, 540)?;
+        let Some(GpuTimings::Available { passes, .. }) = frame
+            .timings
+            .as_deref()
+            .and_then(|timings| timings.gpu.as_ref())
+        else {
+            return Err("Authored frame did not provide Vulkan pass timings".into());
+        };
+        if !passes.iter().any(|pass| !pass.bypassed && pass.ms > 0.) {
+            return Err("Authored frame has no measured active GPU passes".into());
+        }
         module_engine_player::write_png(&preview, &frame)?;
         drop(gpu);
         drop(authored);
@@ -261,16 +288,21 @@ pub fn run(source: &Path, fixtures: &Path, output: &Path) -> Result<Value, Strin
         captures.push(
             json!({"label":label,"roughness":roughness,"author_png_sha256":authored_hash,
             "player_png_sha256":player_hash,"player_executable_sha256":hash_file(&executable)?,
-            "player_block_textures":block_count,"graphs":graph_evidence}),
+            "player_block_textures":block_count,"graphs":graph_evidence,
+            "draft_sphere":{"sha256":sphere_hash,"adapter":sphere_adapter,"width":sphere.width,"height":sphere.height},
+            "authored_frame_timings":frame.timings}),
         );
     }
     if captures[0]["player_png_sha256"] == captures[1]["player_png_sha256"] {
         return Err("Material edit produced identical Player pixels".into());
     }
+    if captures[0]["draft_sphere"]["sha256"] == captures[1]["draft_sphere"]["sha256"] {
+        return Err("Draft roughness produced identical material sphere pixels".into());
+    }
     if hash_file(&source)? != original_hash {
         return Err("Material check changed the input project".into());
     }
-    let report = json!({"schema_version":1,"check":"R5.1 material import and Player", "khronos_revision":REVISION,
+    let report = json!({"schema_version":2,"check":"Khronos material draft, Editor and Player", "khronos_revision":REVISION,
         "fixture_hashes":source_hashes,"models":inventory,"captures":captures,"input_project_unchanged":true});
     fs::write(
         output.join("material-report.json"),

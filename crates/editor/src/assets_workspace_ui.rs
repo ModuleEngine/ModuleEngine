@@ -757,7 +757,7 @@ impl super::Editor {
             match action {
                 BrowserAction::Select { .. } => {}
                 BrowserAction::OpenMaterial { id } => {
-                    match MaterialDraft::open(&canonical, &self.document, id) {
+                    match MaterialDraft::open(&canonical, &backend_root, &self.document, id) {
                         Ok(draft) => self.assets.material_draft = Some(draft),
                         Err(error) => self.assets.error = Some(error),
                     }
@@ -774,6 +774,7 @@ impl super::Editor {
             let (keep, action) = draft.ui(
                 ui.ctx(),
                 &canonical,
+                &backend_root,
                 &self.document,
                 &self.assets.tiles,
                 busy,
