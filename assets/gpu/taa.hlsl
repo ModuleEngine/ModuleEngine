@@ -62,17 +62,53 @@ float4 reproject(float2 position, float previousZ, int2 limit) {
     return float4(result / max(totalWeight, 1e-5), totalWeight);
 }
 
-float3 clampToNeighborhood(float3 accumulated, int2 pixel, int2 limit, float3 center) {
-    float3 lo = center;
-    float3 hi = center;
+// A luminance-weighted history prevents a very bright subpixel highlight from
+// dominating nearby coverage. Decode back to scene-linear HDR for tone mapping.
+float luminance(float3 rgb) {
+    return dot(rgb, float3(0.2126, 0.7152, 0.0722));
+}
+
+float3 encodeHistory(float3 rgb) {
+    rgb = max(rgb, 0.0);
+    return rgb / (1.0 + luminance(rgb));
+}
+
+float3 decodeHistory(float3 rgb) {
+    return rgb / max(1.0 - luminance(rgb), 1e-7);
+}
+
+struct Neighborhood {
+    float3 current;
+    float3 low;
+    float3 high;
+};
+
+Neighborhood reconstructCurrent(int2 pixel, int2 limit, float3 center, float2 jitter) {
+    float3 lo = center, hi = center;
+    float3 sum = 0.0.xxx, sumSquared = 0.0.xxx, reconstructed = 0.0.xxx;
+    float totalWeight = 0.0;
     [unroll] for (int dy = -1; dy <= 1; ++dy) {
         [unroll] for (int dx = -1; dx <= 1; ++dx) {
-            float3 sampleColor = color.Load(int3(clamp(pixel + int2(dx, dy), 0, limit), 0)).rgb;
+            float4 sample = color.Load(int3(clamp(pixel + int2(dx, dy), 0, limit), 0));
+            // A transparent contribution has unknown depth and motion.
+            float3 sampleColor = sample.a < 0.0 ? center : encodeHistory(sample.rgb);
+            float2 offset = float2(dx, dy) - jitter;
+            float weight = exp2(-3.6 * dot(offset, offset));
+            reconstructed += sampleColor * weight;
+            totalWeight += weight;
             lo = min(lo, sampleColor);
             hi = max(hi, sampleColor);
+            sum += sampleColor;
+            sumSquared += sampleColor * sampleColor;
         }
     }
-    return clamp(accumulated, lo, hi);
+    float3 mean = sum / 9.0;
+    float3 deviation = sqrt(max(0.0, sumSquared / 9.0 - mean * mean));
+    Neighborhood result;
+    result.current = reconstructed / totalWeight;
+    result.low = max(lo, mean - 1.25 * deviation);
+    result.high = min(hi, mean + 1.25 * deviation);
+    return result;
 }
 
 [numthreads(8, 8, 1)]
@@ -85,18 +121,22 @@ void main(uint3 id : SV_DispatchThreadID) {
     float4 current = color.Load(int3(pixel, 0));
     float z = depth.Load(int3(pixel, 0));
     bool reactive = current.a < 0.0;
-    float3 filtered = current.rgb;
-    if (!reactive && config.values[3].z > 0.5) {
+    float3 sample = encodeHistory(current.rgb);
+    float3 outputColor = current.rgb;
+    if (!reactive && config.values[3].z > 0.5 && config.values[0].x > 0.0) {
+        Neighborhood local = reconstructCurrent(pixel, limit, sample, config.values[2].xy);
+        sample = local.current;
         float4 motion = motionVector(pixel, z, float2(size));
         float2 position = float2(pixel) + motion.xy;
         if (motion.w > 0.5 && all(isfinite(position)) && all(position >= -1.0)
             && all(position <= float2(size))) {
             float4 accumulated = reproject(position, motion.z, limit);
             float confidence = saturate(accumulated.a) * rcp(1.0 + 0.03 * length(motion.xy));
-            float3 history = clampToNeighborhood(accumulated.rgb, pixel, limit, current.rgb);
-            filtered = lerp(current.rgb, history, config.values[0].x * confidence);
+            float3 history = clamp(accumulated.rgb, local.low, local.high);
+            sample = lerp(sample, history, config.values[0].x * confidence);
         }
+        outputColor = decodeHistory(sample);
     }
-    resolved[pixel] = float4(filtered, current.a);
-    nextFrame[pixel] = float4(filtered, reactive ? -1.0 : z);
+    resolved[pixel] = float4(outputColor, current.a);
+    nextFrame[pixel] = float4(sample, reactive ? -1.0 : z);
 }
