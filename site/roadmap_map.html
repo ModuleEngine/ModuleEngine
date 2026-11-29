@@ -400,7 +400,7 @@
       ttl: 'Запросы прямо в редакторе', meta: '2–3 нед · PR 16', goal: 'Панель запросов как расширение редактора из R4, правка сцены вживую без Stop через журнал R1 и одна запись Undo на каждый набор изменений.',
       effort: '2–3 недели, не входит в оценки трека R', deps: ['aiA'], depNote: 'только если AI-A дала решение «продолжать»', unlocks: [], tasks: [] },
     g05: { id: 'R1+R3+R4+R6', kicker: 'Контрольная точка', title: 'Условия для старта 0.5', cls: 'gate', tag: 'ТОЧКА',
-      ttl: 'Условия для старта 0.5', meta: 'R1 + R3 + R4 + R6', goal: 'Для реализации 0.5 нужны принятые R1, R3, R4 и R6. После контрольной точки нужно отдельное решение владельца о старте.',
+      ttl: 'Условия для старта 0.5', meta: '', goal: 'Для реализации 0.5 нужны принятые R1, R3, R4 и R6. После контрольной точки нужно отдельное решение владельца о старте.',
       effort: '—', deps: ['R1', 'R3', 'R4', 'R6'], shownVia: { R1: 'R4' }, depNote: 'на схеме R1 показана через R4', unlocks: ['v05'], tasks: [] },
     useful: { id: 'R2+R5', kicker: 'Контрольная точка', title: 'Первая полезная точка', cls: 'gate', tag: 'ТОЧКА',
       ttl: 'Первая полезная точка', meta: '≈4,5–7 мес', goal: 'GPU-driven рендер с PBR и тенями: первый момент, когда новое изображение видно в играх. Примерно через 4,5–7 месяцев (R0, R1, R2 и R5).',
@@ -617,7 +617,8 @@
     el('rect', { x: b.x - 5, y: b.y - 5, width: b.w + 10, height: b.h + 10, rx: 16, class: 'sel' }, g);
     el('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: 12, class: 'box' }, g);
     el('text', { x: b.x + 16, y: b.y + 34, class: 'id' }, g, p.id);
-    el('text', { x: b.x + b.w - 14, y: b.y + 28, class: 'tag', 'text-anchor': 'end' }, g, p.cls === 'cur' ? '' : p.tag);
+    const tagY = k === 'g05' ? 86 : 28;
+    el('text', { x: b.x + b.w - 14, y: b.y + tagY, class: 'tag', 'text-anchor': 'end' }, g, p.cls === 'cur' ? '' : p.tag);
     el('text', { x: b.x + 16, y: b.y + 62, class: 'ttl' }, g, p.ttl);
     el('text', { x: b.x + 16, y: b.y + 86, class: 'meta' }, g, p.meta);
     if (p.cls === 'cur' && p.tasks.length) {
