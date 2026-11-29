@@ -794,6 +794,26 @@ impl BrowserState {
                 _ => "Select a file to view details and usages.",
             }
         ));
+        #[cfg(feature = "verification")]
+        if asset.path == "assets/Helmet surface.material"
+            && std::env::var_os("MODULE_ENGINE_CAPTURE_MATERIAL").is_some()
+        {
+            let (button_event, cursor) = response.ctx.input(|input| {
+                (
+                    input.pointer.primary_pressed() || input.pointer.primary_released(),
+                    input.pointer.interact_pos(),
+                )
+            });
+            if button_event {
+                eprintln!(
+                    "Material Details diagnostic: tile {:?}, cursor {cursor:?}, hovered {}, enabled {}, clicked {}",
+                    response.rect,
+                    response.hovered(),
+                    response.enabled(),
+                    response.clicked()
+                );
+            }
+        }
         if response.double_clicked() && asset.kind == AssetKind::Scene {
             actions.push(BrowserAction::Scene {
                 asset: asset.id.clone(),

@@ -30,6 +30,14 @@ impl MaterialPreview {
         self.texture.is_some() && !self.pending && self.error.is_none()
     }
 
+    #[cfg(feature = "verification")]
+    pub(crate) fn capture_status(&self) -> Result<bool, &str> {
+        match self.error.as_deref() {
+            Some(error) => Err(error),
+            None => Ok(self.has_current_texture()),
+        }
+    }
+
     pub(crate) fn new(backend: PathBuf) -> Self {
         Self {
             backend,
