@@ -196,7 +196,6 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
                 pitch: 0.13,
                 distance: 9.,
                 target: [0., 4., 1.1],
-                ..fixture.camera
             },
         ),
     ];
