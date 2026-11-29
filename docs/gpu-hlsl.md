@@ -252,9 +252,11 @@ The Vulkan composition publishes the shared `light` schema with the Engine lock.
 The component accepts `directional`, `point` and `spot`. It has linear RGB,
 directional illuminance in lux or local intensity in candela, a local range,
 and inner and outer cone half-angles in degrees. An authored transform sets
-position and aims the local −Z axis after parent transforms. A light without
-a `mesh` attachment contributes no geometry. Scene, the retained Game
+position and aims the local −Z axis after parent transforms. A valid light
+without a `mesh` attachment contributes no geometry. Scene, the retained Game
 snapshot and the exported Player consume the same committed light records.
+Direct ECS snapshots skip invalid light records and use the legacy geometry
+presentation when none of their light records are valid.
 
 Stock Forward, the paired G-buffer and Deferred route, and the stock transparent
 pass use one GGX BRDF and punctual attenuation. With no `light` attachments,
@@ -270,6 +272,10 @@ indexed paths can shade the clusters. If the device cannot fit the extra storage
 descriptors alongside indexed or resident resources, the renderer selects a
 compatible path. Use [the S4 check](bench.md#r52-checks) for an offscreen
 measurement on the reference GPU.
+
+Frames that use clustered lighting keep the light grid and its consumers on the
+combined graphics/compute queue. These frames bypass the separate asynchronous
+compute tail.
 
 <a id="shadow-maps"></a>
 
@@ -295,9 +301,11 @@ path. Sealed Player packages include the depth and receiver variants.
 
 Each retired frame slot can reuse an atlas tile when its projection and
 retained caster revision agree. Changes to casters invalidate that slot's
-tiles, and a light-only edit refreshes the affected projections. `Shadow atlas`
-is the timestamp name for depth updates. The [S4 route](bench.md#r53-checks)
-also measures the extra work in the lighting receiver.
+tiles, and a light-only edit refreshes the affected projections. Directional
+cascades depend on the camera and redraw when camera motion changes their
+texel-snapped projection. `Shadow atlas` is the timestamp name for depth
+updates. The [S4 route](bench.md#r53-checks) also measures the extra work in
+the lighting receiver.
 
 <a id="environment-lighting"></a>
 
@@ -314,6 +322,11 @@ coefficients for diffuse lighting. The shared BRDF lookup table integrates the
 view/roughness-dependent split sum. Both Forward and Deferred use these
 resources in linear light, with material occlusion and emissive preserved.
 The sky pass fills uncovered pixels before alpha blending and tone mapping.
+
+The [Khronos regression check](bench.md#r54-checks) applies the 4% core glTF
+image tolerance independently to DamagedHelmet and FlightHelmet in Forward
+and Deferred. It also records FlightHelmet with the reference lens transmission
+active as a separate diagnostic.
 
 The physical sky integrates single Rayleigh and aerosol scattering in an
 Earth-scale atmosphere, including sunlight attenuation and a solar disc.
