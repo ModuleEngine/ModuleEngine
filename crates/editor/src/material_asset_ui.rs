@@ -103,6 +103,8 @@ impl MaterialDetails {
             }
         }
         if let Some(error) = &self.load_error {
+            #[cfg(feature = "verification")]
+            trace_capture(ui.ctx(), format!("load error: {error}"));
             ui.colored_label(ui.visuals().error_fg_color, error);
             if ui.button("Retry material").clicked() {
                 self.load_error = None;
@@ -117,6 +119,8 @@ impl MaterialDetails {
         let stale = hash != Some(draft.hash.as_str());
         let writable = ui.is_enabled() && !busy && !asset.protected && !stale;
         if stale {
+            #[cfg(feature = "verification")]
+            trace_capture(ui.ctx(), "material hash changed".into());
             ui.colored_label(ui.visuals().error_fg_color, "Material changed on disk.");
             if ui
                 .add_enabled(!busy, egui::Button::new("Discard draft and reload"))
@@ -166,9 +170,24 @@ impl MaterialDetails {
         #[cfg(feature = "verification")]
         {
             let clip = ui.clip_rect().intersect(ui.ctx().content_rect());
-            self.capture = ui
+            let roughness = ui
                 .ctx()
-                .data_mut(|data| data.get_temp::<egui::Rect>(roughness_capture_id()))
+                .data_mut(|data| data.get_temp::<egui::Rect>(roughness_capture_id()));
+            let sphere_visible = clip.contains_rect(_sphere);
+            if std::env::var_os("MODULE_ENGINE_CAPTURE_MATERIAL").is_some() {
+                trace_capture(
+                    ui.ctx(),
+                    format!(
+                        "selected {}; roughness {:?}; sphere {:?}; clip {:?}; preview {:?}",
+                        asset.path,
+                        roughness,
+                        _sphere,
+                        clip,
+                        preview.capture_status()
+                    ),
+                );
+            }
+            self.capture = roughness
                 .filter(|rect| rect.is_positive() && clip.contains_rect(*rect))
                 .zip(draft.value["roughness"].as_f64())
                 .map(|(roughness, value)| MaterialDetailsCapture {
@@ -176,11 +195,25 @@ impl MaterialDetails {
                     apply: (_apply.enabled() && clip.contains_rect(_apply.rect))
                         .then_some(_apply.rect),
                     value,
-                    preview_ready: preview.has_current_texture() && clip.contains_rect(_sphere),
+                    preview_ready: preview.has_current_texture() && sphere_visible,
                 });
         }
         action
     }
+}
+
+#[cfg(feature = "verification")]
+fn trace_capture(ctx: &egui::Context, status: String) {
+    if std::env::var_os("MODULE_ENGINE_CAPTURE_MATERIAL").is_none() {
+        return;
+    }
+    ctx.data_mut(|data| {
+        let id = egui::Id::new("material-details-capture-status");
+        if data.get_temp::<String>(id).as_ref() != Some(&status) {
+            eprintln!("Material Details diagnostic: {status}");
+            data.insert_temp(id, status);
+        }
+    });
 }
 
 struct MaterialDraft {
