@@ -17,7 +17,7 @@ The renderer executes raster and compute passes on Vulkan. In the editor, DXC co
 | gpu.bloom | HDR → HDR, thresholded highlight bloom. |
 | gpu.tonemap | HDR → linear LDR; ACES/Reinhard modes, exposure. |
 | gpu.camera_tonemap | HDR → linear LDR; physical camera exposure and ACES/AgX. |
-| gpu.taa | HDR + normals/depth → temporally resolved HDR, before tone mapping. |
+| gpu.taa | Tone-mapped linear display color + normals/depth → temporally resolved linear display color. |
 | gpu.fxaa | Linear LDR → Linear LDR, spatial AA of the current frame. |
 | gpu.color_encode | Linear LDR → rgba8unorm/srgb_display. |
 | gpu.custom | Custom raster/compute pass with params.manifest and source_id. |
@@ -56,13 +56,19 @@ frames adapt smoothly, using the presentation clock while the scene time is
 stationary. Disabling the node, changing resolution or its input, and rewinding
 time reset its history. The Engine owns this pass's GPU history buffer.
 
-`gpu.taa` connects to the HDR color chain before tone mapping. Its `normals`
+`gpu.taa` connects after tone mapping and before sRGB encoding. Its `normals`
 and `depth` inputs come from the same stock Forward or G-buffer pass. It
 reprojects a jittered camera sample into the prior frame using camera and
-rigid-object motion, checks history against linear depth and clips accumulated
-color to the current neighborhood. `history_weight` defaults to 0.88. Blend
-pixels and changed mesh topology start with current color. Resizing, rewinding,
-switching the input or making a camera cut resets accumulation.
+rigid-object motion and checks history against linear depth. The resolve
+reconstructs the current sample around the unjittered pixel and clips history
+using the current neighborhood's color range and variance. Accumulating
+tone-mapped linear color preserves the coverage of bright subpixel detail
+through the exposure and tone curve. Subpixel reprojection uses Catmull–Rom
+when contributing samples in the wider history footprint agree in depth and
+uses bilinear reconstruction from depth-matched samples near disocclusions.
+`history_weight` defaults to 0.88. Blend
+pixels use current color and changed mesh topology contributes no history.
+Resizing, rewinding, switching the input or making a camera cut resets accumulation.
 
 The `temporal_graph` stock graph starts with TAA enabled and FXAA bypassed.
 To select the previous FXAA profile, bypass `gpu.taa` and enable the existing
@@ -232,7 +238,7 @@ Requires Vulkan 1.3, dynamicRendering, a graphics+compute queue, host-visible co
 
 Buffer/Image receive an RAII owner immediately after the first Vulkan handle is created. Failure in memory selection/allocation, binding or image view creation releases already created parts. The native regression injects failures at intermediate stages, checks handle/device-memory balance and a subsequent successful GPU frame; it does not require deliberately exhausting video memory.
 
-Viewport images have one layer, samples=1; maximum 4096 on each axis and 4 million pixels. MSAA/resolve and temporal AA are deferred. The window shell owns the swapchain and samples the graph image. Explicit CPU and diagnostic output reads pixels synchronously.
+Viewport images have one layer, samples=1; maximum 4096 on each axis and 4 million pixels. MSAA/resolve is deferred. The window shell owns the swapchain and samples the graph image. Explicit CPU and diagnostic output reads pixels synchronously.
 
 Clear/copy commands address pass_id.output_name and execute after the producer in submission order. An invalid resource, incompatible copy or write after the first consumer is rejected. A portable Rust enabled override takes priority over params.enabled; disabling is allowed only with a compatible single-image bypass.
 
@@ -246,9 +252,11 @@ The Vulkan composition publishes the shared `light` schema with the Engine lock.
 The component accepts `directional`, `point` and `spot`. It has linear RGB,
 directional illuminance in lux or local intensity in candela, a local range,
 and inner and outer cone half-angles in degrees. An authored transform sets
-position and aims the local −Z axis after parent transforms. A light without
-a `mesh` attachment contributes no geometry. Scene, the retained Game
+position and aims the local −Z axis after parent transforms. A valid light
+without a `mesh` attachment contributes no geometry. Scene, the retained Game
 snapshot and the exported Player consume the same committed light records.
+Direct ECS snapshots skip invalid light records and use the legacy geometry
+presentation when none of their light records are valid.
 
 Stock Forward, the paired G-buffer and Deferred route, and the stock transparent
 pass use one GGX BRDF and punctual attenuation. With no `light` attachments,
@@ -264,6 +272,10 @@ indexed paths can shade the clusters. If the device cannot fit the extra storage
 descriptors alongside indexed or resident resources, the renderer selects a
 compatible path. Use [the S4 check](bench.md#r52-checks) for an offscreen
 measurement on the reference GPU.
+
+Frames that use clustered lighting keep the light grid and its consumers on the
+combined graphics/compute queue. These frames bypass the separate asynchronous
+compute tail.
 
 <a id="shadow-maps"></a>
 
@@ -289,9 +301,11 @@ path. Sealed Player packages include the depth and receiver variants.
 
 Each retired frame slot can reuse an atlas tile when its projection and
 retained caster revision agree. Changes to casters invalidate that slot's
-tiles, and a light-only edit refreshes the affected projections. `Shadow atlas`
-is the timestamp name for depth updates. The [S4 route](bench.md#r53-checks)
-also measures the extra work in the lighting receiver.
+tiles, and a light-only edit refreshes the affected projections. Directional
+cascades depend on the camera and redraw when camera motion changes their
+texel-snapped projection. `Shadow atlas` is the timestamp name for depth
+updates. The [S4 route](bench.md#r53-checks) also measures the extra work in
+the lighting receiver.
 
 <a id="environment-lighting"></a>
 
@@ -308,6 +322,11 @@ coefficients for diffuse lighting. The shared BRDF lookup table integrates the
 view/roughness-dependent split sum. Both Forward and Deferred use these
 resources in linear light, with material occlusion and emissive preserved.
 The sky pass fills uncovered pixels before alpha blending and tone mapping.
+
+The [Khronos regression check](bench.md#r54-checks) applies the 4% core glTF
+image tolerance independently to DamagedHelmet and FlightHelmet in Forward
+and Deferred. It also records FlightHelmet with the reference lens transmission
+active as a separate diagnostic.
 
 The physical sky integrates single Rayleigh and aerosol scattering in an
 Earth-scale atmosphere, including sunlight attenuation and a solar disc.

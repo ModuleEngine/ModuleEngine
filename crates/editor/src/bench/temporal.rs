@@ -7,6 +7,7 @@ use std::{collections::BTreeMap, path::Path};
 const WARMUP: usize = 10;
 const FRAMES: usize = 12;
 const EDGE_THRESHOLD: f32 = 0.05;
+const EXPOSURE: [f32; 3] = [1.4, 1. / 60., 400.];
 
 pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
     let mut fixture = Fixture::load("S4", root)?;
@@ -15,6 +16,13 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
         overrides(true, false),
         overrides(false, true),
         overrides(false, false),
+        RenderOverrides {
+            parameters: BTreeMap::from([(
+                "taa".into(),
+                BTreeMap::from([("history_weight".into(), json!(0.))]),
+            )]),
+            ..overrides(true, false)
+        },
     ];
     let linear = std::array::from_fn::<_, 256, _>(|value| {
         let srgb = value as f32 / 255.;
@@ -46,7 +54,8 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
             renderer.set_frame_profiling(true);
             Ok(renderer)
         };
-        let [mut taa, mut fxaa, mut spatial] = [render()?, render()?, render()?];
+        let [mut taa, mut fxaa, mut spatial, mut jitter] =
+            [render()?, render()?, render()?, render()?];
         let scene = || -> Result<ResidentScene, String> {
             let mut resident = ResidentScene::default();
             resident.apply(SceneUpdate::Reset {
@@ -55,9 +64,22 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
             })?;
             Ok(resident)
         };
-        let [mut taa_scene, mut fxaa_scene, mut spatial_scene] = [scene()?, scene()?, scene()?];
+        let [
+            mut taa_scene,
+            mut fxaa_scene,
+            mut spatial_scene,
+            mut jitter_scene,
+        ] = [scene()?, scene()?, scene()?, scene()?];
         adapter = taa.device_name().to_owned();
-        let graph = temporal_graph(path);
+        let mut graph = temporal_graph(path);
+        let tone = graph
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == "tonemap")
+            .unwrap();
+        tone.module = "gpu.camera_tonemap".into();
+        tone.params =
+            json!({"f_number":EXPOSURE[0],"shutter_seconds":EXPOSURE[1],"iso":EXPOSURE[2]});
         let sources = BTreeMap::new();
         let draw = |renderer: &mut VulkanRenderer,
                     resident: &mut ResidentScene,
@@ -85,6 +107,7 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
             let camera = camera_at(fixture.camera, index);
             let current = draw(&mut taa, &mut taa_scene, camera, SIZE, 0)?;
             let legacy = draw(&mut fxaa, &mut fxaa_scene, camera, SIZE, 1)?;
+            let no_history = draw(&mut jitter, &mut jitter_scene, camera, SIZE, 3)?;
             if index < WARMUP {
                 continue;
             }
@@ -95,24 +118,14 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
                 [2 * SIZE[0], 2 * SIZE[1]],
                 2,
             )?;
-            let reference_luma = downsample_luma(&reference, &linear);
-            let errors = current
-                .rgba
-                .chunks_exact(4)
-                .zip(legacy.rgba.chunks_exact(4))
-                .zip(&reference_luma)
-                .map(|((t, f), &r)| [luma(t, &linear) - r, luma(f, &linear) - r])
-                .collect::<Vec<_>>();
-            let samples = EdgeSamples {
-                reference: reference_luma,
-                errors,
-            };
+            let samples = edge_samples([&current, &legacy, &no_history], &reference, &linear);
             let score = score_edges(&samples, previous.as_ref());
             let num = index - WARMUP;
             crate::write_png(&folder.join(format!("taa-{num:02}.png")), &current)?;
             crate::write_png(&folder.join(format!("fxaa-{num:02}.png")), &legacy)?;
             if [0, FRAMES / 2, FRAMES - 1].contains(&num) {
                 crate::write_png(&folder.join(format!("spatial-2x-{num:02}.png")), &reference)?;
+                crate::write_png(&folder.join(format!("jitter-{num:02}.png")), &no_history)?;
             }
             scores.push(json!({
                 "frame":num,"camera":camera,"edge_score":score.summary(),
@@ -128,18 +141,51 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
             && total.churn[0] < total.churn[1]
             && total.error[0] <= total.error[1] * 1.05;
         passed &= good;
-        graphs
-            .push(json!({"path":label,"passed":good,"aggregate":total.summary(),"frames":scores}));
+
+        // A bypass followed by the first enabled frame isolates the ordinary
+        // geometry path with zero jitter and zero temporal weight.
+        let camera = camera_at(fixture.camera, WARMUP + FRAMES - 1);
+        let ordinary = draw(&mut jitter, &mut jitter_scene, camera, SIZE, 2)?;
+        let unjittered = draw(&mut jitter, &mut jitter_scene, camera, SIZE, 3)?;
+        let changed_pixels = ordinary
+            .rgba
+            .chunks_exact(4)
+            .zip(unjittered.rgba.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        draw(&mut taa, &mut taa_scene, camera, SIZE, 2)?;
+        let reference = draw(
+            &mut spatial,
+            &mut spatial_scene,
+            camera,
+            [2 * SIZE[0], 2 * SIZE[1]],
+            2,
+        )?;
+        let legacy = draw(&mut fxaa, &mut fxaa_scene, camera, SIZE, 1)?;
+        let mut held = Score::default();
+        let mut previous = None;
+        for frame in 0..WARMUP + FRAMES {
+            let current = draw(&mut taa, &mut taa_scene, camera, SIZE, 0)?;
+            let no_history = draw(&mut jitter, &mut jitter_scene, camera, SIZE, 3)?;
+            if frame >= WARMUP {
+                let samples = edge_samples([&current, &legacy, &no_history], &reference, &linear);
+                held.accumulate(score_edges(&samples, previous.as_ref()));
+                previous = Some(samples);
+            }
+        }
+        graphs.push(json!({"path":label,"passed":good,"aggregate":total.summary(),"frames":scores,
+            "diagnostic":{"unjittered_geometry_path_changed_pixels":changed_pixels,"held_camera":held.summary()}}));
     }
     write(
         &output.join("temporal-report.json"),
         &json!({
-            "schema_version":1,"scene":"S4","fixture":fixture.inventory,"adapter":adapter,
+            "schema_version":2,"scene":"S4","fixture":fixture.inventory,"adapter":adapter,
             "status":if passed {"passed"} else {"over_error_budget"},
             "resolution":SIZE,"spatial_reference_resolution":[2 * SIZE[0], 2 * SIZE[1]],
             "lights":fixture.scene.lights.len(),"warmup_frames":WARMUP,"scored_frames":FRAMES,
             "ssao":false,"linear_edge_threshold":EDGE_THRESHOLD,"max_taa_relative_edge_error":1.05,
-            "columns":["taa","fxaa"],"graphs":graphs,
+            "camera_exposure":{"f_number":EXPOSURE[0],"shutter_seconds":EXPOSURE[1],"iso":EXPOSURE[2],"curve":"ACES"},
+            "columns":["taa","fxaa","jitter_without_history"],"graphs":graphs,
         }),
     )?;
     if passed {
@@ -192,19 +238,38 @@ fn downsample_luma(frame: &Frame, linear: &[f32; 256]) -> Vec<f32> {
     output
 }
 
+fn edge_samples(frames: [&Frame; 3], reference: &Frame, linear: &[f32; 256]) -> EdgeSamples {
+    let reference = downsample_luma(reference, linear);
+    let errors = frames[0]
+        .rgba
+        .chunks_exact(4)
+        .zip(frames[1].rgba.chunks_exact(4))
+        .zip(frames[2].rgba.chunks_exact(4))
+        .zip(&reference)
+        .map(|(((t, f), j), &r)| {
+            [
+                luma(t, linear) - r,
+                luma(f, linear) - r,
+                luma(j, linear) - r,
+            ]
+        })
+        .collect();
+    EdgeSamples { reference, errors }
+}
+
 #[derive(Default)]
 struct Score {
     edge_count: u64,
     churn_count: u64,
-    error: [f64; 2],
-    churn: [f64; 2],
+    error: [f64; 3],
+    churn: [f64; 3],
 }
 
 impl Score {
     fn accumulate(&mut self, other: Self) {
         self.edge_count += other.edge_count;
         self.churn_count += other.churn_count;
-        for index in 0..2 {
+        for index in 0..self.error.len() {
             self.error[index] += other.error[index];
             self.churn[index] += other.churn[index];
         }
@@ -219,7 +284,7 @@ impl Score {
 
 struct EdgeSamples {
     reference: Vec<f32>,
-    errors: Vec<[f32; 2]>,
+    errors: Vec<[f32; 3]>,
 }
 
 fn score_edges(current: &EdgeSamples, previous: Option<&EdgeSamples>) -> Score {
@@ -237,7 +302,7 @@ fn score_edges(current: &EdgeSamples, previous: Option<&EdgeSamples>) -> Score {
             let current_edge = edge(&current.reference, pixel);
             if current_edge {
                 output.edge_count += 1;
-                for index in 0..2 {
+                for index in 0..output.error.len() {
                     output.error[index] += f64::from(current.errors[pixel][index].abs());
                 }
             }
@@ -245,7 +310,7 @@ fn score_edges(current: &EdgeSamples, previous: Option<&EdgeSamples>) -> Score {
                 && (current_edge || edge(&before.reference, pixel))
             {
                 output.churn_count += 1;
-                for index in 0..2 {
+                for index in 0..output.churn.len() {
                     output.churn[index] += f64::from(
                         (current.errors[pixel][index] - before.errors[pixel][index]).abs(),
                     );

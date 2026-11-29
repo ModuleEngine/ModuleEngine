@@ -1,8 +1,8 @@
 //! Game-owned Puzzle composition and hosted runtime acceptance scenarios.
 use crate::{Direction, PuzzleOutcome, direction_input, frame};
 use module_engine_core::{
-    GameInput, GameSession, GameState, GraphDocument, LIGHT_COMPONENT, MATERIAL_ASSET_COMPONENT,
-    WorldKind,
+    ENVIRONMENT_COMPONENT, GameInput, GameSession, GameState, GraphDocument, LIGHT_COMPONENT,
+    LIGHT_SHADOWS_COMPONENT, MATERIAL_ASSET_COMPONENT, WorldKind,
 };
 use module_engine_host::GameHost;
 use serde_json::{Value, json};
@@ -65,6 +65,8 @@ pub fn independent_activity(
                 | "material"
                 | MATERIAL_ASSET_COMPONENT
                 | LIGHT_COMPONENT
+                | LIGHT_SHADOWS_COMPONENT
+                | ENVIRONMENT_COMPONENT
         )
     };
     require(

@@ -540,14 +540,16 @@ The Engine captures both stock paths with the ambient-occlusion postprocess
 and FXAA disabled to isolate material response.
 
 Pixelmatch uses a color difference threshold of 0.1 within the intersection
-of the silhouettes, excluding two pixels from each boundary. The report
-retains silhouette IoU, the different-pixel fraction for each model and
-render path, the selected diagnostic limit and the diff images. The primary
-Khronos comparison keeps the optional `KHR_materials_transmission` on
-FlightHelmet's lenses. A second reference capture runs the same verified
-files with the viewer's in-memory lens material using the core glTF fallback
-that the Engine supports. Its metrics are reported separately. Separate
-captures show how the physical sky changes between day and dusk.
+of the silhouettes, excluding two pixels from each boundary. Each of the four
+core glTF comparisons must have silhouette IoU of at least 0.98 and no more
+than 4% differing interior pixels. DamagedHelmet uses the original reference.
+FlightHelmet uses the same verified asset files with the viewer's in-memory
+lens material set to the core glTF fallback.
+
+The separate full Khronos diagnostic keeps `KHR_materials_transmission` on
+FlightHelmet's lenses and records the original 3% diagnostic limit for
+historical comparison. The report retains all scores and diff images.
+Separate captures show how the physical sky changes between day and dusk.
 
 <a id="r55-checks"></a>
 
@@ -560,6 +562,10 @@ FXAA frames plus its GPU timestamps. The spatial control renders the same
 camera at 3840×2160 without antialiasing and averages each 2×2 block in linear
 display light. All three runs bypass SSAO so its screen-space radius stays out
 of the comparison across resolutions.
+
+The three paths use `gpu.camera_tonemap` with ACES, f/1.4, 1/60 s and ISO 400.
+Diagnostic results include a jittered comparison with zero history, a held
+camera, and an unjittered comparison of the two raster paths.
 
 At edges detected in the spatial control, the check measures absolute
 luminance error and the change in that error between consecutive frames.

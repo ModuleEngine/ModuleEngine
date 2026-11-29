@@ -38,7 +38,7 @@ impl AssetKind {
             Self::Material => "MAT",
             Self::Texture => "IMG",
             Self::Environment => "HDR",
-            Self::Audio => "WAV",
+            Self::Audio => "AUD",
             Self::Shader => "HLSL",
             Self::Other => "FILE",
             Self::Scene => "SCENE",
