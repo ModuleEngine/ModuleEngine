@@ -176,6 +176,7 @@ fn run() -> Result<(), String> {
                 | "--material-check"
                 | "--material-applied-check"
                 | "--post-effect-baseline"
+                | "--post-effect-check"
                 | "--player-benchmark"
                 | "--game-check"
                 | "--editor-ui-check"
@@ -464,6 +465,18 @@ fn run() -> Result<(), String> {
             let source = Path::new(args.get(1).ok_or("Provide a Full source project JSON")?);
             let output = Path::new(args.get(2).ok_or("Provide a new evidence folder")?);
             return post_effect_verification::baseline(source, output);
+        }
+        #[cfg(feature = "verification")]
+        Some("--post-effect-check") => {
+            let source = Path::new(
+                args.get(1)
+                    .ok_or("Provide the legacy reference project JSON")?,
+            );
+            let output = Path::new(
+                args.get(2)
+                    .ok_or("Provide a new milestone evidence folder")?,
+            );
+            return app::post_effect_packages::verification::run(source, output);
         }
         #[cfg(feature = "verification")]
         Some("--player-benchmark") => {

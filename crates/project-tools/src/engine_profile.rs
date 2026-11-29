@@ -33,6 +33,22 @@ pub struct EngineBlueprint {
 pub struct EngineProfile {
     pub identity: ProfileIdentity,
     pub blueprint: EngineBlueprint,
+    /// Required reader support for a bound post-effect package. The installed
+    /// shader snapshot remains ordinary gpu.custom data in the authored graph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    post_effect_package_schema: Option<u32>,
+}
+
+pub const POST_EFFECT_PACKAGE_BINDING: &str = "post_effect_package";
+
+fn has_post_effect_package(graph: &Graph) -> bool {
+    graph.nodes.iter().any(|node| {
+        (node.module == "gpu.custom" && node.params.get(POST_EFFECT_PACKAGE_BINDING).is_some())
+            || node
+                .subgraph
+                .as_deref()
+                .is_some_and(has_post_effect_package)
+    })
 }
 
 impl EngineProfile {
@@ -42,9 +58,11 @@ impl EngineProfile {
         blueprint: EngineBlueprint,
     ) -> Result<Self, String> {
         let identity = ProfileIdentity::from_payload(id, version, &blueprint)?;
+        let post_effect_package_schema = has_post_effect_package(&blueprint.root).then_some(1);
         let profile = Self {
             identity,
             blueprint,
+            post_effect_package_schema,
         };
         profile.validate()?;
         Ok(profile)
@@ -52,6 +70,7 @@ impl EngineProfile {
 
     pub fn validate(&self) -> Result<(), String> {
         self.identity.validate_payload(&self.blueprint)?;
+        self.validate_post_effect_package_reader(&self.blueprint.root)?;
         if self
             .blueprint
             .available_modules
@@ -77,6 +96,25 @@ impl EngineProfile {
         Ok(())
     }
 
+    fn validate_post_effect_package_reader(&self, graph: &Graph) -> Result<(), String> {
+        match self.post_effect_package_schema {
+            Some(1) => Ok(()),
+            None if !has_post_effect_package(graph) => Ok(()),
+            None => Err(
+                "Bound post-effect packages require Engine profile post_effect_package_schema 1"
+                    .into(),
+            ),
+            Some(version) => Err(format!(
+                "Unsupported Engine profile post_effect_package_schema {version}; expected 1"
+            )),
+        }
+    }
+
+    pub fn with_post_effect_package_reader(mut self) -> Self {
+        self.post_effect_package_schema = Some(1);
+        self
+    }
+
     pub fn document_value(&self) -> Result<Value, String> {
         self.validate()?;
         serde_json::to_value(self).map_err(|error| format!("Engine profile JSON: {error}"))
@@ -91,6 +129,7 @@ impl EngineProfile {
         let profile: Self = serde_json::from_value(value.clone())
             .map_err(|error| format!("Saved Engine profile: {error}"))?;
         profile.validate()?;
+        profile.validate_post_effect_package_reader(&document.root)?;
         Ok(profile)
     }
 

@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Target,
-    [Parameter(Mandatory)][string]$Output
+    [string]$Output = "outputs/verification/mf-post-effect-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
 )
 
 $ErrorActionPreference = 'Stop'
@@ -59,6 +59,8 @@ try {
         $starter = Join-Path $full 'starter.json'
         & $editor --new-game $starter
         & $editor --post-effect-baseline $starter (Join-Path $outputRoot 'baseline')
+        $baseline = Join-Path $outputRoot 'baseline/post-effect/project.json'
+        & $editor --post-effect-check $baseline (Join-Path $outputRoot 'milestone')
     } finally {
         Pop-Location
     }

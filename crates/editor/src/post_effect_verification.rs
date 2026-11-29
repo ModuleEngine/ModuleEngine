@@ -11,11 +11,11 @@ use module_engine_project::hash_file;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command, time::Instant};
 
-const WIDTH: usize = 960;
-const HEIGHT: usize = 540;
-const TICK: u64 = 3;
+pub(crate) const WIDTH: usize = 960;
+pub(crate) const HEIGHT: usize = 540;
+pub(crate) const TICK: u64 = 3;
 const GAIN: f64 = 0.72;
-const EFFECT: &str = "mf-effect";
+pub(crate) const EFFECT: &str = "mf-effect";
 
 pub fn baseline(source: &Path, output: &Path) -> Result<(), String> {
     let source = source.canonicalize().map_err(|error| error.to_string())?;
@@ -188,7 +188,7 @@ fn install_reference_pass(document: &mut GraphDocument) -> Result<(), String> {
     Ok(())
 }
 
-fn verify_player(package: &Path, output: &Path) -> Result<Value, String> {
+pub(crate) fn verify_player(package: &Path, output: &Path) -> Result<Value, String> {
     let executable = package.join(module_engine_player::package::PLAYER_EXECUTABLE);
     let result = Command::new(&executable)
         .arg("--verify-package")
