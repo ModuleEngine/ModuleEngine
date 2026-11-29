@@ -6,7 +6,7 @@
 
 Version 4 retains the inventory, delivery decisions and engineering tasks from version 3. It changes their order. Acceptance of the first two milestones takes place in the editor and a separate Player. Sections 7.2 and 7.3 give Viktor's checks. [Post-effect walkthrough](#accept-post-effect) · [Two-solver walkthrough](#accept-animation). Section 3 describes the baseline snapshot. Section 10 records how much of it the original authors read.
 
-## 1. Viktor's goal
+## 1. The goal as Viktor described it
 
 Modularity is the purpose of the engine. A developer should be able to replace components and solvers as simply as dropping in an asset. The core should support this without sacrificing performance or capabilities. Each task has an observable acceptance criterion. A paired measurement covers any change to a hot path.
 
@@ -52,7 +52,7 @@ The engine already has renderer, world, system and service contracts, registries
 
 ## 4. Findings across subsystems
 
-1. Core selects behavior by implementation name (`render.vulkan`, `mesh/material`, `custom.rust*`, `viewport.output`, `scene.extract`). This prevents drop-in replacement.
+1. Core selects behavior by implementation name (`render.vulkan`, `mesh/material`, `custom.rust*`, `viewport.output`, `scene.extract`). These hardcoded choices are the main obstacle to dropping in a replacement.
 2. Four or more copies of the module/feature list can drift. See `compiled_features()`, `KNOWN_NATIVE_FEATURES`, `installed_native_features()`, `presentations::installed()`, `editor-composition::authoring()`, the three `Cargo.toml` files, `NATIVE_FILES` and `ci_workspace_tests.py`.
 3. `CapabilityMetadata` describes modules. Engine Overview already labels `NativeSource` as requiring a package rebuild.
 4. Dynamic boundaries operate once per node per tick (`dyn ExecutableSystem`), once per frame (`dyn FrameRenderer`), per event batch (`dyn HostService`) or per render pass per frame. The inventory found no per-entity dynamic boundary. Measure the new contract at its tick/frame boundary with paired runs.
@@ -78,7 +78,7 @@ Target slots include `render.frame@1`, `world.store@1`, `physics.step@1`, `physi
 | T1a data | HLSL pass packs and manifests, schemas, animation clips/graphs, shader libraries | Target parity with built-ins after R5.x | Drop in without rebuilding |
 | T1b crate | Rust crate included in Editor/Player through a generated composition crate and `cargo build --features` | Static linking has zero delivery overhead | Folder plus a build measured in minutes, using Full with a toolchain. Team uses a prebuilt variant. |
 | T1c process | Existing Custom process, JSON, up to 150 ms | High, suitable for cold logic | Compiled on demand |
-| T2 dylib | cdylib with a C ABI function table | Small at coarse boundaries | Requires strict ABI discipline, deferred |
+| T2 dylib | cdylib with a C ABI function table | Small at coarse boundaries | Drop-in use requires strict ABI discipline. The plan recommends deferring this tier. |
 
 Install post-effect files and re-export the game with prepared shaders. The second solver uses a static Full build. The project saves the choice between compiled solvers. Team uses data packs and prebuilt Players. Dynamic libraries and a general third-party crate builder remain deferred.
 
@@ -102,7 +102,7 @@ Install post-effect files and re-export the game with prepared shaders. The seco
 6. P3b follows animation and implements typed hot data using the R1.1 hybrid design (`docs/ecs-storage-decision.md`).
 7. Team uses data modules and prebuilt Players. Revisit crates for Team once signing and sandboxing exist.
 
-### 6.2 Rules for every implementation task
+### 6.2 Rules for every task carried out by Codex
 
 These rules build on `AGENTS.md`, `docs/verification.md` and the project rules.
 
