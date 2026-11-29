@@ -31,6 +31,7 @@ Editor and Player use the shared Vulkan shell. The root and detached windows pre
 - **Surface materials.** Stock Vulkan paths support metallic/roughness factors and maps, alpha mask and blend. Assets can edit shared surface materials. Vulkan Player exports the source maps and derived BC7/BC5 mip chains. [Material contract](content.md#surface-materials).
 - **Lighting.** Vulkan publishes directional, point and spot lights through the shared ECS schema. The stock paths use clustered culling for local lights and share the BRDF. [Light contract](gpu-hlsl.md#punctual-lighting).
 - **Shadows.** The optional Vulkan `light_shadows` component enables four sun cascades and a local-light atlas with PCF. Retained frames reuse unchanged tiles and report atlas updates in GPU timings. [Shadow contract](gpu-hlsl.md#shadow-maps).
+- **Environment.** Stock Vulkan paths can shade the scene from a Radiance HDR panorama or a physical sky, using diffuse spherical harmonics and prefiltered specular IBL. [Environment contract](gpu-hlsl.md#environment-lighting).
 - **Delivery.** Player uses built game logic and SPIR-V. Crate Garden has ten levels and a Windows acceptance record on the reference machine. Two Arenas is the technical ARPG example. See the [Crate Garden receipt](g1-verification-20261101.md), [game authoring](editor-game.md) and [Player](player.md).
 
 <a id="открыто-и-не-подтверждено"></a>

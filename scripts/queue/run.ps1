@@ -237,6 +237,11 @@ try {
                 $report.environment.actual_adapters = @($benchmark.adapter | Where-Object { $_ })
             }
         }
+        $iblReport = Join-Path $artifacts 'r54/comparison-report.json'
+        if ($request.check -eq 'r54-environment' -and (Test-Path -LiteralPath $iblReport -PathType Leaf)) {
+            $ibl = Read-QueueJson $iblReport
+            $report.environment.actual_adapters = @($ibl.engine_adapter | Where-Object { $_ })
+        }
         if ($report.environment.actual_adapters.Count) {
             $report.environment.selected_adapter_evidence = @($report.environment.actual_adapters | ForEach-Object {
                 Get-AdapterEvidence $_ $report.environment.video_controllers

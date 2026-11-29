@@ -1813,11 +1813,21 @@ fn import_resource_transaction<T>(
         .to_string_lossy()
         .to_ascii_lowercase();
     let audio = module_engine_core::AUDIO_CUE_EXTENSIONS.contains(&extension.as_str());
-    if !audio && !matches!(extension.as_str(), "glb" | "gltf" | "png" | "jpg" | "jpeg") {
-        return Err("Supported formats: glTF/GLB, PNG/JPEG, and WAV/OGG/MP3/FLAC".into());
+    if !audio
+        && !matches!(
+            extension.as_str(),
+            "glb" | "gltf" | "png" | "jpg" | "jpeg" | "hdr"
+        )
+    {
+        return Err(
+            "Supported formats: glTF/GLB, PNG/JPEG, Radiance HDR, and WAV/OGG/MP3/FLAC".into(),
+        );
     }
     if audio {
         module_engine_host_services::validate_audio_bytes(&extension, &bytes)?;
+    }
+    if extension == "hdr" {
+        module_engine_content::decode_panorama(bytes.as_slice())?;
     }
     let root = root.canonicalize().map_err(|error| error.to_string())?;
     let parent = root.join(&folder);
@@ -1860,7 +1870,7 @@ fn import_resource_transaction<T>(
             "png" | "jpg" | "jpeg" => {
                 library.import_texture(source, &format!("{directory}/{name}"))
             }
-            _ if audio => AssetWorkspace::new(&root, Vec::<String>::new())?
+            _ if audio || extension == "hdr" => AssetWorkspace::new(&root, Vec::<String>::new())?
                 .write_new_file(&format!("{directory}/{name}"), &bytes),
             _ => unreachable!(),
         }?;

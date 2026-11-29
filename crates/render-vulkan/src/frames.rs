@@ -96,7 +96,7 @@ impl FramePools {
                 ty: vk::DescriptorType::STORAGE_BUFFER,
                 // Up to seven resident and light buffer bindings per pass,
                 // plus the scene culling, depth reduction and cluster sets.
-                descriptor_count: 480,
+                descriptor_count: 608,
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLED_IMAGE,
@@ -105,6 +105,10 @@ impl FramePools {
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::STORAGE_IMAGE,
                 descriptor_count: 1024,
+            },
+            vk::DescriptorPoolSize {
+                ty: vk::DescriptorType::SAMPLER,
+                descriptor_count: 128,
             },
         ];
         // SAFETY: The pool is new on this device, and the fixed descriptor sizes stay live during

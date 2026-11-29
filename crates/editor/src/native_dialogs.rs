@@ -86,11 +86,12 @@ pub fn pick_folder(title: &str, directory: &Path) -> Result<Option<PathBuf>, Str
 
 pub fn import_asset(directory: &Path) -> Result<Option<PathBuf>, String> {
     let render_formats = ["gltf", "glb", "png", "jpg", "jpeg"];
-    let supported = [render_formats.as_slice(), &AUDIO_CUE_EXTENSIONS].concat();
+    let supported = [render_formats.as_slice(), &["hdr"], &AUDIO_CUE_EXTENSIONS].concat();
     dialog("Import Asset", directory)
         .add_filter("Supported assets", &supported)
         .add_filter("3D models", &render_formats[..2])
         .add_filter("Textures", &render_formats[2..])
+        .add_filter("Radiance panoramas", &["hdr"])
         .add_filter("Audio", &AUDIO_CUE_EXTENSIONS)
         .try_pick_file()
 }

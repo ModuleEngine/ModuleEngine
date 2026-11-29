@@ -755,6 +755,69 @@ pub fn register_builtin_component_schemas(registry: &mut ComponentRegistry) -> R
     shadows.label = "Light Shadows".into();
     shadows.fields[0].label = "Cache static shadow maps".into();
     registry.register(shadows)?;
+    let mut environment = schema(
+        crate::ENVIRONMENT_COMPONENT,
+        "scene.extract",
+        json!({"kind":"physical_sky","panorama":null,"intensity":1.,"rotation_degrees":0.,
+               "sun_elevation_degrees":35.,"sun_azimuth_degrees":25.,"turbidity":2.}),
+        vec![
+            (
+                "kind",
+                PropertyType::Enum {
+                    choices: ["physical_sky", "panorama"].map(str::to_owned).into(),
+                },
+            ),
+            (
+                "panorama",
+                PropertyType::AssetReference {
+                    kinds: vec!["hdr".into()],
+                    optional: true,
+                },
+            ),
+            ("intensity", PropertyType::Number { min: 0., max: 64. }),
+            (
+                "rotation_degrees",
+                PropertyType::Number {
+                    min: -180.,
+                    max: 180.,
+                },
+            ),
+            (
+                "sun_elevation_degrees",
+                PropertyType::Number {
+                    min: -10.,
+                    max: 90.,
+                },
+            ),
+            (
+                "sun_azimuth_degrees",
+                PropertyType::Number {
+                    min: -180.,
+                    max: 180.,
+                },
+            ),
+            ("turbidity", PropertyType::Number { min: 1., max: 10. }),
+        ],
+    );
+    environment.label = "Environment".into();
+    for (field, label) in environment.fields.iter_mut().zip([
+        "Source",
+        "Radiance panorama",
+        "Intensity",
+        "Rotation (degrees)",
+        "Sun elevation (degrees)",
+        "Sun azimuth (degrees)",
+        "Turbidity",
+    ]) {
+        field.label = label.into();
+    }
+    registry.register_with_validator(environment, |entity, _| {
+        let settings = crate::EnvironmentSettings::deserialize(
+            &entity.components[crate::ENVIRONMENT_COMPONENT],
+        )
+        .map_err(|error| format!("Object {} environment: {error}", entity.object.id))?;
+        settings.validate()
+    })?;
     Ok(())
 }
 
@@ -912,6 +975,7 @@ mod tests {
                 crate::MATERIAL_ASSET_COMPONENT,
                 crate::LIGHT_COMPONENT,
                 crate::LIGHT_SHADOWS_COMPONENT,
+                crate::ENVIRONMENT_COMPONENT,
             ])
         );
         let active = BTreeSet::from(["material".into()]);

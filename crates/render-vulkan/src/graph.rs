@@ -74,6 +74,7 @@ pub(crate) struct Pass {
     pub params: serde_json::Value,
     pub clustered_lights: bool,
     pub shadow_atlas: bool,
+    pub environment: bool,
 }
 impl Pass {
     pub fn resource(&self, name: &str) -> String {
@@ -87,6 +88,9 @@ impl Pass {
     }
     pub fn transparency(&self) -> bool {
         self.module == "gpu.internal_blend"
+    }
+    pub fn sky(&self) -> bool {
+        self.module == "gpu.internal_sky"
     }
     pub fn resident_geometry(&self) -> bool {
         matches!(
@@ -271,6 +275,7 @@ impl Plan {
                     params: serde_json::Value::Null,
                     clustered_lights: false,
                     shadow_atlas: false,
+                    environment: false,
                 });
             }
         }
@@ -279,6 +284,97 @@ impl Plan {
         }
         Ok(plan)
     }
+
+    /// Fill background pixels before stock transparency or a linear-color consumer.
+    pub fn with_environment(&self, root: &std::path::Path) -> Result<Self, VulkanError> {
+        let mut plan = Self {
+            output: self.output.clone(),
+            passes: Vec::new(),
+        };
+        let mut used: BTreeSet<_> = self.passes.iter().map(|pass| pass.id.clone()).collect();
+        let mut routed = BTreeMap::new();
+        for mut pass in self.passes.iter().cloned() {
+            let depth = if pass.module == "gpu.forward" {
+                Some(pass.resource("depth"))
+            } else if pass.reads_surface_materials() {
+                Some(pass.inputs[2].1.clone())
+            } else {
+                None
+            };
+            pass.environment = pass.light_receiver();
+            for (_, name) in &mut pass.inputs {
+                if let Some(sky) = routed.get(name) {
+                    name.clone_from(sky);
+                }
+            }
+            let color = pass.resource("color");
+            let pass_id = pass.id.clone();
+            plan.passes.push(pass);
+            if let Some(depth) = depth {
+                let mut id = format!("{pass_id}.sky");
+                while !used.insert(id.clone()) {
+                    id.push('_');
+                }
+                routed.insert(color.clone(), format!("{id}.color"));
+                plan.passes
+                    .push(environment_sky_pass(root, id, color, depth)?);
+            }
+        }
+        if let Some(sky) = routed.get(&plan.output) {
+            plan.output.clone_from(sky);
+        }
+        if plan.passes.len() > 64 {
+            return Err(VulkanError::PassLimit);
+        }
+        Ok(plan)
+    }
+}
+
+pub(crate) fn environment_sky_pass(
+    root: &std::path::Path,
+    id: String,
+    color: String,
+    depth: String,
+) -> Result<Pass, VulkanError> {
+    let source = include_str!("../../../assets/gpu/environment_sky.hlsl");
+    let dependency_hash = crate::compiler::dependency_fingerprint_at(root, source)?;
+    let manifest = manifest(
+        "compute",
+        vec![
+            resource("scene_color", "rgba32float", "hdr_linear", "sampled_read"),
+            resource(
+                "scene_depth",
+                "r32float",
+                "camera_linear_depth",
+                "sampled_read",
+            ),
+        ],
+        vec![resource(
+            "color",
+            "rgba32float",
+            "hdr_linear",
+            "storage_write",
+        )],
+        &[],
+    );
+    let inputs = manifest
+        .inputs
+        .iter()
+        .cloned()
+        .zip([color, depth])
+        .collect();
+    Ok(Pass {
+        id,
+        module: "gpu.internal_sky".into(),
+        manifest,
+        inputs,
+        source: source.into(),
+        dependency_hash,
+        params: serde_json::Value::Null,
+        clustered_lights: false,
+        shadow_atlas: false,
+        environment: true,
+    })
 }
 fn resource(name: &str, format: &str, semantic: &str, access: &str) -> ResourceSpec {
     ResourceSpec {
@@ -940,6 +1036,7 @@ fn build_plan_impl(
             params: node.params.clone(),
             clustered_lights: false,
             shadow_atlas: false,
+            environment: false,
         });
     }
     let output = output.ok_or(VulkanError::Graph("GPU frame output missing".into()))?;

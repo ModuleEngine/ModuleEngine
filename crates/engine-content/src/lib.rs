@@ -56,6 +56,7 @@ pub struct ContentLibrary {
     root: PathBuf,
     asset_paths: BTreeMap<String, String>,
     models: BTreeMap<String, Arc<LoadedModel>>,
+    panoramas: BTreeMap<String, Arc<module_engine_core::HdrPanorama>>,
     textures: BTreeMap<String, Arc<TextureImage>>,
     texture_encodings: BTreeMap<(String, TextureEncoding), Arc<TextureImage>>,
     materials: BTreeMap<String, Arc<material::LoadedMaterial>>,
@@ -72,6 +73,7 @@ impl ContentLibrary {
             root,
             asset_paths: BTreeMap::new(),
             models: BTreeMap::new(),
+            panoramas: BTreeMap::new(),
             textures: BTreeMap::new(),
             texture_encodings: BTreeMap::new(),
             materials: BTreeMap::new(),
@@ -80,6 +82,7 @@ impl ContentLibrary {
     }
     pub fn invalidate(&mut self) {
         self.models.clear();
+        self.panoramas.clear();
         self.textures.clear();
         self.texture_encodings.clear();
         self.materials.clear();
@@ -121,6 +124,70 @@ impl ContentLibrary {
         let model = Arc::new(model);
         self.models.insert(path.into(), model.clone());
         Ok(model)
+    }
+
+    /// Decode Radiance RGBE into scene-linear RGB through the current asset root.
+    pub fn load_panorama(
+        &mut self,
+        reference: &str,
+    ) -> Result<Arc<module_engine_core::HdrPanorama>, String> {
+        let path = self.resolve_reference(reference)?;
+        if let Some(image) = self.panoramas.get(&path) {
+            return Ok(image.clone());
+        }
+        let path_on_disk = owned_path(&self.root, &path)?;
+        if !path_on_disk
+            .extension()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("hdr"))
+        {
+            return Err(format!("Environment is not a Radiance .hdr asset: {path}"));
+        }
+        let file = std::fs::File::open(path_on_disk)
+            .map_err(|error| format!("Panorama {path}: {error}"))?;
+        let image = Arc::new(
+            decode_panorama(std::io::BufReader::new(file))
+                .map_err(|error| format!("Panorama {path}: {error}"))?,
+        );
+        self.panoramas.insert(path, image.clone());
+        Ok(image)
+    }
+
+    pub fn prepare_environment(
+        &mut self,
+        settings: module_engine_core::EnvironmentSettings,
+    ) -> Result<module_engine_core::RenderEnvironment, String> {
+        use module_engine_core::{EnvironmentKind, EnvironmentSource, RenderEnvironment};
+        settings.validate()?;
+        let source = match settings.kind {
+            EnvironmentKind::PhysicalSky => EnvironmentSource::PhysicalSky(settings.sky),
+            EnvironmentKind::Panorama => EnvironmentSource::Panorama(
+                self.load_panorama(
+                    settings
+                        .panorama
+                        .as_deref()
+                        .ok_or("Environment needs a .hdr asset")?,
+                )?,
+            ),
+        };
+        Ok(RenderEnvironment {
+            source,
+            intensity: settings.intensity,
+            rotation_degrees: settings.rotation_degrees,
+        })
+    }
+
+    /// Validate this optional typed asset before a candidate scene is published.
+    pub fn validate_environment_component(
+        &mut self,
+        value: Option<&serde_json::Value>,
+    ) -> Result<(), String> {
+        if let Some(value) = value {
+            let settings = serde_json::from_value(value.clone())
+                .map_err(|error| format!("Environment: {error}"))?;
+            self.prepare_environment(settings)?;
+        }
+        Ok(())
     }
     /// Load a standalone PNG/JPEG for an authored material override.
     pub fn load_texture(&mut self, path: &str) -> Result<Arc<TextureImage>, String> {
@@ -310,6 +377,41 @@ fn validate_relative(path: &str) -> Result<(), String> {
     }
     Ok(())
 }
+pub fn decode_panorama(
+    reader: impl std::io::Read,
+) -> Result<module_engine_core::HdrPanorama, String> {
+    use image::ImageDecoder;
+    let decoder = image::codecs::hdr::HdrDecoder::new(reader).map_err(|error| error.to_string())?;
+    let (width, height) = decoder.dimensions();
+    let texels = u64::from(width) * u64::from(height);
+    if width == 0 || height == 0 || texels > 16_777_216 {
+        return Err("Radiance panorama must contain 1 to 16,777,216 pixels".into());
+    }
+    let mut bytes = vec![0; texels as usize * 12];
+    decoder
+        .read_image(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    let pixels: Vec<_> = bytes
+        .as_chunks::<12>()
+        .0
+        .iter()
+        .map(|pixel| {
+            std::array::from_fn(|channel| {
+                let index = 4 * channel;
+                f32::from_ne_bytes(pixel[index..index + 4].try_into().unwrap())
+            })
+        })
+        .collect();
+    if pixels.iter().flatten().any(|x| !x.is_finite()) {
+        return Err("Radiance panorama contains non-finite values".into());
+    }
+    Ok(module_engine_core::HdrPanorama {
+        width,
+        height,
+        pixels,
+    })
+}
+
 fn owned_path(root: &Path, path: &str) -> Result<PathBuf, String> {
     validate_relative(path)?;
     let file = root
@@ -735,6 +837,16 @@ impl SceneImport<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn radiance_decoder_preserves_scene_linear_highlights_and_rejects_truncation() {
+        let mut bytes = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n".to_vec();
+        bytes.extend([128, 64, 32, 130, 0, 128, 0, 127]);
+        let panorama = decode_panorama(bytes.as_slice()).unwrap();
+        assert_eq!([panorama.width, panorama.height], [2, 1]);
+        assert_eq!(panorama.pixels, [[2., 1., 0.5], [0., 0.25, 0.]]);
+        assert!(decode_panorama(&bytes[..bytes.len() - 1]).is_err());
+    }
 
     #[test]
     fn gltf_material_preserves_all_roles_factors_and_alpha() {

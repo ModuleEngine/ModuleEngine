@@ -1129,6 +1129,7 @@ mod tests {
         for (base, (id, kind, items, expected)) in changes.into_iter().enumerate() {
             source
                 .apply(SceneUpdate::Delta {
+                    environment: None,
                     lights: &[],
                     base: base as u64,
                     revision: base as u64 + 1,
@@ -1205,6 +1206,7 @@ mod tests {
                 .collect();
             source
                 .apply(SceneUpdate::Delta {
+                    environment: None,
                     lights: &[],
                     base: revision - 1,
                     revision,

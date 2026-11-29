@@ -39,6 +39,7 @@ pub enum SceneUpdate<'a> {
         revision: u64,
         time: f32,
         lights: &'a [crate::SceneLight],
+        environment: Option<&'a crate::RenderEnvironment>,
         changes: &'a [SceneChange<'a>],
     },
 }
@@ -83,6 +84,7 @@ impl RenderScene {
                 revision,
                 time,
                 lights,
+                environment,
                 changes,
             } => {
                 if self.revision != Some(base) {
@@ -141,6 +143,7 @@ impl RenderScene {
                 self.scene.time = time;
                 self.scene.lights.clear();
                 self.scene.lights.extend_from_slice(lights);
+                self.scene.environment = environment.cloned();
                 self.revision = Some(revision);
             }
         }

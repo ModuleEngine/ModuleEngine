@@ -200,6 +200,11 @@ float3 shadeClustered(float3 base, ShadedSurface surface, float3 view, float3 wo
             direct += punctualBrdf(prepared, light, NoL) * (energy.rgb * falloff);
         }
     }
+#ifdef MODULE_ENGINE_ENVIRONMENT
+    return direct + environmentLight(base, surface.normal, view, surface.roughness,
+                                     surface.metallic, surface.occlusion) + surface.emissive;
+#else
     return direct + ambientSurface(base, surface) + surface.emissive;
+#endif
 }
 #endif

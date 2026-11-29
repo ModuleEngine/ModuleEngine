@@ -57,6 +57,7 @@ checkout. Сначала закоммитьте необходимые исхо�
 | r5-materials | gpu | Offscreen-прогон оригинальных шлемов Khronos, BC7/BC5 и сохранённого материала из Editor в экспортированном Player. |
 | r52-lighting | gpu | Offscreen-замер S4 с 256 точечными источниками, GPU timestamps и кадрами на эталонном GPU. |
 | r53-shadows | gpu | Offscreen-замер и кадры S4 для кэшированных и перерисованных теней солнца, точки и прожектора. |
+| r54-environment | gpu | Парные кадры исходных шлемов в Engine и Khronos Viewer в одинаковом HDR-окружении и кадры физического неба. |
 | window-graph | gpu | Графический тест Player в Release и нативном окне с выбранным адаптером и режимом показа. |
 | audio-loopback | gpu | Воспроизведение сигналов Kira и задержка на тихом выходе WASAPI по умолчанию с захватом loopback. |
 | audio-loopback-wslg | gpu | Воспроизведение сигналов Kira в Linux и задержка на виртуальном выходе WSLg RDPSink с его монитором. |
@@ -189,3 +190,11 @@ $config = 'E:\ModuleEngine-queue\pueue.yml'
 Маршрут сверяет SHA-256 и подготавливает входы внутри снимка. Заявка сохраняет
 точный Editor, выбранный адаптер, отчёт GPU timestamps и кадры S4.
 См. проверки [освещения](bench.md#r52-checks) и [теней](bench.md#r53-checks).
+
+Маршрут `r54-environment` использует исходные шлемы из `r5-materials`,
+закреплённый исходник Sample Renderer и HDR-панораму в
+`fixtures/khronos-ibl/35f36a9a5469c6da73dc639fa3f013b11f8398d1`.
+Установите в этой фикстуре зависимости Node по официальному package lock.
+Перед сборкой маршрут сверяет распакованные исходники эталона с закреплённым
+архивом. Он собирает Engine и эталон, сохраняет offscreen-кадры Chrome и
+Vulkan и их [сравнение](bench.md#r54-checks).
