@@ -57,9 +57,9 @@ pub fn baseline(source: &Path, output: &Path) -> Result<(), String> {
             let model = "assets/models/wave.gltf";
             let path = root.join(model);
             fs::create_dir_all(path.parent().unwrap()).map_err(|error| error.to_string())?;
-            fs::write(
+            fs::copy(
+                backend.join("examples/modular-post-effect/wave.gltf"),
                 &path,
-                include_bytes!("../../../examples/modular-post-effect/wave.gltf"),
             )
             .map_err(|error| error.to_string())?;
             model_hash = Some(hash_file(&path)?);

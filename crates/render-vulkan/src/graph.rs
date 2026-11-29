@@ -1084,8 +1084,13 @@ fn build_plan_impl(
         }
         if let Some(params) = node.params.as_object() {
             for (key, value) in params {
-                let custom_metadata =
-                    node.module == "gpu.custom" && (key == "source_id" || key == "manifest");
+                // The project reader validates the version binding. Vulkan
+                // consumes the resolved inline source and manifest as usual.
+                let custom_metadata = node.module == "gpu.custom"
+                    && matches!(
+                        key.as_str(),
+                        "source_id" | "manifest" | "post_effect_package"
+                    );
                 if key == "enabled" {
                     if !value.is_boolean() {
                         return Err(VulkanError::Graph(format!(
