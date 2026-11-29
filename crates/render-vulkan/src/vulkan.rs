@@ -5152,12 +5152,13 @@ mod content_player_tests {
         let off = render(&bloom, Some(0.));
         let after = render(&bloom, Some(1.));
         assert_eq!(before.rgba, off.rgba);
-        let background = &before.rgba[..4];
+        let before_pixels = before.rgba.as_chunks::<4>().0;
+        let after_pixels = after.rgba.as_chunks::<4>().0;
+        let background = &before_pixels[0];
         assert!(
-            before
-                .rgba
-                .chunks_exact(4)
-                .zip(after.rgba.chunks_exact(4))
+            before_pixels
+                .iter()
+                .zip(after_pixels)
                 .any(|(original, bloomed)| {
                     original == background
                         && bloomed[0] > original[0]
