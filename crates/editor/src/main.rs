@@ -31,6 +31,8 @@ mod native_dialogs;
 mod player;
 #[cfg(feature = "verification")]
 mod player_settings_verification;
+#[cfg(feature = "verification")]
+mod post_effect_verification;
 mod project;
 #[cfg(all(feature = "verification", feature = "puzzle"))]
 mod puzzle_verification;
@@ -173,6 +175,7 @@ fn run() -> Result<(), String> {
                 | "--scene-assets-check"
                 | "--material-check"
                 | "--material-applied-check"
+                | "--post-effect-baseline"
                 | "--player-benchmark"
                 | "--game-check"
                 | "--editor-ui-check"
@@ -455,6 +458,12 @@ fn run() -> Result<(), String> {
                 serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?
             );
             return Ok(());
+        }
+        #[cfg(feature = "verification")]
+        Some("--post-effect-baseline") => {
+            let source = Path::new(args.get(1).ok_or("Provide a Full source project JSON")?);
+            let output = Path::new(args.get(2).ok_or("Provide a new evidence folder")?);
+            return post_effect_verification::baseline(source, output);
         }
         #[cfg(feature = "verification")]
         Some("--player-benchmark") => {
