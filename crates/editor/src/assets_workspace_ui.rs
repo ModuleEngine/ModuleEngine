@@ -101,14 +101,9 @@ impl AssetsWorkbench {
         if self.scan.is_some() {
             return None;
         }
-        let tile = self
-            .tiles
-            .iter()
-            .find(|tile| tile.path == "assets/Helmet surface.material")?;
-        let key = format!("asset:{}", tile.id);
         self.browsers
             .values()
-            .find_map(|browser| browser.hit_targets.get(&key).copied())
+            .find_map(|browser| browser.material_capture_target)
     }
 
     #[cfg(feature = "verification")]

@@ -1724,6 +1724,7 @@ impl Editor {
             return;
         }
         if let Some(MaterialCapture::Tile) = self.workflow.capture_material
+            && !self.game_workbench.has_pending_preparation()
             && let Some(rect) = self.assets.capture_material_target()
         {
             // Let egui resolve hover against the painted tile before pressing it.
@@ -1739,6 +1740,17 @@ impl Editor {
                 self.workflow.capture_material,
                 Some(MaterialCapture::PressTile(_))
             );
+            if pressed
+                && (self.game_workbench.has_pending_preparation()
+                    || !self
+                        .assets
+                        .capture_material_target()
+                        .is_some_and(|rect| rect.center() == pos))
+            {
+                // Scene preparation can trigger a new asset scan after the tile first paints.
+                self.workflow.capture_material = Some(MaterialCapture::Tile);
+                return;
+            }
             input.events.extend([
                 egui::Event::PointerMoved(pos),
                 egui::Event::PointerButton {
