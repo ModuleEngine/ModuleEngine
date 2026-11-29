@@ -211,6 +211,8 @@ pub struct BrowserState {
     preview_requests: BTreeSet<String>,
     /// Last frame hit targets, useful for the host's deterministic UI diagnostics.
     pub hit_targets: BTreeMap<String, Rect>,
+    #[cfg(feature = "verification")]
+    pub(super) material_capture_target: Option<Rect>,
 }
 impl Default for BrowserState {
     fn default() -> Self {
@@ -227,6 +229,8 @@ impl Default for BrowserState {
             dialog: None,
             preview_requests: BTreeSet::new(),
             hit_targets: BTreeMap::new(),
+            #[cfg(feature = "verification")]
+            material_capture_target: None,
         }
     }
 }
@@ -271,6 +275,10 @@ impl BrowserState {
     ) -> Vec<BrowserAction> {
         let mut actions = vec![];
         self.hit_targets.clear();
+        #[cfg(feature = "verification")]
+        {
+            self.material_capture_target = None;
+        }
         let folders = all_folders(assets, folders);
         if !folders.contains(&self.folder) {
             self.folder = String::new();
@@ -798,6 +806,9 @@ impl BrowserState {
         if asset.path == "assets/Helmet surface.material"
             && std::env::var_os("MODULE_ENGINE_CAPTURE_MATERIAL").is_some()
         {
+            if response.enabled() && response.interact_rect.is_positive() {
+                self.material_capture_target = Some(response.interact_rect);
+            }
             let (button_event, cursor) = response.ctx.input(|input| {
                 (
                     input.pointer.primary_pressed() || input.pointer.primary_released(),
