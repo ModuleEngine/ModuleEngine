@@ -269,6 +269,7 @@ impl CompositionContext {
                 crate::MATERIAL_ASSET_COMPONENT,
                 crate::LIGHT_COMPONENT,
                 crate::LIGHT_SHADOWS_COMPONENT,
+                crate::ENVIRONMENT_COMPONENT,
             ] {
                 if let Some(schema) = self.systems.components().schema(name) {
                     component_schemas.insert(name.into(), SchemaPin::capture(schema)?);

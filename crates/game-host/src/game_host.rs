@@ -1274,6 +1274,13 @@ impl GameHost {
                     {
                         content.load_model(path)?;
                     }
+                    if context.active_components.is_some_and(|components| {
+                        components.contains(module_engine_core::ENVIRONMENT_COMPONENT)
+                    }) {
+                        content.validate_environment_component(
+                            e.components.get(module_engine_core::ENVIRONMENT_COMPONENT),
+                        )?;
+                    }
                 }
             }
         }
@@ -1445,7 +1452,7 @@ impl GameHost {
         };
         let old_assets =
             module_engine_project::AssetManifest::from_value(&self.document.asset_manifest)?;
-        let mut staged_content = if assets.asset_paths() != old_assets.asset_paths() {
+        let mut staged_content = if assets.assets != old_assets.assets {
             let mut content = ContentLibrary::new(&self.root)?;
             content.set_asset_paths(assets.asset_paths());
             Some(content)
@@ -1510,6 +1517,16 @@ impl GameHost {
                             .components
                             .get(module_engine_core::MATERIAL_ASSET_COMPONENT),
                     )?;
+                    if activity
+                        .components
+                        .contains(module_engine_core::ENVIRONMENT_COMPONENT)
+                    {
+                        content.validate_environment_component(
+                            entity
+                                .components
+                                .get(module_engine_core::ENVIRONMENT_COMPONENT),
+                        )?;
+                    }
                 }
             }
         }
@@ -1809,9 +1826,11 @@ impl GameHost {
         let state = self.session.state();
         let contributions = &self.contributions;
         let lights = state.world.render_lights(models);
-        self.retained.project(models, time, lights, |snapshot| {
-            Self::enrich_items(content, state, contributions, snapshot)
-        })
+        let environment = Self::project_environment(content, &state.world)?;
+        self.retained
+            .project(models, time, lights, environment, |snapshot| {
+                Self::enrich_items(content, state, contributions, snapshot)
+            })
     }
     /// The exact renderer-neutral geometry/materials displayed by Scene and Game.
     /// Imported primitives retain their authored object IDs for picking.
@@ -1825,7 +1844,12 @@ impl GameHost {
         };
         self.enrich_presentation(snapshot)
     }
-    fn enrich_presentation(&mut self, snapshot: SceneSnapshot) -> Result<SceneSnapshot, String> {
+    fn enrich_presentation(
+        &mut self,
+        mut snapshot: SceneSnapshot,
+    ) -> Result<SceneSnapshot, String> {
+        snapshot.environment =
+            Self::project_environment(&mut self.content, &self.session.state().world)?;
         Self::enrich_items(
             &mut self.content,
             self.session.state(),
@@ -1833,6 +1857,16 @@ impl GameHost {
             snapshot,
         )
         .map(|(snapshot, _)| snapshot)
+    }
+
+    fn project_environment(
+        content: &mut ContentLibrary,
+        world: &module_engine_core::EcsWorld,
+    ) -> Result<Option<module_engine_core::RenderEnvironment>, String> {
+        world
+            .environment_settings()
+            .map(|settings| content.prepare_environment(settings))
+            .transpose()
     }
 
     fn enrich_items(
@@ -1845,6 +1879,11 @@ impl GameHost {
             snapshot
                 .items
                 .retain(|item| !state.world.is_light_only(item.id));
+        }
+        if state.world.has_environment() {
+            snapshot
+                .items
+                .retain(|item| !state.world.is_environment_only(item.id));
         }
         let animated = content.enrich_animated_items(&mut snapshot, |id| {
             state.world.component(id, "mesh")?.get("path")?.as_str()

@@ -12,12 +12,13 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const RENDER_COMPONENTS: [&str; 5] = [
+const RENDER_COMPONENTS: [&str; 6] = [
     "mesh",
     "material",
     crate::MATERIAL_ASSET_COMPONENT,
     crate::LIGHT_COMPONENT,
     crate::LIGHT_SHADOWS_COMPONENT,
+    crate::ENVIRONMENT_COMPONENT,
 ];
 
 /// Identifies built-in world storage or a separately registered source provider.
@@ -201,6 +202,8 @@ pub struct SceneSnapshot {
     pub items: Vec<RenderItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lights: Vec<crate::SceneLight>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<crate::RenderEnvironment>,
     pub time: f32,
 }
 
@@ -508,6 +511,7 @@ impl WorldProvider for ObjectsWorld {
         }
         items.sort_by_key(|item| item.id);
         SceneSnapshot {
+            environment: None,
             lights: Vec::new(),
             items,
             time: self.time,
@@ -1751,9 +1755,11 @@ impl WorldProvider for EcsWorld {
     fn snapshot(&self) -> SceneSnapshot {
         let mut cache = BTreeMap::new();
         let lights = self.render_lights(&BTreeMap::new());
+        let has_environment = self.may_have_component(crate::ENVIRONMENT_COMPONENT);
         let items = self
             .entity_ids()
             .filter(|&entity| lights.is_empty() || !self.is_light_only(entity))
+            .filter(|&entity| !has_environment || !self.is_environment_only(entity))
             .map(|entity| RenderItem {
                 id: entity,
                 mesh: Mesh::cube(),
@@ -1765,6 +1771,7 @@ impl WorldProvider for EcsWorld {
         SceneSnapshot {
             items,
             lights,
+            environment: None,
             time: self.time,
         }
     }

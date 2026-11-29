@@ -40,6 +40,7 @@ pub(super) struct RetainedPresentation {
     projected_time: Option<f32>,
     drawables: BTreeMap<u64, Drawables>,
     lights: Vec<SceneLight>,
+    environment: Option<module_engine_core::RenderEnvironment>,
     revision: u64,
     base: u64,
     delta: BTreeMap<u64, SceneChangeKind>,
@@ -154,6 +155,7 @@ impl RetainedPresentation {
                 .extend(self.appearance.union(&appearance).copied());
             self.appearance = appearance;
             let mut input = SceneSnapshot {
+                environment: None,
                 lights: Vec::new(),
                 time: sample.time as f32,
                 items: scoped
@@ -266,6 +268,7 @@ impl RetainedPresentation {
         models: &BTreeMap<u64, Model>,
         time: f32,
         lights: Vec<SceneLight>,
+        environment: Option<module_engine_core::RenderEnvironment>,
         enrich: impl FnOnce(SceneSnapshot) -> Result<(SceneSnapshot, BTreeSet<u64>), String>,
     ) -> Result<(), String> {
         let mut dirty = self.dirty.clone();
@@ -278,11 +281,17 @@ impl RetainedPresentation {
                 dirty.insert(*id);
             }
         }
-        let lighting_changed = self.lights != lights;
+        let environment_changed = match (&self.environment, &environment) {
+            (Some(a), Some(b)) => !a.same_settings(b),
+            (None, None) => false,
+            _ => true,
+        };
+        let lighting_changed = self.lights != lights || environment_changed;
         if dirty.is_empty() && !lighting_changed {
             return Ok(());
         }
         let (snapshot, animated) = enrich(SceneSnapshot {
+            environment: None,
             lights: Vec::new(),
             time,
             items: dirty
@@ -354,6 +363,7 @@ impl RetainedPresentation {
         self.dirty.clear();
         self.last_interpolated.clone_from(models);
         self.lights = lights;
+        self.environment = environment;
         if !delta.is_empty() || lighting_changed {
             self.base = self.revision;
             self.revision = next_presentation_revision();
@@ -372,6 +382,7 @@ impl RetainedPresentation {
         SceneSnapshot {
             time,
             lights: self.lights.clone(),
+            environment: self.environment.clone(),
             items: self
                 .drawables
                 .values()
@@ -389,6 +400,7 @@ impl RetainedPresentation {
                 revision: self.revision,
                 time,
                 lights: &self.lights,
+                environment: self.environment.as_ref(),
                 changes: &[],
             }
         } else if ready == SceneSync::At(self.base) {
@@ -409,6 +421,7 @@ impl RetainedPresentation {
                 revision: self.revision,
                 time,
                 lights: &self.lights,
+                environment: self.environment.as_ref(),
                 changes: &changes,
             }
         } else {

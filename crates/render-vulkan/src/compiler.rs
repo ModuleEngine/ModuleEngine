@@ -603,17 +603,17 @@ pub fn precompile_graph_at(
                 .filter(|pass| pass.transparency()),
         )
         .flat_map(|pass| {
-            let clustered = pass.light_receiver().then(|| Pass {
-                clustered_lights: true,
-                ..pass.clone()
-            });
-            let shadowed = clustered.as_ref().map(|pass| Pass {
-                shadow_atlas: true,
-                ..pass.clone()
-            });
-            std::iter::once(pass.clone())
-                .chain(clustered)
-                .chain(shadowed)
+            let receiver = pass.light_receiver();
+            let variants = [(false, false), (true, false), (false, true), (true, true)]
+                .into_iter()
+                .filter(move |_| receiver)
+                .map(move |(shadow_atlas, environment)| Pass {
+                    clustered_lights: true,
+                    shadow_atlas,
+                    environment,
+                    ..pass.clone()
+                });
+            std::iter::once(pass.clone()).chain(variants)
         })
     {
         let pass = &pass;
@@ -674,6 +674,12 @@ pub fn precompile_graph_at(
             let shader = compile_hlsl_at(root, source, entry, profile)?;
             jobs.insert(shader_key(root, source, entry, profile)?, shader.words);
         }
+        let sky =
+            crate::graph::environment_sky_pass(root, "sky".into(), "color".into(), "depth".into())?;
+        let source = compatibility_source(&sky);
+        let shader = compile_hlsl_at(root, &source, "main", "cs_6_0")?;
+        verify_shader(&sky, &shader.words, false)?;
+        jobs.insert(shader_key(root, &source, "main", "cs_6_0")?, shader.words);
     }
     if plan.passes.iter().any(Pass::resident_geometry) {
         let resident = crate::vulkan::resident::VERTEX_SHADER;
@@ -704,6 +710,17 @@ pub fn precompile_graph_at(
 }
 
 pub(crate) fn compatibility_source(pass: &Pass) -> std::borrow::Cow<'_, str> {
+    let environment = if pass.environment {
+        concat!(
+            "#define MODULE_ENGINE_ENVIRONMENT 1\n",
+            include_str!("../../../assets/gpu/environment.hlsli")
+        )
+    } else {
+        ""
+    };
+    if pass.sky() {
+        return format!("{environment}\n{}", pass.source).into();
+    }
     let lighting = if pass.clustered_lights {
         concat!(
             "#define MODULE_ENGINE_CLUSTERED_LIGHTS 1\n",
@@ -735,13 +752,13 @@ pub(crate) fn compatibility_source(pass: &Pass) -> std::borrow::Cow<'_, str> {
             ("", pass.source.as_str())
         };
         format!(
-            "{lighting}\n{shadows}\n#define MODULE_ENGINE_SURFACE_MATERIALS 1\n{define}{}\n{source}",
+            "{lighting}\n{shadows}\n{environment}\n#define MODULE_ENGINE_SURFACE_MATERIALS 1\n{define}{}\n{source}",
             include_str!("../../../assets/gpu/surface_material.hlsli"),
         )
         .into()
     } else if pass.reads_surface_materials() {
         format!(
-            "{lighting}\n{shadows}\n#define MODULE_ENGINE_DEFERRED_SURFACE 1\n{}\n{}",
+            "{lighting}\n{shadows}\n{environment}\n#define MODULE_ENGINE_DEFERRED_SURFACE 1\n{}\n{}",
             include_str!("../../../assets/gpu/surface_material.hlsli"),
             pass.source,
         )
@@ -772,6 +789,7 @@ enum SceneDescriptors {
     IndexedBlend,
     AtlasBlend,
     DeferredLighting,
+    EnvironmentSky,
     LightGrid,
     Resident,
     Culled,
@@ -791,12 +809,20 @@ pub(crate) fn verify_bindless_shader(pass: &Pass, words: &[u32]) -> Result<(), S
         descriptors,
         pass.clustered_lights,
         pass.shadow_atlas,
+        pass.environment,
     )
 }
 
 #[cfg(feature = "bench")]
 pub(crate) fn verify_meshlet_fragment(pass: &Pass, words: &[u32]) -> Result<(), ShaderError> {
-    verify_scene_descriptors(&pass.id, words, SceneDescriptors::Bindless, false, false)
+    verify_scene_descriptors(
+        &pass.id,
+        words,
+        SceneDescriptors::Bindless,
+        false,
+        false,
+        false,
+    )
 }
 
 pub(crate) fn verify_resident_vertex(words: &[u32], culling: bool) -> Result<(), ShaderError> {
@@ -805,7 +831,7 @@ pub(crate) fn verify_resident_vertex(words: &[u32], culling: bool) -> Result<(),
     } else {
         SceneDescriptors::Resident
     };
-    verify_scene_descriptors("resident vertex", words, descriptors, false, false)
+    verify_scene_descriptors("resident vertex", words, descriptors, false, false, false)
 }
 
 pub(crate) fn verify_light_grid(words: &[u32]) -> Result<(), ShaderError> {
@@ -814,6 +840,7 @@ pub(crate) fn verify_light_grid(words: &[u32]) -> Result<(), ShaderError> {
         words,
         SceneDescriptors::LightGrid,
         true,
+        false,
         false,
     )
 }
@@ -824,6 +851,7 @@ fn verify_scene_descriptors(
     descriptors: SceneDescriptors,
     clustered: bool,
     shadow_atlas: bool,
+    environment: bool,
 ) -> Result<(), ShaderError> {
     let mut bindings = BTreeMap::new();
     let mut sets = BTreeMap::new();
@@ -885,6 +913,33 @@ fn verify_scene_descriptors(
         };
         if shadow_atlas && set == 0 && binding == crate::vulkan::shadows::SHADOW_BINDING {
             return sampled_float(opcode, operands);
+        }
+        if environment && set == 0 {
+            use crate::vulkan::environment_gpu::{CUBE, LUT, ROWS, SAMPLER};
+            match binding {
+                CUBE => {
+                    let (25, [component, 3, _, 0, 0, 1, ..]) = (opcode, operands) else {
+                        return None;
+                    };
+                    return (types.get(component).copied() == Some((22, &[32]))).then_some(());
+                }
+                LUT => return sampled_float(opcode, operands),
+                SAMPLER => return (storage == 0 && opcode == 26).then_some(()),
+                ROWS => return (strides.get(&storage_array()?) == Some(&16)).then_some(()),
+                _ => {}
+            }
+        }
+        if matches!(descriptors, SceneDescriptors::EnvironmentSky) && set == 0 {
+            return match binding {
+                0 | 1 => sampled_float(opcode, operands),
+                2 => {
+                    let (25, [component, 1, _, 0, 0, 2, 1, ..]) = (opcode, operands) else {
+                        return None;
+                    };
+                    (types.get(component).copied() == Some((22, &[32]))).then_some(())
+                }
+                _ => None,
+            };
         }
         if clustered && set == 0 && matches!(binding, 8 | 9) {
             if binding == 9 && matches!(descriptors, SceneDescriptors::LightGrid) {
@@ -986,6 +1041,7 @@ fn verify_scene_descriptors(
         SceneDescriptors::IndexedBlend => &[(0, 1), (1, 0), (1, 1), (1, 2), (1, 3)],
         SceneDescriptors::AtlasBlend => &[(0, 1), (0, 2), (0, 3)],
         SceneDescriptors::DeferredLighting => &[(0, 0), (0, 1), (0, 2), (0, 3), (0, 4)],
+        SceneDescriptors::EnvironmentSky => &[(0, 0), (0, 1), (0, 2)],
         SceneDescriptors::LightGrid => &[],
         SceneDescriptors::Resident => &[(0, 1), (0, 2), (0, 3), (0, 4)],
         SceneDescriptors::Culled => &[(0, 1), (0, 2), (0, 3), (0, 4), (0, 5)],
@@ -1000,8 +1056,15 @@ fn verify_scene_descriptors(
     if shadow_atlas {
         expected.insert((0, crate::vulkan::shadows::SHADOW_BINDING));
     }
+    if environment {
+        use crate::vulkan::environment_gpu::{CUBE, LUT, ROWS, SAMPLER};
+        expected.extend([(0, CUBE), (0, ROWS), (0, SAMPLER)]);
+        if !matches!(descriptors, SceneDescriptors::EnvironmentSky) {
+            expected.insert((0, LUT));
+        }
+    }
     let expected_locals = match descriptors {
-        SceneDescriptors::DeferredLighting => Some([8, 8, 1]),
+        SceneDescriptors::DeferredLighting | SceneDescriptors::EnvironmentSky => Some([8, 8, 1]),
         SceneDescriptors::LightGrid => Some([32, 1, 1]),
         _ => None,
     };
@@ -1020,6 +1083,16 @@ fn verify_scene_descriptors(
 }
 
 pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<(), ShaderError> {
+    if !vertex && pass.sky() {
+        return verify_scene_descriptors(
+            &pass.id,
+            words,
+            SceneDescriptors::EnvironmentSky,
+            false,
+            false,
+            true,
+        );
+    }
     if !vertex && pass.clustered_lights && pass.reads_surface_materials() {
         return verify_scene_descriptors(
             &pass.id,
@@ -1027,6 +1100,7 @@ pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<
             SceneDescriptors::DeferredLighting,
             true,
             pass.shadow_atlas,
+            pass.environment,
         );
     }
     if !vertex && pass.surface_materials() {
@@ -1041,6 +1115,7 @@ pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<
             descriptor,
             pass.clustered_lights,
             pass.shadow_atlas,
+            pass.environment,
         );
     }
     let mut bindings = BTreeMap::new();

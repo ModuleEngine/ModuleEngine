@@ -12,7 +12,7 @@ texture-bake = ["dep:intel_tex_2"]
 module-engine-core = { path = "../engine-core" }
 gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
 glam = "0.33"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
 base64 = "0.22"
 serde_json.workspace = true
 sha2 = "0.10.9"

@@ -473,8 +473,10 @@ impl AssetsWorkbench {
         let Some(tile) = self.tiles.iter_mut().find(|tile| tile.id == id) else {
             return Ok(());
         };
-        if !matches!(tile.kind, AssetKind::Model | AssetKind::Texture)
-            || self.textures.contains_key(id)
+        if !matches!(
+            tile.kind,
+            AssetKind::Model | AssetKind::Texture | AssetKind::Environment
+        ) || self.textures.contains_key(id)
             || self.pending_previews.contains(id)
         {
             return Ok(());
@@ -792,6 +794,7 @@ fn ui_kind(kind: &module_engine_project::AssetKind) -> AssetKind {
         module_engine_project::AssetKind::Model => AssetKind::Model,
         module_engine_project::AssetKind::Material => AssetKind::Material,
         module_engine_project::AssetKind::Texture => AssetKind::Texture,
+        module_engine_project::AssetKind::Environment => AssetKind::Environment,
         module_engine_project::AssetKind::Audio => AssetKind::Audio,
         module_engine_project::AssetKind::Shader => AssetKind::Shader,
         module_engine_project::AssetKind::Other => AssetKind::Other,
@@ -894,6 +897,34 @@ fn make_thumbnail(
     reference: &str,
     kind: AssetKind,
 ) -> Result<Thumbnail, String> {
+    if kind == AssetKind::Environment {
+        let image = content.load_panorama(reference)?;
+        let longest = image.width.max(image.height) as usize;
+        let [source_width, source_height] = [image.width as usize, image.height as usize];
+        let [width, height] = [source_width, source_height]
+            .map(|axis| (axis * THUMBNAIL_EDGE / longest.max(THUMBNAIL_EDGE)).max(1));
+        let mut rgba = Vec::with_capacity(width * height * 4);
+        for y in 0..height {
+            for x in 0..width {
+                let pixel = image.pixels
+                    [(y * source_height / height) * source_width + x * source_width / width];
+                rgba.extend(
+                    pixel.map(|value| ((value / (1. + value)).powf(1. / 2.2) * 255.).round() as u8),
+                );
+                rgba.push(255);
+            }
+        }
+        return Ok(Thumbnail {
+            width,
+            height,
+            rgba,
+            metadata: vec![(
+                "Panorama size".into(),
+                format!("{} × {}", image.width, image.height),
+            )],
+            note: None,
+        });
+    }
     if kind == AssetKind::Texture {
         let image = content.load_texture(reference)?;
         let (width, height, rgba) = resized_rgba(
@@ -950,6 +981,7 @@ fn make_thumbnail(
         [0., 0., 0., 1.],
     ];
     let scene = SceneSnapshot {
+        environment: None,
         lights: Vec::new(),
         time: 0.0,
         items: model

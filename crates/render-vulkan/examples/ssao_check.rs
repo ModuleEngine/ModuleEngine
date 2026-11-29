@@ -50,6 +50,7 @@ fn plane(cube_y: Option<f32>) -> SceneSnapshot {
         });
     }
     SceneSnapshot {
+        environment: None,
         lights: Vec::new(),
         items,
         time: 0.,

@@ -20,6 +20,8 @@ pub struct DeviceCapabilities {
     pub clustered_resident_scene: bool,
     pub shadowed_indexed_materials: bool,
     pub shadowed_resident_scene: bool,
+    pub environment_indexed_materials: bool,
+    pub environment_resident_scene: bool,
     pub resident_scene: bool,
     pub gpu_frustum_culling: bool,
     pub hiz_occlusion_culling: bool,
@@ -160,6 +162,13 @@ impl DeviceCapabilities {
             && limits.max_descriptor_set_storage_buffers >= 9
             && limits.max_per_stage_resources >= MATERIAL_IMAGE_COUNT + 5;
         let shadow_descriptor_space = supports_indexed_shadow_descriptors(limits);
+        let environment_descriptor_space = limits.max_per_stage_descriptor_sampled_images
+            >= MATERIAL_IMAGE_COUNT + 4
+            && limits.max_descriptor_set_sampled_images >= MATERIAL_IMAGE_COUNT + 4
+            && limits.max_per_stage_descriptor_samplers >= 2
+            && limits.max_descriptor_set_samplers >= 2
+            && limits.max_per_stage_descriptor_storage_buffers >= 5
+            && limits.max_per_stage_resources >= MATERIAL_IMAGE_COUNT + 11;
         Some(Self {
             tier_a,
             tier_b: tier_a && mesh.task_shader != 0 && mesh.mesh_shader != 0,
@@ -175,6 +184,12 @@ impl DeviceCapabilities {
             clustered_resident_scene,
             shadowed_indexed_materials: clustered_indexed_materials && shadow_descriptor_space,
             shadowed_resident_scene: clustered_resident_scene && shadow_descriptor_space,
+            environment_indexed_materials: clustered_indexed_materials
+                && environment_descriptor_space
+                && limits.max_descriptor_set_storage_buffers >= 5,
+            environment_resident_scene: clustered_resident_scene
+                && environment_descriptor_space
+                && limits.max_descriptor_set_storage_buffers >= 10,
             resident_scene,
             gpu_frustum_culling,
             hiz_occlusion_culling,

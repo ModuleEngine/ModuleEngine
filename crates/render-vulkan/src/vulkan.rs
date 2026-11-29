@@ -59,6 +59,10 @@ pub use resident::ResidentScene;
 #[path = "culling.rs"]
 pub(crate) mod culling;
 pub use culling::{CullingStats, SceneCulling};
+#[path = "environment_bake.rs"]
+mod environment_bake;
+#[path = "environment_gpu.rs"]
+pub(crate) mod environment_gpu;
 #[path = "lighting.rs"]
 pub(crate) mod lighting;
 #[path = "shadow_projection.rs"]
@@ -144,6 +148,8 @@ struct Image {
     memory: Option<Arc<ResourceMemory>>,
     format: vk::Format,
     aspect: vk::ImageAspectFlags,
+    levels: u32,
+    layers: u32,
     layout: vk::ImageLayout,
     stage: vk::PipelineStageFlags,
     access: vk::AccessFlags,
@@ -156,7 +162,7 @@ struct PendingImage {
     image: Image,
     requirements: vk::MemoryRequirements,
     dedicated: bool,
-    mip_levels: u32,
+    view_type: vk::ImageViewType,
 }
 
 impl Drop for Image {
@@ -266,6 +272,7 @@ struct FrameResources {
     culling: Option<culling::Frame>,
     lighting: Option<lighting::Frame>,
     shadows: Option<shadows::Frame>,
+    environment: Option<environment_gpu::Frame>,
 }
 
 /// A graph-owned image's bound Vulkan range, for the synchronous benchmark.
@@ -555,6 +562,7 @@ pub struct FrameWork {
     pub clustered_local_lights: usize,
     pub shadow_views: usize,
     pub shadow_views_redrawn: usize,
+    pub environment_lighting: bool,
     pub material_bc5_images: usize,
     pub material_uploaded_images: usize,
     pub material_upload_bytes: usize,
@@ -700,6 +708,10 @@ pub struct VulkanRenderer {
     culling_pipelines: Option<Arc<culling::Pipelines>>,
     light_pipeline: Option<Arc<lighting::Pipeline>>,
     shadow_pipelines: Option<Arc<shadows::Pipelines>>,
+    baked_environment: Option<(
+        module_engine_core::EnvironmentSource,
+        Arc<environment_bake::BakedEnvironment>,
+    )>,
     #[cfg(any(test, feature = "bench"))]
     exhaustive_light_reference: bool,
     culling_mode: SceneCulling,
@@ -1099,6 +1111,7 @@ impl VulkanRenderer {
                 culling_pipelines: None,
                 light_pipeline: None,
                 shadow_pipelines: None,
+                baked_environment: None,
                 culling_mode: SceneCulling::default(),
                 culling_stats: false,
                 #[cfg(feature = "bench")]
@@ -1828,6 +1841,8 @@ impl VulkanRenderer {
                 memory: None,
                 format: info.format,
                 aspect,
+                levels: info.mip_levels,
+                layers: info.array_layers,
                 layout: vk::ImageLayout::UNDEFINED,
                 stage: vk::PipelineStageFlags::TOP_OF_PIPE,
                 access: vk::AccessFlags::empty(),
@@ -1849,7 +1864,11 @@ impl VulkanRenderer {
                 image: allocated,
                 requirements,
                 dedicated: dedicated.requires_dedicated_allocation != 0,
-                mip_levels: info.mip_levels,
+                view_type: if info.flags.contains(vk::ImageCreateFlags::CUBE_COMPATIBLE) {
+                    vk::ImageViewType::CUBE
+                } else {
+                    vk::ImageViewType::TYPE_2D
+                },
             })
         }
     }
@@ -1877,7 +1896,7 @@ impl VulkanRenderer {
     ) -> Result<Image, VulkanError> {
         let PendingImage {
             image: mut allocated,
-            mip_levels,
+            view_type,
             ..
         } = pending;
         allocated.memory = Some(memory);
@@ -1899,9 +1918,13 @@ impl VulkanRenderer {
                 .create_image_view(
                     &vk::ImageViewCreateInfo::default()
                         .image(allocated.image)
-                        .view_type(vk::ImageViewType::TYPE_2D)
+                        .view_type(view_type)
                         .format(allocated.format)
-                        .subresource_range(range(allocated.aspect).level_count(mip_levels)),
+                        .subresource_range(
+                            range(allocated.aspect)
+                                .level_count(allocated.levels)
+                                .layer_count(allocated.layers),
+                        ),
                     None,
                 )
                 .map_err(VulkanError::api("create image view"))?;
@@ -2154,6 +2177,19 @@ impl VulkanRenderer {
                             vk::ShaderStageFlags::FRAGMENT
                         }),
                 );
+            }
+            if pass.environment {
+                bindings.extend(environment_bindings(pass.sky()).map(|(binding, kind)| {
+                    vk::DescriptorSetLayoutBinding::default()
+                        .binding(binding)
+                        .descriptor_type(kind)
+                        .descriptor_count(1)
+                        .stage_flags(if compute {
+                            vk::ShaderStageFlags::COMPUTE
+                        } else {
+                            vk::ShaderStageFlags::FRAGMENT
+                        })
+                }));
             }
             if geometry != Geometry::Expanded {
                 let last_binding = if geometry == Geometry::Culled || geometry.meshlets() {
@@ -2750,10 +2786,12 @@ impl VulkanRenderer {
         }
         let prepared = self.prepared.as_ref().unwrap();
         #[cfg(feature = "bench")]
-        let has_lights = !scene.lights.is_empty() && !matches!(input, SceneInput::Meshlets(_));
+        let accepts_lighting = !matches!(input, SceneInput::Meshlets(_));
         #[cfg(not(feature = "bench"))]
-        let has_lights = !scene.lights.is_empty();
-        let material_plan = (has_surfaces || has_lights)
+        let accepts_lighting = true;
+        let has_lights = accepts_lighting && !scene.lights.is_empty();
+        let has_environment = accepts_lighting && scene.environment.is_some();
+        let material_plan = (has_surfaces || has_lights || has_environment)
             .then(|| prepared.with_surface_payload())
             .flatten();
         let mut plan = material_plan.unwrap_or_else(|| prepared.clone());
@@ -2761,13 +2799,22 @@ impl VulkanRenderer {
             plan = plan.with_transparency(&self.resource_root)?;
         }
         let want_shadows = has_lights && scene.lights.iter().any(|light| light.shadows.is_some());
-        let clustered = has_lights && plan.enable_clustered_lights(want_shadows);
-        let indexed_lights = if want_shadows {
+        let clustered =
+            (has_lights || has_environment) && plan.enable_clustered_lights(want_shadows);
+        let environment_active = clustered && has_environment;
+        if environment_active {
+            plan = plan.with_environment(&self.resource_root)?;
+        }
+        let indexed_lights = if environment_active {
+            self.capabilities.environment_indexed_materials
+        } else if want_shadows {
             self.capabilities.shadowed_indexed_materials
         } else {
             self.capabilities.clustered_indexed_materials
         };
-        let resident_lights = if want_shadows {
+        let resident_lights = if environment_active {
+            self.capabilities.environment_resident_scene
+        } else if want_shadows {
             self.capabilities.shadowed_resident_scene
         } else {
             self.capabilities.clustered_resident_scene
@@ -2787,6 +2834,7 @@ impl VulkanRenderer {
         if has_surfaces || clustered {
             for pass in plan.passes.iter().filter(|pass| {
                 pass.clustered_lights
+                    || pass.environment
                     || pass.reads_surface_materials()
                     || pass.module == "gpu.gbuffer" && pass.surface_materials()
                     || pass.transparency()
@@ -3028,6 +3076,15 @@ impl VulkanRenderer {
                 )
             })
             .transpose()?;
+        let mut frame_environment = if environment_active {
+            Some(environment_gpu::Frame::prepare(
+                self,
+                reused.as_mut().and_then(|r| r.environment.take()),
+                scene.environment.as_ref().unwrap(),
+            )?)
+        } else {
+            None
+        };
         let mut scene_culling = if resident
             .as_ref()
             .is_some_and(|r| r.buffers.culling.is_some())
@@ -3175,6 +3232,7 @@ impl VulkanRenderer {
             frame_work.shadow_views = frame.view_count();
             frame_work.shadow_views_redrawn = frame.redrawn_views();
         }
+        frame_work.environment_lighting = frame_environment.is_some();
         if let Some(frame) = &frame_lighting {
             frame_work.punctual_lights = scene.lights.len();
             frame_work.clustered_local_lights = frame.local_count();
@@ -3227,6 +3285,9 @@ impl VulkanRenderer {
         }
         if let Some(staging) = &material_upload {
             uploads.record(&self.device, command, staging);
+        }
+        if let Some(environment) = &mut frame_environment {
+            environment.record(&self.device, command);
         }
         let split_upload = atlas_upload.is_some() && self.transfer.is_some();
         if let (Some(atlas), Some(upload)) = (&mut atlas, &atlas_upload) {
@@ -3609,6 +3670,27 @@ impl VulkanRenderer {
                             .image_info(&shadow_info),
                     );
                 }
+                let environment_image_infos;
+                let environment_rows_info;
+                if pass.environment {
+                    let environment = frame_environment.as_ref().unwrap();
+                    environment_image_infos = environment.image_infos();
+                    environment_rows_info = environment.rows_info();
+                    writes.extend(environment_bindings(pass.sky()).map(|(binding, kind)| {
+                        let write = vk::WriteDescriptorSet::default()
+                            .dst_set(set)
+                            .dst_binding(binding)
+                            .descriptor_type(kind);
+                        if binding == environment_gpu::ROWS {
+                            write.buffer_info(std::slice::from_ref(&environment_rows_info))
+                        } else {
+                            write.image_info(std::slice::from_ref(
+                                &environment_image_infos
+                                    [(binding - environment_gpu::CUBE) as usize],
+                            ))
+                        }
+                    }));
+                }
                 let mut constants = light_camera;
                 for (i, name) in pass.manifest.parameters.iter().enumerate() {
                     let configured = overrides
@@ -3959,6 +4041,7 @@ impl VulkanRenderer {
             resources.culling = scene_culling;
             resources.lighting = frame_lighting;
             resources.shadows = frame_shadows;
+            resources.environment = frame_environment;
             resources
         } else {
             FrameResources {
@@ -3969,6 +4052,7 @@ impl VulkanRenderer {
                 culling: scene_culling,
                 lighting: frame_lighting,
                 shadows: frame_shadows,
+                environment: frame_environment,
             }
         };
         let ticket = if direct {
@@ -4279,6 +4363,67 @@ mod content_player_tests {
     use crate::{RenderPath, default_graph, precompile_graph_at};
     use module_engine_core::{ObjectsWorld, WorldProvider};
     #[test]
+    fn environment_radiance_reaches_materials_and_sky_in_both_graphs() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        use module_engine_core::{EnvironmentSource, HdrPanorama, RenderEnvironment};
+        let mut scene = ObjectsWorld::demo().snapshot();
+        let environment = RenderEnvironment {
+            source: EnvironmentSource::Panorama(Arc::new(HdrPanorama {
+                width: 4,
+                height: 2,
+                pixels: [
+                    [2., 0.07, 0.04],
+                    [2., 0.07, 0.04],
+                    [0.08, 0.3, 1.6],
+                    [0.08, 0.3, 1.6],
+                ]
+                .repeat(2),
+            })),
+            intensity: 1.,
+            rotation_degrees: 0.,
+        };
+        let mut renderer = VulkanRenderer::new().unwrap();
+        renderer.set_detailed_stats(false);
+        for route in [RenderPath::Forward, RenderPath::Deferred] {
+            let graph = default_graph(route);
+            let render = |renderer: &mut VulkanRenderer, scene: &SceneSnapshot| {
+                renderer
+                    .render(
+                        scene,
+                        Camera::default(),
+                        128,
+                        96,
+                        &graph,
+                        &BTreeMap::new(),
+                        &RenderOverrides::default(),
+                    )
+                    .unwrap()
+                    .rgba
+            };
+            let legacy = render(&mut renderer, &scene);
+            scene.environment = Some(environment.clone());
+            let first = render(&mut renderer, &scene);
+            assert!(renderer.last_frame_work().unwrap().environment_lighting);
+            let center = (48 * 128 + 64) * 4;
+            assert_ne!(&first[0..3], &legacy[0..3], "{route:?} sky");
+            assert_ne!(
+                &first[center..center + 3],
+                &legacy[center..center + 3],
+                "{route:?} material"
+            );
+            scene.environment.as_mut().unwrap().rotation_degrees = 180.;
+            let rotated = render(&mut renderer, &scene);
+            assert_ne!(&rotated[0..3], &first[0..3], "{route:?} rotation");
+            scene.environment = None;
+            assert_eq!(
+                render(&mut renderer, &scene),
+                legacy,
+                "{route:?} stable compatibility"
+            );
+        }
+    }
+
+    #[test]
     fn clustered_punctual_lights_reach_both_stock_paths_and_exclude_other_cells() {
         crate::requires_capabilities!(Vulkan, Dxc);
         use module_engine_core::{
@@ -4328,6 +4473,7 @@ mod content_player_tests {
                         .render(
                             &SceneSnapshot {
                                 items: vec![surface.clone()],
+                                environment: None,
                                 lights: vec![light],
                                 time: 0.,
                             },
@@ -4397,6 +4543,7 @@ mod content_player_tests {
                 let scene = SceneSnapshot {
                     items: vec![sloped],
                     lights,
+                    environment: None,
                     time: 0.,
                 };
                 let render = |renderer: &mut VulkanRenderer| {
@@ -4498,6 +4645,7 @@ mod content_player_tests {
                         revision: 0,
                         snapshot: SceneSnapshot {
                             items: vec![receiver.clone(), caster.clone()],
+                            environment: None,
                             lights: vec![unshadowed],
                             time: 0.,
                         },
@@ -4513,6 +4661,7 @@ mod content_player_tests {
                         base: 0,
                         revision: 1,
                         time: 0.,
+                        environment: None,
                         lights: &[shadowed],
                         changes: &[],
                     })
@@ -4541,6 +4690,7 @@ mod content_player_tests {
                         base: 1,
                         revision: 2,
                         time: 0.,
+                        environment: None,
                         lights: &[moved],
                         changes: &[],
                     })
@@ -4568,6 +4718,7 @@ mod content_player_tests {
                     revision: 0,
                     snapshot: SceneSnapshot {
                         items: vec![receiver.clone(), cutout],
+                        environment: None,
                         lights: vec![light],
                         time: 0.,
                     },
@@ -4579,6 +4730,7 @@ mod content_player_tests {
                     base: 0,
                     revision: 1,
                     time: 0.,
+                    environment: None,
                     lights: &[SceneLight {
                         shadows: Some(LightShadows { cache_static: true }),
                         ..light
@@ -4645,6 +4797,7 @@ mod content_player_tests {
                 let frame = renderer
                     .render(
                         &SceneSnapshot {
+                            environment: None,
                             lights: Vec::new(),
                             items,
                             time: 0.,
@@ -4849,6 +5002,7 @@ mod content_player_tests {
                 .apply(module_engine_core::SceneUpdate::Reset {
                     revision,
                     snapshot: SceneSnapshot {
+                        environment: None,
                         lights: Vec::new(),
                         items,
                         time: 0.,
@@ -4879,6 +5033,7 @@ mod content_player_tests {
         let reference = renderer
             .render(
                 &SceneSnapshot {
+                    environment: None,
                     lights: Vec::new(),
                     items: next.clone(),
                     time: 0.,
@@ -4900,6 +5055,7 @@ mod content_player_tests {
         for (revision, items) in [(3, &extreme), (4, &next)] {
             retained
                 .apply(module_engine_core::SceneUpdate::Delta {
+                    environment: None,
                     lights: &[],
                     base: revision - 1,
                     revision,
@@ -4931,6 +5087,7 @@ mod content_player_tests {
             let reference = renderer
                 .render(
                     &SceneSnapshot {
+                        environment: None,
                         lights: Vec::new(),
                         items: items.clone(),
                         time: 0.,
@@ -5133,6 +5290,30 @@ mod content_player_tests {
             .unwrap();
         assert_eq!(shadowed.rgba.len(), 96 * 72 * 4);
         assert_eq!(renderer.last_frame_work().unwrap().shadow_views_redrawn, 6);
+        lit_scene.environment = Some(module_engine_core::RenderEnvironment {
+            source: module_engine_core::EnvironmentSource::Panorama(Arc::new(
+                module_engine_core::HdrPanorama {
+                    width: 2,
+                    height: 1,
+                    pixels: vec![[0.2, 0.35, 0.7]; 2],
+                },
+            )),
+            rotation_degrees: 0.,
+            intensity: 1.,
+        });
+        let environment = renderer
+            .render(
+                &lit_scene,
+                Camera::default(),
+                96,
+                72,
+                &graph,
+                &sources,
+                &RenderOverrides::default(),
+            )
+            .unwrap();
+        assert_ne!(environment.rgba, shadowed.rgba);
+        assert!(renderer.last_frame_work().unwrap().environment_lighting);
         if renderer.capabilities().gpu_frustum_culling {
             let mut retained = ResidentScene::default();
             retained
@@ -5228,12 +5409,25 @@ mod content_player_tests {
         std::fs::remove_dir_all(package).unwrap();
     }
 }
+fn environment_bindings(sky: bool) -> impl Iterator<Item = (u32, vk::DescriptorType)> {
+    use environment_gpu::{CUBE, LUT, ROWS, SAMPLER};
+    [
+        (CUBE, vk::DescriptorType::SAMPLED_IMAGE),
+        (LUT, vk::DescriptorType::SAMPLED_IMAGE),
+        (SAMPLER, vk::DescriptorType::SAMPLER),
+        (ROWS, vk::DescriptorType::STORAGE_BUFFER),
+    ]
+    .into_iter()
+    .filter(move |(binding, _)| !sky || *binding != LUT)
+}
+
 fn pipeline_key(pass: &Pass) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     pass.source.hash(&mut h);
     pass.dependency_hash.hash(&mut h);
     pass.clustered_lights.hash(&mut h);
     pass.shadow_atlas.hash(&mut h);
+    pass.environment.hash(&mut h);
     serde_json::to_string(&pass.manifest).unwrap().hash(&mut h);
     format!("{:016x}", h.finish())
 }
@@ -5285,7 +5479,11 @@ fn transition(
         .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
         .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
         .image(image.image)
-        .subresource_range(range(image.aspect));
+        .subresource_range(
+            range(image.aspect)
+                .level_count(image.levels)
+                .layer_count(image.layers),
+        );
     // SAFETY: The live image belongs to this device and the command is recording outside rendering.
     // The tracked access and layout describe its previous use and the barrier covers the requested
     // aspect.

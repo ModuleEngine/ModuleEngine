@@ -289,6 +289,58 @@ fn prepared_model_validation_keeps_last_good_graph_preview_and_headless_skips_mo
 }
 
 #[test]
+fn corrupt_environment_keeps_the_last_accepted_editor_preview() {
+    let fixture = Fixture::new_for_renderer(false, "render.vulkan");
+    let mut host = fixture.host();
+    let mut accepted = fixture.document.clone();
+    let environment = json!({
+        "kind":"physical_sky","panorama":null,"intensity":1.,"rotation_degrees":0.,
+        "sun_elevation_degrees":35.,"sun_azimuth_degrees":25.,"turbidity":2.
+    });
+    let object = &mut accepted
+        .game
+        .as_mut()
+        .unwrap()
+        .scenes
+        .get_mut("empty")
+        .unwrap()
+        .objects[0];
+    object
+        .components
+        .insert(ENVIRONMENT_COMPONENT.into(), environment.clone());
+    host.refresh_author_preview(&accepted).unwrap();
+    let shown = host.author_snapshot().unwrap().environment.unwrap();
+    let directory = fixture.root.join("assets");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("broken.hdr"), b"invalid panorama").unwrap();
+
+    let mut candidate = accepted.clone();
+    let mut changed = environment;
+    changed["kind"] = json!("panorama");
+    changed["panorama"] = json!("assets/broken.hdr");
+    candidate
+        .game
+        .as_mut()
+        .unwrap()
+        .scenes
+        .get_mut("empty")
+        .unwrap()
+        .objects[0]
+        .components
+        .insert(ENVIRONMENT_COMPONENT.into(), changed);
+    let error = host.refresh_author_preview(&candidate).unwrap_err();
+    assert!(error.contains("Panorama assets/broken.hdr"), "{error}");
+    assert_eq!(host.accepted_document(), &accepted);
+    assert!(
+        host.author_snapshot()
+            .unwrap()
+            .environment
+            .unwrap()
+            .same_settings(&shown)
+    );
+}
+
+#[test]
 fn host_prepares_registered_source_runtime_for_graph_headless_and_restart_without_author_mutation()
 {
     for custom_world in [false, true] {
@@ -622,6 +674,7 @@ impl WorldProvider for SourceWorld {
             });
         }
         SceneSnapshot {
+            environment: None,
             lights: Vec::new(),
             items,
             time: 0.,
@@ -721,6 +774,10 @@ pub(crate) struct Fixture {
 }
 impl Fixture {
     pub(crate) fn new(custom_world: bool) -> Self {
+        Self::new_for_renderer(custom_world, "render.test_cpu")
+    }
+
+    fn new_for_renderer(custom_world: bool, renderer_id: &str) -> Self {
         let root = std::env::temp_dir().join(format!(
             "ModuleEngine neutral host {} {}",
             std::process::id(),
@@ -736,7 +793,7 @@ impl Fixture {
         modules
             .register_renderer_with_adapter(
                 ModuleDescriptor {
-                    id: "render.test_cpu".into(),
+                    id: renderer_id.into(),
                     label: "Independent CPU renderer".into(),
                     description: "Native test source".into(),
                     properties: vec![],
@@ -879,7 +936,7 @@ impl Fixture {
             .iter_mut()
             .find(|node| node.id == "renderer")
             .unwrap();
-        node.module = "render.test_cpu".into();
+        node.module = renderer_id.into();
         node.params = json!({"generation":0,"tint":[255,255,255]});
         node.subgraph = None;
         if custom_world {

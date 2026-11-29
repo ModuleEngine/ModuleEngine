@@ -255,3 +255,35 @@ cascades depend on the camera and redraw when camera motion changes their
 texel-snapped projection. `Shadow atlas` is the timestamp name for depth
 updates. The [S4 route](bench.md#r53-checks) also measures the extra work in
 the lighting receiver.
+
+<a id="environment-lighting"></a>
+
+## Environment lighting and sky
+
+The Vulkan `environment` component selects a physical sky or a Radiance HDR
+panorama for a scene. The light strength scales scene-linear IBL and the sky
+background. Rotation turns both through the same world-space azimuth. The
+first active environment by stable object ID controls the scene.
+
+The stock renderer bakes the source into a linear cubemap of 128×128 texels
+per face, GGX specular mip levels and nine cosine-convolved spherical harmonics
+coefficients for diffuse lighting. The shared BRDF lookup table integrates the
+view/roughness-dependent split sum. Both Forward and Deferred use these
+resources in linear light, with material occlusion and emissive preserved.
+The sky pass fills uncovered pixels before alpha blending and tone mapping.
+
+The [Khronos regression check](bench.md#r54-checks) applies the 4% core glTF
+image tolerance independently to DamagedHelmet and FlightHelmet in Forward
+and Deferred. It also records FlightHelmet with the reference lens transmission
+active as a separate diagnostic.
+
+The physical sky integrates single Rayleigh and aerosol scattering in an
+Earth-scale atmosphere, including sunlight attenuation and a solar disc.
+Elevation, azimuth and turbidity are editable. This approximation uses a
+uniform ground reflectance and an observer near the ground. Authored
+directional lights retain their own color, direction and shadow settings.
+
+Sealed Player includes the private sky and lighting shader variants. The
+Vulkan environment cube and BRDF table use a sampleable, linearly filtered
+`R32G32B32A32_SFLOAT` format. Environment-free scenes keep their stock shading
+and allocate no environment image.
