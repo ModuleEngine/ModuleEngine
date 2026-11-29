@@ -150,6 +150,8 @@ pub struct Workflow {
 enum MaterialCapture {
     Before,
     Tile,
+    PressTile(egui::Pos2),
+    ReleaseTile(egui::Pos2),
     Opened,
     Drag {
         start: egui::Pos2,
@@ -1724,9 +1726,34 @@ impl Editor {
         if let Some(MaterialCapture::Tile) = self.workflow.capture_material
             && let Some(rect) = self.assets.capture_material_target()
         {
-            Self::add_capture_click(input, rect.center(), egui::PointerButton::Primary);
-            eprintln!("Material Details diagnostic: clicked Helmet surface.material once");
-            self.workflow.capture_material = Some(MaterialCapture::Opened);
+            // Let egui resolve hover against the painted tile before pressing it.
+            let pos = rect.center();
+            input.events.push(egui::Event::PointerMoved(pos));
+            self.workflow.capture_material = Some(MaterialCapture::PressTile(pos));
+            return;
+        }
+        if let Some(MaterialCapture::PressTile(pos) | MaterialCapture::ReleaseTile(pos)) =
+            self.workflow.capture_material
+        {
+            let pressed = matches!(
+                self.workflow.capture_material,
+                Some(MaterialCapture::PressTile(_))
+            );
+            input.events.extend([
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+            self.workflow.capture_material = Some(if pressed {
+                MaterialCapture::ReleaseTile(pos)
+            } else {
+                eprintln!("Material Details diagnostic: clicked Helmet surface.material once");
+                MaterialCapture::Opened
+            });
             return;
         }
         if let Some(MaterialCapture::Apply(rect, roughness)) = self.workflow.capture_material {
@@ -1866,6 +1893,8 @@ impl Editor {
             }
             Some(
                 MaterialCapture::Tile
+                | MaterialCapture::PressTile(_)
+                | MaterialCapture::ReleaseTile(_)
                 | MaterialCapture::Apply(..)
                 | MaterialCapture::Drag { .. }
                 | MaterialCapture::OpenFileMenu
