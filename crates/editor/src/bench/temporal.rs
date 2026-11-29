@@ -149,8 +149,10 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
         let unjittered = draw(&mut jitter, &mut jitter_scene, camera, SIZE, 3)?;
         let changed_pixels = ordinary
             .rgba
-            .chunks_exact(4)
-            .zip(unjittered.rgba.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(unjittered.rgba.as_chunks::<4>().0)
             .filter(|(a, b)| a != b)
             .count();
         draw(&mut taa, &mut taa_scene, camera, SIZE, 2)?;
@@ -224,8 +226,10 @@ fn downsample_luma(frame: &Frame, linear: &[f32; 256]) -> Vec<f32> {
     for rows in frame.rgba.chunks_exact(2 * stride) {
         let (top, bottom) = rows.split_at(stride);
         output.extend(
-            top.chunks_exact(8)
-                .zip(bottom.chunks_exact(8))
+            top.as_chunks::<8>()
+                .0
+                .iter()
+                .zip(bottom.as_chunks::<8>().0)
                 .map(|(a, b)| {
                     (luma(a, linear)
                         + luma(&a[4..], linear)
@@ -242,9 +246,11 @@ fn edge_samples(frames: [&Frame; 3], reference: &Frame, linear: &[f32; 256]) -> 
     let reference = downsample_luma(reference, linear);
     let errors = frames[0]
         .rgba
-        .chunks_exact(4)
-        .zip(frames[1].rgba.chunks_exact(4))
-        .zip(frames[2].rgba.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(frames[1].rgba.as_chunks::<4>().0)
+        .zip(frames[2].rgba.as_chunks::<4>().0)
         .zip(&reference)
         .map(|(((t, f), j), &r)| {
             [
