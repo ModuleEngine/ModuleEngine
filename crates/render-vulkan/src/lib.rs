@@ -21,11 +21,11 @@ pub use compiler::{
     precompile_graph_at, resource_root, shader_performance,
 };
 pub use error::{ShaderError, VulkanError};
-pub use graph::builtin_hlsl_source;
+pub use graph::{BuiltinScalar, builtin_hlsl_source, builtin_scalar};
 pub use graph::{
     PassManifest, RenderPath, ResourceSpec, builtin_manifest, custom_compute_manifest,
     custom_raster_manifest, default_graph, demo_custom_compute_source, demo_custom_raster_source,
-    module_descriptors, port_type, remove_pass_with_bypass, render_graph_targets,
+    module_descriptors, port_type, remove_pass_with_bypass, render_graph_targets, temporal_graph,
 };
 pub use graph::{custom_fullscreen_manifest, demo_custom_fullscreen_source};
 pub use instance::validation_error_count;

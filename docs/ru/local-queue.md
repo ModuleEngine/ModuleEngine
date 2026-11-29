@@ -58,6 +58,7 @@ checkout. Сначала закоммитьте необходимые исхо�
 | r52-lighting | gpu | Offscreen-замер S4 с 256 точечными источниками, GPU timestamps и кадрами на эталонном GPU. |
 | r53-shadows | gpu | Offscreen-замер и кадры S4 для кэшированных и перерисованных теней солнца, точки и прожектора. |
 | r54-environment | gpu | Парные кадры исходных шлемов в Engine и Khronos Viewer в одинаковом HDR-окружении и кадры физического неба. |
+| r55-temporal | gpu | Кадры S4 в движении с TAA и FXAA, пространственный эталон и исходные GPU-замеры. |
 | window-graph | gpu | Графический тест Player в Release и нативном окне с выбранным адаптером и режимом показа. |
 | audio-loopback | gpu | Воспроизведение сигналов Kira и задержка на тихом выходе WASAPI по умолчанию с захватом loopback. |
 | audio-loopback-wslg | gpu | Воспроизведение сигналов Kira в Linux и задержка на виртуальном выходе WSLg RDPSink с его монитором. |
@@ -184,7 +185,7 @@ $config = 'E:\ModuleEngine-queue\pueue.yml'
 **git worktree remove** из его Git-репозитория. Незавершённой заявке по-прежнему
 нужен зарегистрированный checkout. Сохраняйте материалы незакрытых ошибок.
 
-Для `r52-lighting` и `r53-shadows` поместите файлы из
+Для `r52-lighting`, `r53-shadows` и `r55-temporal` поместите файлы из
 [описи Sponza](../../examples/bench/sponza/manifest.json) в
 `fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea` внутри корня очереди.
 Маршрут сверяет SHA-256 и подготавливает входы внутри снимка. Заявка сохраняет
@@ -198,3 +199,6 @@ $config = 'E:\ModuleEngine-queue\pueue.yml'
 Перед сборкой маршрут сверяет распакованные исходники эталона с закреплённым
 архивом. Он собирает Engine и эталон, сохраняет offscreen-кадры Chrome и
 Vulkan и их [сравнение](bench.md#r54-checks).
+
+`r55-temporal` использует указанную фикстуру Sponza, сохраняет парные серии
+кадров и [замеры стабильности границ и стоимости проходов](bench.md#r55-checks).

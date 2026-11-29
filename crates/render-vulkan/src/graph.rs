@@ -75,6 +75,7 @@ pub(crate) struct Pass {
     pub clustered_lights: bool,
     pub shadow_atlas: bool,
     pub environment: bool,
+    pub reactive_alpha: bool,
 }
 impl Pass {
     pub fn resource(&self, name: &str) -> String {
@@ -276,6 +277,7 @@ impl Plan {
                     clustered_lights: false,
                     shadow_atlas: false,
                     environment: false,
+                    reactive_alpha: false,
                 });
             }
         }
@@ -374,6 +376,7 @@ pub(crate) fn environment_sky_pass(
         clustered_lights: false,
         shadow_atlas: false,
         environment: true,
+        reactive_alpha: false,
     })
 }
 fn resource(name: &str, format: &str, semantic: &str, access: &str) -> ResourceSpec {
@@ -468,6 +471,30 @@ pub fn builtin_manifest(module: &str) -> Option<PassManifest> {
             vec![output("ldr_linear")],
             &["exposure", "mode"],
         ),
+        CAMERA_TONEMAP => manifest(
+            "compute",
+            vec![hdr()],
+            vec![output("ldr_linear")],
+            &CAMERA_PARAMETERS.map(|(name, _, _, _)| name),
+        ),
+        BLOOM => manifest(
+            "compute",
+            vec![hdr()],
+            vec![output("hdr_linear")],
+            &BLOOM_PARAMETERS.map(|(name, _, _, _)| name),
+        ),
+        AUTO_EXPOSURE => manifest(
+            "compute",
+            vec![hdr()],
+            vec![output("hdr_linear")],
+            &AUTO_EXPOSURE_PARAMETERS.map(|(name, _, _, _)| name),
+        ),
+        TEMPORAL_AA => manifest(
+            "compute",
+            vec![ldr(), normal(), depth()],
+            vec![output("ldr_linear")],
+            &TEMPORAL_PARAMETERS.map(|(name, _, _, _)| name),
+        ),
         "gpu.fxaa" => manifest("compute", vec![ldr()], vec![output("ldr_linear")], &[]),
         "gpu.color_encode" => manifest(
             "compute",
@@ -483,6 +510,74 @@ pub fn builtin_manifest(module: &str) -> Option<PassManifest> {
         _ => return None,
     })
 }
+pub(crate) const CAMERA_TONEMAP: &str = "gpu.camera_tonemap";
+pub(crate) const BLOOM: &str = "gpu.bloom";
+pub(crate) const AUTO_EXPOSURE: &str = "gpu.auto_exposure";
+pub(crate) const EXPOSURE_HISTORY_BINDING: u32 = 2;
+pub(crate) const TEMPORAL_AA: &str = "gpu.taa";
+pub(crate) const TEMPORAL_READ_BINDING: u32 = 4;
+pub(crate) const TEMPORAL_WRITE_BINDING: u32 = 5;
+pub(crate) const TEMPORAL_RECORDS_BINDING: u32 = 6;
+
+type ParameterSpec = (&'static str, f64, f64, f64);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BuiltinScalar {
+    pub default: f64,
+    pub min: f64,
+    pub max: f64,
+    pub integer: bool,
+}
+
+impl BuiltinScalar {
+    pub(crate) fn accepts(self, value: f64) -> bool {
+        (self.min..=self.max).contains(&value) && (!self.integer || value.fract() == 0.)
+    }
+}
+
+// Order matches camera_tonemap.hlsl push constants.
+const CAMERA_PARAMETERS: [ParameterSpec; 5] = [
+    ("f_number", 2.8, 0.5, 64.),
+    ("shutter_seconds", 1. / 60., 1. / 32000., 60.),
+    ("iso", 400., 12., 204800.),
+    ("compensation_ev", 0., -16., 16.),
+    ("tone_curve", 0., 0., 1.),
+];
+
+// Order matches bloom.hlsl push constants.
+const BLOOM_PARAMETERS: [ParameterSpec; 4] = [
+    ("threshold", 1., 0., 10000.),
+    ("knee", 0.5, 0., 10000.),
+    ("intensity", 0.12, 0., 4.),
+    ("radius_pixels", 3., 1., 32.),
+];
+
+const AUTO_EXPOSURE_PARAMETERS: [ParameterSpec; 3] = [
+    ("target_luminance", 12.5, 0.01, 10000.),
+    ("adaptation_half_life", 0.35, 0.05, 10.),
+    ("max_compensation_ev", 12., 0., 16.),
+];
+
+const TEMPORAL_PARAMETERS: [ParameterSpec; 1] = [("history_weight", 0.88, 0., 0.97)];
+
+pub fn builtin_scalar(module: &str, name: &str) -> Option<BuiltinScalar> {
+    let parameters: &[ParameterSpec] = match module {
+        CAMERA_TONEMAP => &CAMERA_PARAMETERS,
+        BLOOM => &BLOOM_PARAMETERS,
+        AUTO_EXPOSURE => &AUTO_EXPOSURE_PARAMETERS,
+        TEMPORAL_AA => &TEMPORAL_PARAMETERS,
+        _ => return None,
+    };
+    parameters.iter().find_map(|&(key, default, min, max)| {
+        (key == name).then_some(BuiltinScalar {
+            default,
+            min,
+            max,
+            integer: key == "tone_curve",
+        })
+    })
+}
+
 pub fn port_type(spec: &ResourceSpec) -> &'static str {
     match spec.semantic.as_str() {
         "scene3d" => "Scene3D",
@@ -627,6 +722,26 @@ pub fn module_descriptors() -> Vec<ModuleDescriptor> {
             "Map high-dynamic-range lighting into the display range using the selected tone curve.",
         ),
         (
+            CAMERA_TONEMAP,
+            "Camera tone mapping",
+            "Expose HDR lighting using f-number, shutter and ISO, then map it with ACES or AgX.",
+        ),
+        (
+            BLOOM,
+            "HDR bloom",
+            "Spread bright highlights over nearby pixels before tone mapping.",
+        ),
+        (
+            AUTO_EXPOSURE,
+            "Automatic exposure",
+            "Meter HDR scene luminance and adapt the exposure before tone mapping.",
+        ),
+        (
+            TEMPORAL_AA,
+            "Anti-aliasing (TAA)",
+            "Reproject tone-mapped, linear-display history using camera and rigid-object motion.",
+        ),
+        (
             "gpu.fxaa",
             "Anti-aliasing (FXAA)",
             "Smooth jagged image edges using only the current frame; no motion vectors or frame history.",
@@ -741,6 +856,41 @@ pub fn default_graph(path: RenderPath) -> Graph {
         .push(make_edge("encode", "frame", "frame", "value"));
     graph
 }
+
+/// Opt into temporal antialiasing on the stock display path. The existing FXAA
+/// pass can be selected again by bypassing TAA and enabling FXAA.
+pub fn temporal_graph(path: RenderPath) -> Graph {
+    let mut graph = default_graph(path);
+    graph.nodes.push(make_node(
+        "taa",
+        TEMPORAL_AA,
+        "Temporal anti-aliasing",
+        [1145., 90.],
+        json!({}),
+    ));
+    for node in &mut graph.nodes {
+        match node.id.as_str() {
+            "aa" => {
+                node.params["enabled"] = json!(false);
+                node.position[0] = 1370.;
+            }
+            "encode" => node.position[0] = 1595.,
+            "frame" => node.position[0] = 1820.,
+            _ => {}
+        }
+    }
+    graph
+        .edges
+        .retain(|edge| edge.from_node != "tonemap" || edge.to_node != "aa");
+    graph.edges.extend([
+        make_edge("tonemap", "color", "taa", "color"),
+        make_edge("geometry", "normals", "taa", "normals"),
+        make_edge("geometry", "depth", "taa", "depth"),
+        make_edge("taa", "color", "aa", "color"),
+    ]);
+    graph
+}
+
 pub fn custom_compute_manifest() -> PassManifest {
     manifest(
         "compute",
@@ -951,7 +1101,9 @@ fn build_plan_impl(
         }
         for name in &m.parameters {
             if let Some(value) = node.params.get(name) {
-                let valid = if name == "mode" {
+                let valid = if let Some(spec) = builtin_scalar(&node.module, name) {
+                    value.as_f64().is_some_and(|v| spec.accepts(v))
+                } else if name == "mode" {
                     value
                         .as_str()
                         .is_some_and(|v| v == "aces" || v == "reinhard")
@@ -999,6 +1151,22 @@ fn build_plan_impl(
             }
             bindings.push((spec.clone(), format!("{}.{}", from.0, from.1)));
         }
+        if node.module == TEMPORAL_AA {
+            let normals = &incoming[&(id.clone(), "normals".into())];
+            let depth = &incoming[&(id.clone(), "depth".into())];
+            if normals.0 != depth.0
+                || normals.1 != "normals"
+                || depth.1 != "depth"
+                || !matches!(
+                    nodes[&normals.0].module.as_str(),
+                    "gpu.forward" | "gpu.gbuffer"
+                )
+            {
+                return Err(VulkanError::Graph(format!(
+                    "GPU pass {id}: TAA needs depth and normals from the same stock geometry pass"
+                )));
+            }
+        }
         for (to, pin) in incoming.keys().filter(|(to, _)| to == &id) {
             if !m.inputs.iter().any(|s| &s.name == pin) {
                 return Err(VulkanError::Graph(format!(
@@ -1037,6 +1205,7 @@ fn build_plan_impl(
             clustered_lights: false,
             shadow_atlas: false,
             environment: false,
+            reactive_alpha: false,
         });
     }
     let output = output.ok_or(VulkanError::Graph("GPU frame output missing".into()))?;
@@ -1057,6 +1226,16 @@ fn build_plan_impl(
         return Err(VulkanError::Graph(
             "Disconnected GPU passes are not executed; connect or remove them before activation"
                 .into(),
+        ));
+    }
+    if passes
+        .iter()
+        .filter(|pass| pass.module == TEMPORAL_AA)
+        .count()
+        > 1
+    {
+        return Err(VulkanError::Graph(
+            "A Vulkan render graph supports one TAA pass".into(),
         ));
     }
     Ok(Plan { passes, output })
@@ -1165,6 +1344,10 @@ pub(crate) fn builtin_source(module: &str) -> &'static str {
         "gpu.deferred" => include_str!("../../../assets/gpu/deferred.hlsl"),
         "gpu.ssao" => include_str!("../../../assets/gpu/ssao.hlsl"),
         "gpu.tonemap" => include_str!("../../../assets/gpu/tonemap.hlsl"),
+        CAMERA_TONEMAP => include_str!("../../../assets/gpu/camera_tonemap.hlsl"),
+        BLOOM => include_str!("../../../assets/gpu/bloom.hlsl"),
+        AUTO_EXPOSURE => include_str!("../../../assets/gpu/auto_exposure.hlsl"),
+        TEMPORAL_AA => include_str!("../../../assets/gpu/taa.hlsl"),
         "gpu.fxaa" => include_str!("../../../assets/gpu/fxaa.hlsl"),
         "gpu.color_encode" => include_str!("../../../assets/gpu/color_encode.hlsl"),
         _ => "",
@@ -1190,7 +1373,9 @@ pub fn demo_custom_fullscreen_source() -> String {
 /// Return the exact shipped HLSL so an installed pass can be converted into an
 /// editable Custom instance without changing its resource contract or graph ID.
 pub fn builtin_hlsl_source(module: &str) -> Option<&'static str> {
-    builtin_manifest(module).map(|_| builtin_source(module))
+    builtin_manifest(module)
+        .filter(|_| !matches!(module, AUTO_EXPOSURE | TEMPORAL_AA))
+        .map(|_| builtin_source(module))
 }
 
 #[cfg(test)]
