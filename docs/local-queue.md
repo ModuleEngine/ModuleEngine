@@ -65,6 +65,12 @@ Windows permissions as its daemon.
 | bench-once | gpu | S1–S5 diagnostic pass with benchmark artifacts. Three-run repeatability and acceptance require their own benchmark evidence. |
 | queue-probe | gpu | Short diagnostic for ordering and Windows session evidence. It launches no renderer. |
 
+Before submitting `mf-post-effect-window`, run
+`scripts/stage-post-effect-delivery.ps1 -VerifiedOutput <mf-post-effect-run>`.
+Use the completed milestone folder from the `render` job for the same commit.
+The staging script checks the binary and project hashes, copies the bundle, and
+creates the two launchers. Keep the supplied A scene as the starting point.
+
 Results are kept under **E:\ModuleEngine-queue\results\<id>**. Record the ID,
 full commit, source digest, status, relevant conditions and report path in
 your handoff. **report.json** records the received and observed SHA, before
