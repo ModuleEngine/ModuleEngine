@@ -2,11 +2,11 @@
 use super::{Editor, active_vulkan_node, egui, gpu_node_manifest, unused_source_id};
 use module_engine_core::{Graph, Node};
 use module_engine_project::{
-    EngineProfile, POST_EFFECT_PACKAGE_BINDING, collect_hlsl_source_dependencies, hash_bytes,
-    resolve_relative,
+    EngineProfile, POST_EFFECT_PACKAGE_BINDING, PostEffectPackageId as PackageId,
+    collect_hlsl_source_dependencies, hash_bytes, resolve_relative,
 };
 use module_engine_vulkan::{PassManifest, ResourceSpec, VulkanRenderer, custom_compute_manifest};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::json;
 use std::{fs, io::Read, path::Path};
 
@@ -16,32 +16,6 @@ const ABI: &str = "render.post_effect@1";
 #[cfg(feature = "verification")]
 #[path = "post_effect_milestone.rs"]
 pub(crate) mod verification;
-
-#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct PackageId {
-    pub id: String,
-    pub version: String,
-}
-
-impl PackageId {
-    fn valid(&self) -> bool {
-        !self.id.is_empty()
-            && self.id.len() <= 64
-            && self.id.bytes().all(|byte| {
-                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-_".contains(&byte)
-            })
-            && self.version.split('.').count() == 3
-            && self
-                .version
-                .split('.')
-                .all(|number| number.parse::<u32>().is_ok_and(|n| n.to_string() == number))
-    }
-
-    fn label(&self) -> String {
-        format!("{} {}", self.id, self.version)
-    }
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -92,7 +66,7 @@ fn discover(root: &Path) -> Result<Vec<PackageId>, String> {
                 id: id.clone(),
                 version,
             };
-            if key.valid()
+            if key.is_valid()
                 && packages
                     .join(&id)
                     .join(&key.version)
@@ -108,7 +82,7 @@ fn discover(root: &Path) -> Result<Vec<PackageId>, String> {
 }
 
 fn load(root: &Path, key: &PackageId) -> Result<(PassManifest, String), String> {
-    if !key.valid() {
+    if !key.is_valid() {
         return Err("Invalid post-effect package ID or version".into());
     }
     let folder = format!("{PACKAGES}/{}/{}", key.id, key.version);
@@ -211,7 +185,7 @@ impl Editor {
                     .selected_text(
                         selected
                             .as_ref()
-                            .map_or_else(|| "Inline HLSL".into(), PackageId::label),
+                            .map_or_else(|| "Inline HLSL".into(), ToString::to_string),
                     )
                     .show_ui(ui, |ui| match discover(&self.project_asset_root()) {
                         Ok(choices) if choices.is_empty() => {
@@ -220,7 +194,7 @@ impl Editor {
                         }
                         Ok(choices) => choices.into_iter().find(|key| {
                             let current = selected.as_ref() == Some(key);
-                            ui.selectable_label(current, key.label()).clicked() && !current
+                            ui.selectable_label(current, key.to_string()).clicked() && !current
                         }),
                         Err(error) => {
                             ui.colored_label(super::Color32::LIGHT_RED, error);
@@ -237,7 +211,7 @@ impl Editor {
         if let Some(choice) = choice {
             ui.close();
             if let Err(error) = self.replace_post_effect_package(&node.id, &choice) {
-                self.status = format!("Post effect {}: {error}", choice.label());
+                self.status = format!("Post effect {choice}: {error}");
             }
         }
     }
@@ -324,10 +298,7 @@ impl Editor {
         self.policy_baseline = self.document.clone();
         self.changed(true);
         self.flush_history();
-        self.status = format!(
-            "Post effect set to {}. Save to keep this selection.",
-            key.label()
-        );
+        self.status = format!("Post effect set to {key}. Save to keep this selection.");
         Ok(())
     }
 }

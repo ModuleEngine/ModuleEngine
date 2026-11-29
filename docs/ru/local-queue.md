@@ -61,6 +61,7 @@ checkout. Сначала закоммитьте необходимые исхо�
 | r54-environment | gpu | Парные кадры исходных шлемов в Engine и Khronos Viewer в одинаковом HDR-окружении и кадры физического неба. |
 | r55-temporal | gpu | Кадры S4 в движении с TAA и FXAA, пространственный эталон и исходные GPU-замеры. |
 | window-graph | gpu | Графический тест Player в Release и нативном окне с выбранным адаптером и режимом показа. |
+| mf-post-effect-window | gpu | Оператор запускает комплект Full через его файл запуска, выбирает B 1.0.0 в нативном инспекторе, сохраняет проект и закрывает Editor. Маршрут берёт комплект из `outputs/mf-post-effect/<head8>` основного checkout и сверяет хеш Editor и сохранённый gain. |
 | audio-loopback | gpu | Воспроизведение сигналов Kira и задержка на тихом выходе WASAPI по умолчанию с захватом loopback. |
 | audio-loopback-wslg | gpu | Воспроизведение сигналов Kira в Linux и задержка на виртуальном выходе WSLg RDPSink с его монитором. |
 | native-dialogs | gpu | Open, Save As, выбор папки, Import и отмена с участием оператора в рабочем столе. |

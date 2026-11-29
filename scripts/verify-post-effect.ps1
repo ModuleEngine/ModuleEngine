@@ -20,6 +20,9 @@ $player = Join-Path $full 'players/ui-vulkan/Player.exe'
 
 Push-Location -LiteralPath $root
 try {
+    if (git status --porcelain) {
+        throw 'Commit the verification inputs before building the Editor and archiving HEAD'
+    }
     cargo build --offline --locked --release --target $Target -p module-engine-editor --features verification
     cargo build --offline --locked --release --target $Target -p module-engine-player --no-default-features --features ui,vulkan
     New-Item -ItemType Directory -Path $full | Out-Null

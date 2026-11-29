@@ -78,7 +78,7 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     }
     save(&mut editor)?;
     drop(editor);
-    let mut editor = open(&author_path, &personal)?;
+    let editor = open(&author_path, &personal)?;
     check_graph(&original, &editor.document, &b1)?;
     let player = game_package::export(
         &editor.document,
@@ -285,7 +285,7 @@ fn check_graph(
         .find(|node| node.id == EFFECT)
         .ok_or("The effect was removed")?;
     if binding(current).as_ref() != Some(selected) {
-        return Err(format!("Expected {}", selected.label()));
+        return Err(format!("Expected {selected}"));
     }
     for key in ["source_id", "manifest", POST_EFFECT_PACKAGE_BINDING] {
         current.params[key] = prev.params[key].clone();

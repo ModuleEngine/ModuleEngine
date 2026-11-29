@@ -57,6 +57,7 @@ Windows permissions as its daemon.
 | r54-environment | gpu | Paired Engine and Khronos Viewer captures of pinned helmets under the same HDR environment, plus physical sky images. |
 | r55-temporal | gpu | Moving S4 frames with TAA and FXAA, spatial reference and raw GPU timestamps. |
 | window-graph | gpu | Release Player graph probe in a native window with the selected adapter and presentation mode. |
+| mf-post-effect-window | gpu | Operator launches the retained Full bundle through its launcher, chooses B 1.0.0 in the native inspector, saves, and closes the Editor. Uses `outputs/mf-post-effect/<head8>` under the main checkout and verifies the Editor hash and saved gain. |
 | audio-loopback | gpu | Kira cue playback and latency on a quiet default WASAPI output with its loopback capture. |
 | audio-loopback-wslg | gpu | Linux Kira cue playback and latency on the virtual WSLg RDPSink and its monitor. |
 | native-dialogs | gpu | Open, Save As, folder selection, Import and cancellation with a desktop operator. |
