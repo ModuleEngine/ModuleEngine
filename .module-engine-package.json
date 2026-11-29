@@ -250,7 +250,7 @@
     "crates/project-puzzle/src/systems.rs": "60556224241d7590941e2457f6ffd18f678d8472d0cfbca21ca7a47a69192896",
     "crates/project-puzzle/src/tests.rs": "a8a18a2316c2332ef9e710a548db357865b14a95bb72aa95f179f5adc82208b9",
     "crates/project-puzzle/src/ui.rs": "c71d1c1d5d71ceaff1fbf469baa110a0074513b384e0d5571e6ceb6375490b40",
-    "crates/project-puzzle/src/verification.rs": "51a9d62a800adc8914b9ab60e9c0eab068f05e6615a6c3c45e472b71b7fb76ac",
+    "crates/project-puzzle/src/verification.rs": "63296f341abdb0de9d98eb336825d51b8224fb58278adec816bfdeb727b3403a",
     "crates/project-tools/Cargo.toml": "4aab0265442de8859668d95dcaf5c66a0018c05e7fb292fdd5b297c7f5151990",
     "crates/project-tools/src/asset_fields.rs": "897687e5b61cb21250c2e871930d8f52ccd0dc586edba3dfd69ee2e337c9afb9",
     "crates/project-tools/src/asset_workspace.rs": "dcd82f9cd3d243812cc07f7b90527743c47e6dea562532b3866f7b07cf371efa",
