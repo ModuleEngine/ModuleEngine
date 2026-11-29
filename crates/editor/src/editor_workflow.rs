@@ -432,7 +432,7 @@ impl Editor {
         #[cfg(test)]
         {
             // Exercise real menu dispatch/worker completion without a native
-            // modal window. Native COM/Show acceptance is a separate boundary.
+            // modal window. The desktop picker has its own acceptance probe.
             self.workflow
                 .picker_requests
                 .push((purpose, initial.clone()));
@@ -2010,16 +2010,19 @@ fn import_resource_transaction<T>(
         .unwrap_or_default()
         .to_string_lossy()
         .to_ascii_lowercase();
-    if !matches!(
-        extension.as_str(),
-        "glb" | "gltf" | "png" | "jpg" | "jpeg" | "hdr" | "wav"
-    ) {
-        return Err("Supported formats: glTF/GLB, PNG/JPEG, Radiance HDR, and WAV".into());
-    }
-    if extension == "wav"
-        && (bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE")
+    let audio = module_engine_core::AUDIO_CUE_EXTENSIONS.contains(&extension.as_str());
+    if !audio
+        && !matches!(
+            extension.as_str(),
+            "glb" | "gltf" | "png" | "jpg" | "jpeg" | "hdr"
+        )
     {
-        return Err("Expected a RIFF WAV file".into());
+        return Err(
+            "Supported formats: glTF/GLB, PNG/JPEG, Radiance HDR, and WAV/OGG/MP3/FLAC".into(),
+        );
+    }
+    if audio {
+        module_engine_host_services::validate_audio_bytes(&extension, &bytes)?;
     }
     if extension == "hdr" {
         module_engine_content::decode_panorama(bytes.as_slice())?;
@@ -2065,7 +2068,7 @@ fn import_resource_transaction<T>(
             "png" | "jpg" | "jpeg" => {
                 library.import_texture(source, &format!("{directory}/{name}"))
             }
-            "hdr" | "wav" => AssetWorkspace::new(&root, Vec::<String>::new())?
+            _ if audio || extension == "hdr" => AssetWorkspace::new(&root, Vec::<String>::new())?
                 .write_new_file(&format!("{directory}/{name}"), &bytes),
             _ => unreachable!(),
         }?;
@@ -3396,10 +3399,8 @@ pub(crate) mod workflow_tests {
     fn check_workflow_dialog_folder(project: &Path) {
         let folder = project.parent().unwrap();
         assert!(folder.is_dir());
-        #[cfg(windows)]
-        crate::native_dialogs::test_configure_initial_folder(folder).unwrap();
-        // This configures actual production COM dialog factories on Windows;
-        // no Show/user input or interactive native acceptance is claimed.
+        let hint = crate::native_dialogs::initial_directory(folder).expect("existing picker hint");
+        assert_eq!(hint.canonicalize().unwrap(), folder.canonicalize().unwrap());
     }
 
     fn stage_save_as_json_draft(fixture: &Fixture, editor: &mut Editor) -> GraphDocument {

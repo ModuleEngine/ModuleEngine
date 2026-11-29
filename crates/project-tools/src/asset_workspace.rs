@@ -67,7 +67,7 @@ impl AssetKind {
             MATERIAL_ASSET_EXTENSION => Self::Material,
             "png" | "jpg" | "jpeg" => Self::Texture,
             "hdr" => Self::Environment,
-            "wav" => Self::Audio,
+            ext if module_engine_core::AUDIO_CUE_EXTENSIONS.contains(&ext) => Self::Audio,
             "hlsl" | "hlsli" => Self::Shader,
             _ => Self::Other,
         }
