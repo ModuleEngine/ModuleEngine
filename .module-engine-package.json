@@ -264,7 +264,7 @@
     "crates/project-tools/src/asset_fields.rs": "897687e5b61cb21250c2e871930d8f52ccd0dc586edba3dfd69ee2e337c9afb9",
     "crates/project-tools/src/asset_workspace.rs": "e9bb143254b927337e2e42a1c812639efe43e7b05832eacb2f74137261e74913",
     "crates/project-tools/src/assets.rs": "334697ddd120926a8eee6db4a0e0427e717eb84a379f72a45c20bd595f5c541b",
-    "crates/project-tools/src/engine_migration.rs": "19fc2f371348f3688332d435afc8990bab37b0f9cac6652f5e241a2c434808f7",
+    "crates/project-tools/src/engine_migration.rs": "de84d5097bee42e9277293978d9e42f49e321e5ad4cc981f4ba7a07715ceb3aa",
     "crates/project-tools/src/engine_profile.rs": "94cdc93e177608cd0c94bdd4a0cd508ad92cc0927aa83285ac1fc6b248766ebc",
     "crates/project-tools/src/history.rs": "64fdb82c49d286f4b8870e59e99c50d0301b5448adf22cfcbed21e7f690941c0",
     "crates/project-tools/src/lib.rs": "279fb35503ee606d589277b36386597c19f2ef673bec00d2b37440d07b51807b",
