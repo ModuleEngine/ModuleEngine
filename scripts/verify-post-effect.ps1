@@ -14,11 +14,14 @@ $full = Join-Path $outputRoot 'full'
 $archive = Join-Path $outputRoot 'source.tar'
 $targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
 $built = Join-Path $targetRoot "$Target/release/module-engine-editor.exe"
+$playerBuilt = Join-Path $targetRoot "$Target/release/module-engine-player.exe"
 $editor = Join-Path $full 'ModuleEngine.exe'
+$player = Join-Path $full 'players/ui-vulkan/Player.exe'
 
 Push-Location -LiteralPath $root
 try {
     cargo build --offline --locked --release --target $Target -p module-engine-editor --features verification
+    cargo build --offline --locked --release --target $Target -p module-engine-player --no-default-features --features ui,vulkan
     New-Item -ItemType Directory -Path $full | Out-Null
     git archive --format=tar --output=$archive HEAD
     tar.exe -xf $archive -C $full
@@ -29,6 +32,12 @@ try {
     if ($editorHash -cne (Get-FileHash -LiteralPath $built).Hash) {
         throw 'The retained Editor differs from the Cargo artifact'
     }
+    New-Item -ItemType Directory -Path (Split-Path -Parent $player) | Out-Null
+    Copy-Item -LiteralPath $playerBuilt -Destination $player
+    $playerHash = (Get-FileHash -LiteralPath $player).Hash
+    if ($playerHash -cne (Get-FileHash -LiteralPath $playerBuilt).Hash) {
+        throw 'The retained Player differs from the Cargo artifact'
+    }
     $dxc = (Resolve-Path -LiteralPath $env:MODULE_ENGINE_DXC).Path
     $dxcDirectory = Split-Path -Parent $dxc
     $dxcTarget = Join-Path $full 'tools/dxc'
@@ -37,10 +46,12 @@ try {
     @{
         head = git rev-parse HEAD
         editor_sha256 = $editorHash
+        player_sha256 = $playerHash
         source_archive_sha256 = $archiveHash
         dxc_sha256 = (Get-FileHash -LiteralPath $dxc).Hash
         target = $Target
         features = 'default + verification'
+        player_features = 'ui,vulkan'
     } | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath "$outputRoot/binaries.json"
     Push-Location -LiteralPath $full
     try {
