@@ -229,6 +229,7 @@ try {
         $s4Reports = @{
             'r52-lighting' = 'r52/lighting-report.json'
             'r53-shadows' = 'r53/shadows-report.json'
+            'r55-temporal' = 'r55/temporal-report.json'
         }
         if ($s4Reports.ContainsKey($request.check)) {
             $s4Report = Join-Path $artifacts $s4Reports[$request.check]

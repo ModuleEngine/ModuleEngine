@@ -63,12 +63,16 @@ pub use culling::{CullingStats, SceneCulling};
 mod environment_bake;
 #[path = "environment_gpu.rs"]
 pub(crate) mod environment_gpu;
+#[path = "exposure.rs"]
+mod exposure;
 #[path = "lighting.rs"]
 pub(crate) mod lighting;
 #[path = "shadow_projection.rs"]
 mod shadow_projection;
 #[path = "shadows.rs"]
 pub(crate) mod shadows;
+#[path = "temporal.rs"]
+mod temporal;
 
 #[cfg(feature = "bench")]
 #[path = "meshlet_probe.rs"]
@@ -470,6 +474,8 @@ struct ProducerFlight {
     _culling_pipelines: Option<Arc<culling::Pipelines>>,
     _light_pipeline: Option<Arc<lighting::Pipeline>>,
     _shadow_pipelines: Option<Arc<shadows::Pipelines>>,
+    _exposure_buffers: Vec<Arc<Buffer>>,
+    _temporal_resources: Option<(Arc<temporal::History>, Arc<Buffer>)>,
     _context: Arc<DeviceLifetime>,
     size: [usize; 2],
     stats: RenderStats,
@@ -712,6 +718,8 @@ pub struct VulkanRenderer {
         module_engine_core::EnvironmentSource,
         Arc<environment_bake::BakedEnvironment>,
     )>,
+    exposure_meters: BTreeMap<String, exposure::Meter>,
+    temporal_history: Option<temporal::State>,
     #[cfg(any(test, feature = "bench"))]
     exhaustive_light_reference: bool,
     culling_mode: SceneCulling,
@@ -1112,6 +1120,8 @@ impl VulkanRenderer {
                 light_pipeline: None,
                 shadow_pipelines: None,
                 baked_environment: None,
+                exposure_meters: BTreeMap::new(),
+                temporal_history: None,
                 culling_mode: SceneCulling::default(),
                 culling_stats: false,
                 #[cfg(feature = "bench")]
@@ -2143,6 +2153,24 @@ impl VulkanRenderer {
                         })
                 })
                 .collect();
+            if pass.module == crate::graph::AUTO_EXPOSURE {
+                bindings.push(
+                    vk::DescriptorSetLayoutBinding::default()
+                        .binding(crate::graph::EXPOSURE_HISTORY_BINDING)
+                        .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                        .descriptor_count(1)
+                        .stage_flags(vk::ShaderStageFlags::COMPUTE),
+                );
+            }
+            if pass.module == crate::graph::TEMPORAL_AA {
+                bindings.extend(temporal_bindings().map(|(binding, kind)| {
+                    vk::DescriptorSetLayoutBinding::default()
+                        .binding(binding)
+                        .descriptor_type(kind)
+                        .descriptor_count(1)
+                        .stage_flags(vk::ShaderStageFlags::COMPUTE)
+                }));
+            }
             if pass.surface_materials() && bindless.is_none() {
                 bindings.push(
                     vk::DescriptorSetLayoutBinding::default()
@@ -2398,7 +2426,7 @@ impl VulkanRenderer {
                     .iter()
                     .map(|_| {
                         if pass.transparency() {
-                            vk::PipelineColorBlendAttachmentState::default()
+                            let attachment = vk::PipelineColorBlendAttachmentState::default()
                                 .color_write_mask(
                                     vk::ColorComponentFlags::R
                                         | vk::ColorComponentFlags::G
@@ -2407,7 +2435,17 @@ impl VulkanRenderer {
                                 .blend_enable(true)
                                 .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA)
                                 .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
-                                .color_blend_op(vk::BlendOp::ADD)
+                                .color_blend_op(vk::BlendOp::ADD);
+                            if pass.reactive_alpha {
+                                // Preserve normal RGB blending and stamp blended pixels with negative alpha.
+                                attachment
+                                    .color_write_mask(vk::ColorComponentFlags::RGBA)
+                                    .src_alpha_blend_factor(vk::BlendFactor::ONE)
+                                    .dst_alpha_blend_factor(vk::BlendFactor::ZERO)
+                                    .alpha_blend_op(vk::BlendOp::REVERSE_SUBTRACT)
+                            } else {
+                                attachment
+                            }
                         } else {
                             vk::PipelineColorBlendAttachmentState::default()
                                 .color_write_mask(vk::ColorComponentFlags::RGBA)
@@ -2795,8 +2833,17 @@ impl VulkanRenderer {
             .then(|| prepared.with_surface_payload())
             .flatten();
         let mut plan = material_plan.unwrap_or_else(|| prepared.clone());
+        let temporal_enabled = plan
+            .passes
+            .iter()
+            .any(|pass| pass.module == crate::graph::TEMPORAL_AA && pass_enabled(pass, overrides));
         if has_blend {
             plan = plan.with_transparency(&self.resource_root)?;
+            if temporal_enabled {
+                for pass in plan.passes.iter_mut().filter(|pass| pass.transparency()) {
+                    pass.reactive_alpha = true;
+                }
+            }
         }
         let want_shadows = has_lights && scene.lights.iter().any(|light| light.shadows.is_some());
         let clustered =
@@ -2868,6 +2915,33 @@ impl VulkanRenderer {
             }
         }
         let operations = schedule_overrides(&plan, overrides)?;
+        let temporal_frame = plan
+            .passes
+            .iter()
+            .find(|pass| pass.module == crate::graph::TEMPORAL_AA && pass_enabled(pass, overrides))
+            .map(|pass| {
+                temporal::Frame::next(
+                    self,
+                    pass,
+                    [width, height],
+                    light_camera,
+                    camera,
+                    scene,
+                    shadow_scene_key.map(|key| key.0),
+                )
+            })
+            .transpose()?;
+        let jitter = temporal_frame
+            .as_ref()
+            .map_or([0.; 2], |state| state.jitter);
+        let mut exposure_meters = BTreeMap::new();
+        let meter_time = Instant::now();
+        for pass in plan.passes.iter().filter(|pass| {
+            pass.module == crate::graph::AUTO_EXPOSURE && pass_enabled(pass, overrides)
+        }) {
+            let meter = exposure::Meter::next(self, pass, [width, height], scene.time, meter_time)?;
+            exposure_meters.insert(pass.id.clone(), meter);
+        }
         let graphics = self.slots[index].pools.graphics.command;
         let compute = self.slots[index]
             .pools
@@ -2878,7 +2952,12 @@ impl VulkanRenderer {
         // follows compute stays on graphics with its dependencies. Timestamp
         // profiling keeps all queries in one queue's timestamp domain.
         let compute_start = compute
-            .filter(|_| !self.frame_profiling && !clustered)
+            .filter(|_| {
+                !self.frame_profiling
+                    && !clustered
+                    && exposure_meters.is_empty()
+                    && temporal_frame.is_none()
+            })
             .and_then(|_| {
                 let first = plan
                     .passes
@@ -3085,9 +3164,11 @@ impl VulkanRenderer {
         } else {
             None
         };
-        let mut scene_culling = if resident
-            .as_ref()
-            .is_some_and(|r| r.buffers.culling.is_some())
+        // The resident Hi-Z path assumes integer-aligned viewport samples.
+        let mut scene_culling = if temporal_frame.is_none()
+            && resident
+                .as_ref()
+                .is_some_and(|r| r.buffers.culling.is_some())
         {
             culling::Frame::prepare(
                 self,
@@ -3382,12 +3463,14 @@ impl VulkanRenderer {
             if let Some(timestamps) = timestamps {
                 timestamps.begin(command, 1 + culling_scope);
             }
+            let mut cluster_view = light_camera;
+            cluster_view[temporal::JITTER_X..temporal::JITTER_X + 2].copy_from_slice(&jitter);
             frame.record(
                 &self.device,
                 command,
                 descriptor_pool,
                 self.light_pipeline.as_deref().unwrap(),
-                light_camera,
+                cluster_view,
             )?;
             if let Some(timestamps) = timestamps {
                 timestamps.end(command, 1 + culling_scope);
@@ -3691,6 +3774,36 @@ impl VulkanRenderer {
                         }
                     }));
                 }
+                let temporal = temporal_frame
+                    .as_ref()
+                    .filter(|_| pass.module == crate::graph::TEMPORAL_AA);
+                let temporal_descriptors = temporal.map(temporal::Frame::descriptors);
+                if let Some((images, records)) = &temporal_descriptors {
+                    writes.extend(temporal_bindings().map(|(binding, kind)| {
+                        let write = vk::WriteDescriptorSet::default()
+                            .dst_set(set)
+                            .dst_binding(binding)
+                            .descriptor_type(kind);
+                        if binding == crate::graph::TEMPORAL_RECORDS_BINDING {
+                            write.buffer_info(std::slice::from_ref(records))
+                        } else {
+                            write.image_info(std::slice::from_ref(
+                                &images[(binding - crate::graph::TEMPORAL_READ_BINDING) as usize],
+                            ))
+                        }
+                    }));
+                }
+                let meter = exposure_meters.get(&pass.id);
+                let exposure_descriptor = meter.map(exposure::Meter::descriptor);
+                if let Some(info) = &exposure_descriptor {
+                    writes.push(
+                        vk::WriteDescriptorSet::default()
+                            .dst_set(set)
+                            .dst_binding(crate::graph::EXPOSURE_HISTORY_BINDING)
+                            .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                            .buffer_info(std::slice::from_ref(info)),
+                    );
+                }
                 let mut constants = light_camera;
                 for (i, name) in pass.manifest.parameters.iter().enumerate() {
                     let configured = overrides
@@ -3698,26 +3811,44 @@ impl VulkanRenderer {
                         .get(&pass.id)
                         .and_then(|p| p.get(name))
                         .or_else(|| pass.params.get(name));
-                    constants[16 + i] = if name == "mode" {
-                        match configured.and_then(|v| v.as_str()) {
-                            Some("aces") => 1.,
-                            Some("reinhard") => 0.,
-                            None => configured.and_then(|v| v.as_f64()).unwrap_or(1.) as f32,
-                            Some(other) => {
-                                return Err(VulkanError::Overrides(format!(
-                                    "Unknown tone mapping mode {other}"
-                                )));
+                    constants[16 + i] =
+                        if let Some(spec) = crate::builtin_scalar(&pass.module, name) {
+                            configured.and_then(|v| v.as_f64()).unwrap_or(spec.default) as f32
+                        } else if name == "mode" {
+                            match configured.and_then(|v| v.as_str()) {
+                                Some("aces") => 1.,
+                                Some("reinhard") => 0.,
+                                None => configured.and_then(|v| v.as_f64()).unwrap_or(1.) as f32,
+                                Some(other) => {
+                                    return Err(VulkanError::Overrides(format!(
+                                        "Unknown tone mapping mode {other}"
+                                    )));
+                                }
                             }
-                        }
-                    } else {
-                        configured
-                            .and_then(|v| v.as_f64())
-                            .unwrap_or(if name == "shift" { 0. } else { 1. })
-                            as f32
-                    };
+                        } else {
+                            configured
+                                .and_then(|v| v.as_f64())
+                                .unwrap_or(if name == "shift" { 0. } else { 1. })
+                                as f32
+                        };
                 }
                 if pipeline.bindless_materials {
                     constants[31] = f32::from_bits(materials::FIRST_MATERIAL_ROW);
+                }
+                if let Some(meter) = meter {
+                    constants[exposure::ELAPSED_SECONDS_WORD] = meter.elapsed_seconds;
+                    constants[exposure::HISTORY_VALID_WORD] =
+                        f32::from(u8::from(meter.has_previous));
+                }
+                if matches!(
+                    pass.module.as_str(),
+                    "gpu.deferred" | "gpu.ssao" | "gpu.internal_sky" | crate::graph::TEMPORAL_AA
+                ) {
+                    constants[temporal::JITTER_X..temporal::JITTER_X + 2].copy_from_slice(&jitter);
+                }
+                if let Some(temporal) = temporal {
+                    constants[temporal::VALID_HISTORY] = f32::from(u8::from(temporal.has_previous));
+                    temporal.make_history_visible(&self.device, command);
                 }
                 if pipeline.geometry == Geometry::Culled {
                     constants[29] =
@@ -3759,6 +3890,34 @@ impl VulkanRenderer {
                             1,
                             &[bound_materials.unwrap().set],
                             &[],
+                        );
+                    }
+                    if let Some(meter) = meter {
+                        if meter.has_previous {
+                            meter.synchronize(
+                                &self.device,
+                                command,
+                                vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE,
+                                vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE,
+                            );
+                        }
+                        let mut metering_push = push_bytes.clone();
+                        let start = exposure::METER_PHASE_WORD * size_of::<f32>();
+                        metering_push[start..start + size_of::<f32>()]
+                            .copy_from_slice(&1.0_f32.to_ne_bytes());
+                        self.device.cmd_push_constants(
+                            command,
+                            pipeline.layout,
+                            pipeline.geometry.push_stages(),
+                            0,
+                            &metering_push,
+                        );
+                        self.device.cmd_dispatch(command, 1, 1, 1);
+                        meter.synchronize(
+                            &self.device,
+                            command,
+                            vk::AccessFlags::SHADER_WRITE,
+                            vk::AccessFlags::SHADER_READ,
                         );
                     }
                     self.device.cmd_push_constants(
@@ -3840,12 +3999,17 @@ impl VulkanRenderer {
                             rendering = rendering.depth_attachment(&depth_attachment);
                         }
                         self.device.cmd_begin_rendering(command, &rendering);
+                        let origin = if pass.geometry() && pass.module != "gpu.custom" {
+                            jitter
+                        } else {
+                            [0.; 2]
+                        };
                         self.device.cmd_set_viewport(
                             command,
                             0,
                             &[vk::Viewport {
-                                x: 0.,
-                                y: 0.,
+                                x: origin[0],
+                                y: origin[1],
                                 width: width as f32,
                                 height: height as f32,
                                 min_depth: 0.,
@@ -4103,6 +4267,13 @@ impl VulkanRenderer {
             _culling_pipelines: self.culling_pipelines.clone(),
             _light_pipeline: self.light_pipeline.clone(),
             _shadow_pipelines: self.shadow_pipelines.clone(),
+            _temporal_resources: temporal_frame
+                .as_ref()
+                .map(|frame| (frame.state.images.clone(), frame.records.clone())),
+            _exposure_buffers: exposure_meters
+                .values()
+                .map(|meter| meter.buffer.clone())
+                .collect(),
             _context: self.context.clone(),
             size: [width, height],
             stats: RenderStats {
@@ -4187,6 +4358,8 @@ impl VulkanRenderer {
         self.performance.instance_upload_bytes += frame_work.instance_write_bytes as u64;
         self.performance.material_row_upload_bytes += frame_work.material_row_write_bytes as u64;
         self.serial = serial;
+        self.exposure_meters = exposure_meters;
+        self.temporal_history = temporal_frame.map(|frame| frame.state);
         self.slots[index].last_serial = serial;
         self.slots[index].last_compute_serial = asynchronous_compute.then_some(serial);
         if let Some(range) = staging_range {
@@ -4864,6 +5037,326 @@ mod content_player_tests {
     }
 
     #[test]
+    fn camera_exposure_stops_and_curves_reach_both_stock_render_paths() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        let mut scene = ObjectsWorld::demo().snapshot();
+        for item in &mut scene.items {
+            item.material.pbr = Some(module_engine_core::MetallicRoughness {
+                emissive: [18., 7., 2.],
+                ..Default::default()
+            });
+        }
+        let mut renderer = VulkanRenderer::new().unwrap();
+        for path in [RenderPath::Forward, RenderPath::Deferred] {
+            let mut graph = default_graph(path);
+            let tonemap = graph
+                .nodes
+                .iter_mut()
+                .find(|node| node.id == "tonemap")
+                .unwrap();
+            tonemap.module = crate::graph::CAMERA_TONEMAP.into();
+            tonemap.params = serde_json::json!({});
+            let mut render = |config: &[(&str, f64)]| {
+                renderer.render(
+                    &scene,
+                    Camera::default(),
+                    64,
+                    64,
+                    &graph,
+                    &BTreeMap::new(),
+                    &RenderOverrides {
+                        parameters: BTreeMap::from([(
+                            "tonemap".into(),
+                            config
+                                .iter()
+                                .map(|&(name, value)| (name.to_owned(), serde_json::json!(value)))
+                                .collect(),
+                        )]),
+                        ..Default::default()
+                    },
+                )
+            };
+            let base = render(&[]).unwrap();
+            let brighter = render(&[("compensation_ev", 1.)]).unwrap();
+            let longer = render(&[("shutter_seconds", 1. / 30.)]).unwrap();
+            assert_ne!(base.rgba, brighter.rgba, "{path:?}: exposure has no effect");
+            assert!(
+                brighter
+                    .rgba
+                    .iter()
+                    .zip(&longer.rgba)
+                    .all(|(&x, &y)| x.abs_diff(y) <= 1)
+            );
+            assert_ne!(base.rgba, render(&[("tone_curve", 1.)]).unwrap().rgba);
+            assert!(render(&[("f_number", 0.)]).is_err());
+        }
+    }
+
+    #[test]
+    fn hdr_bloom_adds_a_halo_and_zero_intensity_preserves_the_frame() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        use module_engine_core::{make_edge, make_node};
+        let mut scene = ObjectsWorld::demo().snapshot();
+        scene.items.truncate(1);
+        scene.items[0].material.pbr = Some(module_engine_core::MetallicRoughness {
+            emissive: [12., 3., 1.],
+            ..Default::default()
+        });
+        let mut baseline = default_graph(RenderPath::Forward);
+        baseline
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == "tonemap")
+            .unwrap()
+            .params["exposure"] = serde_json::json!(0.1);
+        let mut bloom = baseline.clone();
+        bloom.nodes.push(make_node(
+            "bloom",
+            crate::graph::BLOOM,
+            "Bloom",
+            [810., 90.],
+            serde_json::json!({}),
+        ));
+        bloom
+            .edges
+            .retain(|edge| edge.from_node != "ao" || edge.to_node != "tonemap");
+        bloom.edges.extend([
+            make_edge("ao", "color", "bloom", "color"),
+            make_edge("bloom", "color", "tonemap", "color"),
+        ]);
+        let mut renderer = VulkanRenderer::new().unwrap();
+        let mut render = |graph, intensity| {
+            let mut overrides = RenderOverrides {
+                enabled: BTreeMap::from([("aa".into(), false)]),
+                ..Default::default()
+            };
+            if let Some(intensity) = intensity {
+                overrides.parameters.insert(
+                    "bloom".into(),
+                    BTreeMap::from([("intensity".into(), serde_json::json!(intensity))]),
+                );
+            }
+            renderer
+                .render(
+                    &scene,
+                    Camera::default(),
+                    80,
+                    80,
+                    graph,
+                    &BTreeMap::new(),
+                    &overrides,
+                )
+                .unwrap()
+        };
+        let before = render(&baseline, None::<f32>);
+        let off = render(&bloom, Some(0.));
+        let after = render(&bloom, Some(1.));
+        assert_eq!(before.rgba, off.rgba);
+        let before_pixels = before.rgba.as_chunks::<4>().0;
+        let after_pixels = after.rgba.as_chunks::<4>().0;
+        let background = &before_pixels[0];
+        assert!(
+            before_pixels
+                .iter()
+                .zip(after_pixels)
+                .any(|(original, bloomed)| {
+                    original == background
+                        && bloomed[0] > original[0]
+                        && bloomed[0].saturating_sub(original[0])
+                            > bloomed[1].saturating_sub(original[1])
+                }),
+            "bloom did not extend beyond the reddish emissive mesh"
+        );
+    }
+
+    #[test]
+    fn automatic_exposure_adapts_between_submitted_frames_and_resets_on_time_rewind() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        use module_engine_core::{make_edge, make_node};
+        let mut graph = default_graph(RenderPath::Forward);
+        graph.nodes.extend([
+            make_node(
+                "known-hdr",
+                "gpu.custom",
+                "Known HDR",
+                [780., 90.],
+                serde_json::json!({
+                    "source_id":"test.hdr", "manifest":crate::custom_compute_manifest(), "gain":0.5,
+                }),
+            ),
+            make_node(
+                "meter",
+                crate::graph::AUTO_EXPOSURE,
+                "Meter",
+                [850., 90.],
+                serde_json::json!({
+                    "target_luminance":0.5, "adaptation_half_life":0.1,
+                }),
+            ),
+        ]);
+        graph
+            .edges
+            .retain(|edge| edge.from_node != "ao" || edge.to_node != "tonemap");
+        graph.edges.extend([
+            make_edge("ao", "color", "known-hdr", "color"),
+            make_edge("known-hdr", "color", "meter", "color"),
+            make_edge("meter", "color", "tonemap", "color"),
+        ]);
+        let source = r#"
+struct Config { float4 camera[4]; float4 values[4]; };
+[[vk::push_constant]] ConstantBuffer<Config> config;
+[[vk::binding(1,0),vk::image_format("rgba32f")]] RWTexture2D<float4> outputColor;
+[numthreads(8,8,1)] void main(uint3 pixel:SV_DispatchThreadID) {
+    outputColor[pixel.xy] = float4(config.values[0].xxx, 1.0);
+}
+"#;
+        let sources = BTreeMap::from([("test.hdr".into(), source.into())]);
+        let mut renderer = VulkanRenderer::new().unwrap();
+        let mut render = |time, luminance, auto_enabled, max_ev| {
+            renderer
+                .render(
+                    &SceneSnapshot {
+                        time,
+                        ..Default::default()
+                    },
+                    Camera::default(),
+                    16,
+                    16,
+                    &graph,
+                    &sources,
+                    &RenderOverrides {
+                        parameters: BTreeMap::from([
+                            (
+                                "known-hdr".into(),
+                                BTreeMap::from([("gain".into(), serde_json::json!(luminance))]),
+                            ),
+                            (
+                                "meter".into(),
+                                BTreeMap::from([(
+                                    "max_compensation_ev".into(),
+                                    serde_json::json!(max_ev),
+                                )]),
+                            ),
+                        ]),
+                        enabled: BTreeMap::from([("meter".into(), auto_enabled)]),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .rgba[0]
+        };
+        let original = render(0., 0.5, true, 12.);
+        let first_bright = render(1. / 60., 32., true, 12.);
+        let mut converged = first_bright;
+        for frame in 1..=14 {
+            converged = render(1. / 60. + frame as f32 * 0.1, 32., true, 12.);
+        }
+        assert!(
+            first_bright > original + 15,
+            "the lighting step was not visible"
+        );
+        assert!(
+            original.abs_diff(converged) <= 1,
+            "meter failed to converge to the same gray"
+        );
+        let reset = render(0., 32., true, 12.);
+        assert!(
+            original.abs_diff(reset) <= 1,
+            "the reset retained the wrong meter state"
+        );
+        let clamped = render(1. / 60., 32., true, 0.);
+        let disabled = render(0.25, 32., false, 12.);
+        assert!(disabled > reset + 15);
+        assert_eq!(
+            clamped, disabled,
+            "a new zero limit must apply on its first frame"
+        );
+    }
+
+    #[test]
+    fn temporal_resolve_blends_in_motion_recovers_on_cuts_and_keeps_fxaa_available() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        let mut scene = ObjectsWorld::demo().snapshot();
+        scene.items.truncate(1);
+        scene.items[0].material.pbr = Some(module_engine_core::MetallicRoughness {
+            emissive: [0.8, 0.2, 0.08],
+            ..Default::default()
+        });
+        let mut temporal = VulkanRenderer::new().unwrap();
+        let mut no_history = VulkanRenderer::new().unwrap();
+        for path in [RenderPath::Forward, RenderPath::Deferred] {
+            let mut scene = scene.clone();
+            let graph = crate::temporal_graph(path);
+            let draw = |renderer: &mut VulkanRenderer,
+                        scene: &SceneSnapshot,
+                        camera,
+                        graph: &Graph,
+                        overrides: &RenderOverrides| {
+                renderer
+                    .render(scene, camera, 65, 63, graph, &BTreeMap::new(), overrides)
+                    .unwrap()
+                    .rgba
+            };
+            let off = RenderOverrides {
+                enabled: BTreeMap::from([("taa".into(), false)]),
+                ..Default::default()
+            };
+            let fxaa = RenderOverrides {
+                enabled: BTreeMap::from([("taa".into(), false), ("aa".into(), true)]),
+                ..Default::default()
+            };
+            let no_weight = RenderOverrides {
+                parameters: BTreeMap::from([(
+                    "taa".into(),
+                    BTreeMap::from([("history_weight".into(), serde_json::json!(0.))]),
+                )]),
+                ..Default::default()
+            };
+            let current = RenderOverrides::default();
+            let camera = Camera::default();
+            assert_eq!(
+                draw(&mut temporal, &scene, camera, &graph, &fxaa),
+                draw(
+                    &mut no_history,
+                    &scene,
+                    camera,
+                    &default_graph(path),
+                    &current
+                )
+            );
+            assert_eq!(
+                draw(&mut temporal, &scene, camera, &graph, &current),
+                draw(&mut no_history, &scene, camera, &graph, &off)
+            );
+            draw(&mut no_history, &scene, camera, &graph, &no_weight);
+            let mut different_in_motion = false;
+            for frame in 1..=10 {
+                scene.time = frame as f32 / 60.;
+                scene.items[0].model[0][3] += 0.02;
+                let camera = Camera {
+                    yaw: camera.yaw + frame as f32 * 0.009,
+                    ..camera
+                };
+                let accumulated = draw(&mut temporal, &scene, camera, &graph, &current);
+                let sample = draw(&mut no_history, &scene, camera, &graph, &no_weight);
+                different_in_motion |= accumulated != sample;
+            }
+            assert!(
+                different_in_motion,
+                "{path:?}: previous color was never used in motion"
+            );
+            let cut = Camera {
+                yaw: camera.yaw + 2.,
+                ..camera
+            };
+            assert_eq!(
+                draw(&mut temporal, &scene, cut, &graph, &current),
+                draw(&mut no_history, &scene, cut, &graph, &off)
+            );
+        }
+    }
+
+    #[test]
     fn actual_imported_uv_texture_changes_forward_and_deferred_gpu_pixels_and_cache_is_reused() {
         crate::requires_capabilities!(Vulkan, Dxc);
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -5227,10 +5720,12 @@ mod content_player_tests {
         ));
         std::fs::create_dir_all(&package).unwrap();
         let graph = default_graph(RenderPath::Forward);
+        let taa_graph = crate::temporal_graph(RenderPath::Forward);
         let sources = BTreeMap::new();
         let scene = ObjectsWorld::demo().snapshot();
         let count = precompile_graph_at(&graph, &sources, &root, &package).unwrap();
         assert!(count > 3);
+        precompile_graph_at(&taa_graph, &sources, &root, &package).unwrap();
         assert!(!package.join("tools/dxc/dxc.exe").exists());
         let sealed_invocations = crate::shader_performance().dxc_invocations;
         let mut renderer = VulkanRenderer::new_at(package.clone()).unwrap();
@@ -5314,6 +5809,23 @@ mod content_player_tests {
             .unwrap();
         assert_ne!(environment.rgba, shadowed.rgba);
         assert!(renderer.last_frame_work().unwrap().environment_lighting);
+        let mut camera = Camera::default();
+        for frame in 0..3 {
+            lit_scene.time = frame as f32 / 60.;
+            camera.yaw += 0.01;
+            let temporal = renderer
+                .render(
+                    &lit_scene,
+                    camera,
+                    96,
+                    72,
+                    &taa_graph,
+                    &sources,
+                    &RenderOverrides::default(),
+                )
+                .unwrap();
+            assert_eq!(temporal.rgba.len(), 96 * 72 * 4);
+        }
         if renderer.capabilities().gpu_frustum_culling {
             let mut retained = ResidentScene::default();
             retained
@@ -5421,6 +5933,24 @@ fn environment_bindings(sky: bool) -> impl Iterator<Item = (u32, vk::DescriptorT
     .filter(move |(binding, _)| !sky || *binding != LUT)
 }
 
+fn temporal_bindings() -> impl Iterator<Item = (u32, vk::DescriptorType)> {
+    [
+        (
+            crate::graph::TEMPORAL_READ_BINDING,
+            vk::DescriptorType::SAMPLED_IMAGE,
+        ),
+        (
+            crate::graph::TEMPORAL_WRITE_BINDING,
+            vk::DescriptorType::STORAGE_IMAGE,
+        ),
+        (
+            crate::graph::TEMPORAL_RECORDS_BINDING,
+            vk::DescriptorType::STORAGE_BUFFER,
+        ),
+    ]
+    .into_iter()
+}
+
 fn pipeline_key(pass: &Pass) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     pass.source.hash(&mut h);
@@ -5428,6 +5958,7 @@ fn pipeline_key(pass: &Pass) -> String {
     pass.clustered_lights.hash(&mut h);
     pass.shadow_atlas.hash(&mut h);
     pass.environment.hash(&mut h);
+    pass.reactive_alpha.hash(&mut h);
     serde_json::to_string(&pass.manifest).unwrap().hash(&mut h);
     format!("{:016x}", h.finish())
 }
@@ -5582,9 +6113,13 @@ fn schedule_overrides(
         for (name, value) in params {
             if !pass.manifest.parameters.contains(name)
                 || !value.as_f64().is_some_and(|v| {
-                    v.is_finite()
-                        && v.abs() <= f32::MAX as f64
-                        && (name != "mode" || v == 0. || v == 1.)
+                    if let Some(spec) = crate::builtin_scalar(&pass.module, name) {
+                        spec.accepts(v)
+                    } else {
+                        v.is_finite()
+                            && v.abs() <= f32::MAX as f64
+                            && (name != "mode" || v == 0. || v == 1.)
+                    }
                 })
             {
                 return Err(VulkanError::Overrides(format!(

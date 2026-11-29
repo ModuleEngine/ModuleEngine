@@ -54,6 +54,7 @@ Windows permissions as its daemon.
 | r52-lighting | gpu | Offscreen S4 timestamps and captures with 256 point lights on the reference GPU. |
 | r53-shadows | gpu | Offscreen S4 timestamps and captures with cached and redrawn directional, point and spot shadows. |
 | r54-environment | gpu | Paired Engine and Khronos Viewer captures of pinned helmets under the same HDR environment, plus physical sky images. |
+| r55-temporal | gpu | Moving S4 frames with TAA and FXAA, spatial reference and raw GPU timestamps. |
 | window-graph | gpu | Release Player graph probe in a native window with the selected adapter and presentation mode. |
 | audio-loopback | gpu | Kira cue playback and latency on a quiet default WASAPI output with its loopback capture. |
 | audio-loopback-wslg | gpu | Linux Kira cue playback and latency on the virtual WSLg RDPSink and its monitor. |
@@ -175,7 +176,7 @@ exact registered path against the report and remove only that snapshot through
 **git worktree remove** from its owning repository. An unfinished job still
 needs its registered checkout. Preserve failure material needed for diagnosis.
 
-For `r52-lighting` and `r53-shadows`, populate
+For `r52-lighting`, `r53-shadows` and `r55-temporal`, populate
 `fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea`
 inside the queue root using the files in the
 [Sponza inventory](../examples/bench/sponza/manifest.json). The route checks
@@ -190,3 +191,6 @@ Install the official Node dependencies from its package lock in that fixture.
 The route checks the unpacked reference sources against the pinned archive
 before building. It builds the Engine and the reference, captures Chrome and
 Vulkan frames offscreen and retains their [comparison](bench.md#r54-checks).
+
+`r55-temporal` uses the Sponza fixture above, records the paired sequences and
+retains the [moving-edge comparison and timings](bench.md#r55-checks).

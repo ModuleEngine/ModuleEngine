@@ -1145,8 +1145,8 @@ pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<
             32 if a.len() >= 3 => {
                 pointer_types.insert(a[0], a[2]);
             }
-            59 if a.len() >= 2 => {
-                variables.insert(a[1], a[0]);
+            59 if a.len() >= 3 => {
+                variables.insert(a[1], (a[0], a[2]));
             }
             22 if a.len() >= 2 && a[1] == 32 => {
                 float_types.insert(a[0]);
@@ -1178,8 +1178,33 @@ pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<
         } else {
             0
         };
+    let temporal = !vertex && pass.module == crate::graph::TEMPORAL_AA;
+    let extra_buffer = if temporal {
+        Some(crate::graph::TEMPORAL_RECORDS_BINDING)
+    } else if !vertex && pass.module == crate::graph::AUTO_EXPOSURE {
+        Some(crate::graph::EXPOSURE_HISTORY_BINDING)
+    } else {
+        None
+    };
+    let mut private_bindings = std::collections::BTreeSet::new();
     for (id, binding) in &bindings {
-        if sets.get(id) != Some(&0) || *binding as usize >= expected {
+        if Some(*binding) == extra_buffer && sets.get(id) == Some(&0) {
+            if !private_bindings.insert(*binding)
+                || !variables.get(id).is_some_and(|(_, class)| *class == 12)
+            {
+                return Err(ShaderError::ShaderInterface(format!(
+                    "Pass {} needs exactly one declared temporal storage buffer",
+                    pass.id
+                )));
+            }
+            continue;
+        }
+        let extra_image = temporal
+            && matches!(
+                *binding,
+                crate::graph::TEMPORAL_READ_BINDING | crate::graph::TEMPORAL_WRITE_BINDING
+            );
+        if sets.get(id) != Some(&0) || (*binding as usize >= expected && !extra_image) {
             return Err(ShaderError::ShaderInterface(format!(
                 "Pass {} shader binding set={:?}, binding={} outside declared resources",
                 pass.id,
@@ -1187,9 +1212,12 @@ pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<
                 binding
             )));
         }
-        let type_id = variables.get(id).and_then(|v| pointer_types.get(v)).ok_or(
-            ShaderError::ShaderInterface("Shader resource is not a declared image".into()),
-        )?;
+        let type_id = variables
+            .get(id)
+            .and_then(|(pointer, _)| pointer_types.get(pointer))
+            .ok_or(ShaderError::ShaderInterface(
+                "Shader resource is not a declared image".into(),
+            ))?;
         let (sampled, format, component, dimension, arrayed, multisampled) = image_types
             .get(type_id)
             .ok_or(ShaderError::ShaderInterface(
@@ -1205,13 +1233,31 @@ pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<
                     .into(),
             ));
         }
-        let output = *binding as usize >= images.len() + material_input;
+        let output = if extra_image {
+            if !private_bindings.insert(*binding) {
+                return Err(ShaderError::ShaderInterface(format!(
+                    "Pass {} reuses a temporal image binding",
+                    pass.id
+                )));
+            }
+            *binding == crate::graph::TEMPORAL_WRITE_BINDING
+        } else {
+            *binding as usize >= images.len() + material_input
+        };
         if *sampled != if output { 2 } else { 1 } {
             return Err(ShaderError::ShaderInterface(
                 "Compiled HLSL sampled/storage image type conflicts with declared access".into(),
             ));
         }
         if output {
+            if extra_image {
+                if *format != 1 {
+                    return Err(ShaderError::ShaderInterface(
+                        "TAA history requires rgba32f".into(),
+                    ));
+                }
+                continue;
+            }
             let spec = &pass.manifest.outputs[*binding as usize - images.len()];
             let expected_format = match spec.format.as_str() {
                 "rgba32float" => 1,
@@ -1230,6 +1276,17 @@ pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<
                 )));
             }
         }
+    }
+    let expected_private_count = if temporal {
+        3
+    } else {
+        usize::from(extra_buffer.is_some())
+    };
+    if private_bindings.len() != expected_private_count {
+        return Err(ShaderError::ShaderInterface(format!(
+            "Pass {} lacks declared temporal resources",
+            pass.id
+        )));
     }
     if pass.manifest.stage == "compute" && !vertex {
         for binding in images.len()..expected {

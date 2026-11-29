@@ -550,3 +550,25 @@ The separate full Khronos diagnostic keeps `KHR_materials_transmission` on
 FlightHelmet's lenses and records the original 3% diagnostic limit for
 historical comparison. The report retains all scores and diff images.
 Separate captures show how the physical sky changes between day and dusk.
+
+<a id="r55-checks"></a>
+
+## R5.5 TAA in motion
+
+The `r55-temporal` queue route uses the original S4 assets and 256 point
+lights at 1920×1080. Forward and Deferred follow the same S4 floor camera
+motion. Each graph warms up for ten frames and retains twelve paired TAA and
+FXAA frames plus its GPU timestamps. The spatial control renders the same
+camera at 3840×2160 without antialiasing and averages each 2×2 block in linear
+display light. All three runs bypass SSAO so its screen-space radius stays out
+of the comparison across resolutions.
+
+The three paths use `gpu.camera_tonemap` with ACES, f/1.4, 1/60 s and ISO 400.
+Diagnostic results include a jittered comparison with zero history, a held
+camera, and an unjittered comparison of the two raster paths.
+
+At edges detected in the spatial control, the check measures absolute
+luminance error and the change in that error between consecutive frames.
+TAA must reduce the latter relative to FXAA in both graphs and stay within
+5% of the FXAA spatial error. The JSON report and the frame pairs retain
+both results and the active pass costs.

@@ -17,7 +17,7 @@ struct Config {
 // Reconstruct camera-relative world coordinates from linear camera Z.
 // A raw Z difference alone mistakes an oblique surface for an occluder.
 float3 surfacePosition(int2 p, float z, float2 size) {
-    float2 ndc = (float2(p) + 0.5) / size * 2.0 - 1.0;
+    float2 ndc = (float2(p) + 0.5 - values[2].xy) / size * 2.0 - 1.0;
     return forwardFocal.xyz * z
         + rightAspect.xyz * (ndc.x * z * rightAspect.w / forwardFocal.w)
         - upFar.xyz * (ndc.y * z / forwardFocal.w);

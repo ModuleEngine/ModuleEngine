@@ -13,7 +13,11 @@ The renderer executes raster and compute passes on Vulkan. In the editor, DXC co
 | gpu.deferred | G-buffer → HDR lighting. |
 | gpu.depth_normal | Scene3D → normals/depth. |
 | gpu.ssao | HDR + normals/depth → HDR with ambient occlusion. |
+| gpu.auto_exposure | HDR → HDR; temporal exposure compensation from scene luminance. |
+| gpu.bloom | HDR → HDR, thresholded highlight bloom. |
 | gpu.tonemap | HDR → linear LDR; ACES/Reinhard modes, exposure. |
+| gpu.camera_tonemap | HDR → linear LDR; physical camera exposure and ACES/AgX. |
+| gpu.taa | Tone-mapped linear display color + normals/depth → temporally resolved linear display color. |
 | gpu.fxaa | Linear LDR → Linear LDR, spatial AA of the current frame. |
 | gpu.color_encode | Linear LDR → rgba8unorm/srgb_display. |
 | gpu.custom | Custom raster/compute pass with params.manifest and source_id. |
@@ -24,6 +28,53 @@ tangent plane and within the distance falloff; an unobstructed oblique plane
 must not darken itself. The eight screen offsets and strength remain the narrow
 built-in approximation, not a full physical occlusion model. See the
 [plane/halo regression and delivery](release-042-ssao-verification.md).
+
+To use physical camera exposure, connect `gpu.camera_tonemap` between the HDR
+color source and the LDR passes in an Engine render graph. Its settings are
+`f_number` (default 2.8), `shutter_seconds` (1/60), `iso` (400),
+`compensation_ev` (0), and `tone_curve` (0 for Narkowicz ACES, 1 for AgX Base).
+The graph inspector names the two curves and Engine can expose them to Project
+as a ready variant.
+One additional stop doubles exposure. The graph still encodes sRGB at its
+display output. Existing `gpu.tonemap` graphs keep their original exposure
+multiplier and tone curve. The saturation-based calibration follows
+[Filament's physical camera model](https://google.github.io/filament/Filament.md.html#imagingpipeline/physicallybasedcamera).
+AgX uses a [real-time approximation](https://github.com/mrdoob/three.js/blob/4993e3af579a27cec950401b523b6e796eab93ec/src/renderers/shaders/ShaderChunk/tonemapping_pars_fragment.glsl.js#L71-L154).
+
+Place `gpu.bloom` on the HDR color path before tone mapping. `threshold`
+and `knee` use scene-linear luminance (defaults 1 and 0.5). `intensity`
+scales energy added to nearby pixels (default 0.12). `radius_pixels` is the
+filter step rounded to whole pixels (default 3), and the outer taps reach
+twice that distance. An intensity of zero gives an exact copy of the input.
+
+`gpu.auto_exposure` meters a 16×16 grid of scene-linear samples and adapts
+exposure compensation in stops using their geometric mean. Place it on the
+HDR path before `gpu.camera_tonemap`. `target_luminance` defaults to 12.5,
+`adaptation_half_life` to 0.35 seconds, and `max_compensation_ev` to 12 stops
+in each direction. The first frame meters immediately. Subsequent submitted
+frames adapt smoothly, using the presentation clock while the scene time is
+stationary. Disabling the node, changing resolution or its input, and rewinding
+time reset its history. The Engine owns this pass's GPU history buffer.
+
+`gpu.taa` connects after tone mapping and before sRGB encoding. Its `normals`
+and `depth` inputs come from the same stock Forward or G-buffer pass. It
+reprojects a jittered camera sample into the prior frame using camera and
+rigid-object motion and checks history against linear depth. The resolve
+reconstructs the current sample around the unjittered pixel and clips history
+using the current neighborhood's color range and variance. Accumulating
+tone-mapped linear color preserves the coverage of bright subpixel detail
+through the exposure and tone curve. Subpixel reprojection uses Catmull–Rom
+when contributing samples in the wider history footprint agree in depth and
+uses bilinear reconstruction from depth-matched samples near disocclusions.
+`history_weight` defaults to 0.88. Blend
+pixels use current color and changed mesh topology contributes no history.
+Resizing, rewinding, switching the input or making a camera cut resets accumulation.
+
+The `temporal_graph` stock graph starts with TAA enabled and FXAA bypassed.
+To select the previous FXAA profile, bypass `gpu.taa` and enable the existing
+`gpu.fxaa` node. FXAA runs on tone-mapped color. Temporal raster samples use
+the ordinary resident geometry path. The integer-aligned resident GPU culling
+path remains available in frames without TAA.
 
 <a id="редактирование-в-engine"></a>
 
@@ -187,7 +238,7 @@ Requires Vulkan 1.3, dynamicRendering, a graphics+compute queue, host-visible co
 
 Buffer/Image receive an RAII owner immediately after the first Vulkan handle is created. Failure in memory selection/allocation, binding or image view creation releases already created parts. The native regression injects failures at intermediate stages, checks handle/device-memory balance and a subsequent successful GPU frame; it does not require deliberately exhausting video memory.
 
-Viewport images have one layer, samples=1; maximum 4096 on each axis and 4 million pixels. MSAA/resolve and temporal AA are deferred. The window shell owns the swapchain and samples the graph image. Explicit CPU and diagnostic output reads pixels synchronously.
+Viewport images have one layer, samples=1; maximum 4096 on each axis and 4 million pixels. MSAA/resolve is deferred. The window shell owns the swapchain and samples the graph image. Explicit CPU and diagnostic output reads pixels synchronously.
 
 Clear/copy commands address pass_id.output_name and execute after the producer in submission order. An invalid resource, incompatible copy or write after the first consumer is rejected. A portable Rust enabled override takes priority over params.enabled; disabling is allowed only with a compatible single-image bypass.
 

@@ -91,6 +91,16 @@
       ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r54-environment.ps1", "-Artifacts", "{artifacts}", "-ModelFixture", "{tools}/../../../../fixtures/khronos/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "-ReferenceFixture", "{tools}/../../../../fixtures/khronos-ibl/35f36a9a5469c6da73dc639fa3f013b11f8398d1", "-MaxOutsideFraction", "0.04"]
     ]
   },
+  "r55-temporal": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "render": "offscreen",
+    "artifacts": ["ModuleEngine.exe", "lighting-binary.json", "r55/temporal-report.json"],
+    "steps": [
+      ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "bench"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r52-lighting.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "-Benchmark", "R55-temporal"]
+    ]
+  },
   "window-graph": {
     "group": "gpu",
     "timeout_seconds": 5400,

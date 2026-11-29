@@ -22,6 +22,23 @@ impl Editor {
                 changed = true;
             }
         }
+        if node.module == "gpu.camera_tonemap" {
+            let old = params
+                .get("tone_curve")
+                .and_then(|value| value.as_f64())
+                .unwrap_or(0.);
+            let mut curve = old;
+            egui::ComboBox::from_id_salt("camera-tone-curve")
+                .selected_text(if curve == 1. { "AgX" } else { "ACES" })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut curve, 0., "ACES");
+                    ui.selectable_value(&mut curve, 1., "AgX");
+                });
+            if curve != old {
+                params["tone_curve"] = serde_json::json!(curve);
+                changed = true;
+            }
+        }
         let manifest = if node.module == "gpu.custom" {
             params.get("manifest").and_then(|v| {
                 serde_json::from_value::<module_engine_vulkan::PassManifest>(v.clone()).ok()
@@ -31,26 +48,35 @@ impl Editor {
         };
         if let Some(manifest) = &manifest {
             for name in &manifest.parameters {
-                if name == "mode" && node.module != "gpu.custom" {
+                if (name == "mode" && node.module != "gpu.custom")
+                    || (name == "tone_curve" && node.module == "gpu.camera_tonemap")
+                {
                     continue;
                 }
+                let spec = module_engine_vulkan::builtin_scalar(&node.module, name);
                 let mut value = params
                     .get(name)
                     .and_then(serde_json::Value::as_f64)
-                    .unwrap_or(1.0);
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut value)
-                            .speed(0.02)
-                            .prefix(format!("{name} = ")),
-                    )
-                    .changed()
-                {
+                    .unwrap_or_else(|| spec.map_or(1., |spec| spec.default));
+                let mut control = egui::DragValue::new(&mut value)
+                    .speed(if name == "shutter_seconds" {
+                        0.0005
+                    } else {
+                        0.02
+                    })
+                    .prefix(format!("{name} = "));
+                if let Some(spec) = spec {
+                    control = control.range(spec.min..=spec.max);
+                }
+                if ui.add(control).changed() {
                     params[name] = serde_json::json!(value);
                     changed = true;
                 }
             }
-            if node.module == "gpu.ssao" || node.module == "gpu.fxaa" {
+            if matches!(
+                node.module.as_str(),
+                "gpu.ssao" | "gpu.fxaa" | "gpu.taa" | "gpu.bloom" | "gpu.auto_exposure"
+            ) {
                 let mut enabled = params
                     .get("enabled")
                     .and_then(serde_json::Value::as_bool)
@@ -101,11 +127,10 @@ impl Editor {
                     self.set_custom_shader_template(&node.id, true);
                 }
             });
-        } else if ui.button("Replace with editable Custom HLSL").clicked()
-            && let (Some(source), Some(mut manifest)) = (
-                module_engine_vulkan::builtin_hlsl_source(&node.module),
-                module_engine_vulkan::builtin_manifest(&node.module),
-            )
+        } else if let (Some(source), Some(mut manifest)) = (
+            module_engine_vulkan::builtin_hlsl_source(&node.module),
+            module_engine_vulkan::builtin_manifest(&node.module),
+        ) && ui.button("Replace with editable Custom HLSL").clicked()
         {
             if manifest.stage == "raster" {
                 manifest.vertex_entry = Some("mainVS".into());
@@ -119,6 +144,14 @@ impl Editor {
                 .shader_sources
                 .insert(key.clone(), source.into());
             if let Some(target) = self.graph_mut().nodes.iter_mut().find(|n| n.id == node.id) {
+                for parameter in &manifest.parameters {
+                    if target.params.get(parameter).is_none()
+                        && let Some(spec) =
+                            module_engine_vulkan::builtin_scalar(&target.module, parameter)
+                    {
+                        target.params[parameter] = serde_json::json!(spec.default);
+                    }
+                }
                 target.module = "gpu.custom".into();
                 target.params["source_id"] = serde_json::json!(key);
                 target.params["manifest"] = serde_json::to_value(manifest).unwrap();
