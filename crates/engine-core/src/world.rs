@@ -12,11 +12,12 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const RENDER_COMPONENTS: [&str; 4] = [
+const RENDER_COMPONENTS: [&str; 5] = [
     "mesh",
     "material",
     crate::MATERIAL_ASSET_COMPONENT,
     crate::LIGHT_COMPONENT,
+    crate::LIGHT_SHADOWS_COMPONENT,
 ];
 
 /// Identifies built-in world storage or a separately registered source provider.

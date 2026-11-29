@@ -159,7 +159,13 @@ float3 shadeClustered(float3 base, ShadedSurface surface, float3 view, float3 wo
     for (uint id = 0; id < counts.w; ++id) {
         uint row = lightRow(id);
         float3 light = -lightData[row + 2].xyz;
-        direct += punctualBrdf(prepared, light, saturate(dot(surface.normal, light))) * lightData[row + 1].rgb;
+        float NoL = saturate(dot(surface.normal, light));
+        if (NoL <= 0.0) continue;
+        float3 energy = lightData[row + 1].rgb;
+#ifdef MODULE_ENGINE_SHADOW_ATLAS
+        energy *= sunShadow(id, world, depth);
+#endif
+        direct += punctualBrdf(prepared, light, NoL) * energy;
     }
 
     uint offset = lightPixelOffset(pixel, depth, nearZ, farZ);
@@ -168,7 +174,8 @@ float3 shadeClustered(float3 base, ShadedSurface surface, float3 view, float3 wo
         while (remaining != 0u) {
             uint bit = firstbitlow(remaining);
             remaining &= remaining - 1u;
-            uint row = lightRow(counts.w + word * 32u + bit);
+            uint id = counts.w + word * 32u + bit;
+            uint row = lightRow(id);
             float4 source = lightData[row];
             float3 direction = source.xyz - world;
             float distanceSq = dot(direction, direction);
@@ -186,6 +193,10 @@ float3 shadeClustered(float3 base, ShadedSurface surface, float3 view, float3 wo
                 float angle = saturate((dot(-light, cone.xyz) - cone.w) / (energy.w - cone.w));
                 falloff *= angle * angle;
             }
+#ifdef MODULE_ENGINE_SHADOW_ATLAS
+            if (falloff <= 0.0) continue;
+            falloff *= localShadow(id, world, light, energy.w >= 0.0);
+#endif
             direct += punctualBrdf(prepared, light, NoL) * (energy.rgb * falloff);
         }
     }

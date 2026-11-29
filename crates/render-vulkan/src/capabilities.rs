@@ -18,6 +18,8 @@ pub struct DeviceCapabilities {
     pub material_block_compression: bool,
     pub clustered_indexed_materials: bool,
     pub clustered_resident_scene: bool,
+    pub shadowed_indexed_materials: bool,
+    pub shadowed_resident_scene: bool,
     pub resident_scene: bool,
     pub gpu_frustum_culling: bool,
     pub hiz_occlusion_culling: bool,
@@ -149,6 +151,15 @@ impl DeviceCapabilities {
                 )
             }
             .is_ok();
+        let clustered_indexed_materials = bindless_materials
+            && limits.max_per_stage_descriptor_storage_buffers >= 4
+            && limits.max_descriptor_set_storage_buffers >= 4
+            && limits.max_per_stage_resources >= MATERIAL_IMAGE_COUNT + 5;
+        let clustered_resident_scene = resident_scene
+            && limits.max_per_stage_descriptor_storage_buffers >= 5
+            && limits.max_descriptor_set_storage_buffers >= 9
+            && limits.max_per_stage_resources >= MATERIAL_IMAGE_COUNT + 5;
+        let shadow_descriptor_space = supports_indexed_shadow_descriptors(limits);
         Some(Self {
             tier_a,
             tier_b: tier_a && mesh.task_shader != 0 && mesh.mesh_shader != 0,
@@ -160,14 +171,10 @@ impl DeviceCapabilities {
             synchronization2,
             bindless_materials,
             material_block_compression,
-            clustered_indexed_materials: bindless_materials
-                && limits.max_per_stage_descriptor_storage_buffers >= 4
-                && limits.max_descriptor_set_storage_buffers >= 4
-                && limits.max_per_stage_resources >= MATERIAL_IMAGE_COUNT + 5,
-            clustered_resident_scene: resident_scene
-                && limits.max_per_stage_descriptor_storage_buffers >= 5
-                && limits.max_descriptor_set_storage_buffers >= 9
-                && limits.max_per_stage_resources >= MATERIAL_IMAGE_COUNT + 5,
+            clustered_indexed_materials,
+            clustered_resident_scene,
+            shadowed_indexed_materials: clustered_indexed_materials && shadow_descriptor_space,
+            shadowed_resident_scene: clustered_resident_scene && shadow_descriptor_space,
             resident_scene,
             gpu_frustum_culling,
             hiz_occlusion_culling,
@@ -198,6 +205,13 @@ impl DeviceCapabilities {
     }
 }
 
+fn supports_indexed_shadow_descriptors(limits: vk::PhysicalDeviceLimits) -> bool {
+    // Transparent shading samples opaque depth as well as the shadow atlas.
+    limits.max_per_stage_descriptor_sampled_images >= MATERIAL_IMAGE_COUNT + 2
+        && limits.max_descriptor_set_sampled_images >= MATERIAL_IMAGE_COUNT + 2
+        && limits.max_per_stage_resources >= MATERIAL_IMAGE_COUNT + 7
+}
+
 fn async_compute_queue(
     graphics_family: u32,
     families: &[vk::QueueFamilyProperties],
@@ -218,6 +232,36 @@ fn async_compute_queue(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shadows_reserve_overlapping_fragment_descriptor_limits() {
+        let count = MATERIAL_IMAGE_COUNT;
+        let limits = vk::PhysicalDeviceLimits {
+            max_per_stage_descriptor_sampled_images: count + 2,
+            max_descriptor_set_sampled_images: count + 2,
+            max_per_stage_resources: count + 7,
+            ..Default::default()
+        };
+        assert!(supports_indexed_shadow_descriptors(limits));
+        assert!(!supports_indexed_shadow_descriptors(
+            vk::PhysicalDeviceLimits {
+                max_per_stage_descriptor_sampled_images: count + 1,
+                ..limits
+            }
+        ));
+        assert!(!supports_indexed_shadow_descriptors(
+            vk::PhysicalDeviceLimits {
+                max_descriptor_set_sampled_images: count + 1,
+                ..limits
+            }
+        ));
+        assert!(!supports_indexed_shadow_descriptors(
+            vk::PhysicalDeviceLimits {
+                max_per_stage_resources: count + 6,
+                ..limits
+            }
+        ));
+    }
 
     #[test]
     fn selects_a_distinct_compute_queue_when_available() {
