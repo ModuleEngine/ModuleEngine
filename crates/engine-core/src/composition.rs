@@ -170,7 +170,11 @@ impl CompositionContext {
             if connected.contains("render.vulkan")
                 && document.schema_version >= crate::ENGINE_LOCK_DOCUMENT_VERSION
             {
-                for name in [crate::MATERIAL_ASSET_COMPONENT, crate::LIGHT_COMPONENT] {
+                for name in [
+                    crate::MATERIAL_ASSET_COMPONENT,
+                    crate::LIGHT_COMPONENT,
+                    crate::LIGHT_SHADOWS_COMPONENT,
+                ] {
                     if document
                         .engine_lock
                         .as_ref()

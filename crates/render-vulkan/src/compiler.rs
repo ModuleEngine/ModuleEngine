@@ -607,7 +607,13 @@ pub fn precompile_graph_at(
                 clustered_lights: true,
                 ..pass.clone()
             });
-            std::iter::once(pass.clone()).chain(clustered)
+            let shadowed = clustered.as_ref().map(|pass| Pass {
+                shadow_atlas: true,
+                ..pass.clone()
+            });
+            std::iter::once(pass.clone())
+                .chain(clustered)
+                .chain(shadowed)
         })
     {
         let pass = &pass;
@@ -664,6 +670,10 @@ pub fn precompile_graph_at(
         let shader = compile_hlsl_at(root, source, entry, profile)?;
         verify_light_grid(&shader.words)?;
         jobs.insert(shader_key(root, source, entry, profile)?, shader.words);
+        for (source, entry, profile) in crate::vulkan::shadows::SHADERS {
+            let shader = compile_hlsl_at(root, source, entry, profile)?;
+            jobs.insert(shader_key(root, source, entry, profile)?, shader.words);
+        }
     }
     if plan.passes.iter().any(Pass::resident_geometry) {
         let resident = crate::vulkan::resident::VERTEX_SHADER;
@@ -702,6 +712,14 @@ pub(crate) fn compatibility_source(pass: &Pass) -> std::borrow::Cow<'_, str> {
     } else {
         ""
     };
+    let shadows = if pass.shadow_atlas {
+        concat!(
+            "#define MODULE_ENGINE_SHADOW_ATLAS 1\n",
+            include_str!("../../../assets/gpu/shadow_surface.hlsli")
+        )
+    } else {
+        ""
+    };
     if pass.surface_materials() {
         let (define, source) = if pass.transparency() {
             (
@@ -717,13 +735,13 @@ pub(crate) fn compatibility_source(pass: &Pass) -> std::borrow::Cow<'_, str> {
             ("", pass.source.as_str())
         };
         format!(
-            "{lighting}\n#define MODULE_ENGINE_SURFACE_MATERIALS 1\n{define}{}\n{source}",
+            "{lighting}\n{shadows}\n#define MODULE_ENGINE_SURFACE_MATERIALS 1\n{define}{}\n{source}",
             include_str!("../../../assets/gpu/surface_material.hlsli"),
         )
         .into()
     } else if pass.reads_surface_materials() {
         format!(
-            "{lighting}\n#define MODULE_ENGINE_DEFERRED_SURFACE 1\n{}\n{}",
+            "{lighting}\n{shadows}\n#define MODULE_ENGINE_DEFERRED_SURFACE 1\n{}\n{}",
             include_str!("../../../assets/gpu/surface_material.hlsli"),
             pass.source,
         )
@@ -767,12 +785,18 @@ pub(crate) fn verify_bindless_shader(pass: &Pass, words: &[u32]) -> Result<(), S
     } else {
         SceneDescriptors::Bindless
     };
-    verify_scene_descriptors(&pass.id, words, descriptors, pass.clustered_lights)
+    verify_scene_descriptors(
+        &pass.id,
+        words,
+        descriptors,
+        pass.clustered_lights,
+        pass.shadow_atlas,
+    )
 }
 
 #[cfg(feature = "bench")]
 pub(crate) fn verify_meshlet_fragment(pass: &Pass, words: &[u32]) -> Result<(), ShaderError> {
-    verify_scene_descriptors(&pass.id, words, SceneDescriptors::Bindless, false)
+    verify_scene_descriptors(&pass.id, words, SceneDescriptors::Bindless, false, false)
 }
 
 pub(crate) fn verify_resident_vertex(words: &[u32], culling: bool) -> Result<(), ShaderError> {
@@ -781,11 +805,17 @@ pub(crate) fn verify_resident_vertex(words: &[u32], culling: bool) -> Result<(),
     } else {
         SceneDescriptors::Resident
     };
-    verify_scene_descriptors("resident vertex", words, descriptors, false)
+    verify_scene_descriptors("resident vertex", words, descriptors, false, false)
 }
 
 pub(crate) fn verify_light_grid(words: &[u32]) -> Result<(), ShaderError> {
-    verify_scene_descriptors("cluster lights", words, SceneDescriptors::LightGrid, true)
+    verify_scene_descriptors(
+        "cluster lights",
+        words,
+        SceneDescriptors::LightGrid,
+        true,
+        false,
+    )
 }
 
 fn verify_scene_descriptors(
@@ -793,6 +823,7 @@ fn verify_scene_descriptors(
     words: &[u32],
     descriptors: SceneDescriptors,
     clustered: bool,
+    shadow_atlas: bool,
 ) -> Result<(), ShaderError> {
     let mut bindings = BTreeMap::new();
     let mut sets = BTreeMap::new();
@@ -852,6 +883,9 @@ fn verify_scene_descriptors(
             };
             read_only_rows.contains(element).then_some(*rows)
         };
+        if shadow_atlas && set == 0 && binding == crate::vulkan::shadows::SHADOW_BINDING {
+            return sampled_float(opcode, operands);
+        }
         if clustered && set == 0 && matches!(binding, 8 | 9) {
             if binding == 9 && matches!(descriptors, SceneDescriptors::LightGrid) {
                 let (12, 30, [rows]) = (storage, opcode, operands) else {
@@ -963,6 +997,9 @@ fn verify_scene_descriptors(
     if clustered {
         expected.extend([(0, 8), (0, 9)]);
     }
+    if shadow_atlas {
+        expected.insert((0, crate::vulkan::shadows::SHADOW_BINDING));
+    }
     let expected_locals = match descriptors {
         SceneDescriptors::DeferredLighting => Some([8, 8, 1]),
         SceneDescriptors::LightGrid => Some([32, 1, 1]),
@@ -984,7 +1021,13 @@ fn verify_scene_descriptors(
 
 pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<(), ShaderError> {
     if !vertex && pass.clustered_lights && pass.reads_surface_materials() {
-        return verify_scene_descriptors(&pass.id, words, SceneDescriptors::DeferredLighting, true);
+        return verify_scene_descriptors(
+            &pass.id,
+            words,
+            SceneDescriptors::DeferredLighting,
+            true,
+            pass.shadow_atlas,
+        );
     }
     if !vertex && pass.surface_materials() {
         let descriptor = if pass.transparency() {
@@ -992,7 +1035,13 @@ pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<
         } else {
             SceneDescriptors::AtlasSurface
         };
-        return verify_scene_descriptors(&pass.id, words, descriptor, pass.clustered_lights);
+        return verify_scene_descriptors(
+            &pass.id,
+            words,
+            descriptor,
+            pass.clustered_lights,
+            pass.shadow_atlas,
+        );
     }
     let mut bindings = BTreeMap::new();
     let mut sets = BTreeMap::new();
