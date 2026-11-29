@@ -78,13 +78,19 @@ async function verifyCheckpointLabel(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
   try {
     await page.goto(url);
-    const gap = await page.locator('.node[data-k="g05"]').evaluate(async checkpoint => {
+    const { status, gaps } = await page.locator('.node[data-k="g05"]').evaluate(async checkpoint => {
       await document.fonts.ready;
-      const label = checkpoint.querySelector('.id').getBoundingClientRect();
-      const tag = checkpoint.querySelector('.tag').getBoundingClientRect();
-      return tag.left - label.right;
+      const badge = checkpoint.querySelector('.tag');
+      const tag = badge.getBoundingClientRect();
+      const gaps = Array.from(checkpoint.querySelectorAll('.id, .ttl'), text => {
+        const label = text.getBoundingClientRect();
+        return Math.max(tag.left - label.right, label.left - tag.right,
+                        tag.top - label.bottom, label.top - tag.bottom);
+      });
+      return { status: badge.textContent, gaps };
     }, undefined, { timeout: 5000 });
-    assert.ok(gap > 0, `0.5 checkpoint label overlaps its status tag (gap: ${gap}px)`);
+    assert.ok(status.trim(), '0.5 checkpoint must display its status');
+    assert.ok(gaps.every(gap => gap > 0), `0.5 checkpoint label overlaps ${status} (gaps: ${gaps}px)`);
   } finally {
     await page.close();
   }
