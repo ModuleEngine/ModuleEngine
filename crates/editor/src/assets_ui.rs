@@ -122,9 +122,6 @@ pub enum BrowserAction {
     NewMaterial {
         path: String,
     },
-    OpenMaterial {
-        id: String,
-    },
     SaveMaterial {
         id: String,
         expected_hash: String,
@@ -214,6 +211,8 @@ pub struct BrowserState {
     preview_requests: BTreeSet<String>,
     /// Last frame hit targets, useful for the host's deterministic UI diagnostics.
     pub hit_targets: BTreeMap<String, Rect>,
+    #[cfg(feature = "verification")]
+    pub(super) material_capture_target: Option<Rect>,
 }
 impl Default for BrowserState {
     fn default() -> Self {
@@ -230,6 +229,8 @@ impl Default for BrowserState {
             dialog: None,
             preview_requests: BTreeSet::new(),
             hit_targets: BTreeMap::new(),
+            #[cfg(feature = "verification")]
+            material_capture_target: None,
         }
     }
 }
@@ -270,9 +271,14 @@ impl BrowserState {
         folders: &[String],
         trash: &[TrashTile],
         busy: bool,
+        mut material_details: impl FnMut(&mut egui::Ui, &AssetTile) -> Option<BrowserAction>,
     ) -> Vec<BrowserAction> {
         let mut actions = vec![];
         self.hit_targets.clear();
+        #[cfg(feature = "verification")]
+        {
+            self.material_capture_target = None;
+        }
         let folders = all_folders(assets, folders);
         if !folders.contains(&self.folder) {
             self.folder = String::new();
@@ -326,11 +332,18 @@ impl BrowserState {
                 self.trash_ui(ui, trash, &mut actions);
             } else {
                 self.search_ui(ui);
-                self.breadcrumb_ui(ui);
+                self.breadcrumb_ui(ui, self.selected_material(assets));
                 let wide = ui.available_width() >= 840.0;
                 let medium = ui.available_width() >= 480.0;
                 let height = ui.available_height().max(80.0);
-                if medium {
+                if !wide && self.show_details && self.selected_material(assets) {
+                    egui::ScrollArea::vertical()
+                        .id_salt("asset-material-details")
+                        .max_height(height)
+                        .show(ui, |ui| {
+                            self.details_ui(ui, assets, &mut actions, &mut material_details)
+                        });
+                } else if medium {
                     ui.horizontal_top(|ui| {
                         let folder_width = if wide { 200.0 } else { 160.0 };
                         ui.allocate_ui_with_layout(
@@ -363,7 +376,7 @@ impl BrowserState {
                                     },
                                     &mut actions,
                                 );
-                                if !wide && self.show_details {
+                                if !wide && self.show_details && !self.selected_material(assets) {
                                     ui.separator();
                                     egui::CollapsingHeader::new("Selected asset")
                                         .default_open(true)
@@ -375,8 +388,8 @@ impl BrowserState {
                                                     self.details_ui(
                                                         ui,
                                                         assets,
-                                                        &folders,
                                                         &mut actions,
+                                                        &mut material_details,
                                                     )
                                                 });
                                         });
@@ -394,7 +407,7 @@ impl BrowserState {
                                         .id_salt("asset-details")
                                         .max_height(height)
                                         .show(ui, |ui| {
-                                            self.details_ui(ui, assets, &folders, &mut actions)
+                                            self.details_ui(ui, assets, &mut actions, &mut material_details)
                                         });
                                 },
                             );
@@ -424,12 +437,12 @@ impl BrowserState {
                         },
                         &mut actions,
                     );
-                    if self.show_details {
+                    if self.show_details && !self.selected_material(assets) {
                         ui.separator();
                         egui::ScrollArea::vertical()
                             .id_salt("asset-details-compact")
                             .max_height((height * 0.4).max(60.0))
-                            .show(ui, |ui| self.details_ui(ui, assets, &folders, &mut actions));
+                            .show(ui, |ui| self.details_ui(ui, assets, &mut actions, &mut material_details));
                     }
                 }
             }
@@ -467,7 +480,7 @@ impl BrowserState {
             ui.selectable_value(&mut self.grid, false, "List");
         });
     }
-    fn breadcrumb_ui(&mut self, ui: &mut egui::Ui) {
+    fn breadcrumb_ui(&mut self, ui: &mut egui::Ui, material_selected: bool) {
         use crate::app::editor_ui::{self, Icon};
         let current = self.folder.clone();
         let compact = ui.available_width() < 840.;
@@ -489,7 +502,15 @@ impl BrowserState {
                 if let Some(root)=&self.project_root && ui.button("Copy absolute folder path").clicked(){ui.ctx().copy_text(root.join(&current).display().to_string());ui.close();}
                 ui.label("Folder paths are not asset references.");
             });
-            if compact {ui.toggle_value(&mut self.show_details,"Details");}
+            if compact {
+                if material_selected && self.show_details {
+                    if ui.button("Back to files").clicked() {
+                        self.show_details = false;
+                    }
+                } else {
+                    ui.toggle_value(&mut self.show_details, "Details");
+                }
+            }
         });
     }
     fn folder_tree(
@@ -776,10 +797,34 @@ impl BrowserState {
                 AssetKind::Texture =>
                     "Drag onto an object in Scene or into Inspector to assign a texture.",
                 AssetKind::Environment => "Select this panorama in the Environment component.",
-                AssetKind::Material => "Assign through Surface Material in Inspector.",
+                AssetKind::Material =>
+                    "Select to edit in Details. Assign through Surface Material in Inspector.",
                 _ => "Select a file to view details and usages.",
             }
         ));
+        #[cfg(feature = "verification")]
+        if asset.path == "assets/Helmet surface.material"
+            && std::env::var_os("MODULE_ENGINE_CAPTURE_MATERIAL").is_some()
+        {
+            if response.enabled() && response.interact_rect.is_positive() {
+                self.material_capture_target = Some(response.interact_rect);
+            }
+            let (button_event, cursor) = response.ctx.input(|input| {
+                (
+                    input.pointer.primary_pressed() || input.pointer.primary_released(),
+                    input.pointer.interact_pos(),
+                )
+            });
+            if button_event {
+                eprintln!(
+                    "Material Details diagnostic: tile {:?}, cursor {cursor:?}, hovered {}, enabled {}, clicked {}",
+                    response.rect,
+                    response.hovered(),
+                    response.enabled(),
+                    response.clicked()
+                );
+            }
+        }
         if response.double_clicked() && asset.kind == AssetKind::Scene {
             actions.push(BrowserAction::Scene {
                 asset: asset.id.clone(),
@@ -787,24 +832,36 @@ impl BrowserState {
             });
         }
         if response.clicked() {
-            self.selected = Some(asset.id.clone());
-            actions.push(BrowserAction::Select {
-                id: asset.id.clone(),
-            });
-            self.request_preview(asset, actions);
+            self.select_asset(asset, actions);
         }
         response.dnd_set_drag_payload(asset.drag());
         response.context_menu(|ui| {
             if ui.button("Select").clicked() {
-                self.selected = Some(asset.id.clone());
-                actions.push(BrowserAction::Select {
-                    id: asset.id.clone(),
-                });
-                self.request_preview(asset, actions);
+                self.select_asset(asset, actions);
                 ui.close();
             }
             self.file_commands(ui, asset, true, actions);
         });
+    }
+    fn select_asset(&mut self, asset: &AssetTile, actions: &mut Vec<BrowserAction>) {
+        self.selected = Some(asset.id.clone());
+        if asset.kind == AssetKind::Material {
+            self.show_details = true;
+        }
+        actions.push(BrowserAction::Select {
+            id: asset.id.clone(),
+        });
+        self.request_preview(asset, actions);
+    }
+
+    fn selected_asset<'a>(&self, assets: &'a [AssetTile]) -> Option<&'a AssetTile> {
+        let selected = self.selected.as_ref()?;
+        assets.iter().find(|asset| &asset.id == selected)
+    }
+
+    fn selected_material(&self, assets: &[AssetTile]) -> bool {
+        self.selected_asset(assets)
+            .is_some_and(|asset| asset.kind == AssetKind::Material)
     }
     fn request_preview(&mut self, asset: &AssetTile, actions: &mut Vec<BrowserAction>) {
         if asset.kind.can_preview()
@@ -867,19 +924,6 @@ impl BrowserState {
             return;
         }
 
-        if asset.kind == AssetKind::Material
-            && ui
-                .add_enabled(!asset.protected, egui::Button::new("Edit material…"))
-                .clicked()
-        {
-            actions.push(BrowserAction::OpenMaterial {
-                id: asset.id.clone(),
-            });
-            if popup {
-                ui.close();
-            }
-        }
-
         let rename = ui.add_enabled(!asset.protected, egui::Button::new("Rename…"));
         self.hit_targets.insert("rename".into(), rename.rect);
         if rename.clicked() {
@@ -933,19 +977,19 @@ impl BrowserState {
         &mut self,
         ui: &mut egui::Ui,
         assets: &[AssetTile],
-        _folders: &BTreeSet<String>,
         actions: &mut Vec<BrowserAction>,
+        material_details: &mut impl FnMut(&mut egui::Ui, &AssetTile) -> Option<BrowserAction>,
     ) {
-        let Some(asset) = self
-            .selected
-            .as_ref()
-            .and_then(|id| assets.iter().find(|asset| &asset.id == id))
-        else {
+        let Some(asset) = self.selected_asset(assets) else {
             ui.weak("Select an asset to view its details.");
             return;
         };
-        ui.strong(asset.name());
+        ui.add(egui::Label::new(egui::RichText::new(asset.name()).strong()).truncate())
+            .on_hover_text(asset.name());
         ui.label(asset.kind.label());
+        if asset.kind == AssetKind::Material {
+            actions.extend(material_details(ui, asset));
+        }
         if asset.kind.can_preview() {
             if ui.is_enabled() {
                 self.request_preview(asset, actions);
@@ -963,7 +1007,8 @@ impl BrowserState {
                 ui.weak("Preview loading…");
             }
         }
-        ui.label(&asset.path);
+        ui.add(egui::Label::new(&asset.path).truncate())
+            .on_hover_text(&asset.path);
         ui.label(asset_size(asset));
         for (name, value) in &asset.metadata {
             ui.label(format!("{name}: {value}"));
@@ -1426,7 +1471,7 @@ mod tests {
             ..Default::default()
         };
         ctx.run_ui(input, |ui| {
-            actions = state.ui(ui, assets, &[], &[], busy);
+            actions = state.ui(ui, assets, &[], &[], busy, |_, _| None);
         })
         .drop_without_applying_deltas();
         actions
@@ -1638,7 +1683,7 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                let _ = state.ui(ui, &assets, &[], &[], false);
+                let _ = state.ui(ui, &assets, &[], &[], false, |_, _| None);
             },
         );
         let center = state.hit_targets["asset:a"].center();
@@ -1670,7 +1715,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    state.ui(ui, &assets, &[], &[], false);
+                    state.ui(ui, &assets, &[], &[], false, |_, _| None);
                 },
             )
             .drop_without_applying_deltas();
@@ -1682,7 +1727,7 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                state.ui(ui, &assets, &[], &[], false);
+                state.ui(ui, &assets, &[], &[], false, |_, _| None);
             },
         );
         let visible_name_count = output
@@ -1725,7 +1770,7 @@ mod tests {
             ..Default::default()
         };
         let output = ctx.run_ui(input(vec![]), |ui| {
-            let _ = state.ui(ui, &assets, &folders, &[], false);
+            let _ = state.ui(ui, &assets, &folders, &[], false, |_, _| None);
         });
         let model_rect = state.hit_targets["asset:model"];
         let image_rect = state.hit_targets["asset:image"];
@@ -1754,7 +1799,7 @@ mod tests {
         let folder_center = models.center();
         output.drop_without_applying_deltas();
         ctx.run_ui(input(click(folder_center)), |ui| {
-            let _ = state.ui(ui, &assets, &folders, &[], false);
+            let _ = state.ui(ui, &assets, &folders, &[], false, |_, _| None);
         })
         .drop_without_applying_deltas();
         assert_eq!(state.folder, "assets/models");
@@ -1777,7 +1822,7 @@ mod tests {
                         events,
                         ..Default::default()
                     },
-                    |ui| actions = state.ui(ui, &assets, &folders, &[], busy),
+                    |ui| actions = state.ui(ui, &assets, &folders, &[], busy, |_, _| None),
                 )
                 .drop_without_applying_deltas();
                 (actions, state.hit_targets.clone())

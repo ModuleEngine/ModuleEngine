@@ -1,7 +1,7 @@
 //! Cached asset service adapter and asynchronous, renderer-independent thumbnails.
 //! Files are scanned at explicit synchronization boundaries, never every UI frame.
 use crate::assets_ui::{AssetKind, AssetTile, BrowserAction, BrowserState, TrashTile};
-use crate::material_asset_ui::MaterialDraft;
+use crate::material_asset_ui::MaterialDetails;
 use eframe::egui;
 use module_engine_content::ContentLibrary;
 use module_engine_core::{
@@ -93,9 +93,26 @@ pub struct AssetsWorkbench {
     scan_needed: bool,
     usages_dirty: bool,
     pub error: Option<String>,
-    material_draft: Option<MaterialDraft>,
+    materials: BTreeMap<(String, u64), MaterialDetails>,
 }
 impl AssetsWorkbench {
+    #[cfg(feature = "verification")]
+    pub(super) fn capture_material_target(&self) -> Option<egui::Rect> {
+        if self.scan.is_some() {
+            return None;
+        }
+        self.browsers
+            .values()
+            .find_map(|browser| browser.material_capture_target)
+    }
+
+    #[cfg(feature = "verification")]
+    pub(super) fn capture_material_details(
+        &self,
+    ) -> Option<crate::material_asset_ui::MaterialDetailsCapture> {
+        self.materials.values().find_map(|details| details.capture)
+    }
+
     pub(super) fn reveal_source(&mut self, key: (String, u64), id: &str, path: &str) {
         let browser = self.browsers.entry(key).or_default();
         browser.selected = Some(id.into());
@@ -302,6 +319,7 @@ impl AssetsWorkbench {
             .is_some_and(|previous| previous != root)
         {
             self.browsers.clear();
+            self.materials.clear();
         }
         self.invalidate();
         self.tiles = tiles;
@@ -416,6 +434,7 @@ impl AssetsWorkbench {
                 .is_some_and(|previous| previous != root)
             {
                 self.browsers.clear();
+                self.materials.clear();
             }
             self.invalidate();
             self.tiles = catalog.tiles;
@@ -714,7 +733,7 @@ impl super::Editor {
             ui.weak("Apply or discard Project File changes before working with assets.");
         }
         let key = (self.workspace_key(), pane_id);
-        let browser = self.assets.browsers.entry(key).or_default();
+        let browser = self.assets.browsers.entry(key.clone()).or_default();
         browser.project_root = Some(canonical.clone());
         let mut visible_tiles = self.assets.tiles.clone();
         if let Some(game) = &self.document.game {
@@ -747,43 +766,38 @@ impl super::Editor {
                 }
             }
         }
+        let material_details = &mut self.assets.materials;
+        let disabled = busy || self.assets.scan.is_some();
+        let mut showing_material = false;
         let actions = browser.ui(
             ui,
             &visible_tiles,
             &self.assets.folders,
             &self.assets.trash,
-            busy || self.assets.scan.is_some(),
+            disabled,
+            |ui, asset| {
+                showing_material = true;
+                let details = material_details
+                    .entry(key.clone())
+                    .or_insert_with(|| MaterialDetails::new(&canonical, &backend_root));
+                if !details.matches(&canonical, &backend_root) {
+                    *details = MaterialDetails::new(&canonical, &backend_root);
+                }
+                details.ui(ui, asset, &self.document, &visible_tiles, disabled)
+            },
         );
+        if !showing_material && let Some(details) = material_details.get_mut(&key) {
+            details.hide();
+        }
         for action in actions {
             match action {
                 BrowserAction::Select { .. } => {}
-                BrowserAction::OpenMaterial { id } => {
-                    match MaterialDraft::open(&canonical, &self.document, id) {
-                        Ok(draft) => self.assets.material_draft = Some(draft),
-                        Err(error) => self.assets.error = Some(error),
-                    }
-                }
                 BrowserAction::Preview { id } => {
                     if let Err(error) = self.assets.queue_preview(&id, &self.document) {
                         self.assets.error = Some(error);
                     }
                 }
                 action => self.request_asset_action(action, ui.ctx()),
-            }
-        }
-        if let Some(mut draft) = self.assets.material_draft.take() {
-            let (keep, action) = draft.ui(
-                ui.ctx(),
-                &canonical,
-                &self.document,
-                &self.assets.tiles,
-                busy,
-            );
-            if keep {
-                self.assets.material_draft = Some(draft);
-            }
-            if let Some(action) = action {
-                self.request_asset_action(action, ui.ctx());
             }
         }
     }

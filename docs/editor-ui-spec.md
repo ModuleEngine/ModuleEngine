@@ -234,6 +234,10 @@ hover as the only way to discover a critical error or destructive consequence.
 Coordinates below are relative to the **image content rectangle**, after the
 32-point pane header. They do not reserve another full-width Scene tool row.
 
+With Play stopped, edit a Light component in Scene Inspector. The accepted
+value updates the authored Scene preview. Use **Frame timings** in Game to see
+the GPU cost of each measured pass of the displayed frame.
+
 | Group | Geometry and placement |
 | --- | --- |
 | Transform rail | Left/top inset 8; width 44 = padding 4 + hit box 36 + padding 4. Three buttons, gap 4: total height 124. Glyphs 20, vertically centred. |
@@ -349,6 +353,9 @@ Address/breadcrumb row height 32. Details start at 240 and can collapse.
 Below Assets width 640, collapse the details region first and offer its explicit
 Details command. If tree and content still cannot fit, use one column with a
 Folders/back route. Search/filter, current folder and selection stay visible.
+Click a material once to show its editable properties and sphere in Details.
+In a compact Assets pane this opens Details in place of the file list and
+**Back to files** returns to browsing.
 Breadcrumb overflow preserves root/current folder; hidden middle segments go
 into a menu. Address display and copy use the same canonical current location.
 Relative/absolute format and switching gesture remain the open product choices

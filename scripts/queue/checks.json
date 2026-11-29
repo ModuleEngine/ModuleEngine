@@ -61,6 +61,17 @@
       ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r5-materials.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/khronos/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea"]
     ]
   },
+  "r56-material-details": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "interactive": true,
+    "render": "window",
+    "artifacts": ["full/ModuleEngine.exe", "material-binaries.json", "material-details/before.png", "material-details/open.png", "material-details/compact.png", "material-details/edit.png", "material-details/apply.png", "material-details/saved/applied-report.json", "material-details/saved/applied-player/Player.exe"],
+    "steps": [
+      ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r5-materials.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/khronos/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "-MaterialDetails"]
+    ]
+  },
   "r52-lighting": {
     "group": "gpu",
     "timeout_seconds": 7200,
