@@ -4197,6 +4197,25 @@ mod tests {
         }
     }
 
+    fn click_library_module(
+        editor: &mut Editor,
+        ctx: &egui::Context,
+        graph_id: u64,
+        query: &str,
+        label: &str,
+    ) {
+        editor.module_search.clear();
+        let frame = authoring_frame(editor, ctx, graph_id, vec![]);
+        let search = text_center(&frame, "Search modules");
+        frame.drop_without_applying_deltas();
+        click_authoring(editor, ctx, graph_id, search);
+        let frame = authoring_frame(editor, ctx, graph_id, vec![egui::Event::Text(query.into())]);
+        let add = text_center(&frame, label);
+        frame.drop_without_applying_deltas();
+        assert_eq!(editor.module_search, query);
+        click_authoring(editor, ctx, graph_id, add);
+    }
+
     fn wait_for_preview(editor: &mut Editor) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
         while editor.preview_builder.is_pending() {
@@ -4265,10 +4284,13 @@ mod tests {
         editor.graph_path.clear(); // the palette's independent pane is at root
         editor.reconcile_library_graph();
         let ctx = egui::Context::default();
-        let output = authoring_frame(&mut editor, &ctx, graph_id, vec![]);
-        let add = text_center(&output, "+ Anti-aliasing (FXAA)");
-        output.drop_without_applying_deltas();
-        click_authoring(&mut editor, &ctx, graph_id, add);
+        click_library_module(
+            &mut editor,
+            &ctx,
+            graph_id,
+            "FXAA",
+            "+ Anti-aliasing (FXAA)",
+        );
         let pass = editor.engine_panes[&graph_id]
             .graph_canvas
             .selected
@@ -4382,10 +4404,13 @@ mod tests {
         ];
         editor.delete_engine_node("ao");
         editor.graph_path.clear();
-        let output = authoring_frame(&mut editor, &ctx, graph_id, vec![]);
-        let add = text_center(&output, "+ Ambient occlusion (SSAO)");
-        output.drop_without_applying_deltas();
-        click_authoring(&mut editor, &ctx, graph_id, add);
+        click_library_module(
+            &mut editor,
+            &ctx,
+            graph_id,
+            "SSAO",
+            "+ Ambient occlusion (SSAO)",
+        );
         let ao = editor.engine_panes[&graph_id]
             .graph_canvas
             .selected
@@ -4517,10 +4542,13 @@ mod tests {
             .unwrap()
             .graph_canvas
             .zoom = 0.65;
-        let output = authoring_frame(&mut editor, &ctx, graph_id, vec![]);
-        let add = text_center(&output, "+ Anti-aliasing (FXAA)");
-        output.drop_without_applying_deltas();
-        click_authoring(&mut editor, &ctx, graph_id, add);
+        click_library_module(
+            &mut editor,
+            &ctx,
+            graph_id,
+            "FXAA",
+            "+ Anti-aliasing (FXAA)",
+        );
         authoring_frame(&mut editor, &ctx, graph_id, vec![]).drop_without_applying_deltas();
         let canvas = &editor.engine_panes[&graph_id].graph_canvas;
         let selected = canvas.selected.as_ref().unwrap();
