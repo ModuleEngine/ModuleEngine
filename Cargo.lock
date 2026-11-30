@@ -2032,9 +2032,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "module-engine-animation-bone-sway"
+version = "0.4.0"
+dependencies = [
+ "module-engine-core",
+ "serde_json",
+]
+
+[[package]]
 name = "module-engine-animation-composition"
 version = "0.4.0"
 dependencies = [
+ "module-engine-animation-bone-sway",
  "module-engine-animation-gltf",
  "module-engine-core",
 ]
