@@ -64,9 +64,9 @@ setlocal
 set "DEMO_ROOT=%~dp0"
 set "MODULE_ENGINE_DXC="
 set "PATH=%SystemRoot%\System32;%SystemRoot%"
-if not exist "%DEMO_ROOT%player-state\" mkdir "%DEMO_ROOT%player-state%"
+if not exist "%DEMO_ROOT%player-state\" mkdir "%DEMO_ROOT%player-state"
 pushd "%DEMO_ROOT%player" || exit /b 1
-start "" /wait "%DEMO_ROOT%player\Player.exe" --state-root "%DEMO_ROOT%player-state%"
+start "" /wait "%DEMO_ROOT%player\Player.exe" --state-root "%DEMO_ROOT%player-state"
 set "DEMO_EXIT=%ERRORLEVEL%"
 popd
 exit /b %DEMO_EXIT%

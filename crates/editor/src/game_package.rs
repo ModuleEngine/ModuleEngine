@@ -150,6 +150,16 @@ fn team_feature_sets_at(
             })
             .collect::<Vec<_>>();
         variants.extend(alternatives);
+        let without_extensions = variants
+            .iter()
+            .filter_map(|features| {
+                let mut alternative = features.clone();
+                alternative
+                    .remove("animation-solvers")
+                    .then_some(alternative)
+            })
+            .collect::<Vec<_>>();
+        variants.extend(without_extensions);
         variants.sort();
     }
     Ok(variants)
