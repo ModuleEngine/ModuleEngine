@@ -677,7 +677,14 @@ pub fn write_full_manifest(
             backend_files.insert(name.into(), hash_file(&root.join(name))?);
         }
     }
-    for name in ["docs", "examples", "scripts", "site", "tools/dxc"] {
+    for name in [
+        "docs",
+        "examples",
+        "players",
+        "scripts",
+        "site",
+        "tools/dxc",
+    ] {
         inventory_tree(root, &root.join(name), &mut backend_files)?;
     }
     let sources = files
@@ -1129,6 +1136,9 @@ const NATIVE_FILES: &[&str] = &[
     "crates/editor/src/properties.rs",
     "crates/editor/src/layout.rs",
     "crates/editor/src/panels.rs",
+    "crates/editor/src/post_effect_packages.rs",
+    "crates/editor/src/post_effect_milestone.rs",
+    "crates/editor/src/post_effect_verification.rs",
     "crates/editor/src/scalar.rs",
     "crates/editor/src/verification.rs",
     "crates/editor/src/settings_verification.rs",
@@ -1548,6 +1558,9 @@ mod delivery_tests {
             "crates/editor/src/hierarchy_ui.rs",
             "crates/editor/src/workspaces.rs",
             "crates/editor/src/native_windows.rs",
+            "crates/editor/src/post_effect_packages.rs",
+            "crates/editor/src/post_effect_milestone.rs",
+            "crates/editor/src/post_effect_verification.rs",
             "crates/vendor/rfd/src/file_dialog.rs",
             "crates/vendor/rfd/src/backend/linux/zenity.rs",
             "crates/vendor/rfd/src/backend/xdg_desktop_portal/window_identifier/LICENSE",

@@ -88,6 +88,33 @@ Standalone templates are in assets/gpu/custom_compute.hlsl, custom_raster.hlsl a
 
 ![Nested GPU-pass graph](media/editor-render-v02.png)
 
+<a id="post-effect-packages"></a>
+
+### Versioned post-effect packages
+
+In Full with verified Engine sources, stop Play and open the active Vulkan render
+graph. Select an HDR color compute pass implemented as `gpu.custom`. Its
+**Post effect package** list reads `assets/gpu/passes/<id>/<version>/` under the
+open project. Each folder contains `pass.json` and a self-contained `effect.hlsl`.
+The manifest names the folder's ID and numeric version, the owner, ABI
+`render.post_effect@1`, and the `gpu.custom` pass manifest. The ABI uses the
+viewport-sized, single-sample `color` input and output in `hdr_linear` /
+`rgba32float`, sampled input, storage output and the scalar key `gain`.
+
+Selecting a version checks the resources and prepares Vulkan before changing the
+document. The same node keeps its wires, position and `gain`. An incompatible
+input reports its name and expected type. A rejected package preserves the
+working renderer and saved project. Save after an accepted selection. The
+document retains the exact version, manifest and HLSL snapshot. Adding another
+folder leaves that snapshot active until an explicit selection. Choose the
+earlier version to return to it.
+
+A bound project requires an Editor that reads `post_effect_package_schema: 1`
+in the saved Engine profile. Earlier Editors reject that profile during Open.
+Existing profiles open without migration. Full compiles the selected shader for
+export. With an inventoried Player for the project's exact native features, export
+reuses that executable. The exported Player loads sealed SPIR-V without DXC.
+
 <a id="manifest-прохода"></a>
 
 ## Pass manifest

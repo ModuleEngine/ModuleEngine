@@ -33,6 +33,65 @@ pub struct EngineBlueprint {
 pub struct EngineProfile {
     pub identity: ProfileIdentity,
     pub blueprint: EngineBlueprint,
+    /// Required reader support for a bound post-effect package. The installed
+    /// shader snapshot remains ordinary gpu.custom data in the authored graph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    post_effect_package_schema: Option<u32>,
+}
+
+pub const POST_EFFECT_PACKAGE_BINDING: &str = "post_effect_package";
+
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PostEffectPackageId {
+    pub id: String,
+    pub version: String,
+}
+
+impl PostEffectPackageId {
+    pub fn is_valid(&self) -> bool {
+        !self.id.is_empty()
+            && self.id.len() <= 64
+            && self.id.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-_".contains(&byte)
+            })
+            && self.version.split('.').count() == 3
+            && self
+                .version
+                .split('.')
+                .all(|number| number.parse::<u32>().is_ok_and(|n| n.to_string() == number))
+    }
+}
+
+impl std::fmt::Display for PostEffectPackageId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{} {}", self.id, self.version)
+    }
+}
+
+fn validate_post_effect_bindings(graph: &Graph) -> Result<bool, String> {
+    let mut bound = false;
+    for node in &graph.nodes {
+        if node.module == "gpu.custom"
+            && let Some(binding) = node.params.get(POST_EFFECT_PACKAGE_BINDING)
+        {
+            let package: PostEffectPackageId =
+                serde_json::from_value(binding.clone()).map_err(|error| {
+                    format!("Pass '{}': invalid post-effect binding: {error}", node.id)
+                })?;
+            if !package.is_valid() {
+                return Err(format!(
+                    "Pass '{}': invalid post-effect package ID or version",
+                    node.id
+                ));
+            }
+            bound = true;
+        }
+        if let Some(graph) = node.subgraph.as_deref() {
+            bound |= validate_post_effect_bindings(graph)?;
+        }
+    }
+    Ok(bound)
 }
 
 impl EngineProfile {
@@ -42,9 +101,12 @@ impl EngineProfile {
         blueprint: EngineBlueprint,
     ) -> Result<Self, String> {
         let identity = ProfileIdentity::from_payload(id, version, &blueprint)?;
+        let post_effect_package_schema =
+            validate_post_effect_bindings(&blueprint.root)?.then_some(1);
         let profile = Self {
             identity,
             blueprint,
+            post_effect_package_schema,
         };
         profile.validate()?;
         Ok(profile)
@@ -52,6 +114,7 @@ impl EngineProfile {
 
     pub fn validate(&self) -> Result<(), String> {
         self.identity.validate_payload(&self.blueprint)?;
+        self.validate_post_effect_package_reader(&self.blueprint.root)?;
         if self
             .blueprint
             .available_modules
@@ -77,6 +140,26 @@ impl EngineProfile {
         Ok(())
     }
 
+    fn validate_post_effect_package_reader(&self, graph: &Graph) -> Result<(), String> {
+        let bound = validate_post_effect_bindings(graph)?;
+        match self.post_effect_package_schema {
+            Some(1) => Ok(()),
+            None if !bound => Ok(()),
+            None => Err(
+                "Bound post-effect packages require Engine profile post_effect_package_schema 1"
+                    .into(),
+            ),
+            Some(version) => Err(format!(
+                "Unsupported Engine profile post_effect_package_schema {version}; expected 1"
+            )),
+        }
+    }
+
+    pub fn with_post_effect_package_reader(mut self) -> Self {
+        self.post_effect_package_schema = Some(1);
+        self
+    }
+
     pub fn document_value(&self) -> Result<Value, String> {
         self.validate()?;
         serde_json::to_value(self).map_err(|error| format!("Engine profile JSON: {error}"))
@@ -91,6 +174,7 @@ impl EngineProfile {
         let profile: Self = serde_json::from_value(value.clone())
             .map_err(|error| format!("Saved Engine profile: {error}"))?;
         profile.validate()?;
+        profile.validate_post_effect_package_reader(&document.root)?;
         Ok(profile)
     }
 
@@ -296,6 +380,54 @@ mod tests {
             EngineProfile::from_document(&document)
                 .unwrap_err()
                 .contains("unknown field")
+        );
+    }
+
+    #[test]
+    fn post_effect_binding_requires_a_supported_reader_and_exact_id() {
+        let composition = composition();
+        let profile = profile(&composition);
+        let mut document = document(&profile, &composition);
+        assert!(
+            document
+                .engine_profile
+                .as_ref()
+                .unwrap()
+                .get("post_effect_package_schema")
+                .is_none()
+        );
+        document.root.nodes.push(module_engine_core::make_node(
+            "effect",
+            "gpu.custom",
+            "Effect",
+            [0., 0.],
+            json!({"post_effect_package": {"id":"sample", "version":"1.0.0"}}),
+        ));
+        assert!(
+            EngineProfile::from_document(&document)
+                .unwrap_err()
+                .contains("schema 1")
+        );
+        document.engine_profile = Some(
+            profile
+                .with_post_effect_package_reader()
+                .document_value()
+                .unwrap(),
+        );
+        assert!(EngineProfile::from_document(&document).is_ok());
+        document.root.nodes.last_mut().unwrap().params[POST_EFFECT_PACKAGE_BINDING]["version"] =
+            json!("latest");
+        assert!(
+            EngineProfile::from_document(&document)
+                .unwrap_err()
+                .contains("invalid post-effect package ID or version")
+        );
+        document.root.nodes.pop();
+        document.engine_profile.as_mut().unwrap()["post_effect_package_schema"] = json!(2);
+        assert!(
+            EngineProfile::from_document(&document)
+                .unwrap_err()
+                .contains("Unsupported Engine profile")
         );
     }
 
