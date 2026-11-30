@@ -1920,19 +1920,30 @@ impl GameHost {
             .as_mut()
             .ok_or("Headless host has no renderer")?;
         renderer.set_frame_profiling(self.frame_profiling);
-        let mut frame = match scene {
-            AuthoredSceneKey::Snapshot(snapshot) => {
-                renderer.render(&snapshot, self.camera, width, height, &overrides)
-            }
+        let (frame, expanded) = match scene {
+            AuthoredSceneKey::Snapshot(snapshot) => (
+                renderer.render(&snapshot, self.camera, width, height, &overrides),
+                true,
+            ),
             AuthoredSceneKey::Retained { time, .. } => {
                 if let Some(snapshot) = self.retained.expanded_snapshot(time) {
-                    renderer.render(&snapshot, self.camera, width, height, &overrides)
+                    (
+                        renderer.render(&snapshot, self.camera, width, height, &overrides),
+                        true,
+                    )
                 } else {
                     self.retained.sync(renderer.as_mut(), time)?;
-                    renderer.render_retained(self.camera, width, height, &overrides)
+                    (
+                        renderer.render_retained(self.camera, width, height, &overrides),
+                        false,
+                    )
                 }
             }
-        }?;
+        };
+        let mut frame = frame?;
+        if let Some(work) = self.content.animation_work.as_mut() {
+            work.expanded_renders += usize::from(expanded);
+        }
         if let Some(timings) = self.accept_frame_timings(extraction_ms) {
             timings.attach(&mut frame);
         }

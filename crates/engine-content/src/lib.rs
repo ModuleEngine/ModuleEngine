@@ -51,8 +51,16 @@ impl LoadedModel {
         rig.sample(&self.primitives, clip, seconds)
     }
 }
+#[derive(Copy, Clone, Debug, Default)]
+pub struct AnimationWork {
+    pub enrich_ns: u64,
+    pub sampled_objects: usize,
+    pub expanded_renders: usize,
+}
+
 /// A package-scoped decoded asset cache. Call invalidate after changing source files.
 pub struct ContentLibrary {
+    pub animation_work: Option<AnimationWork>,
     root: PathBuf,
     asset_paths: BTreeMap<String, String>,
     models: BTreeMap<String, Arc<LoadedModel>>,
@@ -70,6 +78,7 @@ impl ContentLibrary {
             .canonicalize()
             .map_err(|e| format!("Asset root: {e}"))?;
         Ok(Self {
+            animation_work: None,
             root,
             asset_paths: BTreeMap::new(),
             models: BTreeMap::new(),
@@ -267,6 +276,7 @@ impl ContentLibrary {
         snapshot: &mut SceneSnapshot,
         binding: impl Fn(u64) -> Option<&'a str>,
     ) -> Result<BTreeSet<u64>, String> {
+        let started = self.animation_work.map(|_| std::time::Instant::now());
         let mut animated = BTreeSet::new();
         let mut result = vec![];
         for item in &snapshot.items {
@@ -293,6 +303,10 @@ impl ContentLibrary {
             }
         }
         snapshot.items = result;
+        if let Some((work, started)) = self.animation_work.as_mut().zip(started) {
+            work.enrich_ns += started.elapsed().as_nanos() as u64;
+            work.sampled_objects += animated.len();
+        }
         Ok(animated)
     }
     /// Validated transitive files needed for copying a model to a Player package.

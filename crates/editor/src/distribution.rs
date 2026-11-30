@@ -1139,6 +1139,7 @@ const NATIVE_FILES: &[&str] = &[
     "crates/editor/src/post_effect_packages.rs",
     "crates/editor/src/post_effect_milestone.rs",
     "crates/editor/src/post_effect_verification.rs",
+    "crates/editor/src/animation_bench.rs",
     "crates/editor/src/scalar.rs",
     "crates/editor/src/verification.rs",
     "crates/editor/src/settings_verification.rs",
