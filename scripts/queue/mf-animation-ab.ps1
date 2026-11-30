@@ -18,6 +18,8 @@ $maximumIdleCpu = 15
 $idleSamples = 5
 $sampleIntervalMs = 1000
 $idleTimeoutSeconds = 180
+$baselineHead = 'e863737f78fedda9b0c65bf2c6a7f2abb2387fb2'
+$baselineEditorSha256 = '773ac7195677f81d6a656aa2d6aa144166dda559594f97179b18ca9313dd417d'
 
 Add-Type -TypeDefinition @'
 using System;
@@ -26,6 +28,15 @@ using System.Runtime.InteropServices;
 public static class AnimationCpuClocks {
     [DllImport("kernel32.dll")]
     private static extern uint GetActiveProcessorCount(ushort group);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+
+    public static long[] Times() {
+        if (!GetSystemTimes(out long idle, out long kernel, out long user))
+            throw new InvalidOperationException("GetSystemTimes failed");
+        return new[] { idle, kernel, user };
+    }
 
     [DllImport("powrprof.dll")]
     private static extern uint CallNtPowerInformation(
@@ -68,9 +79,8 @@ function Observe-Load {
     $gpu = @(& nvidia-smi "--query-gpu=$columns" '--format=csv,noheader,nounits')
     if ($gpu.Count -ne 1) { throw 'This pair requires one NVIDIA adapter' }
     $gpuLoad = [int]($gpu[0].Split(',')[1].Trim())
-    $cpu = (Get-Process -ErrorAction SilentlyContinue | Measure-Object -Property CPU -Sum).Sum
     return [pscustomobject]@{
-        at=$now; gpu=$gpu[0]; gpu_load=$gpuLoad; cpu_seconds=$cpu
+        at=$now; gpu=$gpu[0]; gpu_load=$gpuLoad; cpu_times=[AnimationCpuClocks]::Times()
         cpu_current_mhz=[AnimationCpuClocks]::Current()
     }
 }
@@ -82,10 +92,11 @@ function Wait-Quiet([string]$Log) {
     while (([DateTimeOffset]::Now - $started).TotalSeconds -lt $idleTimeoutSeconds) {
         Start-Sleep -Milliseconds $sampleIntervalMs
         $sample = Observe-Load
-        $interval = ($sample.at - $previous.at).TotalSeconds
-        $cpuLoad = 100 * [Math]::Max(0, ($sample.cpu_seconds - $previous.cpu_seconds)) /
-            ($interval * [Environment]::ProcessorCount)
-        [ordered]@{ timestamp=$sample.at; gpu=$sample.gpu; readable_process_cpu_percent=$cpuLoad; cpu_current_mhz=$sample.cpu_current_mhz } |
+        $idle = $sample.cpu_times[0] - $previous.cpu_times[0]
+        $total = ($sample.cpu_times[1] - $previous.cpu_times[1]) + ($sample.cpu_times[2] - $previous.cpu_times[2])
+        if ($total -le 0 -or $idle -lt 0 -or $idle -gt $total) { throw 'Invalid aggregate CPU counter delta' }
+        $cpuLoad = 100 * ($total - $idle) / $total
+        [ordered]@{ timestamp=$sample.at; gpu=$sample.gpu; system_cpu_percent=$cpuLoad; cpu_current_mhz=$sample.cpu_current_mhz } |
             ConvertTo-Json -Compress | Add-Content -LiteralPath $Log -Encoding utf8
         $previous = $sample
         if ($sample.gpu_load -le $maximumIdleGpu -and $cpuLoad -le $maximumIdleCpu) { $stable++ }
@@ -112,7 +123,7 @@ function Invoke-Series($Case, [string]$Name) {
     try {
         while (-not $tracked.HasExited) {
             $sample = Observe-Load
-            [ordered]@{ timestamp=$sample.at; gpu=$sample.gpu; readable_process_cpu_seconds=$sample.cpu_seconds; cpu_current_mhz=$sample.cpu_current_mhz } |
+            [ordered]@{ timestamp=$sample.at; gpu=$sample.gpu; cpu_times_100ns=$sample.cpu_times; cpu_current_mhz=$sample.cpu_current_mhz } |
                 ConvertTo-Json -Compress | Add-Content -LiteralPath $samples -Encoding utf8
             Start-Sleep -Milliseconds $sampleIntervalMs
             $tracked.Refresh()
@@ -137,28 +148,39 @@ function Compare-Series([string]$Baseline, [string]$Candidate, [string]$Name) {
     if ($status -notin 0,1 -or -not (Test-Path -LiteralPath $file)) {
         throw 'The pair comparator failed before producing a verdict'
     }
-    return ($status -eq 0)
+    return (Get-Content -LiteralPath $file -Raw | ConvertFrom-Json)
 }
 
-$base = Assert-Case $inputs.baseline $inputs.baseline.head
+$base = Assert-Case $inputs.baseline $baselineHead
+if ($base.sha256 -ine $baselineEditorSha256) { throw 'The baseline EXE differs from Pueue 132' }
 $next = Assert-Case $inputs.candidate $head
 @{
     baseline=$base
     candidate=$next
     order=@('base,candidate','candidate,base when the first pair misses the stability gate')
     maximum_idle_gpu_percent=$maximumIdleGpu
-    maximum_idle_readable_process_cpu_percent=$maximumIdleCpu
+    maximum_idle_system_cpu_percent=$maximumIdleCpu
     consecutive_idle_samples=$idleSamples
     sample_interval_ms=$sampleIntervalMs
     gpu_csv_columns=$columns.Split(',')
+    cpu_counters=@('idle','kernel_including_idle','user')
+    cpu_clock_source='PROCESSOR_POWER_INFORMATION.CurrentMhz'
 } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$Artifacts/protocol.json" -Encoding utf8
 
 $first = Invoke-Series $base 'pair1-base'
 $second = Invoke-Series $next 'pair1-candidate'
-if (Compare-Series $first $second 'pair1') { return }
+$firstVerdict = Compare-Series $first $second 'pair1'
+if ($firstVerdict.passed) { return }
+if (-not $firstVerdict.same_inputs -or -not $firstVerdict.same_animation_load) {
+    throw 'The first pair used different inputs or workloads'
+}
+if ($firstVerdict.stable_frame_medians) {
+    throw 'The first pair was stable and exceeded the frame-time budget'
+}
 
 $second = Invoke-Series $next 'pair2-candidate'
 $first = Invoke-Series $base 'pair2-base'
-if (-not (Compare-Series $first $second 'pair2')) {
+$secondVerdict = Compare-Series $first $second 'pair2'
+if (-not $secondVerdict.passed) {
     throw 'Neither matched pair passed the original stability and frame-budget gate'
 }
