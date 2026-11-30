@@ -436,7 +436,7 @@ impl Distribution {
                 .backend_files
                 .keys()
                 .any(|path| path.starts_with("players/") && path.contains("animation-solvers"));
-            if needs_extension != has_extension {
+            if needs_extension && !has_extension {
                 return Err("Team project requires a different native animation configuration. Export the Team installation again from Full.".into());
             }
         }

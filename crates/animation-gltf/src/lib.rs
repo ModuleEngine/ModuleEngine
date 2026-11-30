@@ -30,7 +30,7 @@ pub static SOLVER: PoseSolver = PoseSolver {
             },
         },
     ],
-    solve: solve,
+    solve,
 };
 
 pub fn sample(
