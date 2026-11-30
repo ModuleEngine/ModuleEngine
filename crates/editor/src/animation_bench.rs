@@ -8,7 +8,7 @@ use std::{fs, path::Path, time::Instant};
 const MODEL: &str = "assets/models/Fox.glb";
 const MODEL_SHA256: &str = "d97044e701822bac5a62696459b27d7b375aada5de8574ed4362edbba94771f7";
 const ENEMIES: usize = 20;
-const WARMUP: usize = 30;
+const WARMUP: usize = 150;
 const FRAMES: usize = 240;
 const WIDTH: usize = 960;
 const HEIGHT: usize = 540;
