@@ -39,6 +39,15 @@ pub(crate) fn run(output: &Path) -> Result<(), String> {
         .scenes
         .get_mut(&game.entry_scene)
         .ok_or("S2 has no entry scene")?;
+    // Keep the idle player alive for the whole measured run, as in the ARPG tick trial.
+    let player = scene
+        .objects
+        .iter_mut()
+        .find(|object| object.components.contains_key("player"))
+        .ok_or("S2 has no player")?;
+    player
+        .components
+        .insert("health".into(), json!({"maximum": 5000., "current": 5000.}));
     let mut enemies = Vec::new();
     for object in &mut scene.objects {
         if object.prefab.as_deref() == Some("small-monster") {
@@ -79,15 +88,16 @@ pub(crate) fn run(output: &Path) -> Result<(), String> {
             let before = host.renderer_performance();
             host.content.animation_work = Some(Default::default());
             let started = Instant::now();
-            host.step(1. / 60., &GameInput::default())?;
+            let ticks = host.step(1. / 60., &GameInput::default())?;
             host.camera = camera;
             let frame = host.render(WIDTH, HEIGHT)?;
             let frame_ms = started.elapsed().as_secs_f64() * 1000.;
             let work = host.content.animation_work.take().unwrap();
             let after = host.renderer_performance();
-            if work.sampled_objects != ENEMIES || !frame.is_valid() {
+            if ticks != 1 || work.sampled_objects != ENEMIES || !frame.is_valid() {
                 return Err(format!(
-                    "S2 at frame {frame_index} must animate {ENEMIES} enemies and render a valid frame: {work:?}"
+                    "S2 at frame {frame_index} must advance one tick and animate {ENEMIES} enemies: {ticks} ticks, {work:?}, diagnostics {}",
+                    host.game_diagnostics()
                 ));
             }
             if frame_index >= WARMUP {
