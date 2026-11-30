@@ -23,6 +23,15 @@ pub(crate) fn run(output: &Path) -> Result<(), String> {
     let model = output.join(MODEL);
     fs::create_dir_all(model.parent().unwrap()).map_err(|error| error.to_string())?;
     fs::copy(backend.join(MODEL), &model).map_err(|error| error.to_string())?;
+    let crystal = "assets/models/demo_crystal.glb";
+    fs::copy(backend.join(crystal), output.join(crystal)).map_err(|error| error.to_string())?;
+    let audio = "assets/audio";
+    fs::create_dir(output.join(audio)).map_err(|error| error.to_string())?;
+    for entry in fs::read_dir(backend.join(audio)).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        fs::copy(entry.path(), output.join(audio).join(entry.file_name()))
+            .map_err(|error| error.to_string())?;
+    }
 
     let mut document = game_host::demo_document();
     let game = document.game.as_mut().ok_or("S2 has no game")?;
