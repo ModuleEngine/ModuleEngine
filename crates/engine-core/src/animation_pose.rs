@@ -6,6 +6,7 @@ pub const ANIMATION_POSE_CONTRACT: &str = "animation.pose@1";
 pub const NATIVE_POSE_ABI: &str = "rust-static@1";
 pub const MESH_ANIMATION_KEY: &str = "animation";
 pub type BoneMatrix = [[f32; 4]; 4];
+pub type PoseSolution = Result<Option<Vec<BoneMatrix>>, String>;
 
 #[derive(Clone, Debug)]
 pub struct PoseNode {
@@ -89,7 +90,7 @@ pub struct PoseSolver {
     pub parameters: &'static [PoseParameter],
     /// None uses the baked rest pose. A pose must cover exactly the input nodes
     /// in index order, including non-joint ancestors and animated rigid nodes.
-    pub solve: fn(&PoseModel, f32, &Value) -> Result<Option<Vec<BoneMatrix>>, String>,
+    pub solve: fn(&PoseModel, f32, &Value) -> PoseSolution,
 }
 
 impl PoseSolver {
