@@ -66,7 +66,10 @@ fn host(root: &Path, project: &Path, path: &str) -> (GameHost, String) {
 
     let mut modules = ModuleRegistry::builtin();
     module_engine_vulkan::install(&mut modules, root).unwrap();
-    let composition = CompositionContext::new(modules, SystemRegistry::builtin()).unwrap();
+    let mut composition = CompositionContext::new(modules, SystemRegistry::builtin()).unwrap();
+    composition.animation = module_engine_animation_composition::catalog(true, false)
+        .unwrap()
+        .into();
     composition
         .capture_lock(
             &document,

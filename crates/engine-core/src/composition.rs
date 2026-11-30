@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct CompositionContext {
     pub modules: ModuleRegistry,
     pub systems: SystemRegistry,
+    pub animation: std::sync::Arc<crate::PoseRegistry>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompositionActivity {
@@ -58,7 +59,11 @@ impl CompositionContext {
                 systems.install_module(&owner, version)?;
             }
         }
-        let result = Self { modules, systems };
+        let result = Self {
+            modules,
+            systems,
+            animation: Default::default(),
+        };
         for (owner, dependencies) in result.systems.module_dependencies() {
             if result.module_version(owner).is_none() {
                 return Err(format!(
@@ -268,6 +273,62 @@ impl CompositionContext {
             components,
         })
     }
+    /// Explicit bindings independently pin their native pose provider version.
+    /// Legacy projects have no such requirement and keep their existing engine locks.
+    pub fn animation_requirements(
+        &self,
+        document: &GraphDocument,
+    ) -> Result<BTreeSet<String>, String> {
+        use crate::MESH_ANIMATION_KEY;
+        let mut required = BTreeSet::new();
+        if !self.activity(document)?.components.contains("mesh") {
+            return Ok(required);
+        }
+        let Some(game) = &document.game else {
+            return Ok(required);
+        };
+        let bound = |components: &BTreeMap<String, Value>| {
+            components
+                .get("mesh")
+                .is_some_and(|mesh| mesh.get(MESH_ANIMATION_KEY).is_some())
+        };
+        let override_key = format!("mesh.{MESH_ANIMATION_KEY}");
+        for (scene, source) in &game.scenes {
+            if !source.objects.iter().any(|object| {
+                bound(&object.components)
+                    || object
+                        .prefab
+                        .as_ref()
+                        .and_then(|id| game.prefabs.get(id))
+                        .is_some_and(|prefab| bound(&prefab.components))
+                    || object.overrides.keys().any(|key| {
+                        key == &override_key
+                            || key
+                                .strip_prefix(&override_key)
+                                .is_some_and(|tail| tail.starts_with('.'))
+                    })
+            }) {
+                continue;
+            }
+            for entity in game.resolve_scene(scene)? {
+                let Some(binding) = entity
+                    .components
+                    .get("mesh")
+                    .and_then(|mesh| mesh.get(MESH_ANIMATION_KEY))
+                else {
+                    continue;
+                };
+                let solver = self.animation.select(Some(binding)).map_err(|error| {
+                    format!("Scene '{scene}', object {}: {error}", entity.object.id)
+                })?;
+                if let Some(solver) = solver {
+                    required.insert(solver.id.into());
+                }
+            }
+        }
+        Ok(required)
+    }
+
     /// Production document validation always supplies a strict manifest map.
     pub fn validate_document(&self, document: &GraphDocument) -> Vec<Diagnostic> {
         let mut diagnostics = crate::validate_graph(document, &self.modules);
@@ -295,6 +356,9 @@ impl CompositionContext {
                 active_components: Some(&activity.components),
             };
             game.validate_with_context(&self.systems, &context)?;
+            if activity.components.contains("mesh") {
+                self.animation_requirements(document)?;
+            }
         }
         Ok(())
     }

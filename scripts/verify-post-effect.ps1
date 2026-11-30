@@ -41,6 +41,23 @@ try {
     if ($playerHash -cne (Get-FileHash -LiteralPath $playerBuilt).Hash) {
         throw 'The retained Player differs from the Cargo artifact'
     }
+    $minimalTree = cargo tree --offline --locked --target $Target -p module-engine-player --no-default-features --edges normal
+    $minimalTree | Set-Content -Encoding utf8 -LiteralPath "$outputRoot/minimal-player-tree.txt"
+    if ($minimalTree -match 'module-engine-animation-(gltf|bone-sway)\s') {
+        throw 'The minimal Player links an animation provider'
+    }
+    cargo build --offline --locked --release --target $Target -p module-engine-player --no-default-features --features ui,vulkan,animation-gltf
+    $gltfPlayer = Join-Path $full 'players/animation-gltf-ui-vulkan/Player.exe'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $gltfPlayer) | Out-Null
+    Copy-Item -LiteralPath $playerBuilt -Destination $gltfPlayer
+    cargo build --offline --locked --release --target $Target -p module-engine-player --no-default-features --features ui,vulkan,animation-solvers
+    $extensionPlayer = Join-Path $full 'players/animation-solvers-ui-vulkan/Player.exe'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $extensionPlayer) | Out-Null
+    Copy-Item -LiteralPath $playerBuilt -Destination $extensionPlayer
+    cargo build --offline --locked --release --target $Target -p module-engine-player --no-default-features --features ui,vulkan,animation-gltf,animation-solvers
+    $combinedPlayer = Join-Path $full 'players/animation-gltf-animation-solvers-ui-vulkan/Player.exe'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $combinedPlayer) | Out-Null
+    Copy-Item -LiteralPath $playerBuilt -Destination $combinedPlayer
     $dxc = (Resolve-Path -LiteralPath $env:MODULE_ENGINE_DXC).Path
     $dxcDirectory = Split-Path -Parent $dxc
     $dxcTarget = Join-Path $full 'tools/dxc'
@@ -50,6 +67,9 @@ try {
         head = git rev-parse HEAD
         editor_sha256 = $editorHash
         player_sha256 = $playerHash
+        gltf_player_sha256 = (Get-FileHash -LiteralPath $gltfPlayer).Hash
+        extension_player_sha256 = (Get-FileHash -LiteralPath $extensionPlayer).Hash
+        combined_player_sha256 = (Get-FileHash -LiteralPath $combinedPlayer).Hash
         source_archive_sha256 = $archiveHash
         dxc_sha256 = (Get-FileHash -LiteralPath $dxc).Hash
         target = $Target
@@ -64,6 +84,11 @@ try {
         & $editor --post-effect-baseline $starter (Join-Path $outputRoot 'baseline')
         $baseline = Join-Path $outputRoot 'baseline/post-effect/project.json'
         & $editor --post-effect-check $baseline (Join-Path $outputRoot 'milestone')
+        $animation = Join-Path $outputRoot 'animation-seed'
+        Copy-Item -LiteralPath (Join-Path $full 'examples/modular-animation/p0') -Destination $animation -Recurse
+        New-Item -ItemType Directory -Path "$animation/assets/models" | Out-Null
+        Copy-Item -LiteralPath (Join-Path $full 'examples/modular-post-effect/wave.gltf') -Destination "$animation/assets/models/wave.gltf"
+        & $editor --animation-contract-check "$animation/project.json" (Join-Path $outputRoot 'animation')
     } finally {
         Pop-Location
     }

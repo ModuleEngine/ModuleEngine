@@ -11,6 +11,8 @@ pub const KNOWN_NATIVE_FEATURES: &[&str] = &[
     "audio",
     "persistence",
     "rapier-physics",
+    "animation-gltf",
+    "animation-solvers",
 ];
 
 /// A source installer declares which native feature owns its contracts. A base
@@ -162,7 +164,10 @@ impl NativeFeatureCatalog {
             }
         }
         self.select(
-            required.module_versions.into_keys(),
+            required
+                .module_versions
+                .into_keys()
+                .chain(composition.animation_requirements(document)?),
             presentations,
             services,
         )
@@ -182,6 +187,26 @@ pub fn installed_native_features() -> Result<NativeFeatureCatalog, String> {
             .map(|m| m.id.clone()),
     )?;
     catalog.register_base(["custom.rust.update".into()])?;
+    let animation = module_engine_animation_composition::catalog(
+        cfg!(feature = "animation-gltf"),
+        cfg!(feature = "animation-solvers"),
+    )?;
+    let default = animation.default_solver().map(|solver| solver.id);
+    catalog.register(
+        "animation-gltf",
+        default.into_iter().map(str::to_owned),
+        [],
+        [],
+    )?;
+    catalog.register(
+        "animation-solvers",
+        animation
+            .solvers()
+            .filter(|solver| Some(solver.id) != default)
+            .map(|solver| solver.id.into()),
+        [],
+        [],
+    )?;
     let builtin = SystemRegistry::builtin();
     #[cfg(feature = "arpg")]
     catalog.register(

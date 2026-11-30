@@ -1,16 +1,22 @@
 //! glTF content import with explicit package ownership and a neutral scene.
 //! No glTF document or GPU handle is required by either world implementation.
 mod animation;
+mod gltf_clips;
 mod material;
 mod texture_cache;
 
-pub use animation::AnimationClip;
-use animation::{Matrix, PrimitiveNode, PrimitiveSkin, Rig, SceneNode, Skin, row_major};
+use animation::{Matrix, PrimitiveNode, PrimitiveSkin, Rig, Skin, row_major};
 use base64::Engine;
+pub use module_engine_core::PoseClip as AnimationClip;
 use module_engine_core::{
     AlphaMode, Material, Mesh, MetallicRoughness, RenderItem, SceneSnapshot, TextureEncoding,
     TextureImage, identity_matrix, multiply_matrices,
 };
+use module_engine_core::{
+    BoneTrs, MESH_ANIMATION_KEY, PoseNode, PoseParameterKind, PoseRegistry, PoseSolver,
+    pose_parameters,
+};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Component, Path, PathBuf},
@@ -34,25 +40,128 @@ pub struct LoadedModel {
 }
 impl LoadedModel {
     pub fn animation_clips(&self) -> &[AnimationClip] {
-        self.rig.as_ref().map_or(&[], |rig| &rig.clips)
+        self.rig.as_ref().map_or(&[], |rig| &rig.pose.clips)
     }
 
     /// Evaluate a single glTF clip by its zero-based file index. Seconds wrap
     /// at the clip duration. The cached rest pose and other instances are immutable.
+    #[cfg(any(test, feature = "gltf-playback"))]
     pub fn sample_clip(&self, index: usize, seconds: f32) -> Result<Vec<ModelPrimitive>, String> {
         let rig = self
             .rig
             .as_ref()
             .ok_or("glTF model has no animation clips")?;
-        let clip = rig
-            .clips
-            .get(index)
-            .ok_or_else(|| format!("glTF animation clip {index} does not exist"))?;
-        rig.sample(&self.primitives, clip, seconds)
+        self.deform(
+            rig,
+            module_engine_animation_gltf::sample(&rig.pose, index, seconds)?,
+        )
+        .map(|sample| sample.unwrap_or_else(|| self.primitives.clone()))
+    }
+
+    pub fn pose_nodes(&self) -> &[PoseNode] {
+        self.rig.as_ref().map_or(&[], |rig| &rig.pose.nodes)
+    }
+
+    pub fn supports_solver(&self, solver: &PoseSolver) -> bool {
+        solver
+            .parameters
+            .iter()
+            .all(|parameter| match parameter.kind {
+                PoseParameterKind::Clip => {
+                    self.animation_clips().iter().any(|clip| clip.applicable())
+                }
+                PoseParameterKind::Bone => self
+                    .pose_nodes()
+                    .iter()
+                    .filter(|node| node.joint)
+                    .filter_map(|node| node.name.as_deref())
+                    .any(|name| self.has_unique_bone(name)),
+                PoseParameterKind::Number { .. } => true,
+            })
+            && !self.pose_nodes().is_empty()
+    }
+
+    fn has_unique_bone(&self, name: &str) -> bool {
+        let mut named = self
+            .pose_nodes()
+            .iter()
+            .filter(|node| node.joint && node.name.as_deref() == Some(name));
+        named.next().is_some() && named.next().is_none()
+    }
+
+    pub fn validate_animation(
+        &self,
+        registry: &PoseRegistry,
+        binding: &Value,
+    ) -> Result<(), String> {
+        let Some(solver) = registry.select(Some(binding))? else {
+            return Ok(());
+        };
+        if !self.supports_solver(solver) {
+            return Err(format!(
+                "The model does not support solver '{}'",
+                solver.label
+            ));
+        }
+        let parameters = pose_parameters(Some(binding), solver);
+        for parameter in solver.parameters {
+            let value = parameters.get(parameter.id).unwrap_or(&Value::Null);
+            match parameter.kind {
+                PoseParameterKind::Clip => {
+                    if let Some(index) = value.as_u64()
+                        && !usize::try_from(index)
+                            .ok()
+                            .and_then(|i| self.animation_clips().get(i))
+                            .is_some_and(|clip| clip.applicable())
+                    {
+                        return Err(format!("Clip {index} does not apply to the model"));
+                    }
+                }
+                PoseParameterKind::Bone => {
+                    if let Some(name) = value.as_str()
+                        && !self.has_unique_bone(name)
+                    {
+                        return Err(format!("Bone '{name}' is absent or ambiguous"));
+                    }
+                }
+                PoseParameterKind::Number { .. } => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn deform(
+        &self,
+        rig: &Rig,
+        pose: Option<Vec<Matrix>>,
+    ) -> Result<Option<Vec<ModelPrimitive>>, String> {
+        pose.map(|pose| rig.deform(&self.primitives, pose))
+            .transpose()
+    }
+
+    fn pose(
+        &self,
+        solver: &PoseSolver,
+        seconds: f32,
+        parameters: &Value,
+    ) -> Result<Option<Vec<ModelPrimitive>>, String> {
+        let Some(rig) = self.rig.as_ref() else {
+            return Ok(None);
+        };
+        let pose = (solver.solve)(&rig.pose, seconds, parameters)?;
+        self.deform(rig, pose)
     }
 }
+#[derive(Copy, Clone, Debug, Default)]
+pub struct AnimationWork {
+    pub enrich_ns: u64,
+    pub sampled_objects: usize,
+    pub expanded_renders: usize,
+}
+
 /// A package-scoped decoded asset cache. Call invalidate after changing source files.
 pub struct ContentLibrary {
+    pub animation_work: Option<AnimationWork>,
     root: PathBuf,
     asset_paths: BTreeMap<String, String>,
     models: BTreeMap<String, Arc<LoadedModel>>,
@@ -70,6 +179,7 @@ impl ContentLibrary {
             .canonicalize()
             .map_err(|e| format!("Asset root: {e}"))?;
         Ok(Self {
+            animation_work: None,
             root,
             asset_paths: BTreeMap::new(),
             models: BTreeMap::new(),
@@ -257,20 +367,50 @@ impl ContentLibrary {
         snapshot: &mut SceneSnapshot,
         binding: impl Fn(u64) -> Option<&'a str>,
     ) -> Result<(), String> {
-        self.enrich_animated_items(snapshot, binding).map(|_| ())
+        static LEGACY: std::sync::OnceLock<PoseRegistry> = std::sync::OnceLock::new();
+        let registry = LEGACY.get_or_init(|| {
+            let registry = PoseRegistry::default();
+            #[cfg(any(test, feature = "gltf-playback"))]
+            let registry = {
+                let mut registry = registry;
+                registry
+                    .register(&module_engine_animation_gltf::SOLVER, true)
+                    .unwrap();
+                registry
+            };
+            registry
+        });
+        self.enrich_animated_items(snapshot, registry, |id| {
+            binding(id).map(|path| (path, None))
+        })
+        .map(|_| ())
     }
 
-    /// Attach the first applicable clip at snapshot time. The returned owners
+    pub fn prepare_model(&mut self, mesh: &Value, registry: &PoseRegistry) -> Result<(), String> {
+        if let Some(path) = mesh.get("path").and_then(Value::as_str) {
+            let model = self.load_model(path)?;
+            if let Some(binding) = mesh.get(MESH_ANIMATION_KEY) {
+                model
+                    .validate_animation(registry, binding)
+                    .map_err(|error| format!("Model {path}: {error}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Attach the selected pose at snapshot time. The returned owners
     /// need a fresh pose when a later snapshot advances; other meshes can be retained.
     pub fn enrich_animated_items<'a>(
         &mut self,
         snapshot: &mut SceneSnapshot,
-        binding: impl Fn(u64) -> Option<&'a str>,
+        registry: &PoseRegistry,
+        binding: impl Fn(u64) -> Option<(&'a str, Option<&'a Value>)>,
     ) -> Result<BTreeSet<u64>, String> {
+        let started = self.animation_work.map(|_| std::time::Instant::now());
         let mut animated = BTreeSet::new();
         let mut result = vec![];
         for item in &snapshot.items {
-            if let Some(path) = binding(item.id) {
+            if let Some((path, animation)) = binding(item.id) {
                 let model = self.load_model(path)?;
                 let attach = |primitive: ModelPrimitive| RenderItem {
                     id: item.id,
@@ -279,12 +419,18 @@ impl ContentLibrary {
                     color: item.color,
                     material: primitive.material,
                 };
-                if let Some(clip) = model.rig.as_ref().and_then(Rig::default_clip) {
-                    let sampled = model
-                        .sample_clip(clip, snapshot.time)
-                        .map_err(|error| format!("Model {path}: {error}"))?;
+                let solver = registry.select(animation)?;
+                let posed = solver
+                    .map(|solver| {
+                        model
+                            .pose(solver, snapshot.time, pose_parameters(animation, solver))
+                            .map_err(|error| format!("Model {path}: {error}"))
+                    })
+                    .transpose()?
+                    .flatten();
+                if let Some(posed) = posed {
                     animated.insert(item.id);
-                    result.extend(sampled.into_iter().map(attach));
+                    result.extend(posed.into_iter().map(attach));
                 } else {
                     result.extend(model.primitives.iter().cloned().map(attach));
                 }
@@ -293,6 +439,10 @@ impl ContentLibrary {
             }
         }
         snapshot.items = result;
+        if let Some((work, started)) = self.animation_work.as_mut().zip(started) {
+            work.enrich_ns += started.elapsed().as_nanos() as u64;
+            work.sampled_objects += animated.len();
+        }
         Ok(animated)
     }
     /// Validated transitive files needed for copying a model to a Player package.
@@ -713,12 +863,31 @@ impl SceneImport<'_> {
             return Err("glTF scene exceeds 4096 nodes".into());
         }
         let local = node.transform();
-        let transform = multiply_matrices(parent_matrix, row_major(local.clone().matrix()));
+        let rest = row_major(local.clone().matrix());
+        let transform = multiply_matrices(parent_matrix, rest);
         if !transform.iter().flatten().all(|v| v.is_finite()) {
             return Err("glTF node has nonfinite transform".into());
         }
         if let Some(rig) = &mut self.rig {
-            rig.nodes.push(SceneNode { parent, local });
+            let trs = match local {
+                gltf::scene::Transform::Decomposed {
+                    translation,
+                    rotation,
+                    scale,
+                } => Some(BoneTrs {
+                    translation,
+                    rotation,
+                    scale,
+                }),
+                gltf::scene::Transform::Matrix { .. } => None,
+            };
+            rig.pose.nodes.push(PoseNode {
+                parent,
+                name: node.name().map(str::to_owned),
+                rest,
+                trs,
+                joint: false,
+            });
         }
         if let Some(mesh) = node.mesh() {
             let skin = if let (Some(rig), Some(skin)) = (&mut self.rig, node.skin()) {

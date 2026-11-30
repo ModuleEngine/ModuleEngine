@@ -15,11 +15,14 @@ vulkan = ["dep:module-engine-vulkan"]
 audio = ["module-engine-host-services/audio"]
 persistence = ["module-engine-host-services/persistence"]
 rapier-physics = ["dep:module-engine-physics-rapier"]
+animation-gltf = ["module-engine-animation-composition/gltf"]
+animation-solvers = ["module-engine-animation-composition/extensions"]
 
 [dependencies]
 module-engine-native-ui = { path = "../native-ui", optional = true }
 module-engine-game-ui = { path = "../game-ui", optional = true }
 module-engine-core = { path = "../engine-core" }
+module-engine-animation-composition = { path = "../animation-composition" }
 module-engine-host = { path = "../game-host" }
 module-engine-host-services = { path = "../host-services", default-features = false }
 module-engine-project = { path = "../project-tools" }

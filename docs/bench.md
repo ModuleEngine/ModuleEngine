@@ -54,6 +54,14 @@ Geometry is unchanged. `cargo test -p module-engine-editor --features bench benc
 checks the S3–S5 fixture contracts without a GPU; the S4 test skips with a
 message when Sponza has not been downloaded.
 
+<a id="mf-animation-load"></a>
+
+## MF-0.3 animated S2
+
+Submit the Windows `render` route for a committed snapshot and use the `mf-animation-load` step. The Release Editor loads Two Arenas with twenty enemy rigs from the pinned [Khronos Fox](../assets/models/Fox-LICENSE.md) fixture. The idle player has 5000 health to sustain the workload. Each run warms 150 frames and measures 240. A frame advances one 60 Hz tick and renders 960 × 540 offscreen. The check records the inputs, adapter, frame and enrichment times, full snapshot renders and renderer upload counters.
+
+Compare three runs on the original path against three on the candidate with `python scripts/compare_animation_load.py <baseline-load.json> <candidate-load.json>`. Match the fixture, adapter and frame schedule. Use the median of each run and the median across runs. Frame-time spread between run medians must be at most 5% in each series. The allowed increase is the larger of 5% and twice the baseline spread. Retained upload bytes sum mesh, instance and material-row uploads on the retained branch. Separate counters also report those values for expanded frames where supported.
+
 <a id="r22-material-checks"></a>
 
 ## R2.2 material checks

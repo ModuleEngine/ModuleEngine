@@ -1,0 +1,48 @@
+{
+  "scene_asset_version": 1,
+  "scene_id": "scene",
+  "asset_id": "scene-1795969207067-16528-6",
+  "scene": {
+    "name": "Scene",
+    "objects": [
+      {
+        "object": {
+          "id": 1,
+          "parent": null,
+          "transform": {
+            "translation": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rotation": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "color": [
+            255,
+            255,
+            255,
+            255
+          ]
+        },
+        "name": "Wave",
+        "prefab": null,
+        "components": {
+          "mesh": {
+            "path": "assets/models/wave.gltf"
+          }
+        },
+        "overrides": {},
+        "references": {}
+      }
+    ]
+  }
+}
