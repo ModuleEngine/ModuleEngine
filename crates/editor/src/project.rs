@@ -537,7 +537,8 @@ pub fn export_team_with_package_root(
             ready_executable.display()
         ));
     }
-    let native_players = crate::game_package::team_player_variants(&packaged, package_root)?;
+    let native_players =
+        crate::game_package::team_player_variants(&packaged, package_root, asset_root)?;
     let source = package_root.to_path_buf();
     let resource = package_root.to_path_buf();
     // Team authors can still place declared assets not used by the current

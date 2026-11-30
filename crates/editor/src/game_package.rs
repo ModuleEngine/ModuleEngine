@@ -13,14 +13,29 @@ use std::{
 pub use module_engine_player::package::PlayerManifest;
 use module_engine_player::package::{PLAYER_EXECUTABLE, native_platform};
 
+#[cfg(test)]
 pub(crate) fn selected_features(
     document: &GraphDocument,
     backend: &Path,
 ) -> Result<BTreeSet<String>, String> {
+    selected_features_at(document, backend, None)
+}
+
+pub(crate) fn selected_features_at(
+    document: &GraphDocument,
+    backend: &Path,
+    asset_root: Option<&Path>,
+) -> Result<BTreeSet<String>, String> {
     let composition = crate::host::composition_at(backend)?;
     crate::engine_profiles::validate(document, backend)?;
-    let features = module_engine_player::native_features::installed_native_features()?
+    let mut features = module_engine_player::native_features::installed_native_features()?
         .select_document(document, &composition)?;
+    if let Some(asset_root) = asset_root
+        && !features.contains("animation-gltf")
+        && needs_legacy_animation(document, backend, asset_root)?
+    {
+        features.insert("animation-gltf".into());
+    }
     let subset = module_engine_player::composition_for_features(backend, &features)?;
     module_engine_project::EngineProfile::from_document(document)?.validate_with_sdk(
         document,
@@ -30,6 +45,44 @@ pub(crate) fn selected_features(
     validate_selected_document(document, &subset)?;
     Ok(features)
 }
+/// A legacy mesh keeps autoplay if the imported model has an applicable clip.
+fn needs_legacy_animation(
+    document: &GraphDocument,
+    backend: &Path,
+    asset_root: &Path,
+) -> Result<bool, String> {
+    let entities = crate::host::active_game_entities_at(document, backend)?;
+    let mut references = BTreeSet::new();
+    for entity in &entities {
+        if let Some(mesh) = entity.components.get("mesh")
+            && let Some(path) = mesh.get("path").and_then(serde_json::Value::as_str)
+            && mesh
+                .get(module_engine_core::MESH_ANIMATION_KEY)
+                .and_then(|animation| animation.get("solver"))
+                .is_none()
+        {
+            references.insert(path);
+        }
+    }
+    if references.is_empty() {
+        return Ok(false);
+    }
+    let manifest = AssetManifest::from_value(&document.asset_manifest)?;
+    let mut content = ContentLibrary::new(asset_root)?;
+    content.set_asset_paths(manifest.asset_paths());
+    for reference in references {
+        if content
+            .load_model(reference)?
+            .animation_clips()
+            .iter()
+            .any(module_engine_core::PoseClip::applicable)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn validate_selected_document(
     document: &GraphDocument,
     composition: &module_engine_core::CompositionContext,
@@ -53,61 +106,73 @@ pub fn native_feature_key(document: &GraphDocument, backend: &Path) -> Result<St
         .collect::<Vec<_>>()
         .join("-"))
 }
-/// Build a real feature-selected binary from the checked Full sources, or use
-/// the matching checked native Player delivered with a Team installation.
-pub fn build_native_player(document: &GraphDocument, backend: &Path) -> Result<PathBuf, String> {
-    build_native_player_variant(document, backend, selected_features(document, backend)?)
-}
 /// Team data may add/remove cues without changing its frozen audio system.
 /// Deliver both exact native variants on hosts that implement audio. A host
 /// without playback may package only projects that explicitly request no audio.
+#[cfg(test)]
 pub fn team_feature_sets(
     document: &GraphDocument,
     backend: &Path,
 ) -> Result<Vec<BTreeSet<String>>, String> {
-    let base = selected_features(document, backend)?;
+    team_feature_sets_at(document, backend, None)
+}
+
+fn team_feature_sets_at(
+    document: &GraphDocument,
+    backend: &Path,
+    asset_root: Option<&Path>,
+) -> Result<Vec<BTreeSet<String>>, String> {
+    let base = selected_features_at(document, backend, asset_root)?;
     require_native_service_support(&base)?;
     let activity = crate::host::composition_at(backend)?.activity(document)?;
-    if activity.modules.contains("game.audio")
+    let mut variants = if activity.modules.contains("game.audio")
         && module_engine_host_services::WAV_PLAYBACK_SUPPORTED
     {
         let mut without = base.clone();
         without.remove("audio");
         let mut with = base;
         with.insert("audio".into());
-        Ok(vec![without, with])
+        vec![without, with]
     } else {
-        Ok(vec![base])
+        vec![base]
+    };
+    // Team may place/replace models from its asset library. Deliver the two
+    // native glTF variants without granting a different procedural composition.
+    if asset_root.is_some() && activity.components.contains("mesh") {
+        let alternatives = variants
+            .iter()
+            .cloned()
+            .map(|mut features| {
+                if !features.remove("animation-gltf") {
+                    features.insert("animation-gltf".into());
+                }
+                features
+            })
+            .collect::<Vec<_>>();
+        variants.extend(alternatives);
+        variants.sort();
     }
+    Ok(variants)
 }
 pub fn team_player_variants(
     document: &GraphDocument,
     backend: &Path,
+    asset_root: &Path,
 ) -> Result<Vec<(String, PathBuf)>, String> {
-    team_feature_sets(document, backend)?
+    team_feature_sets_at(document, backend, Some(asset_root))?
         .into_iter()
         .map(|features| {
             let key = features.iter().cloned().collect::<Vec<_>>().join("-");
-            Ok((
-                key,
-                build_native_player_variant(document, backend, features)?,
-            ))
+            Ok((key, build_native_player_variant(backend, features)?))
         })
         .collect()
 }
 fn build_native_player_variant(
-    document: &GraphDocument,
     backend: &Path,
     features: BTreeSet<String>,
 ) -> Result<PathBuf, String> {
     require_native_service_support(&features)?;
-    let subset = module_engine_player::composition_for_features(backend, &features)?;
-    module_engine_project::EngineProfile::from_document(document)?.validate_with_sdk(
-        document,
-        &subset,
-        Some(&module_engine_core::SdkIdentity::current()),
-    )?;
-    validate_selected_document(document, &subset)?;
+    module_engine_player::composition_for_features(backend, &features)?;
     let key = features.iter().cloned().collect::<Vec<_>>().join("-");
     let prebuilt = backend.join("players").join(&key).join(PLAYER_EXECUTABLE);
     if prebuilt.is_file() {
@@ -626,7 +691,7 @@ fn export_into_staging(
 ) -> Result<PathBuf, String> {
     let mut prepared = crate::runtime_delivery::prepare(document, backend_root)?;
     select_player_assets(&mut prepared, backend_root)?;
-    let features = selected_features(&prepared, backend_root)?;
+    let features = selected_features_at(&prepared, backend_root, Some(asset_root))?;
     require_native_service_support(&features)?;
     let document = &prepared;
     let game = document
@@ -718,7 +783,7 @@ fn export_into_staging(
         )
         .map_err(|error| error.to_string())?;
     }
-    let player = build_native_player(document, &backend_root)?;
+    let player = build_native_player_variant(&backend_root, features.clone())?;
     fs::copy(player, destination.join(PLAYER_EXECUTABLE)).map_err(|e| e.to_string())?;
     // The binary embeds third-party code whose licenses require these notices.
     for name in crate::distribution::LICENSE_FILES {
@@ -936,12 +1001,10 @@ fn prepare_files(
         assets.insert(manifest.resolve_reference(&reference)?);
     }
     for entity in crate::host::active_game_entities_at(document, backend_root)? {
-        if let Some(path) = entity
-            .components
-            .get("mesh")
-            .and_then(|m| m.get("path"))
-            .and_then(|v| v.as_str())
+        if let Some(mesh) = entity.components.get("mesh")
+            && let Some(path) = mesh.get("path").and_then(|value| value.as_str())
         {
+            library.prepare_model(mesh, &composition.animation)?;
             models.push(path.to_owned());
         }
         assets.extend(

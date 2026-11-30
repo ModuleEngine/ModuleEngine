@@ -1,0 +1,12 @@
+[package]
+name = "module-engine-animation-gltf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+module-engine-core = { path = "../engine-core" }
+glam.workspace = true
+gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
+serde_json.workspace = true

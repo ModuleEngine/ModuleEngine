@@ -7,9 +7,11 @@ publish = false
 
 [features]
 texture-bake = ["dep:intel_tex_2"]
+gltf-playback = ["dep:module-engine-animation-gltf"]
 
 [dependencies]
 module-engine-core = { path = "../engine-core" }
+module-engine-animation-gltf = { path = "../animation-gltf", optional = true }
 gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
 glam = "0.33"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
@@ -18,3 +20,5 @@ serde_json.workspace = true
 sha2 = "0.10.9"
 intel_tex_2 = { version = "=0.5.0", optional = true }
 
+[dev-dependencies]
+module-engine-animation-gltf = { path = "../animation-gltf" }

@@ -28,6 +28,14 @@ Clips retain their source order, optional names, and duration. Translation, rota
 
 Assign the model through the ordinary `mesh.path` reference. GameHost automatically plays the first clip with tracks in the selected scene at presentation time derived from the accepted game clock. Scene previews at time zero show the first sample. Pause holds the current time and Restart returns it to zero. Each pose uses CPU-deformed positions with Vulkan's expanded vertex stream. GPU skinning, blending, and animation graphs belong to later stages.
 
+<a id="animation-pose-contract"></a>
+
+### Native pose providers
+
+`animation.pose@1` takes the model's ordered nodes and rest transforms, decoded clip tracks, simulation time in seconds and the selected provider's settings. The native registry checks the declared contract and `rust-static@1` ABI. A provider returns one row-major local matrix per node. Content applies the node hierarchy, inverse binds and vertex weights through the shared CPU deformation path. No pose, or **Off** in the Inspector, uses the imported rest pose. Rigid node animation uses the same local pose output.
+
+Under **Project → Inspector → Animation**, choose the solver on an object with a rig. The installed provider declares the controls. `mesh.animation.solver` pins the chosen provider by ID and version. `mesh.animation.settings` keeps settings by provider ID when switching. An absent selection keeps legacy playback at speed 1 with the first applicable glTF clip. The saved scene, exact settings and model dependencies travel in the Player package. Full can select any compatible installed solver. Team uses the Player variants supplied by Full. Team authoring allows parameter edits on a selected provider and keeps that provider fixed for existing objects with models. The installation includes variants with and without glTF playback so Team can place and replace models. A Player variant includes the legacy solver when it is selected explicitly or when a model with a legacy binding has an applicable clip. The extensions compile for projects that select an extension provider.
+
 <a id="ссылка-из-сцены"></a>
 
 ## Scene Reference

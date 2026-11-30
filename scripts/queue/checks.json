@@ -120,6 +120,14 @@
     "artifacts": ["post-effect-window.json"],
     "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-post-effect-window.ps1", "-Artifacts", "{artifacts}"]]
   },
+  "mf-animation-window": {
+    "group": "gpu",
+    "timeout_seconds": 1200,
+    "interactive": true,
+    "render": "window",
+    "artifacts": ["animation-window.json"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-animation-window.ps1", "-Artifacts", "{artifacts}"]]
+  },
   "window-graph": {
     "group": "gpu",
     "timeout_seconds": 5400,
