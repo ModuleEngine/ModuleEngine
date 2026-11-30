@@ -1,0 +1,321 @@
+//! Narrow acceptance exercise of the same transaction used by the pass inspector.
+use super::{ABI, Editor, PACKAGES, PackageId, active_vulkan_node, binding, discover};
+use crate::{
+    distribution, game_host, game_package,
+    post_effect_verification::{EFFECT, HEIGHT, TICK, WIDTH, verify_player},
+    project,
+};
+use module_engine_core::{GameInput, Graph, GraphDocument};
+use module_engine_project::{POST_EFFECT_PACKAGE_BINDING, hash_file};
+use serde_json::json;
+use std::{fs, path::Path};
+
+pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
+    let legacy = project::read(source)?;
+    let distribution = distribution::detect(source, &legacy, None)?;
+    let backend = &distribution.package_root;
+    let compiler = distribution.compile_root()?;
+    let fixtures = backend.join("examples/modular-post-effect/passes");
+    fs::create_dir(output).map_err(|error| error.to_string())?;
+    let output = output.canonicalize().map_err(|error| error.to_string())?;
+    let personal = output.join("personal");
+    fs::create_dir(&personal).map_err(|error| error.to_string())?;
+
+    let a = package("a", "1.0.0");
+    let b1 = package("b", "1.0.0");
+    let b2 = package("b", "2.0.0");
+    let incompatible = package("incompatible", "1.0.0");
+
+    let demo = output.join("demo");
+    fs::create_dir(&demo).map_err(|error| error.to_string())?;
+    let demo_path = demo.join("project.json");
+    project::save(&demo_path, &legacy)?;
+    let mut editor = open(&demo_path, &personal)?;
+    let round_trip = capture(
+        &editor.document,
+        &demo,
+        backend,
+        &compiler,
+        &output.join("legacy-reopened.png"),
+    )?;
+    install(&fixtures, &demo, &a)?;
+    editor.replace_post_effect_package(EFFECT, &a)?;
+    save(&mut editor)?;
+    let a_frame = capture(
+        &editor.document,
+        &demo,
+        backend,
+        &compiler,
+        &output.join("a.png"),
+    )?;
+    if a_frame != round_trip {
+        return Err("Package A differs from the legacy inline reference".into());
+    }
+
+    let author = output.join("verification-project");
+    fs::create_dir(&author).map_err(|error| error.to_string())?;
+    let author_path = author.join("project.json");
+    project::save(&author_path, &editor.document)?;
+    install(&fixtures, &author, &a)?;
+    drop(editor);
+    let mut editor = open(&author_path, &personal)?;
+    let original = editor.document.clone();
+    install(&fixtures, &author, &b1)?;
+    if discover(&author)? != [a.clone(), b1.clone()] || editor.document != original {
+        return Err("Installing B v1 must discover it without changing the project".into());
+    }
+    editor.replace_post_effect_package(EFFECT, &b1)?;
+    check_graph(&original, &editor.document, &b1)?;
+    let b1_frame = capture(
+        &editor.document,
+        &author,
+        backend,
+        &compiler,
+        &output.join("b-v1.png"),
+    )?;
+    if b1_frame == a_frame {
+        return Err("The selected B v1 did not change the Game frame".into());
+    }
+    save(&mut editor)?;
+    drop(editor);
+    let editor = open(&author_path, &personal)?;
+    check_graph(&original, &editor.document, &b1)?;
+    let player = game_package::export(
+        &editor.document,
+        &author,
+        backend,
+        &compiler,
+        &output.join("player-b-v1"),
+    )?;
+    let player_proof = verify_player(&player, &output.join("player-evidence"))?;
+    let prebuilt = backend
+        .join("players/ui-vulkan")
+        .join(module_engine_player::package::PLAYER_EXECUTABLE);
+    if player_proof["png_sha256"] != b1_frame || player_proof["exe_sha256"] != hash_file(&prebuilt)?
+    {
+        return Err(
+            "Standalone Player must use the inventoried binary and match the B v1 Game frame"
+                .into(),
+        );
+    }
+
+    install(&fixtures, &author, &b2)?;
+    drop(editor);
+    let mut editor = open(&author_path, &personal)?;
+    if discover(&author)? != [a, b1.clone(), b2.clone()] {
+        return Err("Expected A, B v1 and B v2 in the same catalog".into());
+    }
+    check_graph(&original, &editor.document, &b1)?;
+    if capture(
+        &editor.document,
+        &author,
+        backend,
+        &compiler,
+        &output.join("b-v1-reopened.png"),
+    )? != b1_frame
+    {
+        return Err("Adding B v2 changed the saved B v1 frame".into());
+    }
+    editor.replace_post_effect_package(EFFECT, &b2)?;
+    check_graph(&original, &editor.document, &b2)?;
+    let b2_frame = capture(
+        &editor.document,
+        &author,
+        backend,
+        &compiler,
+        &output.join("b-v2.png"),
+    )?;
+    if b2_frame == b1_frame || b2_frame == a_frame {
+        return Err("B v2 must produce a distinct frame".into());
+    }
+    editor.replace_post_effect_package(EFFECT, &b1)?;
+    check_graph(&original, &editor.document, &b1)?;
+    if capture(
+        &editor.document,
+        &author,
+        backend,
+        &compiler,
+        &output.join("b-v1-rollback.png"),
+    )? != b1_frame
+    {
+        return Err("Returning to B v1 did not restore its pixels".into());
+    }
+    save(&mut editor)?;
+
+    install(&fixtures, &author, &incompatible)?;
+    let document_before = editor.document.clone();
+    let bytes_before = fs::read(&author_path).map_err(|error| error.to_string())?;
+    let rejection = editor
+        .replace_post_effect_package(EFFECT, &incompatible)
+        .expect_err("incompatible color input must be refused");
+    if !rejection.contains("Input 'color' expects hdr_linear / rgba32float")
+        || document_before != editor.document
+        || bytes_before != fs::read(&author_path).map_err(|error| error.to_string())?
+    {
+        return Err(format!(
+            "Incompatible package failed to preserve the accepted project: {rejection}"
+        ));
+    }
+
+    let bad_shader = package("broken", "1.0.0");
+    let folder = author.join(PACKAGES).join("broken/1.0.0");
+    fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    fs::write(
+        folder.join("effect.hlsl"),
+        "this is deliberately invalid HLSL",
+    )
+    .map_err(|error| error.to_string())?;
+    fs::write(
+        folder.join("pass.json"),
+        json!({
+            "id": "broken", "version": "1.0.0", "owner": "Verification fixture", "abi": ABI,
+            "manifest": module_engine_vulkan::custom_compute_manifest()
+        })
+        .to_string(),
+    )
+    .map_err(|error| error.to_string())?;
+    let shader_rejection = editor
+        .replace_post_effect_package(EFFECT, &bad_shader)
+        .expect_err("invalid HLSL must be refused");
+    if document_before != editor.document
+        || bytes_before != fs::read(&author_path).map_err(|error| error.to_string())?
+    {
+        return Err("Shader refusal changed the accepted project".into());
+    }
+    drop(editor);
+    let reopened = project::read(&author_path)?;
+    check_graph(&original, &reopened, &b1)?;
+    let after = capture(
+        &reopened,
+        &author,
+        backend,
+        &compiler,
+        &output.join("b-v1-after-refusal.png"),
+    )?;
+    if after != b1_frame {
+        return Err("Refusal or reopen changed the accepted B v1 frame".into());
+    }
+    fs::write(output.join("project-before-refusal.json"), bytes_before)
+        .map_err(|error| error.to_string())?;
+    fs::copy(&author_path, output.join("project-after-refusal.json"))
+        .map_err(|error| error.to_string())?;
+
+    fs::write(
+        output.join("milestone.json"),
+        serde_json::to_vec_pretty(&json!({
+            "legacy_reopened_sha256":round_trip,"a_sha256":a_frame,"b_v1_sha256":b1_frame,
+            "b_v2_sha256":b2_frame,"player":player_proof,"invalid_input":rejection,
+            "invalid_shader":shader_rejection,"saved_project_sha256":hash_file(&author_path)?,
+            "demo_project_sha256":hash_file(&demo_path)?
+        }))
+        .map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())
+}
+
+fn package(id: &str, version: &str) -> PackageId {
+    PackageId {
+        id: id.into(),
+        version: version.into(),
+    }
+}
+
+fn install(fixtures: &Path, project: &Path, package: &PackageId) -> Result<(), String> {
+    let relative = Path::new(&package.id).join(&package.version);
+    let source = fixtures.join(&relative);
+    let dest = project.join(PACKAGES).join(relative);
+    fs::create_dir_all(&dest).map_err(|error| error.to_string())?;
+    for name in ["pass.json", "effect.hlsl"] {
+        fs::copy(source.join(name), dest.join(name)).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+fn open(path: &Path, personal: &Path) -> Result<Editor, String> {
+    let document = project::read(path)?;
+    let policy = distribution::detect(path, &document, None)?;
+    let render = active_vulkan_node(&document).ok_or("No active Vulkan graph")?;
+    let index = document
+        .root
+        .nodes
+        .iter()
+        .position(|node| node.id == render.id)
+        .ok_or("No active Vulkan graph position")?;
+    let mut editor = Editor::new_with_diagnostic_personal_root(
+        document,
+        path.to_path_buf(),
+        policy,
+        Some(personal.to_path_buf()),
+    );
+    editor.playing = false;
+    editor.graph_path = vec![index];
+    editor.authoring_intent = true;
+    Ok(editor)
+}
+
+fn save(editor: &mut Editor) -> Result<(), String> {
+    if editor.save() {
+        Ok(())
+    } else {
+        Err(editor.status.clone())
+    }
+}
+
+fn graph(document: &GraphDocument) -> Result<&Graph, String> {
+    active_vulkan_node(document)
+        .and_then(|node| node.subgraph.as_deref())
+        .ok_or_else(|| "No active Vulkan graph".into())
+}
+
+fn check_graph(
+    before: &GraphDocument,
+    after: &GraphDocument,
+    selected: &PackageId,
+) -> Result<(), String> {
+    let before = graph(before)?;
+    let mut after = graph(after)?.clone();
+    let prev = before
+        .nodes
+        .iter()
+        .find(|node| node.id == EFFECT)
+        .ok_or("No original effect")?;
+    let current = after
+        .nodes
+        .iter_mut()
+        .find(|node| node.id == EFFECT)
+        .ok_or("The effect was removed")?;
+    if binding(current).as_ref() != Some(selected) {
+        return Err(format!("Expected {selected}"));
+    }
+    for key in ["source_id", "manifest", POST_EFFECT_PACKAGE_BINDING] {
+        current.params[key] = prev.params[key].clone();
+    }
+    if before != &after {
+        return Err(
+            "Replacing the effect changed the node, wires, gain or neighboring passes".into(),
+        );
+    }
+    Ok(())
+}
+
+fn capture(
+    document: &GraphDocument,
+    root: &Path,
+    backend: &Path,
+    compiler: &Path,
+    path: &Path,
+) -> Result<String, String> {
+    let mut host = game_host::new_at(
+        document.clone(),
+        root,
+        backend,
+        Some(compiler),
+        game_host::world_kind(document)?,
+    )?;
+    for _ in 0..TICK {
+        host.step(1. / 60., &GameInput::default())?;
+    }
+    let frame = host.render(WIDTH, HEIGHT)?;
+    module_engine_player::write_png(path, &frame)?;
+    hash_file(path)
+}

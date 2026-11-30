@@ -110,6 +110,10 @@ impl Editor {
             self.changed(true);
         }
         if node.module == "gpu.custom" {
+            self.post_effect_package_controls(ui, node);
+            if post_effect_packages::binding(node).is_some() {
+                return;
+            }
             if ui.button("Edit HLSL").clicked() {
                 self.current_shader = node
                     .params
@@ -204,6 +208,8 @@ impl Editor {
                 .cloned()
                 .unwrap_or_default();
         }
+        let mut packaged =
+            post_effect_packages::bound_source(&self.document.root, &self.current_shader);
         ui.horizontal_wrapped(|ui| {
             ui.heading("Custom / HLSL");
             egui::ComboBox::from_id_salt("shader-choice")
@@ -213,14 +219,18 @@ impl Editor {
                         ui.selectable_value(&mut self.current_shader, key.clone(), key);
                     }
                 });
+            packaged =
+                post_effect_packages::bound_source(&self.document.root, &self.current_shader);
             if ui
                 .add_enabled(
-                    self.document
-                        .shader_sources
-                        .contains_key(&self.current_shader),
+                    !packaged
+                        && self
+                            .document
+                            .shader_sources
+                            .contains_key(&self.current_shader),
                     egui::Button::new("Apply HLSL"),
                 )
-                .on_disabled_hover_text("Select an existing HLSL source first.")
+                .on_disabled_hover_text("Select an editable HLSL source.")
                 .clicked()
             {
                 self.rebuild();
@@ -239,7 +249,11 @@ impl Editor {
                 });
             });
         });
-        ui.label("Edit standard HLSL. Resources, stages, and entry points are declared in the selected node's manifest. A compilation error preserves the previous working renderer.");
+        ui.label(if packaged {
+            "Installed post-effect source. Select a package version in the pass inspector to replace it."
+        } else {
+            "Edit standard HLSL. Resources, stages, and entry points are declared in the selected node's manifest. A compilation error preserves the previous working renderer."
+        });
         if self.preview_builder.is_pending() {
             ui.label("Compiling GPU passes in the background…");
         }
@@ -258,6 +272,7 @@ impl Editor {
             .add_sized(
                 ui.available_size(),
                 egui::TextEdit::multiline(source)
+                    .interactive(!packaged)
                     .font(egui::TextStyle::Monospace)
                     .code_editor()
                     .desired_width(f32::INFINITY),

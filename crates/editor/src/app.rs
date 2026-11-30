@@ -46,6 +46,8 @@ mod panes;
 #[cfg(feature = "verification")]
 #[path = "editor_benchmark.rs"]
 pub(crate) mod performance;
+#[path = "post_effect_packages.rs"]
+pub(crate) mod post_effect_packages;
 #[path = "properties.rs"]
 pub(crate) mod properties;
 #[path = "render_settings_ui.rs"]

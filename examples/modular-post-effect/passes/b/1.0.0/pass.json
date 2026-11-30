@@ -1,0 +1,34 @@
+{
+  "id": "b",
+  "version": "1.0.0",
+  "owner": "ModuleEngine examples",
+  "abi": "render.post_effect@1",
+  "manifest": {
+    "stage": "compute",
+    "entry": "main",
+    "workgroup": [
+      8,
+      8,
+      1
+    ],
+    "inputs": [
+      {
+        "name": "color",
+        "format": "rgba32float",
+        "semantic": "hdr_linear",
+        "access": "sampled_read"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "color",
+        "format": "rgba32float",
+        "semantic": "hdr_linear",
+        "access": "storage_write"
+      }
+    ],
+    "parameters": [
+      "gain"
+    ]
+  }
+}

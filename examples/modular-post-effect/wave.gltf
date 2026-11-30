@@ -1,0 +1,198 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "ModuleEngine MF P0 fixture"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0,
+        1
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "skin": 0
+    },
+    {
+      "name": "Root",
+      "children": [
+        2
+      ]
+    },
+    {
+      "name": "Right arm",
+      "translation": [
+        0.3,
+        0.48,
+        0
+      ]
+    }
+  ],
+  "meshes": [
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "JOINTS_0": 1,
+            "WEIGHTS_0": 2
+          },
+          "indices": 3,
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.06,
+          0.65,
+          0.78,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 0.72
+      }
+    }
+  ],
+  "skins": [
+    {
+      "joints": [
+        1,
+        2
+      ],
+      "skeleton": 1,
+      "inverseBindMatrices": 4
+    }
+  ],
+  "animations": [
+    {
+      "name": "Wave",
+      "samplers": [
+        {
+          "input": 5,
+          "output": 6,
+          "interpolation": "LINEAR"
+        }
+      ],
+      "channels": [
+        {
+          "sampler": 0,
+          "target": {
+            "node": 2,
+            "path": "rotation"
+          }
+        }
+      ]
+    }
+  ],
+  "buffers": [
+    {
+      "byteLength": 2156,
+      "uri": "data:application/octet-stream;base64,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"
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 576
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 576,
+      "byteLength": 192
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 768,
+      "byteLength": 768
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 1536,
+      "byteLength": 432
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 1968,
+      "byteLength": 128
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 2096,
+      "byteLength": 12
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 2108,
+      "byteLength": 48
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "type": "VEC3",
+      "count": 48,
+      "min": [
+        -0.515,
+        -0.72,
+        -0.2
+      ],
+      "max": [
+        0.9299999999999999,
+        1.08,
+        0.2
+      ]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5121,
+      "type": "VEC4",
+      "count": 48
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 48
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5123,
+      "type": "SCALAR",
+      "count": 216
+    },
+    {
+      "bufferView": 4,
+      "componentType": 5126,
+      "type": "MAT4",
+      "count": 2
+    },
+    {
+      "bufferView": 5,
+      "componentType": 5126,
+      "type": "SCALAR",
+      "count": 3,
+      "min": [
+        0
+      ],
+      "max": [
+        0.2
+      ]
+    },
+    {
+      "bufferView": 6,
+      "componentType": 5126,
+      "type": "VEC4",
+      "count": 3
+    }
+  ]
+}
