@@ -5,6 +5,7 @@
 //! connected to the selected world's speed pin to [`Runtime::step`]. This crate
 //! does not interpret arbitrary Rust or silently approximate unsupported routes.
 
+mod animation_pose;
 mod backend;
 mod capabilities;
 mod component_schema;
@@ -31,6 +32,7 @@ mod tick_data;
 mod tick_data_tests;
 mod world;
 
+pub use animation_pose::*;
 pub use backend::*;
 pub use capabilities::*;
 pub use component_schema::*;

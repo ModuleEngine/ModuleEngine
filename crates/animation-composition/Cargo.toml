@@ -1,0 +1,15 @@
+[package]
+name = "module-engine-animation-composition"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+gltf = ["dep:module-engine-animation-gltf"]
+extensions = ["dep:module-engine-animation-bone-sway"]
+
+[dependencies]
+module-engine-core = { path = "../engine-core" }
+module-engine-animation-gltf = { path = "../animation-gltf", optional = true }
+module-engine-animation-bone-sway = { path = "../animation-bone-sway", optional = true }

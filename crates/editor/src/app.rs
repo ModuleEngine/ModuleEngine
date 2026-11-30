@@ -23,6 +23,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(feature = "verification")]
+#[path = "animation_verification.rs"]
+pub(crate) mod animation_verification;
 #[path = "area_drag.rs"]
 mod area_drag;
 #[path = "assets_workspace_ui.rs"]

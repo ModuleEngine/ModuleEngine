@@ -202,6 +202,8 @@ pub struct GameWorkbench {
     pub error: Option<String>,
     render_error: Option<String>,
     component_drafts: BTreeMap<String, Value>,
+    animation_models: Option<(PathBuf, module_engine_content::ContentLibrary)>,
+    animation_selection_enabled: bool,
     inspector_drafts: inspector_drafts::InspectorDrafts,
     advanced: String,
     template_drafts: BTreeMap<String, TemplateDraft>,
@@ -288,6 +290,8 @@ impl Default for GameWorkbench {
             error: None,
             render_error: None,
             component_drafts: BTreeMap::new(),
+            animation_models: None,
+            animation_selection_enabled: false,
             inspector_drafts: Default::default(),
             advanced: String::new(),
             template_drafts: BTreeMap::new(),
@@ -1336,6 +1340,9 @@ impl GameWorkbench {
         self.params_id = None;
     }
     pub fn invalidate_assets(&mut self) {
+        if let Some((_, content)) = &mut self.animation_models {
+            content.invalidate();
+        }
         self.invalidate_preview_assets();
         if !self.play_session && self.worker.is_some() {
             self.queue_worker_command(WorkerCommand::InvalidateContent);
@@ -2341,6 +2348,7 @@ impl GameWorkbench {
                     });
                 });
                 if active.contains("mesh")||active.contains("material"){self.asset_ui(ui,&manifest,object,prefab,!self.play_session);}
+                if active.contains("mesh"){self.animation_ui(ui,&manifest,object,prefab,&composition.animation);}
                 ui.add_enabled_ui(!self.play_session,|ui|{ui.horizontal_wrapped(|ui|{ui.label("New linked template");ui.text_edit_singleline(&mut self.template_name);});});
                 if ui.add_enabled(!self.play_session,egui::Button::new("Create template from selected")).clicked(){match create_template(&mut game,&self.scene,&entity,&self.template_name){Ok(_)=>self.template_name.clear(),Err(error)=>self.error=Some(error)}}
                 let template_name=game.scenes[&self.scene].objects.iter().find(|object|object.object.id==id).and_then(|object|object.prefab.clone());
@@ -2668,6 +2676,190 @@ impl GameWorkbench {
         }
         self.custom_activity = Some(progress);
         result
+    }
+
+    pub fn set_animation_context(&mut self, root: &Path, selection_enabled: bool) {
+        if self
+            .animation_models
+            .as_ref()
+            .is_none_or(|(previous, _)| previous != root)
+        {
+            self.animation_models = module_engine_content::ContentLibrary::new(root)
+                .ok()
+                .map(|content| (root.to_path_buf(), content));
+        }
+        self.animation_selection_enabled = selection_enabled;
+    }
+
+    fn animation_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        manifest: &module_engine_project::AssetManifest,
+        object: &mut AuthoredObject,
+        prefab: Option<&Prefab>,
+        solvers: &module_engine_core::PoseRegistry,
+    ) {
+        use module_engine_core::{MESH_ANIMATION_KEY, PoseParameterKind, pose_parameters};
+        let mesh = component_value(object, prefab, "mesh");
+        let Some((_, content)) = self.animation_models.as_mut() else {
+            return;
+        };
+        let Some(path) = mesh.get("path").and_then(Value::as_str) else {
+            return;
+        };
+        content.set_asset_paths(manifest.asset_paths());
+        let Ok(model) = content.load_model(path) else {
+            return;
+        };
+        if model.pose_nodes().is_empty() {
+            return;
+        }
+        let original = mesh.get(MESH_ANIMATION_KEY);
+        let Ok(mut selected) = solvers.select(original) else {
+            return;
+        };
+        let mut binding = original.cloned().unwrap_or_else(|| json!({}));
+        ui.collapsing("Animation", |ui| {
+            ui.add_enabled_ui(
+                !self.play_session && self.animation_selection_enabled,
+                |ui| {
+                    let previous = selected.map(|solver| solver.id);
+                    let mut id = previous;
+                    ui.label("Solver");
+                    egui::ComboBox::from_id_salt("animation-solver")
+                        .selected_text(selected.map_or("Off", |solver| solver.label))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut id, None, "Off");
+                            for solver in solvers
+                                .solvers()
+                                .filter(|solver| model.supports_solver(solver))
+                            {
+                                ui.selectable_value(&mut id, Some(solver.id), solver.label);
+                            }
+                        });
+                    if id != previous {
+                        selected = solvers.solvers().find(|solver| Some(solver.id) == id);
+                        binding["solver"] =
+                            selected.map_or(Value::Null, |solver| solver.selection());
+                    }
+                },
+            );
+            if !self.animation_selection_enabled {
+                ui.small("The installed package defines the solver selection.");
+            }
+            let Some(solver) = selected else {
+                return;
+            };
+            ui.add_enabled_ui(!self.play_session, |ui| {
+                for parameter in solver.parameters {
+                    ui.push_id(parameter.id, |ui| {
+                        ui.label(parameter.label);
+                        let value = pose_parameters(Some(&binding), solver).get(parameter.id);
+                        let edited = match parameter.kind {
+                            PoseParameterKind::Clip => {
+                                let initial = value
+                                    .and_then(Value::as_u64)
+                                    .and_then(|v| usize::try_from(v).ok());
+                                let mut index = initial;
+                                let label = |i: usize| {
+                                    model
+                                        .animation_clips()
+                                        .get(i)
+                                        .and_then(|clip| clip.name.clone())
+                                        .unwrap_or_else(|| format!("Clip {}", i + 1))
+                                };
+                                egui::ComboBox::from_id_salt("clip")
+                                    .selected_text(
+                                        index.map_or_else(|| "First applicable clip".into(), label),
+                                    )
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(
+                                            &mut index,
+                                            None,
+                                            "First applicable clip",
+                                        );
+                                        for (i, clip) in model.animation_clips().iter().enumerate()
+                                        {
+                                            if clip.applicable() {
+                                                ui.selectable_value(&mut index, Some(i), label(i));
+                                            }
+                                        }
+                                    });
+                                (index != initial).then(|| json!(index))
+                            }
+                            PoseParameterKind::Bone => {
+                                let initial = value.and_then(Value::as_str);
+                                let mut bone = initial;
+                                egui::ComboBox::from_id_salt("bone")
+                                    .selected_text(bone.unwrap_or("First named bone"))
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut bone, None, "First named bone");
+                                        for name in model
+                                            .pose_nodes()
+                                            .iter()
+                                            .filter(|node| node.joint)
+                                            .filter_map(|node| node.name.as_deref())
+                                        {
+                                            ui.selectable_value(&mut bone, Some(name), name);
+                                        }
+                                    });
+                                (bone != initial).then(|| json!(bone))
+                            }
+                            PoseParameterKind::Number { default, min, max } => {
+                                let mut number = value.and_then(Value::as_f64).unwrap_or(default);
+                                ui.add_sized(
+                                    [96., 28.],
+                                    egui::DragValue::new(&mut number)
+                                        .range(min..=max)
+                                        .speed(0.05)
+                                        .max_decimals(3),
+                                )
+                                .changed()
+                                .then(|| json!(number))
+                            }
+                        };
+                        if let Some(value) = edited {
+                            if binding.get("solver").is_none() {
+                                binding["solver"] = solver.selection();
+                            }
+                            let settings = &mut binding["settings"][solver.id];
+                            if settings.is_null() {
+                                *settings = json!({});
+                            }
+                            if let Some(fields) = settings.as_object_mut() {
+                                fields.insert(parameter.id.into(), value);
+                            }
+                        }
+                    });
+                }
+            });
+        });
+        if original.map_or_else(
+            || binding.as_object().is_some_and(|fields| !fields.is_empty()),
+            |original| *original != binding,
+        ) {
+            let local = object
+                .components
+                .entry("mesh".into())
+                .or_insert_with(|| json!({}));
+            let Some(local) = local.as_object_mut() else {
+                self.error =
+                    Some("The local mesh record must be an object to edit Animation.".into());
+                return;
+            };
+            local.insert(MESH_ANIMATION_KEY.into(), binding);
+            // The mesh field is an aggregate with exact provider IDs, including dots.
+            let key = format!("mesh.{MESH_ANIMATION_KEY}");
+            let attachments = component_attachments(object, prefab);
+            object.overrides.retain(|path, _| {
+                component_override_owner(path, attachments.iter().map(String::as_str))
+                    != Some("mesh")
+                    || (path != &key
+                        && !path
+                            .strip_prefix(&key)
+                            .is_some_and(|tail| tail.starts_with('.')))
+            });
+        }
     }
 
     fn asset_ui(

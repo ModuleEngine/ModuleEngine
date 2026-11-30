@@ -90,7 +90,8 @@ impl Editor {
                 .map(|package| package.package_root.clone())
                 .unwrap_or_else(crate::project::source_root);
             let surface_id = module_engine_core::MATERIAL_ASSET_COMPONENT;
-            let surface_active = crate::host::composition_at(&backend)?
+            let composition = crate::host::composition_at(&backend)?;
+            let surface_active = composition
                 .activity(&candidate)?
                 .components
                 .contains(surface_id);
@@ -100,13 +101,8 @@ impl Editor {
             let game = candidate.game.as_ref().unwrap();
             for scene in game.scenes.keys() {
                 for entity in game.resolve_scene(scene)? {
-                    if let Some(reference) = entity
-                        .components
-                        .get("mesh")
-                        .and_then(|value| value.get("path"))
-                        .and_then(serde_json::Value::as_str)
-                    {
-                        content.load_model(reference)?;
+                    if let Some(mesh) = entity.components.get("mesh") {
+                        content.prepare_model(mesh, &composition.animation)?;
                     }
                     content.material_dependencies(
                         entity.components.get("material"),
@@ -149,7 +145,9 @@ impl Editor {
         }
     }
     pub(super) fn scene_inspector_panel(&mut self, ui: &mut egui::Ui) {
-        self.configure_game_roots();
+        let (root, _) = self.configure_game_roots();
+        let can_select = self.can_author_engine();
+        self.game_workbench.set_animation_context(&root, can_select);
         let mut candidate = self.document.clone();
         if self.game_workbench.inspector_ui(ui, &mut candidate)
             && let Err(error) = self.commit_scene_document(candidate, "Scene object changed")

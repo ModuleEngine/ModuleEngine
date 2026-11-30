@@ -1,0 +1,727 @@
+{
+  "asset_manifest": null,
+  "custom_sources": {},
+  "engine": {
+    "enabled_modules": [],
+    "exposure": {
+      "parameters": {
+        "exposure": {
+          "default": 1.0,
+          "label": "Exposure",
+          "target": {
+            "name": "exposure",
+            "pass": "tonemap"
+          },
+          "value_type": {
+            "Number": {
+              "max": 8.0,
+              "min": 0.01
+            }
+          }
+        }
+      },
+      "variants": {
+        "antialiasing": {
+          "default": "fxaa",
+          "label": "Antialiasing",
+          "options": {
+            "fxaa": {
+              "commands": [
+                {
+                  "SetEnabled": {
+                    "enabled": true,
+                    "pass": "aa"
+                  }
+                }
+              ],
+              "label": "FXAA"
+            },
+            "off": {
+              "commands": [
+                {
+                  "SetEnabled": {
+                    "enabled": false,
+                    "pass": "aa"
+                  }
+                }
+              ],
+              "label": "Off"
+            }
+          }
+        },
+        "tonemap": {
+          "default": "aces",
+          "label": "Tone mapping",
+          "options": {
+            "aces": {
+              "commands": [
+                {
+                  "SetParameter": {
+                    "name": "mode",
+                    "pass": "tonemap",
+                    "value": 1.0
+                  }
+                }
+              ],
+              "label": "ACES"
+            },
+            "reinhard": {
+              "commands": [
+                {
+                  "SetParameter": {
+                    "name": "mode",
+                    "pass": "tonemap",
+                    "value": 0.0
+                  }
+                }
+              ],
+              "label": "Reinhard"
+            }
+          }
+        }
+      }
+    },
+    "initialized": true
+  },
+  "engine_lock": {
+    "component_schemas": {
+      "environment": {
+        "contract_hash": "a27cf6231073e790f70c4b7d1628cffad82a764b9e7f2cab2346b0ca7c85b300",
+        "owner_module": "scene.extract",
+        "version": "1"
+      },
+      "light": {
+        "contract_hash": "424180d7874209527d081ba9554541ef4ab33eacaeaed7c07d81e0bda071a17f",
+        "owner_module": "scene.extract",
+        "version": "1"
+      },
+      "light_shadows": {
+        "contract_hash": "84b4f798e3b49755ec651279f1cb925e23758590b4b672d411b41ff0faac7ff3",
+        "owner_module": "scene.extract",
+        "version": "1"
+      },
+      "material": {
+        "contract_hash": "43c87a9c77d77045613c60f6e2d3e17341ffb3d99fa34f8eb5f15b15e537060b",
+        "owner_module": "scene.extract",
+        "version": "1"
+      },
+      "mesh": {
+        "contract_hash": "d93061cb532cc3d96581fa3a461186a9a014a5b3af415344f38dab831e37b69f",
+        "owner_module": "scene.extract",
+        "version": "1"
+      },
+      "surface_material": {
+        "contract_hash": "a8b88e77d9860b5abc509ce68645525d82e15ff77195330472f8affa183f52b4",
+        "owner_module": "scene.extract",
+        "version": "1"
+      }
+    },
+    "lock_fingerprint": "8d8e140dfd3c573517ac2255ec45d7bf1d84870c97d6aeaa4ec01fd61667cc69",
+    "profile": {
+      "fingerprint": "11aec989fe1c2084c971d05deae2dce7be5ee15259846fd685310d63ffc5ff3f",
+      "id": "module-engine.neutral",
+      "version": "1"
+    },
+    "sdk": {
+      "data_api_fingerprint": "module-engine-data-api/v4",
+      "version": "0.4.0"
+    },
+    "system_state_schemas": {}
+  },
+  "engine_profile": {
+    "blueprint": {
+      "available_modules": [
+        "clock.time",
+        "custom.rust",
+        "custom.rust.update",
+        "example.spin",
+        "game.motion",
+        "gpu.auto_exposure",
+        "gpu.bloom",
+        "gpu.camera_tonemap",
+        "gpu.color_encode",
+        "gpu.custom",
+        "gpu.deferred",
+        "gpu.depth_normal",
+        "gpu.forward",
+        "gpu.fxaa",
+        "gpu.gbuffer",
+        "gpu.ssao",
+        "gpu.taa",
+        "gpu.tonemap",
+        "interface.input",
+        "interface.output",
+        "physics.rapier",
+        "render.rasterize",
+        "render.software3d",
+        "render.vulkan",
+        "scalar.value",
+        "scene.extract",
+        "viewport.output",
+        "world.ecs",
+        "world.objects"
+      ],
+      "custom_sources": {},
+      "default_execution": {
+        "resources": [],
+        "stages": []
+      },
+      "engine": {
+        "enabled_modules": [],
+        "exposure": {
+          "parameters": {
+            "exposure": {
+              "default": 1.0,
+              "label": "Exposure",
+              "target": {
+                "name": "exposure",
+                "pass": "tonemap"
+              },
+              "value_type": {
+                "Number": {
+                  "max": 8.0,
+                  "min": 0.01
+                }
+              }
+            }
+          },
+          "variants": {
+            "antialiasing": {
+              "default": "fxaa",
+              "label": "Antialiasing",
+              "options": {
+                "fxaa": {
+                  "commands": [
+                    {
+                      "SetEnabled": {
+                        "enabled": true,
+                        "pass": "aa"
+                      }
+                    }
+                  ],
+                  "label": "FXAA"
+                },
+                "off": {
+                  "commands": [
+                    {
+                      "SetEnabled": {
+                        "enabled": false,
+                        "pass": "aa"
+                      }
+                    }
+                  ],
+                  "label": "Off"
+                }
+              }
+            },
+            "tonemap": {
+              "default": "aces",
+              "label": "Tone mapping",
+              "options": {
+                "aces": {
+                  "commands": [
+                    {
+                      "SetParameter": {
+                        "name": "mode",
+                        "pass": "tonemap",
+                        "value": 1.0
+                      }
+                    }
+                  ],
+                  "label": "ACES"
+                },
+                "reinhard": {
+                  "commands": [
+                    {
+                      "SetParameter": {
+                        "name": "mode",
+                        "pass": "tonemap",
+                        "value": 0.0
+                      }
+                    }
+                  ],
+                  "label": "Reinhard"
+                }
+              }
+            }
+          }
+        },
+        "initialized": true
+      },
+      "root": {
+        "edges": [
+          {
+            "from_node": "world",
+            "from_port": "world",
+            "to_node": "extract",
+            "to_port": "world"
+          },
+          {
+            "from_node": "extract",
+            "from_port": "scene",
+            "to_node": "renderer",
+            "to_port": "scene"
+          },
+          {
+            "from_node": "renderer",
+            "from_port": "frame",
+            "to_node": "viewport",
+            "to_port": "frame"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "world",
+            "label": "World",
+            "module": "world.ecs",
+            "params": {},
+            "position": [
+              70.0,
+              120.0
+            ]
+          },
+          {
+            "id": "extract",
+            "label": "Extract scene",
+            "module": "scene.extract",
+            "params": {},
+            "position": [
+              325.0,
+              120.0
+            ]
+          },
+          {
+            "id": "renderer",
+            "label": "Vulkan renderer",
+            "module": "render.vulkan",
+            "params": {},
+            "position": [
+              580.0,
+              120.0
+            ],
+            "subgraph": {
+              "edges": [
+                {
+                  "from_node": "scene",
+                  "from_port": "value",
+                  "to_node": "geometry",
+                  "to_port": "scene"
+                },
+                {
+                  "from_node": "geometry",
+                  "from_port": "color",
+                  "to_node": "ao",
+                  "to_port": "color"
+                },
+                {
+                  "from_node": "geometry",
+                  "from_port": "normals",
+                  "to_node": "ao",
+                  "to_port": "normals"
+                },
+                {
+                  "from_node": "geometry",
+                  "from_port": "depth",
+                  "to_node": "ao",
+                  "to_port": "depth"
+                },
+                {
+                  "from_node": "ao",
+                  "from_port": "color",
+                  "to_node": "tonemap",
+                  "to_port": "color"
+                },
+                {
+                  "from_node": "tonemap",
+                  "from_port": "color",
+                  "to_node": "aa",
+                  "to_port": "color"
+                },
+                {
+                  "from_node": "aa",
+                  "from_port": "color",
+                  "to_node": "encode",
+                  "to_port": "color"
+                },
+                {
+                  "from_node": "encode",
+                  "from_port": "frame",
+                  "to_node": "frame",
+                  "to_port": "value"
+                }
+              ],
+              "nodes": [
+                {
+                  "id": "scene",
+                  "label": "Scene input",
+                  "module": "interface.input",
+                  "params": {
+                    "data_type": "Scene3D",
+                    "port": "scene"
+                  },
+                  "position": [
+                    20.0,
+                    90.0
+                  ]
+                },
+                {
+                  "id": "geometry",
+                  "label": "Geometry GPU pass",
+                  "module": "gpu.forward",
+                  "params": {},
+                  "position": [
+                    245.0,
+                    90.0
+                  ]
+                },
+                {
+                  "id": "ao",
+                  "label": "ao",
+                  "module": "gpu.ssao",
+                  "params": {
+                    "strength": 0.8
+                  },
+                  "position": [
+                    695.0,
+                    90.0
+                  ]
+                },
+                {
+                  "id": "tonemap",
+                  "label": "tonemap",
+                  "module": "gpu.tonemap",
+                  "params": {
+                    "exposure": 1.0,
+                    "mode": "aces"
+                  },
+                  "position": [
+                    920.0,
+                    90.0
+                  ]
+                },
+                {
+                  "id": "aa",
+                  "label": "aa",
+                  "module": "gpu.fxaa",
+                  "params": {},
+                  "position": [
+                    1145.0,
+                    90.0
+                  ]
+                },
+                {
+                  "id": "encode",
+                  "label": "encode",
+                  "module": "gpu.color_encode",
+                  "params": {},
+                  "position": [
+                    1370.0,
+                    90.0
+                  ]
+                },
+                {
+                  "id": "frame",
+                  "label": "Frame output",
+                  "module": "interface.output",
+                  "params": {
+                    "data_type": "Frame3D",
+                    "port": "frame"
+                  },
+                  "position": [
+                    1595.0,
+                    90.0
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "id": "viewport",
+            "label": "Viewport",
+            "module": "viewport.output",
+            "params": {},
+            "position": [
+              840.0,
+              120.0
+            ]
+          }
+        ]
+      },
+      "shader_sources": {}
+    },
+    "identity": {
+      "fingerprint": "11aec989fe1c2084c971d05deae2dce7be5ee15259846fd685310d63ffc5ff3f",
+      "id": "module-engine.neutral",
+      "version": "1"
+    }
+  },
+  "game": {
+    "audio_cues": {},
+    "entry_scene": "scene",
+    "execution": {
+      "resources": [],
+      "stages": []
+    },
+    "prefabs": {},
+    "scene_assets": {
+      "scene": {
+        "id": "scene-1795969207067-16528-6",
+        "path": "scenes/New-project-bfee5d873310/Scene.scene.json"
+      }
+    }
+  },
+  "module_versions": {
+    "clock.time": "0.4.0",
+    "custom.rust": "0.4.0",
+    "custom.rust.update": "0.4.0",
+    "example.spin": "0.4.0",
+    "game.motion": "0.4.0",
+    "gpu.auto_exposure": "0.4.0",
+    "gpu.bloom": "0.4.0",
+    "gpu.camera_tonemap": "0.4.0",
+    "gpu.color_encode": "0.4.0",
+    "gpu.custom": "0.4.0",
+    "gpu.deferred": "0.4.0",
+    "gpu.depth_normal": "0.4.0",
+    "gpu.forward": "0.4.0",
+    "gpu.fxaa": "0.4.0",
+    "gpu.gbuffer": "0.4.0",
+    "gpu.ssao": "0.4.0",
+    "gpu.taa": "0.4.0",
+    "gpu.tonemap": "0.4.0",
+    "interface.input": "0.4.0",
+    "interface.output": "0.4.0",
+    "physics.rapier": "0.4.0",
+    "render.rasterize": "0.4.0",
+    "render.software3d": "0.4.0",
+    "render.vulkan": "0.4.0",
+    "scalar.value": "0.4.0",
+    "scene.extract": "0.4.0",
+    "viewport.output": "0.4.0",
+    "world.ecs": "0.4.0",
+    "world.objects": "0.4.0"
+  },
+  "name": "New project",
+  "project": {
+    "parameters": {},
+    "rules": [],
+    "variants": {}
+  },
+  "properties": {
+    "active": {
+      "components": {},
+      "global": {},
+      "modules": {},
+      "objects": {}
+    },
+    "detached_components": {},
+    "inactive": {
+      "components": {},
+      "global": {},
+      "modules": {},
+      "objects": {}
+    }
+  },
+  "root": {
+    "edges": [
+      {
+        "from_node": "world",
+        "from_port": "world",
+        "to_node": "extract",
+        "to_port": "world"
+      },
+      {
+        "from_node": "extract",
+        "from_port": "scene",
+        "to_node": "renderer",
+        "to_port": "scene"
+      },
+      {
+        "from_node": "renderer",
+        "from_port": "frame",
+        "to_node": "viewport",
+        "to_port": "frame"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "world",
+        "label": "World",
+        "module": "world.ecs",
+        "params": {},
+        "position": [
+          70.0,
+          120.0
+        ]
+      },
+      {
+        "id": "extract",
+        "label": "Extract scene",
+        "module": "scene.extract",
+        "params": {},
+        "position": [
+          325.0,
+          120.0
+        ]
+      },
+      {
+        "id": "renderer",
+        "label": "Vulkan renderer",
+        "module": "render.vulkan",
+        "params": {},
+        "position": [
+          580.0,
+          120.0
+        ],
+        "subgraph": {
+          "edges": [
+            {
+              "from_node": "scene",
+              "from_port": "value",
+              "to_node": "geometry",
+              "to_port": "scene"
+            },
+            {
+              "from_node": "geometry",
+              "from_port": "color",
+              "to_node": "ao",
+              "to_port": "color"
+            },
+            {
+              "from_node": "geometry",
+              "from_port": "normals",
+              "to_node": "ao",
+              "to_port": "normals"
+            },
+            {
+              "from_node": "geometry",
+              "from_port": "depth",
+              "to_node": "ao",
+              "to_port": "depth"
+            },
+            {
+              "from_node": "ao",
+              "from_port": "color",
+              "to_node": "tonemap",
+              "to_port": "color"
+            },
+            {
+              "from_node": "tonemap",
+              "from_port": "color",
+              "to_node": "aa",
+              "to_port": "color"
+            },
+            {
+              "from_node": "aa",
+              "from_port": "color",
+              "to_node": "encode",
+              "to_port": "color"
+            },
+            {
+              "from_node": "encode",
+              "from_port": "frame",
+              "to_node": "frame",
+              "to_port": "value"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "scene",
+              "label": "Scene input",
+              "module": "interface.input",
+              "params": {
+                "data_type": "Scene3D",
+                "port": "scene"
+              },
+              "position": [
+                20.0,
+                90.0
+              ]
+            },
+            {
+              "id": "geometry",
+              "label": "Geometry GPU pass",
+              "module": "gpu.forward",
+              "params": {},
+              "position": [
+                245.0,
+                90.0
+              ]
+            },
+            {
+              "id": "ao",
+              "label": "ao",
+              "module": "gpu.ssao",
+              "params": {
+                "strength": 0.8
+              },
+              "position": [
+                695.0,
+                90.0
+              ]
+            },
+            {
+              "id": "tonemap",
+              "label": "tonemap",
+              "module": "gpu.tonemap",
+              "params": {
+                "exposure": 1.0,
+                "mode": "aces"
+              },
+              "position": [
+                920.0,
+                90.0
+              ]
+            },
+            {
+              "id": "aa",
+              "label": "aa",
+              "module": "gpu.fxaa",
+              "params": {},
+              "position": [
+                1145.0,
+                90.0
+              ]
+            },
+            {
+              "id": "encode",
+              "label": "encode",
+              "module": "gpu.color_encode",
+              "params": {},
+              "position": [
+                1370.0,
+                90.0
+              ]
+            },
+            {
+              "id": "frame",
+              "label": "Frame output",
+              "module": "interface.output",
+              "params": {
+                "data_type": "Frame3D",
+                "port": "frame"
+              },
+              "position": [
+                1595.0,
+                90.0
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "viewport",
+        "label": "Viewport",
+        "module": "viewport.output",
+        "params": {},
+        "position": [
+          840.0,
+          120.0
+        ]
+      }
+    ]
+  },
+  "scene_storage_version": 1,
+  "schema_version": 4,
+  "shader_sources": {}
+}

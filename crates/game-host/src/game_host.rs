@@ -1266,13 +1266,8 @@ impl GameHost {
                     .project()
                     .resolve_scene_with_context(scene, &registry, &context)?;
                 for e in resolved {
-                    if let Some(path) = e
-                        .components
-                        .get("mesh")
-                        .and_then(|v| v.get("path"))
-                        .and_then(Value::as_str)
-                    {
-                        content.load_model(path)?;
+                    if let Some(mesh) = e.components.get("mesh") {
+                        content.prepare_model(mesh, &composition.animation)?;
                     }
                     if context.active_components.is_some_and(|components| {
                         components.contains(module_engine_core::ENVIRONMENT_COMPONENT)
@@ -1503,13 +1498,8 @@ impl GameHost {
                     .project()
                     .resolve_scene_with_context(scene, &registry, &context)?
                 {
-                    if let Some(path) = entity
-                        .components
-                        .get("mesh")
-                        .and_then(|value| value.get("path"))
-                        .and_then(Value::as_str)
-                    {
-                        content.load_model(path)?;
+                    if let Some(mesh) = entity.components.get("mesh") {
+                        content.prepare_model(mesh, &composition.animation)?;
                     }
                     content.material_dependencies(
                         entity.components.get("material"),
@@ -1825,11 +1815,12 @@ impl GameHost {
         let content = &mut self.content;
         let state = self.session.state();
         let contributions = &self.contributions;
+        let solvers = &self.composition.animation;
         let lights = state.world.render_lights(models);
         let environment = Self::project_environment(content, &state.world)?;
         self.retained
             .project(models, time, lights, environment, |snapshot| {
-                Self::enrich_items(content, state, contributions, snapshot)
+                Self::enrich_items(content, state, contributions, solvers, snapshot)
             })
     }
     /// The exact renderer-neutral geometry/materials displayed by Scene and Game.
@@ -1854,6 +1845,7 @@ impl GameHost {
             &mut self.content,
             self.session.state(),
             &self.contributions,
+            &self.composition.animation,
             snapshot,
         )
         .map(|(snapshot, _)| snapshot)
@@ -1873,6 +1865,7 @@ impl GameHost {
         content: &mut ContentLibrary,
         state: &GameState,
         contributions: &[GameContribution],
+        solvers: &module_engine_core::PoseRegistry,
         mut snapshot: SceneSnapshot,
     ) -> Result<(SceneSnapshot, BTreeSet<u64>), String> {
         if state.world.has_lights() {
@@ -1885,8 +1878,12 @@ impl GameHost {
                 .items
                 .retain(|item| !state.world.is_environment_only(item.id));
         }
-        let animated = content.enrich_animated_items(&mut snapshot, |id| {
-            state.world.component(id, "mesh")?.get("path")?.as_str()
+        let animated = content.enrich_animated_items(&mut snapshot, solvers, |id| {
+            let mesh = state.world.component(id, "mesh")?;
+            Some((
+                mesh.get("path")?.as_str()?,
+                mesh.get(module_engine_core::MESH_ANIMATION_KEY),
+            ))
         })?;
         for item in &mut snapshot.items {
             content.apply_material_components(
@@ -1920,19 +1917,30 @@ impl GameHost {
             .as_mut()
             .ok_or("Headless host has no renderer")?;
         renderer.set_frame_profiling(self.frame_profiling);
-        let mut frame = match scene {
-            AuthoredSceneKey::Snapshot(snapshot) => {
-                renderer.render(&snapshot, self.camera, width, height, &overrides)
-            }
+        let (frame, expanded) = match scene {
+            AuthoredSceneKey::Snapshot(snapshot) => (
+                renderer.render(&snapshot, self.camera, width, height, &overrides),
+                true,
+            ),
             AuthoredSceneKey::Retained { time, .. } => {
                 if let Some(snapshot) = self.retained.expanded_snapshot(time) {
-                    renderer.render(&snapshot, self.camera, width, height, &overrides)
+                    (
+                        renderer.render(&snapshot, self.camera, width, height, &overrides),
+                        true,
+                    )
                 } else {
                     self.retained.sync(renderer.as_mut(), time)?;
-                    renderer.render_retained(self.camera, width, height, &overrides)
+                    (
+                        renderer.render_retained(self.camera, width, height, &overrides),
+                        false,
+                    )
                 }
             }
-        }?;
+        };
+        let mut frame = frame?;
+        if let Some(work) = self.content.animation_work.as_mut() {
+            work.expanded_renders += usize::from(expanded);
+        }
         if let Some(timings) = self.accept_frame_timings(extraction_ms) {
             timings.attach(&mut frame);
         }

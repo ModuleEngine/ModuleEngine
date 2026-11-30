@@ -1,6 +1,8 @@
 //! Native ModuleEngine editor and deterministic command-line verification.
 
 mod activity;
+#[cfg(all(feature = "verification", feature = "arpg"))]
+mod animation_bench;
 mod app;
 mod app_icon;
 mod assets_ui;
@@ -175,6 +177,8 @@ fn run() -> Result<(), String> {
                 | "--scene-assets-check"
                 | "--material-check"
                 | "--material-applied-check"
+                | "--animation-bench"
+                | "--animation-contract-check"
                 | "--post-effect-baseline"
                 | "--post-effect-check"
                 | "--player-benchmark"
@@ -459,6 +463,17 @@ fn run() -> Result<(), String> {
                 serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?
             );
             return Ok(());
+        }
+        #[cfg(all(feature = "verification", feature = "arpg"))]
+        Some("--animation-bench") => {
+            let output = Path::new(args.get(1).ok_or("Provide a new evidence folder")?);
+            return animation_bench::run(output);
+        }
+        #[cfg(feature = "verification")]
+        Some("--animation-contract-check") => {
+            let source = Path::new(args.get(1).ok_or("Provide the P0 project JSON")?);
+            let output = Path::new(args.get(2).ok_or("Provide a new evidence folder")?);
+            return app::animation_verification::run(source, output);
         }
         #[cfg(feature = "verification")]
         Some("--post-effect-baseline") => {

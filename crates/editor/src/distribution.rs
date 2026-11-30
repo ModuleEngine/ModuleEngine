@@ -415,6 +415,31 @@ impl Distribution {
         {
             return Err("Team project changed its frozen engine blueprint, exposure configuration or Engine Rust source".into());
         }
+        if self.profile == DistributionProfile::Team
+            && let Some(manifest) = &self.manifest
+            && manifest.profile == DistributionProfile::Team
+            && manifest
+                .backend_files
+                .keys()
+                .any(|path| path.starts_with("players/"))
+        {
+            let composition = crate::host::composition_at(&self.package_root)?;
+            let default = composition
+                .animation
+                .default_solver()
+                .map(|solver| solver.id);
+            let needs_extension = composition
+                .animation_requirements(document)?
+                .iter()
+                .any(|id| Some(id.as_str()) != default);
+            let has_extension = manifest
+                .backend_files
+                .keys()
+                .any(|path| path.starts_with("players/") && path.contains("animation-solvers"));
+            if needs_extension && !has_extension {
+                return Err("Team project requires a different native animation configuration. Export the Team installation again from Full.".into());
+            }
+        }
         Ok(())
     }
     pub fn validate_project_document(
@@ -433,8 +458,66 @@ impl Distribution {
                 return Err(format!("Rust source '{id}' belongs to Engine"));
             }
         }
-        self.validate_document(candidate)
+        self.validate_document(candidate)?;
+        if self.profile == DistributionProfile::Team {
+            self.validate_team_animation_edits(baseline, candidate)?;
+        }
+        Ok(())
     }
+
+    fn validate_team_animation_edits(
+        &self,
+        baseline: &GraphDocument,
+        candidate: &GraphDocument,
+    ) -> Result<(), String> {
+        use module_engine_core::MESH_ANIMATION_KEY;
+        let (Some(before), Some(after)) = (&baseline.game, &candidate.game) else {
+            return Ok(());
+        };
+        if before == after {
+            return Ok(());
+        }
+        let composition = crate::host::composition_at(&self.package_root)?;
+        if !composition.activity(candidate)?.components.contains("mesh") {
+            return Ok(());
+        }
+        let selection = |entity: &module_engine_core::GameEntity| {
+            let mesh = entity.components.get("mesh")?;
+            let binding = mesh.get(MESH_ANIMATION_KEY);
+            Some(
+                composition
+                    .animation
+                    .select(binding)
+                    .map(|solver| solver.map(|solver| (solver.id, solver.version))),
+            )
+        };
+        for scene in before
+            .scenes
+            .keys()
+            .filter(|id| after.scenes.contains_key(*id))
+        {
+            let previous = before
+                .resolve_scene(scene)?
+                .into_iter()
+                .filter_map(|entity| {
+                    selection(&entity).map(|selection| (entity.object.id, selection))
+                })
+                .collect::<BTreeMap<_, _>>();
+            for entity in after.resolve_scene(scene)? {
+                if let Some(old) = previous.get(&entity.object.id)
+                    && let Some(new) = selection(&entity)
+                    && old.as_ref().map_err(Clone::clone)? != &new?
+                {
+                    return Err(format!(
+                        "Team uses the prebuilt animation selection for object {} in scene '{scene}'",
+                        entity.object.id
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn compile_root(&self) -> Result<PathBuf, String> {
         if self.profile == DistributionProfile::Team {
             let m = self.manifest.as_ref().ok_or(
@@ -578,7 +661,10 @@ fn inspect_full_sources(
         ..Default::default()
     };
     let mut blocking = vec![];
-    for required in NATIVE_FILES {
+    for required in NATIVE_FILES
+        .iter()
+        .chain(module_engine_player::ANIMATION_EXTENSION_SOURCE_FILES)
+    {
         if !manifest.files.contains_key(*required) {
             blocking.push(format!("Source inventory omits {required}"));
         }
@@ -684,6 +770,7 @@ pub fn write_full_manifest(
         "scripts",
         "site",
         "tools/dxc",
+        "assets/models",
     ] {
         inventory_tree(root, &root.join(name), &mut backend_files)?;
     }
@@ -1111,6 +1198,7 @@ const NATIVE_FILES: &[&str] = &[
     "crates/engine-core/src/systems.rs",
     "crates/engine-content/Cargo.toml",
     "crates/engine-content/src/animation.rs",
+    "crates/engine-content/src/gltf_clips.rs",
     "crates/engine-content/src/lib.rs",
     "crates/engine-content/src/material.rs",
     "crates/engine-content/src/texture_cache.rs",
@@ -1139,6 +1227,13 @@ const NATIVE_FILES: &[&str] = &[
     "crates/editor/src/post_effect_packages.rs",
     "crates/editor/src/post_effect_milestone.rs",
     "crates/editor/src/post_effect_verification.rs",
+    "crates/editor/src/animation_bench.rs",
+    "crates/editor/src/animation_verification.rs",
+    "crates/engine-core/src/animation_pose.rs",
+    "crates/animation-composition/Cargo.toml",
+    "crates/animation-composition/src/lib.rs",
+    "crates/animation-gltf/Cargo.toml",
+    "crates/animation-gltf/src/lib.rs",
     "crates/editor/src/scalar.rs",
     "crates/editor/src/verification.rs",
     "crates/editor/src/settings_verification.rs",
@@ -1322,6 +1417,7 @@ pub(crate) fn copy_native_fixture(root: &Path) {
     // The isolated Editor also compiles Rust workers against the copied Core.
     for relative in NATIVE_FILES
         .iter()
+        .chain(module_engine_player::ANIMATION_EXTENSION_SOURCE_FILES)
         .copied()
         .chain(["crates/engine-core/src/render_scene_update.rs"])
     {
