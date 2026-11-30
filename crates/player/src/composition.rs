@@ -12,6 +12,8 @@ pub fn compiled_features() -> BTreeSet<String> {
         ("puzzle", cfg!(feature = "puzzle")),
         ("g1", cfg!(feature = "g1")),
         ("vulkan", cfg!(feature = "vulkan")),
+        ("animation-gltf", cfg!(feature = "animation-gltf")),
+        ("animation-solvers", cfg!(feature = "animation-solvers")),
         ("audio", cfg!(feature = "audio")),
         ("persistence", cfg!(feature = "persistence")),
         ("rapier-physics", cfg!(feature = "rapier-physics")),
@@ -35,7 +37,7 @@ pub fn composition_with(
 ) -> Result<CompositionContext, String> {
     let (mut modules, mut systems) = catalogs_at(root, &compiled_features())?;
     install(&mut modules, &mut systems)?;
-    CompositionContext::new(modules, systems)
+    with_animation(modules, systems, &compiled_features())
 }
 
 /// Editor metadata checks can model a smaller compiled Player using only the
@@ -46,7 +48,21 @@ pub fn composition_for_features(
     features: &BTreeSet<String>,
 ) -> Result<CompositionContext, String> {
     let (modules, systems) = catalogs_at(root, features)?;
-    CompositionContext::new(modules, systems)
+    with_animation(modules, systems, features)
+}
+
+fn with_animation(
+    modules: ModuleRegistry,
+    systems: SystemRegistry,
+    features: &BTreeSet<String>,
+) -> Result<CompositionContext, String> {
+    let mut composition = CompositionContext::new(modules, systems)?;
+    composition.animation = module_engine_animation_composition::catalog(
+        features.contains("animation-gltf"),
+        features.contains("animation-solvers"),
+    )?
+    .into();
+    Ok(composition)
 }
 
 fn catalogs_at(

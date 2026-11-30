@@ -15,7 +15,7 @@ verification = ["module-engine-two-arenas?/verification", "module-engine-project
 [dependencies]
 module-engine-core = { path = "../engine-core" }
 module-engine-game-ui = { path = "../game-ui" }
-module-engine-player = { path = "../player", default-features = false, features = ["ui"] }
+module-engine-player = { path = "../player", default-features = false, features = ["ui", "animation-gltf", "animation-solvers"] }
 module-engine-arpg = { path = "../gameplay-arpg", features = ["ui"], optional = true }
 module-engine-two-arenas = { path = "../example-two-arenas", features = ["ui"], optional = true }
 module-engine-project-puzzle = { path = "../project-puzzle", features = ["ui"], optional = true }

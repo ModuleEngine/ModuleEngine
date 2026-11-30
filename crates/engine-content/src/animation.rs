@@ -1,32 +1,18 @@
 use crate::ModelPrimitive;
-use glam::{Mat3, Quat, Vec3};
+use glam::{Mat3, Vec3};
 use gltf::{
     accessor::{DataType, Dimensions},
-    animation::{Interpolation, Property, util::ReadOutputs},
     mesh::Semantic,
-    scene::Transform,
 };
-use module_engine_core::{Mesh, identity_matrix, multiply_matrices, transform_point};
+use module_engine_core::{
+    Mesh, PoseModel, PoseNode, identity_matrix, multiply_matrices, transform_point,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) type Matrix = [[f32; 4]; 4];
 
 pub(super) fn row_major(columns: Matrix) -> Matrix {
     std::array::from_fn(|row| std::array::from_fn(|column| columns[column][row]))
-}
-
-/// The source name and duration of one glTF animation. Clips keep file order.
-#[derive(Clone, Debug)]
-pub struct AnimationClip {
-    pub name: Option<String>,
-    pub duration: f32,
-    channels: Vec<Channel>,
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct SceneNode {
-    pub parent: Option<usize>,
-    pub local: Transform,
 }
 
 #[derive(Clone, Debug)]
@@ -87,7 +73,7 @@ impl Skin {
     fn resolve_nodes(
         &mut self,
         node_indices: &BTreeMap<usize, usize>,
-        nodes: &[SceneNode],
+        nodes: &[PoseNode],
     ) -> Result<(), String> {
         let resolve = |id: usize| {
             node_indices
@@ -316,10 +302,9 @@ pub(super) struct PrimitiveNode {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Rig {
-    pub nodes: Vec<SceneNode>,
+    pub pose: PoseModel,
     pub skins: BTreeMap<usize, Skin>,
     pub primitives: Vec<PrimitiveNode>,
-    pub clips: Vec<AnimationClip>,
 }
 
 impl Rig {
@@ -330,57 +315,22 @@ impl Rig {
         buffers: &[Vec<u8>],
     ) -> Result<(), String> {
         for skin in self.skins.values_mut() {
-            skin.resolve_nodes(node_indices, &self.nodes)?;
+            skin.resolve_nodes(node_indices, &self.pose.nodes)?;
         }
-        let mut value_budget = 8_000_000;
-        for animation in document.animations() {
-            let mut clip = AnimationClip {
-                name: animation.name().map(str::to_owned),
-                duration: 0.,
-                channels: Vec::new(),
-            };
-            let mut seen = BTreeSet::new();
-            for channel in animation.channels() {
-                let target = channel.target();
-                let node = target.node();
-                let property = target.property();
-                if !seen.insert((node.index(), property as u8)) {
-                    return Err("glTF animation repeats a node property".into());
-                }
-                if matches!(node.transform(), Transform::Matrix { .. }) {
-                    return Err("Animated glTF node must use TRS".into());
-                }
-                let resolved = node_indices.get(&node.index()).copied();
-                let track = Channel::read(
-                    &channel,
-                    property,
-                    buffers,
-                    &mut value_budget,
-                    resolved.unwrap_or_default(),
-                )
-                .map_err(|error| format!("glTF animation {}: {error}", animation.index()))?;
-                clip.duration = clip.duration.max(*track.times.last().unwrap());
-                if resolved.is_some() {
-                    clip.channels.push(track);
-                }
+        for skin in self.skins.values() {
+            for &joint in &skin.joints {
+                self.pose.nodes[joint].joint = true;
             }
-            if seen.is_empty() {
-                return Err("glTF animation has no channels".into());
-            }
-            self.clips.push(clip);
         }
+        self.pose.clips = crate::gltf_clips::read_clips(document, node_indices, buffers)?;
         Ok(())
-    }
-
-    pub fn default_clip(&self) -> Option<usize> {
-        self.clips.iter().position(|clip| !clip.channels.is_empty())
     }
 
     pub fn bake_rest(&self, primitives: &mut [ModelPrimitive]) -> Result<(), String> {
         if self.skins.is_empty() {
             return Ok(());
         }
-        let globals = self.global_matrices(None)?;
+        let globals = self.global_matrices(self.pose.nodes.iter().map(|node| node.rest))?;
         let palettes = self.palettes(&globals)?;
         for (primitive, binding) in primitives.iter_mut().zip(&self.primitives) {
             if let Some(skin) = &binding.skin {
@@ -393,24 +343,15 @@ impl Rig {
         Ok(())
     }
 
-    pub fn sample(
+    pub fn deform(
         &self,
         primitives: &[ModelPrimitive],
-        clip: &AnimationClip,
-        time: f32,
+        pose: Vec<Matrix>,
     ) -> Result<Vec<ModelPrimitive>, String> {
-        if !time.is_finite() {
-            return Err("glTF animation time must be finite".into());
+        if pose.len() != self.pose.nodes.len() {
+            return Err("Pose solver returned a different node count".into());
         }
-        if clip.channels.is_empty() {
-            return Ok(primitives.to_vec());
-        }
-        let time = if clip.duration > 0. {
-            time.rem_euclid(clip.duration)
-        } else {
-            0.
-        };
-        let globals = self.global_matrices(Some((clip, time)))?;
+        let globals = self.global_matrices(pose)?;
         let palettes = self.palettes(&globals)?;
         primitives
             .iter()
@@ -435,26 +376,16 @@ impl Rig {
 
     fn global_matrices(
         &self,
-        sample: Option<(&AnimationClip, f32)>,
+        locals: impl IntoIterator<Item = Matrix>,
     ) -> Result<Vec<Matrix>, String> {
-        let mut locals = self
-            .nodes
-            .iter()
-            .map(|node| node.local.clone())
-            .collect::<Vec<_>>();
-        if let Some((clip, time)) = sample {
-            for channel in &clip.channels {
-                channel.apply(&mut locals[channel.node], time)?;
-            }
-        }
-        let mut globals = Vec::with_capacity(locals.len());
-        for (node, local) in self.nodes.iter().zip(locals) {
+        let mut globals = Vec::with_capacity(self.pose.nodes.len());
+        for (node, local) in self.pose.nodes.iter().zip(locals) {
             let parent = node
                 .parent
                 .map_or_else(identity_matrix, |slot| globals[slot]);
-            let matrix = multiply_matrices(parent, row_major(local.matrix()));
+            let matrix = multiply_matrices(parent, local);
             if !matrix.iter().flatten().all(|value| value.is_finite()) {
-                return Err("glTF animation produced a nonfinite node transform".into());
+                return Err("Animation pose produced a nonfinite node transform".into());
             }
             globals.push(matrix);
         }
@@ -466,236 +397,5 @@ impl Rig {
             .iter()
             .map(|(&id, skin)| skin.palette(globals).map(|palette| (id, palette)))
             .collect()
-    }
-}
-
-#[derive(Clone, Debug)]
-enum ChannelValues {
-    Translation(Vec<[f32; 3]>),
-    Rotation(Vec<[f32; 4]>),
-    Scale(Vec<[f32; 3]>),
-}
-
-#[derive(Clone, Debug)]
-struct Channel {
-    node: usize,
-    times: Vec<f32>,
-    values: ChannelValues,
-    interpolation: Interpolation,
-}
-
-impl Channel {
-    fn read(
-        channel: &gltf::animation::Channel<'_>,
-        property: Property,
-        buffers: &[Vec<u8>],
-        value_budget: &mut usize,
-        node: usize,
-    ) -> Result<Self, String> {
-        let sampler = channel.sampler();
-        let input = sampler.input();
-        let output = sampler.output();
-        let interpolation = sampler.interpolation();
-        let cubic = interpolation == Interpolation::CubicSpline;
-        let step = if cubic { 3 } else { 1 };
-        if input.data_type() != DataType::F32
-            || input.dimensions() != Dimensions::Scalar
-            || input.normalized()
-            || input.count() < if cubic { 2 } else { 1 }
-            || output.count() != input.count() * step
-        {
-            return Err("incompatible keyframe input and output accessors".into());
-        }
-        let valid_output = match property {
-            Property::Translation | Property::Scale => {
-                output.dimensions() == Dimensions::Vec3
-                    && output.data_type() == DataType::F32
-                    && !output.normalized()
-            }
-            Property::Rotation => {
-                output.dimensions() == Dimensions::Vec4
-                    && match output.data_type() {
-                        DataType::F32 => !output.normalized(),
-                        DataType::I8 | DataType::U8 | DataType::I16 | DataType::U16 => {
-                            output.normalized()
-                        }
-                        _ => false,
-                    }
-            }
-            Property::MorphTargetWeights => {
-                return Err("glTF morph target animation is unsupported".into());
-            }
-        };
-        if !valid_output {
-            return Err("invalid keyframe output type".into());
-        }
-        *value_budget = value_budget
-            .checked_sub(input.count() + output.count() * output.dimensions().multiplicity())
-            .ok_or("glTF exceeds eight million animation sample components")?;
-
-        let reader = channel.reader(|buffer| buffers.get(buffer.index()).map(Vec::as_slice));
-        let times = reader
-            .read_inputs()
-            .ok_or("unreadable keyframe times")?
-            .collect::<Vec<_>>();
-        if times.len() != input.count()
-            || times.iter().any(|t| !t.is_finite() || *t < 0.)
-            || times.windows(2).any(|pair| pair[0] >= pair[1])
-        {
-            return Err(
-                "keyframe times must be finite and strictly increasing from zero or later".into(),
-            );
-        }
-        let values = match reader.read_outputs().ok_or("unreadable keyframe outputs")? {
-            ReadOutputs::Translations(values) => {
-                ChannelValues::Translation(checked_values(values, output.count())?)
-            }
-            ReadOutputs::Scales(values) => {
-                ChannelValues::Scale(checked_values(values, output.count())?)
-            }
-            ReadOutputs::Rotations(values) => {
-                let values = checked_values(values.into_f32(), output.count())?;
-                for &key in values.iter().skip(usize::from(cubic)).step_by(step) {
-                    rotation(key)?;
-                }
-                ChannelValues::Rotation(values)
-            }
-            ReadOutputs::MorphTargetWeights(_) => {
-                return Err("glTF morph target animation is unsupported".into());
-            }
-        };
-        Ok(Self {
-            node,
-            times,
-            values,
-            interpolation,
-        })
-    }
-
-    fn apply(&self, transform: &mut Transform, time: f32) -> Result<(), String> {
-        let Transform::Decomposed {
-            translation,
-            rotation: orientation,
-            scale,
-        } = transform
-        else {
-            return Err("Animated glTF node must use TRS".into());
-        };
-        match &self.values {
-            ChannelValues::Translation(values) => {
-                *translation = self.sample(values, time, linear);
-            }
-            ChannelValues::Scale(values) => {
-                *scale = self.sample(values, time, linear);
-            }
-            ChannelValues::Rotation(values) => {
-                *orientation = rotation(self.sample(values, time, |a, b, t| {
-                    // All stored rotation keys were validated on import.
-                    Quat::from_array(a)
-                        .normalize()
-                        .slerp(Quat::from_array(b).normalize(), t)
-                        .to_array()
-                }))?
-                .to_array();
-            }
-        }
-        Ok(())
-    }
-
-    fn sample<const N: usize>(
-        &self,
-        values: &[[f32; N]],
-        time: f32,
-        lerp: impl FnOnce([f32; N], [f32; N], f32) -> [f32; N],
-    ) -> [f32; N] {
-        let key = |i| match self.interpolation {
-            Interpolation::CubicSpline => values[3 * i + 1],
-            _ => values[i],
-        };
-        let next = self.times.partition_point(|&t| t <= time);
-        if next == 0 || next == self.times.len() {
-            return key(next.saturating_sub(1));
-        }
-        let previous = next - 1;
-        let a = key(previous);
-        if time == self.times[previous] || self.interpolation == Interpolation::Step {
-            return a;
-        }
-        let b = key(next);
-        let interval = self.times[next] - self.times[previous];
-        let t = (time - self.times[previous]) / interval;
-        if self.interpolation == Interpolation::Linear {
-            return lerp(a, b, t);
-        }
-        let out_tangent = values[previous * 3 + 2];
-        let in_tangent = values[next * 3];
-        let t = f64::from(t);
-        let t2 = t * t;
-        let t3 = t2 * t;
-        std::array::from_fn(|axis| {
-            ((2. * t3 - 3. * t2 + 1.) * f64::from(a[axis])
-                + (t3 - 2. * t2 + t) * f64::from(interval) * f64::from(out_tangent[axis])
-                + (-2. * t3 + 3. * t2) * f64::from(b[axis])
-                + (t3 - t2) * f64::from(interval) * f64::from(in_tangent[axis])) as f32
-        })
-    }
-}
-
-fn checked_values<const N: usize>(
-    values: impl Iterator<Item = [f32; N]>,
-    count: usize,
-) -> Result<Vec<[f32; N]>, String> {
-    let values = values.collect::<Vec<_>>();
-    if values.len() != count || values.iter().flatten().any(|v| !v.is_finite()) {
-        return Err("invalid or nonfinite keyframe values".into());
-    }
-    Ok(values)
-}
-
-fn linear<const N: usize>(a: [f32; N], b: [f32; N], t: f32) -> [f32; N] {
-    std::array::from_fn(|i| a[i] * (1. - t) + b[i] * t)
-}
-
-fn rotation(value: [f32; 4]) -> Result<Quat, String> {
-    let q = Quat::from_array(value);
-    let len_sq = q.length_squared();
-    if !len_sq.is_finite() || len_sq <= f32::EPSILON * f32::EPSILON {
-        return Err("invalid glTF animation quaternion".into());
-    }
-    Ok(q.normalize())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keyframe_sampling_respects_step_cubic_tangents_and_shortest_rotation() {
-        let mut channel = Channel {
-            node: 0,
-            times: vec![1., 3.],
-            values: ChannelValues::Translation(Vec::new()),
-            interpolation: Interpolation::Step,
-        };
-        let keys = [[1.], [3.]];
-        assert_eq!(channel.sample(&keys, 0., linear), [1.]);
-        assert_eq!(channel.sample(&keys, 2.99, linear), [1.]);
-        assert_eq!(channel.sample(&keys, 3., linear), [3.]);
-
-        channel.interpolation = Interpolation::CubicSpline;
-        // Unit output tangent over the two-second interval. At t=0.5,
-        // the Hermite out-tangent basis is 1/8 and all other terms are zero.
-        let keys = [[0.], [0.], [1.], [0.], [0.], [0.]];
-        assert_eq!(channel.sample(&keys, 2., linear), [0.25]);
-
-        channel.interpolation = Interpolation::Linear;
-        channel.values = ChannelValues::Rotation(vec![[0., 0., 0., 1.], [0., 0., 0., -1.]]);
-        let mut local = Transform::Decomposed {
-            translation: [0.; 3],
-            rotation: [0., 0., 0., 1.],
-            scale: [1.; 3],
-        };
-        channel.apply(&mut local, 2.).unwrap();
-        assert_eq!(row_major(local.matrix()), identity_matrix());
     }
 }

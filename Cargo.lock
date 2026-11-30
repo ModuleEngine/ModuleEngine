@@ -2032,6 +2032,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "module-engine-animation-composition"
+version = "0.4.0"
+dependencies = [
+ "module-engine-animation-gltf",
+ "module-engine-core",
+]
+
+[[package]]
+name = "module-engine-animation-gltf"
+version = "0.4.0"
+dependencies = [
+ "glam 0.33.12",
+ "gltf",
+ "module-engine-core",
+ "serde_json",
+]
+
+[[package]]
 name = "module-engine-arpg"
 version = "0.4.0"
 dependencies = [
@@ -2051,6 +2069,7 @@ dependencies = [
  "gltf",
  "image",
  "intel_tex_2",
+ "module-engine-animation-gltf",
  "module-engine-core",
  "serde_json",
  "sha2",
@@ -2158,6 +2177,7 @@ dependencies = [
 name = "module-engine-host"
 version = "0.4.0"
 dependencies = [
+ "module-engine-animation-composition",
  "module-engine-arpg",
  "module-engine-content",
  "module-engine-core",
@@ -2224,6 +2244,7 @@ version = "0.4.0"
 dependencies = [
  "eframe",
  "log",
+ "module-engine-animation-composition",
  "module-engine-arpg",
  "module-engine-core",
  "module-engine-g1",

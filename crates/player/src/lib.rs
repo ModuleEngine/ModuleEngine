@@ -1,6 +1,7 @@
 //! Source-composed standalone Player, independent of the Editor application.
 pub mod capabilities;
 mod composition;
+pub use module_engine_animation_composition::EXTENSION_SOURCE_FILES as ANIMATION_EXTENSION_SOURCE_FILES;
 pub mod native_features;
 pub mod package;
 pub mod source_modules;
