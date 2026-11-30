@@ -1,0 +1,10 @@
+[package]
+name = "module-engine-animation-bone-sway"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+module-engine-core = { path = "../engine-core" }
+serde_json.workspace = true
