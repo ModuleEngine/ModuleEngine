@@ -112,8 +112,8 @@ def section(rounds, phase, site):
 def summarize(output):
     result = {}
     identity_fields = (
-        "fixture_sha256", "model_sha256", "adapter", "state_sha256", "event_trace_sha256",
-        "events", "rapier_rows_at_end", "presentation", "enemy_ids", "resolution",
+        "fixture_sha256", "model_sha256", "adapter", "state_sha256", "system_states_sha256",
+        "event_trace_sha256", "events", "rapier_rows_at_end", "presentation", "enemy_ids", "resolution",
         "timestep_hz", "startup_warmup_frames",
     )
     for workload in WORKLOADS:

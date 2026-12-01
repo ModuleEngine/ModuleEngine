@@ -998,11 +998,13 @@ impl WorldTickTransaction<'_> {
             (world_changed || components.has_semantic_validator(id))
                 && candidate.world.may_have_component(id)
         }) {
-            components.validate_entities(
-                &candidate.world.entities_snapshot(),
-                self.active,
-                &self.context,
-            )?;
+            use crate::hot_path_probe::{Site, sample};
+            let entities = sample(Site::SchemaEntitySnapshot, || {
+                candidate.world.entities_snapshot()
+            });
+            sample(Site::SchemaValidation, || {
+                components.validate_entities(&entities, self.active, &self.context)
+            })?;
         }
         // SystemExecutor already guards the same staged state on ordinary
         // ticks. Direct session commands have no executor, so guard them here.

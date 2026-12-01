@@ -182,6 +182,7 @@ pub(crate) fn run(output: &Path, workload: &str, mode: &str) -> Result<(), Strin
         "events": events,
         "event_trace_sha256": digest(event_trace)?,
         "state_sha256": digest(state)?,
+        "system_states_sha256": digest(host.session.system_states())?,
         "rapier_rows_at_end": world_rows,
         "presentation": presentation_counts,
         "samples": samples,
