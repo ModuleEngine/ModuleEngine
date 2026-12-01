@@ -132,6 +132,8 @@ impl ComponentRegistry {
     }
     /// Register a native read projection of an installed component's JSON.
     /// This does not change the schema or replace its exact JSON wire value.
+    /// The decoded value is a read-only projection and must depend only on the
+    /// supplied JSON. Snapshots can share it.
     pub fn register_typed_codec<T: DeserializeOwned + Send + Sync + 'static>(
         &mut self,
         id: &str,
@@ -142,10 +144,20 @@ impl ComponentRegistry {
         if self.typed_codecs.contains_key(id) {
             return Err(format!("Component '{id}' already has a typed codec"));
         }
+        let value_type = TypeId::of::<T>();
+        if self
+            .typed_codecs
+            .values()
+            .any(|codec| codec.value_type == value_type)
+        {
+            return Err(format!(
+                "A typed codec already uses the native type for '{id}'"
+            ));
+        }
         self.typed_codecs.insert(
             Arc::from(id),
             RegisteredComponentCodec {
-                value_type: TypeId::of::<T>(),
+                value_type,
                 decode: |wire| T::deserialize(wire).ok().map(|value| Arc::new(value) as _),
             },
         );

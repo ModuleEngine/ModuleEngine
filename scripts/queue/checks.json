@@ -123,11 +123,8 @@
   "mf-typed-columns": {
     "group": "gpu",
     "timeout_seconds": 2700,
-    "steps": [
-      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-core", "--lib", "world::tests::typed_projection_preserves_wire_values_and_follows_the_active_tick", "--", "--exact", "--nocapture"],
-      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-arpg", "--lib", "regressions::installed_actor_codec_drives_movement_and_keeps_authored_payload", "--", "--exact", "--nocapture"],
-      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "game_package::tests::component_codec_corpus_roundtrips_through_editor_source_files", "--", "--exact", "--nocapture"]
-    ]
+    "artifacts": ["core.log", "actor.log", "examples.log"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-typed-columns.ps1", "-Artifacts", "{artifacts}"]]
   },
   "mf-typed-columns-s3": {
     "group": "gpu",
