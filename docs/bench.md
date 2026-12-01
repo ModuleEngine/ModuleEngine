@@ -62,6 +62,10 @@ Submit the Windows `render` route for a committed snapshot and use the `mf-anima
 
 Compare three runs on the original path against three on the candidate with `python scripts/compare_animation_load.py <baseline-load.json> <candidate-load.json>`. Match the fixture, adapter and frame schedule. Use the median of each run and the median across runs. Frame-time spread between run medians must be at most 5% in each series. The allowed increase is the larger of 5% and twice the baseline spread. Retained upload bytes sum mesh, instance and material-row uploads on the retained branch. Separate counters also report those values for expanded frames where supported.
 
+The MF-3b.1 probe reuses this fixture and separates fixed-tick JSON access
+from presentation. Its receipt records the timing calibration and the case
+with deterministic combat input. [MF-3b.1 measurements](evidence/mf-3b.1/README.md)
+
 <a id="r22-material-checks"></a>
 
 ## R2.2 material checks
