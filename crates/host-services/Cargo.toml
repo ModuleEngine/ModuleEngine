@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [features]
+mf-hot-path-probe = ["module-engine-core/mf-hot-path-probe"]
 default = []
 audio = ["dep:claxon", "dep:cpal", "dep:kira", "dep:lewton", "dep:module-engine-project", "dep:nanomp3", "dep:serde"]
 persistence = ["dep:serde"]

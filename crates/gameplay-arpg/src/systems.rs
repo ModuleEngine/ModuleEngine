@@ -2,6 +2,7 @@ use super::*;
 use crate::components::{Actor, Ai, Health, Melee, Obstacle, Portal};
 use crate::queries::{attack_direction, distance, normalized, world_component};
 use crate::state::read_frame;
+use module_engine_core::hot_path_probe::{Site, sample};
 
 type TickFn = fn(&mut SystemContext<'_>, &mut ArpgFrame, &mut Value) -> Result<(), String>;
 type BuiltinConfiguration = (
@@ -278,8 +279,9 @@ fn collision_system(
     _frame: &mut ArpgFrame,
     _: &mut Value,
 ) -> Result<(), String> {
-    let previous: BTreeMap<u64, PreviousPosition> =
-        serde_json::from_value(ctx.resource("previous")?.clone()).map_err(|e| e.to_string())?;
+    let previous: BTreeMap<u64, PreviousPosition> = sample(Site::ArpgPrevious, || {
+        serde_json::from_value(ctx.resource("previous")?.clone()).map_err(|e| e.to_string())
+    })?;
     let physics_available = ctx.physics_queries_available();
     let obstacles: Vec<_> = ctx
         .game
@@ -292,11 +294,12 @@ fn collision_system(
                 ctx.game.world.object(id)?.transform.translation,
                 world_component::<Obstacle>(&ctx.game.world, id, "obstacle")?.half_extents,
                 physics_available
-                    && ctx
-                        .game
-                        .world
-                        .component(id, "physics.collider")
-                        .is_some_and(|collider| collider["sensor"].as_bool() == Some(false)),
+                    && sample(Site::ArpgColliderSensor, || {
+                        ctx.game
+                            .world
+                            .component(id, "physics.collider")
+                            .is_some_and(|collider| collider["sensor"].as_bool() == Some(false))
+                    }),
             ))
         })
         .collect();
@@ -478,7 +481,9 @@ fn combat_system(
             frame.telegraphs.push(AttackTelegraph {
                 attacker: id,
                 attacker_lifetime: Some(lifetime),
-                attacker_player: Some(ctx.game.world.component(id, "player").is_some()),
+                attacker_player: Some(sample(Site::ArpgPlayerPresence, || {
+                    ctx.game.world.component(id, "player").is_some()
+                })),
                 center: pos,
                 direction: swing.direction,
                 range: melee.range,
@@ -496,7 +501,9 @@ fn combat_system(
         frame.attack_visuals.push(AttackVisual {
             attacker: id,
             attacker_lifetime: Some(lifetime),
-            attacker_player: Some(ctx.game.world.component(id, "player").is_some()),
+            attacker_player: Some(sample(Site::ArpgPlayerPresence, || {
+                ctx.game.world.component(id, "player").is_some()
+            })),
             area,
             progress: (1. - swing.remaining / melee.duration).clamp(0., 1.),
         });
@@ -530,7 +537,9 @@ fn combat_system(
                 attacker: id,
                 target,
                 target_lifetime: Some(lifetime),
-                target_player: Some(ctx.game.world.component(target, "player").is_some()),
+                target_player: Some(sample(Site::ArpgPlayerPresence, || {
+                    ctx.game.world.component(target, "player").is_some()
+                })),
                 position,
                 damage: melee.damage,
                 started_at: ctx.game.time,
@@ -640,8 +649,9 @@ fn health_system(
     // Only retained dead entities need duplicate suppression. Removed IDs can
     // be spawned again, and a revived entity can die again in a later tick.
     emitted.retain(|id, lifetime| {
-        ctx.game.world.component(*id, "health").is_some()
-            && current_health(&ctx.game.world, *id) <= 0.
+        sample(Site::ArpgHealthPresence, || {
+            ctx.game.world.component(*id, "health").is_some()
+        }) && current_health(&ctx.game.world, *id) <= 0.
             && ctx.game.world.lifetime(*id) == Some(*lifetime)
     });
     let dead: Vec<_> = ctx
@@ -656,13 +666,17 @@ fn health_system(
             Some((
                 id,
                 ctx.game.world.lifetime(id)?,
-                ctx.game.world.component(id, "player").is_some(),
-                ctx.game
-                    .world
-                    .component(id, "boss")
-                    .and_then(|v| v.get("victory_on_death"))
-                    .and_then(Value::as_bool)
-                    == Some(true),
+                sample(Site::ArpgPlayerPresence, || {
+                    ctx.game.world.component(id, "player").is_some()
+                }),
+                sample(Site::ArpgBossFlag, || {
+                    ctx.game
+                        .world
+                        .component(id, "boss")
+                        .and_then(|v| v.get("victory_on_death"))
+                        .and_then(Value::as_bool)
+                        == Some(true)
+                }),
             ))
         })
         .collect();

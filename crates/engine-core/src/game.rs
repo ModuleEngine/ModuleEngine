@@ -406,12 +406,17 @@ impl GameSession {
             .entities_with(&["mesh"])
             .into_iter()
             .filter_map(|id| {
-                self.state
-                    .world
-                    .component(id, "mesh")?
-                    .get("path")?
-                    .as_str()
-                    .map(|p| (id, p.into()))
+                crate::hot_path_probe::sample(
+                    crate::hot_path_probe::Site::AnimationMeshPath,
+                    || {
+                        self.state
+                            .world
+                            .component(id, "mesh")?
+                            .get("path")?
+                            .as_str()
+                            .map(|p| (id, p.into()))
+                    },
+                )
             })
             .collect()
     }
@@ -581,6 +586,8 @@ impl GameSession {
         self.accumulator = (self.accumulator + dt).min(0.25);
         let mut ticks = 0;
         while ticks < max_ticks && self.accumulator + 1e-12 >= 1. / 60. {
+            #[cfg(feature = "mf-hot-path-probe")]
+            let _probe_tick = crate::hot_path_probe::enter_tick();
             let tick_started = self.tick_profiling.then(std::time::Instant::now);
             let mut fixed_input = input.clone();
             fixed_input.actions = std::mem::take(&mut self.pending_actions);

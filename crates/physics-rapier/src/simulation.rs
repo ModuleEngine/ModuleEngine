@@ -3,6 +3,7 @@ use crate::{
     queries::{bounded, from_rapier_pose, shared_shape, to_rapier_pose, unit_vector, valid_pose},
     schema::{BodyKind, BodySpec, ColliderSpec, JointKind, JointSpec},
 };
+use module_engine_core::hot_path_probe::{Site, sample};
 use module_engine_core::{EcsWorld, ExecutableSystem, GameEvent, PhysicsPose, SystemContext};
 use rapier3d::prelude::*;
 use serde::{Deserialize, de::DeserializeOwned};
@@ -63,7 +64,7 @@ impl ExecutableSystem for RapierStep {
         if ctx.dt != DT {
             return Err("Rapier requires the 60 Hz game tick".into());
         }
-        let mut space = (*self.accepted).clone();
+        let mut space = sample(Site::RapierSpaceClone, || (*self.accepted).clone());
         let removed = space.sync(&ctx.world("world")?.world)?;
         let collisions = Collisions::default();
         let params = IntegrationParameters {
@@ -164,15 +165,16 @@ type RemovedColliders = HashMap<ColliderHandle, u64>;
 fn component_rows<T: DeserializeOwned>(
     world: &EcsWorld,
     component: &str,
+    read: Site,
+    decode: Site,
 ) -> Result<BTreeMap<u64, (u64, T)>, String> {
     world
         .entities_with(&[component])
         .into_iter()
         .map(|id| {
-            let payload = world
-                .component(id, component)
+            let payload = sample(read, || world.component(id, component))
                 .expect("component query membership");
-            let spec = T::deserialize(payload)
+            let spec = sample(decode, || T::deserialize(payload))
                 .map_err(|error| format!("Object {id}, {component}: {error}"))?;
             Ok((
                 id,
@@ -209,7 +211,8 @@ impl Space {
     }
 
     fn sync_bodies(&mut self, world: &EcsWorld) -> Result<(), String> {
-        let input = component_rows::<BodySpec>(world, BODY)?;
+        let input =
+            component_rows::<BodySpec>(world, BODY, Site::RapierBodyRead, Site::RapierBodyDecode)?;
         self.body_rows.retain(|id, row| {
             if input.get(id) == Some(&(row.lifetime, row.spec)) {
                 true
@@ -280,7 +283,12 @@ impl Space {
     }
 
     fn sync_colliders(&mut self, world: &EcsWorld) -> Result<RemovedColliders, String> {
-        let input = component_rows::<ColliderSpec>(world, COLLIDER)?;
+        let input = component_rows::<ColliderSpec>(
+            world,
+            COLLIDER,
+            Site::RapierColliderRead,
+            Site::RapierColliderDecode,
+        )?;
         let mut removed = RemovedColliders::new();
         self.collider_rows.retain(|id, row| {
             let parent = self.body_rows.get(id).map(|body| body.handle);
@@ -357,7 +365,12 @@ impl Space {
     }
 
     fn sync_joints(&mut self, world: &EcsWorld) -> Result<(), String> {
-        let input = component_rows::<JointSpec>(world, JOINT)?;
+        let input = component_rows::<JointSpec>(
+            world,
+            JOINT,
+            Site::RapierJointRead,
+            Site::RapierJointDecode,
+        )?;
         self.joint_rows.retain(|id, row| {
             let keep = input.get(id).is_some_and(|(_, spec)| {
                 *spec == row.spec

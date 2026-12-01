@@ -88,7 +88,10 @@ fn solve(
     seconds: f32,
     parameters: &Value,
 ) -> Result<Option<Vec<BoneMatrix>>, String> {
-    let index = match parameters.get("clip").and_then(serde_json::Value::as_u64) {
+    use module_engine_core::hot_path_probe::{Site, sample as measure};
+    let index = match measure(Site::AnimationGltfClip, || {
+        parameters.get("clip").and_then(serde_json::Value::as_u64)
+    }) {
         Some(index) => {
             let index =
                 usize::try_from(index).map_err(|_| "glTF animation clip index is out of range")?;
@@ -106,10 +109,12 @@ fn solve(
             index
         }
     };
-    let speed = parameters
-        .get("speed")
-        .and_then(serde_json::Value::as_f64)
-        .unwrap_or(1.) as f32;
+    let speed = measure(Site::AnimationGltfSpeed, || {
+        parameters
+            .get("speed")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(1.) as f32
+    });
     sample(model, index, seconds * speed)
 }
 

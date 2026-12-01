@@ -11,6 +11,7 @@ arpg = ["module-engine-editor-composition/arpg"]
 puzzle = ["module-engine-editor-composition/puzzle"]
 g1 = ["module-engine-editor-composition/g1"]
 bench = ["module-engine-vulkan/bench"]
+mf-hot-path-probe = ["verification", "arpg", "module-engine-core/mf-hot-path-probe", "module-engine-host-services/mf-hot-path-probe"]
 r31-spike = ["module-engine-native-ui/spike", "dep:egui-winit", "dep:winit"]
 verification = ["module-engine-editor-composition/verification"]
 
