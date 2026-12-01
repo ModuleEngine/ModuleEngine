@@ -53,9 +53,10 @@ After registering a schema, its source package can register a
 `ComponentRegistry::register_typed_codec::<T>(id)` to deserialize attached
 values into a native read column. `EcsWorld::from_entities_with_registry`
 installs those projections. The ordinary session constructor and scene
-transitions use this path. `typed_component::<T>(id, name)` borrows a
-decoded value in the current view. An absent value, unregistered codec,
-different type, or failed decode returns `None`. Callers can use
+transitions use this path. `typed_component::<T>(id)` selects the column by Rust type and borrows a
+decoded value in the current view. Each registered type identifies one
+schema. A warm native read does not resolve a component name. An absent
+value, unregistered type or failed decode returns `None`. Callers can use
 `decode_component` for JSON fallback and its usual malformed-read diagnostic.
 
 The JSON column owns exact payloads. The native read caches beside it do

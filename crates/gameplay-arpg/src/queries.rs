@@ -84,7 +84,7 @@ pub(crate) fn player_id(world: &EcsWorld) -> Option<u64> {
 
 pub(crate) fn read_actor(world: &EcsWorld, id: u64) -> Option<Cow<'_, Actor>> {
     world
-        .typed_component(id, "actor")
+        .typed_component(id)
         .map(Cow::Borrowed)
         .or_else(|| world_component(world, id, "actor").map(Cow::Owned))
 }
