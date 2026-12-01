@@ -206,13 +206,19 @@ impl ComponentRegistry {
             }));
         for name in active.iter().filter(|name| self.schema(name).is_some()) {
             for id in world.entities_with(&[name]) {
-                if let Some(Value::Object(fields)) = world.component(id, name) {
+                let fields = crate::hot_path_probe::custom_component(name, || {
+                    match world.component(id, name) {
+                        Some(Value::Object(fields)) => Some(fields.clone()),
+                        _ => None,
+                    }
+                });
+                if let Some(fields) = fields {
                     packet
                         .properties
                         .components
                         .entry(id)
                         .or_default()
-                        .insert(name.clone(), fields.clone().into_iter().collect());
+                        .insert(name.clone(), fields.into_iter().collect());
                 }
             }
         }

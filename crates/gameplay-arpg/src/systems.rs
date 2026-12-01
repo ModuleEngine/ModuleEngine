@@ -530,7 +530,8 @@ fn combat_system(
             let Some(health) = ctx.game.world.component_mut(target, "health") else {
                 continue;
             };
-            *health = serde_json::to_value(hp).map_err(|e| e.to_string())?;
+            *health = sample(Site::ArpgHealthWrite, || serde_json::to_value(hp))
+                .map_err(|e| e.to_string())?;
             swing.hit.push(target);
             swing.hit_lifetimes.insert(target, lifetime);
             frame.hit_visuals.push(HitVisual {
