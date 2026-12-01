@@ -17,7 +17,11 @@ impl GameStateExt for GameState {
     fn set_arpg(&mut self, frame: ArpgFrame) -> Result<(), String> {
         self.module_data.insert(
             FRAME_KEY.into(),
-            serde_json::to_value(frame).map_err(|e| e.to_string())?,
+            module_engine_core::hot_path_probe::sample(
+                module_engine_core::hot_path_probe::Site::ArpgFrameEncode,
+                || serde_json::to_value(frame),
+            )
+            .map_err(|e| e.to_string())?,
         );
         Ok(())
     }
@@ -83,7 +87,8 @@ pub(crate) fn world_component<T: for<'de> Deserialize<'de>>(
     id: u64,
     name: &str,
 ) -> Option<T> {
-    world.decode_component(id, name).unwrap_or_default()
+    module_engine_core::hot_path_probe::arpg_component(name, || world.decode_component(id, name))
+        .unwrap_or_default()
 }
 pub(crate) fn normalized(v: [f32; 2]) -> [f32; 2] {
     let length = (v[0] * v[0] + v[1] * v[1]).sqrt();

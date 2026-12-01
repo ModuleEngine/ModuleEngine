@@ -26,6 +26,8 @@ mod game_worker;
 #[cfg(all(feature = "verification", feature = "arpg"))]
 mod game_worker_verification;
 mod host;
+#[cfg(feature = "mf-hot-path-probe")]
+mod hot_path_bench;
 mod layout;
 mod material_asset_ui;
 mod material_preview;
@@ -468,6 +470,13 @@ fn run() -> Result<(), String> {
         Some("--animation-bench") => {
             let output = Path::new(args.get(1).ok_or("Provide a new evidence folder")?);
             return animation_bench::run(output);
+        }
+        #[cfg(feature = "mf-hot-path-probe")]
+        Some("--mf-hot-path-probe") => {
+            let output = Path::new(args.get(1).ok_or("Provide a new evidence folder")?);
+            let workload = args.get(2).ok_or("Provide a workload")?;
+            let mode = args.get(3).ok_or("Provide a probe mode")?;
+            return hot_path_bench::run(output, workload, mode);
         }
         #[cfg(feature = "verification")]
         Some("--animation-contract-check") => {

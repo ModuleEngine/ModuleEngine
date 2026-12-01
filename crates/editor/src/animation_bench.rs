@@ -5,15 +5,22 @@ use module_engine_project::{hash_bytes, hash_file};
 use serde_json::json;
 use std::{fs, path::Path, time::Instant};
 
-const MODEL: &str = "assets/models/Fox.glb";
+pub(super) const MODEL: &str = "assets/models/Fox.glb";
 const MODEL_SHA256: &str = "d97044e701822bac5a62696459b27d7b375aada5de8574ed4362edbba94771f7";
 const ENEMIES: usize = 20;
-const WARMUP: usize = 150;
-const FRAMES: usize = 240;
-const WIDTH: usize = 960;
-const HEIGHT: usize = 540;
+pub(super) const WARMUP: usize = 150;
+pub(super) const FRAMES: usize = 240;
+pub(super) const WIDTH: usize = 960;
+pub(super) const HEIGHT: usize = 540;
 
-pub(crate) fn run(output: &Path) -> Result<(), String> {
+pub(super) struct Fixture {
+    pub output: std::path::PathBuf,
+    pub backend: std::path::PathBuf,
+    pub document: module_engine_core::GraphDocument,
+    pub enemies: Vec<u64>,
+}
+
+pub(super) fn prepare(output: &Path) -> Result<Fixture, String> {
     fs::create_dir(output).map_err(|error| error.to_string())?;
     let output = output.canonicalize().map_err(|error| error.to_string())?;
     let backend = module_engine_vulkan::resource_root();
@@ -64,6 +71,21 @@ pub(crate) fn run(output: &Path) -> Result<(), String> {
             enemies.len()
         ));
     }
+    Ok(Fixture {
+        output,
+        backend,
+        document,
+        enemies,
+    })
+}
+
+pub(crate) fn run(output: &Path) -> Result<(), String> {
+    let Fixture {
+        output,
+        backend,
+        document,
+        enemies,
+    } = prepare(output)?;
     let bytes = serde_json::to_vec_pretty(&document).map_err(|error| error.to_string())?;
     fs::write(output.join("fixture.json"), &bytes).map_err(|error| error.to_string())?;
 

@@ -91,7 +91,10 @@ impl PhysicsQueries for Space {
             let lifetime = (collider.user_data >> 64) as u64;
             exclude_object != Some(id)
                 && world.lifetime(id) == Some(lifetime)
-                && world.component(id, COLLIDER).is_some()
+                && module_engine_core::hot_path_probe::sample(
+                    module_engine_core::hot_path_probe::Site::RapierQueryPresence,
+                    || world.component(id, COLLIDER).is_some(),
+                )
         };
         let mut filter = QueryFilter::default().predicate(&in_current_world);
         if !include_sensors {

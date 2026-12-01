@@ -112,6 +112,15 @@ pub fn install_audio(registry: &mut HostServiceRegistry) -> Result<(), String> {
             return Err("Native audio playback requires Windows or Linux".into());
         }
         let config = parse_config(&request.config)?;
+        #[cfg(feature = "mf-hot-path-probe")]
+        let config = if module_engine_core::hot_path_probe::mute_audio() {
+            AudioConfig {
+                master_volume: 0.,
+                ..config
+            }
+        } else {
+            config
+        };
         Ok(Box::new(AudioService::<NativeBackend>::new(
             config,
             context,
