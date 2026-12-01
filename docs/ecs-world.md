@@ -45,6 +45,32 @@ world through Core's membership and value accessors. `transform(id)` reads the
 local transform directly from the current view. The column maps and staged
 rows are private to Core.
 
+<a id="typed-component-reads"></a>
+
+## Typed reads of registered components
+
+After registering a schema, its source package can register a
+`ComponentRegistry::register_typed_codec::<T>(id)` to deserialize attached
+values into a native read column. `EcsWorld::from_entities_with_registry`
+installs those projections. The ordinary session constructor and scene
+transitions use this path. `typed_component::<T>(id, name)` borrows a
+decoded value in the current view. An absent value, unregistered codec,
+different type, or failed decode returns `None`. Callers can use
+`decode_component` for JSON fallback and its usual malformed-read diagnostic.
+
+The JSON column owns exact payloads. The native read caches beside it do
+not participate in save, IPC, schema hashing, or engine locks. A JSON edit
+invalidates only that value's projection. Transform-only staged edits
+reuse the decoded value. Rollback keeps the accepted projection with the
+accepted JSON. A portable world replacement rebuilds native projections
+from the existing runtime codec registrations.
+
+ARPG uses this path for `actor`, including movement, targeting and
+combat. Other schema-backed components continue to use their existing
+JSON accessors. The lossless wire representation keeps unknown fields,
+explicit null and numeric forms even when the native type uses only
+some of the fields.
+
 <a id="r17-consumers"></a>
 
 ## R1.7 ECS consumers

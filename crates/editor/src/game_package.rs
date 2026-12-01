@@ -1180,13 +1180,8 @@ mod tests {
         use module_engine_core::{ComponentValidationContext, EcsWorld, GameEntity};
         use module_engine_project::{ProjectFileState, externalize_scenes};
 
-        // Order-insensitive for JSON objects, but exact for array order, key
-        // spelling, numbers, null and presence. Compare new writes so retained
-        // raw source bytes cannot mask a lossy encoder.
-        fn json_bytes(bytes: &[u8]) -> Vec<u8> {
-            let value: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-            serde_json::to_vec(&value).unwrap()
-        }
+        // Compare fresh writes as well as saving over the opened source.
+        // Retained raw bytes alone could mask a lossy encoder.
         fn run(label: &str, backend: &Path, folder: &Path, initial: GraphDocument) {
             let incoming = folder.join("incoming");
             let outgoing = folder.join("outgoing");
@@ -1227,9 +1222,12 @@ mod tests {
                     let expected = serde_json::to_vec(&entities).unwrap();
                     let mut entities: Vec<GameEntity> = serde_json::from_slice(&expected).unwrap();
                     entities.sort_by_key(|entity| entity.object.id);
-                    let rebuilt = EcsWorld::from_entities(entities.clone())
-                        .unwrap()
-                        .entities_snapshot();
+                    let rebuilt = EcsWorld::from_entities_with_registry(
+                        entities.clone(),
+                        composition.systems.components(),
+                    )
+                    .unwrap()
+                    .entities_snapshot();
                     assert_eq!(
                         serde_json::to_vec(&entities).unwrap(),
                         serde_json::to_vec(&rebuilt).unwrap(),
@@ -1247,10 +1245,21 @@ mod tests {
             let state = ProjectFileState::observe(&saved, &loaded.document).unwrap();
             crate::project::save_with_source_state(&saved, &loaded.document, &state)
                 .unwrap_or_else(|error| panic!("{label}: fresh save: {error}"));
-            for file in files {
-                let first = json_bytes(&fs::read(incoming.join(file)).unwrap());
-                let second = json_bytes(&fs::read(outgoing.join(file)).unwrap());
-                assert!(first == second, "{label}/{file}: exact JSON");
+            let original: Vec<_> = files
+                .iter()
+                .map(|file| fs::read(incoming.join(file)).unwrap())
+                .collect();
+            crate::project::save_with_source_state(&source, &loaded.document, &loaded.files)
+                .unwrap_or_else(|error| panic!("{label}: unchanged save: {error}"));
+            for (file, first) in files.into_iter().zip(original) {
+                assert!(
+                    first == fs::read(incoming.join(file)).unwrap(),
+                    "{label}/{file}: retained source bytes"
+                );
+                assert!(
+                    first == fs::read(outgoing.join(file)).unwrap(),
+                    "{label}/{file}: fresh save bytes"
+                );
             }
         }
 
@@ -1277,6 +1286,45 @@ mod tests {
         assert_eq!(
             example_count, 12,
             "account for changes to the example corpus"
+        );
+
+        let p0 = backend.join("examples/modular-animation/p0");
+        let label = "P0 modular animation";
+        let loaded = crate::project::read_with_source_state(&p0.join("project.json")).unwrap();
+        let copy = folder.join("p0-unchanged");
+        let files: Vec<_> = std::iter::once("project.json")
+            .chain(
+                loaded
+                    .document
+                    .game
+                    .as_ref()
+                    .unwrap()
+                    .scene_assets
+                    .values()
+                    .map(|binding| binding.path.as_str()),
+            )
+            .collect();
+        assert_eq!(files.len(), 2, "account for changes to the split example");
+        for file in &files {
+            let target = copy.join(file);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::copy(p0.join(file), target).unwrap();
+        }
+        let path = copy.join("project.json");
+        let opened = crate::project::read_with_source_state(&path).unwrap();
+        crate::project::save_with_source_state(&path, &opened.document, &opened.files).unwrap();
+        for file in files {
+            assert_eq!(
+                fs::read(copy.join(file)).unwrap(),
+                fs::read(p0.join(file)).unwrap(),
+                "{label}/{file}: checked-in bytes on unchanged save"
+            );
+        }
+        run(
+            label,
+            &backend,
+            &folder.join("p0-canonical"),
+            loaded.document,
         );
 
         for (label, document) in [

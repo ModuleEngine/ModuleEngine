@@ -744,7 +744,7 @@ def build_side(folder, root, env, host):
     return exe, entry(folder, exe.name)["sha256"]
 
 
-def prepare_side(series, side, ref, vsync, profiling, host, worktrees):
+def prepare_side(series, side, ref, vsync, profiling, host, worktrees, needs_sponza=True):
     """Return the runtime description of one side; ref None means the current checkout."""
     if ref is None:
         root = ROOT
@@ -755,7 +755,7 @@ def prepare_side(series, side, ref, vsync, profiling, host, worktrees):
         worktrees.append(root)
         provision_worktree(root)
     env = bench_env(vsync, profiling, root)
-    assets = ensure_bench_assets(root)
+    assets = ensure_bench_assets(root) if needs_sponza else None
     source = capture(root)
     write_json(series / f"{side}-source.json", source)
     print(f"Building {side} ({ref or 'current checkout'} at {source['head'][:12]})", flush=True)
@@ -795,8 +795,9 @@ def run_compare(series, baseline_ref, candidate_ref, rounds, scenes, vsync, prof
     _, host = native_host()
     worktrees = []
     try:
-        sides = {"baseline": prepare_side(series, "baseline", baseline, vsync, profiling, host, worktrees)}
-        sides["candidate"] = prepare_side(series, "candidate", candidate, vsync, profiling, host, worktrees)
+        needs_sponza = "S4" in scenes
+        sides = {"baseline": prepare_side(series, "baseline", baseline, vsync, profiling, host, worktrees, needs_sponza)}
+        sides["candidate"] = prepare_side(series, "candidate", candidate, vsync, profiling, host, worktrees, needs_sponza)
         rule = {"rounds_per_side": rounds, "order": "interleaved ABAB…; a rerun starts with B",
                 "statistic": "median of per-run values",
                 "tolerance": "max(floor, 2 × baseline (max − min) / median)",

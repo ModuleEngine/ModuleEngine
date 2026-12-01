@@ -56,6 +56,9 @@ Windows permissions as its daemon.
 | r53-shadows | gpu | Offscreen S4 timestamps and captures with cached and redrawn directional, point and spot shadows. |
 | r54-environment | gpu | Paired Engine and Khronos Viewer captures of pinned helmets under the same HDR environment, plus physical sky images. |
 | r55-temporal | gpu | Moving S4 frames with TAA and FXAA, spatial reference and raw GPU timestamps. |
+| mf-typed-columns | gpu | MF-3b.2 native read, JSON fallback, rollback and exact example save checks. |
+| mf-typed-columns-s3 | gpu | Paired native S3 against the accepted MF-3b.1 base. Uses the standard five-round comparison and requires the Windows desktop. |
+| mf-typed-columns-cpu | gpu | Paired Release R1.4 and R1.9 probes with complete logs, executable hashes and comparison. |
 | mf-hot-path | gpu | MF-3b.1 offscreen S2 probe with 20 animated actors, calibrated JSON access timings and raw per-tick/per-frame samples. |
 | mf-animation-ab | gpu | One-off paired MF-0.3 replay of verified Release binaries. The job records GPU clocks and aggregate background load and keeps both raw series. |
 | mf-animation-window | gpu | Operator verifies animation selection, settings, project reopen and the standalone Player window using the staged bundle for HEAD. |

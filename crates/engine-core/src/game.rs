@@ -351,7 +351,7 @@ impl GameSession {
             scene: id.into(),
             time,
             tick,
-            world: EcsWorld::from_entities(
+            world: EcsWorld::from_entities_with_registry(
                 project
                     .resolve_scene_with_context(id, registry, context)?
                     .into_iter()
@@ -361,6 +361,7 @@ impl GameSession {
                         e
                     })
                     .collect(),
+                registry.components(),
             )?,
             module_data: BTreeMap::new(),
             control: SessionControl::default(),

@@ -120,6 +120,7 @@ pub fn register_arpg_component_schemas(registry: &mut ComponentRegistry) -> Resu
             Ok(())
         },
     )?;
+    registry.register_typed_codec::<Actor>("actor")?;
     registry.register_with_validator(
         schema(
             "health",

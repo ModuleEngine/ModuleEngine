@@ -2,6 +2,79 @@ use super::*;
 use crate::ArpgEvent as GameEvent;
 use std::sync::Arc;
 
+#[test]
+fn installed_actor_codec_drives_movement_and_keeps_authored_payload() {
+    use crate::queries::read_actor;
+    use std::borrow::Cow;
+
+    let mut project = project_without_enemies();
+    let registry = super::registry();
+    let mut before =
+        GameSession::new_with_registry(project.clone(), WorldKind::Ecs, registry.clone()).unwrap();
+    let player = project
+        .scenes
+        .get_mut("arena")
+        .unwrap()
+        .objects
+        .iter_mut()
+        .find(|object| object.components.contains_key("player"))
+        .unwrap();
+    let id = player.object.id;
+    let authored = player.components.get_mut("actor").unwrap();
+    authored["speed"] = json!(0.);
+    authored["Exact-Key"] = json!({"legacy":null,"mixed":[0,0.0,-0.0]});
+    let expected = authored.clone();
+
+    let mut edited = GameSession::new_with_registry(project, WorldKind::Ecs, registry).unwrap();
+    let prior = before
+        .state()
+        .world
+        .object(id)
+        .unwrap()
+        .transform
+        .translation;
+    assert!(
+        matches!(read_actor(&edited.state().world, id), Some(Cow::Borrowed(actor)) if actor.speed == 0.)
+    );
+    let fallback = EcsWorld::from_entities(edited.state().world.entities_snapshot()).unwrap();
+    assert!(matches!(read_actor(&fallback, id), Some(Cow::Owned(actor)) if actor.speed == 0.));
+
+    let input = ArpgInput {
+        movement: [1., 0.],
+        ..Default::default()
+    }
+    .into_input();
+    assert_eq!(before.step(1. / 60., &input).unwrap(), 1);
+    assert_eq!(edited.step(1. / 60., &input).unwrap(), 1);
+    assert_ne!(
+        before
+            .state()
+            .world
+            .object(id)
+            .unwrap()
+            .transform
+            .translation,
+        prior
+    );
+    assert_eq!(
+        edited
+            .state()
+            .world
+            .object(id)
+            .unwrap()
+            .transform
+            .translation,
+        prior
+    );
+    assert!(
+        matches!(read_actor(&edited.state().world, id), Some(Cow::Borrowed(actor)) if actor.speed == 0.)
+    );
+    assert!(crate::same_component_json(
+        edited.state().world.component(id, "actor"),
+        Some(&expected)
+    ));
+}
+
 fn arpg_events(session: &GameSession) -> Vec<GameEvent> {
     session
         .events()
