@@ -43,7 +43,8 @@ and validation guarantees.
 | Mesh path and binding lookup | 20.96 / 0.00230 / 0.035% | 20.93 / 0.00227 / 0.040% |
 | Pose provider selection | 20.96 / 0.00073 / 0.011% | 20.93 / 0.00076 / 0.013% |
 | Parameter-value lookup | 20.96 / 0.00012 / 0.002% | 20.93 / below precision |
-| glTF `clip` and `speed` lookups | 40 / below precision | 40 / below precision |
+| glTF `clip` lookup | 20 / 0.00011 / 0.002% | 20 / below precision |
+| glTF `speed` lookup | 20 / below precision | 20 / below precision |
 
 The helper counts include attempts. Each scored frame samples 20 Fox rigs.
 Offscreen animation enrichment averaged about 0.77 ms per render in both
@@ -58,7 +59,7 @@ zero reads of body and joint rows.
 
 The clock-off tick averaged 3.56–3.74 ms across idle rounds and 3.74–3.90 ms
 across combat rounds. The adjusted `actor` range was 0.01354–0.01638 ms and
-0.01458–0.01474 ms, respectively. The timed whole-tick mean relative to
+0.01457–0.01474 ms, respectively. The timed whole-tick mean relative to
 `off` varied from −2.95% to +19.61% on idle and from −4.06% to +2.15% on
 combat. Those whole-tick differences include run variation and observer
 effects. Neither load establishes the end-to-end gain from a typed column.
@@ -75,8 +76,8 @@ The [measurement record](measurements.json) gives all round values,
 content identities and SHA-256 hashes for the binary and original data.
 The full per-tick samples, fixtures and process logs are retained in the
 queue result 145 under `artifacts`. The queue and author snapshots used
-the same commit. Their 22 byte differences are exclusively CRLF/LF line
-endings. Runtime sources in the results-only commit are identical to the
+the same commit. The 22 files with different hashes differ only in CRLF/LF
+line endings. Runtime sources in the results-only commit are identical to the
 measured commit. The final native S2/S3 comparison and `perf-cpu` remain
 MF-3b.5 checks. The measured revision exposes no `perf-cpu` profile.
 
