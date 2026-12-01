@@ -1879,11 +1879,16 @@ impl GameHost {
                 .retain(|item| !state.world.is_environment_only(item.id));
         }
         let animated = content.enrich_animated_items(&mut snapshot, solvers, |id| {
-            let mesh = state.world.component(id, "mesh")?;
-            Some((
-                mesh.get("path")?.as_str()?,
-                mesh.get(module_engine_core::MESH_ANIMATION_KEY),
-            ))
+            module_engine_core::hot_path_probe::sample(
+                module_engine_core::hot_path_probe::Site::AnimationMeshBinding,
+                || {
+                    let mesh = state.world.component(id, "mesh")?;
+                    Some((
+                        mesh.get("path")?.as_str()?,
+                        mesh.get(module_engine_core::MESH_ANIMATION_KEY),
+                    ))
+                },
+            )
         })?;
         for item in &mut snapshot.items {
             content.apply_material_components(
