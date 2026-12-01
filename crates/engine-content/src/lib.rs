@@ -419,11 +419,18 @@ impl ContentLibrary {
                     color: item.color,
                     material: primitive.material,
                 };
-                let solver = registry.select(animation)?;
+                use module_engine_core::hot_path_probe::{Site, sample};
+                let solver = sample(Site::AnimationSelection, || registry.select(animation))?;
                 let posed = solver
                     .map(|solver| {
                         model
-                            .pose(solver, snapshot.time, pose_parameters(animation, solver))
+                            .pose(
+                                solver,
+                                snapshot.time,
+                                sample(Site::AnimationParameters, || {
+                                    pose_parameters(animation, solver)
+                                }),
+                            )
                             .map_err(|error| format!("Model {path}: {error}"))
                     })
                     .transpose()?

@@ -15,6 +15,8 @@ mod engine_lock;
 mod game;
 mod game_contributions;
 mod graph;
+#[doc(hidden)]
+pub mod hot_path_probe;
 mod lighting;
 mod material_asset;
 mod physics;

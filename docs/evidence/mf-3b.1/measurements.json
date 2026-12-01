@@ -1,0 +1,2852 @@
+{
+  "schema_version": 1,
+  "base_head": "f1d497c86295c360d98a262409f6d79a96962a47",
+  "measurement_head": "33920d8be77a339c7fb4ea9e85de3e1cda0b9afc",
+  "measurement_source_digest": "d0bb9a8f34dde27dbbeda11fbba72c2f521a236161a37bb4c48a6ac1d483e3f1",
+  "author_checkout_source_digest": "ad158fcc3d9f82b957235705339ee137c4b87efd24290bd3013dfdbcfcd902eb",
+  "line_ending_differences": [
+    "assets/gpu/cluster_lights.hlsli",
+    "crates/editor/Cargo.toml",
+    "crates/editor/src/hot_path_bench.rs",
+    "crates/editor/src/material_khronos_sha256.txt",
+    "crates/engine-core/Cargo.toml",
+    "crates/engine-core/src/component_schema.rs",
+    "crates/engine-core/src/hot_path_probe.rs",
+    "crates/engine-core/src/lib.rs",
+    "crates/game-host/src/game_host.rs",
+    "crates/gameplay-arpg/src/queries.rs",
+    "crates/gameplay-arpg/src/state.rs",
+    "crates/gameplay-arpg/src/systems.rs",
+    "crates/host-services/Cargo.toml",
+    "crates/physics-rapier/src/queries.rs",
+    "docs/evidence/mf-3b.1/README.md",
+    "docs/evidence/r31/metrics.json",
+    "docs/local-queue.md",
+    "docs/ru/evidence/mf-3b.1/README.md",
+    "docs/ru/local-queue.md",
+    "scripts/mf_hot_path.py",
+    "scripts/queue/checks.json",
+    "scripts/queue/mf-hot-path.ps1"
+  ],
+  "queue_id": 145,
+  "queue_status": "passed",
+  "revision_of_diagnostic_run": 144,
+  "registry_sha256": "3f423ead7af208c41c72a3419d3ce794c364121358571a2b4b50662a01a87afb",
+  "queue_report_sha256": "fb48e7622b6adf53b2303b21f38c7fbd435cbd04c41c6c8c2f58061009e40906",
+  "queue_log_sha256": "7aef5cb61126b9321ece666a7293bcc4789fbec0a1c991bb36c4dfa9c0d9cab5",
+  "queue_source_manifest_sha256": "c93d57f36d9c178827f9cd63bdefd3d28aa4e19252d274da84ddbbedbb998c55",
+  "protocol_sha256": "61972cc2fd1209ab6fe2b7702960f81f098badb0c66b3725eed56cd468e1d251",
+  "summary_sha256": "07dade8bbed034bb69578ce6ec60cde2a7f2637bc6b847c65f145adb840c6990",
+  "binary_sha256": "18534e12016bb605c83f06f0ea032440db40e397cf603c6c5457c168fe17db2a",
+  "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)\nbinary: rustc\ncommit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4\ncommit-date: 2026-09-28\nhost: x86_64-pc-windows-msvc\nrelease: 1.99.0\nLLVM version: 23.1.1",
+  "windows_version": "Microsoft Windows 10.0.26300",
+  "adapter": "Vulkan / NVIDIA GeForce RTX 4080 SUPER",
+  "driver_version": "32.0.16.1742",
+  "dxc_sha256": "aa7965b3763d9c710baaa5a28cedcc633449962a75d1391d161a85304a41b3e2",
+  "raw_files": [
+    {
+      "run": "idle-1-off",
+      "fixture": "efc1eb3840c7863bf51e68a25197e2b40c991b9dfdd5d9d2a79e2737fb3ab15d",
+      "per_tick_and_frame_samples": "c6714f7bbd78ab9bfce061010f0544decf6b40e372f35827e2d2b234ba10cd6d",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    },
+    {
+      "run": "idle-1-tare",
+      "fixture": "efc1eb3840c7863bf51e68a25197e2b40c991b9dfdd5d9d2a79e2737fb3ab15d",
+      "per_tick_and_frame_samples": "b2c0014e76ad1093dc061d515f56aa4238481958c571988dc576e11fcafb007b",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    },
+    {
+      "run": "idle-1-timed",
+      "fixture": "efc1eb3840c7863bf51e68a25197e2b40c991b9dfdd5d9d2a79e2737fb3ab15d",
+      "per_tick_and_frame_samples": "8c7cf579c429a1158494cc7dbb9ceffa1e08cc5dca22d6f91752ab47b8748b99",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    },
+    {
+      "run": "combat-1-off",
+      "fixture": "62ff07211ff739f40326938d97301e2e671574e4218f225a0554a5a7ea3ba0be",
+      "per_tick_and_frame_samples": "68a7598b71cd97c16f72bf13b9534d5001c25641b4e87fd02b89e8fc2e91ca0c",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    },
+    {
+      "run": "combat-1-tare",
+      "fixture": "62ff07211ff739f40326938d97301e2e671574e4218f225a0554a5a7ea3ba0be",
+      "per_tick_and_frame_samples": "1487efc3d3a8e92365047fa629fe7a93ba0eadc6842becafc2f9919197648997",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    },
+    {
+      "run": "combat-1-timed",
+      "fixture": "62ff07211ff739f40326938d97301e2e671574e4218f225a0554a5a7ea3ba0be",
+      "per_tick_and_frame_samples": "78960a84e274c76c5625a2192dbccb6dd0b9f3a5e383e3d32a67498c7cc55846",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    },
+    {
+      "run": "idle-2-tare",
+      "fixture": "efc1eb3840c7863bf51e68a25197e2b40c991b9dfdd5d9d2a79e2737fb3ab15d",
+      "per_tick_and_frame_samples": "52fee2fb9424dfe01472ced10f25e9810d67525d0793857bf2e3d77abe8cdafc",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    },
+    {
+      "run": "idle-2-timed",
+      "fixture": "efc1eb3840c7863bf51e68a25197e2b40c991b9dfdd5d9d2a79e2737fb3ab15d",
+      "per_tick_and_frame_samples": "9257820bf1e16e2ab089ad1eda906acc2ca605ac72575bd8fba75873d6c14ed4",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    },
+    {
+      "run": "idle-2-off",
+      "fixture": "efc1eb3840c7863bf51e68a25197e2b40c991b9dfdd5d9d2a79e2737fb3ab15d",
+      "per_tick_and_frame_samples": "eab927e08ff6e6ba6da37f8912dd89a4c94c7aa1670a122949a40e2985a6bdf6",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    },
+    {
+      "run": "combat-2-tare",
+      "fixture": "62ff07211ff739f40326938d97301e2e671574e4218f225a0554a5a7ea3ba0be",
+      "per_tick_and_frame_samples": "c39e8d41a809ce1b1d41e1a928eb505506b03734514202b47dba18cbc0e9fcbe",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    },
+    {
+      "run": "combat-2-timed",
+      "fixture": "62ff07211ff739f40326938d97301e2e671574e4218f225a0554a5a7ea3ba0be",
+      "per_tick_and_frame_samples": "981b1b96f164b58408b241dd94ee239831981610fbdf8d8b92ea2dceb0026815",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    },
+    {
+      "run": "combat-2-off",
+      "fixture": "62ff07211ff739f40326938d97301e2e671574e4218f225a0554a5a7ea3ba0be",
+      "per_tick_and_frame_samples": "9c3752a4376a5fda027f6dc897358ed0ef146ebc5231713f979d16aa5bf7f0c5",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    },
+    {
+      "run": "idle-3-timed",
+      "fixture": "efc1eb3840c7863bf51e68a25197e2b40c991b9dfdd5d9d2a79e2737fb3ab15d",
+      "per_tick_and_frame_samples": "95455832d82db3c276032d048c10af1b81f30abda7e0e1d22033b31f9248121f",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    },
+    {
+      "run": "idle-3-off",
+      "fixture": "efc1eb3840c7863bf51e68a25197e2b40c991b9dfdd5d9d2a79e2737fb3ab15d",
+      "per_tick_and_frame_samples": "382b7674a3a95ee05b9e44b534e675ddcbddc37a140cdb61b3de8235d8d6476e",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    },
+    {
+      "run": "idle-3-tare",
+      "fixture": "efc1eb3840c7863bf51e68a25197e2b40c991b9dfdd5d9d2a79e2737fb3ab15d",
+      "per_tick_and_frame_samples": "439a55a1f518578d35a14cf7f476649a6f6089f628178619a10fa00971204bf0",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    },
+    {
+      "run": "combat-3-timed",
+      "fixture": "62ff07211ff739f40326938d97301e2e671574e4218f225a0554a5a7ea3ba0be",
+      "per_tick_and_frame_samples": "a4f5f0bb279b3aa0f843537bd86162fb3738cd734c2b7e7eb39f42bcb384b937",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    },
+    {
+      "run": "combat-3-off",
+      "fixture": "62ff07211ff739f40326938d97301e2e671574e4218f225a0554a5a7ea3ba0be",
+      "per_tick_and_frame_samples": "afbeef5ce22afdee3459546c4cfca64249e912644d76f085c231a9a7087ac152",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    },
+    {
+      "run": "combat-3-tare",
+      "fixture": "62ff07211ff739f40326938d97301e2e671574e4218f225a0554a5a7ea3ba0be",
+      "per_tick_and_frame_samples": "feb9c6716c542287504ee6bfae65289c4b5cd0c3d90351653605d33e11f76c5e",
+      "process_log": "943a2fadcd7b76e09ce40da7b3d836ed83b568e7c6360f0f2bbc405152feaffc"
+    }
+  ],
+  "summary": {
+    "idle": {
+      "fixture_sha256": "efc1eb3840c7863bf51e68a25197e2b40c991b9dfdd5d9d2a79e2737fb3ab15d",
+      "model_sha256": "d97044e701822bac5a62696459b27d7b375aada5de8574ed4362edbba94771f7",
+      "adapter": "Vulkan / NVIDIA GeForce RTX 4080 SUPER",
+      "state_sha256": "f236888f29de61ce856d7dec340740d118d9649880f0d9648d4999d4068fbd6b",
+      "system_states_sha256": "c0169e6394096aa7b4dd540a96df575c48edb35abf4199d53907e092bab15848",
+      "event_trace_sha256": "badb7bd65126c728f417e76b9e5a35bc5ba7ce4453a05298def84c2278578702",
+      "events": {
+        "Attack": 51,
+        "Hit": 48,
+        "Sound": 99
+      },
+      "rapier_rows_at_end": {
+        "physics.collider": 6,
+        "physics.joint": 0,
+        "physics.rigid_body": 0
+      },
+      "presentation": {
+        "expanded_frames": 240
+      },
+      "enemy_ids": [
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29
+      ],
+      "resolution": [
+        960,
+        540
+      ],
+      "timestep_hz": 60,
+      "startup_warmup_frames": 150,
+      "whole_phase_ns": [
+        {
+          "off": {
+            "tick_ns": {
+              "mean": 3736055.8333333335,
+              "p95": 4268700
+            },
+            "host_step_ns": {
+              "mean": 3815432.9166666665,
+              "p95": 4361700
+            },
+            "render_ns": {
+              "mean": 6634476.25,
+              "p95": 8506200
+            },
+            "animation_enrich_ns": {
+              "mean": 771645.8333333334,
+              "p95": 913100
+            }
+          },
+          "tare": {
+            "tick_ns": {
+              "mean": 3785023.75,
+              "p95": 4368900
+            },
+            "host_step_ns": {
+              "mean": 3863421.6666666665,
+              "p95": 4455500
+            },
+            "render_ns": {
+              "mean": 6110096.25,
+              "p95": 7047600
+            },
+            "animation_enrich_ns": {
+              "mean": 763862.0833333334,
+              "p95": 883200
+            }
+          },
+          "timed": {
+            "tick_ns": {
+              "mean": 3625842.9166666665,
+              "p95": 4355700
+            },
+            "host_step_ns": {
+              "mean": 3704310,
+              "p95": 4440900
+            },
+            "render_ns": {
+              "mean": 5936415,
+              "p95": 6868500
+            },
+            "animation_enrich_ns": {
+              "mean": 798870,
+              "p95": 950000
+            }
+          }
+        },
+        {
+          "off": {
+            "tick_ns": {
+              "mean": 3698025.8333333335,
+              "p95": 4412500
+            },
+            "host_step_ns": {
+              "mean": 3780170.8333333335,
+              "p95": 4498400
+            },
+            "render_ns": {
+              "mean": 6293858.75,
+              "p95": 7893200
+            },
+            "animation_enrich_ns": {
+              "mean": 766835.4166666666,
+              "p95": 897700
+            }
+          },
+          "tare": {
+            "tick_ns": {
+              "mean": 3645816.25,
+              "p95": 4282300
+            },
+            "host_step_ns": {
+              "mean": 3723484.5833333335,
+              "p95": 4364300
+            },
+            "render_ns": {
+              "mean": 6117073.333333333,
+              "p95": 7202700
+            },
+            "animation_enrich_ns": {
+              "mean": 764415,
+              "p95": 883300
+            }
+          },
+          "timed": {
+            "tick_ns": {
+              "mean": 3774277.9166666665,
+              "p95": 4492800
+            },
+            "host_step_ns": {
+              "mean": 3854039.5833333335,
+              "p95": 4566400
+            },
+            "render_ns": {
+              "mean": 7115747.083333333,
+              "p95": 9570500
+            },
+            "animation_enrich_ns": {
+              "mean": 773305.8333333334,
+              "p95": 887400
+            }
+          }
+        },
+        {
+          "off": {
+            "tick_ns": {
+              "mean": 3564194.5833333335,
+              "p95": 4282700
+            },
+            "host_step_ns": {
+              "mean": 3640433.75,
+              "p95": 4350500
+            },
+            "render_ns": {
+              "mean": 5865000.833333333,
+              "p95": 6831600
+            },
+            "animation_enrich_ns": {
+              "mean": 774765,
+              "p95": 937200
+            }
+          },
+          "tare": {
+            "tick_ns": {
+              "mean": 3569287.0833333335,
+              "p95": 4241700
+            },
+            "host_step_ns": {
+              "mean": 3644317.5,
+              "p95": 4303800
+            },
+            "render_ns": {
+              "mean": 6258601.25,
+              "p95": 7353200
+            },
+            "animation_enrich_ns": {
+              "mean": 766296.25,
+              "p95": 885400
+            }
+          },
+          "timed": {
+            "tick_ns": {
+              "mean": 4262987.916666667,
+              "p95": 5329200
+            },
+            "host_step_ns": {
+              "mean": 4355296.25,
+              "p95": 5458000
+            },
+            "render_ns": {
+              "mean": 7217543.75,
+              "p95": 9030500
+            },
+            "animation_enrich_ns": {
+              "mean": 865304.1666666666,
+              "p95": 1285900
+            }
+          }
+        }
+      ],
+      "sections": {
+        "tick": {
+          "arpg_actor": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 145.89166666666668,
+                "tare_ns": 5490.416666666667,
+                "timed_ns": 19027.5,
+                "adjusted_ns": 13537.083333333332,
+                "share_percent": 0.3623362159782141,
+                "serde_payloads_per_tick_or_frame": 145.89166666666668
+              },
+              {
+                "calls_per_tick_or_frame": 145.89166666666668,
+                "tare_ns": 5330.416666666667,
+                "timed_ns": 19360,
+                "adjusted_ns": 14029.583333333332,
+                "share_percent": 0.3793803495603848,
+                "serde_payloads_per_tick_or_frame": 145.89166666666668
+              },
+              {
+                "calls_per_tick_or_frame": 145.89166666666668,
+                "tare_ns": 5415,
+                "timed_ns": 21799.166666666668,
+                "adjusted_ns": 16384.166666666668,
+                "share_percent": 0.4596877719101335,
+                "serde_payloads_per_tick_or_frame": 145.89166666666668
+              }
+            ],
+            "median_adjusted_ns": 14029.583333333332,
+            "median_share_percent": 0.3793803495603848,
+            "empirical_floor_ns": 2847.0833333333358,
+            "above_empirical_floor": true
+          },
+          "arpg_ai": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 704.1666666666666,
+                "timed_ns": 4529.583333333333,
+                "adjusted_ns": 3825.4166666666665,
+                "share_percent": 0.1023918495150969,
+                "serde_payloads_per_tick_or_frame": 20
+              },
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 730.8333333333334,
+                "timed_ns": 4442.916666666667,
+                "adjusted_ns": 3712.0833333333335,
+                "share_percent": 0.10038013525685215,
+                "serde_payloads_per_tick_or_frame": 20
+              },
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 722.0833333333334,
+                "timed_ns": 5417.5,
+                "adjusted_ns": 4695.416666666667,
+                "share_percent": 0.13173850520460034,
+                "serde_payloads_per_tick_or_frame": 20
+              }
+            ],
+            "median_adjusted_ns": 3825.4166666666665,
+            "median_share_percent": 0.1023918495150969,
+            "empirical_floor_ns": 983.3333333333335,
+            "above_empirical_floor": true
+          },
+          "arpg_collider_sensor": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 225,
+                "timed_ns": 972.5,
+                "adjusted_ns": 747.5,
+                "share_percent": 0.020007730969402445
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 218.33333333333334,
+                "timed_ns": 989.5833333333334,
+                "adjusted_ns": 771.25,
+                "share_percent": 0.02085572234374602
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 218.33333333333334,
+                "timed_ns": 1185.4166666666667,
+                "adjusted_ns": 967.0833333333334,
+                "share_percent": 0.027133292269045824
+              }
+            ],
+            "median_adjusted_ns": 771.25,
+            "median_share_percent": 0.02085572234374602,
+            "empirical_floor_ns": 219.58333333333337,
+            "above_empirical_floor": true
+          },
+          "arpg_frame_clone": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 3,
+                "tare_ns": 135.83333333333334,
+                "timed_ns": 59270.416666666664,
+                "adjusted_ns": 59134.58333333333,
+                "share_percent": 1.582807805111763
+              },
+              {
+                "calls_per_tick_or_frame": 3,
+                "tare_ns": 138.33333333333334,
+                "timed_ns": 64799.166666666664,
+                "adjusted_ns": 64660.83333333333,
+                "share_percent": 1.7485230295173257
+              },
+              {
+                "calls_per_tick_or_frame": 3,
+                "tare_ns": 140.41666666666666,
+                "timed_ns": 70203.75,
+                "adjusted_ns": 70063.33333333333,
+                "share_percent": 1.9657550028541977
+              }
+            ],
+            "median_adjusted_ns": 64660.83333333333,
+            "median_share_percent": 1.7485230295173257,
+            "empirical_floor_ns": 10928.75,
+            "above_empirical_floor": true
+          },
+          "arpg_frame_decode": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 3,
+                "tare_ns": 113.33333333333333,
+                "timed_ns": 40477.5,
+                "adjusted_ns": 40364.166666666664,
+                "share_percent": 1.0803951671850014
+              },
+              {
+                "calls_per_tick_or_frame": 3,
+                "tare_ns": 112.08333333333333,
+                "timed_ns": 42035,
+                "adjusted_ns": 41922.916666666664,
+                "share_percent": 1.1336566740226937
+              },
+              {
+                "calls_per_tick_or_frame": 3,
+                "tare_ns": 109.58333333333333,
+                "timed_ns": 48263.333333333336,
+                "adjusted_ns": 48153.75,
+                "share_percent": 1.3510415571914505
+              }
+            ],
+            "median_adjusted_ns": 41922.916666666664,
+            "median_share_percent": 1.1336566740226937,
+            "empirical_floor_ns": 7789.583333333336,
+            "above_empirical_floor": true
+          },
+          "arpg_frame_encode": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 2,
+                "tare_ns": 68.75,
+                "timed_ns": 44436.666666666664,
+                "adjusted_ns": 44367.916666666664,
+                "share_percent": 1.1875603215244595
+              },
+              {
+                "calls_per_tick_or_frame": 2,
+                "tare_ns": 65.83333333333333,
+                "timed_ns": 47062.916666666664,
+                "adjusted_ns": 46997.08333333333,
+                "share_percent": 1.2708695247531847
+              },
+              {
+                "calls_per_tick_or_frame": 2,
+                "tare_ns": 70,
+                "timed_ns": 49082.916666666664,
+                "adjusted_ns": 49012.916666666664,
+                "share_percent": 1.3751470499354281
+              }
+            ],
+            "median_adjusted_ns": 46997.08333333333,
+            "median_share_percent": 1.2708695247531847,
+            "empirical_floor_ns": 4645.0,
+            "above_empirical_floor": true
+          },
+          "arpg_health": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 103.1875,
+                "tare_ns": 3850,
+                "timed_ns": 8950,
+                "adjusted_ns": 5100,
+                "share_percent": 0.1365075959116421,
+                "serde_payloads_per_tick_or_frame": 103.1875
+              },
+              {
+                "calls_per_tick_or_frame": 103.1875,
+                "tare_ns": 3783.3333333333335,
+                "timed_ns": 9071.666666666666,
+                "adjusted_ns": 5288.333333333332,
+                "share_percent": 0.143004229058252,
+                "serde_payloads_per_tick_or_frame": 103.1875
+              },
+              {
+                "calls_per_tick_or_frame": 103.1875,
+                "tare_ns": 4091.25,
+                "timed_ns": 9917.916666666666,
+                "adjusted_ns": 5826.666666666666,
+                "share_percent": 0.16347779366235965,
+                "serde_payloads_per_tick_or_frame": 103.1875
+              }
+            ],
+            "median_adjusted_ns": 5288.333333333332,
+            "median_share_percent": 0.143004229058252,
+            "empirical_floor_ns": 726.6666666666661,
+            "above_empirical_floor": true
+          },
+          "arpg_health_write": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 0.2,
+                "tare_ns": 5.416666666666667,
+                "timed_ns": 70,
+                "adjusted_ns": 64.58333333333333,
+                "share_percent": 0.0017286501116261868
+              },
+              {
+                "calls_per_tick_or_frame": 0.2,
+                "tare_ns": 9.166666666666666,
+                "timed_ns": 78.33333333333333,
+                "adjusted_ns": 69.16666666666666,
+                "share_percent": 0.0018703673198605289
+              },
+              {
+                "calls_per_tick_or_frame": 0.2,
+                "tare_ns": 5.416666666666667,
+                "timed_ns": 107.5,
+                "adjusted_ns": 102.08333333333333,
+                "share_percent": 0.002864134685875151
+              }
+            ],
+            "median_adjusted_ns": 69.16666666666666,
+            "median_share_percent": 0.0018703673198605289,
+            "empirical_floor_ns": 37.5,
+            "above_empirical_floor": true
+          },
+          "arpg_melee": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 41,
+                "tare_ns": 1508.3333333333333,
+                "timed_ns": 8425,
+                "adjusted_ns": 6916.666666666667,
+                "share_percent": 0.18513285066448196,
+                "serde_payloads_per_tick_or_frame": 41
+              },
+              {
+                "calls_per_tick_or_frame": 41,
+                "tare_ns": 1505.4166666666667,
+                "timed_ns": 8712.083333333334,
+                "adjusted_ns": 7206.666666666667,
+                "share_percent": 0.1948787540018537,
+                "serde_payloads_per_tick_or_frame": 41
+              },
+              {
+                "calls_per_tick_or_frame": 41,
+                "tare_ns": 1526.25,
+                "timed_ns": 10415,
+                "adjusted_ns": 8888.75,
+                "share_percent": 0.24939014389295758,
+                "serde_payloads_per_tick_or_frame": 41
+              }
+            ],
+            "median_adjusted_ns": 7206.666666666667,
+            "median_share_percent": 0.1948787540018537,
+            "empirical_floor_ns": 1972.083333333333,
+            "above_empirical_floor": true
+          },
+          "arpg_obstacle": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 235.83333333333334,
+                "timed_ns": 1637.0833333333333,
+                "adjusted_ns": 1401.25,
+                "share_percent": 0.037506131131605586,
+                "serde_payloads_per_tick_or_frame": 6
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 245.83333333333334,
+                "timed_ns": 1854.1666666666667,
+                "adjusted_ns": 1608.3333333333335,
+                "share_percent": 0.04349167382326291,
+                "serde_payloads_per_tick_or_frame": 6
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 237.91666666666666,
+                "timed_ns": 2060,
+                "adjusted_ns": 1822.0833333333333,
+                "share_percent": 0.05112188155645729,
+                "serde_payloads_per_tick_or_frame": 6
+              }
+            ],
+            "median_adjusted_ns": 1608.3333333333335,
+            "median_share_percent": 0.04349167382326291,
+            "empirical_floor_ns": 420.83333333333326,
+            "above_empirical_floor": true
+          },
+          "arpg_player_presence": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 7.045833333333333,
+                "tare_ns": 255.83333333333334,
+                "timed_ns": 589.1666666666666,
+                "adjusted_ns": 333.33333333333326,
+                "share_percent": 0.00892206509226419
+              },
+              {
+                "calls_per_tick_or_frame": 7.045833333333333,
+                "tare_ns": 238.33333333333334,
+                "timed_ns": 597.9166666666666,
+                "adjusted_ns": 359.58333333333326,
+                "share_percent": 0.009723656608672509
+              },
+              {
+                "calls_per_tick_or_frame": 7.045833333333333,
+                "tare_ns": 265.8333333333333,
+                "timed_ns": 781.25,
+                "adjusted_ns": 515.4166666666667,
+                "share_percent": 0.014460957577255358
+              }
+            ],
+            "median_adjusted_ns": 359.58333333333326,
+            "median_share_percent": 0.009723656608672509,
+            "empirical_floor_ns": 182.08333333333348,
+            "above_empirical_floor": true
+          },
+          "arpg_portal": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 82.5,
+                "timed_ns": 727.0833333333334,
+                "adjusted_ns": 644.5833333333334,
+                "share_percent": 0.017253043372165877,
+                "serde_payloads_per_tick_or_frame": 1
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 51.25,
+                "timed_ns": 856.25,
+                "adjusted_ns": 805.0,
+                "share_percent": 0.021768371457653868,
+                "serde_payloads_per_tick_or_frame": 1
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 44.166666666666664,
+                "timed_ns": 858.75,
+                "adjusted_ns": 814.5833333333334,
+                "share_percent": 0.022854625758718047,
+                "serde_payloads_per_tick_or_frame": 1
+              }
+            ],
+            "median_adjusted_ns": 805.0,
+            "median_share_percent": 0.021768371457653868,
+            "empirical_floor_ns": 170.0,
+            "above_empirical_floor": true
+          },
+          "arpg_previous": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 44.583333333333336,
+                "timed_ns": 25413.75,
+                "adjusted_ns": 25369.166666666668,
+                "share_percent": 0.679036069009497
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 44.166666666666664,
+                "timed_ns": 25782.916666666668,
+                "adjusted_ns": 25738.75,
+                "share_percent": 0.6960132557213522
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 46.25,
+                "timed_ns": 29925,
+                "adjusted_ns": 29878.75,
+                "share_percent": 0.8383029966915152
+              }
+            ],
+            "median_adjusted_ns": 25738.75,
+            "median_share_percent": 0.6960132557213522,
+            "empirical_floor_ns": 4509.583333333332,
+            "above_empirical_floor": true
+          },
+          "custom_actor": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 817.9166666666666,
+                "timed_ns": 7622.083333333333,
+                "adjusted_ns": 6804.166666666666,
+                "share_percent": 0.18212165369584277
+              },
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 803.75,
+                "timed_ns": 8139.583333333333,
+                "adjusted_ns": 7335.833333333333,
+                "share_percent": 0.19837160863532816
+              },
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 800.4166666666666,
+                "timed_ns": 8726.666666666666,
+                "adjusted_ns": 7926.249999999999,
+                "share_percent": 0.22238544542613467
+              }
+            ],
+            "median_adjusted_ns": 7335.833333333333,
+            "median_share_percent": 0.19837160863532816,
+            "empirical_floor_ns": 1122.083333333333,
+            "above_empirical_floor": true
+          },
+          "custom_ai": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 752.9166666666666,
+                "timed_ns": 5961.25,
+                "adjusted_ns": 5208.333333333333,
+                "share_percent": 0.13940726706662795
+              },
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 701.25,
+                "timed_ns": 6210.416666666667,
+                "adjusted_ns": 5509.166666666667,
+                "share_percent": 0.1489758837541923
+              },
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 730,
+                "timed_ns": 6952.916666666667,
+                "adjusted_ns": 6222.916666666667,
+                "share_percent": 0.1745953123818179
+              }
+            ],
+            "median_adjusted_ns": 5509.166666666667,
+            "median_share_percent": 0.1489758837541923,
+            "empirical_floor_ns": 1014.5833333333339,
+            "above_empirical_floor": true
+          },
+          "custom_collider": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 222.91666666666666,
+                "timed_ns": 5452.916666666667,
+                "adjusted_ns": 5230.0,
+                "share_percent": 0.13998720129762515
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 209.58333333333334,
+                "timed_ns": 5758.75,
+                "adjusted_ns": 5549.166666666667,
+                "share_percent": 0.15005754196326826
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 216.25,
+                "timed_ns": 6514.583333333333,
+                "adjusted_ns": 6298.333333333333,
+                "share_percent": 0.1767112649456685
+              }
+            ],
+            "median_adjusted_ns": 5549.166666666667,
+            "median_share_percent": 0.15005754196326826,
+            "empirical_floor_ns": 1068.333333333333,
+            "above_empirical_floor": true
+          },
+          "custom_health": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 837.5,
+                "timed_ns": 5282.916666666667,
+                "adjusted_ns": 4445.416666666667,
+                "share_percent": 0.1189868905867083
+              },
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 782.0833333333334,
+                "timed_ns": 6302.916666666667,
+                "adjusted_ns": 5520.833333333334,
+                "share_percent": 0.1492913673985061
+              },
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 793.75,
+                "timed_ns": 6285,
+                "adjusted_ns": 5491.25,
+                "share_percent": 0.15406706540876988
+              }
+            ],
+            "median_adjusted_ns": 5491.25,
+            "median_share_percent": 0.1492913673985061,
+            "empirical_floor_ns": 1075.416666666667,
+            "above_empirical_floor": true
+          },
+          "custom_melee": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 749.5833333333334,
+                "timed_ns": 9850.416666666666,
+                "adjusted_ns": 9100.833333333332,
+                "share_percent": 0.24359468218154304
+              },
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 745.8333333333334,
+                "timed_ns": 10398.75,
+                "adjusted_ns": 9652.916666666666,
+                "share_percent": 0.26102891385065585
+              },
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 805.8333333333334,
+                "timed_ns": 10908.75,
+                "adjusted_ns": 10102.916666666666,
+                "share_percent": 0.2834558111363869
+              }
+            ],
+            "median_adjusted_ns": 9652.916666666666,
+            "median_share_percent": 0.26102891385065585,
+            "empirical_floor_ns": 1002.0833333333339,
+            "above_empirical_floor": true
+          },
+          "custom_mesh": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 827.0833333333334,
+                "timed_ns": 5261.25,
+                "adjusted_ns": 4434.166666666667,
+                "share_percent": 0.11868577088984439
+              },
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 777.5,
+                "timed_ns": 5522.083333333333,
+                "adjusted_ns": 4744.583333333333,
+                "share_percent": 0.12830043777862557
+              },
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 780.4166666666666,
+                "timed_ns": 6832.916666666667,
+                "adjusted_ns": 6052.5,
+                "share_percent": 0.1698139610082549
+              }
+            ],
+            "median_adjusted_ns": 4744.583333333333,
+            "median_share_percent": 0.12830043777862557,
+            "empirical_floor_ns": 1618.333333333333,
+            "above_empirical_floor": true
+          },
+          "custom_obstacle": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 219.16666666666666,
+                "timed_ns": 2827.5,
+                "adjusted_ns": 2608.3333333333335,
+                "share_percent": 0.06981515934696729
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 220,
+                "timed_ns": 2035.4166666666667,
+                "adjusted_ns": 1815.4166666666667,
+                "share_percent": 0.04909150850983329
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 299.5833333333333,
+                "timed_ns": 3012.5,
+                "adjusted_ns": 2712.9166666666665,
+                "share_percent": 0.07611584057033922
+              }
+            ],
+            "median_adjusted_ns": 2608.3333333333335,
+            "median_share_percent": 0.06981515934696729,
+            "empirical_floor_ns": 897.4999999999998,
+            "above_empirical_floor": true
+          },
+          "custom_persistent": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 37.916666666666664,
+                "timed_ns": 110.41666666666667,
+                "adjusted_ns": 72.5,
+                "share_percent": 0.0019405491575674614
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 33.75,
+                "timed_ns": 105.83333333333333,
+                "adjusted_ns": 72.08333333333333,
+                "share_percent": 0.001949238230938985
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 32.083333333333336,
+                "timed_ns": 113.75,
+                "adjusted_ns": 81.66666666666666,
+                "share_percent": 0.002291307748700121
+              }
+            ],
+            "median_adjusted_ns": 72.5,
+            "median_share_percent": 0.001949238230938985,
+            "empirical_floor_ns": 9.583333333333329,
+            "above_empirical_floor": true
+          },
+          "custom_player": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 34.583333333333336,
+                "timed_ns": 112.5,
+                "adjusted_ns": 77.91666666666666,
+                "share_percent": 0.0020855327153167544
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 41.25,
+                "timed_ns": 114.58333333333333,
+                "adjusted_ns": 73.33333333333333,
+                "share_percent": 0.001983040049972609
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 39.166666666666664,
+                "timed_ns": 130.41666666666666,
+                "adjusted_ns": 91.25,
+                "share_percent": 0.0025601856988026863
+              }
+            ],
+            "median_adjusted_ns": 77.91666666666666,
+            "median_share_percent": 0.0020855327153167544,
+            "empirical_floor_ns": 17.91666666666667,
+            "above_empirical_floor": true
+          },
+          "custom_portal": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 37.083333333333336,
+                "timed_ns": 608.3333333333334,
+                "adjusted_ns": 571.25,
+                "share_percent": 0.015290189051867756
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 37.5,
+                "timed_ns": 639.1666666666666,
+                "adjusted_ns": 601.6666666666666,
+                "share_percent": 0.01626994222818436
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 37.916666666666664,
+                "timed_ns": 694.5833333333334,
+                "adjusted_ns": 656.6666666666667,
+                "share_percent": 0.018423984754854038
+              }
+            ],
+            "median_adjusted_ns": 601.6666666666666,
+            "median_share_percent": 0.01626994222818436,
+            "empirical_floor_ns": 85.41666666666674,
+            "above_empirical_floor": true
+          },
+          "rapier_collider_decode": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 219.16666666666666,
+                "timed_ns": 3075.8333333333335,
+                "adjusted_ns": 2856.666666666667,
+                "share_percent": 0.07646209784070411
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 228.75,
+                "timed_ns": 3474.1666666666665,
+                "adjusted_ns": 3245.4166666666665,
+                "share_percent": 0.08776078948429915
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 225.83333333333334,
+                "timed_ns": 4266.666666666667,
+                "adjusted_ns": 4040.8333333333335,
+                "share_percent": 0.11337297217802947
+              }
+            ],
+            "median_adjusted_ns": 3245.4166666666665,
+            "median_share_percent": 0.08776078948429915,
+            "empirical_floor_ns": 1184.1666666666665,
+            "above_empirical_floor": true
+          },
+          "rapier_collider_read": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 250.83333333333334,
+                "timed_ns": 664.5833333333334,
+                "adjusted_ns": 413.75,
+                "share_percent": 0.011074513295772926
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 262.9166666666667,
+                "timed_ns": 691.25,
+                "adjusted_ns": 428.3333333333333,
+                "share_percent": 0.01158275665552183
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 265.8333333333333,
+                "timed_ns": 746.6666666666666,
+                "adjusted_ns": 480.8333333333333,
+                "share_percent": 0.013490658887754794
+              }
+            ],
+            "median_adjusted_ns": 428.3333333333333,
+            "median_share_percent": 0.01158275665552183,
+            "empirical_floor_ns": 67.08333333333331,
+            "above_empirical_floor": true
+          },
+          "rapier_query_presence": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 0.8166666666666667,
+                "tare_ns": 31.666666666666668,
+                "timed_ns": 77.5,
+                "adjusted_ns": 45.83333333333333,
+                "share_percent": 0.001226783950186326
+              },
+              {
+                "calls_per_tick_or_frame": 0.8166666666666667,
+                "tare_ns": 30,
+                "timed_ns": 78.75,
+                "adjusted_ns": 48.75,
+                "share_percent": 0.0013182709423113367
+              },
+              {
+                "calls_per_tick_or_frame": 0.8166666666666667,
+                "tare_ns": 27.916666666666668,
+                "timed_ns": 86.66666666666667,
+                "adjusted_ns": 58.75,
+                "share_percent": 0.0016483387375852913
+              }
+            ],
+            "median_adjusted_ns": 48.75,
+            "median_share_percent": 0.0013182709423113367,
+            "empirical_floor_ns": 12.916666666666671,
+            "above_empirical_floor": true
+          },
+          "rapier_space_clone": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 38.75,
+                "timed_ns": 11895.833333333334,
+                "adjusted_ns": 11857.083333333334,
+                "share_percent": 0.3173690079132026
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 39.166666666666664,
+                "timed_ns": 12283.75,
+                "adjusted_ns": 12244.583333333334,
+                "share_percent": 0.33111135198036973
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 40,
+                "timed_ns": 16171.666666666666,
+                "adjusted_ns": 16131.666666666666,
+                "share_percent": 0.4526034224422137
+              }
+            ],
+            "median_adjusted_ns": 12244.583333333334,
+            "median_share_percent": 0.33111135198036973,
+            "empirical_floor_ns": 4274.583333333332,
+            "above_empirical_floor": true
+          },
+          "schema_entity_snapshot": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 40,
+                "timed_ns": 59415,
+                "adjusted_ns": 59375,
+                "share_percent": 1.5892428445595588
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 44.166666666666664,
+                "timed_ns": 61222.916666666664,
+                "adjusted_ns": 61178.75,
+                "share_percent": 1.6543624289626604
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 39.166666666666664,
+                "timed_ns": 75344.16666666667,
+                "adjusted_ns": 75305.0,
+                "share_percent": 2.112819551214644
+              }
+            ],
+            "median_adjusted_ns": 61178.75,
+            "median_share_percent": 1.6543624289626604,
+            "empirical_floor_ns": 15930.0,
+            "above_empirical_floor": true
+          },
+          "schema_validation": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 42.5,
+                "timed_ns": 103702.08333333333,
+                "adjusted_ns": 103659.58333333333,
+                "share_percent": 2.774572649810952
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 37.5,
+                "timed_ns": 103228.75,
+                "adjusted_ns": 103191.25,
+                "share_percent": 2.7904415666827638
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 38.75,
+                "timed_ns": 113300.83333333333,
+                "adjusted_ns": 113262.08333333333,
+                "share_percent": 3.1777749694969653
+              }
+            ],
+            "median_adjusted_ns": 103659.58333333333,
+            "median_share_percent": 2.7904415666827638,
+            "empirical_floor_ns": 10070.833333333328,
+            "above_empirical_floor": true
+          }
+        },
+        "host_overhead": {
+          "arpg_frame_clone": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 38.333333333333336,
+                "timed_ns": 18142.083333333332,
+                "adjusted_ns": 18103.75,
+                "share_percent": 0.4744874407545933
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 37.5,
+                "timed_ns": 17982.083333333332,
+                "adjusted_ns": 17944.583333333332,
+                "share_percent": 0.47470297307992027
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 37.5,
+                "timed_ns": 19925,
+                "adjusted_ns": 19887.5,
+                "share_percent": 0.5462947924818025
+              }
+            ],
+            "median_adjusted_ns": 18103.75,
+            "median_share_percent": 0.47470297307992027,
+            "empirical_floor_ns": 1942.9166666666679,
+            "above_empirical_floor": true
+          },
+          "arpg_frame_decode": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 38.333333333333336,
+                "timed_ns": 13035.833333333334,
+                "adjusted_ns": 12997.5,
+                "share_percent": 0.3406559696862709
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 39.166666666666664,
+                "timed_ns": 12986.25,
+                "adjusted_ns": 12947.083333333334,
+                "share_percent": 0.34249995315467446
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 34.166666666666664,
+                "timed_ns": 14499.166666666666,
+                "adjusted_ns": 14465.0,
+                "share_percent": 0.39734276169700933
+              }
+            ],
+            "median_adjusted_ns": 12997.5,
+            "median_share_percent": 0.34249995315467446,
+            "empirical_floor_ns": 1517.916666666666,
+            "above_empirical_floor": true
+          }
+        },
+        "render": {
+          "animation_gltf_clip": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 716.6666666666666,
+                "timed_ns": 824.5833333333334,
+                "adjusted_ns": 107.91666666666674,
+                "share_percent": 0.0016266041598485901
+              },
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 723.3333333333334,
+                "timed_ns": 821.6666666666666,
+                "adjusted_ns": 98.33333333333326,
+                "share_percent": 0.0015623695611747443
+              },
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 724.5833333333334,
+                "timed_ns": 857.0833333333334,
+                "adjusted_ns": 132.5,
+                "share_percent": 0.00225916421438417
+              }
+            ],
+            "median_adjusted_ns": 107.91666666666674,
+            "median_share_percent": 0.0016266041598485901,
+            "empirical_floor_ns": 34.16666666666674,
+            "above_empirical_floor": true
+          },
+          "animation_gltf_speed": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 741.6666666666666,
+                "timed_ns": 759.1666666666666,
+                "adjusted_ns": 17.5,
+                "share_percent": 0.0002637736475430144
+              },
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 713.75,
+                "timed_ns": 770.4166666666666,
+                "adjusted_ns": 56.66666666666663,
+                "share_percent": 0.0009003485606769714
+              },
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 742.5,
+                "timed_ns": 790.4166666666666,
+                "adjusted_ns": 47.91666666666663,
+                "share_percent": 0.0008169933479691173
+              }
+            ],
+            "median_adjusted_ns": 47.91666666666663,
+            "median_share_percent": 0.0008169933479691173,
+            "empirical_floor_ns": 39.16666666666663,
+            "above_empirical_floor": false
+          },
+          "animation_mesh_binding": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 20.958333333333332,
+                "tare_ns": 783.75,
+                "timed_ns": 3084.1666666666665,
+                "adjusted_ns": 2300.4166666666665,
+                "share_percent": 0.0346736740020234
+              },
+              {
+                "calls_per_tick_or_frame": 20.958333333333332,
+                "tare_ns": 770.8333333333334,
+                "timed_ns": 2986.25,
+                "adjusted_ns": 2215.4166666666665,
+                "share_percent": 0.03519965659646662
+              },
+              {
+                "calls_per_tick_or_frame": 20.958333333333332,
+                "tare_ns": 805,
+                "timed_ns": 3841.25,
+                "adjusted_ns": 3036.25,
+                "share_percent": 0.05176896110131272
+              }
+            ],
+            "median_adjusted_ns": 2300.4166666666665,
+            "median_share_percent": 0.03519965659646662,
+            "empirical_floor_ns": 820.8333333333335,
+            "above_empirical_floor": true
+          },
+          "animation_parameters": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 20.958333333333332,
+                "tare_ns": 772.5,
+                "timed_ns": 896.25,
+                "adjusted_ns": 123.75,
+                "share_percent": 0.001865256507625602
+              },
+              {
+                "calls_per_tick_or_frame": 20.958333333333332,
+                "tare_ns": 790.4166666666666,
+                "timed_ns": 895.8333333333334,
+                "adjusted_ns": 105.41666666666674,
+                "share_percent": 0.0016749131312593685
+              },
+              {
+                "calls_per_tick_or_frame": 20.958333333333332,
+                "tare_ns": 790,
+                "timed_ns": 964.5833333333334,
+                "adjusted_ns": 174.58333333333337,
+                "share_percent": 0.002976697502600526
+              }
+            ],
+            "median_adjusted_ns": 123.75,
+            "median_share_percent": 0.001865256507625602,
+            "empirical_floor_ns": 69.16666666666663,
+            "above_empirical_floor": true
+          },
+          "animation_selection": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 20.958333333333332,
+                "tare_ns": 762.0833333333334,
+                "timed_ns": 1495.4166666666667,
+                "adjusted_ns": 733.3333333333334,
+                "share_percent": 0.011053371897040606
+              },
+              {
+                "calls_per_tick_or_frame": 20.958333333333332,
+                "tare_ns": 789.5833333333334,
+                "timed_ns": 1470.8333333333333,
+                "adjusted_ns": 681.2499999999999,
+                "share_percent": 0.010824043358138595
+              },
+              {
+                "calls_per_tick_or_frame": 20.958333333333332,
+                "tare_ns": 789.5833333333334,
+                "timed_ns": 1902.5,
+                "adjusted_ns": 1112.9166666666665,
+                "share_percent": 0.018975558542830555
+              }
+            ],
+            "median_adjusted_ns": 733.3333333333334,
+            "median_share_percent": 0.011053371897040606,
+            "empirical_floor_ns": 431.66666666666663,
+            "above_empirical_floor": true
+          },
+          "arpg_frame_clone": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 34.166666666666664,
+                "timed_ns": 15851.666666666666,
+                "adjusted_ns": 15817.5,
+                "share_percent": 0.23841369542923602
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 36.25,
+                "timed_ns": 16477.083333333332,
+                "adjusted_ns": 16440.833333333332,
+                "share_percent": 0.2612202463764115
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 34.166666666666664,
+                "timed_ns": 18838.75,
+                "adjusted_ns": 18804.583333333332,
+                "share_percent": 0.3206237111929936
+              }
+            ],
+            "median_adjusted_ns": 16440.833333333332,
+            "median_share_percent": 0.2612202463764115,
+            "empirical_floor_ns": 2987.083333333332,
+            "above_empirical_floor": true
+          },
+          "arpg_frame_decode": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 33.75,
+                "timed_ns": 12710.416666666666,
+                "adjusted_ns": 12676.666666666666,
+                "share_percent": 0.19107260602020643
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 36.25,
+                "timed_ns": 12767.916666666666,
+                "adjusted_ns": 12731.666666666666,
+                "share_percent": 0.20228713691209968
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 41.25,
+                "timed_ns": 15273.333333333334,
+                "adjusted_ns": 15232.083333333334,
+                "share_percent": 0.2597115288844091
+              }
+            ],
+            "median_adjusted_ns": 12731.666666666666,
+            "median_share_percent": 0.20228713691209968,
+            "empirical_floor_ns": 2555.416666666668,
+            "above_empirical_floor": true
+          }
+        }
+      }
+    },
+    "combat": {
+      "fixture_sha256": "62ff07211ff739f40326938d97301e2e671574e4218f225a0554a5a7ea3ba0be",
+      "model_sha256": "d97044e701822bac5a62696459b27d7b375aada5de8574ed4362edbba94771f7",
+      "adapter": "Vulkan / NVIDIA GeForce RTX 4080 SUPER",
+      "state_sha256": "d9e82c89383c3e01cadcf4dba6d35b10ce7c0381ac21cb9f392a78309268cbd8",
+      "system_states_sha256": "8a548f5eecff71efe62dc81f47582fa54040f094813c038dced22f538de9f9bb",
+      "event_trace_sha256": "20d44ecf68a29046b5457a35a3e7f4952cee0ca481b0e57b8338b1c28f909508",
+      "events": {
+        "Attack": 61,
+        "Hit": 163,
+        "Sound": 224
+      },
+      "rapier_rows_at_end": {
+        "physics.collider": 6,
+        "physics.joint": 0,
+        "physics.rigid_body": 0
+      },
+      "presentation": {
+        "expanded_frames": 240
+      },
+      "enemy_ids": [
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29
+      ],
+      "resolution": [
+        960,
+        540
+      ],
+      "timestep_hz": 60,
+      "startup_warmup_frames": 150,
+      "whole_phase_ns": [
+        {
+          "off": {
+            "tick_ns": {
+              "mean": 3743019.5833333335,
+              "p95": 4375500
+            },
+            "host_step_ns": {
+              "mean": 3837159.1666666665,
+              "p95": 4492000
+            },
+            "render_ns": {
+              "mean": 5776385,
+              "p95": 7004100
+            },
+            "animation_enrich_ns": {
+              "mean": 743553.75,
+              "p95": 847700
+            }
+          },
+          "tare": {
+            "tick_ns": {
+              "mean": 3795692.5,
+              "p95": 4547400
+            },
+            "host_step_ns": {
+              "mean": 3892735.8333333335,
+              "p95": 4648700
+            },
+            "render_ns": {
+              "mean": 6118106.666666667,
+              "p95": 7489100
+            },
+            "animation_enrich_ns": {
+              "mean": 804472.9166666666,
+              "p95": 1006600
+            }
+          },
+          "timed": {
+            "tick_ns": {
+              "mean": 3823536.25,
+              "p95": 4641400
+            },
+            "host_step_ns": {
+              "mean": 3918699.5833333335,
+              "p95": 4725900
+            },
+            "render_ns": {
+              "mean": 5763658.333333333,
+              "p95": 6788000
+            },
+            "animation_enrich_ns": {
+              "mean": 790165,
+              "p95": 929500
+            }
+          }
+        },
+        {
+          "off": {
+            "tick_ns": {
+              "mean": 3898959.5833333335,
+              "p95": 4757400
+            },
+            "host_step_ns": {
+              "mean": 3999507.9166666665,
+              "p95": 4887400
+            },
+            "render_ns": {
+              "mean": 5639207.5,
+              "p95": 6571200
+            },
+            "animation_enrich_ns": {
+              "mean": 779256.6666666666,
+              "p95": 914100
+            }
+          },
+          "tare": {
+            "tick_ns": {
+              "mean": 3811194.1666666665,
+              "p95": 4558200
+            },
+            "host_step_ns": {
+              "mean": 3906537.9166666665,
+              "p95": 4651600
+            },
+            "render_ns": {
+              "mean": 5702728.333333333,
+              "p95": 6800600
+            },
+            "animation_enrich_ns": {
+              "mean": 775647.5,
+              "p95": 907400
+            }
+          },
+          "timed": {
+            "tick_ns": {
+              "mean": 3919562.5,
+              "p95": 4816200
+            },
+            "host_step_ns": {
+              "mean": 4018195.8333333335,
+              "p95": 4938700
+            },
+            "render_ns": {
+              "mean": 6090515.833333333,
+              "p95": 7677700
+            },
+            "animation_enrich_ns": {
+              "mean": 778544.1666666666,
+              "p95": 932900
+            }
+          }
+        },
+        {
+          "off": {
+            "tick_ns": {
+              "mean": 3878911.6666666665,
+              "p95": 4728300
+            },
+            "host_step_ns": {
+              "mean": 3978060.4166666665,
+              "p95": 4839500
+            },
+            "render_ns": {
+              "mean": 5738647.083333333,
+              "p95": 7186900
+            },
+            "animation_enrich_ns": {
+              "mean": 773363.3333333334,
+              "p95": 934900
+            }
+          },
+          "tare": {
+            "tick_ns": {
+              "mean": 3652563.3333333335,
+              "p95": 4448800
+            },
+            "host_step_ns": {
+              "mean": 3744553.3333333335,
+              "p95": 4542700
+            },
+            "render_ns": {
+              "mean": 5439115.833333333,
+              "p95": 6455000
+            },
+            "animation_enrich_ns": {
+              "mean": 768575.4166666666,
+              "p95": 872900
+            }
+          },
+          "timed": {
+            "tick_ns": {
+              "mean": 3721429.5833333335,
+              "p95": 4491300
+            },
+            "host_step_ns": {
+              "mean": 3814780.4166666665,
+              "p95": 4603400
+            },
+            "render_ns": {
+              "mean": 5832697.916666667,
+              "p95": 7117600
+            },
+            "animation_enrich_ns": {
+              "mean": 758448.3333333334,
+              "p95": 878100
+            }
+          }
+        }
+      ],
+      "sections": {
+        "tick": {
+          "arpg_actor": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 153.31666666666666,
+                "tare_ns": 5742.5,
+                "timed_ns": 20317.083333333332,
+                "adjusted_ns": 14574.583333333332,
+                "share_percent": 0.3893803654736422,
+                "serde_payloads_per_tick_or_frame": 153.31666666666666
+              },
+              {
+                "calls_per_tick_or_frame": 153.31666666666666,
+                "tare_ns": 5650,
+                "timed_ns": 20256.666666666668,
+                "adjusted_ns": 14606.666666666668,
+                "share_percent": 0.3746298558493649,
+                "serde_payloads_per_tick_or_frame": 153.31666666666666
+              },
+              {
+                "calls_per_tick_or_frame": 153.31666666666666,
+                "tare_ns": 5618.333333333333,
+                "timed_ns": 20354.166666666668,
+                "adjusted_ns": 14735.833333333336,
+                "share_percent": 0.3798960790977882,
+                "serde_payloads_per_tick_or_frame": 153.31666666666666
+              }
+            ],
+            "median_adjusted_ns": 14606.666666666668,
+            "median_share_percent": 0.3798960790977882,
+            "empirical_floor_ns": 161.25000000000364,
+            "above_empirical_floor": true
+          },
+          "arpg_ai": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 741.6666666666666,
+                "timed_ns": 4672.916666666667,
+                "adjusted_ns": 3931.2500000000005,
+                "share_percent": 0.10502883868160366,
+                "serde_payloads_per_tick_or_frame": 20
+              },
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 728.3333333333334,
+                "timed_ns": 4674.583333333333,
+                "adjusted_ns": 3946.2499999999995,
+                "share_percent": 0.10121289835546939,
+                "serde_payloads_per_tick_or_frame": 20
+              },
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 731.6666666666666,
+                "timed_ns": 4307.916666666667,
+                "adjusted_ns": 3576.2500000000005,
+                "share_percent": 0.09219725292360789,
+                "serde_payloads_per_tick_or_frame": 20
+              }
+            ],
+            "median_adjusted_ns": 3931.2500000000005,
+            "median_share_percent": 0.10121289835546939,
+            "empirical_floor_ns": 369.9999999999991,
+            "above_empirical_floor": true
+          },
+          "arpg_collider_sensor": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 211.25,
+                "timed_ns": 1036.6666666666667,
+                "adjusted_ns": 825.4166666666667,
+                "share_percent": 0.02205215998179723
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 215.41666666666666,
+                "timed_ns": 1014.5833333333334,
+                "adjusted_ns": 799.1666666666667,
+                "share_percent": 0.020496921026902155
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 205.41666666666666,
+                "timed_ns": 975.4166666666666,
+                "adjusted_ns": 770.0,
+                "share_percent": 0.01985092897621197
+              }
+            ],
+            "median_adjusted_ns": 799.1666666666667,
+            "median_share_percent": 0.020496921026902155,
+            "empirical_floor_ns": 55.41666666666674,
+            "above_empirical_floor": true
+          },
+          "arpg_frame_clone": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 3,
+                "tare_ns": 147.08333333333334,
+                "timed_ns": 85084.58333333333,
+                "adjusted_ns": 84937.5,
+                "share_percent": 2.269224034472168
+              },
+              {
+                "calls_per_tick_or_frame": 3,
+                "tare_ns": 151.66666666666666,
+                "timed_ns": 88476.66666666667,
+                "adjusted_ns": 88325.0,
+                "share_percent": 2.26534792454782
+              },
+              {
+                "calls_per_tick_or_frame": 3,
+                "tare_ns": 149.58333333333334,
+                "timed_ns": 87158.33333333333,
+                "adjusted_ns": 87008.75,
+                "share_percent": 2.2431227487779006
+              }
+            ],
+            "median_adjusted_ns": 87008.75,
+            "median_share_percent": 2.26534792454782,
+            "empirical_floor_ns": 3387.5,
+            "above_empirical_floor": true
+          },
+          "arpg_frame_decode": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 3,
+                "tare_ns": 112.91666666666667,
+                "timed_ns": 54263.333333333336,
+                "adjusted_ns": 54150.41666666667,
+                "share_percent": 1.4467040703656484
+              },
+              {
+                "calls_per_tick_or_frame": 3,
+                "tare_ns": 117.08333333333333,
+                "timed_ns": 54903.333333333336,
+                "adjusted_ns": 54786.25,
+                "share_percent": 1.4051504979480103
+              },
+              {
+                "calls_per_tick_or_frame": 3,
+                "tare_ns": 109.58333333333333,
+                "timed_ns": 52361.666666666664,
+                "adjusted_ns": 52252.08333333333,
+                "share_percent": 1.3470810326092326
+              }
+            ],
+            "median_adjusted_ns": 54150.41666666667,
+            "median_share_percent": 1.4051504979480103,
+            "empirical_floor_ns": 2534.1666666666715,
+            "above_empirical_floor": true
+          },
+          "arpg_frame_encode": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 2,
+                "tare_ns": 77.08333333333333,
+                "timed_ns": 66727.08333333333,
+                "adjusted_ns": 66650.0,
+                "share_percent": 1.7806479104938335
+              },
+              {
+                "calls_per_tick_or_frame": 2,
+                "tare_ns": 78.75,
+                "timed_ns": 67392.91666666667,
+                "adjusted_ns": 67314.16666666667,
+                "share_percent": 1.7264648485819347
+              },
+              {
+                "calls_per_tick_or_frame": 2,
+                "tare_ns": 79.58333333333333,
+                "timed_ns": 65370.833333333336,
+                "adjusted_ns": 65291.25,
+                "share_percent": 1.6832363201533764
+              }
+            ],
+            "median_adjusted_ns": 66650.0,
+            "median_share_percent": 1.7264648485819347,
+            "empirical_floor_ns": 2022.9166666666715,
+            "above_empirical_floor": true
+          },
+          "arpg_health": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 110.75416666666666,
+                "tare_ns": 4119.583333333333,
+                "timed_ns": 9852.083333333334,
+                "adjusted_ns": 5732.500000000001,
+                "share_percent": 0.15315175014112384,
+                "serde_payloads_per_tick_or_frame": 110.75416666666666
+              },
+              {
+                "calls_per_tick_or_frame": 110.75416666666666,
+                "tare_ns": 4002.5,
+                "timed_ns": 10033.75,
+                "adjusted_ns": 6031.25,
+                "share_percent": 0.15468870274473862,
+                "serde_payloads_per_tick_or_frame": 110.75416666666666
+              },
+              {
+                "calls_per_tick_or_frame": 110.75416666666666,
+                "tare_ns": 4036.25,
+                "timed_ns": 9582.5,
+                "adjusted_ns": 5546.25,
+                "share_percent": 0.1429846945900203,
+                "serde_payloads_per_tick_or_frame": 110.75416666666666
+              }
+            ],
+            "median_adjusted_ns": 5732.500000000001,
+            "median_share_percent": 0.15315175014112384,
+            "empirical_floor_ns": 485.0,
+            "above_empirical_floor": true
+          },
+          "arpg_health_write": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 0.6791666666666667,
+                "tare_ns": 22.916666666666668,
+                "timed_ns": 170,
+                "adjusted_ns": 147.08333333333334,
+                "share_percent": 0.003929536836736205
+              },
+              {
+                "calls_per_tick_or_frame": 0.6791666666666667,
+                "tare_ns": 23.333333333333332,
+                "timed_ns": 174.58333333333334,
+                "adjusted_ns": 151.25,
+                "share_percent": 0.0038792400066556217
+              },
+              {
+                "calls_per_tick_or_frame": 0.6791666666666667,
+                "tare_ns": 24.583333333333332,
+                "timed_ns": 168.75,
+                "adjusted_ns": 144.16666666666666,
+                "share_percent": 0.003716678260697696
+              }
+            ],
+            "median_adjusted_ns": 147.08333333333334,
+            "median_share_percent": 0.0038792400066556217,
+            "empirical_floor_ns": 7.083333333333343,
+            "above_empirical_floor": true
+          },
+          "arpg_melee": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 41,
+                "tare_ns": 1496.6666666666667,
+                "timed_ns": 8896.666666666666,
+                "adjusted_ns": 7399.999999999999,
+                "share_percent": 0.19770134340066567,
+                "serde_payloads_per_tick_or_frame": 41
+              },
+              {
+                "calls_per_tick_or_frame": 41,
+                "tare_ns": 1490.8333333333333,
+                "timed_ns": 8967.916666666666,
+                "adjusted_ns": 7477.083333333333,
+                "share_percent": 0.19177124495712156,
+                "serde_payloads_per_tick_or_frame": 41
+              },
+              {
+                "calls_per_tick_or_frame": 41,
+                "tare_ns": 1492.9166666666667,
+                "timed_ns": 8403.333333333334,
+                "adjusted_ns": 6910.416666666667,
+                "share_percent": 0.17815349408575518,
+                "serde_payloads_per_tick_or_frame": 41
+              }
+            ],
+            "median_adjusted_ns": 7399.999999999999,
+            "median_share_percent": 0.19177124495712156,
+            "empirical_floor_ns": 566.6666666666661,
+            "above_empirical_floor": true
+          },
+          "arpg_obstacle": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 237.5,
+                "timed_ns": 1666.25,
+                "adjusted_ns": 1428.75,
+                "share_percent": 0.038171053295094744,
+                "serde_payloads_per_tick_or_frame": 6
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 229.16666666666666,
+                "timed_ns": 1854.1666666666667,
+                "adjusted_ns": 1625.0,
+                "share_percent": 0.04167778519547362,
+                "serde_payloads_per_tick_or_frame": 6
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 241.66666666666666,
+                "timed_ns": 1617.0833333333333,
+                "adjusted_ns": 1375.4166666666665,
+                "share_percent": 0.03545882930220547,
+                "serde_payloads_per_tick_or_frame": 6
+              }
+            ],
+            "median_adjusted_ns": 1428.75,
+            "median_share_percent": 0.038171053295094744,
+            "empirical_floor_ns": 249.58333333333348,
+            "above_empirical_floor": true
+          },
+          "arpg_player_presence": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 7.816666666666666,
+                "tare_ns": 308.3333333333333,
+                "timed_ns": 690.8333333333334,
+                "adjusted_ns": 382.50000000000006,
+                "share_percent": 0.010219022141993871
+              },
+              {
+                "calls_per_tick_or_frame": 7.816666666666666,
+                "tare_ns": 275.4166666666667,
+                "timed_ns": 660,
+                "adjusted_ns": 384.5833333333333,
+                "share_percent": 0.009863742496262089
+              },
+              {
+                "calls_per_tick_or_frame": 7.816666666666666,
+                "tare_ns": 285.4166666666667,
+                "timed_ns": 705.8333333333334,
+                "adjusted_ns": 420.4166666666667,
+                "share_percent": 0.010838521286254265
+              }
+            ],
+            "median_adjusted_ns": 384.5833333333333,
+            "median_share_percent": 0.010219022141993871,
+            "empirical_floor_ns": 37.91666666666663,
+            "above_empirical_floor": true
+          },
+          "arpg_portal": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 50.833333333333336,
+                "timed_ns": 780,
+                "adjusted_ns": 729.1666666666666,
+                "share_percent": 0.019480706697700727,
+                "serde_payloads_per_tick_or_frame": 1
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 55.833333333333336,
+                "timed_ns": 841.25,
+                "adjusted_ns": 785.4166666666666,
+                "share_percent": 0.020144262844478913,
+                "serde_payloads_per_tick_or_frame": 1
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 46.666666666666664,
+                "timed_ns": 749.1666666666666,
+                "adjusted_ns": 702.5,
+                "share_percent": 0.018110750137388193,
+                "serde_payloads_per_tick_or_frame": 1
+              }
+            ],
+            "median_adjusted_ns": 729.1666666666666,
+            "median_share_percent": 0.019480706697700727,
+            "empirical_floor_ns": 82.91666666666663,
+            "above_empirical_floor": true
+          },
+          "arpg_previous": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 41.25,
+                "timed_ns": 25800,
+                "adjusted_ns": 25758.75,
+                "share_percent": 0.6881810107191754
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 40.416666666666664,
+                "timed_ns": 26685,
+                "adjusted_ns": 26644.583333333332,
+                "share_percent": 0.6833767512551157
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 42.083333333333336,
+                "timed_ns": 25222.916666666668,
+                "adjusted_ns": 25180.833333333336,
+                "share_percent": 0.6491726416387416
+              }
+            ],
+            "median_adjusted_ns": 25758.75,
+            "median_share_percent": 0.6833767512551157,
+            "empirical_floor_ns": 1463.7499999999964,
+            "above_empirical_floor": true
+          },
+          "custom_actor": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 866.6666666666666,
+                "timed_ns": 8292.5,
+                "adjusted_ns": 7425.833333333333,
+                "share_percent": 0.1983915170093842
+              },
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 838.75,
+                "timed_ns": 8684.166666666666,
+                "adjusted_ns": 7845.416666666666,
+                "share_percent": 0.20121820960142892
+              },
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 794.5833333333334,
+                "timed_ns": 8293.75,
+                "adjusted_ns": 7499.166666666667,
+                "share_percent": 0.19333172062438478
+              }
+            ],
+            "median_adjusted_ns": 7499.166666666667,
+            "median_share_percent": 0.1983915170093842,
+            "empirical_floor_ns": 419.58333333333303,
+            "above_empirical_floor": true
+          },
+          "custom_ai": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 725.4166666666666,
+                "timed_ns": 6203.75,
+                "adjusted_ns": 5478.333333333333,
+                "share_percent": 0.14636133237792523
+              },
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 706.6666666666666,
+                "timed_ns": 6972.5,
+                "adjusted_ns": 6265.833333333333,
+                "share_percent": 0.16070526506911081
+              },
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 799.5833333333334,
+                "timed_ns": 6831.666666666667,
+                "adjusted_ns": 6032.083333333334,
+                "share_percent": 0.15550968549167787
+              }
+            ],
+            "median_adjusted_ns": 6032.083333333334,
+            "median_share_percent": 0.15550968549167787,
+            "empirical_floor_ns": 787.5,
+            "above_empirical_floor": true
+          },
+          "custom_collider": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 215.41666666666666,
+                "timed_ns": 5860.416666666667,
+                "adjusted_ns": 5645.0,
+                "share_percent": 0.15081406533739972
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 217.91666666666666,
+                "timed_ns": 6491.25,
+                "adjusted_ns": 6273.333333333333,
+                "share_percent": 0.16089762407770533
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 212.08333333333334,
+                "timed_ns": 5986.666666666667,
+                "adjusted_ns": 5774.583333333334,
+                "share_percent": 0.1488712254769057
+              }
+            ],
+            "median_adjusted_ns": 5774.583333333334,
+            "median_share_percent": 0.15081406533739972,
+            "empirical_floor_ns": 628.333333333333,
+            "above_empirical_floor": true
+          },
+          "custom_health": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 826.25,
+                "timed_ns": 5272.083333333333,
+                "adjusted_ns": 4445.833333333333,
+                "share_percent": 0.11877665169398102
+              },
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 785,
+                "timed_ns": 5766.666666666667,
+                "adjusted_ns": 4981.666666666667,
+                "share_percent": 0.1277691281530981
+              },
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 753.3333333333334,
+                "timed_ns": 5661.25,
+                "adjusted_ns": 4907.916666666667,
+                "share_percent": 0.12652818853398312
+              }
+            ],
+            "median_adjusted_ns": 4907.916666666667,
+            "median_share_percent": 0.12652818853398312,
+            "empirical_floor_ns": 535.8333333333339,
+            "above_empirical_floor": true
+          },
+          "custom_melee": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 772.0833333333334,
+                "timed_ns": 10022.916666666666,
+                "adjusted_ns": 9250.833333333332,
+                "share_percent": 0.24714894291562947
+              },
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 769.1666666666666,
+                "timed_ns": 11531.25,
+                "adjusted_ns": 10762.083333333334,
+                "share_percent": 0.2760244907215098
+              },
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 767.9166666666666,
+                "timed_ns": 11255.833333333334,
+                "adjusted_ns": 10487.916666666668,
+                "share_percent": 0.27038297254341537
+              }
+            ],
+            "median_adjusted_ns": 10487.916666666668,
+            "median_share_percent": 0.27038297254341537,
+            "empirical_floor_ns": 1511.2500000000018,
+            "above_empirical_floor": true
+          },
+          "custom_mesh": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 845.8333333333334,
+                "timed_ns": 5660,
+                "adjusted_ns": 4814.166666666667,
+                "share_percent": 0.12861719153441958
+              },
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 770.8333333333334,
+                "timed_ns": 6621.25,
+                "adjusted_ns": 5850.416666666667,
+                "share_percent": 0.15005071331529363
+              },
+              {
+                "calls_per_tick_or_frame": 21,
+                "tare_ns": 773.3333333333334,
+                "timed_ns": 6395.416666666667,
+                "adjusted_ns": 5622.083333333334,
+                "share_percent": 0.14493971032252606
+              }
+            ],
+            "median_adjusted_ns": 5622.083333333334,
+            "median_share_percent": 0.14493971032252606,
+            "empirical_floor_ns": 1036.25,
+            "above_empirical_floor": true
+          },
+          "custom_obstacle": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 222.5,
+                "timed_ns": 2083.3333333333335,
+                "adjusted_ns": 1860.8333333333335,
+                "share_percent": 0.04971476349253227
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 237.91666666666666,
+                "timed_ns": 2545.4166666666665,
+                "adjusted_ns": 2307.5,
+                "share_percent": 0.05918245497757254
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 341.25,
+                "timed_ns": 2513.75,
+                "adjusted_ns": 2172.5,
+                "share_percent": 0.05600797818288378
+              }
+            ],
+            "median_adjusted_ns": 2172.5,
+            "median_share_percent": 0.05600797818288378,
+            "empirical_floor_ns": 446.6666666666665,
+            "above_empirical_floor": true
+          },
+          "custom_persistent": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 38.333333333333336,
+                "timed_ns": 105.41666666666667,
+                "adjusted_ns": 67.08333333333334,
+                "share_percent": 0.0017922250161884674
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 35.833333333333336,
+                "timed_ns": 110.41666666666667,
+                "adjusted_ns": 74.58333333333334,
+                "share_percent": 0.0019129034743563535
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 37.5,
+                "timed_ns": 105.41666666666667,
+                "adjusted_ns": 67.91666666666667,
+                "share_percent": 0.0017509206835078742
+              }
+            ],
+            "median_adjusted_ns": 67.91666666666667,
+            "median_share_percent": 0.0017922250161884674,
+            "empirical_floor_ns": 7.5,
+            "above_empirical_floor": true
+          },
+          "custom_player": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 35,
+                "timed_ns": 126.25,
+                "adjusted_ns": 91.25,
+                "share_percent": 0.002437871295312263
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 37.916666666666664,
+                "timed_ns": 127.5,
+                "adjusted_ns": 89.58333333333334,
+                "share_percent": 0.0022976214915453406
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 36.666666666666664,
+                "timed_ns": 125,
+                "adjusted_ns": 88.33333333333334,
+                "share_percent": 0.002277271073028646
+              }
+            ],
+            "median_adjusted_ns": 89.58333333333334,
+            "median_share_percent": 0.0022976214915453406,
+            "empirical_floor_ns": 2.9166666666666643,
+            "above_empirical_floor": true
+          },
+          "custom_portal": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 31.666666666666668,
+                "timed_ns": 616.25,
+                "adjusted_ns": 584.5833333333334,
+                "share_percent": 0.015617960855356643
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 34.166666666666664,
+                "timed_ns": 705.8333333333334,
+                "adjusted_ns": 671.6666666666667,
+                "share_percent": 0.017226817880795765
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 32.5,
+                "timed_ns": 637.9166666666666,
+                "adjusted_ns": 605.4166666666666,
+                "share_percent": 0.015607900325993502
+              }
+            ],
+            "median_adjusted_ns": 605.4166666666666,
+            "median_share_percent": 0.015617960855356643,
+            "empirical_floor_ns": 87.08333333333337,
+            "above_empirical_floor": true
+          },
+          "rapier_collider_decode": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 220.83333333333334,
+                "timed_ns": 3355,
+                "adjusted_ns": 3134.1666666666665,
+                "share_percent": 0.08373364330291708
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 232.91666666666666,
+                "timed_ns": 3687.5,
+                "adjusted_ns": 3454.5833333333335,
+                "share_percent": 0.08860269668094149
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 217.5,
+                "timed_ns": 3232.5,
+                "adjusted_ns": 3015.0,
+                "share_percent": 0.07772798813412869
+              }
+            ],
+            "median_adjusted_ns": 3134.1666666666665,
+            "median_share_percent": 0.08373364330291708,
+            "empirical_floor_ns": 439.5833333333335,
+            "above_empirical_floor": true
+          },
+          "rapier_collider_read": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 250.41666666666666,
+                "timed_ns": 725.4166666666666,
+                "adjusted_ns": 475.0,
+                "share_percent": 0.01269028893450219
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 258.3333333333333,
+                "timed_ns": 717.9166666666666,
+                "adjusted_ns": 459.5833333333333,
+                "share_percent": 0.011787332582207025
+              },
+              {
+                "calls_per_tick_or_frame": 6,
+                "tare_ns": 264.5833333333333,
+                "timed_ns": 677.0833333333334,
+                "adjusted_ns": 412.50000000000006,
+                "share_percent": 0.010634426237256415
+              }
+            ],
+            "median_adjusted_ns": 459.5833333333333,
+            "median_share_percent": 0.011787332582207025,
+            "empirical_floor_ns": 62.49999999999994,
+            "above_empirical_floor": true
+          },
+          "rapier_query_presence": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 0.25833333333333336,
+                "tare_ns": 10,
+                "timed_ns": 25.416666666666668,
+                "adjusted_ns": 15.416666666666668,
+                "share_percent": 0.00041187779875138686
+              },
+              {
+                "calls_per_tick_or_frame": 0.25833333333333336,
+                "tare_ns": 11.666666666666666,
+                "timed_ns": 27.5,
+                "adjusted_ns": 15.833333333333334,
+                "share_percent": 0.0004060912403661533
+              },
+              {
+                "calls_per_tick_or_frame": 0.25833333333333336,
+                "tare_ns": 9.583333333333334,
+                "timed_ns": 24.583333333333332,
+                "adjusted_ns": 14.999999999999998,
+                "share_percent": 0.00038670640862750586
+              }
+            ],
+            "median_adjusted_ns": 15.416666666666668,
+            "median_share_percent": 0.0004060912403661533,
+            "empirical_floor_ns": 2.083333333333332,
+            "above_empirical_floor": true
+          },
+          "rapier_space_clone": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 37.5,
+                "timed_ns": 13160.416666666666,
+                "adjusted_ns": 13122.916666666666,
+                "share_percent": 0.35059706139661967
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 37.5,
+                "timed_ns": 13137.5,
+                "adjusted_ns": 13100.0,
+                "share_percent": 0.3359870683450489
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 41.666666666666664,
+                "timed_ns": 11729.166666666666,
+                "adjusted_ns": 11687.5,
+                "share_percent": 0.3013087433889317
+              }
+            ],
+            "median_adjusted_ns": 13100.0,
+            "median_share_percent": 0.3359870683450489,
+            "empirical_floor_ns": 1435.416666666666,
+            "above_empirical_floor": true
+          },
+          "schema_entity_snapshot": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 42.083333333333336,
+                "timed_ns": 62171.25,
+                "adjusted_ns": 62129.166666666664,
+                "share_percent": 1.6598675289680889
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 36.666666666666664,
+                "timed_ns": 66235.83333333333,
+                "adjusted_ns": 66199.16666666666,
+                "share_percent": 1.6978674759708865
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 41.25,
+                "timed_ns": 59129.583333333336,
+                "adjusted_ns": 59088.333333333336,
+                "share_percent": 1.5233224783412187
+              }
+            ],
+            "median_adjusted_ns": 62129.166666666664,
+            "median_share_percent": 1.6598675289680889,
+            "empirical_floor_ns": 7110.833333333321,
+            "above_empirical_floor": true
+          },
+          "schema_validation": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 40.833333333333336,
+                "timed_ns": 103262.5,
+                "adjusted_ns": 103221.66666666667,
+                "share_percent": 2.757711103791313
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 42.916666666666664,
+                "timed_ns": 104201.25,
+                "adjusted_ns": 104158.33333333333,
+                "share_percent": 2.671439164913973
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 37.5,
+                "timed_ns": 100409.16666666667,
+                "adjusted_ns": 100371.66666666667,
+                "share_percent": 2.587624449641588
+              }
+            ],
+            "median_adjusted_ns": 103221.66666666667,
+            "median_share_percent": 2.671439164913973,
+            "empirical_floor_ns": 3786.666666666657,
+            "above_empirical_floor": true
+          }
+        },
+        "host_overhead": {
+          "arpg_frame_clone": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 42.083333333333336,
+                "timed_ns": 23913.333333333332,
+                "adjusted_ns": 23871.25,
+                "share_percent": 0.6221073706654945
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 36.666666666666664,
+                "timed_ns": 24295.833333333332,
+                "adjusted_ns": 24259.166666666664,
+                "share_percent": 0.6065537854188103
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 38.333333333333336,
+                "timed_ns": 25732.5,
+                "adjusted_ns": 25694.166666666668,
+                "share_percent": 0.645896843572742
+              }
+            ],
+            "median_adjusted_ns": 24259.166666666664,
+            "median_share_percent": 0.6221073706654945,
+            "empirical_floor_ns": 1822.9166666666679,
+            "above_empirical_floor": true
+          },
+          "arpg_frame_decode": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 40.833333333333336,
+                "timed_ns": 17185,
+                "adjusted_ns": 17144.166666666668,
+                "share_percent": 0.4467932113840296
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 35,
+                "timed_ns": 16676.666666666668,
+                "adjusted_ns": 16641.666666666668,
+                "share_percent": 0.4160928547564029
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 34.583333333333336,
+                "timed_ns": 16437.5,
+                "adjusted_ns": 16402.916666666668,
+                "share_percent": 0.4123345286045493
+              }
+            ],
+            "median_adjusted_ns": 16641.666666666668,
+            "median_share_percent": 0.4160928547564029,
+            "empirical_floor_ns": 741.25,
+            "above_empirical_floor": true
+          }
+        },
+        "render": {
+          "animation_gltf_clip": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 727.0833333333334,
+                "timed_ns": 925,
+                "adjusted_ns": 197.91666666666663,
+                "share_percent": 0.0034263067068186527
+              },
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 742.9166666666666,
+                "timed_ns": 855,
+                "adjusted_ns": 112.08333333333337,
+                "share_percent": 0.001987572426326454
+              },
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 731.6666666666666,
+                "timed_ns": 805.4166666666666,
+                "adjusted_ns": 73.75,
+                "share_percent": 0.0012851461142155095
+              }
+            ],
+            "median_adjusted_ns": 112.08333333333337,
+            "median_share_percent": 0.001987572426326454,
+            "empirical_floor_ns": 124.16666666666663,
+            "above_empirical_floor": false
+          },
+          "animation_gltf_speed": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 742.5,
+                "timed_ns": 757.9166666666666,
+                "adjusted_ns": 15.416666666666629,
+                "share_percent": 0.00026689125926797867
+              },
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 753.3333333333334,
+                "timed_ns": 734.1666666666666,
+                "adjusted_ns": -19.166666666666742,
+                "share_percent": -0.00033988227364690414
+              },
+              {
+                "calls_per_tick_or_frame": 20,
+                "tare_ns": 741.6666666666666,
+                "timed_ns": 765,
+                "adjusted_ns": 23.33333333333337,
+                "share_percent": 0.0004065999005427607
+              }
+            ],
+            "median_adjusted_ns": 15.416666666666629,
+            "median_share_percent": 0.00026689125926797867,
+            "empirical_floor_ns": 42.500000000000114,
+            "above_empirical_floor": false
+          },
+          "animation_mesh_binding": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 20.925,
+                "tare_ns": 795.4166666666666,
+                "timed_ns": 3100.8333333333335,
+                "adjusted_ns": 2305.416666666667,
+                "share_percent": 0.03991106317647918
+              },
+              {
+                "calls_per_tick_or_frame": 20.925,
+                "tare_ns": 779.1666666666666,
+                "timed_ns": 3053.75,
+                "adjusted_ns": 2274.5833333333335,
+                "share_percent": 0.04033515938779223
+              },
+              {
+                "calls_per_tick_or_frame": 20.925,
+                "tare_ns": 779.1666666666666,
+                "timed_ns": 2830.4166666666665,
+                "adjusted_ns": 2051.25,
+                "share_percent": 0.035744487685214425
+              }
+            ],
+            "median_adjusted_ns": 2274.5833333333335,
+            "median_share_percent": 0.03991106317647918,
+            "empirical_floor_ns": 254.16666666666697,
+            "above_empirical_floor": true
+          },
+          "animation_parameters": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 20.925,
+                "tare_ns": 760.8333333333334,
+                "timed_ns": 891.6666666666666,
+                "adjusted_ns": 130.83333333333326,
+                "share_percent": 0.0022649690651390664
+              },
+              {
+                "calls_per_tick_or_frame": 20.925,
+                "tare_ns": 762.0833333333334,
+                "timed_ns": 940,
+                "adjusted_ns": 177.91666666666663,
+                "share_percent": 0.003154994148852771
+              },
+              {
+                "calls_per_tick_or_frame": 20.925,
+                "tare_ns": 796.25,
+                "timed_ns": 859.1666666666666,
+                "adjusted_ns": 62.91666666666663,
+                "share_percent": 0.001096367588963513
+              }
+            ],
+            "median_adjusted_ns": 130.83333333333326,
+            "median_share_percent": 0.0022649690651390664,
+            "empirical_floor_ns": 115.0,
+            "above_empirical_floor": false
+          },
+          "animation_selection": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 20.925,
+                "tare_ns": 750.8333333333334,
+                "timed_ns": 1514.5833333333333,
+                "adjusted_ns": 763.7499999999999,
+                "share_percent": 0.013221937249681242
+              },
+              {
+                "calls_per_tick_or_frame": 20.925,
+                "tare_ns": 762.5,
+                "timed_ns": 1592.5,
+                "adjusted_ns": 830.0,
+                "share_percent": 0.014718380197926748
+              },
+              {
+                "calls_per_tick_or_frame": 20.925,
+                "tare_ns": 773.75,
+                "timed_ns": 1433.3333333333333,
+                "adjusted_ns": 659.5833333333333,
+                "share_percent": 0.011493707902842662
+              }
+            ],
+            "median_adjusted_ns": 763.7499999999999,
+            "median_share_percent": 0.013221937249681242,
+            "empirical_floor_ns": 170.41666666666674,
+            "above_empirical_floor": true
+          },
+          "arpg_frame_clone": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 39.583333333333336,
+                "timed_ns": 21868.333333333332,
+                "adjusted_ns": 21828.75,
+                "share_percent": 0.37789638329162617
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 38.333333333333336,
+                "timed_ns": 23186.25,
+                "adjusted_ns": 23147.916666666668,
+                "share_percent": 0.410481732879428
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 32.5,
+                "timed_ns": 21875.833333333332,
+                "adjusted_ns": 21843.333333333332,
+                "share_percent": 0.3806355926081009
+              }
+            ],
+            "median_adjusted_ns": 21843.333333333332,
+            "median_share_percent": 0.3806355926081009,
+            "empirical_floor_ns": 1319.1666666666679,
+            "above_empirical_floor": true
+          },
+          "arpg_frame_decode": {
+            "rounds": [
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 35.833333333333336,
+                "timed_ns": 17342.083333333332,
+                "adjusted_ns": 17306.25,
+                "share_percent": 0.29960347172150054
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 37.083333333333336,
+                "timed_ns": 17300,
+                "adjusted_ns": 17262.916666666668,
+                "share_percent": 0.30612309737967025
+              },
+              {
+                "calls_per_tick_or_frame": 1,
+                "tare_ns": 37.916666666666664,
+                "timed_ns": 16496.25,
+                "adjusted_ns": 16458.333333333332,
+                "share_percent": 0.28679814413283966
+              }
+            ],
+            "median_adjusted_ns": 17262.916666666668,
+            "median_share_percent": 0.29960347172150054,
+            "empirical_floor_ns": 847.9166666666679,
+            "above_empirical_floor": true
+          }
+        }
+      }
+    }
+  }
+}

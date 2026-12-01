@@ -120,6 +120,16 @@
     "artifacts": ["post-effect-window.json"],
     "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-post-effect-window.ps1", "-Artifacts", "{artifacts}"]]
   },
+  "mf-hot-path": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "render": "offscreen",
+    "artifacts": ["module-engine-editor.exe", "protocol.json", "summary.json"],
+    "steps": [
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-hot-path.ps1", "-Artifacts", "{artifacts}"],
+      ["python", "-I", "-B", "scripts/mf_hot_path.py", "--editor", "{artifacts}/module-engine-editor.exe", "--output", "{artifacts}"]
+    ]
+  },
   "mf-animation-ab": {
     "group": "gpu",
     "timeout_seconds": 2400,

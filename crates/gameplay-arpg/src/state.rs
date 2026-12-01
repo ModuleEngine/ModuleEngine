@@ -164,7 +164,9 @@ pub(crate) fn read_frame(game: &GameState) -> Result<ArpgFrame, String> {
     game.module_data.get(FRAME_KEY).map_or_else(
         || Ok(ArpgFrame::default()),
         |value| {
-            serde_json::from_value(value.clone())
+            use module_engine_core::hot_path_probe::{Site, sample};
+            let value = sample(Site::ArpgFrameClone, || value.clone());
+            sample(Site::ArpgFrameDecode, || serde_json::from_value(value))
                 .map_err(|error| format!("Invalid {FRAME_KEY}: {error}"))
         },
     )
