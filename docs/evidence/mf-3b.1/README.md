@@ -77,9 +77,10 @@ content identities and SHA-256 hashes for the binary and original data.
 The full per-tick samples, fixtures and process logs are retained in the
 queue result 145 under `artifacts`. The queue and author snapshots used
 the same commit. The 22 files with different hashes differ only in CRLF/LF
-line endings. Runtime sources in the results-only commit are identical to the
-measured commit. The final native S2/S3 comparison and `perf-cpu` remain
-MF-3b.5 checks. The measured revision exposes no `perf-cpu` profile.
+line endings. The Full source inventory now includes both probe modules so
+isolated source copies can build them. The measured paths and runner are
+unchanged. The final native S2/S3 comparison and `perf-cpu` remain MF-3b.5
+checks. The measured revision exposes no `perf-cpu` profile.
 
 ## Workload
 
