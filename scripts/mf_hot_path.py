@@ -17,6 +17,7 @@ ORDERS = (
     ("timed", "off", "tare"),
 )
 PHASES = ("tick", "host_overhead", "render")
+ARPG_COMPONENTS = {"arpg_actor", "arpg_health", "arpg_ai", "arpg_melee", "arpg_obstacle", "arpg_portal"}
 DENOMINATOR = {"tick": "tick_ns", "host_overhead": "host_step_ns", "render": "render_ns"}
 
 
@@ -88,14 +89,16 @@ def section(rounds, phase, site):
         measured = means(runs["timed"], "ns")
         adjusted = measured - tare
         denom = statistics.mean(row[DENOMINATOR[phase]] for row in runs["off"]["samples"])
-        pairs.append({
+        pair = {
             "calls_per_tick_or_frame": calls,
-            "serde_payloads_per_tick_or_frame": means(runs["timed"], "payloads"),
             "tare_ns": tare,
             "timed_ns": measured,
             "adjusted_ns": adjusted,
             "share_percent": 100 * adjusted / denom,
-        })
+        }
+        if site in ARPG_COMPONENTS:
+            pair["serde_payloads_per_tick_or_frame"] = means(runs["timed"], "payloads")
+        pairs.append(pair)
 
     adjusted = [pair["adjusted_ns"] for pair in pairs]
     tare = [pair["tare_ns"] for pair in pairs]
