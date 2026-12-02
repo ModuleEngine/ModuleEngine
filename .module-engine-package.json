@@ -163,7 +163,7 @@
     "crates/engine-core/src/script_settings.rs": "a40e111557f0b71f128dab6de626ca2fe1479117be55d6758b88612e855e5e9b",
     "crates/engine-core/src/settings.rs": "466a0d5ee4fb56d80b43af173fab9880c79fa61e0fad604a5a8e76cbf7ab763d",
     "crates/engine-core/src/systems.rs": "9a9a20c722bbb386e61849617f913cc648ecad15acf0874542118de483973a48",
-    "crates/engine-core/src/tick_data.rs": "0a18fc1b714a5657e889f7c0dbbffd32126287c44ce35f8eb74b653eb96e175f",
+    "crates/engine-core/src/tick_data.rs": "876a8556b1f6ecfb81eb9bad8b0cc32c89bdd42523c09842c93baeef95142f67",
     "crates/engine-core/src/tick_data_tests.rs": "6f193421accc0d4af74e9cd9fcd6da58e0457476a8b247551224c85cd18150a8",
     "crates/engine-core/src/world.rs": "a79ca92e9ea0ebe7e32bb86f56b20af5e92af59f4fbf6ca902c93fcc33e61576",
     "crates/example-two-arenas/Cargo.toml": "cb477c9676d71af3aecb90c2909bdbabd1ca1b4c573b85e3be714dde46349414",
