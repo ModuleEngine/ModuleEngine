@@ -150,6 +150,25 @@
       ["python", "-I", "-B", "scripts/mf_hot_path.py", "--editor", "{artifacts}/module-engine-editor.exe", "--output", "{artifacts}"]
     ]
   },
+  "mf-physics-probe": {
+    "group": "gpu",
+    "timeout_seconds": 4500,
+    "artifacts": ["module-engine-physics-probe.exe", "physics.log", "fixture.json", "summary.json"],
+    "steps": [
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-physics-probe.ps1", "-Artifacts", "{artifacts}"],
+      ["python", "-B", "scripts/mf_physics_probe.py", "--output", "{artifacts}"]
+    ]
+  },
+  "mf-authored-pose-probe": {
+    "group": "gpu",
+    "timeout_seconds": 4500,
+    "render": "offscreen",
+    "artifacts": ["module-engine-editor.exe", "protocol.json", "summary.json"],
+    "steps": [
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-hot-path.ps1", "-Artifacts", "{artifacts}"],
+      ["python", "-I", "-B", "scripts/mf_hot_path.py", "--editor", "{artifacts}/module-engine-editor.exe", "--output", "{artifacts}", "--workload", "authored_pose"]
+    ]
+  },
   "mf-animation-ab": {
     "group": "gpu",
     "timeout_seconds": 2400,

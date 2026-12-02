@@ -1,4 +1,4 @@
-//! MF-3b.1 uses the MF-0.3 host and capture loop with timing probes enabled.
+//! Matched S2 hot-path probes using the MF-0.3 host and capture loop.
 use crate::{animation_bench, game_host};
 use module_engine_core::{
     Camera, GameInput,
@@ -34,13 +34,15 @@ struct Sample {
 enum Workload {
     Idle,
     Combat,
+    AuthoredPose,
 }
 
 pub(crate) fn run(output: &Path, workload: &str, mode: &str) -> Result<(), String> {
     let workload = match workload {
         "idle" => Workload::Idle,
         "combat" => Workload::Combat,
-        _ => return Err("Expected idle or combat".into()),
+        "authored_pose" => Workload::AuthoredPose,
+        _ => return Err("Expected idle, combat or authored_pose".into()),
     };
     let mode = match mode {
         "off" => Mode::Off,
@@ -66,14 +68,36 @@ pub(crate) fn run(output: &Path, workload: &str, mode: &str) -> Result<(), Strin
             }
         }
     }
+    if matches!(workload, Workload::AuthoredPose) {
+        let game = fixture.document.game.as_mut().ok_or("S2 has no game")?;
+        let scene = game
+            .scenes
+            .get_mut(&game.entry_scene)
+            .ok_or("No entry scene")?;
+        for object in &mut scene.objects {
+            if fixture.enemies.contains(&object.object.id) {
+                let mesh = object
+                    .components
+                    .get_mut("mesh")
+                    .ok_or("Enemy has no mesh")?;
+                mesh[module_engine_core::MESH_ANIMATION_KEY] = authored_pose();
+            }
+        }
+    }
     let fixture_path = fixture.output.join("fixture.json");
     let bytes = serde_json::to_vec_pretty(&fixture.document).map_err(|error| error.to_string())?;
     fs::write(&fixture_path, &bytes).map_err(|error| error.to_string())?;
-    let world = game_host::world_kind(&fixture.document)?;
+    let document = if matches!(workload, Workload::AuthoredPose) {
+        serde_json::from_slice(&fs::read(&fixture_path).map_err(|error| error.to_string())?)
+            .map_err(|error| error.to_string())?
+    } else {
+        fixture.document
+    };
+    let world = game_host::world_kind(&document)?;
     let before_validation = module_engine_vulkan::validation_error_count();
     set_mute_audio(true);
     let mut host = game_host::new_at(
-        fixture.document,
+        document,
         &fixture.output,
         &fixture.backend,
         Some(&fixture.backend),
@@ -91,12 +115,13 @@ pub(crate) fn run(output: &Path, workload: &str, mode: &str) -> Result<(), Strin
     let mut events = BTreeMap::<String, usize>::new();
     let mut event_trace = Vec::with_capacity(animation_bench::FRAMES);
     let mut presentation_counts = BTreeMap::<&str, usize>::new();
+    let mut pose_evidence = None;
 
     for frame in 0..animation_bench::WARMUP + animation_bench::FRAMES {
         let scored = frame >= animation_bench::WARMUP;
         let active = if scored { mode } else { Mode::Off };
         let input = match workload {
-            Workload::Idle => GameInput::default(),
+            Workload::Idle | Workload::AuthoredPose => GameInput::default(),
             Workload::Combat => combat_input(frame),
         };
         host.content.animation_work = Some(Default::default());
@@ -124,6 +149,9 @@ pub(crate) fn run(output: &Path, workload: &str, mode: &str) -> Result<(), Strin
             return Err(format!("Invalid S2 workload at frame {frame}: {work:?}"));
         }
         if !scored {
+            if matches!(workload, Workload::AuthoredPose) && frame == 30 {
+                pose_evidence = Some(verify_authored_pose(host, fixture.enemies[0])?);
+            }
             continue;
         }
         let diagnostics = host.game_diagnostics();
@@ -185,6 +213,7 @@ pub(crate) fn run(output: &Path, workload: &str, mode: &str) -> Result<(), Strin
         "system_states_sha256": digest(host.session.system_states())?,
         "rapier_rows_at_end": world_rows,
         "presentation": presentation_counts,
+        "pose_evidence": pose_evidence,
         "samples": samples,
     });
     fs::write(
@@ -192,6 +221,81 @@ pub(crate) fn run(output: &Path, workload: &str, mode: &str) -> Result<(), Strin
         serde_json::to_vec(&report).map_err(|error| error.to_string())?,
     )
     .map_err(|error| error.to_string())
+}
+
+const CLIP: usize = 2;
+const SPEED: f64 = 1.35;
+
+fn authored_pose() -> Value {
+    json!({
+        "solver": {"id": "animation.gltf", "version": 1},
+        "settings": {"animation.gltf": {"clip": CLIP, "speed": SPEED}},
+    })
+}
+
+fn verify_authored_pose(
+    host: &mut module_engine_host::GameHost,
+    owner: u64,
+) -> Result<Value, String> {
+    let binding = host
+        .session
+        .state()
+        .world
+        .component(owner, "mesh")
+        .and_then(|mesh| mesh.get(module_engine_core::MESH_ANIMATION_KEY))
+        .ok_or("Authored animation did not reach the runtime mesh")?;
+    if *binding != authored_pose() {
+        return Err(format!("Unexpected runtime animation: {binding}"));
+    }
+    let snapshot = host.author_snapshot()?;
+    let actual = snapshot
+        .items
+        .iter()
+        .filter(|item| item.id == owner)
+        .map(|item| item.mesh.vertices.as_slice())
+        .collect::<Vec<_>>();
+    if actual.is_empty() {
+        return Err("GameHost returned no vertices for the authored pose".into());
+    }
+    let model = host.content.load_model(animation_bench::MODEL)?;
+    let default_clip = model
+        .animation_clips()
+        .iter()
+        .position(|clip| clip.applicable())
+        .ok_or("Reference model has no default clip")?;
+    let sample = |clip, time| {
+        model.sample_clip(clip, time).map(|primitives| {
+            primitives
+                .into_iter()
+                .map(|primitive| primitive.mesh.vertices)
+                .collect::<Vec<_>>()
+        })
+    };
+    let expected = sample(CLIP, snapshot.time * SPEED as f32)?;
+    let without_clip = sample(default_clip, snapshot.time * SPEED as f32)?;
+    let without_speed = sample(CLIP, snapshot.time)?;
+    if !actual
+        .iter()
+        .copied()
+        .eq(expected.iter().map(Vec::as_slice))
+        || expected == without_clip
+        || expected == without_speed
+    {
+        return Err(
+            "Host pose must match the authored clip and speed and differ from both controls".into(),
+        );
+    }
+    Ok(json!({
+        "owner": owner,
+        "seconds": snapshot.time,
+        "binding": authored_pose(),
+        "clip_name": model.animation_clips()[CLIP].name,
+        "default_clip": default_clip,
+        "actual_vertices_sha256": digest(actual)?,
+        "expected_vertices_sha256": digest(expected)?,
+        "default_clip_vertices_sha256": digest(without_clip)?,
+        "default_speed_vertices_sha256": digest(without_speed)?,
+    }))
 }
 
 fn is_zero(value: &u32) -> bool {
