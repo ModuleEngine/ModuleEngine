@@ -61,6 +61,10 @@ def measure(sides, output, first, last, reverse=False, workloads=WORKLOADS):
             for mode in modes:
                 for name in order:
                     trial(sides[name], output / name, workload, index, mode)
+                base, candidate = (load(output / name, workload, index, mode) for name in SIDES)
+                mismatches = [field for field in IDENTITY if base[field] != candidate[field]]
+                if mismatches:
+                    raise ValueError(f"Unmatched {workload}-{index}-{mode}: {', '.join(mismatches)}")
 
 
 def score(output, previous=None, repeat=()):
@@ -121,16 +125,21 @@ def conversion_cost(output):
 def compare(output, baseline_ref):
     baseline = resolve_commit(baseline_ref)
     rustc, host = native_host()
-    targets = Path(os.environ["CARGO_TARGET_DIR"]).resolve()
-    checkout = ROOT / "work" / "mf34-base"
-    checkout.parent.mkdir(exist_ok=True)
+    work = ROOT / "work"
+    # Uncached Custom build-script names contain a generation and two hashes.
+    # Keep the per-side targets as short as the single-side Windows probe.
+    targets = dict(zip(SIDES, (work / "b", work / "c"), strict=True))
+    if any(target.exists() for target in targets.values()):
+        raise ValueError("Use a fresh verification checkout for the paired target directories")
+    checkout = work / "mf34-base"
+    work.mkdir(exist_ok=True)
     git_output(ROOT, "worktree", "add", "--detach", str(checkout), baseline)
     try:
         roots = dict(zip(SIDES, (checkout, ROOT)))
         before = {name: capture(root) for name, root in roots.items()}
         sides = {}
         for name, root in roots.items():
-            target = targets / ("mf34-" + name)
+            target = targets[name]
             sides[name] = (root, build(root, output / name, target, host), target)
         hashes = {name: sha256(exe) for name, (_, exe, _) in sides.items()}
         for name in SIDES:
