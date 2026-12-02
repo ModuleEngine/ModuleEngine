@@ -1,9 +1,9 @@
-"""Run the standard windowed S2 comparison with a test-only audio master mute."""
+"""Run the standard S2/S3 comparisons with a test-only audio master mute."""
 import argparse
 import os
 from pathlib import Path
 
-from bench import capture, git_output, run_compare, write_json
+from bench import capture, git_output, parse_scenes, run_compare, write_json
 from mf_hot_path import sha256
 
 
@@ -40,11 +40,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", required=True)
     parser.add_argument("--candidate", default="HEAD")
+    parser.add_argument("--scenes", type=parse_scenes, default=["S2"])
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
+    if not set(args.scenes) <= {"S2", "S3"}:
+        parser.error("This route supports S2 and S3")
     output = args.output.resolve()
     output.mkdir()
-    return run_compare(output, args.baseline, args.candidate, 5, ["S2"], False, False,
+    return run_compare(output, args.baseline, args.candidate, 5, args.scenes, False, False,
                        prepare_build=mute_test_binary)
 
 

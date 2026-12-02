@@ -171,6 +171,36 @@
     "artifacts": ["window/compare.json"],
     "steps": [["python", "-B", "scripts/mf_arpg_frame_s2.py", "--baseline", "6f111a86f9faf9274f55818e1d8b1094c8276e1e", "--output", "{artifacts}/window"]]
   },
+  "perf-cpu": {
+    "group": "gpu",
+    "timeout_seconds": 4500,
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "perf-cpu"]]
+  },
+  "perf-cpu-aa": {
+    "group": "gpu",
+    "timeout_seconds": 4500,
+    "artifacts": ["cpu/comparison.json"],
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [
+      ["python", "-B", "scripts/verify.py", "--profile", "perf-cpu"],
+      ["python", "-B", "scripts/perf_cpu.py", "--same-build", "--output", "{artifacts}/cpu"]
+    ]
+  },
+  "mf-3b-package-cpu": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "artifacts": ["cpu/comparison.json"],
+    "steps": [["python", "-B", "scripts/perf_cpu.py", "--compare", "70bc0eeeb42a94070b9b194044aa6013b27231fd", "--candidate", "29810cb4815f5789f526a3c6e1caf7f5a8055923", "--instrument-from", "29810cb4815f5789f526a3c6e1caf7f5a8055923", "--output", "{artifacts}/cpu"]]
+  },
+  "mf-3b-package-window": {
+    "group": "gpu",
+    "timeout_seconds": 6200,
+    "interactive": true,
+    "render": "window",
+    "artifacts": ["window/compare.json"],
+    "steps": [["python", "-B", "scripts/mf_arpg_frame_s2.py", "--baseline", "70bc0eeeb42a94070b9b194044aa6013b27231fd", "--candidate", "29810cb4815f5789f526a3c6e1caf7f5a8055923", "--scenes", "S2,S3", "--output", "{artifacts}/window"]]
+  },
   "mf-physics-probe": {
     "group": "gpu",
     "timeout_seconds": 4500,
