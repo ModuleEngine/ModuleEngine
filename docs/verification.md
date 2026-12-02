@@ -68,6 +68,7 @@ arguments retain the previous heavy legacy suite**.
 | --- | --- | --- |
 | `quick` | `cargo fmt --all -- --check`, all lib tests of `module-engine-core` and `module-engine-project`. | Not the workspace, Editor, Vulkan runtime, secondary Custom builds, or ignored acceptance. Cold compilation can still be slow. |
 | `contracts` | Quick plus Cargo product selection, Inspector and workflow preservation, diagnostic personal-path isolation, G1/ARPG [collision replay](physics-rapier.md#verify), Kira mixing and editor transform/picker contracts. | Headless. Use the explicit loopback and picker checks for device and desktop evidence. |
+| `perf-cpu` | Sequential native Release R1.4, R1.9 and G1 timing probes with machine-readable metrics. | Use the paired comparison for a regression verdict. Desktop, GPU, audio and storage IO have separate checks. |
 | `clippy` | Strict Clippy on all workspace targets and features, followed by the default Release Editor binary. Both passes use `-D warnings` and the pinned native toolchain. | No formatting, tests, or runtime checks; not engine or delivery acceptance. |
 | `render` | glTF import, CPU graph and cache checks, native DXC, offscreen Vulkan, and Editor FXAA authoring. On Windows it also captures the post-effect and character fixtures and checks package replacement and standalone export. | The sample's native Editor interaction uses [the separate window route](local-queue.md). Production delivery and performance require their own acceptance. |
 | `native` | Five explicit ignored tests: Stop/reuse, slow-UI/hot-apply, native linker, cache context, and Windows executable spellings. | Not desktop benchmark, screen latency, Full export, or strict 60 FPS. A Windows-only test is marked `skipped` on Linux, not passed. |
@@ -286,9 +287,8 @@ manual execution instructions. [Verification registry](../scripts/verification.j
   WAV, OGG, MP3 and FLAC cues through the production backend and compares 16
   warm output estimates against 50 ms. The [queue](local-queue.md) has named
   routes for the default WASAPI output and the virtual WSLg output.
-- `tests::diagnostic_long_attempt_and_idle_cpu_cost` in `module-engine-g1` is an
-  opt-in release CPU timing diagnostic requiring an uncontended run. Its results
-  do not establish rendered-frame or native audio/storage performance.
+- `tests::diagnostic_long_attempt_and_idle_cpu_cost` in `module-engine-g1` runs
+  through the explicit [`perf-cpu` profile](#perf-cpu) on an uncontended stand.
 - The two [R1.2 integration cases](ecs-world.md#r12-verification) run sequentially
   from the Full checkout. They compile Rust workers for the migrated game
   round trip and the standalone Player export.
@@ -298,7 +298,7 @@ manual execution instructions. [Verification registry](../scripts/verification.j
 
 These six G1 checks retain their separately recorded execution and scope in the
 [G1 delivery](g1-delivery-20261027.md) and [continuation](g1-verification-20261101.md).
-Registering them does not add them to an automatic profile or establish a new pass.
+See the individual profile or manual instructions in the registry for current execution.
 
 - The [two R6.1 checks](physics-rapier.md#verify) compile Custom workers and
   measure the complete Rapier step. Run both separately without competing
@@ -362,6 +362,53 @@ Linux its own process group; this does not manage unrelated processes.
 change the product's internal watchdog. The default build timeout is 1200 seconds; test
 timeouts are specified in the registry.
 
+<a id="perf-cpu"></a>
+
+### Headless CPU performance
+
+`perf-cpu` runs the existing R1.4 fixed-tick/Host step, R1.9 S3 motion, and
+G1 1,000-move/300-idle-tick probes as exact native Release tests. Every
+test records one `MODULEENGINE_PERF\t<step>\t<metric>\t<value>` line per timing.
+The registry specifies the complete inventory and whether each timing
+blocks a paired verdict. The launcher rejects missing, duplicate, unknown,
+nonpositive, or nonfinite values and stores timings in `steps[].metrics`
+in `result.json`. The standard report summarizer prints them.
+
+```powershell
+./verify.ps1 -Profile perf-cpu -Plan
+./verify.ps1 -Profile perf-cpu
+```
+
+```sh
+./verify.sh --profile perf-cpu --plan
+./verify.sh --profile perf-cpu
+python scripts/perf_cpu.py --same-build --output outputs/perf-cpu/aa
+python scripts/perf_cpu.py --compare <baseline-sha> --output outputs/perf-cpu/ab
+```
+
+A single profile pass records timings. To decide whether a change is within
+noise, compare on an uncontended stand. A/A reuses one set of test
+executables and requires `same` for every blocking metric. A/B builds the
+two sides in Release with separate target directories, prewarms them,
+and interleaves five pairs. It follows the
+[paired bench rule](bench.md#not-worse), with a 5% timing floor or twice
+the measured baseline range divided by its median, whichever is higher.
+A blocking result near the limit triggers one additional five-pair series
+starting with the candidate. The R1.9 isolated operations are tracked
+diagnostics. Whole fixture timings and G1 move/idle mean and p95 block.
+The comparison writes `comparison.md`, `comparison.json`, per-pass results,
+raw logs, source/tooling digests and the exact test executables. Headless
+fixtures open no audio endpoint.
+
+By default A/B uses a detached base and the current candidate checkout.
+`--candidate <sha>` selects a detached committed candidate. To compare
+two matching pre-profile probe versions, `--instrument-from <sha>`
+applies the same emitter-only change from the tooling checkout in the
+two disposable worktrees. The route checks the original probe files
+against that ref and records the patch, measured source inventories and
+tooling SHA separately from the two runtime commits. See the
+[local Windows queue](local-queue.md) for the preserved MF-3b comparison.
+
 <a id="legacy-и-performance"></a>
 
 ## Legacy and Performance
@@ -371,7 +418,7 @@ check Python before tests. The same preflight applies to
 `verify.ps1 -NativeBenchmarks` through bootstrap. The normal release Editor comes from CargoJSON with
 identity/unique successful product and native PE checks rather than a manually constructed path.
 
-There is no new separate `performance` profile. Legacy `-NativeBenchmarks` runs
+The legacy `-NativeBenchmarks` flag runs
 the entire previous suite, then native Editor/Player benchmarks on the selected legacy
 project; its historical outputs are reused. This legacy route does not
 automatically gain new author-file guards, timestamp reports, or the lock. Editor
