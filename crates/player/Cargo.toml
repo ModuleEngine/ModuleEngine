@@ -15,6 +15,7 @@ vulkan = ["dep:module-engine-vulkan"]
 audio = ["module-engine-host-services/audio"]
 persistence = ["module-engine-host-services/persistence"]
 rapier-physics = ["dep:module-engine-physics-rapier"]
+physics-debug-draw = ["module-engine-physics-rapier?/debug-draw"]
 animation-gltf = ["module-engine-animation-composition/gltf"]
 animation-solvers = ["module-engine-animation-composition/extensions"]
 

@@ -6,10 +6,11 @@ license.workspace = true
 publish = false
 
 [features]
-default = ["arpg", "puzzle", "g1"]
+default = ["arpg", "puzzle", "g1", "rapier-physics"]
 arpg = ["module-engine-editor-composition/arpg"]
 puzzle = ["module-engine-editor-composition/puzzle"]
 g1 = ["module-engine-editor-composition/g1"]
+rapier-physics = ["module-engine-editor-composition/rapier-physics"]
 bench = ["module-engine-vulkan/bench"]
 mf-hot-path-probe = ["verification", "arpg", "module-engine-core/mf-hot-path-probe", "module-engine-host-services/mf-hot-path-probe", "module-engine-content/gltf-playback"]
 r31-spike = ["module-engine-native-ui/spike", "dep:egui-winit", "dep:winit"]
@@ -19,11 +20,10 @@ verification = ["module-engine-editor-composition/verification"]
 module-engine-native-ui = { path = "../native-ui" }
 module-engine-game-ui = { path = "../game-ui" }
 module-engine-editor-composition = { path = "../editor-composition", default-features = false }
-module-engine-player = { path = "../player", features = ["ui", "vulkan", "audio", "persistence", "rapier-physics"] }
+module-engine-player = { path = "../player", features = ["ui", "vulkan", "audio", "persistence"] }
 module-engine-host = { path = "../game-host" }
 module-engine-host-services = { path = "../host-services", features = ["audio", "persistence"] }
 module-engine-core = { path = "../engine-core" }
-module-engine-physics-rapier = { path = "../physics-rapier", features = ["debug-draw"] }
 module-engine-custom = { path = "../custom-rust" }
 module-engine-vulkan = { path = "../render-vulkan" }
 module-engine-script = { path = "../runtime-script" }

@@ -295,10 +295,7 @@ fn collision_system(
                 world_component::<Obstacle>(&ctx.game.world, id, "obstacle")?.half_extents,
                 physics_available
                     && sample(Site::ArpgColliderSensor, || {
-                        ctx.game
-                            .world
-                            .component(id, "physics.collider")
-                            .is_some_and(|collider| collider["sensor"].as_bool() == Some(false))
+                        ctx.is_solid_physics_obstacle(id)
                     }),
             ))
         })

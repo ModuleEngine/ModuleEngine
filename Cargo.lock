@@ -2125,7 +2125,6 @@ dependencies = [
  "module-engine-host",
  "module-engine-host-services",
  "module-engine-native-ui",
- "module-engine-physics-rapier",
  "module-engine-player",
  "module-engine-project",
  "module-engine-script",

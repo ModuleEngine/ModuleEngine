@@ -3,6 +3,38 @@ use crate::{EcsWorld, ScriptContext};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 
+pub const PHYSICS_STEP_CONTRACT: &str = "physics.step@1";
+pub const PHYSICS_QUERIES_CONTRACT: &str = "physics.queries@1";
+
+/// Native capabilities supplied by an installed, explicitly scheduled system.
+#[derive(Clone, Copy)]
+pub struct PhysicsProvider {
+    pub module: &'static str,
+    pub step_contract: &'static str,
+    pub queries_contract: Option<&'static str>,
+    pub debug_draw: Option<&'static dyn PhysicsDebugDraw>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DebugLineKind {
+    Body,
+    Collider,
+    Sensor,
+    Joint,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DebugLine {
+    pub start: [f32; 3],
+    pub end: [f32; 3],
+    pub kind: DebugLineKind,
+}
+
+/// Draw accepted author-preview geometry without stepping the physics world.
+pub trait PhysicsDebugDraw: Send + Sync {
+    fn lines(&self, world: &EcsWorld) -> Result<Vec<DebugLine>, String>;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PhysicsShape {
@@ -129,6 +161,9 @@ pub type PhysicsQueryResponse = Result<PhysicsQueryResult, PhysicsQueryError>;
 /// A read-only view produced by the explicitly scheduled physics system. The
 /// current ECS view lets it discard removed or replaced collider incarnations.
 pub trait PhysicsQueries: Send + Sync {
+    /// Whether the provider handles this object's solid obstacle geometry.
+    /// Consumers may use their own fallback if the provider declines it.
+    fn is_solid_obstacle(&self, world: &EcsWorld, object: u64) -> bool;
     fn query(&self, world: &EcsWorld, query: &PhysicsQuery) -> PhysicsQueryResponse;
 }
 
