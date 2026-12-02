@@ -1,6 +1,7 @@
 //! Source-composed standalone Player, independent of the Editor application.
 pub mod capabilities;
 mod composition;
+mod install;
 pub use module_engine_animation_composition::EXTENSION_SOURCE_FILES as ANIMATION_EXTENSION_SOURCE_FILES;
 pub mod native_features;
 pub mod package;
@@ -21,6 +22,7 @@ pub use composition::{
     compiled_features, composition_at, composition_for_features, composition_with,
     service_registry, service_registry_at,
 };
+pub use install::InstallContext;
 #[cfg(feature = "ui")]
 pub use ui::{configure_style, run_benchmark_host, run_host};
 

@@ -207,80 +207,93 @@ pub fn installed_native_features() -> Result<NativeFeatureCatalog, String> {
         [],
         [],
     )?;
-    let builtin = SystemRegistry::builtin();
-    #[cfg(feature = "arpg")]
-    catalog.register(
-        "arpg",
-        module_engine_arpg::registry()
-            .module_versions()
-            .keys()
-            .filter(|id| builtin.module_version(id).is_none())
-            .cloned(),
-        ["arpg.presentation".into()],
-        [],
-    )?;
-    #[cfg(feature = "puzzle")]
-    catalog.register(
-        "puzzle",
-        module_engine_project_puzzle::registry()
-            .module_versions()
-            .keys()
-            .filter(|id| builtin.module_version(id).is_none())
-            .cloned(),
-        ["puzzle.presentation".into()],
-        [],
-    )?;
-    #[cfg(feature = "g1")]
-    catalog.register(
-        "g1",
-        module_engine_g1::registry()
-            .module_versions()
-            .keys()
-            .filter(|id| builtin.module_version(id).is_none())
-            .cloned(),
-        ["g1.presentation".into()],
-        [],
-    )?;
-    #[cfg(not(any(feature = "arpg", feature = "puzzle", feature = "g1")))]
-    let _ = builtin;
-    #[cfg(feature = "vulkan")]
-    catalog.register(
-        "vulkan",
-        std::iter::once("render.vulkan".into()).chain(
-            module_engine_vulkan::module_descriptors()
-                .into_iter()
-                .map(|descriptor| descriptor.id),
-        ),
-        [],
-        [],
-    )?;
-    #[cfg(feature = "audio")]
-    catalog.register(
-        "audio",
-        [],
-        [],
-        [module_engine_host_services::WAV_SERVICE_ID.into()],
-    )?;
-    #[cfg(feature = "persistence")]
-    catalog.register(
-        "persistence",
-        [],
-        [],
-        [module_engine_host_services::PERSISTENCE_SERVICE_ID.into()],
-    )?;
-    #[cfg(feature = "rapier-physics")]
-    catalog.register(
-        "rapier-physics",
-        [module_engine_physics_rapier::MODULE_ID.into()],
-        [],
-        [],
-    )?;
+    crate::InstallContext::NativeFeatures(&mut catalog)
+        .install_selected(&crate::compiled_features())?;
     Ok(catalog)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn selected_native_packages_install_only_their_own_graph_contracts() {
+        let root = Path::new(".");
+        let compiled = crate::compiled_features();
+        let installed = crate::composition_at(root).unwrap();
+        let catalog = installed_native_features().unwrap();
+        let contracts = [
+            ("arpg", "game.movement", Some("arpg.presentation")),
+            ("puzzle", "puzzle.turn", Some("puzzle.presentation")),
+            ("g1", "g1.rules", Some("g1.presentation")),
+            ("rapier-physics", "physics.rapier", None),
+            ("vulkan", "render.vulkan", None),
+            ("vulkan", "gpu.color_encode", None),
+        ];
+        let neutral = crate::composition_for_features(root, &BTreeSet::new()).unwrap();
+        for (feature, id, presentation) in contracts {
+            let version = compiled
+                .contains(feature)
+                .then_some(env!("CARGO_PKG_VERSION"));
+            assert_eq!(installed.module_version(id), version, "{id}");
+            assert_eq!(neutral.module_version(id), None, "{id}");
+            let selected = catalog.select([id.into()], presentation.map(str::to_owned), []);
+            if version.is_none() {
+                assert!(selected.is_err(), "{id}");
+                continue;
+            }
+            assert_eq!(
+                selected.unwrap(),
+                BTreeSet::from(["ui".into(), feature.into()])
+            );
+            let subset =
+                crate::composition_for_features(root, &BTreeSet::from([feature.into()])).unwrap();
+            for (owner, id, _) in contracts {
+                assert_eq!(
+                    subset.module_version(id),
+                    if owner == feature { version } else { None },
+                    "{feature}: {id}"
+                );
+            }
+            let contributions = subset
+                .systems
+                .game_contributions()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                contributions,
+                presentation.into_iter().collect::<Vec<_>>(),
+                "{feature}"
+            );
+        }
+    }
+
+    #[test]
+    fn native_service_mapping_agrees_with_the_application_registry() {
+        let compiled = crate::compiled_features();
+        let catalog = installed_native_features().unwrap();
+        // Installation has no filesystem side effects, even with a non-directory state root.
+        let state_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let services = crate::service_registry_at(state_root).unwrap();
+        assert_eq!(
+            catalog.select([], [], []).unwrap(),
+            BTreeSet::from(["ui".into()])
+        );
+        for (feature, id) in [("audio", "audio.wav"), ("persistence", "persistence.json")] {
+            assert_eq!(services.contains(id), compiled.contains(feature), "{id}");
+            let selected = catalog.select([], [], [id.into()]);
+            if compiled.contains(feature) {
+                assert_eq!(
+                    selected.unwrap(),
+                    BTreeSet::from(["ui".into(), feature.into()])
+                );
+            } else {
+                assert!(selected.is_err(), "{id}");
+            }
+        }
+    }
+
     #[test]
     fn source_profile_filters_by_registered_ownership_instead_of_game_names() {
         let mut catalog = NativeFeatureCatalog::default();

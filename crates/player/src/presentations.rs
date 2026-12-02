@@ -13,16 +13,9 @@ fn installed() -> &'static UiRegistry {
         let mut registry = UiRegistry::for_systems(
             crate::composition::installed_systems().expect("Valid installed runtime catalog"),
         );
-        #[cfg(feature = "arpg")]
-        module_engine_arpg::ui::install(&mut registry)
-            .expect("Unique installed ARPG UI contribution");
-        #[cfg(feature = "puzzle")]
-        module_engine_project_puzzle::ui::install(&mut registry)
-            .expect("Unique installed puzzle UI contribution");
-        #[cfg(feature = "g1")]
-        module_engine_g1::ui::install(&mut registry).expect("Unique installed G1 UI contribution");
-        #[cfg(not(any(feature = "arpg", feature = "puzzle", feature = "g1")))]
-        let _ = &mut registry;
+        crate::InstallContext::Presentations(&mut registry)
+            .install_selected(&crate::compiled_features())
+            .expect("Valid installed UI contributions");
         registry
     })
 }
@@ -282,6 +275,23 @@ pub fn capture_input_for(id: Option<&str>, state: &GameState) -> GameInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_ui_has_only_the_compiled_game_presentations() {
+        let features = crate::compiled_features();
+        for (feature, id) in [
+            ("arpg", "arpg.presentation"),
+            ("puzzle", "puzzle.presentation"),
+            ("g1", "g1.presentation"),
+        ] {
+            assert_eq!(
+                installed().get(Some(id)).is_some(),
+                features.contains(feature),
+                "{id}"
+            );
+        }
+    }
+
     #[test]
     fn status_controls_observe_services_and_cannot_close_an_editor_or_enter_gameplay_on_quit() {
         fn controls(
