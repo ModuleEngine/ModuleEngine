@@ -52,12 +52,23 @@ selects which game packages are linked into each Editor build.
 
 Game packages own their rules, schemas, presentation and authoring callbacks,
 verification fixtures and assertions. An example project also owns its
-content and tuning. The application composition root calls each selected
-package's runtime installer, then calls its optional UI and verification
-installers with the relevant registries. The Editor composition consumes authoring and
-verification entries. Editor Game and standalone Player consume the same
-game-owned presentation entry through a shared dispatcher. The Player
-composition installs only the runtime and presentation entries it uses.
+content and tuning.
+
+Editor and Player use the application layer's `InstallContext` to route the
+selected source adapters to the existing registries. ARPG, Puzzle, G1 and
+Rapier contribute to `SystemRegistry`. Vulkan contributes to `ModuleRegistry`
+with the application's resource root. Audio and JSON persistence contribute
+factories to `HostServiceRegistry`. The application supplies the persistence
+root. Registration runs without opening a device or creating a save directory.
+The native feature catalog uses the same wiring. System, renderer and
+presentation IDs come from the adapters' runtime registrations, and service
+IDs come from their owning package.
+
+Editor Game and standalone Player use the same game-owned entries in
+`UiRegistry`, validated against the installed runtime catalog. Editor
+composition selects its own authoring adapters for `AuthoringRegistry` and
+owns the verification entry points. The [pose registry](content.md#gltf-animation)
+continues to select glTF and Bone sway independently of the game packages.
 
 Registration types and callbacks used by both applications belong to a
 game-independent contract layer using egui and Core data. The game `ui`

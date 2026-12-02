@@ -998,6 +998,7 @@ const NATIVE_FILES: &[&str] = &[
     "crates/player/Cargo.toml",
     "crates/player/build.rs",
     "crates/player/src/composition.rs",
+    "crates/player/src/install.rs",
     "crates/player/src/lib.rs",
     "crates/player/src/main.rs",
     "crates/player/src/package.rs",
