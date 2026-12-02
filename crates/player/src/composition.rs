@@ -1,3 +1,4 @@
+use crate::InstallContext;
 use module_engine_core::{
     CompositionContext, ModuleRegistry, ResourceAccess, SystemDescriptor, SystemPort,
     SystemRegistry,
@@ -35,9 +36,10 @@ pub fn composition_with(
     root: &Path,
     install: impl FnOnce(&mut ModuleRegistry, &mut SystemRegistry) -> Result<(), String>,
 ) -> Result<CompositionContext, String> {
-    let (mut modules, mut systems) = catalogs_at(root, &compiled_features())?;
+    let features = compiled_features();
+    let (mut modules, mut systems) = catalogs_at(root, &features)?;
     install(&mut modules, &mut systems)?;
-    with_animation(modules, systems, &compiled_features())
+    with_animation(modules, systems, &features)
 }
 
 /// Editor metadata checks can model a smaller compiled Player using only the
@@ -73,12 +75,11 @@ fn catalogs_at(
         return Err("Player package requests native features absent from this build".into());
     }
     let mut modules = ModuleRegistry::builtin();
-    #[cfg(feature = "vulkan")]
-    if features.contains("vulkan") {
-        module_engine_vulkan::install(&mut modules, root).map_err(|error| error.to_string())?;
+    InstallContext::Modules {
+        registry: &mut modules,
+        resource_root: root,
     }
-    #[cfg(not(feature = "vulkan"))]
-    let _ = (root, &mut modules);
+    .install_selected(features)?;
     let systems = if features == &compiled_features() {
         installed_systems()?.clone()
     } else {
@@ -98,31 +99,9 @@ pub(crate) fn installed_systems() -> Result<&'static SystemRegistry, String> {
 }
 
 fn systems_for_features(features: &BTreeSet<String>) -> Result<SystemRegistry, String> {
-    #[cfg(not(any(
-        feature = "arpg",
-        feature = "puzzle",
-        feature = "g1",
-        feature = "rapier-physics"
-    )))]
-    let _ = features;
     let mut systems = SystemRegistry::builtin();
     crate::source_modules::install(&mut systems)?;
-    #[cfg(feature = "arpg")]
-    if features.contains("arpg") {
-        module_engine_arpg::install(&mut systems)?;
-    }
-    #[cfg(feature = "puzzle")]
-    if features.contains("puzzle") {
-        module_engine_project_puzzle::install(&mut systems)?;
-    }
-    #[cfg(feature = "g1")]
-    if features.contains("g1") {
-        module_engine_g1::install(&mut systems)?;
-    }
-    #[cfg(feature = "rapier-physics")]
-    if features.contains("rapier-physics") {
-        module_engine_physics_rapier::install(&mut systems)?;
-    }
+    InstallContext::Systems(&mut systems).install_selected(features)?;
     systems.register(custom_system_descriptor(), |_| {
         Err("Rust Custom requires a host-bound compiled instance".into())
     })?;
@@ -130,58 +109,27 @@ fn systems_for_features(features: &BTreeSet<String>) -> Result<SystemRegistry, S
 }
 
 pub fn service_registry() -> Result<HostServiceRegistry, String> {
-    let services = audio_services()?;
-    #[cfg(feature = "persistence")]
-    let services = {
-        let mut services = services;
-        match default_state_root() {
-            Ok(root) => module_engine_host_services::install_persistence_at(&mut services, root)?,
-            Err(error) => {
-                let unavailable = module_engine_core::CapabilityFact::known(false, error.clone());
-                services.register(
-                    module_engine_host_services::PERSISTENCE_SERVICE_ID,
-                    move |_, _| Err(error.clone()),
-                )?;
-                services.describe_service(
-                    module_engine_host_services::PERSISTENCE_SERVICE_ID,
-                    module_engine_host_services::persistence_capability_metadata(),
-                    unavailable,
-                )?;
-            }
-        }
-        services
-    };
-    Ok(services)
+    services_with_state_root(None)
 }
 
 /// The application selects a writable user-data root. Registering a factory
 /// performs no IO; only an explicitly requested service can open that root.
 pub fn service_registry_at(state_root: std::path::PathBuf) -> Result<HostServiceRegistry, String> {
-    let services = audio_services()?;
-    #[cfg(feature = "persistence")]
-    let services = {
-        let mut services = services;
-        module_engine_host_services::install_persistence_at(&mut services, state_root)?;
-        services
-    };
-    #[cfg(not(feature = "persistence"))]
-    let _ = state_root;
-    Ok(services)
+    services_with_state_root(Some(&state_root))
 }
 
-fn audio_services() -> Result<HostServiceRegistry, String> {
-    let services = HostServiceRegistry::new();
-    #[cfg(feature = "audio")]
-    let services = {
-        let mut services = services;
-        module_engine_host_services::install_audio(&mut services)?;
-        services
-    };
+fn services_with_state_root(state_root: Option<&Path>) -> Result<HostServiceRegistry, String> {
+    let mut services = HostServiceRegistry::new();
+    InstallContext::Services {
+        registry: &mut services,
+        state_root,
+    }
+    .install_selected(&compiled_features())?;
     Ok(services)
 }
 
 #[cfg(feature = "persistence")]
-fn default_state_root() -> Result<std::path::PathBuf, String> {
+pub(crate) fn default_state_root() -> Result<std::path::PathBuf, String> {
     state_root_from_environment(
         std::env::var_os("LOCALAPPDATA"),
         std::env::var_os("XDG_DATA_HOME"),

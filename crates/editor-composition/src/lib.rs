@@ -28,15 +28,23 @@ impl ProjectTemplate {
 pub fn authoring() -> &'static AuthoringRegistry {
     static REGISTRY: OnceLock<AuthoringRegistry> = OnceLock::new();
     REGISTRY.get_or_init(|| {
-        let registry = AuthoringRegistry::default();
+        let mut registry = AuthoringRegistry::default();
         #[cfg(any(feature = "arpg", feature = "puzzle", feature = "g1"))]
-        let mut registry = registry;
+        let mut context = module_engine_player::InstallContext::Authoring(&mut registry);
+        #[cfg(not(any(feature = "arpg", feature = "puzzle", feature = "g1")))]
+        let _ = &mut registry;
         #[cfg(feature = "arpg")]
-        two_arenas::authoring::install(&mut registry).expect("Unique example registrations");
+        context
+            .install_authoring(two_arenas::authoring::install)
+            .expect("Unique example registrations");
         #[cfg(feature = "puzzle")]
-        puzzle::authoring::install(&mut registry).expect("Unique puzzle registrations");
+        context
+            .install_authoring(puzzle::authoring::install)
+            .expect("Unique puzzle registrations");
         #[cfg(feature = "g1")]
-        g1::editor_ui::install(&mut registry).expect("Unique G1 registrations");
+        context
+            .install_authoring(g1::editor_ui::install)
+            .expect("Unique G1 registrations");
         registry
     })
 }
