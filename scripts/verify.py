@@ -89,6 +89,8 @@ def load_registry(path):
                 raise VerificationError("Performance metrics require an exact Release test and named timing gates")
     for profile in data.get("profiles", {}).values():
         ids = profile.get("steps", [])
+        if not isinstance(profile.get("require_capabilities", False), bool):
+            raise VerificationError("Profile capability requirement must be a boolean")
         if len(set(ids)) != len(ids) or any(i not in by_id or by_id[i].get("excluded") for i in ids):
             raise VerificationError("Unknown, duplicate or excluded profile step")
         if not ids and not profile.get("unavailable"):
@@ -429,7 +431,7 @@ class Runner:
 def main(argv=None, root=None):
     require_python()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=["quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu"], default="quick")
+    parser.add_argument("--profile", choices=["quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu", "module-parity"], default="quick")
     read_only = parser.add_mutually_exclusive_group()
     read_only.add_argument("--list", action="store_true")
     read_only.add_argument("--plan", action="store_true")
@@ -442,13 +444,14 @@ def main(argv=None, root=None):
     try:
         data, by_id = load_registry(root / "scripts/verification.json")
         selected = plan(data, by_id, args.profile)
+        require_capabilities = args.require_capabilities or data["profiles"][args.profile].get("require_capabilities", False)
         if args.timeout is not None and (not math.isfinite(args.timeout) or args.timeout <= 0):
             raise VerificationError("Timeout must be positive and finite")
         if args.list:
             print(json.dumps({"profiles": data["profiles"], "legacy_routes": data.get("legacy_routes", {}), "ignored_inventory": [s for s in data["steps"] if s.get("ignored")]}, ensure_ascii=False, indent=2))
             return 0
         if args.plan:
-            if args.require_capabilities:
+            if require_capabilities:
                 selected["require_capabilities"] = True
             print(json.dumps(selected, ensure_ascii=False, indent=2))
             return 0
@@ -470,10 +473,10 @@ def main(argv=None, root=None):
         temp.mkdir(parents=True, exist_ok=False)
         runner = Runner(root, data, selected, output, temp, args.timeout)
         implementation = {name: digest(root / name) if (root / name).is_file() else None for name in ["scripts/verify.py", "scripts/verification.json", "verify.ps1", "verify.sh"]}
-        report = {"schema_version": 1, "run_id": run_id, "profile": args.profile, "require_capabilities": args.require_capabilities, "scope": selected["scope"], "started_at": utc(), "platform": PLATFORM, "status": "failed", "temporary_directory": str(temp), "implementation_sha256": implementation, "registry_sha256": implementation["scripts/verification.json"], "source": source_snapshot(root), "protected_author_files": runner.baseline, "steps": [{"id": s["id"], "status": "not_run"} for s in selected["steps"]]}
+        report = {"schema_version": 1, "run_id": run_id, "profile": args.profile, "require_capabilities": require_capabilities, "scope": selected["scope"], "started_at": utc(), "platform": PLATFORM, "status": "failed", "temporary_directory": str(temp), "implementation_sha256": implementation, "registry_sha256": implementation["scripts/verification.json"], "source": source_snapshot(root), "protected_author_files": runner.baseline, "steps": [{"id": s["id"], "status": "not_run"} for s in selected["steps"]]}
         try:
             with run_lease(root / "work/verification/launcher.lock"):
-                report["steps"], failed = runner.run(args.require_capabilities)
+                report["steps"], failed = runner.run(require_capabilities)
                 report["status"] = "failed" if failed else "passed"
         except (VerificationError, OSError, ValueError) as error:
             report["error"] = str(error)

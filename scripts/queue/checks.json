@@ -51,6 +51,13 @@
     "snapshot_artifacts": ["outputs/verification"],
     "steps": [["python", "-B", "scripts/verify.py", "--profile", "render", "--require-capabilities", "--output-root", "outputs/verification"]]
   },
+  "module-parity": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "render": "offscreen",
+    "snapshot_artifacts": ["outputs/verification", "outputs/r15"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "module-parity", "--output-root", "outputs/verification"]]
+  },
   "r5-materials": {
     "group": "gpu",
     "timeout_seconds": 7200,
