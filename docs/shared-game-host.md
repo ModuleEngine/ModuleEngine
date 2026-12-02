@@ -128,7 +128,11 @@ also receives current portable data. Accepted snapshots expose the same
 A contract registered with `register_tick_data_with_validation` can retain its
 typed value across implementations that return false from `accesses_module_data`.
 Core validates the native value before running such a system. The validator
-must cover every possible failure from deferring publication. The intervening
+must cover every possible publication failure. Keeping the typed value must be
+observationally equivalent to publishing it, running the intervening system,
+and reading the value again. The writer may only update its owned portable
+data. Rereading must preserve the value across changes to the world, clock,
+events, and other tick state allowed by the intervening system. That
 system has no access to the native value and must avoid observing or changing
 `module_data`, including by converting the whole GameWorld into a portable
 resource. Default systems and contracts without this validator use the
