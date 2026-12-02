@@ -69,6 +69,7 @@ arguments retain the previous heavy legacy suite**.
 | `quick` | `cargo fmt --all -- --check`, all lib tests of `module-engine-core` and `module-engine-project`. | Not the workspace, Editor, Vulkan runtime, secondary Custom builds, or ignored acceptance. Cold compilation can still be slow. |
 | `contracts` | Quick plus Cargo product selection, Inspector and workflow preservation, diagnostic personal-path isolation, G1/ARPG [collision replay](physics-rapier.md#verify), Kira mixing and editor transform/picker contracts. | Headless. Use the explicit loopback and picker checks for device and desktop evidence. |
 | `perf-cpu` | Sequential native Release R1.4, R1.9 and G1 timing probes with machine-readable metrics. | Use the paired comparison for a regression verdict. Desktop, GPU, audio and storage IO have separate checks. |
+| `module-parity` | G1 and ARPG collision replay and offscreen Host/Vulkan parity on Windows and Linux. Windows also checks the pinned R1.5 event stream and reference Game and exported Player frames. | The replay hash and Windows golden frames are platform-specific. Use the separate routes for desktop interaction and performance. |
 | `clippy` | Strict Clippy on all workspace targets and features, followed by the default Release Editor binary. Both passes use `-D warnings` and the pinned native toolchain. | No formatting, tests, or runtime checks; not engine or delivery acceptance. |
 | `render` | glTF import, CPU graph and cache checks, native DXC, offscreen Vulkan, and Editor FXAA authoring. On Windows it also captures the post-effect and character fixtures and checks package replacement and standalone export. | The sample's native Editor interaction uses [the separate window route](local-queue.md). Production delivery and performance require their own acceptance. |
 | `native` | Five explicit ignored tests: Stop/reuse, slow-UI/hot-apply, native linker, cache context, and Windows executable spellings. | Not desktop benchmark, screen latency, Full export, or strict 60 FPS. A Windows-only test is marked `skipped` on Linux, not passed. |
@@ -76,6 +77,12 @@ arguments retain the previous heavy legacy suite**.
 | `package` | Two ignored `game_package` checks: native target modes and concurrent immutable snapshots. They build minimal Cargo fixtures and execute their products. | **Not a real Full/Team/Player game export, relocation, or full delivery acceptance.** These CLI checks remain a targeted/legacy route. |
 
 Linux CI also runs `native-window-acquire-recovery` under Xvfb with Mesa and Khronos validation. It interrupts recording after swapchain acquisition, retries after a fence reset without submission, and checks shutdown following an error. Windows can run the same test explicitly on a Vulkan desktop.
+
+<a id="module-parity"></a>
+
+Inspect `python scripts/verify.py --profile module-parity --plan`, then run the same command without `--plan`. The profile requires Vulkan and DXC for the scheduled offscreen check. A missing capability fails the run. On Linux the plan explicitly skips the Windows replay and export steps. Linux native CI runs the shared collision and Host/Vulkan checks on Mesa.
+
+The [R1.5 runner](../scripts/verify-r15.ps1) checks `game-project.json`, both input tapes and the ordered event stream against [the recorded hashes](../scripts/r15-replay-baseline.json). It saves the tapes, event logs and rollback result under `outputs/r15`. The Windows delivery check verifies the pinned animation frame and compares Game and separately executed Player PNGs, including the selected glTF and Bone sway providers. Those artifacts go under `outputs/verification`. The [Windows queue route](local-queue.md) retains both sets.
 
 The `clippy` profile is explicit and independent: `contracts` still runs formatting
 exactly once, and it adds no steps to the legacy suite. Run

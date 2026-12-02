@@ -66,6 +66,7 @@ python3 scripts/verify.py --profile native --plan
 | `quick` | `cargo fmt --all -- --check`, все lib tests пакетов `module-engine-core` и `module-engine-project`. | Не workspace, Editor, Vulkan runtime, secondary Custom builds или ignored acceptance. Холодная компиляция всё равно может быть долгой. |
 | `contracts` | Quick плюс выбор продуктов Cargo, сохранность Inspector и пользовательских операций, изоляция путей диагностики, [воспроизведение столкновений](physics-rapier.md#verify) G1/ARPG, микширование Kira и контракты трансформов и диалогов редактора. | Без графического вывода. Для устройства и рабочего стола есть отдельные проверки loopback и диалогов. |
 | `perf-cpu` | Последовательные нативные Release-пробы времени R1.4, R1.9 и G1 с машиночитаемыми метриками. | Для вывода о регрессии используйте парное сравнение. Рабочий стол, GPU, звук и IO хранилища проверяются отдельно. |
+| `module-parity` | Реплей столкновений G1 и ARPG и внеоконный паритет Host/Vulkan на Windows и Linux. Windows также проверяет закреплённый поток событий R1.5 и эталонные кадры Game и экспортированного Player. | Хеш реплея и эталонные кадры Windows привязаны к платформе. Рабочий стол и производительность проверяются отдельными маршрутами. |
 | `clippy` | Строгий Clippy для всех целей и features workspace, затем для обычного исполняемого файла Editor в Release. Оба шага используют `-D warnings` и закреплённый нативный toolchain. | Без formatting, tests или runtime-проверок; не приёмка движка или поставки. |
 | `render` | Импорт glTF, CPU-проверки графа и кеша, нативная компиляция DXC, offscreen Vulkan и добавление FXAA в редакторе. На Windows также фиксирует сцены постэффекта и персонажа и проверяет замену пакета и отдельный экспорт. | Действия в нативном редакторе проверяет [отдельный оконный маршрут](local-queue.md). Для рабочей поставки и производительности предусмотрена отдельная приёмка. |
 | `native` | Пять явных ignored tests: Stop/reuse, slow-UI/hot-apply, native linker, cache context и Windows executable spellings. | Не desktop benchmark, screen latency, Full export или строгие 60 FPS. Windows-only test на Linux отмечается `skipped`, а не пройденным. |
@@ -73,6 +74,12 @@ python3 scripts/verify.py --profile native --plan
 | `package` | Две ignored проверки `game_package`: native target modes и concurrent immutable snapshots. Они собирают минимальные Cargo fixtures и исполняют их продукты. | **Не реальный Full/Team/Player game export, relocation или полная приёмка поставки.** Эти CLI-проверки остаются адресным/legacy маршрутом. |
 
 Linux CI дополнительно запускает `native-window-acquire-recovery` в Xvfb с Mesa и слоем проверки Khronos. Тест прерывает запись после получения изображения swapchain, повторяет отрисовку после сброса fence без submit и проверяет закрытие окна после ошибки. На Windows эту проверку можно запустить отдельно при наличии рабочего стола Vulkan.
+
+<a id="module-parity"></a>
+
+Проверьте план командой `python scripts/verify.py --profile module-parity --plan`, затем запустите ту же команду без `--plan`. Для запланированной внеоконной проверки нужны Vulkan и DXC. Если требуемой возможности нет, профиль завершится с ошибкой. На Linux план явно пропускает реплей и экспорт Windows. Нативный Linux CI выполняет общие проверки столкновений и Host/Vulkan на Mesa.
+
+[Проверка R1.5](../../scripts/verify-r15.ps1) сверяет `game-project.json`, обе ленты ввода и упорядоченные потоки событий с [записанными хешами](../../scripts/r15-replay-baseline.json). Она сохраняет ленты, журналы событий и результат проверки отката в `outputs/r15`. На Windows проверка поставки сверяет закреплённый кадр анимации и сравнивает PNG из Game и отдельно запущенного Player, включая выбранные реализации glTF и Bone sway. Эти материалы сохраняются в `outputs/verification`. [Очередь Windows](local-queue.md) сохраняет оба набора.
 
 Профиль `clippy` явный и независимый: `contracts` по-прежнему проверяет formatting
 ровно один раз; он не добавляет шагов в legacy suite. Сначала выполните

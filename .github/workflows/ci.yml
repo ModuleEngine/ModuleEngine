@@ -212,6 +212,9 @@ jobs:
       - name: Linux native offscreen contracts (Mesa software device)
         if: runner.os == 'Linux'
         run: python scripts/verify.py --profile native --require-capabilities --timeout 1800
+      - name: Linux module parity (Mesa software device)
+        if: runner.os == 'Linux'
+        run: python scripts/verify.py --profile module-parity --timeout 1800
       - name: Recover a Vulkan window after an abandoned acquire (Mesa/X11)
         if: runner.os == 'Linux'
         run: |
