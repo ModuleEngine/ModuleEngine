@@ -87,7 +87,7 @@ class RegistryTests(Fixture):
         self.assertCountEqual(actual, registered, "Every real #[ignore] needs a purpose and profile/exclusion decision")
 
     def test_profiles_are_explicit_and_native_never_leaks_into_quick_contracts(self):
-        self.assertEqual(set(self.data["profiles"]), {"quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu"})
+        self.assertEqual(set(self.data["profiles"]), {"quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu", "module-parity"})
         for name in ["quick", "contracts"]:
             chosen = verify.plan(self.data, self.steps, name)["steps"]
             self.assertTrue(chosen)
@@ -99,7 +99,7 @@ class RegistryTests(Fixture):
             "fixture-emitter", "catchup-diagnostic", "g1-team-palette", "audio-loopback", "native-dialogs",
             "render-settings-history", "custom-player-settings", "custom-player-settings-rollback", "custom-player-settings-stale",
             "native-window-icons", "native-window-z-order", "native-window-acquire-recovery",
-            "r12-existing-game-roundtrip", "r12-player-stable-id-ipc", "r15-event-replay",
+            "r12-existing-game-roundtrip", "r12-player-stable-id-ipc",
             "r16-s3-vulkan", "r71-gltf-playback",
             "r61-custom-physics", "r61-s2-physics",
         })
@@ -111,6 +111,18 @@ class RegistryTests(Fixture):
         editor_tests = [s for s in self.data["steps"] if s.get("package") == "module-engine-editor"]
         self.assertTrue(editor_tests)
         self.assertTrue(all("verification" in s.get("features", []) for s in editor_tests))
+
+    def test_module_parity_uses_pinned_win_replay_and_shared_linux_checks(self):
+        ids = ["r62-gameplay-collisions", "r15-event-replay", "r23-host-vulkan", "mf-post-effect-delivery"]
+        windows = verify.plan(self.data, self.steps, "module-parity", "windows")["steps"]
+        linux = verify.plan(self.data, self.steps, "module-parity", "linux")["steps"]
+        self.assertEqual([s["id"] for s in windows if s["status"] == "planned"], ids)
+        self.assertEqual([s["id"] for s in linux if s["status"] == "skipped"], ids[1::2])
+        self.assertEqual([s["id"] for s in linux if s["status"] == "planned"], ids[::2])
+        self.assertEqual(windows[1]["argv"][-1], "scripts/verify-r15.ps1")
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(verify.main(["--profile", "module-parity", "--plan"], self.root), 0)
+        self.assertTrue(json.loads(output.getvalue())["require_capabilities"])
 
     def test_perf_cpu_selects_only_exact_native_release_probes(self):
         ids = ["r14-s3-tick-cost", "r19-s3-motion-update-cost", "g1-cpu-timing"]
