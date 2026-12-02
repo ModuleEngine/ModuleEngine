@@ -1,4 +1,4 @@
-//! Opt-in timing for MF-3b.1. Default builds inline the original operation.
+//! Opt-in timing for the modular framework. Default builds inline the original operation.
 #[cfg(feature = "mf-hot-path-probe")]
 use serde::Serialize;
 
@@ -51,6 +51,8 @@ pub enum Site {
     AnimationParameters,
     AnimationGltfClip,
     AnimationGltfSpeed,
+    AnimationGltfPose,
+    AnimationSkinning,
 }
 
 #[inline]

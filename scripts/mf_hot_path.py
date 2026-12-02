@@ -29,7 +29,7 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def run(editor, output):
+def run(editor, output, workloads=WORKLOADS):
     receipt = {
         "editor_sha256": sha256(editor),
         "source_head": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
@@ -39,7 +39,7 @@ def run(editor, output):
         "order": [],
     }
     for index, order in enumerate(ORDERS, 1):
-        for workload in WORKLOADS:
+        for workload in workloads:
             for mode in order:
                 name = f"{workload}-{index}-{mode}"
                 receipt["order"].append(name)
@@ -112,29 +112,35 @@ def section(rounds, phase, site):
     }
 
 
-def summarize(output):
+def summarize(output, workloads=WORKLOADS):
     result = {}
     identity_fields = (
         "fixture_sha256", "model_sha256", "adapter", "state_sha256", "system_states_sha256",
         "event_trace_sha256", "events", "rapier_rows_at_end", "presentation", "enemy_ids", "resolution",
         "timestep_hz", "startup_warmup_frames",
     )
-    for workload in WORKLOADS:
+    for workload in workloads:
         rounds = [
             {mode: load(output, workload, index, mode) for mode in MODES}
             for index in range(1, len(ORDERS) + 1)
         ]
         reference = rounds[0]["off"]
+        fields = identity_fields
+        if workload == "authored_pose":
+            assert reference["pose_evidence"] is not None
+            fields += ("pose_evidence",)
         for runs in rounds:
             for mode, run in runs.items():
-                for field in identity_fields:
+                for field in fields:
                     assert run[field] == reference[field], (workload, mode, field)
             for phase in PHASES:
                 assert counts(runs["tare"], phase) == counts(runs["timed"], phase), (workload, phase)
                 assert all(not row for row in counts(runs["off"], phase)), (workload, phase)
+            if workload == "authored_pose":
+                validate_authored_pose_counts(runs["timed"])
 
         result[workload] = {
-            **{field: reference[field] for field in identity_fields},
+            **{field: reference[field] for field in fields},
             "whole_phase_ns": [
                 {
                     mode: {
@@ -156,6 +162,17 @@ def summarize(output):
     return result
 
 
+def validate_authored_pose_counts(run):
+    binding = ("animation_mesh_binding", "animation_selection", "animation_parameters")
+    gltf = ("animation_gltf_clip", "animation_gltf_speed", "animation_gltf_pose", "animation_skinning")
+    for sample in run["samples"]:
+        count = sample["sampled_objects"]
+        sites = sample["render"]
+        if (any(sites.get(site, {}).get("calls", 0) < count for site in binding)
+                or any(sites.get(site, {}).get("calls", 0) != count for site in gltf)):
+            raise ValueError("Incomplete explicit glTF clip, pose or skinning coverage")
+
+
 def reference_rows(rounds, phase):
     return (row[phase] for runs in rounds for row in runs["timed"]["samples"])
 
@@ -164,11 +181,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--editor", type=Path, help="Omit to only summarize existing samples.")
+    parser.add_argument("--workload", action="append", choices=(*WORKLOADS, "authored_pose"),
+                        help="Select a workload; default: idle and combat.")
     args = parser.parse_args()
     output = args.output.resolve(strict=True)
+    workloads = args.workload or WORKLOADS
     if args.editor:
-        run(args.editor.resolve(strict=True), output)
-    result = summarize(output)
+        run(args.editor.resolve(strict=True), output, workloads)
+    result = summarize(output, workloads)
     (output / "summary.json").write_text(
         json.dumps(result, indent=2) + "\n", encoding="utf-8"
     )

@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [features]
+mf-hot-path-probe = ["module-engine-core/mf-hot-path-probe"]
 debug-draw = ["rapier3d/debug-render"]
 
 [dependencies]

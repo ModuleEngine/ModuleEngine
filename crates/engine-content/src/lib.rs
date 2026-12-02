@@ -149,7 +149,10 @@ impl LoadedModel {
             return Ok(None);
         };
         let pose = (solver.solve)(&rig.pose, seconds, parameters)?;
-        self.deform(rig, pose)
+        module_engine_core::hot_path_probe::sample(
+            module_engine_core::hot_path_probe::Site::AnimationSkinning,
+            || self.deform(rig, pose),
+        )
     }
 }
 #[derive(Copy, Clone, Debug, Default)]
