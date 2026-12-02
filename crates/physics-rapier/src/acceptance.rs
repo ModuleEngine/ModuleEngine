@@ -85,15 +85,18 @@ fn rollback_and_retry(custom: bool) {
     let mut candidate = fixture_host(reject.clone(), custom);
     let mut expected = fixture_host(Arc::new(AtomicBool::new(false)), custom);
     let input = GameInput::default();
-    let mut rejected = false;
-    for _ in 0..75 {
+    let mut collision_rejected = false;
+    let mut rejected_ticks = 0;
+    for tick in 0..75 {
         assert_eq!(expected.step(1. / 60., &input).unwrap(), 1);
         let collide = expected
             .session
             .events()
             .iter()
             .any(|event| event.name == COLLISION_STARTED);
-        if !rejected && collide {
+        // Exercise both sides of an eight-step checkpoint and the
+        // longest replay (seven previously accepted inputs).
+        if matches!(tick, 2 | 8 | 15 | 31 | 47 | 63) || (!collision_rejected && collide) {
             let accepted = candidate.session.state().clone();
             let lifetime = candidate.session.state().world.lifetime(BALL);
             reject.store(true, Ordering::Relaxed);
@@ -104,15 +107,16 @@ fn rollback_and_retry(custom: bool) {
             assert!(candidate.session.events().is_empty());
             assert_eq!(candidate.session.state().world.lifetime(BALL), lifetime);
             assert_eq!(candidate.step(0., &input).unwrap(), 1);
-            rejected = true;
+            rejected_ticks += 1;
+            collision_rejected |= collide;
         } else {
             assert_eq!(candidate.step(1. / 60., &input).unwrap(), 1);
         }
         assert_eq!(captures(&candidate.session), captures(&expected.session));
     }
     assert!(
-        rejected,
-        "late commit was never exercised on a collision tick"
+        collision_rejected && rejected_ticks >= 6,
+        "late rejection must cover checkpoints and a collision tick"
     );
     if custom {
         let events = candidate.session.events();
@@ -136,6 +140,10 @@ impl ExecutableSystem for MoveWall {
     fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
         if self.0.swap(false, Ordering::Relaxed) {
             ctx.game.world.transform_mut(FLOOR).unwrap().translation[0] = 5.;
+            ctx.game.world.component_mut(FLOOR, COLLIDER).unwrap()["half_extents"][0] =
+                json!(0.125);
+            ctx.game.world.component_mut(BALL, BODY).unwrap()["linear_velocity"] =
+                json!([60., 0., 0.]);
         }
         Ok(())
     }
@@ -181,10 +189,8 @@ fn declined_wall_edit_cannot_poison_the_ccd_cache_on_retry() {
     let move_wall = Arc::new(AtomicBool::new(false));
     let reject = Arc::new(AtomicBool::new(false));
     let mut candidate = thin_wall_host(move_wall.clone(), reject.clone());
-    let mut expected = thin_wall_host(
-        Arc::new(AtomicBool::new(false)),
-        Arc::new(AtomicBool::new(false)),
-    );
+    let expected_move = Arc::new(AtomicBool::new(false));
+    let mut expected = thin_wall_host(expected_move.clone(), Arc::new(AtomicBool::new(false)));
     let input = GameInput::default();
     let ball_x = |host: &GameHost| {
         host.session
@@ -213,6 +219,30 @@ fn declined_wall_edit_cannot_poison_the_ccd_cache_on_retry() {
         ball_x(&expected),
         "retry crossed the restored wall"
     );
+    assert_eq!(captures(&candidate.session), captures(&expected.session));
+
+    let x_before = ball_x(&candidate);
+    move_wall.store(true, Ordering::Relaxed);
+    expected_move.store(true, Ordering::Relaxed);
+    for host in [&mut candidate, &mut expected] {
+        assert_eq!(host.step(1. / 60., &input).unwrap(), 1);
+        let world = &host.session.state().world;
+        assert_eq!(
+            world
+                .typed_component::<BodySpec>(BALL)
+                .unwrap()
+                .linear_velocity,
+            [60., 0., 0.]
+        );
+        assert_eq!(
+            world
+                .typed_component::<ColliderSpec>(FLOOR)
+                .unwrap()
+                .half_extents[0],
+            0.125
+        );
+        assert!((0.99..1.01).contains(&(ball_x(host) - x_before)));
+    }
     assert_eq!(captures(&candidate.session), captures(&expected.session));
 }
 
@@ -416,8 +446,27 @@ fn release_s2_with_projectiles_stays_within_one_ms_per_tick() {
         !std::hint::black_box(cfg!(debug_assertions)),
         "run this physics benchmark in Release"
     );
+    #[cfg(feature = "mf-hot-path-probe")]
+    let probe_output = std::env::var_os("MODULE_ENGINE_RAPIER_PROBE").map(PathBuf::from);
+    #[cfg(feature = "mf-hot-path-probe")]
+    let probe_modes = {
+        use module_engine_core::hot_path_probe::Mode::{Off, Tare, Timed};
+        probe_output.as_ref().map_or_else(
+            || vec![None; 3],
+            |_| {
+                [Off, Tare, Timed, Tare, Timed, Off, Timed, Off, Tare]
+                    .map(Some)
+                    .to_vec()
+            },
+        )
+    };
+    #[cfg(feature = "mf-hot-path-probe")]
+    let run_count = probe_modes.len();
+    #[cfg(not(feature = "mf-hot-path-probe"))]
+    let run_count = 3;
+
     let mut all_pass = true;
-    for run in 1..=3 {
+    for run in 1..=run_count {
         let samples = Arc::new(Mutex::new(Vec::with_capacity(WARMUP + SAMPLES)));
         let mut registry = SystemRegistry::builtin();
         module_engine_arpg::install(&mut registry).unwrap();
@@ -444,8 +493,29 @@ fn release_s2_with_projectiles_stays_within_one_ms_per_tick() {
             .unwrap();
         let mut host = headless(s2_document(), registry, true);
         let input = module_engine_arpg::ArpgInput::default().into_input();
+        #[cfg(feature = "mf-hot-path-probe")]
+        let mut probe = probe_modes[run - 1].map(|mode| ProjectileProbe::new(&mut host, mode));
+        #[cfg(feature = "mf-hot-path-probe")]
+        if run == 1
+            && let Some(dir) = &probe_output
+        {
+            std::fs::write(
+                dir.join("fixture.json"),
+                serde_json::to_vec_pretty(host.accepted_document()).unwrap(),
+            )
+            .unwrap();
+        }
+
         let mut contacts = 0;
+        let mut scored_steps = 0;
         for tick in 0..WARMUP + SAMPLES {
+            #[cfg(feature = "mf-hot-path-probe")]
+            if let Some(probe) = probe.as_mut() {
+                probe.step(&mut host, &input, tick >= WARMUP);
+            } else {
+                assert_eq!(host.step(1. / 60., &input).unwrap(), 1);
+            }
+            #[cfg(not(feature = "mf-hot-path-probe"))]
             assert_eq!(host.step(1. / 60., &input).unwrap(), 1);
             let state = host.session.state();
             assert_eq!(state.arpg().status, GameStatus::Playing);
@@ -456,6 +526,7 @@ fn release_s2_with_projectiles_stays_within_one_ms_per_tick() {
                     && state.world.component(id, COLLIDER).is_some()
             }));
             if tick >= WARMUP {
+                scored_steps += 1;
                 contacts += host
                     .session
                     .events()
@@ -486,11 +557,101 @@ fn release_s2_with_projectiles_stays_within_one_ms_per_tick() {
                 "run":run, "scenario":"S2 Small monsters with projectiles", "simulation_hz":60,
                 "mode":"headless GameHost with the stock Two Arenas Custom controller", "living_enemies":20,
                 "projectiles_per_tick":PROJECTILES, "projectile_contacts":contacts, "warmup_ticks":WARMUP,
-                "step_ns":scored, "mean_ns":mean_ns, "p95_ns":sorted[(SAMPLES * 95).div_ceil(100)-1],
+                "scored_steps":scored_steps, "step_ns":scored, "mean_ns":mean_ns, "p95_ns":sorted[(SAMPLES * 95).div_ceil(100)-1],
                 "max_ns":max_ns, "limit_ns":1_000_000, "pass":max_ns <= 1_000_000,
             })
         );
+        #[cfg(feature = "mf-hot-path-probe")]
+        if let (Some(probe), Some(dir)) = (probe, &probe_output) {
+            probe.write(dir, run, &host, scored, contacts);
+            continue;
+        }
         all_pass &= max_ns <= 1_000_000;
     }
     assert!(all_pass, "one or more scored physics ticks exceeded 1 ms");
+}
+
+#[cfg(feature = "mf-hot-path-probe")]
+struct ProjectileProbe {
+    mode: module_engine_core::hot_path_probe::Mode,
+    ticks: Vec<Value>,
+}
+
+#[cfg(feature = "mf-hot-path-probe")]
+impl ProjectileProbe {
+    fn new(host: &mut GameHost, mode: module_engine_core::hot_path_probe::Mode) -> Self {
+        host.set_frame_profiling(true);
+        Self {
+            mode,
+            ticks: Vec::with_capacity(SAMPLES),
+        }
+    }
+
+    fn step(&mut self, host: &mut GameHost, input: &GameInput, scored: bool) {
+        use module_engine_core::hot_path_probe::{Mode, capture};
+        let projectiles = PROJECTILE_ID..PROJECTILE_ID + PROJECTILES;
+        let poses = |host: &GameHost| {
+            let world = &host.session.state().world;
+            projectiles
+                .clone()
+                .map(|id| {
+                    (
+                        world.lifetime(id).unwrap(),
+                        world.transform(id).unwrap().translation,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = scored.then(|| poses(host));
+        let mode = if scored { self.mode } else { Mode::Off };
+        let ((steps, host_step_ns), readings) = capture(mode, || {
+            let start = Instant::now();
+            let steps = host.step(1. / 60., input).unwrap();
+            (steps, start.elapsed().as_nanos() as u64)
+        });
+        assert_eq!(steps, 1);
+        let fixed_tick_ms = host.session.take_profiled_ticks_ms().unwrap();
+        if let Some(before) = before {
+            let after = poses(host);
+            let moved = before
+                .iter()
+                .zip(&after)
+                .filter(|(a, b)| a.0 == b.0 && a.1 != b.1)
+                .count();
+            assert!(moved > 0, "CCD fixture had no continuing moving body");
+            let mut stages = std::collections::BTreeMap::new();
+            for reading in readings.into_iter().filter(|r| r.in_tick) {
+                let totals = stages.entry(reading.site).or_insert((0u32, 0u64));
+                totals.0 += 1;
+                totals.1 += reading.ns;
+            }
+            self.ticks.push(json!({
+                "host_step_ns": host_step_ns,
+                "tick_ns": (fixed_tick_ms * 1_000_000.).round() as u64,
+                "moving_existing_projectiles": moved,
+                "sections": stages,
+            }));
+        }
+    }
+
+    fn write(self, dir: &Path, run: usize, host: &GameHost, solver_ns: &[u128], contacts: usize) {
+        assert_eq!(self.ticks.len(), SAMPLES);
+        assert_eq!(solver_ns.len(), SAMPLES);
+        let data = json!({
+            "run": run,
+            "mode": self.mode,
+            "ticks": self.ticks,
+            "physics_step_ns": solver_ns,
+            "projectile_contacts": contacts,
+            "warmup_ticks": WARMUP,
+            "simulation_hz": 60,
+            "projectiles": PROJECTILES,
+            "state": captures(&host.session),
+        });
+        std::fs::write(
+            dir.join(format!("run-{run}.json")),
+            serde_json::to_vec(&data).unwrap(),
+        )
+        .unwrap();
+    }
 }

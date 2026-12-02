@@ -115,7 +115,9 @@ fn solve(
             .and_then(serde_json::Value::as_f64)
             .unwrap_or(1.) as f32
     });
-    sample(model, index, seconds * speed)
+    measure(Site::AnimationGltfPose, || {
+        sample(model, index, seconds * speed)
+    })
 }
 
 fn apply(track: &PoseTrack, transform: &mut BoneTrs, time: f32) -> Result<(), String> {
