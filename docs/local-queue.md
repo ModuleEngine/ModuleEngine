@@ -61,6 +61,7 @@ Windows permissions as its daemon.
 | mf-typed-columns-cpu | gpu | Paired Release R1.4 and R1.9 probes with complete logs, executable hashes and comparison. |
 | mf-hot-path | gpu | MF-3b.1 offscreen S2 probe with 20 animated actors, calibrated JSON access timings and raw per-tick/per-frame samples. |
 | mf-arpg-frame-ab | gpu | Interleaved animated S2 idle and combat at 60 Hz, matched replays, fixed-tick comparisons and separate calibrated ArpgFrame timings. |
+| mf-arpg-frame-s2 | gpu | Standard five-round windowed S2 comparison. Both temporary builds mute the test audio master. |
 | mf-arpg-frame-contracts | gpu | Core and ARPG contracts plus a headless Custom Rust/Rapier bridge with a portable control and late rollback/retry. |
 | mf-physics-probe | gpu | MF-3b.3 Release CCD probe with body and collider read counts, checkpoint copies, calibrated timings and per-tick results. |
 | mf-rapier-acceptance | gpu | Ordinary Release physics tests, actual Custom Rust query and rollback acceptance, and the one-millisecond CCD gate. |

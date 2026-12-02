@@ -53,8 +53,16 @@ fixed base and candidate separately with the same probe feature and compare
 the same workloads. Custom workers use each side's own sources and target
 directory. Both sides use the normal audio processing with the test output
 muted. `off` disables collection in the probe build. Mean and p95 timings
-use the [paired tolerances](../../bench.md#not-worse-than-the-baseline). Event,
+use the [paired tolerances](../../bench.md#not-worse). Event,
 final state and system state digests, the fixture and the actual adapter
 must agree. `mf-arpg-frame-contracts` exercises a real prepared Custom Rust
 worker, Rapier queries, downstream ARPG combat and retries after late rejection,
 against a reference that forces a portable boundary.
+
+Run `mf-arpg-frame-s2` for the standard windowed S2 gate, including the
+frame interval, GameHost step, peak working set and effective present mode.
+The native comparison builds both commits in disposable worktrees with an
+identical one-line audio master mute. The cue processing and device remain
+active. Each side records the clean source digest, mute change, measured
+source digest and executable hash. Both audio changes disappear with their
+verification worktrees.

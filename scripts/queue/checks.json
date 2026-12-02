@@ -163,6 +163,14 @@
     "artifacts": ["ab/comparison.json"],
     "steps": [["python", "-B", "scripts/mf_arpg_frame_ab.py", "--baseline", "6f111a86f9faf9274f55818e1d8b1094c8276e1e", "--output", "{artifacts}/ab"]]
   },
+  "mf-arpg-frame-s2": {
+    "group": "gpu",
+    "timeout_seconds": 6200,
+    "interactive": true,
+    "render": "window",
+    "artifacts": ["window/compare.json"],
+    "steps": [["python", "-B", "scripts/mf_arpg_frame_s2.py", "--baseline", "6f111a86f9faf9274f55818e1d8b1094c8276e1e", "--output", "{artifacts}/window"]]
+  },
   "mf-physics-probe": {
     "group": "gpu",
     "timeout_seconds": 4500,

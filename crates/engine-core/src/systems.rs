@@ -371,7 +371,11 @@ impl SystemRegistry {
 
     /// Allow a validated native value to survive a system that does not
     /// access module data. Validation must cover all possible publication
-    /// failures so rejection happens before running that system.
+    /// failures so rejection happens before running that system. Retaining
+    /// the value must be equivalent to publishing it, running the system,
+    /// and reading it again. Publication may only update the owned portable
+    /// data, and rereading must preserve the value across the intervening
+    /// system's changes to the world, clock, events, and other tick state.
     pub fn register_tick_data_with_validation<T: Send + Sync + 'static>(
         &mut self,
         contribution: &str,

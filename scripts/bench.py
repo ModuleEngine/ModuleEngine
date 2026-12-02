@@ -727,11 +727,12 @@ def provision_worktree(worktree):
     return copied
 
 
-def build_side(folder, root, env, host):
+def build_side(folder, root, env, host, target_dir=None):
     """Build one side and copy the exact executable into the series."""
     folder.mkdir()
     # Shared Cargo products can remain fresh across checkouts with different sources.
-    target_dir = folder / "target"
+    if target_dir is None:
+        target_dir = folder / "target"
     build = [*BUILD_COMMAND, "--target-dir", str(target_dir)]
     messages = folder / "build.jsonl"
     with (folder / "build.log").open("x", encoding="utf-8") as log, messages.open("xb") as events:
@@ -744,7 +745,8 @@ def build_side(folder, root, env, host):
     return exe, entry(folder, exe.name)["sha256"]
 
 
-def prepare_side(series, side, ref, vsync, profiling, host, worktrees, needs_sponza=True):
+def prepare_side(series, side, ref, vsync, profiling, host, worktrees, needs_sponza=True,
+                 prepare_build=None):
     """Return the runtime description of one side; ref None means the current checkout."""
     if ref is None:
         root = ROOT
@@ -755,11 +757,12 @@ def prepare_side(series, side, ref, vsync, profiling, host, worktrees, needs_spo
         worktrees.append(root)
         provision_worktree(root)
     env = bench_env(vsync, profiling, root)
+    target_dir = prepare_build(root, series, side, env) if prepare_build else None
     assets = ensure_bench_assets(root) if needs_sponza else None
     source = capture(root)
     write_json(series / f"{side}-source.json", source)
     print(f"Building {side} ({ref or 'current checkout'} at {source['head'][:12]})", flush=True)
-    exe, exe_hash = build_side(series / f"{side}-build", root, env, host)
+    exe, exe_hash = build_side(series / f"{side}-build", root, env, host, target_dir)
     return {"side": side, "ref": ref or "current checkout", "root": root, "env": env, "exe": exe,
             "head": source["head"], "source_digest": source["source_digest"],
             "binary_sha256": exe_hash, "bench_assets": assets}
@@ -789,15 +792,21 @@ def measure_session(series, sides, session, scenes, rounds, candidate_first=Fals
     return runs
 
 
-def run_compare(series, baseline_ref, candidate_ref, rounds, scenes, vsync, profiling, declared=()):
+def run_compare(series, baseline_ref, candidate_ref, rounds, scenes, vsync, profiling, declared=(),
+                prepare_build=None):
+    if prepare_build is not None and candidate_ref is None:
+        raise ValueError("Build preparation requires disposable worktrees for both sides")
     baseline = resolve_commit(baseline_ref)
     candidate = resolve_commit(candidate_ref) if candidate_ref else None
     _, host = native_host()
     worktrees = []
     try:
         needs_sponza = "S4" in scenes
-        sides = {"baseline": prepare_side(series, "baseline", baseline, vsync, profiling, host, worktrees, needs_sponza)}
-        sides["candidate"] = prepare_side(series, "candidate", candidate, vsync, profiling, host, worktrees, needs_sponza)
+        sides = {
+            name: prepare_side(series, name, ref, vsync, profiling, host, worktrees, needs_sponza,
+                               prepare_build)
+            for name, ref in (("baseline", baseline), ("candidate", candidate))
+        }
         rule = {"rounds_per_side": rounds, "order": "interleaved ABAB…; a rerun starts with B",
                 "statistic": "median of per-run values",
                 "tolerance": "max(floor, 2 × baseline (max − min) / median)",
