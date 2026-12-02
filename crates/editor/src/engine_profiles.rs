@@ -320,6 +320,25 @@ mod tests {
     fn backend() -> std::path::PathBuf {
         crate::project::source_root()
     }
+    #[cfg(all(feature = "arpg", feature = "puzzle"))]
+    #[test]
+    fn installed_catalog_preserves_shipped_migration_pins() {
+        let shipped = known_migration_target().unwrap();
+        let installed = inspected_contracts(&backend()).unwrap();
+        for (id, version) in shipped.module_versions {
+            assert_eq!(installed.module_versions.get(&id), Some(&version), "{id}");
+        }
+        for (id, pin) in shipped.component_schemas {
+            assert_eq!(installed.component_schemas.get(&id), Some(&pin), "{id}");
+        }
+        for (id, schema) in shipped.system_state_schemas {
+            assert_eq!(
+                installed.system_state_schemas.get(&id),
+                Some(&schema),
+                "{id}"
+            );
+        }
+    }
     #[test]
     fn curated_profiles_use_native_ownership_and_offer_only_the_selected_source_game() {
         let document = crate::game_templates::puzzle_document();
