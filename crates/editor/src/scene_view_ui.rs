@@ -12,9 +12,9 @@ use crate::{
 };
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use module_engine_core::{
-    Camera, EcsWorld, Frame, SceneSnapshot, Transform, WorldObject, transform_point,
+    Camera, DebugLine, DebugLineKind, EcsWorld, Frame, PhysicsProvider, SceneSnapshot, Transform,
+    WorldObject, transform_point,
 };
-use module_engine_physics_rapier::{DebugLine, DebugLineKind};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SceneAction {
@@ -65,7 +65,7 @@ pub struct SceneViewportState {
 
 #[derive(Default)]
 struct PhysicsOverlay {
-    available: bool,
+    provider: Option<PhysicsProvider>,
     enabled: bool,
     cached: Option<(u64, Result<Vec<DebugLine>, String>)>,
 }
@@ -289,15 +289,26 @@ impl SceneViewportState {
         self.render_count
     }
 
-    pub fn set_physics_available(&mut self, available: bool) {
-        if available {
-            self.physics.available = true;
-        } else {
-            self.physics = PhysicsOverlay::default();
+    pub fn set_physics_provider(&mut self, provider: Option<PhysicsProvider>) {
+        let provider = provider.filter(|provider| provider.debug_draw.is_some());
+        if self.physics.provider.map(|provider| provider.module)
+            != provider.map(|provider| provider.module)
+        {
+            self.physics = PhysicsOverlay {
+                provider,
+                ..Default::default()
+            };
         }
     }
 
     pub fn refresh_physics(&mut self, revision: u64, world: &EcsWorld) {
+        let Some(draw) = self
+            .physics
+            .provider
+            .and_then(|provider| provider.debug_draw)
+        else {
+            return;
+        };
         if !self.physics.enabled {
             self.physics.cached = None;
         } else if self
@@ -306,7 +317,8 @@ impl SceneViewportState {
             .as_ref()
             .is_none_or(|(previous, _)| *previous != revision)
         {
-            let lines = module_engine_physics_rapier::debug_lines(world)
+            let lines = draw
+                .lines(world)
                 .map_err(|error| format!("Physics debug draw: {error}"));
             self.physics.cached = Some((revision, lines));
         }
@@ -1050,7 +1062,7 @@ impl SceneViewportState {
                                 ui.separator();
                                 ui.strong("Camera");
                                 ui.add_enabled_ui(navigation, |ui| self.camera_speed_control(ui));
-                                if self.physics.available {
+                                if self.physics.provider.is_some() {
                                     ui.separator();
                                     self.physics_toggle(ui, can_toggle_physics);
                                 }
@@ -1101,7 +1113,7 @@ impl SceneViewportState {
         let snap_width = 2. * SCENE_TOOL_SIZE + CHROME_GAP + 2. * CHROME_PAD as f32;
         let physics_width = 66. + 2. * CHROME_PAD as f32;
         let mut right_width = 2. * SCENE_GROUP_HEIGHT + speed_width + snap_width + 3. * CHROME_GAP;
-        if self.physics.available {
+        if self.physics.provider.is_some() {
             right_width += physics_width + CHROME_GAP;
         }
         let right =
@@ -1137,7 +1149,7 @@ impl SceneViewportState {
                             self.overlay_targets.insert("Frame".into(), response.rect);
                             frame |= response.clicked();
                         });
-                        if self.physics.available {
+                        if self.physics.provider.is_some() {
                             option_group(ui, physics_width, |ui| {
                                 self.physics_toggle(ui, can_toggle_physics);
                             });
@@ -3669,22 +3681,38 @@ mod tests {
         }
     }
 
+    struct FixtureDebugDraw;
+    impl module_engine_core::PhysicsDebugDraw for FixtureDebugDraw {
+        fn lines(&self, world: &EcsWorld) -> Result<Vec<DebugLine>, String> {
+            let start = world
+                .object(7)
+                .expect("Authored fixture object")
+                .transform
+                .translation;
+            Ok(vec![DebugLine {
+                start,
+                end: [start[0] + 0.5, start[1], start[2]],
+                kind: DebugLineKind::Collider,
+            }])
+        }
+    }
+
+    const FIXTURE_PHYSICS: PhysicsProvider = PhysicsProvider {
+        module: "fixture.physics",
+        step_contract: module_engine_core::PHYSICS_STEP_CONTRACT,
+        queries_contract: None,
+        debug_draw: Some(&FixtureDebugDraw),
+    };
+
     #[test]
     fn physics_overlay_paints_author_preview_lines_only_for_the_current_image() {
         let authored = objects();
-        let mut world = EcsWorld::from_objects(authored.clone()).unwrap();
-        world
-            .insert_component(
-                7,
-                module_engine_physics_rapier::COLLIDER,
-                serde_json::json!({}),
-            )
-            .unwrap();
+        let world = EcsWorld::from_objects(authored.clone()).unwrap();
         let mut view = SceneViewportState {
             rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(500., 300.))),
             ..Default::default()
         };
-        view.set_physics_available(true);
+        view.set_physics_provider(Some(FIXTURE_PHYSICS));
         view.physics.enabled = true;
         view.set_render_revision(1);
         view.refresh_physics(1, &world);
@@ -3745,7 +3773,7 @@ mod tests {
         for width in [800., 240.] {
             let mut harness = OptionsHarness::new(width);
             assert!(!harness.view.overlay_targets.contains_key("Physics"));
-            harness.view.set_physics_available(true);
+            harness.view.set_physics_provider(Some(FIXTURE_PHYSICS));
             harness.draw(vec![]);
             harness.draw(vec![]);
             if width < 400. {
@@ -3755,7 +3783,7 @@ mod tests {
             assert!(harness.view.physics.enabled);
             harness.click("Physics");
             assert!(!harness.view.physics.enabled);
-            harness.view.set_physics_available(false);
+            harness.view.set_physics_provider(None);
             harness.draw(vec![]);
             assert!(!harness.view.overlay_targets.contains_key("Physics"));
         }

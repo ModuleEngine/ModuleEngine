@@ -17,15 +17,30 @@ include the installed physics implementation so the project can enable it later.
 Team uses its frozen graph. A compiled-in capability alone never advances
 physics. The minimal Player does not depend on Rapier.
 
+Rapier declares `physics.step@1` and `physics.queries@1` in its native provider
+registration. The system registry accepts one scheduled step provider per
+graph and validates query publication against the registered capability.
+Scene resolves the scheduled provider in its accepted preview and draws lines
+through the provider's optional `PhysicsDebugDraw` interface. The step's
+saved ID, its component schemas and the Custom Rust query wire format keep
+their existing pins.
+
+The default Editor includes Rapier. To build Editor with the three games and
+without the provider, use
+`cargo build --locked -p module-engine-editor --no-default-features --features arpg,puzzle,g1`.
+In this build the Two Arenas template creates the planar schedule. Projects
+that already require a Rapier pin need a build with `rapier-physics`.
+
 ## Game collision rules
 
 Crate Garden uses integer grid occupancy and game rules for walls, crate pushes
 and goals. It runs without a physics step. Two Arenas keeps the existing planar
 character movement, axis order and sliding. Its **Two arenas** creation template
 adds a Rapier step between **Movement** and **Collisions** and gives the blocking
-walls fixed box colliders. An ARPG object with both `obstacle` and a non-sensor
-`physics.collider` uses Rapier geometry when **Collisions** can query the current
-tick. A collider without `obstacle` does not block this character controller.
+walls fixed box colliders when Rapier is installed. For an `obstacle` object,
+**Collisions** asks the preceding query provider whether it handles the solid
+geometry in this tick. Rapier uses its existing non-sensor classification.
+A collider without `obstacle` does not block this character controller.
 Author collision shapes tall enough to cover the intended range of actor heights.
 
 Existing graphs without a preceding physics step and obstacles without a solid

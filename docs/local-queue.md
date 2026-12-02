@@ -51,6 +51,7 @@ Windows permissions as its daemon.
 | quick, contracts, clippy, native, package | gpu | Named verification profile and its own scope, logs and reports. |
 | render | gpu | Offscreen profile with required capabilities, including retained Host and Vulkan checks. |
 | module-parity | gpu | [Module parity](verification.md#module-parity) with required offscreen capabilities. Retains the R1.5 input and event logs and Game/Player frame artifacts. |
+| mf21-editor-no-physics | gpu | Checks the dependency tree and builds Release Editor with ARPG, Puzzle and G1 and without Rapier. The retained executable creates a Two Arenas project with planar collision. |
 | r5-materials | gpu | Offscreen run of the original Khronos helmets, BC7/BC5, and the saved Editor material in the exported Player. |
 | r56-material-details | gpu | Windows Editor checks the single-click route to Assets Details in wide and compact panes, changes Roughness through the control, and checks both draft isolation and Apply. Reopens the saved Khronos project and matches its Game capture against a standalone exported Player. |
 | r52-lighting | gpu | Offscreen S4 timestamps and captures with 256 point lights on the reference GPU. |

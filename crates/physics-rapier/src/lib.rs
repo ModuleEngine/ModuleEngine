@@ -11,11 +11,14 @@ mod tests;
 #[cfg(feature = "debug-draw")]
 mod debug_draw;
 #[cfg(feature = "debug-draw")]
-pub use debug_draw::{DebugLine, DebugLineKind, debug_lines};
+pub use debug_draw::debug_lines;
+#[cfg(feature = "debug-draw")]
+pub use module_engine_core::{DebugLine, DebugLineKind};
 
 use module_engine_core::{
     CapabilityConfiguration, CapabilityKind, CapabilityMetadata, CapabilityOwner, ExecutionGraph,
-    ResourceAccess, SystemDescriptor, SystemPort, SystemRegistry,
+    PHYSICS_QUERIES_CONTRACT, PHYSICS_STEP_CONTRACT, PhysicsProvider, ResourceAccess,
+    SystemDescriptor, SystemPort, SystemRegistry,
 };
 
 pub const MODULE_ID: &str = "physics.rapier";
@@ -24,6 +27,16 @@ pub const COLLIDER: &str = "physics.collider";
 pub const JOINT: &str = "physics.joint";
 pub const COLLISION_STARTED: &str = "physics.collision_started";
 pub const COLLISION_STOPPED: &str = "physics.collision_stopped";
+
+pub const PROVIDER: PhysicsProvider = PhysicsProvider {
+    module: MODULE_ID,
+    step_contract: PHYSICS_STEP_CONTRACT,
+    queries_contract: Some(PHYSICS_QUERIES_CONTRACT),
+    #[cfg(feature = "debug-draw")]
+    debug_draw: Some(&debug_draw::RapierDebugDraw),
+    #[cfg(not(feature = "debug-draw"))]
+    debug_draw: None,
+};
 
 pub fn is_scheduled(graph: &ExecutionGraph) -> bool {
     graph
@@ -68,23 +81,7 @@ fn install_with(
     };
     registry.register(descriptor, factory)?;
     schema::install(registry.components_mut())?;
-    registry.register_project_contract(
-        MODULE_ID,
-        |project, _| {
-            let count = project
-                .execution
-                .stages
-                .iter()
-                .flat_map(|stage| &stage.nodes)
-                .filter(|node| node.module == MODULE_ID)
-                .count();
-            if count > 1 {
-                return Err("The execution graph permits one physics.rapier step".into());
-            }
-            Ok(())
-        },
-        |_| Ok(()),
-    )?;
+    registry.register_physics_provider(PROVIDER)?;
     registry.describe_module(
         MODULE_ID,
         CapabilityMetadata::new(

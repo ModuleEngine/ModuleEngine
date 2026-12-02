@@ -979,6 +979,13 @@ impl GameHost {
     pub fn player_preferences_diagnostics(&self) -> Value {
         self.preference_services.diagnostics()
     }
+
+    pub fn physics_provider(&self) -> Option<module_engine_core::PhysicsProvider> {
+        self.composition
+            .systems
+            .scheduled_physics_provider(&self.session.project().execution)
+    }
+
     pub fn set_services_enabled(&mut self, enabled: bool) {
         self.services.set_enabled(enabled);
         self.preference_services.set_enabled(enabled);
