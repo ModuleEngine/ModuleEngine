@@ -73,6 +73,10 @@ impl RapierStep {
 }
 
 impl ExecutableSystem for RapierStep {
+    fn accesses_module_data(&self) -> bool {
+        false
+    }
+
     fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
         // Entering the next tick retires the previous commit's undo marker.
         self.progress = TickProgress::Idle;

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 thread_local! {
     static CODECS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    static WORLD_ONLY_STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
 struct Counter(Vec<u64>);
@@ -19,7 +20,15 @@ fn read(game: &GameState) -> Result<Counter, String> {
     .map(Counter)
     .map_err(|error| error.to_string())
 }
+fn validate(counter: &Counter) -> Result<(), String> {
+    if counter.0.contains(&u64::MAX) {
+        return Err("fixture invalid native counter".into());
+    }
+    Ok(())
+}
+
 fn write(counter: Counter, game: &mut GameState) -> Result<(), String> {
+    validate(&counter)?;
     CODECS.update(|(reads, writes)| (reads, writes + 1));
     game.module_data.insert("counter".into(), json!(counter.0));
     Ok(())
@@ -33,7 +42,12 @@ impl ExecutableSystem for NativeCounter {
     fn step(&mut self, ctx: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String> {
         self.0 = ctx.input.pressed("reject");
         ctx.with_tick_data::<Counter, _>(|ctx, counter| {
-            counter.0.push(counter.0.len() as u64);
+            let next = if ctx.input.pressed("invalid_native") {
+                u64::MAX
+            } else {
+                counter.0.len() as u64
+            };
+            counter.0.push(next);
             *state = json!(counter.0.len());
             ctx.events.push(GameEvent::new("count", state.clone()));
             Ok(())
@@ -63,9 +77,27 @@ impl ExecutableSystem for PortableCounter {
     }
 }
 
+struct WorldOnlyCounter;
+impl ExecutableSystem for WorldOnlyCounter {
+    fn accesses_module_data(&self) -> bool {
+        false
+    }
+
+    fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
+        assert!(ctx.with_tick_data::<Counter, _>(|_, _| Ok(())).is_none());
+        WORLD_ONLY_STEPS.update(|steps| steps + 1);
+        ctx.events.push(GameEvent::new("world_only", Value::Null));
+        Ok(())
+    }
+}
+
 fn fixture(modules: &[&str]) -> (SystemExecutor, GameState) {
+    fixture_with_validation(modules, false)
+}
+
+fn fixture_with_validation(modules: &[&str], validators: bool) -> (SystemExecutor, GameState) {
     let mut registry = SystemRegistry::default();
-    for module in ["native", "portable"] {
+    for module in ["native", "portable", "world_only"] {
         registry
             .register(
                 SystemDescriptor {
@@ -76,10 +108,10 @@ fn fixture(modules: &[&str]) -> (SystemExecutor, GameState) {
                     requires: vec![],
                 },
                 move |_| {
-                    Ok(if module == "native" {
-                        Box::new(NativeCounter(false)) as Box<dyn ExecutableSystem>
-                    } else {
-                        Box::new(PortableCounter)
+                    Ok(match module {
+                        "native" => Box::new(NativeCounter(false)) as Box<dyn ExecutableSystem>,
+                        "portable" => Box::new(PortableCounter),
+                        _ => Box::new(WorldOnlyCounter),
                     })
                 },
             )
@@ -109,9 +141,15 @@ fn fixture(modules: &[&str]) -> (SystemExecutor, GameState) {
             diagnostics: |_| Value::Null,
         })
         .unwrap();
-    registry
-        .register_tick_data("fixture.native", read, write)
-        .unwrap();
+    if validators {
+        registry
+            .register_tick_data_with_validation("fixture.native", read, write, validate)
+            .unwrap();
+    } else {
+        registry
+            .register_tick_data("fixture.native", read, write)
+            .unwrap();
+    }
     assert!(
         registry
             .register_tick_data("fixture.native", read, write)
@@ -174,6 +212,53 @@ fn portable_interleaving_sees_native_edits_and_native_reload_sees_portable_edits
         .unwrap();
     assert_eq!(game.module_data["counter"], json!([0, 1, 2, 3]));
     assert_eq!(CODECS.get(), (2, 2));
+}
+
+#[test]
+fn world_only_interleaves_keep_validated_native_values_private_until_publication() {
+    let modules = ["native", "world_only", "native", "world_only"];
+    for (validators, expected) in [(true, (1, 1)), (false, (2, 2))] {
+        CODECS.set((0, 0));
+        WORLD_ONLY_STEPS.set(0);
+        let (mut executor, mut game) = fixture_with_validation(&modules, validators);
+        let mut events = vec![];
+        executor
+            .step(&mut game, &GameInput::default(), 1. / 60., &mut events)
+            .unwrap();
+        assert_eq!(game.module_data["counter"], json!([0, 1]));
+        assert_eq!(CODECS.get(), expected);
+        assert_eq!(WORLD_ONLY_STEPS.get(), 2);
+        assert!(events.iter().map(|event| event.name.as_str()).eq([
+            "count",
+            "world_only",
+            "count",
+            "world_only"
+        ]));
+    }
+}
+
+#[test]
+fn invalid_native_value_rejects_before_a_world_only_system_and_can_retry() {
+    WORLD_ONLY_STEPS.set(0);
+    let (mut executor, mut game) = fixture_with_validation(&["native", "world_only"], true);
+    let before = game.clone();
+    let mut events = vec![];
+    let invalid = GameInput {
+        actions: BTreeSet::from(["invalid_native".into()]),
+        ..Default::default()
+    };
+    let error = executor
+        .step(&mut game, &invalid, 1. / 60., &mut events)
+        .unwrap_err();
+    assert!(error.contains("fixture invalid native counter"));
+    assert_eq!(WORLD_ONLY_STEPS.get(), 0);
+    assert_eq!(game, before);
+    assert!(events.is_empty());
+    executor
+        .step(&mut game, &GameInput::default(), 1. / 60., &mut events)
+        .unwrap();
+    assert_eq!(game.module_data["counter"], json!([0]));
+    assert_eq!(WORLD_ONLY_STEPS.get(), 1);
 }
 
 #[test]
