@@ -3,8 +3,9 @@ use crate::{
     AuthoredScene, EcsWorld, GameEntity, PropertySchema, PropertyScope, PropertyType, ScriptContext,
 };
 pub use native_transform::TransformCodec;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -63,9 +64,18 @@ impl<'a> ComponentValidationContext<'a> {
 type SemanticValidator =
     Arc<dyn Fn(&GameEntity, &ComponentValidationContext<'_>) -> Result<(), String> + Send + Sync>;
 
+pub(crate) type NativeComponentValue = Arc<dyn Any + Send + Sync>;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RegisteredComponentCodec {
+    pub value_type: TypeId,
+    pub decode: fn(&Value) -> Option<NativeComponentValue>,
+}
+
 #[derive(Clone, Default)]
 pub struct ComponentRegistry {
     entries: BTreeMap<String, (ComponentSchema, Option<SemanticValidator>)>,
+    pub(crate) typed_codecs: BTreeMap<Arc<str>, RegisteredComponentCodec>,
 }
 impl ComponentRegistry {
     /// Core's mandatory native transform. Its wire field lives on WorldObject,
@@ -120,6 +130,40 @@ impl ComponentRegistry {
         self.entries.insert(schema.id.clone(), (schema, validator));
         Ok(())
     }
+    /// Register a native read projection of an installed component's JSON.
+    /// This does not change the schema or replace its exact JSON wire value.
+    /// The decoded value is a read-only projection and must depend only on the
+    /// supplied JSON. Snapshots can share it.
+    pub fn register_typed_codec<T: DeserializeOwned + Send + Sync + 'static>(
+        &mut self,
+        id: &str,
+    ) -> Result<(), String> {
+        if self.schema(id).is_none() {
+            return Err(format!("Typed component '{id}' has no registered schema"));
+        }
+        if self.typed_codecs.contains_key(id) {
+            return Err(format!("Component '{id}' already has a typed codec"));
+        }
+        let value_type = TypeId::of::<T>();
+        if self
+            .typed_codecs
+            .values()
+            .any(|codec| codec.value_type == value_type)
+        {
+            return Err(format!(
+                "A typed codec already uses the native type for '{id}'"
+            ));
+        }
+        self.typed_codecs.insert(
+            Arc::from(id),
+            RegisteredComponentCodec {
+                value_type,
+                decode: |wire| T::deserialize(wire).ok().map(|value| Arc::new(value) as _),
+            },
+        );
+        Ok(())
+    }
+
     pub fn schema(&self, id: &str) -> Option<&ComponentSchema> {
         self.entries.get(id).map(|(schema, _)| schema)
     }

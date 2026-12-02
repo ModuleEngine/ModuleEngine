@@ -2,6 +2,114 @@ use super::*;
 use crate::ArpgEvent as GameEvent;
 use std::sync::Arc;
 
+#[test]
+fn installed_actor_codec_drives_movement_and_keeps_authored_payload() {
+    use crate::queries::read_actor;
+    use std::borrow::Cow;
+
+    struct EditActor(u64);
+    impl ExecutableSystem for EditActor {
+        fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
+            let world = &mut ctx.game.world;
+            assert!(
+                matches!(read_actor(world, self.0), Some(Cow::Borrowed(actor)) if actor.speed > 0.)
+            );
+            world.component_mut(self.0, "actor").unwrap()["speed"] = json!(0.);
+            assert!(
+                matches!(read_actor(world, self.0), Some(Cow::Borrowed(actor)) if actor.speed == 0.)
+            );
+            Ok(())
+        }
+    }
+
+    let mut project = project_without_enemies();
+    let mut registry = super::registry();
+    let mut before =
+        GameSession::new_with_registry(project.clone(), WorldKind::Ecs, registry.clone()).unwrap();
+    let player = project
+        .scenes
+        .get_mut("arena")
+        .unwrap()
+        .objects
+        .iter_mut()
+        .find(|object| object.components.contains_key("player"))
+        .unwrap();
+    let id = player.object.id;
+    let authored = player.components.get_mut("actor").unwrap();
+    authored["Exact-Key"] = json!({"legacy":null,"mixed":[0,0.0,-0.0]});
+    let mut expected = authored.clone();
+    expected["speed"] = json!(0.);
+    const EDIT: &str = "fixture.actor_edit";
+    registry
+        .register(test_system_descriptor(EDIT), move |_| {
+            Ok(Box::new(EditActor(id)))
+        })
+        .unwrap();
+    append_test_system(&mut project, EDIT);
+    let edit = project.execution.stages.pop().unwrap();
+    let movement = project
+        .execution
+        .stages
+        .iter()
+        .position(|stage| {
+            stage
+                .nodes
+                .iter()
+                .any(|node| node.module == "game.movement")
+        })
+        .unwrap();
+    project.execution.stages.insert(movement, edit);
+
+    let mut edited = GameSession::new_with_registry(project, WorldKind::Ecs, registry).unwrap();
+    let prior = before
+        .state()
+        .world
+        .object(id)
+        .unwrap()
+        .transform
+        .translation;
+    assert!(
+        matches!(read_actor(&edited.state().world, id), Some(Cow::Borrowed(actor)) if actor.speed > 0.)
+    );
+    let fallback = EcsWorld::from_entities(edited.state().world.entities_snapshot()).unwrap();
+    assert!(matches!(read_actor(&fallback, id), Some(Cow::Owned(actor)) if actor.speed > 0.));
+
+    let input = ArpgInput {
+        movement: [1., 0.],
+        ..Default::default()
+    }
+    .into_input();
+    assert_eq!(before.step(1. / 60., &input).unwrap(), 1);
+    assert_eq!(edited.step(1. / 60., &input).unwrap(), 1);
+    assert_ne!(
+        before
+            .state()
+            .world
+            .object(id)
+            .unwrap()
+            .transform
+            .translation,
+        prior
+    );
+    assert_eq!(
+        edited
+            .state()
+            .world
+            .object(id)
+            .unwrap()
+            .transform
+            .translation,
+        prior
+    );
+    assert!(
+        matches!(read_actor(&edited.state().world, id), Some(Cow::Borrowed(actor)) if actor.speed == 0.)
+    );
+    assert!(crate::same_component_json(
+        edited.state().world.component(id, "actor"),
+        Some(&expected)
+    ));
+}
+
 fn arpg_events(session: &GameSession) -> Vec<GameEvent> {
     session
         .events()

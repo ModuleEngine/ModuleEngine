@@ -572,8 +572,21 @@ pub struct WorldRenderChanges {
     pub removed: Vec<u64>,
 }
 
-/// Canonical gameplay storage. Native object rows live in Bevy, and schema
-/// component columns keep their existing stable-ID keys and lossless JSON.
+use crate::component_schema::{NativeComponentValue, RegisteredComponentCodec};
+
+use std::any::TypeId;
+
+type Projection = std::sync::OnceLock<Option<NativeComponentValue>>;
+
+#[derive(Clone, Debug)]
+struct TypedColumn {
+    name: Arc<str>,
+    codec: RegisteredComponentCodec,
+    rows: BTreeMap<u64, Projection>,
+}
+
+/// Canonical gameplay storage. Native object rows live in Bevy. Schema columns
+/// keep exact JSON and, where registered, a derived native read projection.
 #[derive(Debug)]
 pub struct EcsWorld {
     rows: Arc<EcsRows>,
@@ -587,6 +600,8 @@ struct EcsRows {
     world: World,
     index: BTreeMap<u64, Entity>,
     components: BTreeMap<String, BTreeMap<u64, serde_json::Value>>,
+    typed_names: BTreeMap<Arc<str>, TypeId>,
+    typed: BTreeMap<TypeId, TypedColumn>,
     change_epoch: u64,
     render_writes: u64,
     render_removals: VecDeque<(u64, u64)>,
@@ -678,6 +693,7 @@ struct EntityRow {
     transform: Transform,
     lifetime: u64,
     components: BTreeMap<String, serde_json::Value>,
+    typed: Vec<(TypeId, Projection)>,
 }
 
 impl EntityRow {
@@ -687,7 +703,15 @@ impl EntityRow {
             data: ObjectData::from_object(object),
             lifetime: new_entity_lifetime(),
             components: BTreeMap::new(),
+            typed: Vec::new(),
         }
+    }
+
+    fn typed_mut(&mut self, key: TypeId) -> Option<&mut Projection> {
+        self.typed
+            .iter_mut()
+            .find(|(value_type, _)| *value_type == key)
+            .map(|(_, projection)| projection)
     }
 }
 
@@ -721,6 +745,8 @@ impl Clone for EcsRows {
             world,
             index,
             components: self.components.clone(),
+            typed_names: self.typed_names.clone(),
+            typed: self.typed.clone(),
             change_epoch: 0,
             render_writes: 0,
             render_removals: VecDeque::new(),
@@ -730,6 +756,42 @@ impl Clone for EcsRows {
 }
 
 impl EcsRows {
+    fn install_codecs(
+        &mut self,
+        codecs: impl Iterator<Item = (Arc<str>, RegisteredComponentCodec)>,
+    ) {
+        self.typed_names.clear();
+        self.typed = codecs
+            .map(|(name, codec)| {
+                let value_type = codec.value_type;
+                self.typed_names.insert(name.clone(), value_type);
+                let rows = self
+                    .components
+                    .get(name.as_ref())
+                    .into_iter()
+                    .flat_map(|column| column.keys())
+                    .map(|&id| (id, Projection::new()))
+                    .collect();
+                (value_type, TypedColumn { name, codec, rows })
+            })
+            .collect();
+    }
+
+    fn typed_column_mut(&mut self, name: &str) -> Option<&mut TypedColumn> {
+        self.typed.get_mut(self.typed_names.get(name)?)
+    }
+
+    fn put_typed_row(&mut self, id: u64, mut typed: Vec<(TypeId, Projection)>) {
+        for (value_type, column) in &mut self.typed {
+            if let Some(index) = typed.iter().position(|(key, _)| key == value_type) {
+                let (_, projection) = typed.swap_remove(index);
+                column.rows.insert(id, projection);
+            } else {
+                column.rows.remove(&id);
+            }
+        }
+    }
+
     fn mark_binding_changed(&mut self, id: u64, name: &str) {
         if RENDER_COMPONENTS.contains(&name) {
             self.render_writes += 1;
@@ -787,6 +849,11 @@ impl EcsRows {
             transform: *self.native::<Transform>(id)?,
             lifetime: self.native::<EntityLifetime>(id)?.0,
             components: self.components_for(id),
+            typed: self
+                .typed
+                .iter()
+                .filter_map(|(key, column)| column.rows.get(&id).map(|value| (*key, value.clone())))
+                .collect(),
         })
     }
 
@@ -798,10 +865,12 @@ impl EcsRows {
         debug_assert!(removed);
         self.record_removal(id);
         self.replace_components(id, BTreeMap::new());
+        self.put_typed_row(id, Vec::new());
         true
     }
 
     fn put_row(&mut self, id: u64, row: EntityRow) {
+        self.put_typed_row(id, row.typed);
         if let Some(previous) = self.native::<EntityLifetime>(id) {
             debug_assert_eq!(previous.0, row.lifetime);
             let old_data = self.native::<ObjectData>(id).unwrap();
@@ -1040,6 +1109,33 @@ impl EcsWorld {
         Ok(world)
     }
 
+    /// Construct a world whose registered components can be read natively.
+    /// Portable serialization still reads the canonical JSON columns.
+    pub fn from_entities_with_registry(
+        entities: Vec<crate::GameEntity>,
+        registry: &crate::ComponentRegistry,
+    ) -> Result<Self, String> {
+        let mut world = Self::from_entities(entities)?;
+        Arc::make_mut(&mut world.rows).install_codecs(
+            registry
+                .typed_codecs
+                .iter()
+                .map(|(name, codec)| (name.clone(), *codec)),
+        );
+        Ok(world)
+    }
+
+    /// A portable GameWorld packet carries values, not runtime codec registration.
+    pub(crate) fn inherit_typed_codecs(&mut self, previous: &Self) {
+        Arc::make_mut(&mut self.rows).install_codecs(
+            previous
+                .rows
+                .typed
+                .values()
+                .map(|column| (column.name.clone(), column.codec)),
+        );
+    }
+
     pub fn entity_ids(&self) -> impl Iterator<Item = u64> + '_ {
         let mut base = self.rows.index.keys().copied().peekable();
         let mut edits = self.staged.iter().flat_map(StagedRows::changes).peekable();
@@ -1261,6 +1357,32 @@ impl EcsWorld {
         }
     }
 
+    /// Borrow the registered native projection for the current world view.
+    /// An unregistered type, absent value or failed projection returns None.
+    /// Callers can use the ordinary JSON decoder in those cases.
+    pub fn typed_component<T: Send + Sync + 'static>(&self, id: u64) -> Option<&T> {
+        let value_type = TypeId::of::<T>();
+        let column = self.rows.typed.get(&value_type)?;
+        let projection = match self.edit(id) {
+            Some(edit) => {
+                &edit
+                    .as_ref()?
+                    .typed
+                    .iter()
+                    .find(|(key, _)| *key == value_type)?
+                    .1
+            }
+            None => column.rows.get(&id)?,
+        };
+        projection
+            .get_or_init(|| {
+                self.component(id, &column.name)
+                    .and_then(column.codec.decode)
+            })
+            .as_ref()?
+            .downcast_ref()
+    }
+
     /// Decode a live component. An absent component is a successful empty read.
     pub fn decode_component<'a, T: Deserialize<'a>>(
         &'a self,
@@ -1302,7 +1424,12 @@ impl EcsWorld {
     pub fn component_mut(&mut self, id: u64, name: &str) -> Option<&mut serde_json::Value> {
         if self.staged.is_some() {
             self.component(id, name)?;
-            return self.stage_row(id)?.components.get_mut(name);
+            let value_type = self.rows.typed_names.get(name).copied();
+            let row = self.stage_row(id)?;
+            if let Some(projection) = value_type.and_then(|key| row.typed_mut(key)) {
+                projection.take();
+            }
+            return row.components.get_mut(name);
         }
         // Check before potentially cloning a shared world or notifying render
         // extraction. For ordinary values in a unique world, the mutable
@@ -1312,6 +1439,12 @@ impl EcsWorld {
         }
         let rows = Arc::make_mut(&mut self.rows);
         rows.mark_binding_changed(id, name);
+        if let Some(projection) = rows
+            .typed_column_mut(name)
+            .and_then(|column| column.rows.get_mut(&id))
+        {
+            projection.take();
+        }
         rows.components.get_mut(name)?.get_mut(&id)
     }
 
@@ -1326,6 +1459,7 @@ impl EcsWorld {
     ) -> usize {
         let mut count = 0;
         if self.staged.is_some() {
+            let value_type = self.rows.typed_names.get(name).copied();
             for &id in ids {
                 if self.component(id, name).is_none() {
                     continue;
@@ -1336,6 +1470,9 @@ impl EcsWorld {
                     .unchecked_transforms
                     .insert(id);
                 let row = self.stage_row(id).unwrap();
+                if let Some(projection) = value_type.and_then(|key| row.typed_mut(key)) {
+                    projection.take();
+                }
                 edit(
                     id,
                     &mut row.transform,
@@ -1357,6 +1494,10 @@ impl EcsWorld {
             return 0;
         }
         let rows = Arc::make_mut(&mut self.rows);
+        let mut typed = rows
+            .typed_names
+            .get(name)
+            .and_then(|key| rows.typed.get_mut(key));
         let Some(column) = rows.components.get_mut(name) else {
             return 0;
         };
@@ -1365,6 +1506,9 @@ impl EcsWorld {
             let Some(component) = column.get_mut(&id) else {
                 continue;
             };
+            if let Some(projection) = typed.as_mut().and_then(|column| column.rows.get_mut(&id)) {
+                projection.take();
+            }
             let handle = rows.index[&id];
             if count == 0 {
                 // Record the batch before exposing its first mutable values.
@@ -1401,10 +1545,22 @@ impl EcsWorld {
             return Err("Component ID must be nonempty".into());
         }
         if self.staged.is_some() {
-            Ok(self.stage_row(id).unwrap().components.insert(name, value))
+            let key = self.rows.typed_names.get(name.as_str()).copied();
+            let row = self.stage_row(id).unwrap();
+            if let Some(key) = key {
+                if let Some(projection) = row.typed_mut(key) {
+                    projection.take();
+                } else {
+                    row.typed.push((key, Projection::new()));
+                }
+            }
+            Ok(row.components.insert(name, value))
         } else {
             let rows = Arc::make_mut(&mut self.rows);
             rows.mark_binding_changed(id, &name);
+            if let Some(column) = rows.typed_column_mut(name.as_str()) {
+                column.rows.insert(id, Projection::new());
+            }
             Ok(rows.components.entry(name).or_default().insert(id, value))
         }
     }
@@ -1412,10 +1568,18 @@ impl EcsWorld {
     pub fn remove_component(&mut self, id: u64, name: &str) -> Option<serde_json::Value> {
         self.component(id, name)?;
         if self.staged.is_some() {
-            return self.stage_row(id)?.components.remove(name);
+            let value_type = self.rows.typed_names.get(name).copied();
+            let row = self.stage_row(id)?;
+            if let Some(value_type) = value_type {
+                row.typed.retain(|(key, _)| *key != value_type);
+            }
+            return row.components.remove(name);
         }
         let rows = Arc::make_mut(&mut self.rows);
         rows.mark_binding_changed(id, name);
+        if let Some(column) = rows.typed_column_mut(name) {
+            column.rows.remove(&id);
+        }
         let components = &mut rows.components;
         let column = components.get_mut(name)?;
         let removed = column.remove(&id);
@@ -1474,6 +1638,7 @@ impl EcsWorld {
                 lifetime: self.lifetime(id).unwrap(),
                 transform: entity.object.transform,
                 components: BTreeMap::new(),
+                typed: Vec::new(),
             },
             None => EntityRow::new(entity.object.clone()),
         };
@@ -1481,6 +1646,13 @@ impl EcsWorld {
         row.data.color = entity.object.color;
         row.data.references = entity.references;
         row.components = entity.components;
+        row.typed = self
+            .rows
+            .typed_names
+            .iter()
+            .filter(|(name, _)| row.components.contains_key(name.as_ref()))
+            .map(|(_, &key)| (key, Projection::new()))
+            .collect();
         if let Some(staged) = &mut self.staged {
             staged.edits.insert(id, Some(row));
             staged.mark_transforms_checked();
@@ -1574,6 +1746,9 @@ impl EcsWorld {
             }
             rows.advance_removals();
             rows.components.clear();
+            for column in rows.typed.values_mut() {
+                column.rows.clear();
+            }
         }
     }
     /// Build the built-in demo with its original motion.
@@ -1872,6 +2047,126 @@ mod tests {
                 .collect(),
             references: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn typed_projection_preserves_wire_values_and_follows_the_active_tick() {
+        #[derive(serde::Deserialize)]
+        struct Actor {
+            speed: f32,
+        }
+        const ACTOR: &str = "actor";
+        let mut registry = crate::ComponentRegistry::default();
+        assert!(registry.register_typed_codec::<Actor>(ACTOR).is_err());
+        registry
+            .register(crate::ComponentSchema {
+                id: ACTOR.into(),
+                owner_module: "example.rules".into(),
+                version: "1".into(),
+                label: "Actor".into(),
+                defaults: serde_json::json!({}),
+                fields: Vec::new(),
+                requires_modules: Vec::new(),
+                requires_components: Vec::new(),
+            })
+            .unwrap();
+        let schema = serde_json::to_vec(registry.schema(ACTOR).unwrap()).unwrap();
+        registry.register_typed_codec::<Actor>(ACTOR).unwrap();
+        assert!(registry.register_typed_codec::<String>(ACTOR).is_err());
+        assert_eq!(
+            serde_json::to_vec(registry.schema(ACTOR).unwrap()).unwrap(),
+            schema
+        );
+
+        let payload = serde_json::from_str(
+            r#"{"Exact-Key":{"0":null,"a.b":18446744073709551615},"list":[0,0.0,-0.0],"speed":0.1}"#,
+        ).unwrap();
+        let opaque = serde_json::json!({"keep":null});
+        let rows = vec![
+            entity(1, None, &[(ACTOR, payload), ("actor.Other", opaque)]),
+            entity(2, None, &[(ACTOR, serde_json::Value::Null)]),
+            entity(3, None, &[]),
+        ];
+        let before = serde_json::to_vec(&rows).unwrap();
+        let mut world = EcsWorld::from_entities_with_registry(rows, &registry).unwrap();
+        let speed = |world: &EcsWorld| world.typed_component::<Actor>(1).unwrap().speed;
+        assert!(world.typed_component::<String>(1).is_none());
+        assert_eq!(speed(&world), 0.1);
+        assert_eq!(speed(&world), 0.1);
+        assert!(world.typed_component::<Actor>(2).is_none());
+        assert_eq!(world.component(2, ACTOR), Some(&serde_json::Value::Null));
+        assert!(world.component(3, ACTOR).is_none());
+        assert!(world.decode_component::<Actor>(2, ACTOR).is_err());
+        assert_eq!(world.malformed_component_reads(), 1);
+        assert_eq!(
+            serde_json::to_vec(&world.entities_snapshot()).unwrap(),
+            before
+        );
+
+        // Both direct and staged mutable-reference entry points invalidate the
+        // projection before the caller can change the JSON.
+        world.component_mut(1, ACTOR).unwrap()["speed"] = serde_json::json!(1.5);
+        assert_eq!(speed(&world), 1.5);
+        let mut edited = world.entity(1).unwrap();
+        edited.components.get_mut(ACTOR).unwrap()["speed"] = serde_json::json!(2.5);
+        world.edit_transforms_with_component(&[1], ACTOR, |_, _, value| {
+            value["speed"] = serde_json::json!(2.5);
+        });
+        assert_eq!(speed(&world), 2.5);
+        assert_eq!(world.entity(1).unwrap(), edited);
+
+        let accepted = world.checkpoint_tick(true);
+        world.transform_mut(1).unwrap().translation[0] = 2.;
+        assert_eq!(speed(&world), 2.5);
+        assert!(std::ptr::eq(
+            accepted.typed_component::<Actor>(1).unwrap(),
+            world.typed_component::<Actor>(1).unwrap(),
+        ));
+        world.component_mut(1, ACTOR).unwrap()["speed"] = serde_json::json!(3.5);
+        assert_eq!(speed(&world), 3.5);
+        let staged = world.checkpoint_tick(false);
+        world.edit_transforms_with_component(&[1], ACTOR, |_, _, value| {
+            value["speed"] = serde_json::json!(4.5);
+        });
+        assert_eq!(speed(&world), 4.5);
+        world = staged;
+        assert_eq!(speed(&world), 3.5);
+        world = accepted;
+        assert_eq!(speed(&world), 2.5);
+
+        let accepted = world.checkpoint_tick(true);
+        let life = world.lifetime(1);
+        assert!(world.remove_component(1, ACTOR).is_some());
+        assert!(world.typed_component::<Actor>(1).is_none());
+        world
+            .insert_component(1, ACTOR, serde_json::json!({"speed":5.5}))
+            .unwrap();
+        assert_eq!(speed(&world), 5.5);
+        world.upsert_entity(edited.clone()).unwrap();
+        world.finish_tick(accepted);
+        assert_eq!(world.lifetime(1), life);
+        assert_eq!(speed(&world), 2.5);
+        assert_eq!(world.entity(1).unwrap(), edited);
+
+        world
+            .apply_commands(&[WorldCommand::Remove { id: 1 }])
+            .unwrap();
+        edited.components.get_mut(ACTOR).unwrap()["speed"] = serde_json::json!(6.5);
+        world.upsert_entity(edited).unwrap();
+        assert_ne!(world.lifetime(1), life);
+        assert_eq!(speed(&world), 6.5);
+        let edited = world.entity(1).unwrap();
+        world.clear();
+        assert!(world.is_empty());
+        assert!(world.typed_component::<Actor>(1).is_none());
+        world.upsert_entity(edited).unwrap();
+        assert_eq!(speed(&world), 6.5);
+
+        let mut portable = EcsWorld::from_entities(world.entities_snapshot()).unwrap();
+        assert!(portable.typed_component::<Actor>(1).is_none());
+        portable.inherit_typed_codecs(&world);
+        assert_eq!(speed(&portable), 6.5);
+        assert_eq!(portable, world);
     }
 
     #[test]
