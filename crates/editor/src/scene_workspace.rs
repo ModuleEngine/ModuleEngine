@@ -198,9 +198,7 @@ impl Editor {
         };
         let preview = self.game_workbench.preview_host.as_ref().unwrap();
         let mut objects = preview.session.world_objects();
-        view.set_physics_available(module_engine_physics_rapier::is_scheduled(
-            &preview.session.project().execution,
-        ));
+        view.set_physics_provider(preview.physics_provider());
         let selection = self.scene_selection().map(|(_, id)| id);
         view.set_render_revision(
             self.game_workbench

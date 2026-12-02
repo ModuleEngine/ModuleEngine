@@ -10,6 +10,7 @@ default = ["arpg", "puzzle", "g1"]
 arpg = ["dep:module-engine-arpg", "dep:module-engine-two-arenas", "module-engine-player/arpg"]
 puzzle = ["dep:module-engine-project-puzzle", "module-engine-player/puzzle"]
 g1 = ["dep:module-engine-g1", "module-engine-player/g1"]
+rapier-physics = ["module-engine-player/rapier-physics", "module-engine-player/physics-debug-draw"]
 verification = ["module-engine-two-arenas?/verification", "module-engine-project-puzzle?/verification", "module-engine-g1?/verification"]
 
 [dependencies]

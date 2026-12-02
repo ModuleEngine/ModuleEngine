@@ -33,9 +33,13 @@ pub fn authoring() -> &'static AuthoringRegistry {
         let mut context = module_engine_player::InstallContext::Authoring(&mut registry);
         #[cfg(not(any(feature = "arpg", feature = "puzzle", feature = "g1")))]
         let _ = &mut registry;
-        #[cfg(feature = "arpg")]
+        #[cfg(all(feature = "arpg", feature = "rapier-physics"))]
         context
             .install_authoring(two_arenas::authoring::install)
+            .expect("Unique example registrations");
+        #[cfg(all(feature = "arpg", not(feature = "rapier-physics")))]
+        context
+            .install_authoring(two_arenas::authoring::install_without_physics)
             .expect("Unique example registrations");
         #[cfg(feature = "puzzle")]
         context

@@ -58,6 +58,15 @@
     "snapshot_artifacts": ["outputs/verification", "outputs/r15"],
     "steps": [["python", "-B", "scripts/verify.py", "--profile", "module-parity", "--output-root", "outputs/verification"]]
   },
+  "mf21-editor-no-physics": {
+    "group": "gpu",
+    "timeout_seconds": 3600,
+    "artifacts": ["editor-no-physics/ModuleEngine.exe", "editor-no-physics/build.json", "editor-no-physics/two-arenas.json"],
+    "steps": [
+      ["python", "-B", "scripts/ci_workspace_tests.py", "--check-physics-free-editor"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf21-editor-no-physics.ps1", "-Artifacts", "{artifacts}"]
+    ]
+  },
   "r5-materials": {
     "group": "gpu",
     "timeout_seconds": 7200,

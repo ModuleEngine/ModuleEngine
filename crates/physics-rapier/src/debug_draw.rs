@@ -1,20 +1,12 @@
 use crate::simulation::Space;
-use module_engine_core::EcsWorld;
+use module_engine_core::{DebugLine, DebugLineKind, EcsWorld, PhysicsDebugDraw};
 use rapier3d::prelude::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DebugLineKind {
-    Body,
-    Collider,
-    Sensor,
-    Joint,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DebugLine {
-    pub start: [f32; 3],
-    pub end: [f32; 3],
-    pub kind: DebugLineKind,
+pub(crate) struct RapierDebugDraw;
+impl PhysicsDebugDraw for RapierDebugDraw {
+    fn lines(&self, world: &EcsWorld) -> Result<Vec<DebugLine>, String> {
+        debug_lines(world)
+    }
 }
 
 #[derive(Default)]
