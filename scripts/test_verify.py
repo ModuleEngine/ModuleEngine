@@ -87,7 +87,7 @@ class RegistryTests(Fixture):
         self.assertCountEqual(actual, registered, "Every real #[ignore] needs a purpose and profile/exclusion decision")
 
     def test_profiles_are_explicit_and_native_never_leaks_into_quick_contracts(self):
-        self.assertEqual(set(self.data["profiles"]), {"quick", "contracts", "clippy", "native", "native-tools", "package", "render"})
+        self.assertEqual(set(self.data["profiles"]), {"quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu"})
         for name in ["quick", "contracts"]:
             chosen = verify.plan(self.data, self.steps, name)["steps"]
             self.assertTrue(chosen)
@@ -96,11 +96,11 @@ class RegistryTests(Fixture):
         render = verify.plan(self.data, self.steps, "render")["steps"]
         self.assertEqual([s["id"] for s in render if s.get("ignored")], ["r23-host-vulkan"])
         self.assertEqual({s["id"] for s in ignored if s.get("excluded")}, {
-            "fixture-emitter", "catchup-diagnostic", "g1-team-palette", "audio-loopback", "native-dialogs", "g1-cpu-timing",
+            "fixture-emitter", "catchup-diagnostic", "g1-team-palette", "audio-loopback", "native-dialogs",
             "render-settings-history", "custom-player-settings", "custom-player-settings-rollback", "custom-player-settings-stale",
             "native-window-icons", "native-window-z-order", "native-window-acquire-recovery",
-            "r12-existing-game-roundtrip", "r12-player-stable-id-ipc", "r14-s3-tick-cost", "r15-event-replay",
-            "r16-s3-vulkan", "r19-s3-motion-update-cost", "r71-gltf-playback",
+            "r12-existing-game-roundtrip", "r12-player-stable-id-ipc", "r15-event-replay",
+            "r16-s3-vulkan", "r71-gltf-playback",
             "r61-custom-physics", "r61-s2-physics",
         })
         self.assertEqual(len(verify.plan(self.data, self.steps, "native")["steps"]), 5)
@@ -111,6 +111,31 @@ class RegistryTests(Fixture):
         editor_tests = [s for s in self.data["steps"] if s.get("package") == "module-engine-editor"]
         self.assertTrue(editor_tests)
         self.assertTrue(all("verification" in s.get("features", []) for s in editor_tests))
+
+    def test_perf_cpu_selects_only_exact_native_release_probes(self):
+        ids = ["r14-s3-tick-cost", "r19-s3-motion-update-cost", "g1-cpu-timing"]
+        for system in ("windows", "linux"):
+            chosen = verify.plan(self.data, self.steps, "perf-cpu", system)["steps"]
+            self.assertEqual([step["id"] for step in chosen], ids)
+            self.assertTrue(all(step["release"] and step["ignored"] and step["exact"]
+                                and step["status"] == "planned" and step["perf_metrics"]
+                                for step in chosen))
+        for name in set(self.data["profiles"]) - {"perf-cpu"}:
+            self.assertTrue(set(ids).isdisjoint(self.data["profiles"][name]["steps"]))
+
+    def test_performance_markers_must_match_the_complete_registered_inventory(self):
+        step = {"id": "probe", "perf_metrics": {"mean_us": "blocking", "p95_us": "tracked"}}
+        mean = "MODULEENGINE_PERF\tprobe\tmean_us\t2.5\n"
+        tail = "MODULEENGINE_PERF\tprobe\tp95_us\t3.5\n"
+        self.assertEqual(verify.performance_metrics("other log\n" + mean + tail, step),
+                         {"mean_us": 2.5, "p95_us": 3.5})
+        for text in ("", mean, mean * 2 + tail, mean + tail.replace("p95_us", "extra_us"),
+                     mean + tail.replace("\tprobe\t", "\tother\t"),
+                     mean + tail.replace("3.5", "nan"), mean + tail.replace("3.5", "inf"),
+                     mean + tail.replace("3.5", "0"), mean + tail.replace("3.5", "text"),
+                     mean + tail.replace("3.5", "3.5\tbad")):
+            with self.subTest(text=text), self.assertRaises(verify.VerificationError):
+                verify.performance_metrics(text, step)
 
     def test_windows_only_is_an_explicit_linux_skip(self):
         chosen = verify.plan(self.data, self.steps, "native", "linux")["steps"]

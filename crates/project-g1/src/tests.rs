@@ -1057,10 +1057,20 @@ fn diagnostic_long_attempt_and_idle_cpu_cost() {
     }
     assert_eq!(profile(session.state()).unwrap(), before);
     assert_eq!(before.campaign.attempt().unwrap().history.undo_len(), 1000);
+    let moves = statistics(&move_cost);
+    let idle = statistics(&idle_cost);
     println!(
         "{}",
-        json!({"diagnostic":"g1-source-cpu-only","debug_assertions":cfg!(debug_assertions),"world":"Ecs","successful_moves":1000,"profile_json_bytes":serde_json::to_vec(&before).unwrap().len(),"moves":statistics(&move_cost),"idle_after_1000_moves":statistics(&idle_cost)})
+        json!({"diagnostic":"g1-source-cpu-only","debug_assertions":cfg!(debug_assertions),"world":"Ecs","successful_moves":1000,"profile_json_bytes":serde_json::to_vec(&before).unwrap().len(),"moves":moves,"idle_after_1000_moves":idle})
     );
+    for (phase, stats) in [("moves", moves), ("idle_after_1000_moves", idle)] {
+        for metric in ["mean_ms", "p95_ms"] {
+            println!(
+                "MODULEENGINE_PERF\tg1-cpu-timing\t{phase}/{metric}\t{}",
+                stats[metric]
+            );
+        }
+    }
 }
 
 #[test]

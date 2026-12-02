@@ -85,6 +85,16 @@ def validate(report):
         skipped = step.get("test_skips", {})
         if not isinstance(skipped, dict) or any(not isinstance(reason, str) or not reason for reason in skipped.values()):
             fail("Invalid per-test capability skips")
+        metrics = step.get("metrics", {})
+        try:
+            valid_metrics = isinstance(metrics, dict) and all(
+                type(value) in (int, float) and math.isfinite(value) and value > 0
+                for value in metrics.values()
+            )
+        except OverflowError:
+            valid_metrics = False
+        if not valid_metrics:
+            fail("Invalid performance timings")
     for command in report["commands"]:
         if not isinstance(command, dict):
             fail("Invalid command")
@@ -177,6 +187,8 @@ def summarize(path, report, excerpts=False, max_chars=6000, excerpt_chars=1000):
         if step["status"] == "passed":
             for test, reason in step.get("test_skips", {}).items():
                 chunks.append("Test skipped: %s | %s" % (short(test), short(reason)))
+            for metric, value in sorted(step.get("metrics", {}).items()):
+                chunks.append("Timing %s / %s: %.6g" % (short(step["id"]), short(metric), value))
     for index, command in command_details:
         chunk = "Command %d: exit=%s | timeout_seconds=%s | error=%s" % (
             index, command["exit_code"], command["timeout_seconds"], short(command.get("error", "none")))

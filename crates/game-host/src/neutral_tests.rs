@@ -91,18 +91,27 @@ fn r14_s3_tick_cost() {
             }
             let summarize = |mut samples: Vec<f64>| {
                 samples.sort_by(f64::total_cmp);
-                format!(
-                    "{:.3}/{:.3}",
+                (
                     samples.iter().sum::<f64>() / samples.len() as f64,
-                    samples[227]
+                    samples[227],
                 )
             };
+            let (tick_mean, tick_p95) = summarize(session_us);
+            let (host_mean, host_p95) = summarize(host_us);
+            let writes = if writes { 2 } else { 0 };
             println!(
-                "{count:>5} entities, {} writes: fixed tick {} us, GameHost::step {} us (mean/p95)",
-                if writes { 2 } else { 0 },
-                summarize(session_us),
-                summarize(host_us),
+                "{count:>5} entities, {writes} writes: fixed tick {tick_mean:.3}/{tick_p95:.3} us, GameHost::step {host_mean:.3}/{host_p95:.3} us (mean/p95)"
             );
+            for (metric, value) in [
+                ("fixed_tick/mean_us", tick_mean),
+                ("fixed_tick/p95_us", tick_p95),
+                ("host_step/mean_us", host_mean),
+                ("host_step/p95_us", host_p95),
+            ] {
+                println!(
+                    "MODULEENGINE_PERF\tr14-s3-tick-cost\t{count}e-{writes}w/{metric}\t{value}"
+                );
+            }
         }
     }
 }
