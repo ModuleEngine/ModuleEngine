@@ -9,6 +9,7 @@ pub(crate) struct NativeTickValue<T: Send + Sync + 'static>(pub T);
 
 type Conversion = Arc<dyn Fn(&mut GameState, &mut World) -> Result<(), String> + Send + Sync>;
 type NativeValidation = Arc<dyn Fn(&World) -> Result<(), String> + Send + Sync>;
+type ValidateValue<T> = fn(&T) -> Result<(), String>;
 
 #[derive(Clone)]
 pub(crate) struct TickDataContract {
@@ -22,7 +23,7 @@ impl TickDataContract {
     pub(crate) fn new<T: Send + Sync + 'static>(
         read: fn(&GameState) -> Result<T, String>,
         write: fn(T, &mut GameState) -> Result<(), String>,
-        validate: Option<fn(&T) -> Result<(), String>>,
+        validate: Option<ValidateValue<T>>,
     ) -> Self {
         Self {
             type_id: std::any::TypeId::of::<T>(),
