@@ -52,10 +52,11 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
     systems::register_arpg_systems(registry);
     install_project_contracts(registry)?;
     registry.register_game_contribution(host_contribution())?;
-    registry.register_tick_data(
+    registry.register_tick_data_with_validation(
         "arpg.presentation",
         state::prepare_frame,
         state::publish_frame,
+        state::validate_frame,
     )?;
     registry.register_presentation_scope(
         "arpg.presentation",

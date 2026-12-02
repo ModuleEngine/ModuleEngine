@@ -268,11 +268,19 @@ impl<'a> SystemContext<'a> {
 /// A compiled source module. State is explicit, owned by the executor, and can
 /// survive a compatible implementation replacement without restarting Play.
 pub trait ExecutableSystem: Send {
-    /// Opt into one installed native tick-data contract. Other systems receive
-    /// the portable snapshot, including edits made by preceding native nodes.
+    /// Opt into one installed native tick-data contract. Systems that access
+    /// portable module data receive edits made by preceding native nodes.
     fn tick_data_contribution(&self) -> Option<&str> {
         None
     }
+
+    /// Return false only if initialization and stepping never inspect or edit
+    /// GameState::module_data, including through serialization of GameWorld.
+    /// Native data with a validator can then stay private to its owner.
+    fn accesses_module_data(&self) -> bool {
+        true
+    }
+
     fn initialize(
         &mut self,
         _context: &mut SystemContext<'_>,
@@ -358,7 +366,30 @@ impl SystemRegistry {
         read: fn(&GameState) -> Result<T, String>,
         write: fn(T, &mut GameState) -> Result<(), String>,
     ) -> Result<(), String> {
-        let contract = TickDataContract::new(read, write);
+        self.register_tick_contract(contribution, TickDataContract::new(read, write, None))
+    }
+
+    /// Allow a validated native value to survive a system that does not
+    /// access module data. Validation must cover all possible publication
+    /// failures so rejection happens before running that system.
+    pub fn register_tick_data_with_validation<T: Send + Sync + 'static>(
+        &mut self,
+        contribution: &str,
+        read: fn(&GameState) -> Result<T, String>,
+        write: fn(T, &mut GameState) -> Result<(), String>,
+        validate: fn(&T) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.register_tick_contract(
+            contribution,
+            TickDataContract::new(read, write, Some(validate)),
+        )
+    }
+
+    fn register_tick_contract(
+        &mut self,
+        contribution: &str,
+        contract: TickDataContract,
+    ) -> Result<(), String> {
         if !self.game_contributions.contains_key(contribution)
             || self.tick_data.contains_key(contribution)
             || self
@@ -845,10 +876,13 @@ impl ScheduledTick {
             &mut self.physics,
             &mut self.states[index],
         )?;
-        self.tick_data.boundary(
-            system.implementation.tick_data_contribution(),
-            &mut self.game,
-        )?;
+        let participant = system.implementation.tick_data_contribution();
+        let native_access = participant.is_some();
+        if !native_access && !system.implementation.accesses_module_data() {
+            self.tick_data.validate_without_publish(&mut self.game)?;
+        } else {
+            self.tick_data.boundary(participant, &mut self.game)?;
+        }
         self.entered = index + 1;
         let mut ctx = SystemContext {
             game: &mut self.game,
@@ -858,7 +892,11 @@ impl ScheduledTick {
             input: &self.input,
             bindings: &system.node.bindings,
             physics: Some(&mut self.physics),
-            tick_data: self.tick_data.world.as_mut(),
+            tick_data: if native_access {
+                self.tick_data.world.as_mut()
+            } else {
+                None
+            },
         };
         if !system.initialized {
             let retained = system.preserve_on_initialize.then(|| system.state.clone());

@@ -165,8 +165,7 @@ pub(crate) fn read_frame(game: &GameState) -> Result<ArpgFrame, String> {
         || Ok(ArpgFrame::default()),
         |value| {
             use module_engine_core::hot_path_probe::{Site, sample};
-            let value = sample(Site::ArpgFrameClone, || value.clone());
-            sample(Site::ArpgFrameDecode, || serde_json::from_value(value))
+            sample(Site::ArpgFrameDecode, || ArpgFrame::deserialize(value))
                 .map_err(|error| format!("Invalid {FRAME_KEY}: {error}"))
         },
     )
@@ -183,9 +182,9 @@ pub(crate) fn prepare_frame(game: &GameState) -> Result<ArpgFrame, String> {
     Ok(frame)
 }
 
-pub(crate) fn publish_frame(frame: ArpgFrame, game: &mut GameState) -> Result<(), String> {
+pub(crate) fn validate_frame(frame: &ArpgFrame) -> Result<(), String> {
     // serde_json represents non-finite floats as null. Reject them before
-    // publication so the typed path preserves the portable validator's check.
+    // publication or before letting a world-only system run.
     let finite = frame.intentions.values().all(|intent| {
         intent
             .movement
@@ -220,6 +219,11 @@ pub(crate) fn publish_frame(frame: ArpgFrame, game: &mut GameState) -> Result<()
     if !finite {
         return Err(format!("Invalid {FRAME_KEY}: non-finite frame value"));
     }
+    Ok(())
+}
+
+pub(crate) fn publish_frame(frame: ArpgFrame, game: &mut GameState) -> Result<(), String> {
+    validate_frame(&frame)?;
     game.set_arpg(frame)
 }
 

@@ -114,6 +114,33 @@ source configuration. Warming a pipeline does not select that candidate. Async
 factory calls own separate devices, so preparation cannot reconfigure the active
 wrapper. Backend counters report actual work; unavailable counters stay zero.
 
+<a id="native-module-data"></a>
+
+## Native module data during a fixed tick
+
+A contribution with registered tick data prepares one typed value for its
+native systems. Before a system reads or writes portable module data, Core
+publishes the current value as JSON. If that system edits it, the next native
+consumer prepares a new value from its edits. Replacement initialization
+also receives current portable data. Accepted snapshots expose the same
+`GameState::module_data` wire format.
+
+A contract registered with `register_tick_data_with_validation` can retain its
+typed value across implementations that return false from `accesses_module_data`.
+Core validates the native value before running such a system. The validator
+must cover every possible failure from deferring publication. The intervening
+system has no access to the native value and must avoid observing or changing
+`module_data`, including by converting the whole GameWorld into a portable
+resource. Default systems and contracts without this validator use the
+portable boundary. On acceptance Core publishes the value. On rejection it
+restores the previous world, module data, events and system state.
+
+The stock Rapier step operates on ECS components and transforms. Custom Rust
+exchanges ECS data, input, events and its own script state. The ARPG frame
+therefore stays typed across both systems while their world/event changes
+remain visible to later nodes. Final presentation still reads the accepted
+frame as portable data, with deserialization borrowing the JSON value.
+
 ## Fixed simulation and interpolated presentation
 
 Interactive gameplay keeps its authoritative fixed 1/60-second step. Host retains

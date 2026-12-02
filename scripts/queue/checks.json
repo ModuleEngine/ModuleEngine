@@ -150,6 +150,19 @@
       ["python", "-I", "-B", "scripts/mf_hot_path.py", "--editor", "{artifacts}/module-engine-editor.exe", "--output", "{artifacts}"]
     ]
   },
+  "mf-arpg-frame-contracts": {
+    "group": "gpu",
+    "timeout_seconds": 2700,
+    "artifacts": ["core.log", "arpg.log", "bridge.log"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-arpg-frame-contracts.ps1", "-Artifacts", "{artifacts}"]]
+  },
+  "mf-arpg-frame-ab": {
+    "group": "gpu",
+    "timeout_seconds": 6200,
+    "render": "offscreen",
+    "artifacts": ["ab/comparison.json"],
+    "steps": [["python", "-B", "scripts/mf_arpg_frame_ab.py", "--baseline", "6f111a86f9faf9274f55818e1d8b1094c8276e1e", "--output", "{artifacts}/ab"]]
+  },
   "mf-physics-probe": {
     "group": "gpu",
     "timeout_seconds": 4500,

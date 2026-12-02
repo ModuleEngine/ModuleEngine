@@ -8,18 +8,21 @@ use std::sync::Arc;
 pub(crate) struct NativeTickValue<T: Send + Sync + 'static>(pub T);
 
 type Conversion = Arc<dyn Fn(&mut GameState, &mut World) -> Result<(), String> + Send + Sync>;
+type NativeValidation = Arc<dyn Fn(&World) -> Result<(), String> + Send + Sync>;
 
 #[derive(Clone)]
 pub(crate) struct TickDataContract {
     pub(crate) type_id: std::any::TypeId,
     read: Conversion,
     write: Conversion,
+    validate: Option<NativeValidation>,
 }
 
 impl TickDataContract {
     pub(crate) fn new<T: Send + Sync + 'static>(
         read: fn(&GameState) -> Result<T, String>,
         write: fn(T, &mut GameState) -> Result<(), String>,
+        validate: Option<fn(&T) -> Result<(), String>>,
     ) -> Self {
         Self {
             type_id: std::any::TypeId::of::<T>(),
@@ -33,12 +36,21 @@ impl TickDataContract {
                     .ok_or("Missing native tick data")?;
                 write(value.0, game)
             }),
+            validate: validate.map(|validate| {
+                Arc::new(move |world: &World| {
+                    let value = world
+                        .get_resource::<NativeTickValue<T>>()
+                        .ok_or("Missing native tick data")?;
+                    validate(&value.0)
+                }) as NativeValidation
+            }),
         }
     }
 }
 
-/// No value survives an accepted or rejected tick. A foreign system always
-/// receives portable data, and its edits are decoded before native reuse.
+/// No value survives an accepted or rejected tick. A portable observer
+/// receives current data, and its edits are decoded before native reuse.
+/// A system that leaves module data alone can run after native validation.
 #[derive(Default)]
 pub(crate) struct TickData {
     pub(crate) world: Option<World>,
@@ -86,6 +98,16 @@ impl TickData {
         }
         if let Some(id) = participant {
             self.enter(id, game)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_without_publish(&mut self, game: &mut GameState) -> Result<(), String> {
+        for id in &self.active {
+            let Some(validate) = &self.contracts[id].validate else {
+                return self.boundary(None, game);
+            };
+            validate(self.world.as_ref().expect("Active tick data has a world"))?;
         }
         Ok(())
     }

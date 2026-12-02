@@ -379,6 +379,11 @@ struct RustSystem {
     active_components: BTreeSet<String>,
 }
 impl ExecutableSystem for RustSystem {
+    fn accesses_module_data(&self) -> bool {
+        // Custom receives ECS data, input, events and its own script state.
+        false
+    }
+
     fn initialize(
         &mut self,
         _ctx: &mut SystemContext<'_>,
