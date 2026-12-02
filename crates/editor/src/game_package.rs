@@ -1327,8 +1327,24 @@ mod tests {
             loaded.document,
         );
 
+        let mut configured_physics = crate::game_templates::demo_document();
+        let game = configured_physics.game.as_mut().unwrap();
+        let scene = game.scenes.get_mut(&game.entry_scene).unwrap();
+        let block = scene
+            .objects
+            .iter_mut()
+            .find(|object| object.components.contains_key("physics.collider"))
+            .expect("Two Arenas template has a wall collider");
+        block.components.insert(
+            "physics.rigid_body".into(),
+            serde_json::json!({"kind": "fixed", "Future.Body": {"Exact-Key": null}}),
+        );
+        block.components.get_mut("physics.collider").unwrap()["Future.Shape"] =
+            serde_json::json!({"Nested.Key": [null, 1.0]});
+
         for (label, document) in [
             ("G1 Crate Garden", crate::game_templates::g1_document()),
+            ("G2 exact physics payloads", configured_physics),
             (
                 "G2 Two Arenas baseline",
                 crate::game_templates::demo_document(),

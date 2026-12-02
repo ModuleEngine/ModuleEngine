@@ -68,10 +68,20 @@ and camera while editing, including while Game has a separate Play copy.
 Bevy and the Core journal retain ownership of entity identity, components and
 transforms. Each session has its own Rapier solver, stepped once per accepted
 60 Hz tick in the authored order. Dynamic poses are written through the ECS
-journal. Rapier handles and contact history stay in the solver. Rejection at
-any later system, including a commit hook, restores the previous solver,
-world and events. A scene transition, Restart or Stop ends the previous
-solver's lifetime. Rapier is built with `enhanced-determinism`. Stable
+journal. The solver reads rigid bodies and colliders from typed projections
+of their exact authored JSON. An edit replaces the projection for that
+value, and the same tick reads the edited value. The joint input uses JSON.
+Rapier handles and contact history stay in the solver.
+
+Rejection at any later system, including a commit hook, restores the
+previous solver, world and events. The solver checkpoints its complete
+state every eight accepted steps. On rejection it restores the checkpoint
+and replays up to seven accepted inputs, including stable IDs, lifetimes,
+specifications and the poses read at the physics step. Scratch buffers
+are rebuilt. Queries read the completed physics step for the current tick.
+A scene transition, Restart or Stop ends the previous solver's lifetime.
+See the [CCD and glTF baseline](evidence/mf-3b.3/README.md).
+Rapier is built with `enhanced-determinism`. Stable
 insertion order and equal recorded inputs matter for replay. Cross-platform
 agreement of the whole Host requires additional evidence.
 [Rapier determinism](https://rapier.rs/docs/user_guides/rust/determinism/)

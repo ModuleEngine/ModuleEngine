@@ -156,8 +156,14 @@
     "artifacts": ["module-engine-physics-probe.exe", "physics.log", "fixture.json", "summary.json"],
     "steps": [
       ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-physics-probe.ps1", "-Artifacts", "{artifacts}"],
-      ["python", "-B", "scripts/mf_physics_probe.py", "--output", "{artifacts}"]
+      ["python", "-B", "scripts/mf_physics_probe.py", "--output", "{artifacts}", "--optimized"]
     ]
+  },
+  "mf-rapier-acceptance": {
+    "group": "gpu",
+    "timeout_seconds": 4500,
+    "artifacts": ["module-engine-physics-probe.exe", "regressions.log", "custom.log", "physics.log"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-physics-probe.ps1", "-Artifacts", "{artifacts}", "-Acceptance"]]
   },
   "mf-authored-pose-probe": {
     "group": "gpu",
