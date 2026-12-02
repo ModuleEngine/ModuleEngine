@@ -141,13 +141,14 @@ fn replay_g1(host: &mut GameHost, segments: &[Segment], log: &mut impl Write) {
 }
 
 #[cfg(feature = "verification")]
+#[cfg(feature = "rapier-physics")]
 #[test]
 fn r62_gameplay_collision_parity() {
     use module_engine_editor_composition::{
         arpg::{GameStateExt, GameStatus},
         two_arenas::{self, verification::progression_input},
     };
-    use module_engine_physics_rapier::COLLIDER;
+    const COLLIDER: &str = "physics.collider";
 
     let root = module_engine_vulkan::resource_root();
     let g1_project = crate::game_templates::g1_document();

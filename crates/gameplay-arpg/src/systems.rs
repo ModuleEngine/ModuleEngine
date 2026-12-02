@@ -295,10 +295,7 @@ fn collision_system(
                 world_component::<Obstacle>(&ctx.game.world, id, "obstacle")?.half_extents,
                 physics_available
                     && sample(Site::ArpgColliderSensor, || {
-                        ctx.game
-                            .world
-                            .component(id, "physics.collider")
-                            .is_some_and(|collider| collider["sensor"].as_bool() == Some(false))
+                        ctx.is_solid_physics_obstacle(id)
                     }),
             ))
         })
@@ -1071,6 +1068,127 @@ mod tests {
                     .translation,
                 [2., 0., 0.]
             );
+        }
+    }
+
+    #[test]
+    fn collisions_use_a_registered_query_provider_without_rapier_data() {
+        use module_engine_core::{
+            EcsWorld, PHYSICS_QUERIES_CONTRACT, PHYSICS_STEP_CONTRACT, PhysicsProvider,
+            PhysicsQueries, PhysicsQueryResponse,
+        };
+
+        struct EmptyGeometry;
+        impl PhysicsQueries for EmptyGeometry {
+            fn is_solid_obstacle(&self, _: &EcsWorld, object: u64) -> bool {
+                object == 2
+            }
+
+            fn query(&self, _: &EcsWorld, query: &PhysicsQuery) -> PhysicsQueryResponse {
+                assert!(matches!(query, PhysicsQuery::Overlap { .. }));
+                Ok(PhysicsQueryResult::Overlap(vec![]))
+            }
+        }
+        impl ExecutableSystem for EmptyGeometry {
+            fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
+                ctx.publish_physics_queries(std::sync::Arc::new(EmptyGeometry))
+            }
+        }
+
+        let mut player = actor(1, "player", [0.; 3], 6.);
+        player.components.insert("player".into(), json!({}));
+        let mut obstacle = crate::AuthoredObject::new(WorldObject {
+            id: 2,
+            parent: None,
+            transform: crate::Transform {
+                translation: [0.65, 0., 0.],
+                ..Default::default()
+            },
+            color: [255; 4],
+        });
+        obstacle
+            .components
+            .insert("obstacle".into(), json!({"half_extents":[0.25,0.25]}));
+        let mut project = GameProject::demo();
+        project.scenes.get_mut("arena").unwrap().objects = vec![player, obstacle];
+
+        let input = ArpgInput {
+            movement: [1., 0.],
+            ..Default::default()
+        }
+        .into();
+        let position = |session: &GameSession| {
+            session
+                .state()
+                .world
+                .object(1)
+                .unwrap()
+                .transform
+                .translation[0]
+        };
+        let mut legacy = crate::session(project.clone(), WorldKind::Ecs).unwrap();
+        assert_eq!(legacy.step(1. / 60., &input).unwrap(), 1);
+        assert!(position(&legacy) < 0.05);
+
+        const PROVIDER: &str = "test.empty-geometry";
+        let stages = &mut project.execution.stages;
+        let collision = stages
+            .iter()
+            .position(|stage| {
+                stage
+                    .nodes
+                    .iter()
+                    .any(|node| node.module == "game.collision")
+            })
+            .unwrap();
+        stages.insert(
+            collision,
+            module_engine_core::SystemStage {
+                name: "Fixture physics".into(),
+                nodes: vec![module_engine_core::SystemNode {
+                    id: "fixture-physics".into(),
+                    module: PROVIDER.into(),
+                    params: Value::Null,
+                    bindings: BTreeMap::new(),
+                    after: vec![],
+                }],
+            },
+        );
+        for contract in [None, Some(None), Some(Some(PHYSICS_QUERIES_CONTRACT))] {
+            let mut registry = crate::registry();
+            registry
+                .register(
+                    SystemDescriptor {
+                        id: PROVIDER.into(),
+                        state_schema: "1".into(),
+                        components: vec![],
+                        ports: vec![],
+                        requires: vec![],
+                    },
+                    |_| Ok(Box::new(EmptyGeometry)),
+                )
+                .unwrap();
+            if let Some(queries_contract) = contract {
+                registry
+                    .register_physics_provider(PhysicsProvider {
+                        module: PROVIDER,
+                        step_contract: PHYSICS_STEP_CONTRACT,
+                        queries_contract,
+                        debug_draw: None,
+                    })
+                    .unwrap();
+            }
+            let mut session =
+                GameSession::new_with_registry(project.clone(), WorldKind::Ecs, registry).unwrap();
+            let step = session.step(1. / 60., &input);
+            if matches!(contract, Some(Some(_))) {
+                assert_eq!(step.unwrap(), 1);
+                assert!((position(&session) - 0.1).abs() < 1e-6);
+            } else {
+                assert!(step.unwrap_err().contains(PHYSICS_QUERIES_CONTRACT));
+                assert_eq!(session.state().tick, 0);
+                assert_eq!(position(&session), 0.);
+            }
         }
     }
 

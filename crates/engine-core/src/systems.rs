@@ -2,8 +2,8 @@
 //! factories choose behavior. Contracts are validated before any lifecycle hook.
 use crate::tick_data::{NativeTickValue, TickData, TickDataContract};
 use crate::{
-    GameEvent, GameInput, GameState, PhysicsQueries, PhysicsQuery, PhysicsQueryError,
-    PhysicsQueryResponse,
+    GameEvent, GameInput, GameState, PHYSICS_QUERIES_CONTRACT, PHYSICS_STEP_CONTRACT,
+    PhysicsProvider, PhysicsQueries, PhysicsQuery, PhysicsQueryError, PhysicsQueryResponse,
 };
 use bevy_ecs::{
     resource::Resource,
@@ -104,6 +104,7 @@ pub struct SystemContext<'a> {
     pub input: &'a GameInput,
     pub bindings: &'a BTreeMap<String, String>,
     physics: Option<&'a mut Option<Arc<dyn PhysicsQueries>>>,
+    physics_publisher: bool,
     tick_data: Option<&'a mut World>,
 }
 
@@ -126,6 +127,7 @@ impl<'a> SystemContext<'a> {
             input,
             bindings,
             physics: None,
+            physics_publisher: false,
             tick_data: None,
         }
     }
@@ -153,6 +155,11 @@ impl<'a> SystemContext<'a> {
         self.physics_queries().is_some()
     }
 
+    pub fn is_solid_physics_obstacle(&self, object: u64) -> bool {
+        self.physics_queries()
+            .is_some_and(|physics| physics.is_solid_obstacle(&self.game.world, object))
+    }
+
     pub fn query_physics(&self, query: &PhysicsQuery) -> PhysicsQueryResponse {
         let physics = self
             .physics_queries()
@@ -170,6 +177,11 @@ impl<'a> SystemContext<'a> {
             .physics
             .as_deref_mut()
             .ok_or("Physics queries require an authored tick")?;
+        if !self.physics_publisher {
+            return Err(format!(
+                "Publishing queries requires {PHYSICS_QUERIES_CONTRACT}"
+            ));
+        }
         if physics.is_some() {
             return Err("Multiple physics steps in one fixed tick".into());
         }
@@ -343,6 +355,7 @@ type ProjectPreparer = Arc<dyn Fn(&mut crate::GameProject) -> Result<(), String>
 #[derive(Clone, Default)]
 pub struct SystemRegistry {
     entries: BTreeMap<String, (SystemDescriptor, Factory)>,
+    physics_providers: BTreeMap<&'static str, PhysicsProvider>,
     components: crate::ComponentRegistry,
     installed_versions: BTreeMap<String, String>,
     module_dependencies: BTreeMap<String, BTreeSet<String>>,
@@ -356,6 +369,35 @@ pub struct SystemRegistry {
 }
 
 impl SystemRegistry {
+    pub fn register_physics_provider(&mut self, provider: PhysicsProvider) -> Result<(), String> {
+        if self.descriptor(provider.module).is_none()
+            || provider.step_contract != PHYSICS_STEP_CONTRACT
+            || provider
+                .queries_contract
+                .is_some_and(|contract| contract != PHYSICS_QUERIES_CONTRACT)
+        {
+            return Err(format!(
+                "Invalid physics contracts for '{}'",
+                provider.module
+            ));
+        }
+        if self.physics_providers.contains_key(provider.module) {
+            return Err(format!("Duplicate physics provider '{}'", provider.module));
+        }
+        self.physics_providers.insert(provider.module, provider);
+        Ok(())
+    }
+
+    /// The validated authored schedule selects the provider, independently of
+    /// which other providers are installed.
+    pub fn scheduled_physics_provider(&self, graph: &ExecutionGraph) -> Option<PhysicsProvider> {
+        graph
+            .stages
+            .iter()
+            .flat_map(|stage| &stage.nodes)
+            .find_map(|node| self.physics_providers.get(node.module.as_str()).copied())
+    }
+
     /// Replace this contribution's begin/validation codecs during native
     /// execution. `read` prepares and validates its typed tick value; `write`
     /// validates and publishes it before every portable boundary. The existing
@@ -740,6 +782,7 @@ impl SystemRegistry {
         let mut stages = BTreeSet::new();
         let mut nodes = BTreeSet::new();
         let mut modules = BTreeSet::new();
+        let mut physics_step = false;
         for stage in &graph.stages {
             if stage.name.trim().is_empty() || !stages.insert(&stage.name) {
                 return Err("Stages need unique nonempty names".into());
@@ -751,6 +794,13 @@ impl SystemRegistry {
                 let d = self.descriptor(&node.module).ok_or_else(|| {
                     format!("No executable factory installed for '{}'", node.module)
                 })?;
+                if self.physics_providers.contains_key(node.module.as_str())
+                    && std::mem::replace(&mut physics_step, true)
+                {
+                    return Err(format!(
+                        "The execution graph permits one {PHYSICS_STEP_CONTRACT} provider"
+                    ));
+                }
                 for id in &node.after {
                     if !nodes.contains(id) {
                         return Err(format!("System '{}' must run after '{id}'", node.id));
@@ -831,6 +881,7 @@ struct LiveSystem {
     state: Value,
     initialized: bool,
     preserve_on_initialize: bool,
+    physics_publisher: bool,
     pending: Option<PreparedReplacement>,
 }
 
@@ -896,6 +947,7 @@ impl ScheduledTick {
             input: &self.input,
             bindings: &system.node.bindings,
             physics: Some(&mut self.physics),
+            physics_publisher: system.physics_publisher,
             tick_data: if native_access {
                 self.tick_data.world.as_mut()
             } else {
@@ -944,6 +996,10 @@ impl SystemExecutor {
                 state: Value::Null,
                 initialized: false,
                 preserve_on_initialize: false,
+                physics_publisher: registry
+                    .physics_providers
+                    .get(node.module.as_str())
+                    .is_some_and(|provider| provider.queries_contract.is_some()),
                 pending: None,
             });
         }
@@ -1187,6 +1243,7 @@ impl SystemExecutor {
                 input,
                 bindings: &system.node.bindings,
                 physics: Some(physics),
+                physics_publisher: system.physics_publisher,
                 tick_data: None,
             };
             candidate
@@ -1412,6 +1469,79 @@ impl SystemExecutor {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_schedule_selects_one_compatible_physics_provider() {
+        let mut registry = SystemRegistry::default();
+        let provider = |module| PhysicsProvider {
+            module,
+            step_contract: PHYSICS_STEP_CONTRACT,
+            queries_contract: Some(PHYSICS_QUERIES_CONTRACT),
+            debug_draw: None,
+        };
+        assert!(
+            registry
+                .register_physics_provider(provider("fixture.first"))
+                .is_err()
+        );
+        for id in ["fixture.first", "fixture.second"] {
+            registry
+                .register(
+                    SystemDescriptor {
+                        id: id.into(),
+                        state_schema: "1".into(),
+                        components: vec![],
+                        ports: vec![],
+                        requires: vec![],
+                    },
+                    |_| Ok(Box::new(BoundNoop)),
+                )
+                .unwrap();
+        }
+        assert!(
+            registry
+                .register_physics_provider(PhysicsProvider {
+                    queries_contract: Some("physics.queries@2"),
+                    ..provider("fixture.first")
+                })
+                .is_err()
+        );
+        for id in ["fixture.first", "fixture.second"] {
+            registry.register_physics_provider(provider(id)).unwrap();
+        }
+        assert!(
+            registry
+                .register_physics_provider(provider("fixture.first"))
+                .is_err()
+        );
+
+        let mut graph = ExecutionGraph::default();
+        assert!(registry.scheduled_physics_provider(&graph).is_none());
+        let node = |id: &str| SystemNode {
+            id: id.into(),
+            module: id.into(),
+            params: Value::Null,
+            bindings: BTreeMap::new(),
+            after: vec![],
+        };
+        graph.stages.push(SystemStage {
+            name: "Physics".into(),
+            nodes: vec![node("fixture.second")],
+        });
+        assert_eq!(
+            registry.scheduled_physics_provider(&graph).unwrap().module,
+            "fixture.second"
+        );
+        registry.validate(&graph).unwrap();
+        graph.stages[0].nodes.push(node("fixture.first"));
+        assert!(
+            registry
+                .validate(&graph)
+                .unwrap_err()
+                .contains(PHYSICS_STEP_CONTRACT)
+        );
+    }
+
     fn empty_project() -> crate::GameProject {
         crate::GameProject {
             player_preferences: None,

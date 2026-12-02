@@ -783,9 +783,6 @@ pub fn write_full_manifest(
     for descriptor in crate::host::registry()?.descriptors() {
         ids.insert(descriptor.id.clone());
     }
-    // Full can add the physics node later, including when the sealed project
-    // does not schedule it yet.
-    ids.insert(module_engine_physics_rapier::MODULE_ID.into());
     let module_sources = ids.into_iter().map(|id| (id, sources.clone())).collect();
     let mut sdk_files = BTreeMap::new();
     if root.join(".sdk").is_dir() {
@@ -1567,11 +1564,15 @@ mod delivery_tests {
         let doc = crate::host::settings_demo_document(WorldKind::Objects);
         let m = write_full_manifest(&root, &doc).unwrap();
         assert!(inspect_full_sources(&root, &m, &doc).available);
-        assert!(
-            m.module_sources[module_engine_physics_rapier::MODULE_ID]
-                .iter()
-                .any(|path| path == "crates/physics-rapier/src/simulation.rs")
-        );
+        if cfg!(feature = "rapier-physics") {
+            assert!(
+                m.module_sources["physics.rapier"]
+                    .iter()
+                    .any(|path| path == "crates/physics-rapier/src/simulation.rs")
+            );
+        } else {
+            assert!(!m.module_sources.contains_key("physics.rapier"));
+        }
         let full = detect(
             &root.join("project.json"),
             &doc,

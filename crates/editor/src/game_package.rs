@@ -1740,13 +1740,15 @@ mod tests {
         fs::remove_dir(folder).unwrap();
     }
 
+    #[cfg(feature = "rapier-physics")]
     #[test]
     fn runtime_delivery_selects_rapier_only_for_the_scheduled_physics_step() {
         use module_engine_core::{
             AuthoredObject, SystemNode, SystemResource, SystemStage, Transform, WorldObject,
         };
-        use module_engine_physics_rapier::{COLLIDER, MODULE_ID};
         use serde_json::{Value, json};
+        const COLLIDER: &str = "physics.collider";
+        const MODULE_ID: &str = "physics.rapier";
 
         let backend = backend_root();
         let mut document = crate::runtime_delivery::tests::software_with_inactive_vulkan();

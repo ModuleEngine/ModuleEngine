@@ -77,6 +77,13 @@ fn checked_pose(pose: PhysicsPose) -> Result<Pose, PhysicsQueryError> {
 }
 
 impl PhysicsQueries for Space {
+    fn is_solid_obstacle(&self, world: &EcsWorld, object: u64) -> bool {
+        // Keep the planar fallback for older rows without a solid marker.
+        world
+            .component(object, COLLIDER)
+            .is_some_and(|collider| collider["sensor"].as_bool() == Some(false))
+    }
+
     fn query(&self, world: &EcsWorld, query: &PhysicsQuery) -> PhysicsQueryResponse {
         let PhysicsQueryFilter {
             exclude_object,

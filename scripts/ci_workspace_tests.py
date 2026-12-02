@@ -23,9 +23,9 @@ GAME_PACKAGES = {
     "module-engine-arpg", "module-engine-project-puzzle", "module-engine-g1",
     "module-engine-two-arenas",
 }
-FORBIDDEN_PLAYER_PACKAGES = GAME_PACKAGES | {
+PHYSICS_PACKAGES = {"module-engine-physics-rapier", "rapier3d"}
+FORBIDDEN_PLAYER_PACKAGES = GAME_PACKAGES | PHYSICS_PACKAGES | {
     "module-engine-vulkan", "ash",
-    "module-engine-physics-rapier", "rapier3d",
 }
 
 
@@ -248,14 +248,18 @@ def without_dxc(output):
         raise VerificationError("Expected one allocation test to skip specifically because DXC is absent")
 
 
-def check_minimal_dependencies(package, forbidden_packages):
+def check_minimal_dependencies(package, forbidden_packages, *, features=(), required=()):
     command = ["cargo", "tree", "--locked", "-p", package, "--no-default-features",
                "--edges", "normal,build", "--prefix", "none", "--format", "{p}"]
+    if features:
+        command.extend(("--features", ",".join(features)))
     tree = subprocess.check_output(command, encoding="utf-8")
     print(tree, end="")
     packages = {line.split()[0] for line in tree.splitlines() if line.strip()}
     if forbidden := packages & forbidden_packages:
-        raise VerificationError(f"{package} with no default features includes optional dependencies: " + ", ".join(sorted(forbidden)))
+        raise VerificationError(f"{package} includes excluded dependencies: " + ", ".join(sorted(forbidden)))
+    if missing := set(required) - packages:
+        raise VerificationError(f"{package} is missing selected dependencies: " + ", ".join(sorted(missing)))
 
 
 def check_minimal_player():
@@ -269,6 +273,7 @@ def main():
     mode.add_argument("--nextest", action="store_true")
     mode.add_argument("--without-dxc", action="store_true")
     mode.add_argument("--check-game-free-editor", action="store_true")
+    mode.add_argument("--check-physics-free-editor", action="store_true")
     mode.add_argument("--check-minimal-player", action="store_true")
     parser.add_argument("--output", type=Path, default=Path("outputs/verification/ci-workspace"))
     args = parser.parse_args()
@@ -276,7 +281,10 @@ def main():
         if args.without_dxc:
             without_dxc(args.output)
         elif args.check_game_free_editor:
-            check_minimal_dependencies("module-engine-editor", GAME_PACKAGES)
+            check_minimal_dependencies("module-engine-editor", GAME_PACKAGES | PHYSICS_PACKAGES)
+        elif args.check_physics_free_editor:
+            check_minimal_dependencies("module-engine-editor", PHYSICS_PACKAGES,
+                                       features=("arpg", "puzzle", "g1"), required=GAME_PACKAGES)
         elif args.check_minimal_player:
             check_minimal_player()
         else:
