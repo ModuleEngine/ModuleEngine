@@ -235,7 +235,7 @@
     "crates/physics-rapier/src/lib.rs": "4c75b06b31d9499877ead45c6dd1973983d1154f33aaa4e583488732f4a51e19",
     "crates/physics-rapier/src/queries.rs": "aa5d23322534a41002c060b3e8b89c2deab97ca8519751f3fb89f5930e4f00f8",
     "crates/physics-rapier/src/schema.rs": "cc617f5aad1adc0dfc243e9640577f1fd105e638f2b308009140ba03df6a50ab",
-    "crates/physics-rapier/src/simulation.rs": "97b5940a2e2d4cee37a16097ffffa7009ed1b452d64b5a424784b56611d02d18",
+    "crates/physics-rapier/src/simulation.rs": "d6298ba9fdcd0fa720b93c09cc2e22273c319a55e30c2a612b7ead6db3cc255a",
     "crates/physics-rapier/src/tests.rs": "e9aeee81f8b8774f722bab37dc5ad239e4decf181cedf74ae5e007c093052180",
     "crates/player/Cargo.toml": "35e3a1d2bc6f26a0bd5872938d538701a40183f486b6ae252e90021470ac1223",
     "crates/player/build.rs": "2a35a19394e6d95e24a3f2845b1ac57dbe4662e110f0d38de71d14db83bfac6b",

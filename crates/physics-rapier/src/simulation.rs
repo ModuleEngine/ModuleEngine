@@ -35,7 +35,9 @@ pub(crate) struct RapierStep {
     ccd: CCDSolver,
     live: Arc<Space>,
     checkpoint: Space,
-    accepted_inputs: Vec<StepInputs>,
+    retired_checkpoint: Option<Space>,
+    inputs: Vec<StepInputs>,
+    accepted_since_checkpoint: usize,
     progress: TickProgress,
 }
 
@@ -62,7 +64,9 @@ impl RapierStep {
             ccd: CCDSolver::new(),
             live: Arc::new(Space::default()),
             checkpoint: Space::default(),
-            accepted_inputs: Vec::with_capacity(CHECKPOINT_INTERVAL),
+            retired_checkpoint: None,
+            inputs: Vec::with_capacity(CHECKPOINT_INTERVAL),
+            accepted_since_checkpoint: 0,
             progress: TickProgress::Idle,
         })
     }
@@ -76,9 +80,13 @@ impl ExecutableSystem for RapierStep {
             return Err("Rapier requires the 60 Hz game tick".into());
         }
         let input = StepInputs::read(&ctx.world("world")?.world)?;
-        if self.accepted_inputs.len() == CHECKPOINT_INTERVAL {
-            self.checkpoint = sample(Site::RapierSpaceClone, || (*self.live).clone());
-            self.accepted_inputs.clear();
+        // Release the old checkpoint on the following step so its
+        // allocation teardown does not coincide with the new copy.
+        self.retired_checkpoint = None;
+        if self.accepted_since_checkpoint == CHECKPOINT_INTERVAL {
+            let checkpoint = sample(Site::RapierSpaceClone, || (*self.live).clone());
+            self.retired_checkpoint = Some(std::mem::replace(&mut self.checkpoint, checkpoint));
+            self.accepted_since_checkpoint = 0;
         }
         self.progress = TickProgress::Started;
         // Core owns the query view only for its tick. Preserve it if a
@@ -104,7 +112,14 @@ impl ExecutableSystem for RapierStep {
         if let TickProgress::Staged(input) =
             std::mem::replace(&mut self.progress, TickProgress::Idle)
         {
-            self.accepted_inputs.push(input);
+            // Replace one expired input at a time instead of dropping an
+            // entire checkpoint's inputs on the step that copies Space.
+            if self.accepted_since_checkpoint == self.inputs.len() {
+                self.inputs.push(input);
+            } else {
+                self.inputs[self.accepted_since_checkpoint] = input;
+            }
+            self.accepted_since_checkpoint += 1;
             self.progress = TickProgress::Committed;
         }
         Ok(())
@@ -113,9 +128,7 @@ impl ExecutableSystem for RapierStep {
     fn rollback_tick(&mut self) -> Result<(), String> {
         let progress = std::mem::replace(&mut self.progress, TickProgress::Idle);
         if matches!(progress, TickProgress::Committed) {
-            self.accepted_inputs
-                .pop()
-                .expect("the rejected input was committed");
+            self.accepted_since_checkpoint -= 1;
         }
         // Rebuild the last accepted state only on rejection. The journal
         // contains at most seven inputs before the rejected step. Replay
@@ -127,7 +140,7 @@ impl ExecutableSystem for RapierStep {
             let mut restored = self.checkpoint.clone();
             let mut pipeline = PhysicsPipeline::new();
             let mut ccd = CCDSolver::new();
-            for input in &self.accepted_inputs {
+            for input in &self.inputs[..self.accepted_since_checkpoint] {
                 restored.advance(input, self.gravity, &mut pipeline, &mut ccd, None)?;
             }
             self.live = Arc::new(restored);
