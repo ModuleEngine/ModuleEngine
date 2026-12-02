@@ -346,6 +346,20 @@ mod tests {
     #[test]
     fn nested_gpu_pass_contracts_select_their_registered_renderer_package() {
         let catalog = installed_native_features().unwrap();
+        let expected: BTreeSet<_> = std::iter::once("render.vulkan".into())
+            .chain(
+                module_engine_vulkan::module_descriptors()
+                    .into_iter()
+                    .map(|pass| pass.id),
+            )
+            .collect();
+        let mapped: BTreeSet<_> = catalog
+            .modules
+            .iter()
+            .filter(|(_, feature)| feature.as_deref() == Some("vulkan"))
+            .map(|(id, _)| id.clone())
+            .collect();
+        assert_eq!(mapped, expected);
         assert_eq!(
             catalog.select(["gpu.color_encode".into()], [], []).unwrap(),
             BTreeSet::from(["ui".into(), "vulkan".into()])

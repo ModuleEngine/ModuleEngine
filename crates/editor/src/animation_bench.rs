@@ -104,6 +104,8 @@ pub(crate) fn run(output: &Path) -> Result<(), String> {
             Some(&backend),
             game_host::world_kind(&document)?,
         )?;
+        // The benchmark advances gameplay without producing native audio.
+        host.set_services_enabled(false);
         host.set_frame_profiling(true);
         let mut samples = Vec::with_capacity(FRAMES);
         for frame_index in 0..WARMUP + FRAMES {
