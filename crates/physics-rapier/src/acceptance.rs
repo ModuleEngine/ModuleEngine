@@ -255,7 +255,135 @@ fn game_host_late_commit_rejects_the_solver_and_retry_preserves_contacts() {
 #[ignore = "compiles and runs actual Custom Rust physics consumers through GameHost"]
 fn custom_rust_queries_share_the_physics_step_and_rollback() {
     rollback_and_retry(true);
+    arpg_frame_through_physics_and_custom_replays_portable_boundaries();
 }
+
+struct PortableFence;
+impl ExecutableSystem for PortableFence {
+    fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
+        assert_eq!(
+            ctx.game.module_data[module_engine_arpg::FRAME_KEY]["prepared_tick"],
+            ctx.game.tick
+        );
+        Ok(())
+    }
+}
+
+fn arpg_bridge_host(reject: Arc<AtomicBool>, force_portable: bool) -> GameHost {
+    let mut registry = SystemRegistry::builtin();
+    install(&mut registry).unwrap();
+    module_engine_arpg::install(&mut registry).unwrap();
+    install_custom(&mut registry);
+    let mut document = module_engine_two_arenas::document_with_rapier(
+        module_engine_core::demo_document(WorldKind::Ecs),
+    );
+    let stages = &mut document.game.as_mut().unwrap().execution.stages;
+    let mut custom = stages.pop().unwrap();
+    assert_eq!(custom.nodes[0].module, "custom.rust.update");
+    let physics = stages
+        .iter()
+        .position(|stage| stage.nodes[0].module == MODULE_ID)
+        .unwrap();
+    custom.nodes[0].after = vec!["physics".into()];
+    stages[physics + 1].nodes[0].after = vec![custom.nodes[0].id.clone()];
+    stages.insert(physics + 1, custom);
+    if force_portable {
+        register(&mut registry, "fixture.frame_fence", |_| {
+            Ok(Box::new(PortableFence))
+        });
+        stages.insert(
+            physics,
+            SystemStage {
+                name: "Portable frame checkpoint".into(),
+                nodes: vec![node("fixture.frame_fence")],
+            },
+        );
+    }
+    stages.push(SystemStage {
+        name: "Late commit".into(),
+        nodes: vec![register_reject(&mut registry, reject)],
+    });
+    document
+        .custom_sources
+        .insert("game-controller".into(), ARPG_BRIDGE.into());
+    headless(document, registry, true)
+}
+
+fn arpg_frame_through_physics_and_custom_replays_portable_boundaries() {
+    let reject = Arc::new(AtomicBool::new(false));
+    let mut candidate = arpg_bridge_host(reject.clone(), false);
+    let mut reference = arpg_bridge_host(Arc::new(AtomicBool::new(false)), true);
+    let mut player_hit = false;
+    for tick in 0..18 {
+        let input = module_engine_arpg::ArpgInput {
+            attack: tick == 0,
+            aim_world: [0., 0., 3.5],
+            ..Default::default()
+        }
+        .into_input();
+        assert_eq!(reference.step(1. / 60., &input).unwrap(), 1);
+        if matches!(tick, 0 | 3 | 8 | 15) {
+            let accepted = candidate.session.state().clone();
+            let systems = candidate.session.system_states();
+            reject.store(true, Ordering::Relaxed);
+            assert!(
+                candidate
+                    .step(1. / 60., &input)
+                    .unwrap_err()
+                    .contains("fixture late physics rejection")
+            );
+            assert_eq!(candidate.session.state(), &accepted);
+            assert_eq!(candidate.session.system_states(), systems);
+            assert!(candidate.session.events().is_empty());
+            assert_eq!(candidate.step(0., &input).unwrap(), 1);
+        } else {
+            assert_eq!(candidate.step(1. / 60., &input).unwrap(), 1);
+        }
+        assert!(module_engine_arpg::states_equivalent(
+            candidate.session.state(),
+            reference.session.state()
+        ));
+        assert_eq!(candidate.session.events(), reference.session.events());
+        assert_eq!(
+            candidate.session.system_states()["game-controller"],
+            reference.session.system_states()["game-controller"]
+        );
+        let events = candidate.session.events();
+        let probe = events
+            .iter()
+            .find(|event| event.name == "fixture.frame_bridge")
+            .unwrap();
+        assert_eq!(probe.payload, json!({"wall":1002, "runs":tick + 1}));
+        player_hit |= events.iter().any(|event| {
+            event.name == "Hit" && event.payload["attacker"] == 1 && event.payload["target"] == 10
+        });
+    }
+    assert!(
+        player_hit,
+        "native combat must use the input intent and the Custom-updated target pose"
+    );
+    println!(
+        "ArpgFrame bridge: identical boundary/retry state and events, real Rapier hits and Custom motion"
+    );
+}
+
+const ARPG_BRIDGE: &str = r#"// module-engine-state: {"schema":"frame-bridge/1","initial":{"runs":0}}
+fn update(ctx: &mut ScriptContext) {
+    use module_engine_core::{PhysicsQuery, PhysicsQueryFilter, PhysicsQueryResult};
+    let query = PhysicsQuery::Ray {
+        origin:[0.,0.75,0.], direction:[1.,0.,0.], max_distance:10.,
+        filter:PhysicsQueryFilter::default(),
+    };
+    let Ok(PhysicsQueryResult::Hit(Some(hit))) = ctx.query_physics(&query) else {
+        panic!("expected live Rapier query");
+    };
+    assert_eq!(hit.object, 1002);
+    let runs = ctx.state["runs"].as_u64().unwrap() + 1;
+    ctx.state["runs"] = serde_json::json!(runs);
+    ctx.set_position(10, [0., 0., 3.75]);
+    ctx.emit_event(serde_json::json!({"fixture.frame_bridge":{"wall":hit.object,"runs":runs}}));
+}
+"#;
 
 fn install_custom(registry: &mut SystemRegistry) {
     registry
@@ -338,6 +466,9 @@ struct TimedStep {
 }
 
 impl ExecutableSystem for TimedStep {
+    fn accesses_module_data(&self) -> bool {
+        self.inner.accesses_module_data()
+    }
     fn step(&mut self, ctx: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String> {
         let start = Instant::now();
         let result = self.inner.step(ctx, state);
