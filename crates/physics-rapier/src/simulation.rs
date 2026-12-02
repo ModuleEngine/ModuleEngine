@@ -14,6 +14,7 @@ use std::{
 };
 
 const DT: f32 = 1.0 / 60.0;
+const CHECKPOINT_INTERVAL: usize = 8;
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -32,9 +33,17 @@ pub(crate) struct RapierStep {
     gravity: Vector,
     pipeline: PhysicsPipeline,
     ccd: CCDSolver,
-    accepted: Arc<Space>,
-    staged: Option<Arc<Space>>,
-    before_commit: Option<Arc<Space>>,
+    live: Arc<Space>,
+    checkpoint: Space,
+    accepted_inputs: Vec<StepInputs>,
+    progress: TickProgress,
+}
+
+enum TickProgress {
+    Idle,
+    Started,
+    Staged(StepInputs),
+    Committed,
 }
 
 impl RapierStep {
@@ -51,69 +60,78 @@ impl RapierStep {
             gravity: Vector::from_array(settings.gravity),
             pipeline: PhysicsPipeline::new(),
             ccd: CCDSolver::new(),
-            accepted: Arc::new(Space::default()),
-            staged: None,
-            before_commit: None,
+            live: Arc::new(Space::default()),
+            checkpoint: Space::default(),
+            accepted_inputs: Vec::with_capacity(CHECKPOINT_INTERVAL),
+            progress: TickProgress::Idle,
         })
     }
 }
 
 impl ExecutableSystem for RapierStep {
     fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
-        self.before_commit = None;
+        // Entering the next tick retires the previous commit's undo marker.
+        self.progress = TickProgress::Idle;
         if ctx.dt != DT {
             return Err("Rapier requires the 60 Hz game tick".into());
         }
-        let mut space = sample(Site::RapierSpaceClone, || (*self.accepted).clone());
-        let removed = space.sync(&ctx.world("world")?.world)?;
-        let collisions = Collisions::default();
-        let params = IntegrationParameters {
-            dt: DT,
-            max_ccd_substeps: 2,
-            ..Default::default()
-        };
-        self.pipeline.step(
+        let input = StepInputs::read(&ctx.world("world")?.world)?;
+        if self.accepted_inputs.len() == CHECKPOINT_INTERVAL {
+            self.checkpoint = sample(Site::RapierSpaceClone, || (*self.live).clone());
+            self.accepted_inputs.clear();
+        }
+        self.progress = TickProgress::Started;
+        // Core owns the query view only for its tick. Preserve it if a
+        // caller still holds a prior view while starting another step.
+        if Arc::get_mut(&mut self.live).is_none() {
+            self.live = Arc::new(sample(Site::RapierSpaceClone, || (*self.live).clone()));
+        }
+        let space = Arc::get_mut(&mut self.live).expect("exclusive live physics space");
+        let events = space.advance(
+            &input,
             self.gravity,
-            &params,
-            &mut space.islands,
-            &mut space.broad_phase,
-            &mut space.narrow_phase,
-            &mut space.bodies,
-            &mut space.colliders,
-            &mut space.impulse_joints,
-            &mut space.multibody_joints,
-            &mut space.soft_bodies,
+            &mut self.pipeline,
             &mut self.ccd,
-            &(),
-            &collisions,
-        );
-
-        space.write_transforms(&mut ctx.world_mut("world")?.world)?;
-        let events = space.collision_events(collisions, removed)?;
+            Some(&mut ctx.world_mut("world")?.world),
+        )?;
         ctx.events_resource_mut("events")?.extend(events);
-        let space = Arc::new(space);
-        ctx.publish_physics_queries(space.clone())?;
-        self.staged = Some(space);
+        ctx.publish_physics_queries(self.live.clone())?;
+        self.progress = TickProgress::Staged(input);
         Ok(())
     }
 
     fn commit_tick(&mut self) -> Result<(), String> {
-        if let Some(space) = self.staged.take() {
-            self.before_commit = Some(std::mem::replace(&mut self.accepted, space));
+        if let TickProgress::Staged(input) =
+            std::mem::replace(&mut self.progress, TickProgress::Idle)
+        {
+            self.accepted_inputs.push(input);
+            self.progress = TickProgress::Committed;
         }
         Ok(())
     }
 
     fn rollback_tick(&mut self) -> Result<(), String> {
-        self.staged = None;
-        if let Some(previous) = self.before_commit.take() {
-            self.accepted = previous;
+        let progress = std::mem::replace(&mut self.progress, TickProgress::Idle);
+        if matches!(progress, TickProgress::Committed) {
+            self.accepted_inputs
+                .pop()
+                .expect("the rejected input was committed");
         }
-        // These workspaces cache collider handles/AABBs and joint selection
-        // from the last attempted world. A fresh pipeline invalidates the
-        // restored joint set's selection memo on its first solve.
+        // Rebuild the last accepted state only on rejection. The journal
+        // contains at most seven inputs before the rejected step. Replay
+        // uses Rapier's fresh scratch workspaces and the exact values seen
+        // at the physics boundary, including runtime entity lifetimes.
         self.pipeline = PhysicsPipeline::new();
         self.ccd = CCDSolver::new();
+        if !matches!(progress, TickProgress::Idle) {
+            let mut restored = self.checkpoint.clone();
+            let mut pipeline = PhysicsPipeline::new();
+            let mut ccd = CCDSolver::new();
+            for input in &self.accepted_inputs {
+                restored.advance(input, self.gravity, &mut pipeline, &mut ccd, None)?;
+            }
+            self.live = Arc::new(restored);
+        }
         Ok(())
     }
 }
@@ -161,24 +179,77 @@ pub(crate) struct Space {
 }
 
 type RemovedColliders = HashMap<ColliderHandle, u64>;
+type Rows<T> = BTreeMap<u64, (u64, T)>;
 
-fn component_rows<T: DeserializeOwned>(
+struct StepInputs {
+    bodies: Rows<(BodySpec, PhysicsPose)>,
+    colliders: Rows<(ColliderSpec, PhysicsPose)>,
+    joints: Rows<JointSpec>,
+}
+
+impl StepInputs {
+    fn read(world: &EcsWorld) -> Result<Self, String> {
+        Ok(Self {
+            bodies: component_rows(
+                world,
+                BODY,
+                Site::RapierBodyRead,
+                Site::RapierBodyDecode,
+                Some(Site::RapierBodyTypedRead),
+                |id, spec| Ok((spec, object_pose(world, id)?)),
+            )?,
+            colliders: component_rows(
+                world,
+                COLLIDER,
+                Site::RapierColliderRead,
+                Site::RapierColliderDecode,
+                Some(Site::RapierColliderTypedRead),
+                |id, spec| Ok((spec, object_pose(world, id)?)),
+            )?,
+            joints: component_rows(
+                world,
+                JOINT,
+                Site::RapierJointRead,
+                Site::RapierJointDecode,
+                None,
+                |_, spec| Ok(spec),
+            )?,
+        })
+    }
+}
+
+fn component_rows<T, U>(
     world: &EcsWorld,
     component: &str,
     read: Site,
     decode: Site,
-) -> Result<BTreeMap<u64, (u64, T)>, String> {
+    typed: Option<Site>,
+    prepare: impl Fn(u64, T) -> Result<U, String>,
+) -> Result<Rows<U>, String>
+where
+    T: Copy + DeserializeOwned + Send + Sync + 'static,
+{
     world
         .entities_with(&[component])
         .into_iter()
         .map(|id| {
-            let payload = sample(read, || world.component(id, component))
-                .expect("component query membership");
-            let spec = sample(decode, || T::deserialize(payload))
-                .map_err(|error| format!("Object {id}, {component}: {error}"))?;
+            let projected =
+                typed.and_then(|site| sample(site, || world.typed_component::<T>(id).copied()));
+            let spec = match projected {
+                Some(spec) => spec,
+                None => {
+                    let payload = sample(read, || world.component(id, component))
+                        .expect("component query membership");
+                    sample(decode, || T::deserialize(payload))
+                        .map_err(|error| format!("Object {id}, {component}: {error}"))?
+                }
+            };
             Ok((
                 id,
-                (world.lifetime(id).expect("queried runtime entity"), spec),
+                (
+                    world.lifetime(id).expect("queried runtime entity"),
+                    prepare(id, spec)?,
+                ),
             ))
         })
         .collect()
@@ -202,19 +273,59 @@ fn object_pose(world: &EcsWorld, id: u64) -> Result<PhysicsPose, String> {
 }
 
 impl Space {
+    #[cfg(feature = "debug-draw")]
     pub fn sync(&mut self, world: &EcsWorld) -> Result<RemovedColliders, String> {
+        self.sync_inputs(&StepInputs::read(world)?)
+    }
+
+    fn sync_inputs(&mut self, input: &StepInputs) -> Result<RemovedColliders, String> {
         // Always update in stable object-ID order, including removal and reuse.
-        self.sync_bodies(world)?;
-        let removed = self.sync_colliders(world)?;
-        self.sync_joints(world)?;
+        self.sync_bodies(&input.bodies)?;
+        let removed = self.sync_colliders(&input.colliders)?;
+        self.sync_joints(&input.joints)?;
         Ok(removed)
     }
 
-    fn sync_bodies(&mut self, world: &EcsWorld) -> Result<(), String> {
-        let input =
-            component_rows::<BodySpec>(world, BODY, Site::RapierBodyRead, Site::RapierBodyDecode)?;
+    fn advance(
+        &mut self,
+        input: &StepInputs,
+        gravity: Vector,
+        pipeline: &mut PhysicsPipeline,
+        ccd: &mut CCDSolver,
+        world: Option<&mut EcsWorld>,
+    ) -> Result<Vec<GameEvent>, String> {
+        let removed = self.sync_inputs(input)?;
+        let collisions = Collisions::default();
+        let params = IntegrationParameters {
+            dt: DT,
+            max_ccd_substeps: 2,
+            ..Default::default()
+        };
+        pipeline.step(
+            gravity,
+            &params,
+            &mut self.islands,
+            &mut self.broad_phase,
+            &mut self.narrow_phase,
+            &mut self.bodies,
+            &mut self.colliders,
+            &mut self.impulse_joints,
+            &mut self.multibody_joints,
+            &mut self.soft_bodies,
+            ccd,
+            &(),
+            &collisions,
+        );
+        self.write_transforms(world)?;
+        self.collision_events(collisions, removed)
+    }
+
+    fn sync_bodies(&mut self, input: &Rows<(BodySpec, PhysicsPose)>) -> Result<(), String> {
         self.body_rows.retain(|id, row| {
-            if input.get(id) == Some(&(row.lifetime, row.spec)) {
+            if input
+                .get(id)
+                .is_some_and(|(lifetime, (spec, _))| *lifetime == row.lifetime && *spec == row.spec)
+            {
                 true
             } else {
                 self.bodies.remove(
@@ -229,8 +340,7 @@ impl Space {
                 false
             }
         });
-        for (id, (lifetime, spec)) in input {
-            let pose = object_pose(world, id)?;
+        for (&id, &(lifetime, (spec, pose))) in input {
             if let Some(row) = self.body_rows.get_mut(&id) {
                 if pose != row.pose {
                     let body = &mut self.bodies[row.handle];
@@ -282,17 +392,18 @@ impl Space {
         Ok(())
     }
 
-    fn sync_colliders(&mut self, world: &EcsWorld) -> Result<RemovedColliders, String> {
-        let input = component_rows::<ColliderSpec>(
-            world,
-            COLLIDER,
-            Site::RapierColliderRead,
-            Site::RapierColliderDecode,
-        )?;
+    fn sync_colliders(
+        &mut self,
+        input: &Rows<(ColliderSpec, PhysicsPose)>,
+    ) -> Result<RemovedColliders, String> {
         let mut removed = RemovedColliders::new();
         self.collider_rows.retain(|id, row| {
             let parent = self.body_rows.get(id).map(|body| body.handle);
-            if input.get(id) == Some(&(row.lifetime, row.spec)) && row.parent == parent {
+            if row.parent == parent
+                && input.get(id).is_some_and(|(lifetime, (spec, _))| {
+                    *lifetime == row.lifetime && *spec == row.spec
+                })
+            {
                 true
             } else {
                 removed.insert(row.handle, *id);
@@ -306,8 +417,7 @@ impl Space {
                 false
             }
         });
-        for (id, (lifetime, spec)) in input {
-            let pose = object_pose(world, id)?;
+        for (&id, &(lifetime, (spec, pose))) in input {
             let parent = self.body_rows.get(&id).map(|body| body.handle);
             let local = Pose::translation(spec.offset[0], spec.offset[1], spec.offset[2]);
             let collider_pose = if parent.is_some() {
@@ -364,13 +474,7 @@ impl Space {
         Ok(removed)
     }
 
-    fn sync_joints(&mut self, world: &EcsWorld) -> Result<(), String> {
-        let input = component_rows::<JointSpec>(
-            world,
-            JOINT,
-            Site::RapierJointRead,
-            Site::RapierJointDecode,
-        )?;
+    fn sync_joints(&mut self, input: &Rows<JointSpec>) -> Result<(), String> {
         self.joint_rows.retain(|id, row| {
             let keep = input.get(id).is_some_and(|(_, spec)| {
                 *spec == row.spec
@@ -388,7 +492,7 @@ impl Space {
             }
             keep
         });
-        for (id, (_, spec)) in input {
+        for (&id, &(_, spec)) in input {
             spec.validate(id)?;
             if self.joint_rows.contains_key(&id) {
                 continue;
@@ -422,7 +526,7 @@ impl Space {
         Ok(())
     }
 
-    fn write_transforms(&mut self, world: &mut EcsWorld) -> Result<(), String> {
+    fn write_transforms(&mut self, mut world: Option<&mut EcsWorld>) -> Result<(), String> {
         for (id, row) in &mut self.body_rows {
             if row.spec.kind != BodyKind::Dynamic {
                 continue;
@@ -432,11 +536,13 @@ impl Space {
                 return Err(format!("Physics body {id} produced an out-of-range pose"));
             }
             if pose != row.pose {
-                let transform = world
-                    .transform_mut(*id)
-                    .ok_or_else(|| format!("Missing dynamic physics object {id}"))?;
-                transform.translation = pose.position;
-                transform.rotation = pose.rotation;
+                if let Some(world) = world.as_deref_mut() {
+                    let transform = world
+                        .transform_mut(*id)
+                        .ok_or_else(|| format!("Missing dynamic physics object {id}"))?;
+                    transform.translation = pose.position;
+                    transform.rotation = pose.rotation;
+                }
                 row.pose = pose;
             }
         }

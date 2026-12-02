@@ -85,15 +85,18 @@ fn rollback_and_retry(custom: bool) {
     let mut candidate = fixture_host(reject.clone(), custom);
     let mut expected = fixture_host(Arc::new(AtomicBool::new(false)), custom);
     let input = GameInput::default();
-    let mut rejected = false;
-    for _ in 0..75 {
+    let mut collision_rejected = false;
+    let mut rejected_ticks = 0;
+    for tick in 0..75 {
         assert_eq!(expected.step(1. / 60., &input).unwrap(), 1);
         let collide = expected
             .session
             .events()
             .iter()
             .any(|event| event.name == COLLISION_STARTED);
-        if !rejected && collide {
+        // Exercise both sides of an eight-step checkpoint and the
+        // longest replay (seven previously accepted inputs).
+        if matches!(tick, 2 | 8 | 15 | 31 | 47 | 63) || (!collision_rejected && collide) {
             let accepted = candidate.session.state().clone();
             let lifetime = candidate.session.state().world.lifetime(BALL);
             reject.store(true, Ordering::Relaxed);
@@ -104,15 +107,16 @@ fn rollback_and_retry(custom: bool) {
             assert!(candidate.session.events().is_empty());
             assert_eq!(candidate.session.state().world.lifetime(BALL), lifetime);
             assert_eq!(candidate.step(0., &input).unwrap(), 1);
-            rejected = true;
+            rejected_ticks += 1;
+            collision_rejected |= collide;
         } else {
             assert_eq!(candidate.step(1. / 60., &input).unwrap(), 1);
         }
         assert_eq!(captures(&candidate.session), captures(&expected.session));
     }
     assert!(
-        rejected,
-        "late commit was never exercised on a collision tick"
+        collision_rejected && rejected_ticks >= 6,
+        "late rejection must cover checkpoints and a collision tick"
     );
     if custom {
         let events = candidate.session.events();
@@ -136,6 +140,10 @@ impl ExecutableSystem for MoveWall {
     fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
         if self.0.swap(false, Ordering::Relaxed) {
             ctx.game.world.transform_mut(FLOOR).unwrap().translation[0] = 5.;
+            ctx.game.world.component_mut(FLOOR, COLLIDER).unwrap()["half_extents"][0] =
+                json!(0.125);
+            ctx.game.world.component_mut(BALL, BODY).unwrap()["linear_velocity"] =
+                json!([60., 0., 0.]);
         }
         Ok(())
     }
@@ -181,10 +189,8 @@ fn declined_wall_edit_cannot_poison_the_ccd_cache_on_retry() {
     let move_wall = Arc::new(AtomicBool::new(false));
     let reject = Arc::new(AtomicBool::new(false));
     let mut candidate = thin_wall_host(move_wall.clone(), reject.clone());
-    let mut expected = thin_wall_host(
-        Arc::new(AtomicBool::new(false)),
-        Arc::new(AtomicBool::new(false)),
-    );
+    let expected_move = Arc::new(AtomicBool::new(false));
+    let mut expected = thin_wall_host(expected_move.clone(), Arc::new(AtomicBool::new(false)));
     let input = GameInput::default();
     let ball_x = |host: &GameHost| {
         host.session
@@ -213,6 +219,30 @@ fn declined_wall_edit_cannot_poison_the_ccd_cache_on_retry() {
         ball_x(&expected),
         "retry crossed the restored wall"
     );
+    assert_eq!(captures(&candidate.session), captures(&expected.session));
+
+    let x_before = ball_x(&candidate);
+    move_wall.store(true, Ordering::Relaxed);
+    expected_move.store(true, Ordering::Relaxed);
+    for host in [&mut candidate, &mut expected] {
+        assert_eq!(host.step(1. / 60., &input).unwrap(), 1);
+        let world = &host.session.state().world;
+        assert_eq!(
+            world
+                .typed_component::<BodySpec>(BALL)
+                .unwrap()
+                .linear_velocity,
+            [60., 0., 0.]
+        );
+        assert_eq!(
+            world
+                .typed_component::<ColliderSpec>(FLOOR)
+                .unwrap()
+                .half_extents[0],
+            0.125
+        );
+        assert!((0.99..1.01).contains(&(ball_x(host) - x_before)));
+    }
     assert_eq!(captures(&candidate.session), captures(&expected.session));
 }
 

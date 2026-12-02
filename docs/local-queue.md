@@ -60,6 +60,9 @@ Windows permissions as its daemon.
 | mf-typed-columns-s3 | gpu | Paired native S3 against the accepted MF-3b.1 base. Uses the standard five-round comparison and requires the Windows desktop. |
 | mf-typed-columns-cpu | gpu | Paired Release R1.4 and R1.9 probes with complete logs, executable hashes and comparison. |
 | mf-hot-path | gpu | MF-3b.1 offscreen S2 probe with 20 animated actors, calibrated JSON access timings and raw per-tick/per-frame samples. |
+| mf-physics-probe | gpu | MF-3b.3 Release CCD probe with body and collider read counts, checkpoint copies, calibrated timings and per-tick results. |
+| mf-rapier-acceptance | gpu | Ordinary Release physics tests, actual Custom Rust query and rollback acceptance, and the one-millisecond CCD gate. |
+| mf-authored-pose-probe | gpu | Offscreen S2 with a saved glTF clip and speed, pose controls, and separate read, pose and skinning timings. |
 | mf-animation-ab | gpu | One-off paired MF-0.3 replay of verified Release binaries. The job records GPU clocks and aggregate background load and keeps both raw series. |
 | mf-animation-window | gpu | Operator verifies animation selection, settings, project reopen and the standalone Player window using the staged bundle for HEAD. |
 | window-graph | gpu | Release Player graph probe in a native window with the selected adapter and presentation mode. |

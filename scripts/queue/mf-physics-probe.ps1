@@ -1,12 +1,14 @@
 #Requires -Version 7.5
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Artifacts)
+param([Parameter(Mandatory)][string]$Artifacts, [switch]$Acceptance)
 
 $ErrorActionPreference = 'Stop'
 $target = 'x86_64-pc-windows-msvc'
 rustc -vV
 $messages = Join-Path $Artifacts 'build.jsonl'
-cargo test --offline --locked --release --target $target -p module-engine-physics-rapier --features mf-hot-path-probe --lib --no-run --message-format=json > $messages
+$featureArgs = @()
+if (-not $Acceptance) { $featureArgs = @('--features', 'mf-hot-path-probe') }
+cargo test --offline --locked --release --target $target -p module-engine-physics-rapier @featureArgs --lib --no-run --message-format=json > $messages
 if ($LASTEXITCODE -ne 0) { throw 'Rapier Release test build failed' }
 $compiled = @(Get-Content -LiteralPath $messages | ForEach-Object {
     $record = ConvertFrom-Json -InputObject $_
@@ -17,9 +19,21 @@ $compiled = @(Get-Content -LiteralPath $messages | ForEach-Object {
 if ($compiled.Count -ne 1) { throw 'Expected one Rapier Release test executable' }
 $test = Join-Path $Artifacts 'module-engine-physics-probe.exe'
 Copy-Item -LiteralPath $compiled[0] -Destination $test
-$env:MODULE_ENGINE_RAPIER_PROBE = $Artifacts
-$log = Join-Path $Artifacts 'physics.log'
-& $test 'acceptance::release_s2_with_projectiles_stays_within_one_ms_per_tick' --exact --ignored --nocapture --test-threads=1 2>&1 | Tee-Object -LiteralPath $log
-if ($LASTEXITCODE -ne 0 -or -not (Select-String -LiteralPath $log -SimpleMatch -Quiet 'test result: ok. 1 passed; 0 failed;')) {
-    throw 'Expected the Release CCD acceptance fixture to finish'
+if ($Acceptance) {
+    & $test --test-threads=1 2>&1 | Tee-Object -LiteralPath (Join-Path $Artifacts 'regressions.log')
+    if ($LASTEXITCODE -ne 0) { throw 'Rapier contracts failed' }
+    $names = @(
+        @('acceptance::custom_rust_queries_share_the_physics_step_and_rollback', 'custom.log'),
+        @('acceptance::release_s2_with_projectiles_stays_within_one_ms_per_tick', 'physics.log')
+    )
+} else {
+    $env:MODULE_ENGINE_RAPIER_PROBE = $Artifacts
+    $names = ,@('acceptance::release_s2_with_projectiles_stays_within_one_ms_per_tick', 'physics.log')
+}
+foreach ($entry in $names) {
+    $log = Join-Path $Artifacts $entry[1]
+    & $test $entry[0] --exact --ignored --nocapture --test-threads=1 2>&1 | Tee-Object -LiteralPath $log
+    if ($LASTEXITCODE -ne 0 -or -not (Select-String -LiteralPath $log -SimpleMatch -Quiet 'test result: ok. 1 passed; 0 failed;')) {
+        throw "Expected the Release test to finish: $($entry[0])"
+    }
 }

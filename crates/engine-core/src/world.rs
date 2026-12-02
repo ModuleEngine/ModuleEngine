@@ -1376,8 +1376,11 @@ impl EcsWorld {
         };
         projection
             .get_or_init(|| {
-                self.component(id, &column.name)
-                    .and_then(column.codec.decode)
+                let wire = self.component(id, &column.name)?;
+                crate::hot_path_probe::sample(
+                    crate::hot_path_probe::Site::TypedProjectionDecode,
+                    || (column.codec.decode)(wire),
+                )
             })
             .as_ref()?
             .downcast_ref()
