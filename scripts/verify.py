@@ -79,6 +79,14 @@ def load_registry(path):
             raise VerificationError("Exact tests require a name")
         if step.get("timeout", 300) <= 0:
             raise VerificationError("Timeout must be positive")
+        if "perf_metrics" in step:
+            metrics = step["perf_metrics"]
+            if (step["kind"] != "tests" or not step.get("exact") or not step.get("release")
+                    or not isinstance(metrics, dict) or not metrics
+                    or not all(re.fullmatch(r"[a-z0-9_/-]+_(?:us|ms)", name)
+                               and mode in ("blocking", "tracked") for name, mode in metrics.items())
+                    or "blocking" not in metrics.values()):
+                raise VerificationError("Performance metrics require an exact Release test and named timing gates")
     for profile in data.get("profiles", {}).values():
         ids = profile.get("steps", [])
         if len(set(ids)) != len(ids) or any(i not in by_id or by_id[i].get("excluded") for i in ids):
@@ -194,6 +202,29 @@ def test_skips(text, listed):
             raise VerificationError("Invalid or duplicate test capability skip")
         skipped[fields[1]] = fields[2]
     return skipped
+
+
+def performance_metrics(text, step):
+    """Accept the complete, unique timing inventory of the selected probe."""
+    expected = step["perf_metrics"]
+    metrics = {}
+    for line in text.splitlines():
+        if not line.startswith("MODULEENGINE_PERF\t"):
+            continue
+        fields = line.split("\t")
+        if (len(fields) != 4 or fields[1] != step["id"]
+                or fields[2] not in expected or fields[2] in metrics):
+            raise VerificationError("Unexpected, malformed or duplicate performance marker")
+        try:
+            value = float(fields[3])
+        except ValueError as error:
+            raise VerificationError("Non-numeric performance marker") from error
+        if not math.isfinite(value) or value <= 0:
+            raise VerificationError("Performance timing must be positive and finite")
+        metrics[fields[2]] = value
+    if expected.keys() != metrics.keys():
+        raise VerificationError("Missing performance metrics: " + ", ".join(sorted(expected.keys() - metrics.keys())))
+    return metrics
 
 
 @contextmanager
@@ -350,11 +381,14 @@ class Runner:
         result = {"artifact": product, "tests": listed, "passed_count": len(listed) - len(skipped)}
         if skipped:
             result["test_skips"] = skipped
+        if "perf_metrics" in step:
+            result["metrics"] = performance_metrics(text, step)
         return result
 
     def run(self, require_capabilities=False):
         results, failed = [], False
-        self.prepare()
+        if self.metadata is None:
+            self.prepare()
         for step in self.plan["steps"]:
             result = {"id": step["id"], "purpose": step["purpose"], "status": "not_run"}
             results.append(result)
@@ -395,7 +429,7 @@ class Runner:
 def main(argv=None, root=None):
     require_python()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=["quick", "contracts", "clippy", "native", "native-tools", "package", "render"], default="quick")
+    parser.add_argument("--profile", choices=["quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu"], default="quick")
     read_only = parser.add_mutually_exclusive_group()
     read_only.add_argument("--list", action="store_true")
     read_only.add_argument("--plan", action="store_true")

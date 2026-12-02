@@ -25,18 +25,22 @@ fn measure(operation: &str, mut batch: impl FnMut(usize)) {
         .collect();
     let mut sorted = samples_us.clone();
     sorted.sort_by(f64::total_cmp);
+    let mean = samples_us.iter().sum::<f64>() / SAMPLES as f64;
+    let p95 = sorted[(95 * SAMPLES).div_ceil(100) - 1];
     println!(
         "{}",
         json!({
             "operation": operation,
             "updates_per_batch": s3::MOVING,
             "warmup_batches": WARMUP,
-            "mean_us": samples_us.iter().sum::<f64>() / SAMPLES as f64,
-            "p95_us": sorted[(95 * SAMPLES).div_ceil(100) - 1],
+            "mean_us": mean,
+            "p95_us": p95,
             "max_us": sorted[SAMPLES - 1],
             "samples_us": samples_us,
         })
     );
+    println!("MODULEENGINE_PERF\tr19-s3-motion-update-cost\t{operation}/mean_us\t{mean}");
+    println!("MODULEENGINE_PERF\tr19-s3-motion-update-cost\t{operation}/p95_us\t{p95}");
 }
 
 #[test]
