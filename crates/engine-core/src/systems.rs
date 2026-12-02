@@ -250,9 +250,10 @@ impl<'a> SystemContext<'a> {
                 .map_err(|e| format!("Invalid GameEvents: {e}"))?;
         }
         if resource.data_type == "GameWorld" {
-            let candidate: GameState = serde_json::from_value(value.clone())
+            let mut candidate: GameState = serde_json::from_value(value.clone())
                 .map_err(|e| format!("Invalid GameWorld: {e}"))?;
             crate::validate_world_commands(&candidate.world.objects_snapshot(), &[])?;
+            candidate.world.inherit_typed_codecs(&self.game.world);
             *self.game = candidate;
         }
         resource.value = value;

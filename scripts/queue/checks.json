@@ -120,6 +120,26 @@
     "artifacts": ["post-effect-window.json"],
     "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-post-effect-window.ps1", "-Artifacts", "{artifacts}"]]
   },
+  "mf-typed-columns": {
+    "group": "gpu",
+    "timeout_seconds": 2700,
+    "artifacts": ["core.log", "actor.log", "examples.log"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-typed-columns.ps1", "-Artifacts", "{artifacts}"]]
+  },
+  "mf-typed-columns-s3": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "interactive": true,
+    "render": "window",
+    "snapshot_artifacts": ["outputs/bench"],
+    "steps": [["python", "-B", "scripts/bench.py", "--no-profiling", "--compare", "70bc0eeeb42a94070b9b194044aa6013b27231fd", "--scenes", "S3"]]
+  },
+  "mf-typed-columns-cpu": {
+    "group": "gpu",
+    "timeout_seconds": 3600,
+    "artifacts": ["cpu/comparison.json"],
+    "steps": [["python", "-B", "scripts/mf_typed_columns_perf.py", "--baseline", "70bc0eeeb42a94070b9b194044aa6013b27231fd", "--output", "{artifacts}/cpu"]]
+  },
   "mf-hot-path": {
     "group": "gpu",
     "timeout_seconds": 5400,

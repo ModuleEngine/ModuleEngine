@@ -1,6 +1,6 @@
 use super::*;
-use crate::components::{Actor, Ai, Health, Melee, Obstacle, Portal};
-use crate::queries::{attack_direction, distance, normalized, world_component};
+use crate::components::{Ai, Health, Melee, Obstacle, Portal};
+use crate::queries::{attack_direction, distance, normalized, read_actor, world_component};
 use crate::state::read_frame;
 use module_engine_core::hot_path_probe::{Site, sample};
 
@@ -178,7 +178,7 @@ fn ai_system(
             Some((
                 id,
                 ctx.game.world.object(id)?.transform.translation,
-                world_component::<Actor>(&ctx.game.world, id, "actor")?,
+                read_actor(&ctx.game.world, id)?,
                 current_health(&ctx.game.world, id),
             ))
         })
@@ -186,7 +186,7 @@ fn ai_system(
     for id in ctx.game.world.entities_with(&["ai", "actor"]) {
         let (Some(ai), Some(actor)) = (
             world_component::<Ai>(&ctx.game.world, id, "ai"),
-            world_component::<Actor>(&ctx.game.world, id, "actor"),
+            read_actor(&ctx.game.world, id),
         ) else {
             continue;
         };
@@ -252,7 +252,7 @@ fn movement_system(
         if intent.lifetime.is_some_and(|previous| previous != lifetime) {
             continue;
         }
-        let Some(actor) = world_component::<Actor>(&ctx.game.world, *id, "actor") else {
+        let Some(speed) = read_actor(&ctx.game.world, *id).map(|actor| actor.speed) else {
             continue;
         };
         let Some(transform) = ctx.game.world.transform_mut(*id) else {
@@ -265,8 +265,8 @@ fn movement_system(
                 lifetime,
             },
         );
-        transform.translation[0] += intent.movement[0] * actor.speed * ctx.dt;
-        transform.translation[2] += intent.movement[1] * actor.speed * ctx.dt;
+        transform.translation[0] += intent.movement[0] * speed * ctx.dt;
+        transform.translation[2] += intent.movement[1] * speed * ctx.dt;
     }
     ctx.set_resource(
         "previous",
@@ -317,7 +317,7 @@ fn collision_system(
                 position
             }
         };
-        let Some(actor) = world_component::<Actor>(&ctx.game.world, id, "actor") else {
+        let Some(radius) = read_actor(&ctx.game.world, id).map(|actor| actor.radius) else {
             continue;
         };
         let Some(object) = ctx.game.world.object(id) else {
@@ -327,14 +327,13 @@ fn collision_system(
         let mut p = start;
         // Bound movement increments to the body radius to prevent tunnelling,
         // and resolve axes separately so actors slide along blocking geometry.
-        let count =
-            ((distance(start, wanted) / (actor.radius * 0.5)).ceil() as usize).clamp(1, 128);
+        let count = ((distance(start, wanted) / (radius * 0.5)).ceil() as usize).clamp(1, 128);
         let delta = [
             (wanted[0] - start[0]) / count as f32,
             (wanted[2] - start[2]) / count as f32,
         ];
         // The legacy sweep allows exact tangency. Rapier's overlap includes it.
-        let query_radius = actor.radius.next_down();
+        let query_radius = radius.next_down();
         let use_physics =
             !physics_obstacles.is_empty() && (0.001..=10_000.).contains(&query_radius);
         let blocks = |p: [f32; 3]| -> Result<bool, String> {
@@ -344,7 +343,7 @@ fn collision_system(
                 }
                 let dx = (p[0] - center[0]).abs() - extents[0];
                 let dz = (p[2] - center[2]).abs() - extents[1];
-                dx.max(0.).powi(2) + dz.max(0.).powi(2) < actor.radius * actor.radius
+                dx.max(0.).powi(2) + dz.max(0.).powi(2) < radius * radius
             }) {
                 return Ok(true);
             }
@@ -424,7 +423,7 @@ fn combat_system(
         .entities_with(&["actor", "melee"])
         .into_iter()
         .filter_map(|id| {
-            world_component::<Actor>(&ctx.game.world, id, "actor")?;
+            read_actor(&ctx.game.world, id)?;
             Some((
                 id,
                 ctx.game.world.object(id)?.transform.translation,

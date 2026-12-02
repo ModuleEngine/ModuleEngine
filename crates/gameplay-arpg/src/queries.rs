@@ -1,6 +1,7 @@
 use super::*;
 use crate::components::{Actor, Health, Melee};
 use crate::state::read_frame;
+use std::borrow::Cow;
 
 pub trait GameStateExt {
     fn arpg(&self) -> ArpgFrame;
@@ -33,8 +34,7 @@ impl GameStateExt for GameState {
             .entities_with(&["actor"])
             .into_iter()
             .filter(|id| {
-                world_component::<Actor>(&self.world, *id, "actor")
-                    .is_some_and(|a| a.team == "enemy")
+                read_actor(&self.world, *id).is_some_and(|a| a.team == "enemy")
                     && world_component::<Health>(&self.world, *id, "health")
                         .is_none_or(|health| health.current > 0.)
             })
@@ -42,7 +42,7 @@ impl GameStateExt for GameState {
     }
     /// Prospective attack region, using the same aim fallback as a real swing.
     fn melee_aim(&self, attacker: u64, aim_world: [f32; 3]) -> Option<MeleeArea> {
-        world_component::<Actor>(&self.world, attacker, "actor")?;
+        read_actor(&self.world, attacker)?;
         let melee = world_component::<Melee>(&self.world, attacker, "melee")?;
         if world_component::<Health>(&self.world, attacker, "health")
             .is_some_and(|health| health.current <= 0.)
@@ -59,14 +59,14 @@ impl GameStateExt for GameState {
     }
     /// Living opposing targets eligible for a fresh swing in the supplied area.
     fn melee_targets(&self, attacker: u64, area: &MeleeArea) -> Vec<u64> {
-        let Some(actor) = world_component::<Actor>(&self.world, attacker, "actor") else {
+        let Some(actor) = read_actor(&self.world, attacker) else {
             return vec![];
         };
         self.world
             .entities_with(&["actor", "health"])
             .into_iter()
             .filter_map(|id| {
-                let other = world_component::<Actor>(&self.world, id, "actor")?;
+                let other = read_actor(&self.world, id)?;
                 let hp = world_component::<Health>(&self.world, id, "health")?;
                 (id != attacker
                     && other.team != actor.team
@@ -80,6 +80,13 @@ impl GameStateExt for GameState {
 
 pub(crate) fn player_id(world: &EcsWorld) -> Option<u64> {
     world.entities_with(&["player"]).into_iter().next()
+}
+
+pub(crate) fn read_actor(world: &EcsWorld, id: u64) -> Option<Cow<'_, Actor>> {
+    world
+        .typed_component(id)
+        .map(Cow::Borrowed)
+        .or_else(|| world_component(world, id, "actor").map(Cow::Owned))
 }
 
 pub(crate) fn world_component<T: for<'de> Deserialize<'de>>(
