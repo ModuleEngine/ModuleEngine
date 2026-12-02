@@ -242,6 +242,7 @@ pub(crate) fn install(registry: &mut ComponentRegistry) -> Result<(), String> {
         PropertyType::Boolean,
     );
     registry.register_with_validator(body, |entity, _| root(entity))?;
+    registry.register_typed_codec::<BodySpec>(BODY)?;
 
     let mut collider = schema::<ColliderSpec>(COLLIDER, "Collider");
     field(
@@ -277,6 +278,7 @@ pub(crate) fn install(registry: &mut ComponentRegistry) -> Result<(), String> {
     number(&mut collider, "friction", "Friction", 0.0, 16.0);
     number(&mut collider, "restitution", "Restitution", 0.0, 1.0);
     registry.register_with_validator(collider, |entity, _| root(entity))?;
+    registry.register_typed_codec::<ColliderSpec>(COLLIDER)?;
 
     let mut joint = schema::<JointSpec>(JOINT, "Joint");
     joint.requires_components = vec![BODY.into()];
