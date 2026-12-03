@@ -15211,7 +15211,7 @@
     "scripts/test_review_snapshot.py": "5b34aef2db1d1010de24089c09803f79f236effcbdbaff5cabd8b564d68059cf",
     "scripts/test_summarize_verification.py": "5142c3aa0f209b697deb311b5a6479dd3df2efd46e3fbb46e2571157fd8aed84",
     "scripts/test_third_party_licenses.py": "b8816f0abd765624058129d7c0dbe3d0ec392835e44f9d378a0f72a081da6c93",
-    "scripts/test_verify.py": "a40a63276c82a6db965262824f9e0715827b37ddf20157faef83ce951571072e",
+    "scripts/test_verify.py": "f09c98dbe7f09ede3481f5003dc6a2955ae5bbe9961b84d78bd27fe8d36f469a",
     "scripts/third_party_licenses.py": "c8e8dd370de0710525f7482cab5a253bb7048f2a0151bf48233c2bcc468fa7df",
     "scripts/verification.json": "220832c364440c522c0659aeb8edd9c0e2afc0e9f184bfd4a2b051ecaa4bd944",
     "scripts/verify-animation-load.ps1": "0f6206e9f037c8a246c789e56570e2c8c12b2831f2c38de9ae15712b6799a779",
