@@ -2,9 +2,11 @@
 
 [English](README.md) | [Русский](README.ru.md) | [Documentation](../../docs/README.md)
 
-The default crate builds only the generic factory registry and service owner. It has no renderer, windowing, game-package or platform-playback dependency. Enable `audio` and call `install_audio` for `audio.wav`; enable `persistence` and call `install_persistence_at(&mut registry, state_root)` for `persistence.json`. Installing either factory performs no file or device access.
+The default crate builds only the generic factory registry and service owner. It has no renderer, windowing, game-package or platform-playback dependency. Enable `audio` and call `install_audio` for `audio.playback`, which accepts `audio.wav` as an alias. Enable `persistence` and call `install_persistence_at(&mut registry, state_root)` for `persistence.json`. Installing either factory performs no file or device access.
 
-Game contributions discover `HostServiceRequest` values from their authored schedule. The host supplies checked asset ID/path metadata, the asset root and its retirement atomic. Omitted or disabled requests construct no instances and perform no factory calls, asset resolution, file reads, directory creation or device calls. An enabled request for a missing factory fails explicitly. Headless hosts keep services disabled by default.
+The source manifest specifies the service ID, aliases, source version, explicit peer-service dependencies and optional slot. An enabled owner must request every declared dependency in the same service set. Alias and canonical spellings select one factory and cannot be requested together. Diagnostics use the authored request ID. The application chooses one installed provider per slot. Player settings require `preferences.storage@1` only when explicitly declared and enabled. The provider receives the existing namespace, `player-settings` slot, bootstrap key and write event. Its diagnostics expose `enabled` and `last_error` to the settings UI.
+
+Game contributions discover `HostServiceRequest` values from their authored schedule. `HostServiceContext` supplies checked asset ID/path metadata, a host-owned resolver for files within the project and its retirement atomic. Omitted or disabled requests construct no instances and perform no factory calls, asset resolution, file reads, directory creation or device calls. An enabled request for a missing factory fails explicitly. Headless hosts keep services disabled by default.
 
 `HostServices::initial_module_data()` merges source-owned bootstrap keys and rejects empty/duplicate keys. A new `GameSession` accepts these opaque values through `seed_module_data` before its first simulation operation, validating the entire candidate before publication. Exact keys, unknown payload fields and explicit null survive. This does not restore the ECS, clock, executor, Custom worker, input edges or service internals. The source package reads its own namespace during initialization and validates/reconstructs its resume and undo data. An authored-preview replacement seeds its fresh candidate before publication; a rejected candidate preserves the previous document/session. Restart starts a fresh session and does not automatically reload the save.
 
@@ -41,7 +43,7 @@ Ordinary host reset clears persistence counters without deleting the save, clear
 
 ## Audio cues and mixing
 
-The service ID remains `audio.wav`. Requests still bind a named game event and the payload field that carries the cue ID. Declare the clip paths and asset IDs in the request's `asset_references` so Player includes them. The example uses the same event for a legacy string and a spatial cue.
+Existing `audio.wav` requests keep their spelling and diagnostics through the alias of `audio.playback`. Requests bind a named game event and the payload field that carries the cue ID. Declare the clip paths and asset IDs in the request's `asset_references` so Player includes them. The example uses the same event for a legacy string and a spatial cue.
 
 ```json
 {

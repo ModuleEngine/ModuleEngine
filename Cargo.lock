@@ -2210,7 +2210,6 @@ dependencies = [
  "kira",
  "lewton",
  "module-engine-core",
- "module-engine-project",
  "nanomp3",
  "serde",
  "serde_json",

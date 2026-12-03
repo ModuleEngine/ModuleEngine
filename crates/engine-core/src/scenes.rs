@@ -344,7 +344,9 @@ impl GameProject {
     }
     /// Validate persisted data independently of the host's installed factories.
     pub fn validate_scene_data(&self) -> Result<(), String> {
-        crate::player_preferences_service_request(self)?;
+        if let Some(preferences) = &self.player_preferences {
+            preferences.validate()?;
+        }
         if !self.scenes.contains_key(&self.entry_scene) {
             return Err("Entry scene is missing".into());
         }

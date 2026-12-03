@@ -1,9 +1,11 @@
 //! Optional native host services, independent of renderers and game packages.
-use module_engine_core::{GameEvent, HostServiceRequest};
+use module_engine_core::{
+    CapabilityFact, CapabilityKind, CapabilityMetadata, GameEvent, GameProject, HostServiceRequest,
+};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicBool},
 };
 
@@ -24,15 +26,31 @@ mod persistence;
 #[cfg(feature = "persistence")]
 pub use persistence::{InvalidSavePolicy, PersistenceConfig, install_persistence_at};
 
-pub const WAV_SERVICE_ID: &str = "audio.wav";
-pub const PERSISTENCE_SERVICE_ID: &str = "persistence.json";
+mod manifest;
+pub use manifest::*;
 
 pub struct HostServiceContext<'a> {
     pub asset_root: &'a Path,
     /// Checked portable asset IDs. A service resolves only references it uses.
     pub asset_paths: &'a BTreeMap<String, String>,
+    /// Application-owned validation and resolution within the asset root.
+    pub resolve_relative: fn(&Path, &str) -> Result<PathBuf, String>,
     /// A host/actor may retire all its services with one nonblocking store.
     pub retired: Arc<AtomicBool>,
+}
+
+impl HostServiceContext<'_> {
+    pub fn resolve_asset(&self, reference: &str) -> Result<PathBuf, String> {
+        let relative = if let Some(id) = reference.strip_prefix("asset://") {
+            self.asset_paths
+                .get(id)
+                .ok_or_else(|| format!("Unknown asset '{id}'"))?
+                .as_str()
+        } else {
+            reference
+        };
+        (self.resolve_relative)(self.asset_root, relative)
+    }
 }
 
 pub trait HostService: Send {
@@ -62,13 +80,10 @@ type Factory = Arc<
 #[derive(Clone, Default)]
 pub struct HostServiceRegistry {
     factories: BTreeMap<String, Factory>,
-    descriptions: BTreeMap<
-        String,
-        (
-            module_engine_core::CapabilityMetadata,
-            module_engine_core::CapabilityFact,
-        ),
-    >,
+    descriptions: BTreeMap<String, (CapabilityMetadata, CapabilityFact)>,
+    manifests: BTreeMap<&'static str, HostServiceManifest>,
+    aliases: BTreeMap<&'static str, &'static str>,
+    slots: BTreeMap<&'static str, &'static str>,
 }
 impl HostServiceRegistry {
     pub fn new() -> Self {
@@ -85,14 +100,97 @@ impl HostServiceRegistry {
             + 'static,
     {
         let id = id.into();
-        if id.trim().is_empty() || self.factories.contains_key(&id) {
+        if id.trim().is_empty() || self.contains(&id) {
             return Err("Host service needs a unique nonempty factory ID".into());
         }
         self.factories.insert(id, Arc::new(factory));
         Ok(())
     }
+    pub fn register_manifest<F>(
+        &mut self,
+        manifest: HostServiceManifest,
+        metadata: CapabilityMetadata,
+        availability: CapabilityFact,
+        factory: F,
+    ) -> Result<(), String>
+    where
+        F: for<'a> Fn(
+                &HostServiceRequest,
+                &HostServiceContext<'a>,
+            ) -> Result<Box<dyn HostService>, String>
+            + Send
+            + Sync
+            + 'static,
+    {
+        metadata.validate()?;
+        let mut ids = BTreeSet::new();
+        if metadata.kind != CapabilityKind::Service
+            || manifest.version.trim().is_empty()
+            || manifest
+                .ids()
+                .any(|id| id.trim().is_empty() || self.contains(id) || !ids.insert(id))
+            || manifest
+                .dependencies
+                .iter()
+                .any(|id| id.trim().is_empty() || manifest.matches(id))
+            || manifest
+                .slot
+                .is_some_and(|slot| slot.trim().is_empty() || self.slots.contains_key(slot))
+        {
+            return Err(format!(
+                "Invalid or conflicting host service manifest '{}'",
+                manifest.id
+            ));
+        }
+        self.register(manifest.id, factory)?;
+        self.descriptions
+            .insert(manifest.id.into(), (metadata, availability));
+        self.manifests.insert(manifest.id, manifest);
+        for alias in manifest.aliases {
+            self.aliases.insert(alias, manifest.id);
+        }
+        if let Some(slot) = manifest.slot {
+            self.slots.insert(slot, manifest.id);
+        }
+        Ok(())
+    }
+
+    pub fn canonical_id<'a>(&self, id: &'a str) -> &'a str {
+        self.aliases.get(id).copied().unwrap_or(id)
+    }
+
     pub fn contains(&self, id: &str) -> bool {
-        self.factories.contains_key(id)
+        self.factories.contains_key(self.canonical_id(id))
+    }
+
+    pub fn provider(&self, slot: &str) -> Option<&'static str> {
+        self.slots.get(slot).copied()
+    }
+
+    pub fn preferences_request(
+        &self,
+        game: &GameProject,
+    ) -> Result<Option<HostServiceRequest>, String> {
+        let Some(config) = &game.player_preferences else {
+            return Ok(None);
+        };
+        let provider = self
+            .provider(PREFERENCES_STORAGE_SLOT)
+            .ok_or("Player preferences storage service is not installed")?;
+        config.service_request(provider).map(Some)
+    }
+
+    fn requested_ids<'a>(
+        &self,
+        requests: &'a [HostServiceRequest],
+    ) -> Result<BTreeSet<&'a str>, String> {
+        let mut ids = BTreeSet::new();
+        for request in requests {
+            if request.id.trim().is_empty() || !ids.insert(self.canonical_id(&request.id)) {
+                return Err("Host service requests need unique nonempty IDs".into());
+            }
+        }
+        Ok(ids)
     }
     pub fn describe_service(
         &mut self,
@@ -106,15 +204,16 @@ impl HostServiceRegistry {
                 "Service metadata needs an installed service factory '{id}'"
             ));
         }
+        let id = self.canonical_id(id).to_owned();
         let description = (metadata, availability);
         if self
             .descriptions
-            .get(id)
+            .get(&id)
             .is_some_and(|old| old != &description)
         {
             return Err(format!("Conflicting service metadata for '{id}'"));
         }
-        self.descriptions.insert(id.into(), description);
+        self.descriptions.insert(id, description);
         Ok(())
     }
     /// Inspect factories and explicit authored requests without constructing a
@@ -129,46 +228,54 @@ impl HostServiceRegistry {
             .as_ref()
             .map_err(Clone::clone)
             .and_then(|requests| {
-                let mut ids = BTreeSet::new();
-                for request in requests {
-                    if request.id.trim().is_empty() || !ids.insert(request.id.clone()) {
-                        return Err(
-                            "Service request discovery has an empty or duplicate ID".to_owned()
-                        );
-                    }
-                }
-                Ok(ids)
+                self.requested_ids(requests)?;
+                Ok(requests
+                    .iter()
+                    .map(|request| request.id.clone())
+                    .collect::<BTreeSet<_>>())
             });
         if let Err(error) = &selected {
             inventory.diagnostics.push(error.clone());
         }
         let mut ids: BTreeSet<_> = self.factories.keys().cloned().collect();
         if let Ok(selected) = &selected {
-            ids.extend(selected.iter().cloned());
+            for id in selected {
+                ids.remove(self.canonical_id(id));
+                ids.insert(id.clone());
+            }
         }
         for id in ids {
-            let installed = self.contains(&id);
+            let canonical = self.canonical_id(&id);
+            let installed = self.factories.contains_key(canonical);
+            let manifest = self.manifests.get(canonical);
             if !installed {
                 inventory
                     .diagnostics
                     .push(format!("Requested host service '{id}' is not installed"));
             }
-            let (metadata, available) = self.descriptions.get(&id).cloned().unwrap_or_else(|| {
-                (
-                    CapabilityMetadata::unknown(
-                        &id,
-                        "Native service purpose/support not described by its source",
-                        CapabilityKind::Service,
-                    ),
-                    if installed {
-                        CapabilityFact::unknown(
-                            "Factory exists; platform/configuration support not described",
+            let (metadata, available) =
+                self.descriptions
+                    .get(canonical)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        (
+                            CapabilityMetadata::unknown(
+                                &id,
+                                "Native service purpose/support not described by its source",
+                                CapabilityKind::Service,
+                            ),
+                            if installed {
+                                CapabilityFact::unknown(
+                                    "Factory exists; platform/configuration support not described",
+                                )
+                            } else {
+                                CapabilityFact::known(
+                                    false,
+                                    "Requested service factory is not installed",
+                                )
+                            },
                         )
-                    } else {
-                        CapabilityFact::known(false, "Requested service factory is not installed")
-                    },
-                )
-            });
+                    });
             inventory.records.push(CapabilityRecord {
                 participation: match &selected {
                     Ok(selected) => CapabilityFact::known(
@@ -181,8 +288,15 @@ impl HostServiceRegistry {
                 metadata,
                 installed,
                 available,
-                version: None,
-                dependencies: BTreeSet::new(),
+                version: manifest.map(|service| service.version.into()),
+                dependencies: manifest
+                    .into_iter()
+                    .flat_map(|service| service.dependencies)
+                    .map(|id| CapabilityDependency {
+                        kind: CapabilityDependencyKind::Service,
+                        id: (*id).into(),
+                    })
+                    .collect(),
                 provided_components: BTreeSet::new(),
                 consumed_components: BTreeSet::new(),
             });
@@ -195,14 +309,10 @@ impl HostServiceRegistry {
         context: &HostServiceContext<'_>,
         enabled: bool,
     ) -> Result<HostServices, String> {
-        let mut ids = BTreeSet::new();
-        for request in requests {
-            if request.id.trim().is_empty() || !ids.insert(request.id.clone()) {
-                return Err("Host service requests need unique nonempty IDs".into());
-            }
-        }
+        let ids = self.requested_ids(requests)?;
         let mut services = HostServices {
             services: BTreeMap::new(),
+            slots: BTreeMap::new(),
             enabled,
         };
         // In particular, do not look up optional factories, resolve assets,
@@ -211,14 +321,30 @@ impl HostServiceRegistry {
             return Ok(services);
         }
         for request in requests {
-            let factory = self
-                .factories
-                .get(&request.id)
-                .ok_or_else(|| format!("Host service '{}' is not installed", request.id))?;
-            let mut service = factory(request, context)
+            let id = self.canonical_id(&request.id);
+            if !self.factories.contains_key(id) {
+                return Err(format!("Host service '{}' is not installed", request.id));
+            }
+            if let Some(manifest) = self.manifests.get(id) {
+                for dependency in manifest.dependencies {
+                    if !self.contains(dependency) || !ids.contains(self.canonical_id(dependency)) {
+                        return Err(format!(
+                            "Host service '{}' requires an explicit request for '{dependency}'",
+                            request.id
+                        ));
+                    }
+                }
+            }
+        }
+        for request in requests {
+            let id = self.canonical_id(&request.id);
+            let mut service = self.factories[id](request, context)
                 .map_err(|error| format!("Host service '{}': {error}", request.id))?;
             service.set_enabled(true);
             services.services.insert(request.id.clone(), service);
+            if let Some(slot) = self.manifests.get(id).and_then(|manifest| manifest.slot) {
+                services.slots.insert(slot, request.id.clone());
+            }
         }
         Ok(services)
     }
@@ -283,6 +409,113 @@ mod capability_tests {
     }
 
     #[test]
+    fn manifest_aliases_dependencies_and_slot_use_the_same_factory() {
+        const STORAGE: HostServiceManifest = HostServiceManifest {
+            id: "fixture.storage",
+            version: "1.2.0",
+            aliases: &["fixture.old-storage"],
+            dependencies: &["fixture.prerequisite"],
+            slot: Some(PREFERENCES_STORAGE_SLOT),
+        };
+        let mut registry = HostServiceRegistry::new();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let inspect = calls.clone();
+        registry
+            .register_manifest(
+                STORAGE,
+                persistence_capability_metadata(),
+                CapabilityFact::known(true, "Test storage provider"),
+                move |request, _| {
+                    assert_eq!(request.id, "fixture.old-storage");
+                    inspect.fetch_add(1, Ordering::SeqCst);
+                    Ok(Box::new(super::tests::SeedService))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            registry.provider(PREFERENCES_STORAGE_SLOT),
+            Some(STORAGE.id)
+        );
+        assert!(
+            registry
+                .register_manifest(
+                    HostServiceManifest {
+                        id: "fixture.conflict",
+                        aliases: &[],
+                        ..STORAGE
+                    },
+                    persistence_capability_metadata(),
+                    CapabilityFact::known(true, "Conflicting slot"),
+                    |_, _| unreachable!(),
+                )
+                .is_err()
+        );
+        assert!(!registry.contains("fixture.conflict"));
+        let mut game = GameProject::empty();
+        game.player_preferences = Some(PlayerPreferencesConfig {
+            namespace: "fixture".into(),
+        });
+        let mut request = registry.preferences_request(&game).unwrap().unwrap();
+        assert_eq!(request.id, STORAGE.id);
+        request.id = STORAGE.aliases[0].into();
+        let inventory = registry.capability_inventory(&Ok(vec![request.clone()]));
+        assert_eq!(inventory.records.len(), 1);
+        assert_eq!(inventory.records[0].id, request.id);
+        assert_eq!(
+            inventory.records[0].version.as_deref(),
+            Some(STORAGE.version)
+        );
+        assert_eq!(
+            inventory.records[0].dependencies.iter().next().unwrap().id,
+            STORAGE.dependencies[0]
+        );
+
+        let context = HostServiceContext {
+            asset_root: Path::new("."),
+            asset_paths: &BTreeMap::new(),
+            resolve_relative: |_, _| unreachable!("Test storage does not resolve assets"),
+            retired: Arc::default(),
+        };
+        let missing = registry
+            .build(std::slice::from_ref(&request), &context, true)
+            .err()
+            .unwrap();
+        assert!(missing.contains("requires an explicit request"));
+        assert!(
+            registry
+                .build(std::slice::from_ref(&request), &context, false)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let canonical = registry.preferences_request(&game).unwrap().unwrap();
+        assert!(
+            registry
+                .build(&[request.clone(), canonical], &context, true)
+                .is_err()
+        );
+        registry
+            .register("fixture.prerequisite", |_, _| {
+                Ok(Box::new(super::tests::SeedService))
+            })
+            .unwrap();
+        let prerequisite = HostServiceRequest {
+            id: "fixture.prerequisite".into(),
+            config: Value::Null,
+            asset_references: BTreeSet::new(),
+        };
+        let active = registry
+            .build(&[request, prerequisite], &context, true)
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            active.slot_diagnostics(PREFERENCES_STORAGE_SLOT),
+            Some(Value::Null)
+        );
+        assert_eq!(active.diagnostics()["fixture.old-storage"], Value::Null);
+    }
+
+    #[test]
     fn missing_and_duplicate_requests_and_undescribed_services_are_not_ready_claims() {
         let mut registry = HostServiceRegistry::new();
         registry
@@ -324,6 +557,7 @@ mod capability_tests {
 #[derive(Default)]
 pub struct HostServices {
     services: BTreeMap<String, Box<dyn HostService>>,
+    slots: BTreeMap<&'static str, String>,
     enabled: bool,
 }
 impl HostServices {
@@ -388,6 +622,11 @@ impl HostServices {
         }
         self.enabled = false;
     }
+    pub fn slot_diagnostics(&self, slot: &str) -> Option<Value> {
+        let id = self.slots.get(slot)?;
+        self.services.get(id).map(|service| service.diagnostics())
+    }
+
     pub fn diagnostics(&self) -> Value {
         Value::Object(
             self.services
@@ -409,7 +648,7 @@ mod tests {
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    struct SeedService;
+    pub(super) struct SeedService;
     struct EffectService {
         failing: bool,
         calls: Arc<AtomicUsize>,
@@ -474,6 +713,7 @@ mod tests {
         let context = HostServiceContext {
             asset_root: Path::new("missing"),
             asset_paths: &BTreeMap::new(),
+            resolve_relative: |_, _| unreachable!("No fixture asset lookup"),
             retired: Arc::new(AtomicBool::new(false)),
         };
         let mut services = registry.build(&requests, &context, true).unwrap();
@@ -523,6 +763,7 @@ mod tests {
         let context = HostServiceContext {
             asset_root: Path::new("missing"),
             asset_paths: &BTreeMap::new(),
+            resolve_relative: |_, _| unreachable!("No fixture asset lookup"),
             retired: Arc::new(AtomicBool::new(false)),
         };
         assert_eq!(
@@ -565,6 +806,7 @@ mod tests {
         let context = HostServiceContext {
             asset_root: Path::new("missing-root"),
             asset_paths: &BTreeMap::new(),
+            resolve_relative: |_, _| unreachable!("No fixture asset lookup"),
             retired: Arc::new(AtomicBool::new(false)),
         };
         let request = HostServiceRequest {
@@ -629,6 +871,7 @@ mod tests {
         let context = HostServiceContext {
             asset_root: Path::new("missing-root"),
             asset_paths: &BTreeMap::new(),
+            resolve_relative: |_, _| unreachable!("No fixture asset lookup"),
             retired: Arc::new(AtomicBool::new(false)),
         };
         assert!(

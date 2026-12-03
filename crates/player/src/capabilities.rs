@@ -59,12 +59,17 @@ pub fn capability_inventory(
             {
                 result.extend((contribution.service_requests)(game)?);
             }
-            if let Some(request) = player_preferences_service_request(game)?
-                && !result.iter().any(|existing| existing.id == request.id)
-            {
-                // Preferences have a separate runtime owner. Inventory joins
-                // participation by capability ID without merging their configs.
-                result.push(request);
+            match services.preferences_request(game) {
+                Ok(Some(request))
+                    if !result
+                        .iter()
+                        .any(|existing| services.canonical_id(&existing.id) == request.id) =>
+                {
+                    // Preferences have their own owner; join participation by registered ID.
+                    result.push(request);
+                }
+                Ok(_) => {}
+                Err(error) => inventory.diagnostics.push(error),
             }
         }
         Ok(result)
@@ -218,15 +223,21 @@ mod tests {
         #[cfg(feature = "audio")]
         {
             assert_eq!(
-                find(&inventory, "audio.wav").participation.value,
+                find(&inventory, module_engine_host_services::AUDIO_SERVICE_ID)
+                    .participation
+                    .value,
                 Some(false)
             );
             assert_eq!(
-                find(&inventory, "audio.wav").metadata.owner,
+                find(&inventory, module_engine_host_services::AUDIO_SERVICE_ID)
+                    .metadata
+                    .owner,
                 CapabilityOwner::Engine
             );
             assert_eq!(
-                find(&inventory, "audio.wav").available.value,
+                find(&inventory, module_engine_host_services::AUDIO_SERVICE_ID)
+                    .available
+                    .value,
                 Some(module_engine_host_services::WAV_PLAYBACK_SUPPORTED)
             );
         }
@@ -254,6 +265,7 @@ mod tests {
             "puzzle.turn",
             "render.vulkan",
             "audio.wav",
+            module_engine_host_services::AUDIO_SERVICE_ID,
             "persistence.json",
             "game-kit.campaign",
         ] {
