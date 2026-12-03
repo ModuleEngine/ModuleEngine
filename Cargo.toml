@@ -406,6 +406,10 @@ module-engine-vulkan = [
     "src/oneshot.rs",
 ]
 
+# Team publishes the ready Editor built with this package-specific profile.
+[profile.release.package.module-engine-editor]
+codegen-units = 1
+
 [workspace.package]
 version = "0.4.0"
 edition = "2024"
