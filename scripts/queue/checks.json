@@ -223,6 +223,19 @@
     "artifacts": ["window/compare.json"],
     "steps": [["python", "-B", "scripts/mf_arpg_frame_s2.py", "--baseline", "6f111a86f9faf9274f55818e1d8b1094c8276e1e", "--output", "{artifacts}/window"]]
   },
+  "script-runtime": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "render": "offscreen",
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "script-runtime"]]
+  },
+  "mf25-script-cpu": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "artifacts": ["cpu/comparison.json"],
+    "steps": [["python", "-B", "scripts/perf_cpu.py", "--profile", "perf-cpu-custom", "--compare", "c3d2ca8619f883fee5369802db14eeb679358896", "--output", "{artifacts}/cpu"]]
+  },
   "perf-cpu": {
     "group": "gpu",
     "timeout_seconds": 4500,

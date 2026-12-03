@@ -273,6 +273,7 @@ fn fixture(
             compile_root: None,
             render: RenderMode::Graph,
             services: HostServiceRegistry::new(),
+            script_runtimes: Default::default(),
             services_enabled: false,
         },
         None,

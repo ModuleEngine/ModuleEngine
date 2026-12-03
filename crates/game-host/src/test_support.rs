@@ -14,36 +14,17 @@ pub(super) fn modules(root: &Path) -> Result<ModuleRegistry, String> {
     module_engine_vulkan::install(&mut modules, root).map_err(|error| error.to_string())?;
     Ok(modules)
 }
+pub(super) fn rust_runtime_registry() -> ScriptRuntimeRegistry {
+    let mut registry = ScriptRuntimeRegistry::default();
+    module_engine_script::install_rust_runtime(&mut registry).unwrap();
+    registry
+}
+
 fn composition(root: &Path) -> Result<CompositionContext, String> {
     let mut systems = SystemRegistry::builtin();
     module_engine_arpg::install(&mut systems)?;
     module_engine_project_puzzle::install(&mut systems)?;
-    systems.register(
-        SystemDescriptor {
-            id: "custom.rust.update".into(),
-            state_schema: "owned-rust-state-v1".into(),
-            ports: vec![
-                SystemPort {
-                    name: "world".into(),
-                    data_type: "GameWorld".into(),
-                    access: ResourceAccess::ReadWrite,
-                },
-                SystemPort {
-                    name: "input".into(),
-                    data_type: "GameInput".into(),
-                    access: ResourceAccess::Read,
-                },
-                SystemPort {
-                    name: "events".into(),
-                    data_type: "GameEvents".into(),
-                    access: ResourceAccess::ReadWrite,
-                },
-            ],
-            requires: vec![],
-            components: vec![],
-        },
-        |_| Err("Custom needs a host-bound compiled instance".into()),
-    )?;
+    module_engine_script::install_rust_system(&mut systems)?;
     CompositionContext::new(modules(root)?, systems)
 }
 
@@ -142,6 +123,7 @@ pub(super) fn new_host_at(
             compile_root: compile_root.map(Path::to_path_buf),
             render: RenderMode::Graph,
             services,
+            script_runtimes: rust_runtime_registry(),
             // These compatibility fixtures opt into native endpoint tests only
             // where playback is implemented; Linux exercises the same host
             // without claiming a silent stub is working audio.

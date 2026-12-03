@@ -728,7 +728,7 @@ impl Editor {
             || self
                 .distribution
                 .as_ref()
-                .is_some_and(|p| p.can_edit_custom_source(id, &self.document))
+                .is_some_and(|p| p.can_edit_custom_source(id, &self.document, &self.registry))
     }
     pub(super) fn validate_candidate(
         &self,
@@ -1052,7 +1052,7 @@ impl Editor {
             || (area.editor == EditorType::RustCustom
                 && self.can_author_engine()
                 && !self.distribution.as_ref().is_some_and(|p| {
-                    p.can_edit_custom_source(&self.current_source, &self.document)
+                    p.can_edit_custom_source(&self.current_source, &self.document, &self.registry)
                 }));
         let mut selected = memory.snapshot.object;
         let mut pinned = memory.snapshot.object_pinned;

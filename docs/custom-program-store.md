@@ -12,6 +12,8 @@ Nothing needs enabling in the normal Editor: start Play, press Stop and start ag
 
 ## Ownership and integration
 
+Editor and Player install the scheduled Custom provider for `script.runtime@1`. Host discovers scheduled source-backed systems by the installed Update role and uses the provider to prepare each distinct source. Authorized authoring can pass a compiler root and cancellation token. Player loads the sealed worker from the delivery. Export uses the same provider to build an independent reproducible worker. Every scheduled instance owns its worker state under the existing tick protocol. The provider declaration is native installation metadata, so authored IDs, pins, and the Full and Team permission checks retain their existing meaning.
+
 `GameWorkbench` owns one `Arc<CompiledProgramStore>`. Stop releases the game host/actor and retains the store. Each successful compiler request, including a cache hit, creates a new `ScriptInstance`: separate state, channel and worker. `Scene` and `Game` do not receive a shared mutable instance. The worker process itself starts on the instance's first call. For compatible hot apply, state transfer is governed by the existing host contract described in [custom-state.md](custom-state.md).
 
 For your own host, create an `Arc<CompiledProgramStore>` and pass it to `ScriptCompiler::with_program_store` or `GameHost::build_cancellable_with_store`. Previous constructors remain available. The editor's CLI wrapper creates a local store; SDK dependencies can use the same verified disk namespace in the next process.

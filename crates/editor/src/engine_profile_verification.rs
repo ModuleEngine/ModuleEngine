@@ -393,6 +393,7 @@ fn controller_compatibility(
             compile_root: Some(distribution.compile_root()?),
             render: RenderMode::Headless { world_node },
             services,
+            script_runtimes: module_engine_player::script_runtime_registry()?,
             services_enabled: false,
         },
         None,

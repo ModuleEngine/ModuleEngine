@@ -33,7 +33,7 @@ impl Editor {
                 .document
                 .game
                 .as_ref()
-                .is_some_and(|game| !crate::game_host::script_ids(game).is_empty())
+                .is_some_and(|game| !crate::game_host::script_ids(game, &self.registry).is_empty())
         {
             // A missing compiler would select Player's precompiled-script path.
             return Err(error);

@@ -1,9 +1,7 @@
 use crate::InstallContext;
-use module_engine_core::{
-    CompositionContext, ModuleRegistry, ResourceAccess, SystemDescriptor, SystemPort,
-    SystemRegistry,
-};
+use module_engine_core::{CompositionContext, ModuleRegistry, SystemRegistry};
 use module_engine_host_services::HostServiceRegistry;
+use module_engine_script::ScriptRuntimeRegistry;
 use std::{collections::BTreeSet, path::Path};
 
 pub fn compiled_features() -> BTreeSet<String> {
@@ -102,10 +100,14 @@ fn systems_for_features(features: &BTreeSet<String>) -> Result<SystemRegistry, S
     let mut systems = SystemRegistry::builtin();
     crate::source_modules::install(&mut systems)?;
     InstallContext::Systems(&mut systems).install_selected(features)?;
-    systems.register(custom_system_descriptor(), |_| {
-        Err("Rust Custom requires a host-bound compiled instance".into())
-    })?;
+    InstallContext::Systems(&mut systems).install_rust_custom()?;
     Ok(systems)
+}
+
+pub fn script_runtime_registry() -> Result<ScriptRuntimeRegistry, String> {
+    let mut runtimes = ScriptRuntimeRegistry::default();
+    InstallContext::ScriptRuntimes(&mut runtimes).install_rust_custom()?;
+    Ok(runtimes)
 }
 
 pub fn service_registry() -> Result<HostServiceRegistry, String> {
@@ -243,31 +245,5 @@ mod state_root_tests {
             )
             .is_err()
         );
-    }
-}
-
-fn custom_system_descriptor() -> SystemDescriptor {
-    SystemDescriptor {
-        id: "custom.rust.update".into(),
-        state_schema: "owned-rust-state-v1".into(),
-        components: vec![],
-        requires: vec![],
-        ports: vec![
-            SystemPort {
-                name: "world".into(),
-                data_type: "GameWorld".into(),
-                access: ResourceAccess::ReadWrite,
-            },
-            SystemPort {
-                name: "input".into(),
-                data_type: "GameInput".into(),
-                access: ResourceAccess::Read,
-            },
-            SystemPort {
-                name: "events".into(),
-                data_type: "GameEvents".into(),
-                access: ResourceAccess::ReadWrite,
-            },
-        ],
     }
 }

@@ -2964,9 +2964,9 @@ impl GameWorkbench {
                 .unwrap_or_default();
             self.positions_root = Some(root.into());
         }
-        let registry =
+        let (registry, modules) =
             match crate::host::composition_at(self.backend_root.as_deref().unwrap_or(root)) {
-                Ok(composition) => composition.systems,
+                Ok(composition) => (composition.systems, composition.modules),
                 Err(e) => {
                     ui.colored_label(Color32::LIGHT_RED, e);
                     return false;
@@ -3049,7 +3049,9 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                                 let node = SystemNode {
                                     id,
                                     module: descriptor.id.clone(),
-                                    params: if descriptor.id == "custom.rust.update" {
+                                    params: if modules.script_mode(&descriptor.id)
+                                        == Some(ScriptMode::Update)
+                                    {
                                         json!({"source_id":"game-controller"})
                                     } else {
                                         json!({})
@@ -3219,7 +3221,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                         let node = SystemNode {
                             id: id.clone(),
                             module: module.clone(),
-                            params: if module == "custom.rust.update" {
+                            params: if modules.script_mode(&module) == Some(ScriptMode::Update) {
                                 json!({"source_id":"game-controller"})
                             } else {
                                 json!({})
@@ -4301,6 +4303,7 @@ mod tests {
                 compile_root: None,
                 render: module_engine_host::RenderMode::Graph,
                 services: module_engine_host_services::HostServiceRegistry::new(),
+                script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
                 services_enabled: false,
             },
             None,
@@ -7819,6 +7822,7 @@ pub fn update(ctx: &mut ScriptContext) {
                 compile_root: None,
                 render: module_engine_host::RenderMode::Graph,
                 services: module_engine_host_services::HostServiceRegistry::new(),
+                script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
                 services_enabled: false,
             },
             None,
@@ -7876,6 +7880,7 @@ pub fn update(ctx: &mut ScriptContext) {
                 compile_root: Some(root.clone()),
                 render: module_engine_host::RenderMode::Headless { world_node },
                 services: module_engine_host_services::HostServiceRegistry::new(),
+                script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
                 services_enabled: false,
             },
             None,

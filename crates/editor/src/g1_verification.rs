@@ -19,6 +19,7 @@ fn build(
             compile_root: None,
             render: RenderMode::Graph,
             services: module_engine_player::service_registry_at(state.into())?,
+            script_runtimes: module_engine_player::script_runtime_registry()?,
             services_enabled: true,
         },
         None,
