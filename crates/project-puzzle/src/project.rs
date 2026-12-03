@@ -96,7 +96,7 @@ pub fn project() -> GameProject {
             nodes: vec![
                 SystemNode {
                     id: "turn".into(),
-                    module: "puzzle.turn".into(),
+                    module: crate::TURN.module.into(),
                     params: json!({}),
                     bindings: BTreeMap::from([
                         ("world".into(), "world".into()),
@@ -108,7 +108,7 @@ pub fn project() -> GameProject {
                 },
                 SystemNode {
                     id: "result".into(),
-                    module: "puzzle.result".into(),
+                    module: crate::RESULT.module.into(),
                     params: json!({}),
                     bindings: BTreeMap::from([
                         ("world".into(), "world".into()),

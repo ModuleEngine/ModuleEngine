@@ -79,7 +79,10 @@ impl GameStateExt for GameState {
 }
 
 pub(crate) fn player_id(world: &EcsWorld) -> Option<u64> {
-    world.entities_with(&["player"]).into_iter().next()
+    world
+        .entities_with(&[crate::manifest::PLAYER_COMPONENT])
+        .into_iter()
+        .next()
 }
 
 pub(crate) fn read_actor(world: &EcsWorld, id: u64) -> Option<Cow<'_, Actor>> {

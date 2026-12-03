@@ -7,6 +7,7 @@ publish = false
 
 [features]
 verification = ["dep:module-engine-host"]
+mf-hot-path-probe = ["module-engine-core/mf-hot-path-probe", "module-engine-physics-rapier/mf-hot-path-probe"]
 default = []
 ui = ["dep:module-engine-game-ui"]
 
@@ -16,3 +17,7 @@ module-engine-game-ui = { path = "../game-ui", optional = true }
 module-engine-core = { path = "../engine-core" }
 module-engine-arpg = { path = "../gameplay-arpg" }
 serde_json.workspace = true
+
+[dev-dependencies]
+module-engine-host = { path = "../game-host" }
+module-engine-physics-rapier = { path = "../physics-rapier", features = ["verification"] }

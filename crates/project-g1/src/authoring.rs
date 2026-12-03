@@ -437,7 +437,7 @@ pub fn project() -> GameProject {
             name: "Garden rules".into(),
             nodes: vec![SystemNode {
                 id: "garden".into(),
-                module: "g1.rules".into(),
+                module: crate::RULES.module.into(),
                 params: json!({}),
                 bindings: BTreeMap::from([
                     ("world".into(), "world".into()),

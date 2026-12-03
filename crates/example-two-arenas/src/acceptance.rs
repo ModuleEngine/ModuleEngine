@@ -1,16 +1,18 @@
-use super::{
-    schema::{BodySpec, ColliderKind, ColliderSpec},
-    tests::{
-        BALL, FLOOR, authored, captures, fixture, node, physics_node, register, register_reject,
-    },
-    *,
-};
+//! Cross-package acceptance of Two Arenas, the host, native Rapier, and Custom.
 use module_engine_arpg::{GameStateExt, GameStatus};
 use module_engine_core::{
     CompositionContext, ExecutableSystem, GameInput, GraphDocument, ModuleRegistry,
-    ProfileIdentity, SdkIdentity, SystemContext, SystemNode, SystemStage, WorldCommand, WorldKind,
+    ProfileIdentity, SdkIdentity, SystemContext, SystemDescriptor, SystemNode, SystemRegistry,
+    SystemStage, WorldCommand, WorldKind,
 };
 use module_engine_host::{GameHost, HostOptions, RenderMode};
+use module_engine_physics_rapier::{
+    BODY, COLLIDER, COLLISION_STARTED, MODULE_ID, install,
+    verification::{
+        BALL, FLOOR, authored, captures, ccd_projectile_components, fixture, install_timed, node,
+        physics_node, register, register_reject,
+    },
+};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -18,8 +20,10 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
 };
+
+#[cfg(feature = "mf-hot-path-probe")]
+use std::time::Instant;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -274,9 +278,8 @@ fn arpg_bridge_host(reject: Arc<AtomicBool>, force_portable: bool) -> GameHost {
     install(&mut registry).unwrap();
     module_engine_arpg::install(&mut registry).unwrap();
     install_custom(&mut registry);
-    let mut document = module_engine_two_arenas::document_with_rapier(
-        module_engine_core::demo_document(WorldKind::Ecs),
-    );
+    let mut document =
+        crate::document_with_rapier(module_engine_core::demo_document(WorldKind::Ecs));
     let stages = &mut document.game.as_mut().unwrap().execution.stages;
     let mut custom = stages.pop().unwrap();
     assert_eq!(custom.nodes[0].module, "custom.rust.update");
@@ -460,30 +463,6 @@ fn update(ctx: &mut ScriptContext) {
 }
 "#;
 
-struct TimedStep {
-    inner: simulation::RapierStep,
-    samples: Arc<Mutex<Vec<u128>>>,
-}
-
-impl ExecutableSystem for TimedStep {
-    fn accesses_module_data(&self) -> bool {
-        self.inner.accesses_module_data()
-    }
-    fn step(&mut self, ctx: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String> {
-        let start = Instant::now();
-        let result = self.inner.step(ctx, state);
-        let elapsed = start.elapsed().as_nanos();
-        self.samples.lock().unwrap().push(elapsed);
-        result
-    }
-    fn commit_tick(&mut self) -> Result<(), String> {
-        self.inner.commit_tick()
-    }
-    fn rollback_tick(&mut self) -> Result<(), String> {
-        self.inner.rollback_tick()
-    }
-}
-
 const PROJECTILES: u64 = 32;
 const PROJECTILE_ID: u64 = 2000;
 const WARMUP: usize = 15;
@@ -496,27 +475,7 @@ fn projectile(slot: u64) -> module_engine_core::AuthoredObject {
     authored(
         PROJECTILE_ID + slot,
         [x, 0.2, z],
-        &[
-            (
-                BODY,
-                json!(BodySpec {
-                    gravity_scale: 0.0,
-                    linear_velocity: [0., 0., -28.],
-                    ccd: true,
-                    mass: 0.015,
-                    ..Default::default()
-                }),
-            ),
-            (
-                COLLIDER,
-                json!(ColliderSpec {
-                    kind: ColliderKind::Ball,
-                    radius: 0.085,
-                    friction: 0.0,
-                    ..Default::default()
-                }),
-            ),
-        ],
+        &ccd_projectile_components(),
     )
 }
 
@@ -540,8 +499,7 @@ impl ExecutableSystem for Projectiles {
 }
 
 fn s2_document() -> GraphDocument {
-    let mut document =
-        module_engine_two_arenas::document(module_engine_core::demo_document(WorldKind::Ecs));
+    let mut document = crate::document(module_engine_core::demo_document(WorldKind::Ecs));
     let game = document.game.as_mut().unwrap();
     let scene = game.scenes.get_mut("arena").unwrap();
     for entry in &mut scene.objects {
@@ -602,14 +560,7 @@ fn release_s2_with_projectiles_stays_within_one_ms_per_tick() {
         let mut registry = SystemRegistry::builtin();
         module_engine_arpg::install(&mut registry).unwrap();
         install_custom(&mut registry);
-        let timings = samples.clone();
-        install_with(&mut registry, move |params| {
-            Ok(Box::new(TimedStep {
-                inner: simulation::RapierStep::new(params)?,
-                samples: timings.clone(),
-            }))
-        })
-        .unwrap();
+        install_timed(&mut registry, samples.clone()).unwrap();
         registry
             .register(
                 SystemDescriptor {

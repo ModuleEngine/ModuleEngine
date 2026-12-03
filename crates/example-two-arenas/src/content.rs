@@ -1,4 +1,5 @@
-//! Concrete Two Arenas authored data. This file depends only on core contracts.
+//! Concrete Two Arenas authored data.
+use module_engine_arpg::manifest::PLAYER_COMPONENT;
 use module_engine_core::*;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -56,7 +57,7 @@ pub fn build_project(execution: ExecutionGraph) -> GameProject {
         }
         let mut player = object(1, [0., 0., 5.], [0.35, 0.7, 0.35], [70, 170, 245, 255]);
         player.components = BTreeMap::from([
-            ("player".into(), json!({})),
+            (PLAYER_COMPONENT.into(), json!({})),
             ("persistent".into(), json!({})),
             (
                 "actor".into(),
