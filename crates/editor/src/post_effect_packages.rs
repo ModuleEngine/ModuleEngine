@@ -1,6 +1,8 @@
 //! Full Editor installation and in-place replacement of an HDR color pass.
 use super::{Editor, active_vulkan_node, egui, gpu_node_manifest, unused_source_id};
-use module_engine_core::{Graph, Node};
+use module_engine_core::{
+    ContractRef, DeliverySourceKind, Graph, ModuleCost, ModuleImplementation, ModuleManifest, Node,
+};
 use module_engine_project::{
     EngineProfile, POST_EFFECT_PACKAGE_BINDING, PostEffectPackageId as PackageId,
     collect_hlsl_source_dependencies, hash_bytes, resolve_relative,
@@ -94,11 +96,28 @@ fn load(root: &Path, key: &PackageId) -> Result<(PassManifest, String), String> 
             "{folder}/pass.json: id and version must match the folder"
         ));
     }
-    if metadata.owner.trim().is_empty() || metadata.abi != ABI {
-        return Err(format!(
-            "{folder}/pass.json: expected an owner and ABI {ABI}"
-        ));
-    }
+    let declared: ContractRef = metadata
+        .abi
+        .parse()
+        .map_err(|error| format!("{folder}/pass.json: Input 'color': {error}"))?;
+    let mut module = ModuleManifest::new(
+        &metadata.id,
+        &metadata.version,
+        &metadata.owner,
+        declared.clone(),
+        ModuleImplementation::Data,
+    );
+    module.cost = ModuleCost::Hot;
+    module.provides.push(declared.clone());
+    module.requires.push(declared);
+    module.settings.clone_from(&metadata.manifest.parameters);
+    module.assets.push("hlsl".into());
+    module.export.authored_source = Some(DeliverySourceKind::Hlsl);
+    let active_color: ContractRef = ABI.parse().expect("post-effect ABI constant");
+    module
+        .validate()
+        .and_then(|()| module.check_requirements("color", &[active_color]))
+        .map_err(|error| format!("{folder}/pass.json: {error}"))?;
     let source = read_text(root, &format!("{folder}/effect.hlsl"), 512 * 1024)?;
     if !collect_hlsl_source_dependencies(root, &format!("{folder}/effect.hlsl"), &source)?
         .is_empty()

@@ -59,7 +59,8 @@ impl Default for WorldMetadata {
 }
 
 /// Authored source retained by a delivered graph node.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DeliverySourceKind {
     Rust,
     Hlsl,

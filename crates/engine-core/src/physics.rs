@@ -1,5 +1,5 @@
 //! Portable, scene-local physics queries shared by native systems and Rust workers.
-use crate::{EcsWorld, ScriptContext};
+use crate::{CapabilityOwner, ContractRef, EcsWorld, ModuleCost, ModuleManifest, ScriptContext};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 
@@ -13,6 +13,30 @@ pub struct PhysicsProvider {
     pub step_contract: &'static str,
     pub queries_contract: Option<&'static str>,
     pub debug_draw: Option<&'static dyn PhysicsDebugDraw>,
+}
+
+impl PhysicsProvider {
+    pub fn manifest(self, version: &str, components: &[String]) -> Result<ModuleManifest, String> {
+        let mut manifest = ModuleManifest::native(self.module, version, CapabilityOwner::Engine);
+        manifest.cost = ModuleCost::Hot;
+        manifest.components = components.to_vec();
+
+        let step: ContractRef = PHYSICS_STEP_CONTRACT
+            .parse()
+            .expect("physics step contract constant");
+        let available = self.step_contract.parse()?;
+        step.require("step", std::slice::from_ref(&available))?;
+        manifest.provides.push(available);
+        if let Some(contract) = self.queries_contract {
+            let queries: ContractRef = PHYSICS_QUERIES_CONTRACT
+                .parse()
+                .expect("physics queries contract constant");
+            let available = contract.parse()?;
+            queries.require("queries", std::slice::from_ref(&available))?;
+            manifest.provides.push(available);
+        }
+        Ok(manifest)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
