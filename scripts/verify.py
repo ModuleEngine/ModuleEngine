@@ -431,7 +431,7 @@ class Runner:
 def main(argv=None, root=None):
     require_python()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=["quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu", "module-parity", "export-reproducibility"], default="quick")
+    parser.add_argument("--profile", choices=["quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu", "perf-cpu-custom", "module-parity", "export-reproducibility"], default="quick")
     read_only = parser.add_mutually_exclusive_group()
     read_only.add_argument("--list", action="store_true")
     read_only.add_argument("--plan", action="store_true")
