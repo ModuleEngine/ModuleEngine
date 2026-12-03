@@ -70,6 +70,8 @@ Windows permissions as its daemon.
 | mf-arpg-frame-s2 | gpu | Standard five-round windowed S2 comparison. Both temporary builds mute the test audio master. |
 | mf-arpg-frame-contracts | gpu | Core and ARPG contracts plus a headless Custom Rust/Rapier bridge with a portable control and late rollback/retry. |
 | perf-cpu | gpu | Single native Release CPU timing profile with a verification report and raw metrics. |
+| script-runtime | gpu | Real Custom worker and Editor compatibility, presentation/rollback, and sealed Team authoring policy. |
+| mf25-script-cpu | gpu | Paired `perf-cpu-custom` comparison against the MF-2.5 measurement commit before runtime selection moved to the registry. |
 | perf-cpu-aa | gpu | Standard profile followed by an A/A control using one set of test executables. |
 | mf-3b-package-cpu | gpu | Paired perf-cpu comparison of accepted revisions after PRs #89 and #92. |
 | mf-3b-package-window | gpu | Standard paired S2/S3 benchmark of the same revisions on the Windows desktop, with test-only audio mute. |

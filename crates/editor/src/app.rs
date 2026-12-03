@@ -661,19 +661,18 @@ impl Editor {
 
     fn is_game_source(&self, id: &str) -> bool {
         self.document.game.as_ref().is_some_and(|game| {
-            crate::game_host::script_ids(game)
+            crate::game_host::script_ids(game, &self.registry)
                 .iter()
                 .any(|source| source == id)
         })
     }
 
     fn is_update_id(&self, id: &str) -> bool {
-        if self
-            .document
-            .game
-            .as_ref()
-            .is_some_and(|g| crate::game_host::script_ids(g).iter().any(|s| s == id))
-        {
+        if self.document.game.as_ref().is_some_and(|g| {
+            crate::game_host::script_ids(g, &self.registry)
+                .iter()
+                .any(|s| s == id)
+        }) {
             return true;
         }
         self.document.root.nodes.iter().any(|node| {
@@ -2648,14 +2647,21 @@ impl Editor {
             }
         });
         if self.is_game_source(&self.current_source) {
-            let (root, compile) = self.configure_game_roots();
-            let kind = crate::game_host::selected_world_kind(&self.document, &self.registry);
-            if let Err(error) = kind.and_then(|kind| {
-                self.game_workbench
-                    .ensure(&self.document, &root, compile.as_deref(), kind)
-            }) {
-                ui.colored_label(Color32::LIGHT_RED, format!("Preparing Game: {error}"));
-            }
+            let compile = match self.game_context() {
+                Ok((root, compile, kind)) => {
+                    if let Err(error) =
+                        self.game_workbench
+                            .ensure(&self.document, &root, compile.as_deref(), kind)
+                    {
+                        ui.colored_label(Color32::LIGHT_RED, format!("Preparing Game: {error}"));
+                    }
+                    compile
+                }
+                Err(error) => {
+                    ui.colored_label(Color32::LIGHT_RED, format!("Preparing Game: {error}"));
+                    None
+                }
+            };
             self.game_workbench.custom_editor_ui(
                 ui,
                 &self.current_source,

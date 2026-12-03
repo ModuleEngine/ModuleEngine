@@ -274,6 +274,7 @@ pub fn build_package_host_with_state_root(
                 Some(state_root) => crate::service_registry_at(state_root.into())?,
                 None => crate::service_registry()?,
             },
+            script_runtimes: crate::script_runtime_registry()?,
             services_enabled,
         },
         None,

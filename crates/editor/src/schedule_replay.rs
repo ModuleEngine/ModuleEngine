@@ -82,6 +82,7 @@ fn host(root: &Path, document: GraphDocument, features: &[&str], custom: bool) -
             compile_root: custom.then(|| root.into()),
             render: RenderMode::Headless { world_node },
             services: Default::default(),
+            script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
             services_enabled: false,
         },
         None,

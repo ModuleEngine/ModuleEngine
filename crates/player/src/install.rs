@@ -4,6 +4,7 @@ use module_engine_core::{ModuleRegistry, SystemRegistry};
 #[cfg(feature = "ui")]
 use module_engine_game_ui::{UiRegistry, authoring::AuthoringRegistry};
 use module_engine_host_services::HostServiceRegistry;
+use module_engine_script::ScriptRuntimeRegistry;
 use std::{collections::BTreeSet, path::Path};
 
 /// The registration destination for a step of application assembly. The
@@ -11,6 +12,7 @@ use std::{collections::BTreeSet, path::Path};
 /// existing registry interfaces.
 pub enum InstallContext<'a> {
     Systems(&'a mut SystemRegistry),
+    ScriptRuntimes(&'a mut ScriptRuntimeRegistry),
     Modules {
         registry: &'a mut ModuleRegistry,
         resource_root: &'a Path,
@@ -38,6 +40,14 @@ impl InstallContext<'_> {
             return Err("An authoring installer needs the authoring registry".into());
         };
         install(registry)
+    }
+
+    pub(crate) fn install_rust_custom(&mut self) -> Result<(), String> {
+        match self {
+            Self::Systems(registry) => module_engine_script::install_rust_system(registry),
+            Self::ScriptRuntimes(registry) => module_engine_script::install_rust_runtime(registry),
+            _ => Err("A Rust Custom installer needs the system or script runtime registry".into()),
+        }
     }
 
     pub(crate) fn install_selected(&mut self, features: &BTreeSet<String>) -> Result<(), String> {

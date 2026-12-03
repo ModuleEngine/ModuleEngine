@@ -20,7 +20,7 @@ pub mod ui;
 
 pub use composition::{
     compiled_features, composition_at, composition_for_features, composition_with,
-    service_registry, service_registry_at,
+    script_runtime_registry, service_registry, service_registry_at,
 };
 pub use install::InstallContext;
 #[cfg(feature = "ui")]

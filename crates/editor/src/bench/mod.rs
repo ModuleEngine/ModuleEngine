@@ -200,6 +200,7 @@ fn game(id: &str, root: &Path, folder: &Path) -> Result<(), String> {
                 compile_root,
                 render: RenderMode::Graph,
                 services: module_engine_player::service_registry_at(storage)?,
+                script_runtimes: module_engine_player::script_runtime_registry()?,
                 services_enabled: true,
             },
             None,
