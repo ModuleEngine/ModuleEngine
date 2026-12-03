@@ -8,6 +8,7 @@ use std::{
 };
 
 pub(crate) const PACKAGE: &str = "module_engine_export_worker";
+pub const SDK_CORE_ROLE_SOURCE: &str = "crates/engine-core/builtin_contracts.rs";
 
 /// Carry the selected workspace's package and dependency declarations into a Core SDK.
 pub fn sdk_workspace_manifest(root_manifest: &str) -> Result<String, &'static str> {
@@ -33,20 +34,20 @@ pub(crate) fn stage_sdk(root: &Path, workspace: &Path) -> Result<(), ScriptError
     // Give the selected Core a constant relative location in each private build.
     copy_sources(&source.join("src"), &destination.join("src")).map_err(setup)?;
     fs::copy(source.join("Cargo.toml"), destination.join("Cargo.toml")).map_err(setup)?;
-    // The selected SDK can declare Rust modules relative to its crate root.
-    for entry in fs::read_dir(&source).map_err(setup)? {
-        let entry = entry.map_err(setup)?;
-        let path = entry.path();
-        if path.extension() != Some(OsStr::new("rs")) {
-            continue;
+    // This declared root module is absent from Core SDKs published before roles.
+    let role_source = root.join(SDK_CORE_ROLE_SOURCE);
+    match fs::symlink_metadata(&role_source) {
+        Ok(metadata) if metadata.is_file() => {
+            fs::copy(&role_source, sdk.join(SDK_CORE_ROLE_SOURCE)).map_err(setup)?;
         }
-        if !entry.file_type().map_err(setup)?.is_file() {
+        Ok(_) => {
             return Err(ScriptError::Setup(format!(
                 "Unsupported SDK source entry {}",
-                path.display()
+                role_source.display()
             )));
         }
-        fs::copy(&path, destination.join(entry.file_name())).map_err(setup)?;
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(setup(error)),
     }
     fs::write(sdk.join("Cargo.toml"), manifest).map_err(setup)?;
     Ok(())
@@ -211,7 +212,7 @@ mod tests {
             "pub const VERSION: u32 = 1;",
         )
         .unwrap();
-        fs::write(core.join("README.md"), "authoring notes").unwrap();
+        fs::write(core.join("build.rs"), "unlisted build script").unwrap();
         stage_sdk(&root, &worker).unwrap();
 
         let staged = worker.join("sdk/crates/engine-core");
@@ -221,7 +222,7 @@ mod tests {
                 fs::read(staged.join(relative)).unwrap()
             );
         }
-        assert!(!staged.join("README.md").exists());
+        assert!(!staged.join("build.rs").exists());
 
         // A source workspace from before the new declaration still stages.
         fs::remove_file(core.join("builtin_contracts.rs")).unwrap();
