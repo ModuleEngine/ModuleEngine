@@ -1477,26 +1477,27 @@ impl Editor {
             self.status = "Engine authoring unavailable in this profile/source package".into();
             return;
         }
-        if self.json_dirty {
+        if self.json_dirty || kind == WorldKind::Custom {
             return;
         }
-        let module = match kind {
-            WorldKind::Objects => "world.objects",
-            WorldKind::Ecs => "world.ecs",
-            WorldKind::Custom => return,
+        let Some(module) = self.registry.world_module_for_kind(kind) else {
+            self.status = format!("No installed world provider for {kind:?}");
+            return;
         };
-        let active_id = self.runtime.as_ref().map(|r| r.world_node_id().to_owned());
-        let index = active_id
-            .as_ref()
-            .and_then(|id| self.document.root.nodes.iter().position(|n| &n.id == id))
-            .or_else(|| {
-                self.document
-                    .root
-                    .nodes
-                    .iter()
-                    .position(|n| self.registry.is_world_provider(&n.module))
-            });
-        if let Some(node) = index.and_then(|i| self.document.root.nodes.get_mut(i)) {
+        let id = match self.registry.render_route(&self.document) {
+            Ok(route) => route.world.id.clone(),
+            Err(error) => {
+                self.status = error;
+                return;
+            }
+        };
+        if let Some(node) = self
+            .document
+            .root
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == id)
+        {
             node.module = module.into();
             self.game_workbench.stop();
             if self.document.game.is_some() {
@@ -5673,32 +5674,52 @@ mod tests {
     }
     #[test]
     fn world_switch_preserves_renderer_and_custom() {
-        let (_sources, mut editor) = isolated_editor(demo_document(WorldKind::Objects));
-        let renderer = editor
-            .document
-            .root
-            .nodes
-            .iter()
-            .find(|n| n.module == "render.software3d")
-            .unwrap()
-            .clone();
-        let source = editor.document.custom_sources.clone();
-        editor.switch_world(WorldKind::Ecs);
-        assert_eq!(
-            editor.runtime.as_ref().unwrap().world_kind(),
-            WorldKind::Ecs
-        );
-        assert_eq!(
-            *editor
+        for (file, initial, target) in [
+            ("objects-world.json", WorldKind::Objects, WorldKind::Ecs),
+            ("ecs-world.json", WorldKind::Ecs, WorldKind::Objects),
+        ] {
+            let path = project::source_root().join("examples").join(file);
+            let original = std::fs::read(&path).unwrap();
+            let mut document = project::read(&path).unwrap();
+            let archived = make_node(
+                "archived-world",
+                ModuleRegistry::builtin()
+                    .world_module_for_kind(initial)
+                    .unwrap(),
+                "Archived",
+                [0., 0.],
+                serde_json::json!({}),
+            );
+            document.root.nodes.insert(0, archived.clone());
+            let (_sources, mut editor) = isolated_editor(document);
+            assert_eq!(editor.runtime.as_ref().unwrap().world_kind(), initial);
+            // The wired world still determines the selection before the preview exists.
+            editor.runtime = None;
+            let renderer = editor
                 .document
                 .root
                 .nodes
                 .iter()
                 .find(|n| n.module == "render.software3d")
-                .unwrap(),
-            renderer
-        );
-        assert_eq!(editor.document.custom_sources, source);
+                .unwrap()
+                .clone();
+            let source = editor.document.custom_sources.clone();
+            editor.switch_world(target);
+            assert_eq!(editor.runtime.as_ref().unwrap().world_kind(), target);
+            assert_eq!(editor.document.root.nodes[0], archived);
+            assert_eq!(
+                *editor
+                    .document
+                    .root
+                    .nodes
+                    .iter()
+                    .find(|n| n.module == "render.software3d")
+                    .unwrap(),
+                renderer
+            );
+            assert_eq!(editor.document.custom_sources, source);
+            assert_eq!(std::fs::read(path).unwrap(), original);
+        }
     }
     #[test]
     fn applying_invalid_json_does_not_replace_model_or_draft() {
