@@ -889,6 +889,18 @@ fn compiled_settings_host() -> (
     PathBuf,
     module_engine_script::TestArtifactGuard,
 ) {
+    struct ObservedRuntime {
+        rust: ScriptRuntimeRegistry,
+        preparations: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    impl module_engine_script::ScriptRuntime for ObservedRuntime {
+        fn prepare(&self, input: ScriptInput<'_>) -> Result<CompiledScript, String> {
+            assert!(matches!(input, ScriptInput::Authored { .. }));
+            self.preparations.fetch_add(1, Ordering::Relaxed);
+            self.rust.resolve()?.prepare(input)
+        }
+    }
+
     let (base, _, temp) = gpu_settings_host();
     let mut composition = base.composition.clone();
     module_engine_script::install_rust_system(&mut composition.systems).unwrap();
@@ -1034,6 +1046,24 @@ fn update(ctx: &mut ScriptContext) {
     let mut services = HostServiceRegistry::new();
     module_engine_host_services::install_persistence_at(&mut services, profile.clone()).unwrap();
     let root = super::test_support::workspace_root();
+    let mut script_runtimes = ScriptRuntimeRegistry::default();
+    let mut manifest =
+        ModuleManifest::native("fixture.observed_runtime", "9.2", CapabilityOwner::Engine);
+    manifest.provides.push(
+        module_engine_script::SCRIPT_RUNTIME_CONTRACT
+            .parse()
+            .unwrap(),
+    );
+    let preparations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    script_runtimes
+        .register(
+            &manifest,
+            ObservedRuntime {
+                rust: super::test_support::rust_runtime_registry(),
+                preparations: preparations.clone(),
+            },
+        )
+        .unwrap();
     let host = GameHost::build(
         document,
         composition,
@@ -1043,12 +1073,13 @@ fn update(ctx: &mut ScriptContext) {
             compile_root: Some(root),
             render: RenderMode::Graph,
             services,
-            script_runtimes: super::test_support::rust_runtime_registry(),
+            script_runtimes,
             services_enabled: true,
         },
         None,
     )
     .unwrap();
+    assert_eq!(preparations.load(Ordering::Relaxed), 1);
     (host, reject, profile, temp)
 }
 

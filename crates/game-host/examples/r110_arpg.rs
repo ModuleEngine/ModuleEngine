@@ -122,6 +122,7 @@ fn build(reject: Option<Arc<AtomicBool>>) -> Result<GameHost, String> {
                 world_node: "world".into(),
             },
             services: HostServiceRegistry::default(),
+            script_runtimes: Default::default(),
             services_enabled: false,
         },
         None,

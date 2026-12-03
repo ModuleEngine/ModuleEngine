@@ -105,9 +105,15 @@ fn systems_for_features(features: &BTreeSet<String>) -> Result<SystemRegistry, S
 }
 
 pub fn script_runtime_registry() -> Result<ScriptRuntimeRegistry, String> {
-    let mut runtimes = ScriptRuntimeRegistry::default();
-    InstallContext::ScriptRuntimes(&mut runtimes).install_rust_custom()?;
-    Ok(runtimes)
+    static RUNTIMES: std::sync::OnceLock<Result<ScriptRuntimeRegistry, String>> =
+        std::sync::OnceLock::new();
+    RUNTIMES
+        .get_or_init(|| {
+            let mut runtimes = ScriptRuntimeRegistry::default();
+            InstallContext::ScriptRuntimes(&mut runtimes).install_rust_custom()?;
+            Ok(runtimes)
+        })
+        .clone()
 }
 
 pub fn service_registry() -> Result<HostServiceRegistry, String> {

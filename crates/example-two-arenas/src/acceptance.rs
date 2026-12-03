@@ -48,6 +48,10 @@ fn headless(mut document: GraphDocument, systems: SystemRegistry, compile: bool)
         .unwrap()
         .apply_to(&mut document);
     let root = root();
+    let mut script_runtimes = module_engine_script::ScriptRuntimeRegistry::default();
+    if compile {
+        module_engine_script::install_rust_runtime(&mut script_runtimes).unwrap();
+    }
     GameHost::build(
         document,
         composition,
@@ -59,6 +63,7 @@ fn headless(mut document: GraphDocument, systems: SystemRegistry, compile: bool)
                 world_node: "world".into(),
             },
             services: Default::default(),
+            script_runtimes,
             services_enabled: false,
         },
         None,

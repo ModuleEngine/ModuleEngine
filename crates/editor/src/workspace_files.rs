@@ -186,7 +186,7 @@ pub(super) fn template_document_with_registry(
         let project_ids = current
             .game
             .as_ref()
-            .map(crate::game_host::script_ids)
+            .map(|game| crate::game_host::script_ids(game, &composition.modules))
             .unwrap_or_default();
         current
             .custom_sources
