@@ -122,6 +122,39 @@ function Check-Seal([string]$Kind, [string]$Root, $Inventory) {
     return ($seal | ConvertTo-Json -Depth 20 -Compress)
 }
 
+# Saving Team's authored files generates a new transaction ID in each process.
+function Read-TeamHistory([string]$Root, $Inventory) {
+    $paths = @($Inventory.Keys -clike '.asset-history/*')
+    $records = @($paths -cmatch '^\.asset-history/[\d]+-[\d]+-[\d]+/record\.json$')
+    if ($records.Count -ne 1) { throw 'Expected one fresh Team publication record' }
+    $recordPath = $records[0]
+    $prefix = $recordPath.Substring(0, $recordPath.LastIndexOf('/') + 1)
+    $id = $recordPath.Split('/')[1]
+    $record = Get-Content -LiteralPath (Join-Path $Root $recordPath) -Raw | ConvertFrom-Json -AsHashtable
+    if ($record.id -cne $id) { throw 'Team publication record does not name its transaction' }
+
+    $listed = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    [void]$listed.Add($recordPath)
+    foreach ($file in $record.files) {
+        foreach ($image in @($file.before, $file.after)) {
+            if ($null -eq $image) { continue }
+            $path = $image.snapshot_path
+            if (-not $path.StartsWith($prefix, [StringComparison]::Ordinal) -or
+                -not $Inventory.ContainsKey($path) -or $Inventory[$path] -cne $image.sha256 -or
+                -not $listed.Add($path)) {
+                throw "Invalid Team publication snapshot: $path"
+            }
+            $image.snapshot_path = $path.Substring($prefix.Length)
+        }
+    }
+    if (-not $listed.SetEquals([string[]]$paths)) { throw 'Unlisted files in Team publication history' }
+
+    $record.id = 'transaction'
+    $json = $record | ConvertTo-Json -Depth 100 -Compress
+    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($json)))
+    return @{id=$id;paths=$paths;payload_sha256=$hash.ToLowerInvariant()}
+}
+
 $fixtureBefore = File-Inventory $fixture
 $before = Join-Path $Artifacts 'before'
 $after = Join-Path $Artifacts 'after'
@@ -140,21 +173,36 @@ $unexpected = @()
 foreach ($kind in @('player','team')) {
     $old = File-Inventory "$before/$kind"
     $new = File-Inventory "$after/$kind"
+    $matched = 0
     $changed = @()
+    $historyPaths = @()
+    if ($kind -eq 'team') {
+        $oldHistory = Read-TeamHistory "$before/$kind" $old
+        $newHistory = Read-TeamHistory "$after/$kind" $new
+        if ($oldHistory.payload_sha256 -ceq $newHistory.payload_sha256) {
+            $historyPaths = @($oldHistory.paths) + @($newHistory.paths)
+        } else {
+            $unexpected += 'team/publication history payload'
+        }
+        $comparison.team_history = [ordered]@{before=$oldHistory;after=$newHistory}
+    }
     foreach ($path in @(@($old.Keys) + @($new.Keys) | Sort-Object -Unique -CaseSensitive)) {
-        if ($old.ContainsKey($path) -and $new.ContainsKey($path) -and $old[$path] -ceq $new[$path]) { continue }
+        if ($old.ContainsKey($path) -and $new.ContainsKey($path) -and $old[$path] -ceq $new[$path]) {
+            $matched++
+            continue
+        }
         $known = if ($kind -eq 'player') {
             $path -cin @('Player.exe','player.json','scripts/settings-menu/worker.exe')
         } else {
             $path -cin (@('ModuleEngine.exe','.module-engine-package.json','scripts/queue/checks.json') + $sdkEdits) -or
                 $path -cmatch '^players/[a-z0-9-]+/Player\.exe$'
         }
-        $known = $known -and $old.ContainsKey($path) -and $new.ContainsKey($path)
+        $known = ($known -and $old.ContainsKey($path) -and $new.ContainsKey($path)) -or $path -cin $historyPaths
         if (-not $known) { $unexpected += "$kind/$path" }
         $changed += [pscustomobject]@{path=$path;before=$old[$path];after=$new[$path];expected=$known}
     }
     $comparison.deliveries[$kind] = [ordered]@{
-        before=$old;after=$new;changed=$changed;matched=$old.Count-$changed.Count
+        before=$old;after=$new;changed=$changed;matched=$matched
     }
     if ((Check-Seal $kind "$before/$kind" $old) -cne (Check-Seal $kind "$after/$kind" $new)) {
         $unexpected += "$kind/manifest fields"
