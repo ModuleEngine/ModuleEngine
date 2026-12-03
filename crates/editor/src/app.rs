@@ -909,7 +909,7 @@ impl Editor {
     }
 
     fn poll_candidates(&mut self) {
-        self.scripts.poll(&self.document);
+        self.scripts.poll(&self.document, &self.registry);
         if let Err(error) = self.game_workbench.poll_preparation(&self.document) {
             self.game_preparation_error = Some((error.clone(), error.clone()));
             self.runtime_error = Some(error);
@@ -3819,7 +3819,7 @@ mod tests {
         click_test_panel(&mut editor, &ctx, "Allow compilation", modal);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
         while !editor.scripts.has_active("probe") {
-            editor.scripts.poll(&editor.document);
+            editor.scripts.poll(&editor.document, &editor.registry);
             assert!(
                 !editor.scripts.errors.contains_key("probe"),
                 "{}",
@@ -5821,7 +5821,7 @@ mod tests {
                 "Compilation did not complete"
             );
             std::thread::sleep(std::time::Duration::from_millis(20));
-            editor.scripts.poll(&editor.document);
+            editor.scripts.poll(&editor.document, &editor.registry);
         }
         for id in ["a", "b"] {
             assert_eq!(
