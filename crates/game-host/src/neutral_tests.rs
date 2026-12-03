@@ -802,6 +802,7 @@ impl Fixture {
         modules
             .register_renderer_with_adapter(
                 ModuleDescriptor {
+                    roles: vec![],
                     id: renderer_id.into(),
                     label: "Independent CPU renderer".into(),
                     description: "Native test source".into(),
@@ -841,6 +842,7 @@ impl Fixture {
             modules
                 .register_world_with_metadata(
                     ModuleDescriptor {
+                        roles: vec![],
                         id: "world.test_source".into(),
                         label: "Independent map world".into(),
                         description: "BTreeMap persistent store".into(),

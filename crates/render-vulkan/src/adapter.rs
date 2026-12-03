@@ -6,10 +6,10 @@ use crate::{
     render_graph_targets, shader_dependency_revision_at,
 };
 use module_engine_core::{
-    Camera, DeliverySourceKind, Frame, FrameRenderer, Graph, GraphDocument, ModuleDescriptor,
-    ModuleRegistry, Node, PortDescriptor, RenderControlTargets, RenderOverrides, RenderSubmission,
-    RendererAdapter, RendererDelivery, RendererError, RendererPerformance, SceneSnapshot,
-    SceneSync, SceneUpdate, TeamDeliveryTool,
+    Camera, DefaultRendererAdapter, DeliverySourceKind, Frame, FrameRenderer, Graph, GraphDocument,
+    ModuleDescriptor, ModuleRegistry, ModuleRole, Node, PortDescriptor, RenderControlTargets,
+    RenderOverrides, RenderSubmission, RendererAdapter, RendererDelivery, RendererError,
+    RendererPerformance, SceneSnapshot, SceneSync, SceneUpdate, TeamDeliveryTool,
 };
 use std::{
     collections::BTreeMap,
@@ -104,6 +104,7 @@ fn renderer_descriptor() -> ModuleDescriptor {
             required: false,
         }],
         properties: vec![],
+        roles: vec![ModuleRole::Renderer, ModuleRole::RenderComponents],
     }
 }
 
@@ -160,6 +161,15 @@ const TEAM_DXC_FILES: &[&str] = &[
 ];
 
 impl RendererAdapter for VulkanAdapter {
+    fn configuration_key_with_registry(
+        &self,
+        node: &Node,
+        document: &GraphDocument,
+        registry: &ModuleRegistry,
+    ) -> serde_json::Value {
+        DefaultRendererAdapter.configuration_key_with_registry(node, document, registry)
+    }
+
     fn delivery(&self) -> RendererDelivery {
         RendererDelivery {
             shader_cache: Some(".spirv"),

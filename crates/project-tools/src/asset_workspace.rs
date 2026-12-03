@@ -2422,6 +2422,7 @@ mod tests {
         let manifest = AssetManifest::from_value(&doc.asset_manifest).unwrap();
         let mut registry = module_engine_core::ModuleRegistry::builtin();
         let mut descriptor = module_engine_core::ModuleDescriptor {
+            roles: vec![],
             id: "fixture.resources".into(),
             label: "Resources".into(),
             description: String::new(),
@@ -2593,6 +2594,7 @@ mod tests {
         }
         modules
             .register_module(ModuleDescriptor {
+                roles: vec![],
                 id: "audit.property.assets".into(),
                 label: "Property asset contracts".into(),
                 description: String::new(),
@@ -4113,6 +4115,7 @@ mod tests {
         let mut modules = ModuleRegistry::builtin();
         modules
             .register_module(ModuleDescriptor {
+                roles: vec![],
                 id: "fixture.property".into(),
                 label: "Property".into(),
                 description: String::new(),

@@ -150,8 +150,8 @@ pub fn graphics_only_change(previous: &GraphDocument, document: &GraphDocument) 
     comparison_registry().is_some_and(|modules| {
         let mut previous = previous.clone();
         let mut document = document.clone();
-        previous.root = connected_root(&previous.root);
-        document.root = connected_root(&document.root);
+        previous.root = connected_root(&previous.root, modules);
+        document.root = connected_root(&document.root, modules);
         module_engine_host::graphics_only_change(modules, &previous, &document)
     })
 }
@@ -162,17 +162,17 @@ pub fn engine_structure_eq(previous: &Graph, graph: &Graph) -> bool {
     comparison_registry().is_some_and(|modules| {
         module_engine_host::engine_structure_eq(
             modules,
-            &connected_root(previous),
-            &connected_root(graph),
+            &connected_root(previous, modules),
+            &connected_root(graph, modules),
         )
     })
 }
-fn connected_root(graph: &Graph) -> Graph {
+fn connected_root(graph: &Graph, modules: &ModuleRegistry) -> Graph {
     let mut active = std::collections::BTreeSet::new();
     let mut pending = graph
         .nodes
         .iter()
-        .filter(|node| node.module == "viewport.output")
+        .filter(|node| modules.has_role(&node.module, ModuleRole::ViewportOutput))
         .map(|node| node.id.clone())
         .collect::<Vec<_>>();
     while let Some(id) = pending.pop() {

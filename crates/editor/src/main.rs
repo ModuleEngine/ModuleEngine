@@ -1246,7 +1246,17 @@ mod tests {
     #[test]
     fn self_check_constructor_publishes_neutral_profile_before_public_persistence() {
         let backend = module_engine_vulkan::resource_root();
-        for kind in [WorldKind::Objects, WorldKind::Ecs] {
+        // These canonical locks were captured with the legacy role selection.
+        for (kind, lock_fingerprint) in [
+            (
+                WorldKind::Objects,
+                "f2886704dd09f1ec13a298db4a71e4622106ef859c3f0f241b79082375f87f46",
+            ),
+            (
+                WorldKind::Ecs,
+                "b395721d68cab28e3f34b57607ff38233ddb1165d6a0ea55ecd65ef4400dcca3",
+            ),
+        ] {
             let document = self_check_document(kind).unwrap();
             engine_profiles::validate(&document, &backend).unwrap();
             assert_eq!(
@@ -1254,6 +1264,10 @@ mod tests {
                 "module-engine.neutral"
             );
             assert!(document.engine_profile.is_some());
+            assert_eq!(
+                document.engine_lock.as_ref().unwrap().lock_fingerprint,
+                lock_fingerprint
+            );
             assert_eq!(
                 Runtime::from_document(&document, &ModuleRegistry::builtin())
                     .unwrap()
