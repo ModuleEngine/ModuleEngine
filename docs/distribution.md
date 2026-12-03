@@ -12,7 +12,7 @@ Engine is available only to Full with a complete Cargo/native Rust/HLSL inventor
 
 The compile-time original workspace does not grant author access. A marker near the executable/project or in the current directory is selected. The Team marker takes priority and rejects --profile full. An .sdk without a marker is rejected without borrowing sources from the original installation.
 
-Team copies the ready Editor executable. On MSVC, Release Editor links with `/Brepro` and `/DEBUG:NONE`. The `export-reproducibility` profile builds two separate Release Editors from the same sources and compares their complete bytes after publication in Team packages.
+Team copies the ready Editor executable. The Release Editor package uses one codegen unit. On MSVC it links with `/Brepro` and `/DEBUG:NONE`. The `export-reproducibility` profile builds two separate Release Editors from the same sources and compares their complete bytes after publication in Team packages.
 
 ## Frozen blueprint
 

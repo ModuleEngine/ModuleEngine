@@ -10,7 +10,7 @@ Engine доступен только Full с полным Cargo/native Rust/HLSL
 
 Compile-time original workspace не выдаёт авторский доступ. Выбирается marker около executable/проекта или текущего каталога. Team marker имеет приоритет и отвергает --profile full. .sdk без marker отклоняется без заимствования исходников исходной установки.
 
-Team копирует готовый исполняемый файл Editor. При сборке Release Editor под MSVC линкер получает `/Brepro` и `/DEBUG:NONE`. Профиль `export-reproducibility` дважды собирает Release Editor из одних исходников и сравнивает полные бинарники после публикации в пакетах Team.
+Team копирует готовый исполняемый файл Editor. Release-сборка пакета Editor использует одну единицу генерации кода. Под MSVC линкер получает `/Brepro` и `/DEBUG:NONE`. Профиль `export-reproducibility` дважды собирает Release Editor из одних исходников и сравнивает полные бинарники после публикации в пакетах Team.
 
 ## Frozen blueprint
 
