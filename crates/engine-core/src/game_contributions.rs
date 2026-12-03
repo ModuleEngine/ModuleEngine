@@ -4,6 +4,72 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// A source package binds a semantic role to the stable system module it installs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GameplaySystemRole {
+    pub name: &'static str,
+    pub module: &'static str,
+}
+
+impl GameplaySystemRole {
+    pub const fn new(name: &'static str, module: &'static str) -> Self {
+        Self { name, module }
+    }
+
+    pub fn matches(self, node: &crate::SystemNode) -> bool {
+        node.module == self.module
+    }
+
+    /// Each location refers to the authored instance, independent of its ID.
+    pub fn instances(
+        self,
+        graph: &crate::ExecutionGraph,
+    ) -> impl Iterator<Item = (usize, usize, &crate::SystemNode)> {
+        graph
+            .stages
+            .iter()
+            .enumerate()
+            .flat_map(move |(stage, entry)| {
+                entry
+                    .nodes
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(index, node)| {
+                        self.matches(node).then_some((stage, index, node))
+                    })
+            })
+    }
+    pub fn required_instance(
+        self,
+        graph: &crate::ExecutionGraph,
+    ) -> Result<(usize, usize, &crate::SystemNode), String> {
+        let mut instances = self.instances(graph);
+        let instance = instances
+            .next()
+            .ok_or_else(|| format!("Missing gameplay role '{}'", self.name))?;
+        if instances.next().is_some() {
+            return Err(format!(
+                "Multiple systems occupy gameplay role '{}'",
+                self.name
+            ));
+        }
+        Ok(instance)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct GameplayManifest {
+    pub native_feature: &'static str,
+    pub contribution: &'static str,
+    pub systems: &'static [GameplaySystemRole],
+}
+
+impl GameplayManifest {
+    pub fn activation_modules(self) -> BTreeSet<String> {
+        self.systems.iter().map(|role| role.module.into()).collect()
+    }
+}
+
 pub type GameTickHook = fn(&mut GameState) -> Result<(), String>;
 pub type GameEventValidator = fn(&GameEvent) -> Result<(), String>;
 pub type GameStateValidator = fn(&GameState) -> Result<(), String>;

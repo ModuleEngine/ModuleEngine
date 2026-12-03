@@ -1,24 +1,11 @@
-use crate::queries::player_id;
 use crate::{GameStateExt, GameStatus, legacy_input};
+use crate::{manifest::MANIFEST, project::audio_active, queries::player_id};
 use module_engine_core::{Camera, GameContribution, GameProject, GameState, HostServiceRequest};
-use std::collections::BTreeSet;
 
 pub fn host_contribution() -> GameContribution {
     GameContribution {
-        id: "arpg.presentation".into(),
-        activation_modules: [
-            "game.input",
-            "game.ai",
-            "game.movement",
-            "game.collision",
-            "game.combat",
-            "game.health",
-            "game.portals",
-            "game.audio",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect::<BTreeSet<_>>(),
+        id: MANIFEST.contribution.into(),
+        activation_modules: MANIFEST.activation_modules(),
         begin_tick: crate::state::begin_tick,
         initial_camera,
         follow_target,
@@ -33,14 +20,7 @@ pub fn host_contribution() -> GameContribution {
 /// Removing the authored audio node disables this service without touching
 /// archived cues. Events may still exist without requesting a playback endpoint.
 pub fn service_requests(project: &GameProject) -> Result<Vec<HostServiceRequest>, String> {
-    if project.audio_cues.is_empty()
-        || !project
-            .execution
-            .stages
-            .iter()
-            .flat_map(|stage| &stage.nodes)
-            .any(|node| node.module == "game.audio")
-    {
+    if project.audio_cues.is_empty() || !audio_active(project) {
         return Ok(vec![]);
     }
     Ok(vec![HostServiceRequest {
@@ -128,6 +108,7 @@ pub fn apply_hit_flashes(snapshot: &mut module_engine_core::SceneSnapshot, state
 mod service_tests {
     use super::*;
     use serde_json::json;
+    use std::collections::BTreeSet;
 
     #[test]
     fn audio_service_discovery_uses_its_scheduled_node_and_preserves_raw_references() {

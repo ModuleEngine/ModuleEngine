@@ -18,6 +18,16 @@ mod tests;
 #[cfg(feature = "ui")]
 pub mod ui;
 
+pub const TURN: module_engine_core::GameplaySystemRole =
+    module_engine_core::GameplaySystemRole::new("turn", "puzzle.turn");
+pub const RESULT: module_engine_core::GameplaySystemRole =
+    module_engine_core::GameplaySystemRole::new("result", "puzzle.result");
+pub const MANIFEST: module_engine_core::GameplayManifest = module_engine_core::GameplayManifest {
+    native_feature: "puzzle",
+    contribution: "puzzle.presentation",
+    systems: &[TURN, RESULT],
+};
+
 pub const FRAME_KEY: &str = "puzzle.frame/1";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,14 +100,12 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
     components::install(registry.components_mut())?;
     systems::install(registry)?;
     registry.register_project_contract(
-        "puzzle.turn",
+        TURN.module,
         |project, _| {
-            if project
-                .execution
-                .stages
+            if MANIFEST
+                .systems
                 .iter()
-                .flat_map(|stage| &stage.nodes)
-                .any(|node| matches!(node.module.as_str(), "puzzle.turn" | "puzzle.result"))
+                .any(|role| role.instances(&project.execution).next().is_some())
             {
                 for scene in project.scenes.keys() {
                     components::project_layout(project, scene)?;
@@ -109,12 +117,12 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
     )?;
     for (id, label, purpose) in [
         (
-            "puzzle.turn",
+            TURN.module,
             "Puzzle turn rules",
             "Move the pawn and push crates under this example's authored board and turn-limit rules.",
         ),
         (
-            "puzzle.result",
+            RESULT.module,
             "Puzzle result rules",
             "Determine the example's solved or exhausted-turn outcome after the turn step.",
         ),
@@ -135,8 +143,8 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
         )?;
     }
     registry.register_game_contribution(GameContribution {
-        id: "puzzle.presentation".into(),
-        activation_modules: BTreeSet::from(["puzzle.turn".into(), "puzzle.result".into()]),
+        id: MANIFEST.contribution.into(),
+        activation_modules: MANIFEST.activation_modules(),
         begin_tick: |game| validate_state(game),
         initial_camera,
         follow_target,
@@ -147,8 +155,8 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
         service_requests: |_| Ok(vec![]),
         diagnostics,
     })?;
-    registry.register_presentation_scope("puzzle.presentation", Default::default())?;
-    registry.describe_contribution("puzzle.presentation", module_engine_core::CapabilityMetadata::new(
+    registry.register_presentation_scope(MANIFEST.contribution, Default::default())?;
+    registry.describe_contribution(MANIFEST.contribution, module_engine_core::CapabilityMetadata::new(
         "Puzzle host integration", "Supply this puzzle's camera, input adaptation and outcome diagnostics; optional UI is installed separately.",
         module_engine_core::CapabilityOwner::Project, module_engine_core::CapabilityKind::HostContribution, env!("CARGO_PKG_NAME"),
     ).configured_by([module_engine_core::CapabilityConfiguration::NativeSource]))

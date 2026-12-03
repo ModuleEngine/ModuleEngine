@@ -89,6 +89,11 @@ fn build(reject: Option<Arc<AtomicBool>>) -> Result<GameHost, String> {
             external: true,
             initial: json!(0),
         });
+        let audio = module_engine_arpg::manifest::AUDIO
+            .required_instance(&project.execution)?
+            .2
+            .id
+            .clone();
         project.execution.stages.push(SystemStage {
             name: "Late rejection probe".into(),
             nodes: vec![SystemNode {
@@ -96,7 +101,7 @@ fn build(reject: Option<Arc<AtomicBool>>) -> Result<GameHost, String> {
                 module: "probe.rv_c4".into(),
                 params: json!({}),
                 bindings: BTreeMap::from([("counter".into(), "counter".into())]),
-                after: vec!["system-7".into()],
+                after: vec![audio],
             }],
         });
     }

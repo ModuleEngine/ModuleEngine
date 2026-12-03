@@ -49,6 +49,7 @@ module-engine-arpg = [
     "src/components.rs",
     "src/events.rs",
     "src/lib.rs",
+    "src/manifest.rs",
     "src/presentation.rs",
     "src/project.rs",
     "src/queries.rs",
@@ -56,6 +57,7 @@ module-engine-arpg = [
     "src/reusable_contract_tests.rs",
     "src/state.rs",
     "src/systems.rs",
+    "src/test_fixtures.rs",
     "src/ui/combat_visuals.rs",
     "src/ui/mod.rs",
     "src/verification.rs",
@@ -243,13 +245,13 @@ module-engine-native-ui = [
 ]
 
 module-engine-physics-rapier = [
-    "src/acceptance.rs",
     "src/debug_draw.rs",
     "src/lib.rs",
     "src/queries.rs",
     "src/schema.rs",
     "src/simulation.rs",
     "src/tests.rs",
+    "src/verification.rs",
 ]
 
 module-engine-player = [
@@ -311,6 +313,7 @@ module-engine-script = [
 ]
 
 module-engine-two-arenas = [
+    "src/acceptance.rs",
     "src/authoring.rs",
     "src/content.rs",
     "src/lib.rs",

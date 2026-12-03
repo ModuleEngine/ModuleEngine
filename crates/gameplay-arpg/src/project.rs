@@ -1,4 +1,5 @@
 //! Reusable ARPG scheduling and source-owned project preparation.
+use crate::manifest::{self, AUDIO};
 use module_engine_core::*;
 use serde_json::{Value, json};
 #[cfg(test)]
@@ -6,17 +7,13 @@ use std::collections::BTreeMap;
 
 /// Install source-owned project behavior; the core calls all installed hooks.
 pub fn install_project_contracts(registry: &mut SystemRegistry) -> Result<(), String> {
-    registry.register_project_contract("game.audio", validate_audio_project, prepare_audio_project)
+    registry.register_project_contract(AUDIO.module, validate_audio_project, prepare_audio_project)
 }
 
-fn audio_active(project: &GameProject) -> bool {
-    project
-        .execution
-        .stages
-        .iter()
-        .flat_map(|stage| &stage.nodes)
-        .any(|node| node.module == "game.audio")
+pub(crate) fn audio_active(project: &GameProject) -> bool {
+    AUDIO.instances(&project.execution).next().is_some()
 }
+
 fn validate_audio_project(
     project: &GameProject,
     context: &ComponentValidationContext<'_>,
@@ -79,14 +76,26 @@ pub fn gameplay_schedule() -> ExecutionGraph {
         },
     ];
     let configs = [
-        ("Controllers", "game.input", vec!["world", "input"]),
-        ("AI", "game.ai", vec!["world"]),
-        ("Movement", "game.movement", vec!["world", "previous"]),
-        ("Collisions", "game.collision", vec!["world", "previous"]),
-        ("Combat", "game.combat", vec!["world", "events"]),
-        ("Health", "game.health", vec!["world", "events"]),
-        ("Scenes", "game.portals", vec!["world", "events"]),
-        ("Audio events", "game.audio", vec!["events"]),
+        (
+            "Controllers",
+            manifest::INPUT.module,
+            vec!["world", "input"],
+        ),
+        ("AI", manifest::AI.module, vec!["world"]),
+        (
+            "Movement",
+            manifest::MOVEMENT.module,
+            vec!["world", "previous"],
+        ),
+        (
+            "Collisions",
+            manifest::COLLISION.module,
+            vec!["world", "previous"],
+        ),
+        ("Combat", manifest::COMBAT.module, vec!["world", "events"]),
+        ("Health", manifest::HEALTH.module, vec!["world", "events"]),
+        ("Scenes", manifest::PORTALS.module, vec!["world", "events"]),
+        ("Audio events", manifest::AUDIO.module, vec!["events"]),
     ];
     let stages = configs
         .into_iter()

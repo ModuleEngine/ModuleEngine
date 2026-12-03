@@ -225,7 +225,7 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
     components::install(registry.components_mut())?;
     registry.register(
         SystemDescriptor {
-            id: "g1.rules".into(),
+            id: RULES.module.into(),
             state_schema: "g1.rules/1".into(),
             components: vec![BOARD.into(), CELL.into(), "mesh".into()],
             requires: vec![],
@@ -260,42 +260,29 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
             }))
         },
     )?;
-    registry.describe_module("g1.rules", CapabilityMetadata::new(
+    registry.describe_module(RULES.module, CapabilityMetadata::new(
         "Crate Garden rules", "Execute this game's crate pushing, unlimited Undo, campaign, records, saved attempts and audio cue policy.",
         CapabilityOwner::Project, CapabilityKind::ExecutableSystem, env!("CARGO_PKG_NAME"),
     ).configured_by([CapabilityConfiguration::ExecutionGraph, CapabilityConfiguration::ModuleTool, CapabilityConfiguration::NativeSource])
         .uses_libraries(module_engine_game_kit::library_capabilities().into_iter().map(|m| m.id.into())))?;
     registry.register_project_contract(
-        "g1.rules",
+        RULES.module,
         |project, _| {
-            if project
-                .execution
-                .stages
-                .iter()
-                .flat_map(|stage| &stage.nodes)
-                .any(|node| node.module == "g1.rules")
-            {
+            let mut rules = RULES.instances(&project.execution);
+            if let Some((_, _, node)) = rules.next() {
                 Catalog::from_project(project)?;
-                let nodes = project
-                    .execution
-                    .stages
-                    .iter()
-                    .flat_map(|stage| &stage.nodes)
-                    .filter(|node| node.module == "g1.rules")
-                    .collect::<Vec<_>>();
-                if nodes.len() != 1 {
+                if rules.next().is_some() {
                     return Err("Crate Garden requires one rules instance".into());
                 }
-                if !(nodes[0].params.is_null()
-                    || nodes[0]
+                if !(node.params.is_null()
+                    || node
                         .params
                         .as_object()
                         .is_some_and(|value| value.is_empty()))
                 {
                     // Older delivery projections may contain a derived cache.
-                    // It is disposable, never an authored-data authority: the
-                    // normal Host preparation always replaces it from scenes.
-                    let fields = nodes[0]
+                    // Always replace it from the authoritative authored scenes.
+                    let fields = node
                         .params
                         .as_object()
                         .ok_or("Garden params must be an object")?;
@@ -307,13 +294,7 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
             Ok(())
         },
         |project| {
-            if !project
-                .execution
-                .stages
-                .iter()
-                .flat_map(|stage| &stage.nodes)
-                .any(|node| node.module == "g1.rules")
-            {
+            if RULES.instances(&project.execution).next().is_none() {
                 return Ok(());
             }
             let catalog = Catalog::from_project(project)?;
@@ -322,7 +303,7 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
                 .stages
                 .iter_mut()
                 .flat_map(|stage| &mut stage.nodes)
-                .filter(|node| node.module == "g1.rules")
+                .filter(|node| RULES.matches(node))
             {
                 node.params = serde_json::to_value(RuntimeParams {
                     catalog: catalog.clone(),
@@ -333,8 +314,8 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
         },
     )?;
     registry.register_game_contribution(GameContribution {
-        id: "g1.presentation".into(),
-        activation_modules: BTreeSet::from(["g1.rules".into()]),
+        id: MANIFEST.contribution.into(),
+        activation_modules: MANIFEST.activation_modules(),
         begin_tick: |_| Ok(()),
         initial_camera: |project| {
             let span = Catalog::from_project(project).map_or(12., |catalog| {
@@ -367,15 +348,15 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
         service_requests,
         diagnostics: crate::diagnostics,
     })?;
-    registry.register_pose_projection("g1.presentation", project_garden_poses)?;
+    registry.register_pose_projection(MANIFEST.contribution, project_garden_poses)?;
     registry.register_presentation_scope(
-        "g1.presentation",
+        MANIFEST.contribution,
         GamePresentationScope {
             pose_objects: |game| presentation_cells(game, &["pawn", "goal"]),
             appearance_objects: |game| presentation_cells(game, &["crate"]),
         },
     )?;
-    registry.describe_contribution("g1.presentation", CapabilityMetadata::new(
+    registry.describe_contribution(MANIFEST.contribution, CapabilityMetadata::new(
         "Crate Garden host integration", "Supply the game's diorama camera, scene decoration, input adaptation and explicit audio/persistence requests; UI is installed separately.",
         CapabilityOwner::Project, CapabilityKind::HostContribution, env!("CARGO_PKG_NAME"),
     ).configured_by([CapabilityConfiguration::NativeSource]))

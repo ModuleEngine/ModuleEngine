@@ -1,171 +1,13 @@
-use super::*;
+use super::{verification::*, *};
 use module_engine_core::{
-    AuthoredObject, AuthoredScene, ExecutableSystem, GameEvent, GameInput, GameProject,
-    GameSession, PhysicsHit, PhysicsPose, PhysicsQuery, PhysicsQueryError, PhysicsQueryFilter,
-    PhysicsQueryResult, PhysicsShape, SystemContext, SystemNode, SystemResource, SystemStage,
-    Transform, WorldKind, WorldObject,
+    ExecutableSystem, GameEvent, GameInput, GameSession, PhysicsHit, PhysicsPose, PhysicsQuery,
+    PhysicsQueryError, PhysicsQueryFilter, PhysicsQueryResult, PhysicsShape, SystemContext,
+    WorldKind,
 };
 use serde_json::{Value, json};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
 
-pub(crate) const BALL: u64 = 9_007_199_254_740_993;
-pub(crate) const FLOOR: u64 = 100;
-const SENSOR: u64 = 101;
-const ANCHOR: u64 = 10;
-const SUSPENDED: u64 = 11;
-const MOVER: u64 = 12;
-pub(crate) const INPUT: &str = "fixture.move";
-pub(crate) const QUERY: &str = "fixture.query";
-
-pub(crate) fn authored(
-    id: u64,
-    position: [f32; 3],
-    components: &[(&str, Value)],
-) -> AuthoredObject {
-    AuthoredObject {
-        object: WorldObject {
-            id,
-            parent: None,
-            transform: Transform {
-                translation: position,
-                ..Default::default()
-            },
-            color: [180, 210, 245, 255],
-        },
-        name: Default::default(),
-        prefab: None,
-        components: components
-            .iter()
-            .map(|(key, value)| ((*key).into(), value.clone()))
-            .collect(),
-        overrides: Default::default(),
-        references: Default::default(),
-    }
-}
-
-pub(crate) fn node(id: &str) -> SystemNode {
-    SystemNode {
-        id: id.into(),
-        module: id.into(),
-        params: Value::Null,
-        bindings: Default::default(),
-        after: vec![],
-    }
-}
-
-pub(crate) fn physics_node() -> SystemNode {
-    let mut system = node(MODULE_ID);
-    system.bindings = [
-        ("world".into(), "world".into()),
-        ("events".into(), "events".into()),
-    ]
-    .into();
-    system
-}
-
-pub(crate) fn fixture(nodes: Vec<SystemNode>) -> GameProject {
-    let objects = vec![
-        authored(
-            FLOOR,
-            [0., -0.25, 0.],
-            &[(COLLIDER, json!({"half_extents":[8., 0.25, 8.]}))],
-        ),
-        authored(
-            BALL,
-            [0., 2., 0.],
-            &[
-                (BODY, json!({})),
-                (
-                    COLLIDER,
-                    json!({"kind":"ball","radius":0.3,"extra":{"authored":null}}),
-                ),
-            ],
-        ),
-        authored(
-            SENSOR,
-            [0., 1.1, 0.],
-            &[(
-                COLLIDER,
-                json!({"sensor":true,"half_extents":[0.5,0.12,0.5]}),
-            )],
-        ),
-        authored(ANCHOR, [-2., 1., 0.], &[(BODY, json!({"kind":"fixed"}))]),
-        authored(
-            SUSPENDED,
-            [-2., 2., 0.],
-            &[
-                (BODY, json!({})),
-                (COLLIDER, json!({"kind":"capsule_y"})),
-                (JOINT, json!({"target":ANCHOR, "target_anchor":[0.,1.,0.]})),
-            ],
-        ),
-        authored(
-            MOVER,
-            [4., 0.7, 0.],
-            &[
-                (BODY, json!({"kind":"kinematic"})),
-                (COLLIDER, json!({"half_extents":[0.2,0.2,0.2]})),
-            ],
-        ),
-    ];
-    let resources = [
-        ("world", "GameWorld"),
-        ("events", "GameEvents"),
-        ("input", "GameInput"),
-    ]
-    .into_iter()
-    .map(|(name, data_type)| SystemResource {
-        name: name.into(),
-        data_type: data_type.into(),
-        external: true,
-        initial: Value::Null,
-    })
-    .collect();
-    GameProject {
-        entry_scene: "fixture".into(),
-        scenes: [(
-            "fixture".into(),
-            AuthoredScene {
-                name: "Physics fixture".into(),
-                objects,
-            },
-        )]
-        .into(),
-        execution: ExecutionGraph {
-            resources,
-            stages: vec![SystemStage {
-                name: "Fixture".into(),
-                nodes,
-            }],
-        },
-        player_preferences: None,
-        scene_assets: Default::default(),
-        audio_cues: Default::default(),
-        prefabs: Default::default(),
-    }
-}
-
-pub(crate) fn register(
-    registry: &mut SystemRegistry,
-    id: &str,
-    factory: impl Fn(&Value) -> Result<Box<dyn ExecutableSystem>, String> + Send + Sync + 'static,
-) {
-    registry
-        .register(
-            SystemDescriptor {
-                id: id.into(),
-                state_schema: format!("{id}/1"),
-                components: vec![],
-                ports: vec![],
-                requires: vec![],
-            },
-            factory,
-        )
-        .unwrap();
-}
+const INPUT: &str = "fixture.move";
+const QUERY: &str = "fixture.query";
 
 struct MoveFromInput;
 impl ExecutableSystem for MoveFromInput {
@@ -215,41 +57,13 @@ impl ExecutableSystem for Query {
     }
 }
 
-pub(crate) struct LateReject(pub Arc<AtomicBool>);
-impl ExecutableSystem for LateReject {
-    fn step(&mut self, _: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn commit_tick(&mut self) -> Result<(), String> {
-        if self.0.swap(false, Ordering::Relaxed) {
-            return Err("fixture late physics rejection".into());
-        }
-        Ok(())
-    }
-}
-
-pub(crate) fn register_reject(registry: &mut SystemRegistry, flag: Arc<AtomicBool>) -> SystemNode {
-    let id = "fixture.reject";
-    register(registry, id, move |_| {
-        Ok(Box::new(LateReject(flag.clone())))
-    });
-    node(id)
-}
-
-pub(crate) fn inputs() -> Vec<GameInput> {
+fn inputs() -> Vec<GameInput> {
     (0..90)
         .map(|tick| GameInput {
             values: [("fixture_x".into(), json!(4. - (tick % 24) as f32 * 0.02))].into(),
             ..Default::default()
         })
         .collect()
-}
-
-pub(crate) fn captures(session: &GameSession) -> Value {
-    let state = session.state();
-    json!({"tick": state.tick, "scene": state.scene,
-        "entities": state.world.entities_snapshot(), "events": session.events()})
 }
 
 fn replay(recording: &[u8]) -> (Vec<Value>, GameSession) {

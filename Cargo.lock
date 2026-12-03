@@ -2236,10 +2236,7 @@ dependencies = [
 name = "module-engine-physics-rapier"
 version = "0.4.0"
 dependencies = [
- "module-engine-arpg",
  "module-engine-core",
- "module-engine-host",
- "module-engine-two-arenas",
  "rapier3d",
  "serde",
  "serde_json",
@@ -2315,6 +2312,7 @@ dependencies = [
  "module-engine-core",
  "module-engine-game-ui",
  "module-engine-host",
+ "module-engine-physics-rapier",
  "serde_json",
 ]
 

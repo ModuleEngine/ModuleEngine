@@ -4,9 +4,10 @@ mod schema;
 mod simulation;
 
 #[cfg(test)]
-mod acceptance;
-#[cfg(test)]
 mod tests;
+#[cfg(any(test, feature = "verification"))]
+#[doc(hidden)]
+pub mod verification;
 
 #[cfg(feature = "debug-draw")]
 mod debug_draw;

@@ -86,19 +86,25 @@ pub fn register_arpg_component_schemas(registry: &mut ComponentRegistry) -> Resu
             requires_components: vec![],
         }
     }
-    for (id, owner) in [("player", "game.input"), ("persistent", "game.portals")] {
+    for (id, owner) in [
+        (
+            crate::manifest::PLAYER_COMPONENT,
+            crate::manifest::INPUT.module,
+        ),
+        ("persistent", crate::manifest::PORTALS.module),
+    ] {
         registry.register(schema(id, owner, json!({}), vec![]))?;
     }
     registry.register(schema(
         "boss",
-        "game.health",
+        crate::manifest::HEALTH.module,
         json!({"victory_on_death":false}),
         vec![("victory_on_death", PropertyType::Boolean)],
     ))?;
     registry.register_with_validator(
         schema(
             "actor",
-            "game.movement",
+            crate::manifest::MOVEMENT.module,
             json!({"team":"neutral","radius":0.35,"speed":3.0}),
             vec![
                 ("team", PropertyType::Text { max_len: 256 }),
@@ -124,7 +130,7 @@ pub fn register_arpg_component_schemas(registry: &mut ComponentRegistry) -> Resu
     registry.register_with_validator(
         schema(
             "health",
-            "game.health",
+            crate::manifest::HEALTH.module,
             json!({"maximum":100.0,"current":100.0}),
             vec![
                 ("maximum", positive.clone()),
@@ -144,7 +150,7 @@ pub fn register_arpg_component_schemas(registry: &mut ComponentRegistry) -> Resu
     )?;
     registry.register(schema(
         "ai",
-        "game.ai",
+        crate::manifest::AI.module,
         json!({"kind":"chase","aggro_radius":14.0}),
         vec![
             (
@@ -158,7 +164,7 @@ pub fn register_arpg_component_schemas(registry: &mut ComponentRegistry) -> Resu
     ))?;
     registry.register(schema(
         "melee",
-        "game.combat",
+        crate::manifest::COMBAT.module,
         json!({"range":1.2,"damage":7.0,"cooldown":1.25,"arc":1.5,"duration":0.15,"windup":0.4}),
         vec![
             ("range", positive.clone()),
@@ -172,7 +178,7 @@ pub fn register_arpg_component_schemas(registry: &mut ComponentRegistry) -> Resu
     registry.register_with_validator(
         schema(
             "obstacle",
-            "game.collision",
+            crate::manifest::COLLISION.module,
             json!({"half_extents":[0.5,0.5]}),
             vec![
                 ("half_extents.0", positive.clone()),
@@ -196,7 +202,7 @@ pub fn register_arpg_component_schemas(registry: &mut ComponentRegistry) -> Resu
     registry.register_with_validator(
         schema(
             "portal",
-            "game.portals",
+            crate::manifest::PORTALS.module,
             json!({"scene":"","radius":1.2,"requires_clear":true,"spawn":[0.,0.,0.]}),
             vec![
                 ("scene", PropertyType::Text { max_len: 256 }),
