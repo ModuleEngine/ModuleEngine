@@ -19,6 +19,7 @@ mod graph;
 pub mod hot_path_probe;
 mod lighting;
 mod material_asset;
+mod module_manifest;
 mod physics;
 mod presentation;
 mod registry;
@@ -48,6 +49,10 @@ pub use lighting::*;
 mod environment;
 pub use environment::*;
 pub use material_asset::*;
+pub use module_manifest::{
+    ContractId, ContractRef, ModuleCost, ModuleEditor, ModuleExport, ModuleImplementation,
+    ModuleManifest, RUST_STATIC_ABI,
+};
 pub use physics::*;
 pub use presentation::*;
 pub use registry::*;

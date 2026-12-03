@@ -70,14 +70,14 @@ impl From<RendererError> for String {
 }
 
 /// Files supplied by the Full backend for this renderer's Team authoring tools.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct TeamDeliveryTool {
     pub directory: &'static str,
     pub required_files: &'static [&'static str],
 }
 
 /// Requirements for delivering the selected renderer to Team and Player.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct RendererDelivery {
     pub shader_cache: Option<&'static str>,
     pub bake_textures: bool,

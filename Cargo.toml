@@ -87,6 +87,7 @@ module-engine-core = [
     "src/lib.rs",
     "src/lighting.rs",
     "src/material_asset.rs",
+    "src/module_manifest.rs",
     "src/physics.rs",
     "src/presentation.rs",
     "src/registry.rs",
