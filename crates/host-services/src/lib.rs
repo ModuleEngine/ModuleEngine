@@ -311,8 +311,9 @@ impl HostServiceRegistry {
     ) -> Result<HostServices, String> {
         let ids = self.requested_ids(requests)?;
         let mut services = HostServices {
+            services: BTreeMap::new(),
+            slots: BTreeMap::new(),
             enabled,
-            ..HostServices::default()
         };
         // In particular, do not look up optional factories, resolve assets,
         // read WAVs, or create endpoint owners for a disabled host.
