@@ -279,7 +279,10 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         let collision = COLLISION.required_instance(&game.execution).unwrap().2;
-        assert_eq!(collision.after, [physics.id.clone()]);
+        assert_eq!(
+            collision.after.as_slice(),
+            std::slice::from_ref(&physics.id)
+        );
     }
 
     #[test]

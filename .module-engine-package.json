@@ -171,7 +171,7 @@
     "crates/example-two-arenas/src/acceptance.rs": "0bab9dd478a10db19c48fa75bebe0c7b2b6a46bcecc3ce1c81874e7bc375fa89",
     "crates/example-two-arenas/src/authoring.rs": "bade1deed2d78b2e21abc2e720c04ba8c721e3d5cb73bdae0b4f2d34043851c1",
     "crates/example-two-arenas/src/content.rs": "547af485af881eb35622c48c13a8ac72650a0dd5fd434b660283229445b48e66",
-    "crates/example-two-arenas/src/lib.rs": "a46dcd217f1febc60ea62c86312265e768998410f0ec15332a6d24d349326175",
+    "crates/example-two-arenas/src/lib.rs": "62eedca80602973986f375737308b61496489983a28033a4d2fafac0adc7fcd7",
     "crates/example-two-arenas/src/verification.rs": "8f0ddb8a5d34a572733cf61161087d55fa2002607f12834afaf88ea197cd24aa",
     "crates/game-host/Cargo.toml": "6f43f9b3665fdde12caa787ed23b92f5b7a45c663533942f018045658031dada",
     "crates/game-host/examples/r110_arpg.rs": "9388285043b5763d92b5386d8a270861cdbc8d170f9328e52e28af78f81d50c9",
