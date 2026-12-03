@@ -142,12 +142,16 @@ class RegistryTests(Fixture):
             self.assertTrue(set(ids).isdisjoint(self.data["profiles"][name]["steps"]))
 
     def test_performance_markers_must_match_the_complete_registered_inventory(self):
-        step = {"id": "probe", "perf_metrics": {"mean_us": "blocking", "p95_us": "tracked"}}
+        step = {"id": "probe", "exact": True, "filter": "tests::probe",
+                "perf_metrics": {"mean_us": "blocking", "p95_us": "tracked"}}
         mean = "MODULEENGINE_PERF\tprobe\tmean_us\t2.5\n"
         tail = "MODULEENGINE_PERF\tprobe\tp95_us\t3.5\n"
         self.assertEqual(verify.performance_metrics("other log\n" + mean + tail, step),
                          {"mean_us": 2.5, "p95_us": 3.5})
-        for text in ("", mean, mean * 2 + tail, mean + tail.replace("p95_us", "extra_us"),
+        self.assertEqual(verify.performance_metrics("test tests::probe ... " + mean + tail, step),
+                         {"mean_us": 2.5, "p95_us": 3.5})
+        for text in ("", mean, mean * 2 + tail, "test tests::probe ... " + mean * 2 + tail,
+                     "test tests::another ... " + mean + tail, mean + tail.replace("p95_us", "extra_us"),
                      mean + tail.replace("\tprobe\t", "\tother\t"),
                      mean + tail.replace("3.5", "nan"), mean + tail.replace("3.5", "inf"),
                      mean + tail.replace("3.5", "0"), mean + tail.replace("3.5", "text"),
