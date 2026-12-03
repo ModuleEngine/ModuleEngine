@@ -305,6 +305,7 @@ module-engine-script = [
     "src/native_tools.rs",
     "src/persistent.rs",
     "src/program_store.rs",
+    "src/reproducible.rs",
     "src/sdk_cache.rs",
     "src/worker_stdio.rs",
 ]

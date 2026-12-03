@@ -53,6 +53,13 @@ fn declare(list: &mut BTreeSet<String>, directory: Option<&str>, path: &str) {
 }
 
 fn main() {
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+        && env::var("PROFILE").as_deref() == Ok("release")
+    {
+        // Team copies this binary. Keep the release PE independent of link time.
+        println!("cargo:rustc-link-arg-bin=module-engine-editor=/Brepro");
+        println!("cargo:rustc-link-arg-bin=module-engine-editor=/DEBUG:NONE");
+    }
     let crate_dir =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("Cargo crate directory"));
     let root = crate_dir

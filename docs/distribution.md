@@ -12,6 +12,8 @@ Engine is available only to Full with a complete Cargo/native Rust/HLSL inventor
 
 The compile-time original workspace does not grant author access. A marker near the executable/project or in the current directory is selected. The Team marker takes priority and rejects --profile full. An .sdk without a marker is rejected without borrowing sources from the original installation.
 
+Team copies the ready Editor executable. On MSVC, Release Editor links with `/Brepro` and `/DEBUG:NONE`. The `export-reproducibility` profile builds two separate Release Editors from the same sources and compares their complete bytes after publication in Team packages.
+
 ## Frozen blueprint
 
 The hash pins the Engine graph, bindings/source IDs, exposure/ranges/variants, shaders, module pins, game-system execution graph and Engine Rust. Allowed Rust consists of connected custom.rust.update sources, including game systems; legacy scalar speed belongs to Engine. The source key set and bindings are immutable. Positions/labels of ordinary Graph nodes and gameplay code_layout/code_layout_keys are excluded from the hash. ExecutionGraph has no coordinates: its stages, nodes, parameters, after and bindings are frozen for Team. Authored scenes and active templates remain editable game data.
