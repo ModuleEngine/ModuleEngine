@@ -51,9 +51,6 @@ fn service_dependencies(
 ) -> Result<BTreeSet<(String, BTreeSet<String>)>, String> {
     let mut result = BTreeSet::new();
     if let Some(game) = &document.game {
-        if let Some(request) = module_engine_core::player_preferences_service_request(game)? {
-            result.insert((request.id, request.asset_references));
-        }
         for contribution in composition
             .systems
             .active_game_contributions(&game.execution)

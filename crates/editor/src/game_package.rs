@@ -481,9 +481,7 @@ fn select_player_assets(document: &mut GraphDocument, backend: &Path) -> Result<
     };
     let mut references = crate::host::component_asset_references(document, backend)?;
     let mut requests = vec![];
-    if let Some(request) = module_engine_core::player_preferences_service_request(game)? {
-        requests.push(request);
-    }
+    // The preferences slot has no authored assets.
     for contribution in composition
         .systems
         .active_game_contributions(&game.execution)
@@ -523,7 +521,10 @@ fn select_player_assets(document: &mut GraphDocument, backend: &Path) -> Result<
         manifest.assets.retain(|id, _| retained.contains(id));
         document.asset_manifest = serde_json::to_value(manifest).map_err(|e| e.to_string())?;
     }
-    if !requests.iter().any(|request| request.id == "audio.wav") {
+    if !requests
+        .iter()
+        .any(|request| module_engine_host_services::AUDIO_SERVICE_MANIFEST.matches(&request.id))
+    {
         document.game.as_mut().unwrap().audio_cues.clear();
     }
     Ok(())
@@ -1374,6 +1375,69 @@ mod tests {
             "{error}"
         );
         assert_eq!(fs::read(old_pin).unwrap(), raw);
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn legacy_game_audio_uses_the_installed_playback_alias_and_host_asset_resolver() {
+        use module_engine_host_services::{
+            AUDIO_SERVICE_ID, HostServiceContext, HostServiceRegistry, WAV_SERVICE_ID,
+            install_audio,
+        };
+        let backend = backend_root();
+        let raw = fs::read(backend.join("game-project.json")).unwrap();
+        let candidate = migration_candidate(&raw, ProfileKind::Arpg, &backend).unwrap();
+        let document = candidate.document;
+        let game = document.game.as_ref().unwrap();
+        let composition = crate::host::composition_at(&backend).unwrap();
+        let requests: Vec<_> = composition
+            .systems
+            .active_game_contributions(&game.execution)
+            .into_iter()
+            .flat_map(|contribution| (contribution.service_requests)(game).unwrap())
+            .collect();
+        let mut request = requests
+            .into_iter()
+            .find(|request| request.id == WAV_SERVICE_ID)
+            .unwrap();
+        assert_eq!(request.asset_references.len(), 4);
+        assert_eq!(request.config["cues"]["hit"], "assets/audio/hit.wav");
+
+        let assets = AssetManifest::from_value(&document.asset_manifest)
+            .unwrap()
+            .asset_paths();
+        let context = HostServiceContext {
+            asset_root: &backend,
+            asset_paths: &assets,
+            resolve_relative: module_engine_project::resolve_relative,
+            retired: std::sync::Arc::default(),
+        };
+        let mut registry = HostServiceRegistry::new();
+        install_audio(&mut registry).unwrap();
+        assert_eq!(registry.canonical_id(&request.id), AUDIO_SERVICE_ID);
+        let mut audio = registry
+            .build(std::slice::from_ref(&request), &context, true)
+            .unwrap();
+        assert_eq!(audio.diagnostics()[WAV_SERVICE_ID]["cues"], 4);
+        // Count the legacy cue event with its endpoint disabled.
+        audio.set_enabled(false);
+        audio
+            .consume(&[module_engine_core::GameEvent::new(
+                "Sound",
+                serde_json::json!({"cue":"hit"}),
+            )])
+            .unwrap();
+        let diagnostics = &audio.diagnostics()[WAV_SERVICE_ID];
+        assert_eq!(diagnostics["played"], 1);
+        assert_eq!(diagnostics["active_voices"], 0);
+
+        request.config["cues"]["hit"] = serde_json::json!("../hit.wav");
+        let rejected = registry
+            .build(&[request], &context, true)
+            .err()
+            .expect("Audio must use the host's in-project asset validation");
+        assert!(rejected.contains("Audio cue 'hit'"));
+        assert_eq!(fs::read(backend.join("game-project.json")).unwrap(), raw);
     }
 
     #[test]

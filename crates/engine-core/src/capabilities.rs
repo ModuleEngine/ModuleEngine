@@ -149,6 +149,7 @@ pub enum CapabilityDependencyKind {
     ActiveModule,
     PrecedingSystem,
     Library,
+    Service,
     ActivatedByAny,
 }
 

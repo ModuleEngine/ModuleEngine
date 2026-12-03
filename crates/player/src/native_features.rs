@@ -1,5 +1,8 @@
 //! Composition-root metadata for native package selection. No game rules live here.
 use module_engine_core::{CompositionContext, GraphDocument, ModuleRegistry, SystemRegistry};
+#[cfg(any(feature = "audio", feature = "persistence"))]
+use module_engine_host_services::HostServiceManifest;
+use module_engine_host_services::PREFERENCES_STORAGE_SLOT;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const KNOWN_NATIVE_FEATURES: &[&str] = &[
@@ -22,6 +25,7 @@ pub struct NativeFeatureCatalog {
     modules: BTreeMap<String, Option<String>>,
     presentations: BTreeMap<String, String>,
     services: BTreeMap<String, String>,
+    service_slots: BTreeMap<&'static str, &'static str>,
 }
 impl NativeFeatureCatalog {
     /// Filter a composition's already-installed contracts by known source-game
@@ -98,6 +102,26 @@ impl NativeFeatureCatalog {
         *self = candidate;
         Ok(())
     }
+    #[cfg(any(feature = "audio", feature = "persistence"))]
+    pub(crate) fn register_service(
+        &mut self,
+        feature: &str,
+        manifest: HostServiceManifest,
+    ) -> Result<(), String> {
+        if let Some(slot) = manifest.slot
+            && self.service_slots.contains_key(slot)
+        {
+            return Err(format!(
+                "Native service slot has multiple providers: {slot}"
+            ));
+        }
+        self.register(feature, [], [], manifest.ids().map(str::to_owned))?;
+        if let Some(slot) = manifest.slot {
+            self.service_slots.insert(slot, manifest.id);
+        }
+        Ok(())
+    }
+
     pub fn select(
         &self,
         modules: impl IntoIterator<Item = String>,
@@ -148,8 +172,13 @@ impl NativeFeatureCatalog {
         let mut presentations = Vec::new();
         let mut services = Vec::new();
         if let Some(game) = &document.game {
-            if let Some(request) = module_engine_core::player_preferences_service_request(game)? {
-                services.push(request.id);
+            if let Some(preferences) = &game.player_preferences {
+                preferences.validate()?;
+                let id = self
+                    .service_slots
+                    .get(PREFERENCES_STORAGE_SLOT)
+                    .ok_or("Player preferences storage service is not installed")?;
+                services.push((*id).into());
             }
             for contribution in composition
                 .systems
@@ -280,7 +309,14 @@ mod tests {
             catalog.select([], [], []).unwrap(),
             BTreeSet::from(["ui".into()])
         );
-        for (feature, id) in [("audio", "audio.wav"), ("persistence", "persistence.json")] {
+        for (feature, id) in [
+            ("audio", module_engine_host_services::AUDIO_SERVICE_ID),
+            ("audio", module_engine_host_services::WAV_SERVICE_ID),
+            (
+                "persistence",
+                module_engine_host_services::PERSISTENCE_SERVICE_ID,
+            ),
+        ] {
             assert_eq!(services.contains(id), compiled.contains(feature), "{id}");
             let selected = catalog.select([], [], [id.into()]);
             if compiled.contains(feature) {

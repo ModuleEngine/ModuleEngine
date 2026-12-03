@@ -539,6 +539,7 @@ impl Editor {
                 let relation = match dependency.kind {
                     CapabilityDependencyKind::ActiveModule => "Requires active module",
                     CapabilityDependencyKind::PrecedingSystem => "Runs after system",
+                    CapabilityDependencyKind::Service => "Requires host service",
                     CapabilityDependencyKind::Library => "Uses helper library",
                     CapabilityDependencyKind::ActivatedByAny => "Activated by any of",
                 };
