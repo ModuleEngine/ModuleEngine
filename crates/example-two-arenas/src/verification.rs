@@ -7,7 +7,7 @@ use module_engine_core::{
     RenderOverrides, SystemContext, SystemDescriptor, SystemNode, SystemRegistry, SystemStage,
     WorldKind,
 };
-use module_engine_host::{GameHost, script_ids};
+use module_engine_host::GameHost;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -312,7 +312,7 @@ fn parity(
         "raw_state_equal":raw_state_equal,"raw_system_states_equal":raw_system_states_equal,
         "semantic_state_equal":true,"semantic_system_states_equal":true,
         "comparison_scope":"All 180 input frames compare complete world, session control, other module data, typed ARPG frame, events, snapshots and system-owned state. Only documented ARPG incarnation tokens are excluded from semantic equality.",
-        "custom_sources":script_ids(document.game.as_ref().ok_or("No game")?),"audio_cues_consumed":objects.services.diagnostics()["audio.wav"]["played"].as_u64().unwrap_or(0),
+        "custom_sources":objects.script_sources.values().collect::<Vec<_>>(),"audio_cues_consumed":objects.services.diagnostics()["audio.wav"]["played"].as_u64().unwrap_or(0),
         "render_size":[960,540],"device":objects.device}),
     )
 }
@@ -506,7 +506,7 @@ fn performance(
         "simulation_ms":{"median":percentile(&step_ms,0.5),"p95":percentile(&step_ms,0.95)},
         "render_ms":{"median":percentile(&render_ms,0.5),"p95":percentile(&render_ms,0.95)},
         "mean_processing_fps":1000./mean_ms,"budget_ms":budget,"frames_over_budget":total_ms.iter().filter(|v|**v>budget).count(),
-        "target_met":actual_workload&&mean_ms<=budget&&p95<=budget,"custom_sources":script_ids(document.game.as_ref().ok_or("No game")?),
+        "target_met":actual_workload&&mean_ms<=budget&&p95<=budget,"custom_sources":host.script_sources.values().collect::<Vec<_>>(),
         "audio_cues_consumed":host.services.diagnostics()["audio.wav"]["played"].as_u64().unwrap_or(0),"frame_samples_ms":total_ms,
         "measurement_scope":"GameHost step + audio consume + imported snapshot enrichment + actual Vulkan render/readback; no vsync, window presentation or editor HUD."}),
     )

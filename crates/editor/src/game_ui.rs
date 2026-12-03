@@ -22,9 +22,9 @@ use module_engine_editor_composition::arpg::{ArpgInput, ExecutionGraphExt, GameI
 use module_engine_editor_composition::two_arenas::ProjectExt;
 #[cfg(any(test, feature = "verification"))]
 use module_engine_script::ProgramStoreStats;
-use module_engine_script::{
-    CompiledProgramStore, CompiledScript, JobLease, ScriptCompiler, ScriptKind,
-};
+use module_engine_script::{CompiledProgramStore, CompiledScript, JobLease, ScriptInput};
+#[cfg(test)]
+use module_engine_script::{ScriptCompiler, ScriptKind};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -1507,6 +1507,13 @@ impl GameWorkbench {
             self.error = Some("A Custom compilation is already running".into());
             return;
         }
+        let runtimes = match module_engine_player::script_runtime_registry() {
+            Ok(runtimes) => runtimes,
+            Err(error) => {
+                self.error = Some(error);
+                return;
+            }
+        };
         self.rejected = None;
         self.pending_worker_epoch = self
             .worker_snapshot
@@ -1520,11 +1527,12 @@ impl GameWorkbench {
         let programs = self.programs.clone();
         let (receive, job) = module_engine_script::spawn_job(move |cancelled| {
             worker_progress.stage("Validating and preparing Rust; current version keeps running");
-            let compiler = ScriptCompiler::new(root.clone(), root.join(".work/game-scripts"))
-                .with_program_store(programs);
-            compiler
-                .compile_kind_cancellable(&source, ScriptKind::Update, cancelled)
-                .map_err(|e| e.to_string())
+            runtimes.resolve()?.prepare(ScriptInput::Authored {
+                sdk: &root,
+                source: &source,
+                programs: Some(&programs),
+                cancelled,
+            })
         });
         self.pending = Some((id.into(), receive));
         self.pending_job = Some(job);
