@@ -64,7 +64,7 @@
     "render": "offscreen",
     "steps": [
       ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "game_host::world_selection_tests::", "--", "--test-threads=1"],
-      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "app::tests::world_switch_preserves_renderer_and_custom", "--", "--exact", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "app::tests::world_switch_preserves_renderer_and_custom", "--", "--exact", "--nocapture", "--test-threads=1"],
       ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "app::tests::scene_and_play_become_ready_with_the_connected_world", "--", "--exact", "--test-threads=1"]
     ]
   },
