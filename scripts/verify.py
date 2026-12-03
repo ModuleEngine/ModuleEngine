@@ -326,7 +326,7 @@ class Runner:
             pin = json.loads((self.root / pin_path).read_text(encoding="utf-8"))["rust"]
             releases = re.findall(r"^release: (\S+)$", text, re.MULTILINE)
             if releases != [pin["version"]] or self.host != pin["target"]:
-                raise VerificationError("Clippy requires the pinned native Rust version and target: " + pin["version"] + " / " + pin["target"])
+                raise VerificationError("This profile requires the pinned native Rust version and target: " + pin["version"] + " / " + pin["target"])
         self.metadata = json.loads(self.command(["cargo", "metadata", "--offline", "--locked", "--no-deps", "--format-version=1"], 60).read_text(encoding="utf-8"))
 
     def artifact(self, step):
@@ -431,7 +431,7 @@ class Runner:
 def main(argv=None, root=None):
     require_python()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=["quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu", "module-parity"], default="quick")
+    parser.add_argument("--profile", choices=["quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu", "module-parity", "export-reproducibility"], default="quick")
     read_only = parser.add_mutually_exclusive_group()
     read_only.add_argument("--list", action="store_true")
     read_only.add_argument("--plan", action="store_true")

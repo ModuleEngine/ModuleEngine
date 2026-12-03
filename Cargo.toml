@@ -307,6 +307,7 @@ module-engine-script = [
     "src/native_tools.rs",
     "src/persistent.rs",
     "src/program_store.rs",
+    "src/reproducible.rs",
     "src/sdk_cache.rs",
     "src/worker_stdio.rs",
 ]
@@ -407,6 +408,10 @@ module-engine-vulkan = [
     "src/message_dialog.rs",
     "src/oneshot.rs",
 ]
+
+# Team publishes the ready Editor built with this package-specific profile.
+[profile.release.package.module-engine-editor]
+codegen-units = 1
 
 [workspace.package]
 version = "0.4.0"

@@ -60,7 +60,7 @@ $oldNative = @(Read-NativePaths $oldDistribution)
 if ($oldNative.Count -ne 341) { throw 'Could not identify the reference native source inventory' }
 $newList = @(Get-ChildItem -LiteralPath "$targetRoot/$target/release/build" -Recurse -File -Filter 'native-delivery.rs')
 if (-not $newList.Count) { throw 'Editor build did not produce the native inventory' }
-$expectedNative = @($oldNative + 'crates/editor/build.rs')
+$expectedNative = @($oldNative + @('crates/editor/build.rs', 'crates/runtime-script/src/reproducible.rs'))
 foreach ($entry in $newList) {
     $newNative = @(Read-NativePaths (Get-Content -Raw -LiteralPath $entry.FullName))
     if ($newNative.Count -ne $expectedNative.Count -or
@@ -107,6 +107,41 @@ function Export-Deliveries([string]$Root, [string]$Editor, [string]$Output) {
         Pop-Location
     }
 }
+function Test-ActiveCustom([string]$Export, [string]$SourceCommit) {
+    $root = Join-Path $Export 'player'
+    $descriptor = Get-Content -Raw -LiteralPath "$root/project.json" | ConvertFrom-Json -AsHashtable
+    $custom = @($descriptor.game.execution.stages.nodes | Where-Object { $_.module -ceq 'custom.rust.update' })
+    if ($custom.Count -ne 1) { throw "Expected one active Custom node in $root" }
+    $node = $custom[0]
+    $source = $node.params.source_id
+    $scriptPath = "scripts/$source/script.json"
+    $script = Get-Content -Raw -LiteralPath "$root/$scriptPath" | ConvertFrom-Json -AsHashtable
+    if ($script.executable -cne 'worker.exe' -or $script.source -cne $document.custom_sources[$source]) {
+        throw "Custom manifest does not bind the original authored program in $root"
+    }
+    $workerPath = "scripts/$source/$($script.executable)"
+    $worker = Join-Path $root $workerPath
+    $digest = (Get-FileHash -LiteralPath $worker).Hash.ToLowerInvariant()
+    $seal = Get-Content -Raw -LiteralPath "$root/player.json" | ConvertFrom-Json -AsHashtable
+    if ($seal.files[$workerPath] -cne $digest) { throw "Custom worker seal mismatch: $worker" }
+    $runtime = Join-Path $Export 'player-runtime'
+    & "$root/Player.exe" --settings-check $runtime --state-root "$Export/state" | Out-Host
+    $runtimeReport = Join-Path $runtime 'settings-report.json'
+    $played = Get-Content -Raw -LiteralPath $runtimeReport | ConvertFrom-Json -AsHashtable
+    $reportedRoot = ([string]$played.package_root).Replace('\\?\UNC\', '\\').Replace('\\?\', '')
+    if ($played.source_compilation -ne $false -or $reportedRoot -ine [IO.Path]::GetFullPath($root) -or
+        @($played.menu_after[$node.id] | Where-Object { $_.id -ceq 'display' }).Count -ne 1 -or
+        (Get-FileHash -LiteralPath $worker).Hash.ToLowerInvariant() -cne $digest) {
+        throw "Player did not execute the sealed menu worker from $root"
+    }
+    return [ordered]@{
+        source_commit = $SourceCommit; worker_path = $workerPath
+        worker_sha256 = $digest; player_manifest_sha256 = $seal.files[$workerPath]
+        script_sha256 = (Get-FileHash -LiteralPath "$root/$scriptPath").Hash.ToLowerInvariant()
+        runtime_report = $runtimeReport; player_exe_sha256 = (Get-FileHash -LiteralPath "$root/Player.exe").Hash.ToLowerInvariant()
+    }
+}
+
 function Check-Seal([string]$Kind, [string]$Root, $Inventory) {
     $name = if ($Kind -eq 'player') { 'player.json' } else { '.module-engine-package.json' }
     $seal = Get-Content -LiteralPath "$Root/$name" -Raw | ConvertFrom-Json -AsHashtable
@@ -167,8 +202,28 @@ if (($fixtureBefore | ConvertTo-Json -Compress) -cne ($fixtureAfter | ConvertTo-
 
 $sdkEdits = @(git diff --name-only $baseline $candidate -- crates/engine-core/src |
     ForEach-Object { ".sdk/$_" })
+$verificationEdits = @('scripts/queue/checks.json', 'scripts/test_verify.py', 'scripts/verification.json',
+    'scripts/verify.py', 'scripts/verify-export-reproducibility.ps1')
+foreach ($path in $verificationEdits) {
+    foreach ($pair in @(@($reference, $before), @($checkout, $after))) {
+        $source = Join-Path $pair[0] $path
+        $staged = Join-Path $pair[1] "team/$path"
+        $exists = Test-Path -LiteralPath $source -PathType Leaf
+        if ($exists -ne (Test-Path -LiteralPath $staged -PathType Leaf) -or
+            ($exists -and (Get-FileHash -LiteralPath $source).Hash -cne (Get-FileHash -LiteralPath $staged).Hash)) {
+            throw "Team verification input differs from its staged payload: $staged"
+        }
+    }
+}
 $comparison = [ordered]@{baseline=$baseline;candidate=$candidate;target=$target;
     native_paths=$expectedNative.Count;fixture=$fixtureBefore;deliveries=[ordered]@{}}
+$oldWorker = Test-ActiveCustom $before $baseline
+$newWorker = Test-ActiveCustom $after $candidate
+if ($oldWorker.worker_path -cne $newWorker.worker_path -or $oldWorker.script_sha256 -cne $newWorker.script_sha256) {
+    throw 'The worker descriptor changed across exporter versions'
+}
+$comparison.active_custom = [ordered]@{ before = $oldWorker; after = $newWorker
+    raw_worker_equal = ($oldWorker.worker_sha256 -ceq $newWorker.worker_sha256) }
 $unexpected = @()
 foreach ($kind in @('player','team')) {
     $old = File-Inventory "$before/$kind"
@@ -192,14 +247,19 @@ foreach ($kind in @('player','team')) {
             continue
         }
         $known = if ($kind -eq 'player') {
-            $path -cin @('Player.exe','player.json','scripts/settings-menu/worker.exe')
+            $path -cin @('Player.exe','player.json')
         } else {
-            $path -cin (@('ModuleEngine.exe','.module-engine-package.json','scripts/queue/checks.json') + $sdkEdits) -or
+            $path -cin (@('ModuleEngine.exe','.module-engine-package.json') + $sdkEdits) -or
                 $path -cmatch '^players/[a-z0-9-]+/Player\.exe$'
         }
-        $known = ($known -and $old.ContainsKey($path) -and $new.ContainsKey($path)) -or $path -cin $historyPaths
-        if (-not $known) { $unexpected += "$kind/$path" }
-        $changed += [pscustomobject]@{path=$path;before=$old[$path];after=$new[$path];expected=$known}
+        $known = ($known -and $old.ContainsKey($path) -and $new.ContainsKey($path)) -or
+            $path -cin $historyPaths -or ($kind -eq 'team' -and $path -cin $verificationEdits)
+        # A binary delta is bound to both inspected seals and both actual menu runs.
+        $testedCompilerDelta = $kind -eq 'player' -and $path -ceq $oldWorker.worker_path -and
+            $old[$path] -ceq $oldWorker.worker_sha256 -and $new[$path] -ceq $newWorker.worker_sha256
+        if (-not ($known -or $testedCompilerDelta)) { $unexpected += "$kind/$path" }
+        $changed += [pscustomobject]@{path=$path;before=$old[$path];after=$new[$path];expected=$known
+            verified_cross_version_worker_delta=$testedCompilerDelta}
     }
     $comparison.deliveries[$kind] = [ordered]@{
         before=$old;after=$new;changed=$changed;matched=$matched
