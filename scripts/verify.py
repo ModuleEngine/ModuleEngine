@@ -210,7 +210,10 @@ def performance_metrics(text, step):
     """Accept the complete, unique timing inventory of the selected probe."""
     expected = step["perf_metrics"]
     metrics = {}
+    # With --nocapture, libtest may print the first metric on the test-name line.
+    prefix = f"test {step['filter']} ... " if step.get("exact") else ""
     for line in text.splitlines():
+        line = line.removeprefix(prefix)
         if not line.startswith("MODULEENGINE_PERF\t"):
             continue
         fields = line.split("\t")
