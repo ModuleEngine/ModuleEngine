@@ -4,7 +4,7 @@
   "profile": "full",
   "files": {
     "Cargo.lock": "7c0add0f5b63c698bb64af79d0d0aeedfa26c293aab3ef36f517d909a3354940",
-    "Cargo.toml": "7e59b44b0f8e373d51ee56c21fd0925904c8e6aba8d65006655e8cd7a7bea788",
+    "Cargo.toml": "e76d07368180b106bde1be0080d9aa7e256b6bfce746c33cc3309fc0c3d34888",
     "assets/engine-contracts/v0.4.0.json": "f868929a47adfe167008b270d8c5a598c30a831c5f01b9b5e984ba0a38d1e89a",
     "assets/gpu/auto_exposure.hlsl": "ab9ff94e2cee1bc950089d515d3d72f09444de6d978520af333dbf02474afeca",
     "assets/gpu/bloom.hlsl": "99a1e86667aca4d91b1ce815c2c871a7b40ad7b4cac4db459cc259adcfd6f268",
@@ -72,7 +72,7 @@
     "crates/editor/src/bench/temporal.rs": "920c4239b826978d1abc0720e65e41795bf2384e55abc960f9a0650732c430c5",
     "crates/editor/src/bench/visibility.rs": "e6f99985c9a7971c010afefae9e8c5bd532153e13265ab4f95d219912e277ff2",
     "crates/editor/src/canvas.rs": "4a8eb7a67fafa103fe5c378355f1f3d362ec141319d2751594c0d4bcbdf1e1b6",
-    "crates/editor/src/distribution.rs": "be5ae79d73b329833f76b139664763eed313647d5d9be89b00de459e974683d2",
+    "crates/editor/src/distribution.rs": "f9dfeef41dee07003fe976193ef4d439dca4d805de4bab86a09ad654876e7e28",
     "crates/editor/src/dock.rs": "c5cd62623d3ae7c2c61da252e46c848b4a9f14d311330b966ce929e2f1596888",
     "crates/editor/src/editor_benchmark.rs": "9d9acf90aad51274f5d3832d3f9d97847f43d2978c1e04ad332f614f42f2c7df",
     "crates/editor/src/editor_ui.rs": "3b1a918c5945a20b702919e915bb3b1db24134a44076e4a344374a99d4e675a9",
