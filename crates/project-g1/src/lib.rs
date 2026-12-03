@@ -23,6 +23,14 @@ pub use authoring::{Brush, GridDraft, authored_board, level_ids, project};
 pub use levels::{LevelDefinition, level_catalog, level_solution};
 pub use rules::{action_map, install, profile, registry, view};
 
+pub const RULES: module_engine_core::GameplaySystemRole =
+    module_engine_core::GameplaySystemRole::new("garden-rules", "g1.rules");
+pub const MANIFEST: module_engine_core::GameplayManifest = module_engine_core::GameplayManifest {
+    native_feature: "g1",
+    contribution: "g1.presentation",
+    systems: &[RULES],
+};
+
 pub const PROFILE_KEY: &str = "g1.profile/1";
 pub const SAVED_KEY: &str = "g1.saved/1";
 pub const VIEW_KEY: &str = "g1.view/1";

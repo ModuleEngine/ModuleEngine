@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod components;
 mod events;
+pub mod manifest;
 mod presentation;
 mod project;
 mod queries;
@@ -24,16 +25,10 @@ pub use verification::*;
 #[cfg(feature = "ui")]
 pub mod ui;
 
-// Existing package regressions explicitly reuse the example's core-only data.
-// Production ARPG has no dependency on the concrete example project.
 #[cfg(test)]
-#[path = "../../example-two-arenas/src/content.rs"]
-mod two_arenas_fixture;
-
+mod test_fixtures;
 #[cfg(test)]
-pub(crate) fn demo_project() -> GameProject {
-    two_arenas_fixture::build_project(gameplay_schedule())
-}
+pub(crate) use test_fixtures::demo_project;
 
 #[cfg(test)]
 pub(crate) trait ProjectExt {
@@ -53,13 +48,13 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
     install_project_contracts(registry)?;
     registry.register_game_contribution(host_contribution())?;
     registry.register_tick_data_with_validation(
-        "arpg.presentation",
+        manifest::MANIFEST.contribution,
         state::prepare_frame,
         state::publish_frame,
         state::validate_frame,
     )?;
     registry.register_presentation_scope(
-        "arpg.presentation",
+        manifest::MANIFEST.contribution,
         module_engine_core::GamePresentationScope {
             appearance_objects: presentation::hit_flash_objects,
             ..Default::default()
@@ -67,42 +62,42 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
     )?;
     for (id, label, purpose) in [
         (
-            "game.input",
+            manifest::INPUT.module,
             "ARPG player intentions",
             "Translate player movement and aim into the ARPG's actor intentions.",
         ),
         (
-            "game.ai",
+            manifest::AI.module,
             "ARPG enemy behavior",
             "Choose pursuit and attack intentions using the ARPG enemy rules.",
         ),
         (
-            "game.movement",
+            manifest::MOVEMENT.module,
             "ARPG actor movement",
             "Move ARPG actors and publish previous positions for the collision step.",
         ),
         (
-            "game.collision",
+            manifest::COLLISION.module,
             "ARPG obstacle collision",
             "Resolve the ARPG actors against its authored obstacles; not a general rigid-body physics service.",
         ),
         (
-            "game.combat",
+            manifest::COMBAT.module,
             "ARPG melee combat",
             "Apply the game's attack areas, hit timing and damage rules.",
         ),
         (
-            "game.health",
+            manifest::HEALTH.module,
             "ARPG health and outcome",
             "Apply ARPG health, death and configured victory/defeat rules.",
         ),
         (
-            "game.portals",
+            manifest::PORTALS.module,
             "ARPG scene transitions",
             "Apply the game's portal conditions and carry selected actors into another scene.",
         ),
         (
-            "game.audio",
+            manifest::AUDIO.module,
             "ARPG sound events",
             "Translate ARPG gameplay events into game-selected sound cue requests; native playback is a separate service.",
         ),
@@ -123,7 +118,7 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
             ]),
         )?;
     }
-    registry.describe_contribution("arpg.presentation", CapabilityMetadata::new(
+    registry.describe_contribution(manifest::MANIFEST.contribution, CapabilityMetadata::new(
         "ARPG host integration", "Adapt the ARPG camera, scene, input, events and optional service requests to a host; UI callbacks are separately compiled.",
         CapabilityOwner::Gameplay, CapabilityKind::HostContribution, env!("CARGO_PKG_NAME"),
     ).configured_by([CapabilityConfiguration::NativeSource]))?;

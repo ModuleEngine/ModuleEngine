@@ -81,6 +81,15 @@
     "artifacts": ["services.log", "legacy-audio.log", "host-settings.log", "audio-cargo-tree.txt", "player-cargo-tree.txt", "ModuleEngine.exe", "sample/project.json", "player/Player.exe", "player/player.json", "write/settings-report.json", "reopen/settings-report.json", "build.json"],
     "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf22-host-services.ps1", "-Artifacts", "{artifacts}"]]
   },
+  "mf24-gameplay-manifests": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "artifacts": ["module-engine-physics-probe.exe", "regressions.log", "custom.log", "physics.log"],
+    "steps": [
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-arpg", "-p", "module-engine-g1", "-p", "module-engine-project-puzzle", "-p", "module-engine-two-arenas", "--features", "module-engine-arpg/ui,module-engine-g1/ui,module-engine-project-puzzle/ui,module-engine-two-arenas/verification", "--lib", "--", "--test-threads=1"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-physics-probe.ps1", "-Artifacts", "{artifacts}", "-Acceptance"]
+    ]
+  },
   "mf23-delivery-parity": {
     "group": "gpu",
     "timeout_seconds": 9000,

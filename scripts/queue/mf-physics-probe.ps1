@@ -8,11 +8,11 @@ rustc -vV
 $messages = Join-Path $Artifacts 'build.jsonl'
 $featureArgs = @()
 if (-not $Acceptance) { $featureArgs = @('--features', 'mf-hot-path-probe') }
-cargo test --offline --locked --release --target $target -p module-engine-physics-rapier @featureArgs --lib --no-run --message-format=json > $messages
+cargo test --offline --locked --release --target $target -p module-engine-two-arenas @featureArgs --lib --no-run --message-format=json > $messages
 if ($LASTEXITCODE -ne 0) { throw 'Rapier Release test build failed' }
 $compiled = @(Get-Content -LiteralPath $messages | ForEach-Object {
     $record = ConvertFrom-Json -InputObject $_
-    if ($record.reason -eq 'compiler-artifact' -and $record.target.name -eq 'module_engine_physics_rapier' -and $record.profile.test -and $record.executable) {
+    if ($record.reason -eq 'compiler-artifact' -and $record.target.name -eq 'module_engine_two_arenas' -and $record.profile.test -and $record.executable) {
         $record.executable
     }
 })
@@ -20,8 +20,12 @@ if ($compiled.Count -ne 1) { throw 'Expected one Rapier Release test executable'
 $test = Join-Path $Artifacts 'module-engine-physics-probe.exe'
 Copy-Item -LiteralPath $compiled[0] -Destination $test
 if ($Acceptance) {
-    & $test --test-threads=1 2>&1 | Tee-Object -LiteralPath (Join-Path $Artifacts 'regressions.log')
+    $regressions = Join-Path $Artifacts 'regressions.log'
+    cargo test --offline --locked --release --target $target -p module-engine-physics-rapier --lib -- --test-threads=1 2>&1 |
+        Tee-Object -LiteralPath $regressions
     if ($LASTEXITCODE -ne 0) { throw 'Rapier contracts failed' }
+    & $test --test-threads=1 2>&1 | Tee-Object -FilePath $regressions -Append
+    if ($LASTEXITCODE -ne 0) { throw 'Two Arenas physics integration failed' }
     $names = @(
         @('acceptance::custom_rust_queries_share_the_physics_step_and_rollback', 'custom.log'),
         @('acceptance::release_s2_with_projectiles_stays_within_one_ms_per_tick', 'physics.log')
