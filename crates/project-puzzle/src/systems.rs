@@ -36,7 +36,7 @@ fn descriptor(
 pub(crate) fn install(registry: &mut SystemRegistry) -> Result<(), String> {
     registry.register(
         descriptor(
-            "puzzle.turn",
+            crate::TURN.module,
             vec![
                 ("world", "GameWorld", ResourceAccess::ReadWrite),
                 ("input", "GameInput", ResourceAccess::Read),
@@ -52,20 +52,20 @@ pub(crate) fn install(registry: &mut SystemRegistry) -> Result<(), String> {
     )?;
     registry.register(
         descriptor(
-            "puzzle.result",
+            crate::RESULT.module,
             vec![
                 ("world", "GameWorld", ResourceAccess::ReadWrite),
                 ("events", "GameEvents", ResourceAccess::ReadWrite),
                 ("turn", "PuzzleTurn/1", ResourceAccess::Read),
             ],
-            vec!["puzzle.turn".into()],
+            vec![crate::TURN.module.into()],
         ),
         |params| {
             empty_params(params)?;
             Ok(Box::new(ResultSystem))
         },
     )?;
-    registry.require_module("puzzle.result", "puzzle.turn")
+    registry.require_module(crate::RESULT.module, crate::TURN.module)
 }
 fn empty_params(params: &Value) -> Result<(), String> {
     if params.is_null() || params.as_object().is_some_and(|object| object.is_empty()) {

@@ -6,7 +6,7 @@ use module_engine_core::hot_path_probe::{Site, sample};
 
 type TickFn = fn(&mut SystemContext<'_>, &mut ArpgFrame, &mut Value) -> Result<(), String>;
 type BuiltinConfiguration = (
-    &'static str,
+    GameplaySystemRole,
     TickFn,
     Vec<(&'static str, &'static str, ResourceAccess)>,
     Vec<&'static str>,
@@ -14,7 +14,7 @@ type BuiltinConfiguration = (
 struct NativeSystem(TickFn);
 impl ExecutableSystem for NativeSystem {
     fn tick_data_contribution(&self) -> Option<&str> {
-        Some("arpg.presentation")
+        Some(manifest::MANIFEST.contribution)
     }
     fn step(&mut self, ctx: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String> {
         if let Some(result) =
@@ -33,7 +33,7 @@ pub(crate) fn register_arpg_systems(registry: &mut SystemRegistry) {
     use ResourceAccess::{Read, ReadWrite, Write};
     let configs: [BuiltinConfiguration; 8] = [
         (
-            "game.input",
+            manifest::INPUT,
             input_system,
             vec![
                 ("world", "GameWorld", ReadWrite),
@@ -42,13 +42,13 @@ pub(crate) fn register_arpg_systems(registry: &mut SystemRegistry) {
             vec![],
         ),
         (
-            "game.ai",
+            manifest::AI,
             ai_system,
             vec![("world", "GameWorld", ReadWrite)],
             vec![],
         ),
         (
-            "game.movement",
+            manifest::MOVEMENT,
             movement_system,
             vec![
                 ("world", "GameWorld", ReadWrite),
@@ -57,7 +57,7 @@ pub(crate) fn register_arpg_systems(registry: &mut SystemRegistry) {
             vec![],
         ),
         (
-            "game.collision",
+            manifest::COLLISION,
             collision_system,
             vec![
                 ("world", "GameWorld", ReadWrite),
@@ -66,7 +66,7 @@ pub(crate) fn register_arpg_systems(registry: &mut SystemRegistry) {
             vec![],
         ),
         (
-            "game.combat",
+            manifest::COMBAT,
             combat_system,
             vec![
                 ("world", "GameWorld", ReadWrite),
@@ -75,7 +75,7 @@ pub(crate) fn register_arpg_systems(registry: &mut SystemRegistry) {
             vec![],
         ),
         (
-            "game.health",
+            manifest::HEALTH,
             health_system,
             vec![
                 ("world", "GameWorld", ReadWrite),
@@ -84,7 +84,7 @@ pub(crate) fn register_arpg_systems(registry: &mut SystemRegistry) {
             vec![],
         ),
         (
-            "game.portals",
+            manifest::PORTALS,
             portal_system,
             vec![
                 ("world", "GameWorld", ReadWrite),
@@ -93,24 +93,31 @@ pub(crate) fn register_arpg_systems(registry: &mut SystemRegistry) {
             vec![],
         ),
         (
-            "game.audio",
+            manifest::AUDIO,
             audio_system,
             vec![("events", "GameEvents", ReadWrite)],
             vec![],
         ),
     ];
-    for (id, step, ports, requires) in configs {
+    for (role, step, ports, requires) in configs {
+        let id = role.module;
         let descriptor = SystemDescriptor {
             id: id.into(),
             state_schema: format!("{id}/1"),
-            components: match id {
-                "game.input" => vec!["player"],
-                "game.ai" => vec!["actor", "ai", "health", "melee"],
-                "game.movement" => vec!["actor"],
-                "game.collision" => vec!["actor", "obstacle"],
-                "game.combat" => vec!["actor", "health", "melee"],
-                "game.health" => vec!["health", "player", "boss"],
-                "game.portals" => vec!["portal", "persistent", "player", "actor", "health"],
+            components: match role {
+                manifest::INPUT => vec![manifest::PLAYER_COMPONENT],
+                manifest::AI => vec!["actor", "ai", "health", "melee"],
+                manifest::MOVEMENT => vec!["actor"],
+                manifest::COLLISION => vec!["actor", "obstacle"],
+                manifest::COMBAT => vec!["actor", "health", "melee"],
+                manifest::HEALTH => vec!["health", manifest::PLAYER_COMPONENT, "boss"],
+                manifest::PORTALS => vec![
+                    "portal",
+                    "persistent",
+                    manifest::PLAYER_COMPONENT,
+                    "actor",
+                    "health",
+                ],
                 _ => vec![],
             }
             .into_iter()

@@ -7,7 +7,7 @@ $target = 'x86_64-pc-windows-msvc'
 $checks = @(
     @{ name = 'core'; package = 'module-engine-core'; args = @('tick_data_tests::') },
     @{ name = 'arpg'; package = 'module-engine-arpg'; args = @() },
-    @{ name = 'bridge'; package = 'module-engine-physics-rapier'; args = @(
+    @{ name = 'bridge'; package = 'module-engine-two-arenas'; args = @(
         'acceptance::custom_rust_queries_share_the_physics_step_and_rollback', '--exact', '--ignored'
     ) }
 )

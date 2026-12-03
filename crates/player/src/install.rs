@@ -52,20 +52,26 @@ impl InstallContext<'_> {
         )))]
         let _ = features;
         #[cfg(feature = "arpg")]
-        if features.contains("arpg") {
-            self.install_systems("arpg", module_engine_arpg::install)?;
+        if features.contains(module_engine_arpg::manifest::MANIFEST.native_feature) {
+            self.install_gameplay(
+                module_engine_arpg::manifest::MANIFEST,
+                module_engine_arpg::install,
+            )?;
             #[cfg(feature = "ui")]
             self.install_presentation(module_engine_arpg::ui::install)?;
         }
         #[cfg(feature = "puzzle")]
-        if features.contains("puzzle") {
-            self.install_systems("puzzle", module_engine_project_puzzle::install)?;
+        if features.contains(module_engine_project_puzzle::MANIFEST.native_feature) {
+            self.install_gameplay(
+                module_engine_project_puzzle::MANIFEST,
+                module_engine_project_puzzle::install,
+            )?;
             #[cfg(feature = "ui")]
             self.install_presentation(module_engine_project_puzzle::ui::install)?;
         }
         #[cfg(feature = "g1")]
-        if features.contains("g1") {
-            self.install_systems("g1", module_engine_g1::install)?;
+        if features.contains(module_engine_g1::MANIFEST.native_feature) {
+            self.install_gameplay(module_engine_g1::MANIFEST, module_engine_g1::install)?;
             #[cfg(feature = "ui")]
             self.install_presentation(module_engine_g1::ui::install)?;
         }
@@ -98,12 +104,25 @@ impl InstallContext<'_> {
         Ok(())
     }
 
-    #[cfg(any(
-        feature = "arpg",
-        feature = "puzzle",
-        feature = "g1",
-        feature = "rapier-physics"
-    ))]
+    #[cfg(any(feature = "arpg", feature = "puzzle", feature = "g1"))]
+    fn install_gameplay(
+        &mut self,
+        manifest: module_engine_core::GameplayManifest,
+        install: fn(&mut SystemRegistry) -> Result<(), String>,
+    ) -> Result<(), String> {
+        match self {
+            Self::Systems(registry) => install(registry),
+            Self::NativeFeatures(catalog) => catalog.register(
+                manifest.native_feature,
+                manifest.systems.iter().map(|role| role.module.into()),
+                [manifest.contribution.into()],
+                [],
+            ),
+            _ => Ok(()),
+        }
+    }
+
+    #[cfg(feature = "rapier-physics")]
     fn install_systems(
         &mut self,
         feature: &str,

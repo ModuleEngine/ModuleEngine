@@ -143,8 +143,8 @@ fixture increases player health and runs headless.
 
 ```powershell
 cargo test --locked -p module-engine-physics-rapier --features debug-draw
-cargo test --locked --release -p module-engine-physics-rapier acceptance::custom_rust_queries_share_the_physics_step_and_rollback -- --exact --ignored --nocapture --test-threads=1
-cargo test --locked --release -p module-engine-physics-rapier acceptance::release_s2_with_projectiles_stays_within_one_ms_per_tick -- --exact --ignored --nocapture --test-threads=1
+cargo test --locked --release -p module-engine-two-arenas acceptance::custom_rust_queries_share_the_physics_step_and_rollback -- --exact --ignored --nocapture --test-threads=1
+cargo test --locked --release -p module-engine-two-arenas acceptance::release_s2_with_projectiles_stays_within_one_ms_per_tick -- --exact --ignored --nocapture --test-threads=1
 ```
 
 Replay feeds identical recorded input to two fresh sessions and compares full
