@@ -716,13 +716,7 @@ pub(crate) fn create_custom_sdk(source: &Path, target: &Path) -> Result<(), Stri
         copy_new(&source.join(relative), &output)?;
     }
     let root_manifest = fs::read_to_string(source.join("Cargo.toml")).map_err(|e| e.to_string())?;
-    let package = root_manifest
-        .find("[workspace.package]")
-        .ok_or("SDK source workspace metadata missing")?;
-    let sdk_manifest = format!(
-        "[workspace]\nmembers=[\"crates/engine-core\"]\nresolver=\"3\"\n\n{}",
-        &root_manifest[package..]
-    );
+    let sdk_manifest = module_engine_script::sdk_workspace_manifest(&root_manifest)?;
     fs::write(sdk.join("Cargo.toml"), sdk_manifest).map_err(|e| e.to_string())?;
     let original_core = fs::read_to_string(source.join("crates/engine-core/Cargo.toml"))
         .map_err(|e| e.to_string())?;
