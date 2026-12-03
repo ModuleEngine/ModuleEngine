@@ -24,7 +24,7 @@ if ($Acceptance) {
     cargo test --offline --locked --release --target $target -p module-engine-physics-rapier --lib -- --test-threads=1 2>&1 |
         Tee-Object -LiteralPath $regressions
     if ($LASTEXITCODE -ne 0) { throw 'Rapier contracts failed' }
-    & $test --test-threads=1 2>&1 | Tee-Object -LiteralPath $regressions -Append
+    & $test --test-threads=1 2>&1 | Tee-Object -FilePath $regressions -Append
     if ($LASTEXITCODE -ne 0) { throw 'Two Arenas physics integration failed' }
     $names = @(
         @('acceptance::custom_rust_queries_share_the_physics_step_and_rollback', 'custom.log'),
