@@ -116,6 +116,116 @@ fn r14_s3_tick_cost() {
     }
 }
 
+#[test]
+#[cfg(not(debug_assertions))]
+#[ignore = "Release timing probe, run without competing tests or builds"]
+fn custom_worker_tick_cost() {
+    module_engine_script::requires_offline_sdk!();
+    let mut fixture = Fixture::new(false);
+    let mut systems = fixture.composition.systems.clone();
+    let ports = [
+        ("world", "GameWorld", ResourceAccess::ReadWrite),
+        ("input", "GameInput", ResourceAccess::Read),
+        ("events", "GameEvents", ResourceAccess::ReadWrite),
+    ];
+    systems
+        .register(
+            SystemDescriptor {
+                id: "custom.rust.update".into(),
+                state_schema: "owned-rust-state-v1".into(),
+                components: vec![],
+                requires: vec![],
+                ports: ports
+                    .iter()
+                    .map(|&(name, data_type, access)| SystemPort {
+                        name: name.into(),
+                        data_type: data_type.into(),
+                        access,
+                    })
+                    .collect(),
+            },
+            |_| Err("Custom requires a host-bound instance".into()),
+        )
+        .unwrap();
+    fixture.composition =
+        CompositionContext::new(fixture.composition.modules.clone(), systems).unwrap();
+    let game = fixture.document.game.as_mut().unwrap();
+    game.execution.resources = ports
+        .iter()
+        .map(|&(name, data_type, _)| SystemResource {
+            name: name.into(),
+            data_type: data_type.into(),
+            external: true,
+            initial: Value::Null,
+        })
+        .collect();
+    game.execution.stages[0].nodes = vec![SystemNode {
+        id: "custom-probe".into(),
+        module: "custom.rust.update".into(),
+        params: json!({"source_id":"custom-probe"}),
+        bindings: ports
+            .into_iter()
+            .map(|(name, _, _)| (name.into(), name.into()))
+            .collect(),
+        after: vec![],
+    }];
+    fixture.document.custom_sources.insert(
+        "custom-probe".into(),
+        r#"// module-engine-state: {"schema":"fixture.custom-perf.v1","initial":{"ticks":0}}
+fn update(ctx: &mut ScriptContext) {
+    let tick = ctx.state["ticks"].as_u64().unwrap() + 1;
+    ctx.state["ticks"] = serde_json::json!(tick);
+    ctx.set_position(1, [tick as f32, 0., 0.]);
+}
+"#
+        .into(),
+    );
+    approve_fixture(&fixture.composition, &mut fixture.document);
+    let mut options = fixture.options(
+        RenderMode::Headless {
+            world_node: "world".into(),
+        },
+        HostServiceRegistry::new(),
+        false,
+    );
+    options.compile_root = Some(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap(),
+    );
+    let mut host = GameHost::build(
+        fixture.document.clone(),
+        fixture.composition.clone(),
+        options,
+        None,
+    )
+    .unwrap();
+    let input = GameInput::default();
+    const WARMUP: usize = 30;
+    const SAMPLES: usize = 300;
+    for _ in 0..WARMUP {
+        assert_eq!(host.step(DT, &input).unwrap(), 1);
+    }
+    let mut elapsed = Vec::with_capacity(SAMPLES);
+    for _ in 0..SAMPLES {
+        let start = Instant::now();
+        let ticks = host.step(DT, &input).unwrap();
+        elapsed.push(start.elapsed().as_secs_f64() * 1e6);
+        assert_eq!(ticks, 1);
+    }
+    assert_eq!(host.session.state().tick, (WARMUP + SAMPLES) as u64);
+    assert_eq!(
+        host.slots["custom-probe"].lock().unwrap().state().unwrap()["ticks"],
+        json!(WARMUP + SAMPLES),
+    );
+    let mean = elapsed.iter().sum::<f64>() / SAMPLES as f64;
+    elapsed.sort_unstable_by(f64::total_cmp);
+    let p95 = elapsed[(SAMPLES * 95).div_ceil(100) - 1];
+    println!("MODULEENGINE_PERF\tcustom-worker-tick-cost\ttick_mean_us\t{mean}");
+    println!("MODULEENGINE_PERF\tcustom-worker-tick-cost\ttick_p95_us\t{p95}");
+}
+
 /// A source-installed consumer whose factory cannot run on authored params.
 /// Its derived data must be rebuilt from the current scene by the normal Host.
 fn runtime_preparation_fixture(custom_world: bool) -> Fixture {

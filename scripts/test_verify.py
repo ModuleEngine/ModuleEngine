@@ -87,7 +87,7 @@ class RegistryTests(Fixture):
         self.assertCountEqual(actual, registered, "Every real #[ignore] needs a purpose and profile/exclusion decision")
 
     def test_profiles_are_explicit_and_native_never_leaks_into_quick_contracts(self):
-        self.assertEqual(set(self.data["profiles"]), {"quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu", "module-parity", "export-reproducibility"})
+        self.assertEqual(set(self.data["profiles"]), {"quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu", "perf-cpu-custom", "module-parity", "export-reproducibility"})
         for name in ["quick", "contracts"]:
             chosen = verify.plan(self.data, self.steps, name)["steps"]
             self.assertTrue(chosen)
@@ -132,7 +132,7 @@ class RegistryTests(Fixture):
             self.assertTrue(all(step["release"] and step["ignored"] and step["exact"]
                                 and step["status"] == "planned" and step["perf_metrics"]
                                 for step in chosen))
-        for name in set(self.data["profiles"]) - {"perf-cpu"}:
+        for name in set(self.data["profiles"]) - {"perf-cpu", "perf-cpu-custom"}:
             self.assertTrue(set(ids).isdisjoint(self.data["profiles"][name]["steps"]))
 
     def test_performance_markers_must_match_the_complete_registered_inventory(self):
