@@ -1,9 +1,10 @@
 //! Native pose evaluation contract. Matrices are row-major, local to each parent.
+use crate::{ContractRef, ModuleCost, ModuleImplementation, ModuleManifest, RUST_STATIC_ABI};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub const ANIMATION_POSE_CONTRACT: &str = "animation.pose@1";
-pub const NATIVE_POSE_ABI: &str = "rust-static@1";
+pub const NATIVE_POSE_ABI: &str = RUST_STATIC_ABI;
 pub const MESH_ANIMATION_KEY: &str = "animation";
 pub type BoneMatrix = [[f32; 4]; 4];
 pub type PoseSolution = Result<Option<Vec<BoneMatrix>>, String>;
@@ -80,6 +81,7 @@ pub struct PoseParameter {
     pub kind: PoseParameterKind,
 }
 
+#[derive(Clone, Copy)]
 pub struct PoseSolver {
     pub id: &'static str,
     pub version: u32,
@@ -94,6 +96,24 @@ pub struct PoseSolver {
 }
 
 impl PoseSolver {
+    pub fn manifest(&self) -> Result<ModuleManifest, String> {
+        let mut manifest = ModuleManifest::new(
+            self.id,
+            &self.version.to_string(),
+            self.owner,
+            self.abi.parse()?,
+            ModuleImplementation::Crate,
+        );
+        manifest.cost = ModuleCost::Hot;
+        manifest.provides.push(self.provides.parse()?);
+        manifest.settings = self
+            .parameters
+            .iter()
+            .map(|parameter| parameter.id.into())
+            .collect();
+        Ok(manifest)
+    }
+
     pub fn selection(&self) -> Value {
         json!({"id":self.id,"version":self.version})
     }
@@ -141,12 +161,17 @@ impl PoseRegistry {
         solver: &'static PoseSolver,
         legacy_default: bool,
     ) -> Result<(), String> {
-        if solver.provides != ANIMATION_POSE_CONTRACT || solver.abi != NATIVE_POSE_ABI {
-            return Err(format!(
-                "Solver '{}' must provide {} through {}",
-                solver.id, ANIMATION_POSE_CONTRACT, NATIVE_POSE_ABI,
-            ));
-        }
+        let diagnostic = |error| format!("Solver '{}': {error}", solver.id);
+        let manifest = solver.manifest().map_err(diagnostic)?;
+        manifest.validate().map_err(diagnostic)?;
+        let pose: ContractRef = ANIMATION_POSE_CONTRACT
+            .parse()
+            .expect("pose contract constant");
+        let abi: ContractRef = NATIVE_POSE_ABI.parse().expect("pose ABI constant");
+        pose.require("pose", &manifest.provides)
+            .map_err(diagnostic)?;
+        abi.require("pose ABI", std::slice::from_ref(&manifest.abi))
+            .map_err(diagnostic)?;
         if self.solvers.contains_key(solver.id) || legacy_default && self.default.is_some() {
             return Err(format!(
                 "Conflicting {ANIMATION_POSE_CONTRACT} registration for '{}'",
@@ -263,6 +288,40 @@ mod tests {
         parameters: &[],
         solve: |_, _, _| Ok(None),
     };
+
+    #[test]
+    fn invalid_solver_registration_preserves_the_working_pose() {
+        static EMPTY: PoseSolver = PoseSolver { id: "", ..FIRST };
+        static WRONG_POSE: PoseSolver = PoseSolver {
+            provides: "animation.pose@2",
+            ..FIRST
+        };
+        static WRONG_ABI: PoseSolver = PoseSolver {
+            abi: "rust-static@2",
+            ..FIRST
+        };
+        let mut registry = PoseRegistry::default();
+        registry.register(&FIRST, true).unwrap();
+
+        for (solver, expected) in [
+            (&EMPTY, "Solver '': Module manifest needs a nonempty ID"),
+            (
+                &WRONG_POSE,
+                "Solver 'test.first': Input 'pose' expects animation.pose@1, provider offers animation.pose@2",
+            ),
+            (
+                &WRONG_ABI,
+                "Solver 'test.first': Input 'pose ABI' expects rust-static@1, provider offers rust-static@2",
+            ),
+        ] {
+            assert_eq!(registry.register(solver, true).unwrap_err(), expected);
+            assert_eq!(registry.solvers().count(), 1);
+            assert!(std::ptr::eq(
+                registry.select(None).unwrap().unwrap(),
+                &FIRST
+            ));
+        }
+    }
 
     #[test]
     fn provider_is_exact_and_off_ignores_inactive_parameters() {

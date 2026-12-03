@@ -123,9 +123,12 @@ impl HostServiceRegistry {
             + 'static,
     {
         metadata.validate()?;
+        manifest
+            .module_manifest(metadata.owner)
+            .and_then(|module| module.validate())
+            .map_err(|error| format!("Host service '{}': {error}", manifest.id))?;
         let mut ids = BTreeSet::new();
         if metadata.kind != CapabilityKind::Service
-            || manifest.version.trim().is_empty()
             || manifest
                 .ids()
                 .any(|id| id.trim().is_empty() || self.contains(id) || !ids.insert(id))
@@ -135,7 +138,7 @@ impl HostServiceRegistry {
                 .any(|id| id.trim().is_empty() || manifest.matches(id))
             || manifest
                 .slot
-                .is_some_and(|slot| slot.trim().is_empty() || self.slots.contains_key(slot))
+                .is_some_and(|slot| self.slots.contains_key(slot))
         {
             return Err(format!(
                 "Invalid or conflicting host service manifest '{}'",
@@ -451,6 +454,26 @@ mod capability_tests {
                 .is_err()
         );
         assert!(!registry.contains("fixture.conflict"));
+        let invalid = HostServiceManifest {
+            id: "fixture.invalid",
+            aliases: &[],
+            slot: Some("preferences.storage@0"),
+            ..STORAGE
+        };
+        let error = registry
+            .register_manifest(
+                invalid,
+                persistence_capability_metadata(),
+                CapabilityFact::known(true, "Invalid fixture slot"),
+                |_, _| unreachable!(),
+            )
+            .unwrap_err();
+        assert!(error.contains("Invalid contract major in 'preferences.storage@0'"));
+        assert!(!registry.contains(invalid.id));
+        assert_eq!(
+            registry.provider(PREFERENCES_STORAGE_SLOT),
+            Some(STORAGE.id)
+        );
         let mut game = GameProject::empty();
         game.player_preferences = Some(PlayerPreferencesConfig {
             namespace: "fixture".into(),

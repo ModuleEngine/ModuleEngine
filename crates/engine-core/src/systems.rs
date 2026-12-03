@@ -370,17 +370,22 @@ pub struct SystemRegistry {
 
 impl SystemRegistry {
     pub fn register_physics_provider(&mut self, provider: PhysicsProvider) -> Result<(), String> {
-        if self.descriptor(provider.module).is_none()
-            || provider.step_contract != PHYSICS_STEP_CONTRACT
-            || provider
-                .queries_contract
-                .is_some_and(|contract| contract != PHYSICS_QUERIES_CONTRACT)
-        {
-            return Err(format!(
-                "Invalid physics contracts for '{}'",
+        let descriptor = self.descriptor(provider.module).ok_or_else(|| {
+            format!(
+                "No executable system for physics provider '{}'",
                 provider.module
-            ));
-        }
+            )
+        })?;
+        let version = self.module_version(provider.module).ok_or_else(|| {
+            format!(
+                "No installed version for physics provider '{}'",
+                provider.module
+            )
+        })?;
+        provider
+            .manifest(version, &descriptor.components)
+            .and_then(|manifest| manifest.validate())
+            .map_err(|error| format!("Physics provider '{}': {error}", provider.module))?;
         if self.physics_providers.contains_key(provider.module) {
             return Err(format!("Duplicate physics provider '{}'", provider.module));
         }
@@ -1498,13 +1503,14 @@ mod tests {
                 )
                 .unwrap();
         }
-        assert!(
+        assert_eq!(
             registry
                 .register_physics_provider(PhysicsProvider {
                     queries_contract: Some("physics.queries@2"),
                     ..provider("fixture.first")
                 })
-                .is_err()
+                .unwrap_err(),
+            "Physics provider 'fixture.first': Input 'queries' expects physics.queries@1, provider offers physics.queries@2",
         );
         for id in ["fixture.first", "fixture.second"] {
             registry.register_physics_provider(provider(id)).unwrap();
