@@ -27,6 +27,8 @@ mod dep_info;
 mod freshness;
 mod native_tools;
 mod program_store;
+mod reproducible;
+pub use reproducible::sdk_workspace_manifest;
 mod sdk_cache;
 #[doc(hidden)]
 pub mod verification {
@@ -186,6 +188,12 @@ pub struct ScriptCompiler {
     effective_environment: Option<Arc<cache_context::FrozenEnvironment>>,
 }
 
+#[derive(Clone, Copy)]
+enum WorkerBuild {
+    Interactive,
+    Export,
+}
+
 impl ScriptCompiler {
     pub fn new(project_root: PathBuf, work_dir: PathBuf) -> Self {
         let explicit_cargo = std::env::var_os("CARGO").map(PathBuf::from);
@@ -282,7 +290,30 @@ impl ScriptCompiler {
         if let Some(store) = &self.program_store {
             return store.compile(self, source, kind, cancelled);
         }
-        self.compile_uncached(source, kind, cancelled, None, None)
+        self.compile_uncached(
+            source,
+            kind,
+            cancelled,
+            None,
+            None,
+            WorkerBuild::Interactive,
+        )
+    }
+
+    /// Compile a worker for Player publication in a fresh Cargo target.
+    pub fn compile_for_export(
+        &self,
+        source: &str,
+        kind: ScriptKind,
+    ) -> Result<CompiledScript, ScriptError> {
+        self.compile_uncached(
+            source,
+            kind,
+            &AtomicBool::new(false),
+            None,
+            None,
+            WorkerBuild::Export,
+        )
     }
 
     fn compile_uncached(
@@ -292,6 +323,7 @@ impl ScriptCompiler {
         cancelled: &AtomicBool,
         mut capture: Option<&mut Option<freshness::BuildFacts>>,
         build_counter: Option<&AtomicU64>,
+        build: WorkerBuild,
     ) -> Result<CompiledScript, ScriptError> {
         if cancelled.load(Ordering::Acquire) {
             return Err(ScriptError::Worker("compilation cancelled".into()));
@@ -335,7 +367,7 @@ impl ScriptCompiler {
                 self.work_dir.display()
             ))
         })?;
-        let name = format!(
+        let candidate = format!(
             "module_engine_worker_{:x}_{:x}_{:x}",
             std::process::id(),
             NEXT_WORKER.fetch_add(1, Ordering::Relaxed),
@@ -347,23 +379,33 @@ impl ScriptCompiler {
         let target = self
             .target_dir
             .clone()
-            .unwrap_or_else(|| self.work_dir.join(&name).join("target"));
+            .unwrap_or_else(|| self.work_dir.join(&candidate).join("target"));
         let target = if target.is_absolute() {
             target
         } else {
             root.join(target)
         };
+        let (name, target, owned_target) = match build {
+            WorkerBuild::Interactive => (candidate.as_str(), target, self.owned_target.clone()),
+            WorkerBuild::Export => {
+                // A stable Cargo name needs private output paths until the executable is copied.
+                let owned =
+                    cleanup::OwnedTarget::create(&target, "export").map_err(ScriptError::Setup)?;
+                (reproducible::PACKAGE, owned.directory.clone(), Some(owned))
+            }
+        };
         let artifacts = Arc::new(
-            cleanup::CandidateArtifacts::create(
+            cleanup::CandidateArtifacts::create_for_package(
                 &self.work_dir,
                 &target,
-                &name,
+                &candidate,
+                name,
                 self.artifact_scope.clone(),
             )
             .map_err(ScriptError::Setup)?,
         );
         artifacts
-            .retain_owned_target(self.owned_target.clone())
+            .retain_owned_target(owned_target)
             .map_err(ScriptError::Setup)?;
         let directory = &artifacts.directory;
         let result = (|| {
@@ -385,8 +427,15 @@ impl ScriptCompiler {
             };
             let core_path =
                 serde_json::to_string(&portable).map_err(|e| ScriptError::Setup(e.to_string()))?;
+            let (core_path, workspace_exclusions) = match build {
+                WorkerBuild::Interactive => (core_path.as_str(), ""),
+                WorkerBuild::Export => {
+                    reproducible::stage_sdk(&root, directory)?;
+                    (r#""sdk/crates/engine-core""#, "exclude = [\"sdk\"]\n")
+                }
+            };
             let manifest = format!(
-                "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n\n[dependencies]\nmodule-engine-core = {{ path = {core_path} }}\nserde_json = \"={json_version}\"\n"
+                "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n{workspace_exclusions}\n[dependencies]\nmodule-engine-core = {{ path = {core_path} }}\nserde_json = \"={json_version}\"\n"
             );
             fs::write(directory.join("Cargo.toml"), manifest)
                 .map_err(|e| ScriptError::Setup(e.to_string()))?;
@@ -495,12 +544,12 @@ impl ScriptCompiler {
             let selector = cargo_build::Selector::from_metadata(
                 &resolved.stdout,
                 &directory.join("Cargo.toml"),
-                &name,
+                name,
             )?;
             let dependency_versions = verify_worker_lock(
                 &root_lock,
                 &fs::read_to_string(&worker_lock).map_err(|e| ScriptError::Setup(e.to_string()))?,
-                &name,
+                name,
             )?;
             // Capture the bytes before Cargo executes, then let the proof
             // compare these authoritative inputs after the build.
@@ -537,6 +586,16 @@ impl ScriptCompiler {
                 .current_dir(directory);
             if let Some(home) = &self.cargo_home {
                 command.env("CARGO_HOME", home);
+            }
+            if matches!(build, WorkerBuild::Export) {
+                reproducible::configure(
+                    &mut command,
+                    self,
+                    &native_host,
+                    &root,
+                    directory,
+                    &target,
+                );
             }
             if let Some(counter) = build_counter {
                 counter.fetch_add(1, Ordering::Relaxed);

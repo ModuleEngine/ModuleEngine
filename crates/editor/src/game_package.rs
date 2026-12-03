@@ -780,7 +780,7 @@ fn export_into_staging(
             .get(&id)
             .ok_or_else(|| format!("Missing Custom source '{id}'"))?;
         compiler
-            .compile_kind(source, ScriptKind::Update)
+            .compile_for_export(source, ScriptKind::Update)
             .map_err(|e| e.to_string())?
             .export_precompiled(&destination.join("scripts").join(id))
             .map_err(|e| e.to_string())?;
