@@ -1480,17 +1480,30 @@ impl Editor {
         if self.json_dirty || kind == WorldKind::Custom {
             return;
         }
-        let Some(module) = self.registry.world_module_for_kind(kind) else {
+        let Some((module, metadata)) =
+            self.registry
+                .world_module_for_kind(kind)
+                .and_then(|module| {
+                    self.registry
+                        .world_metadata(module)
+                        .map(|metadata| (module, metadata))
+                })
+        else {
             self.status = format!("No installed world provider for {kind:?}");
             return;
         };
-        let id = match self.registry.render_route(&self.document) {
-            Ok(route) => route.world.id.clone(),
+        let world = match self.registry.render_route(&self.document) {
+            Ok(route) => route.world,
             Err(error) => {
                 self.status = error;
                 return;
             }
         };
+        if let Err(error) = (metadata.validate_params)(&world.params) {
+            self.status = format!("World selection rejected: {error}");
+            return;
+        }
+        let id = world.id.clone();
         if let Some(node) = self
             .document
             .root
@@ -3419,6 +3432,9 @@ mod tests {
             document.root.edges.truncate(3);
             document.custom_sources.clear();
             document.root.nodes[0].module = module.into();
+            if expected == WorldKind::Custom {
+                document.root.nodes[0].params = serde_json::json!({"fixture_state": "keep"});
+            }
             document.game = Some(GameProject::empty());
             crate::distribution::write_full_manifest(root, &document).unwrap();
             for archived_at in [None, Some(0), Some(4)] {
@@ -3472,6 +3488,16 @@ mod tests {
                         });
                     if scene == Some(expected) && play == Some(expected) && playing {
                         assert!(editor.game_workbench.is_play_session());
+                        if expected == WorldKind::Custom && archived_at == Some(4) {
+                            let actor = editor.game_workbench.game_snapshot().unwrap().actor_id;
+                            editor.switch_world(WorldKind::Objects);
+                            assert!(editor.status.starts_with("World selection rejected:"));
+                            assert!(editor.playing && editor.game_workbench.is_play_session());
+                            assert_eq!(
+                                editor.game_workbench.game_snapshot().unwrap().actor_id,
+                                actor
+                            );
+                        }
                         assert_eq!(editor.document, document);
                         break;
                     }
