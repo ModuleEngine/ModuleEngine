@@ -376,10 +376,10 @@ impl ScriptCompiler {
                 .map_err(|error| ScriptError::Setup(error.to_string()))?
                 .as_nanos(),
         );
-        let target = self
-            .target_dir
-            .clone()
-            .unwrap_or_else(|| self.work_dir.join(&candidate).join("target"));
+        let target = self.target_dir.clone().unwrap_or_else(|| match build {
+            WorkerBuild::Interactive => self.work_dir.join(&candidate).join("target"),
+            WorkerBuild::Export => self.work_dir.join("export-targets"),
+        });
         let target = if target.is_absolute() {
             target
         } else {
@@ -588,6 +588,24 @@ impl ScriptCompiler {
                 command.env("CARGO_HOME", home);
             }
             if matches!(build, WorkerBuild::Export) {
+                let mut probe = make_command();
+                let resolved_flags = reproducible::prepare_flag_probe(&mut probe, &target)?;
+                let result = run_bounded(
+                    probe,
+                    vec![],
+                    self.compile_timeout,
+                    cancelled,
+                    Some((&artifacts, "Cargo flag selection")),
+                )?;
+                if !result.success {
+                    return Err(ScriptError::Compile(format!(
+                        "Cannot resolve the export Cargo flags: {}{}",
+                        result.stderr, result.stdout
+                    )));
+                }
+                let flags = fs::read_to_string(resolved_flags).map_err(|error| {
+                    ScriptError::Setup(format!("Read export Cargo flags: {error}"))
+                })?;
                 reproducible::configure(
                     &mut command,
                     self,
@@ -595,6 +613,7 @@ impl ScriptCompiler {
                     &root,
                     directory,
                     &target,
+                    &flags,
                 );
             }
             if let Some(counter) = build_counter {
@@ -638,7 +657,7 @@ impl ScriptCompiler {
                     metadata: resolved.stdout.clone(),
                     worker_lock: fs::read_to_string(&worker_lock)
                         .map_err(|e| ScriptError::Setup(e.to_string()))?,
-                    worker_package: name.clone(),
+                    worker_package: name.to_owned(),
                     units: build.units.clone(),
                     root_dep_info: build.root_dep_info.clone(),
                     generated_inputs,

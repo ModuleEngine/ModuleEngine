@@ -164,6 +164,35 @@ try {
         }
         Write-Output "Verified worker SHA-256 $($run.worker_sha256) and Team Editor SHA-256 $($run.editor_sha256)"
     }
+
+    # A separate authored fixture detects lost Cargo config flags without altering the byte pair.
+    $configured = Join-Path $work 'configured'
+    Copy-Item -LiteralPath "$work/seed" -Destination $configured -Recurse
+    $projectPath = Join-Path $configured 'project.json'
+    $document = Get-Content -Raw -LiteralPath $projectPath | ConvertFrom-Json -AsHashtable
+    $document.custom_sources['settings-menu'] += "`n#[cfg(not(mf23_export_cfg))] compile_error!(`"Cargo config flags missing`");`n"
+    $document | ConvertTo-Json -Depth 100 | Set-Content -Encoding utf8 -LiteralPath $projectPath
+    $backend = $runs[1].backend
+    $config = Join-Path $backend '.work/game-export-scripts/.cargo'
+    $null = New-Item -ItemType Directory -Path $config
+    @'
+[target.'cfg(windows)']
+rustflags = ["--cfg", "mf23_export_cfg", "--check-cfg", "cfg(mf23_export_cfg)"]
+'@ | Set-Content -Encoding utf8NoBOM -LiteralPath "$config/config.toml"
+    $env:CARGO_TARGET_DIR = Join-Path $work 'w3'
+    $savedFlags = $env:RUSTFLAGS
+    $savedEncodedFlags = $env:CARGO_ENCODED_RUSTFLAGS
+    Push-Location -LiteralPath $backend
+    try {
+        $env:RUSTFLAGS = $null
+        $env:CARGO_ENCODED_RUSTFLAGS = $null
+        & "$backend/$editorName" --export-game $projectPath "$output/configured-player"
+    } finally {
+        $env:RUSTFLAGS = $savedFlags
+        $env:CARGO_ENCODED_RUSTFLAGS = $savedEncodedFlags
+        Pop-Location
+    }
+    Write-Output 'Target rustflags from Cargo configuration reached the exported Custom worker.'
 } finally {
     $env:CARGO_TARGET_DIR = $oldTarget
     $env:TEMP = $oldTemp
