@@ -408,6 +408,13 @@ impl ScriptCompiler {
             .retain_owned_target(owned_target)
             .map_err(ScriptError::Setup)?;
         let directory = &artifacts.directory;
+        let manifest_path = directory.join("Cargo.toml");
+        let cargo_manifest = match build {
+            WorkerBuild::Interactive => manifest_path.clone(),
+            // Windows file URLs omit the verbatim prefix. Give Cargo a workspace
+            // root with the same spelling so it hashes local dependency paths relatively.
+            WorkerBuild::Export => cargo_target_argument(&manifest_path),
+        };
         let result = (|| {
             fs::create_dir_all(directory.join("src"))
                 .map_err(|e| ScriptError::Setup(e.to_string()))?;
@@ -437,8 +444,7 @@ impl ScriptCompiler {
             let manifest = format!(
                 "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n{workspace_exclusions}\n[dependencies]\nmodule-engine-core = {{ path = {core_path} }}\nserde_json = \"={json_version}\"\n"
             );
-            fs::write(directory.join("Cargo.toml"), manifest)
-                .map_err(|e| ScriptError::Setup(e.to_string()))?;
+            fs::write(&manifest_path, manifest).map_err(|e| ScriptError::Setup(e.to_string()))?;
             let worker_lock = directory.join("Cargo.lock");
             let seed = format!(
                 "{root_lock}\n[[package]]\nname = \"{name}\"\nversion = \"0.0.0\"\ndependencies = [\n \"module-engine-core\",\n \"serde_json {json_version}\",\n]\n"
@@ -527,7 +533,7 @@ impl ScriptCompiler {
             metadata
                 .args(["metadata", "--offline", "--format-version", "1"])
                 .arg("--manifest-path")
-                .arg(directory.join("Cargo.toml"));
+                .arg(&cargo_manifest);
             let resolved = run_bounded(
                 metadata,
                 vec![],
@@ -541,11 +547,8 @@ impl ScriptCompiler {
                     resolved.stderr, resolved.stdout
                 )));
             }
-            let selector = cargo_build::Selector::from_metadata(
-                &resolved.stdout,
-                &directory.join("Cargo.toml"),
-                name,
-            )?;
+            let selector =
+                cargo_build::Selector::from_metadata(&resolved.stdout, &manifest_path, name)?;
             let dependency_versions = verify_worker_lock(
                 &root_lock,
                 &fs::read_to_string(&worker_lock).map_err(|e| ScriptError::Setup(e.to_string()))?,
@@ -580,7 +583,7 @@ impl ScriptCompiler {
                 .arg("--locked")
                 .arg("--message-format=json-render-diagnostics")
                 .arg("--manifest-path")
-                .arg(directory.join("Cargo.toml"))
+                .arg(&cargo_manifest)
                 .env("CARGO_TARGET_DIR", cargo_target_argument(&target))
                 .env("CARGO_INCREMENTAL", "0")
                 .current_dir(directory);

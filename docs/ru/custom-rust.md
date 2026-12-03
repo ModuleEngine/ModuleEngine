@@ -49,7 +49,6 @@ Workbench использует один ограниченный store для Ga
 
 ScriptContext содержит time, dt, base, objects, world_queries_available, разрешённые parameters, активные resolved properties и накапливаемые commands. В 0.4 добавлены state/state_schema, input и events. ctx.parameter/ctx.property/ctx.component_property читают настройки; global/module данные доступны через ctx.properties.global/modules. Inactive archive не передаётся. При initialized Engine policy render команды ограничены exposed ranges и ready variants, в том числе для compiled Rust. Для legacy render-only Update провайдер без чтения WorldObject может выдать контекст с objects=[] и world_queries_available=false; скрипт отличает отсутствие возможности запроса от пустого мира. Команды мира требуют соответствующей поддержки провайдера. У старого JSON-контекста без world_queries_available значение false: возможность запроса не считается заявленной.
 
-
 <a id="named-object-references"></a>
 
 В запланированной системе Update хоста `ctx.object(id)` читает объект и ID
