@@ -1,7 +1,5 @@
 //! Portable, author-owned setting bindings. No native UI or filesystem access.
-use crate::{
-    GameInput, GameProject, GraphDocument, HostServiceRequest, RenderCommand, RenderOverrides,
-};
+use crate::{GameInput, GraphDocument, HostServiceRequest, RenderCommand, RenderOverrides};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,20 +14,27 @@ pub struct PlayerPreferencesConfig {
     pub namespace: String,
 }
 
-pub fn player_preferences_service_request(
-    game: &GameProject,
-) -> Result<Option<HostServiceRequest>, String> {
-    game.player_preferences.as_ref().map(|config| {
-        if config.namespace.trim().is_empty() || config.namespace.len() > 96 || config.namespace.contains('\0') {
+impl PlayerPreferencesConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.namespace.trim().is_empty()
+            || self.namespace.len() > 96
+            || self.namespace.contains('\0')
+        {
             return Err("Player preferences namespace needs 1..=96 non-NUL UTF-8 bytes".into());
         }
+        Ok(())
+    }
+
+    /// The application supplies the ID of its selected storage provider.
+    pub fn service_request(&self, provider: &str) -> Result<HostServiceRequest, String> {
+        self.validate()?;
         Ok(HostServiceRequest {
-            id: "persistence.json".into(),
-            config: json!({"namespace":config.namespace,"slot":"player-settings","data_key":PLAYER_SETTINGS_DATA_KEY,
+            id: provider.into(),
+            config: json!({"namespace":self.namespace,"slot":"player-settings","data_key":PLAYER_SETTINGS_DATA_KEY,
                 "write_event":PLAYER_SETTINGS_WRITE_EVENT,"payload_field":"data","version":1,"invalid_save":"read_only"}),
             asset_references: BTreeSet::new(),
         })
-    }).transpose()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1016,6 +1016,7 @@ const NATIVE_FILES: &[&str] = &[
     "crates/game-host/src/presentation_tests.rs",
     "crates/host-services/Cargo.toml",
     "crates/host-services/src/lib.rs",
+    "crates/host-services/src/manifest.rs",
     "crates/host-services/src/audio.rs",
     "crates/host-services/src/audio_codec.rs",
     "crates/host-services/src/persistence.rs",

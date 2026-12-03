@@ -1,10 +1,12 @@
 //! Source-owned game event bindings and optional native audio service.
+#[cfg(test)]
+use crate::WAV_SERVICE_ID;
 use crate::audio_codec::{MAX_FRAMES, decode};
 use crate::audio_output::{
     AudioOutput, Bus, Gains, ListenerPose, NativeBackend, SpatialDistances, VolumeBus, amplitude,
     fade,
 };
-use crate::{HostService, HostServiceContext, HostServiceRegistry, WAV_SERVICE_ID};
+use crate::{AUDIO_SERVICE_MANIFEST, HostService, HostServiceContext, HostServiceRegistry};
 use kira::{manager::backend::Backend, sound::static_sound::StaticSoundData};
 use module_engine_core::GameEvent;
 use serde::Deserialize;
@@ -107,29 +109,8 @@ enum AudioControl {
 pub const WAV_PLAYBACK_SUPPORTED: bool = cfg!(any(windows, target_os = "linux"));
 
 pub fn install_audio(registry: &mut HostServiceRegistry) -> Result<(), String> {
-    registry.register(WAV_SERVICE_ID, |request, context| {
-        if !WAV_PLAYBACK_SUPPORTED {
-            return Err("Native audio playback requires Windows or Linux".into());
-        }
-        let config = parse_config(&request.config)?;
-        #[cfg(feature = "mf-hot-path-probe")]
-        let config = if module_engine_core::hot_path_probe::mute_audio() {
-            AudioConfig {
-                master_volume: 0.,
-                ..config
-            }
-        } else {
-            config
-        };
-        Ok(Box::new(AudioService::<NativeBackend>::new(
-            config,
-            context,
-            || (),
-            NativeBackend::poll_error,
-        )?))
-    })?;
-    registry.describe_service(
-        WAV_SERVICE_ID,
+    registry.register_manifest(
+        AUDIO_SERVICE_MANIFEST,
         crate::audio_capability_metadata(),
         module_engine_core::CapabilityFact::known(
             WAV_PLAYBACK_SUPPORTED,
@@ -139,6 +120,27 @@ pub fn install_audio(registry: &mut HostServiceRegistry) -> Result<(), String> {
                 "Native audio playback requires Windows or Linux"
             },
         ),
+        |request, context| {
+            if !WAV_PLAYBACK_SUPPORTED {
+                return Err("Native audio playback requires Windows or Linux".into());
+            }
+            let config = parse_config(&request.config)?;
+            #[cfg(feature = "mf-hot-path-probe")]
+            let config = if module_engine_core::hot_path_probe::mute_audio() {
+                AudioConfig {
+                    master_volume: 0.,
+                    ..config
+                }
+            } else {
+                config
+            };
+            Ok(Box::new(AudioService::<NativeBackend>::new(
+                config,
+                context,
+                || (),
+                NativeBackend::poll_error,
+            )?))
+        },
     )
 }
 
@@ -258,15 +260,9 @@ impl<B: Backend> AudioService<B> {
                     "Audio cue '{name}' needs 0 <= min_distance < max_distance <= 10000000"
                 ));
             }
-            let relative = if let Some(id) = settings.path.strip_prefix("asset://") {
-                context
-                    .asset_paths
-                    .get(id)
-                    .ok_or_else(|| format!("Audio cue '{name}' references unknown asset '{id}'"))?
-            } else {
-                &settings.path
-            };
-            let path = module_engine_project::resolve_relative(context.asset_root, relative)?;
+            let path = context
+                .resolve_asset(&settings.path)
+                .map_err(|error| format!("Audio cue '{name}': {error}"))?;
             let mut sound = decode(&path, remaining_frames)
                 .map_err(|error| format!("Audio cue '{name}': {error}"))?;
             remaining_frames -= sound.frames.len();

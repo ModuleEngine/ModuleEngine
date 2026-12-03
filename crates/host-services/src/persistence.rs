@@ -1,4 +1,6 @@
-use crate::{HostService, HostServiceRegistry, PERSISTENCE_SERVICE_ID};
+#[cfg(test)]
+use crate::PERSISTENCE_SERVICE_ID;
+use crate::{HostService, HostServiceRegistry, PERSISTENCE_SERVICE_MANIFEST};
 use module_engine_core::GameEvent;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -69,22 +71,22 @@ pub fn install_persistence_at(
     registry: &mut HostServiceRegistry,
     state_root: PathBuf,
 ) -> Result<(), String> {
-    registry.register(PERSISTENCE_SERVICE_ID, move |request, context| {
-        let config: PersistenceConfig = serde_json::from_value(request.config.clone())
-            .map_err(|error| format!("Invalid persistence configuration: {error}"))?;
-        Ok(Box::new(PersistenceService::new(
-            &state_root,
-            config,
-            context.retired.clone(),
-        )?))
-    })?;
-    registry.describe_service(
-        PERSISTENCE_SERVICE_ID,
+    registry.register_manifest(
+        PERSISTENCE_SERVICE_MANIFEST,
         crate::persistence_capability_metadata(),
         module_engine_core::CapabilityFact::known(
             true,
             "Native JSON persistence implementation; writable root and save data not probed",
         ),
+        move |request, context| {
+            let config: PersistenceConfig = serde_json::from_value(request.config.clone())
+                .map_err(|error| format!("Invalid persistence configuration: {error}"))?;
+            Ok(Box::new(PersistenceService::new(
+                &state_root,
+                config,
+                context.retired.clone(),
+            )?))
+        },
     )
 }
 
@@ -922,6 +924,7 @@ mod tests {
         let context = crate::HostServiceContext {
             asset_root: Path::new("missing"),
             asset_paths: &BTreeMap::new(),
+            resolve_relative: |_, _| unreachable!("Storage does not resolve assets"),
             retired: Arc::new(AtomicBool::new(false)),
         };
         let request = module_engine_core::HostServiceRequest {

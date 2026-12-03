@@ -19,13 +19,11 @@ impl PlayerSettingsState {
         &mut self,
         document: &GraphDocument,
         data: Option<&Value>,
-        enabled: bool,
-        diagnostics: &Value,
+        diagnostics: Option<&Value>,
     ) {
         self.choices.clear();
         self.rejection.clear();
         self.menus.clear();
-        self.enabled = enabled;
         self.saved = true;
         self.error = None;
         self.payload = data.cloned().unwrap_or_else(|| json!({}));
@@ -214,18 +212,22 @@ impl PlayerSettingsState {
             .unwrap_or_default();
         self.menus.retain(|id, _| instances.contains(id));
     }
-    pub fn observe_storage(&mut self, diagnostics: &Value, wrote: bool) {
-        if let Some(service) = diagnostics.get("persistence.json") {
-            self.enabled = service.get("enabled").and_then(Value::as_bool) == Some(true);
-            if let Some(error) = service.get("last_error").and_then(Value::as_str) {
-                self.error = Some(format!(
-                    "Choice is active but may not survive exit: {error}"
-                ));
-                self.saved = false;
-            } else if wrote && service.get("enabled").and_then(Value::as_bool) == Some(true) {
-                self.error = None;
-                self.saved = true;
-            }
+    pub fn observe_storage(&mut self, diagnostics: Option<&Value>, wrote: bool) {
+        self.enabled = diagnostics
+            .and_then(|service| service.get("enabled"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        if let Some(error) = diagnostics
+            .and_then(|service| service.get("last_error"))
+            .and_then(Value::as_str)
+        {
+            self.error = Some(format!(
+                "Choice is active but may not survive exit: {error}"
+            ));
+            self.saved = false;
+        } else if wrote && self.enabled {
+            self.error = None;
+            self.saved = true;
         }
     }
 }
@@ -243,7 +245,7 @@ mod tests {
     fn unknown_payload_survives_valid_choice_and_unavailable_saved_option_falls_back() {
         let document = document();
         let mut state = PlayerSettingsState::default();
-        state.load(&document,Some(&json!({"future":{"null":null},"variants":{"antialiasing":"removed","future.group":"future.choice"}})),true,&json!({}));
+        state.load(&document,Some(&json!({"future":{"null":null},"variants":{"antialiasing":"removed","future.group":"future.choice"}})),Some(&json!({"enabled":true})));
         assert!(state.choices.is_empty());
         assert_eq!(
             state
@@ -282,22 +284,19 @@ mod tests {
             json!("future.choice")
         );
         state.observe_storage(
-            &json!({"persistence.json":{"enabled":true,"last_error":"write failed"}}),
+            Some(&json!({"enabled":true,"last_error":"write failed"})),
             true,
         );
         assert!(!state.persistence().saved);
         assert_eq!(state.choices["antialiasing"], "off");
-        state.observe_storage(
-            &json!({"persistence.json":{"enabled":true,"last_error":null}}),
-            true,
-        );
+        state.observe_storage(Some(&json!({"enabled":true,"last_error":null})), true);
         assert!(state.persistence().saved);
     }
     #[test]
     fn request_only_candidate_is_fully_validated_before_choices_menu_or_payload_publish() {
         let document = document();
         let mut state = PlayerSettingsState::default();
-        state.load(&document, None, true, &json!({}));
+        state.load(&document, None, Some(&json!({"enabled":true})));
         state.menus.insert(
             "instance".into(),
             vec![ScriptUiPanel {
@@ -335,7 +334,7 @@ mod tests {
         let document = document();
         for payload in [json!(["future"]), json!({"variants":false,"unknown":null})] {
             let mut state = PlayerSettingsState::default();
-            state.load(&document, Some(&payload), true, &json!({}));
+            state.load(&document, Some(&payload), Some(&json!({"enabled":true})));
             let event = state
                 .request(
                     &document,
@@ -356,7 +355,7 @@ mod tests {
         let document = document();
         let mut state = PlayerSettingsState::default();
         let payload = json!({"variants":{"antialiasing":"off"}});
-        state.load(&document, Some(&payload), true, &json!({}));
+        state.load(&document, Some(&payload), Some(&json!({"enabled":true})));
         state
             .validate_loaded(&document, |controls| {
                 assert!(!controls.enabled["aa"]);
@@ -373,17 +372,34 @@ mod tests {
     }
     #[test]
     fn preferences_require_stable_identity_and_never_share_gameplay_storage_slot() {
+        use module_engine_host_services::{HostServiceRegistry, install_persistence_at};
+        let mut registry = HostServiceRegistry::new();
         let mut game = GameProject::empty();
-        assert!(player_preferences_service_request(&game).unwrap().is_none());
+        assert!(registry.preferences_request(&game).unwrap().is_none());
         game.player_preferences = Some(PlayerPreferencesConfig {
             namespace: "sample/game-a".into(),
         });
-        let request = player_preferences_service_request(&game).unwrap().unwrap();
-        assert!(super::super::preference_requests(&game, std::slice::from_ref(&request)).is_err());
-        let mut different = request.clone();
+        assert!(registry.preferences_request(&game).is_err());
+        assert!(
+            super::super::preference_requests(&game, &[], &registry, false)
+                .unwrap()
+                .is_empty()
+        );
+        install_persistence_at(&mut registry, std::path::PathBuf::new()).unwrap();
+        let request = registry.preferences_request(&game).unwrap().unwrap();
+        assert!(
+            super::super::preference_requests(
+                &game,
+                std::slice::from_ref(&request),
+                &registry,
+                true
+            )
+            .is_err()
+        );
+        let mut different = request;
         different.config["slot"] = json!("gameplay");
-        assert!(super::super::preference_requests(&game, &[different]).is_ok());
+        assert!(super::super::preference_requests(&game, &[different], &registry, true).is_ok());
         game.player_preferences.as_mut().unwrap().namespace.clear();
-        assert!(player_preferences_service_request(&game).is_err());
+        assert!(registry.preferences_request(&game).is_err());
     }
 }

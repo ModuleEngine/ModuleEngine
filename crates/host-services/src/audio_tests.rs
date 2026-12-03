@@ -19,6 +19,7 @@ fn service_context<'a>(
     HostServiceContext {
         asset_root: root,
         asset_paths: paths,
+        resolve_relative: |root, relative| Ok(root.join(relative)),
         retired: Arc::new(AtomicBool::new(false)),
     }
 }

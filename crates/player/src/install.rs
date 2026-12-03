@@ -83,7 +83,7 @@ impl InstallContext<'_> {
         if features.contains("audio") {
             self.install_service(
                 "audio",
-                module_engine_host_services::WAV_SERVICE_ID,
+                module_engine_host_services::AUDIO_SERVICE_MANIFEST,
                 |registry, _| module_engine_host_services::install_audio(registry),
             )?;
         }
@@ -91,7 +91,7 @@ impl InstallContext<'_> {
         if features.contains("persistence") {
             self.install_service(
                 "persistence",
-                module_engine_host_services::PERSISTENCE_SERVICE_ID,
+                module_engine_host_services::PERSISTENCE_SERVICE_MANIFEST,
                 install_persistence,
             )?;
         }
@@ -165,7 +165,7 @@ impl InstallContext<'_> {
     fn install_service(
         &mut self,
         feature: &str,
-        id: &str,
+        manifest: module_engine_host_services::HostServiceManifest,
         install: fn(&mut HostServiceRegistry, Option<&Path>) -> Result<(), String>,
     ) -> Result<(), String> {
         match self {
@@ -173,7 +173,7 @@ impl InstallContext<'_> {
                 registry,
                 state_root,
             } => install(registry, *state_root),
-            Self::NativeFeatures(catalog) => catalog.register(feature, [], [], [id.into()]),
+            Self::NativeFeatures(catalog) => catalog.register_service(feature, manifest),
             _ => Ok(()),
         }
     }
@@ -199,7 +199,7 @@ fn install_persistence(
     state_root: Option<&Path>,
 ) -> Result<(), String> {
     use module_engine_host_services::{
-        PERSISTENCE_SERVICE_ID, install_persistence_at, persistence_capability_metadata,
+        PERSISTENCE_SERVICE_MANIFEST, install_persistence_at, persistence_capability_metadata,
     };
 
     match state_root.map_or_else(crate::composition::default_state_root, |root| {
@@ -208,11 +208,11 @@ fn install_persistence(
         Ok(root) => install_persistence_at(registry, root),
         Err(error) => {
             let unavailable = module_engine_core::CapabilityFact::known(false, error.clone());
-            registry.register(PERSISTENCE_SERVICE_ID, move |_, _| Err(error.clone()))?;
-            registry.describe_service(
-                PERSISTENCE_SERVICE_ID,
+            registry.register_manifest(
+                PERSISTENCE_SERVICE_MANIFEST,
                 persistence_capability_metadata(),
                 unavailable,
+                move |_, _| Err(error.clone()),
             )
         }
     }
