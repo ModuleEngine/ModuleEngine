@@ -5760,6 +5760,10 @@ mod tests {
             );
             assert_eq!(editor.document.custom_sources, source);
             assert_eq!(std::fs::read(path).unwrap(), original);
+            println!(
+                "Migrated {file} from v{} to v{} and switched {initial:?} to {target:?}; the original bytes match.",
+                report.source_schema, report.target_schema
+            );
         }
     }
     #[test]
