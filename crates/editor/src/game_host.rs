@@ -301,13 +301,12 @@ mod world_selection_tests {
         );
         let mut active_only = document.clone();
         active_only.root.nodes.retain(|node| node.id != "archived");
-        let modules = comparison_registry().unwrap();
         assert!(engine_structure_eq(
-            modules,
+            &modules,
             &document.root,
             &active_only.root
         ));
-        assert!(graphics_only_change(modules, &document, &active_only));
+        assert!(graphics_only_change(&modules, &document, &active_only));
         document
             .root
             .nodes
