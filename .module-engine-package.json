@@ -161,7 +161,7 @@
     "crates/engine-core/src/registry.rs": "9fabf59ebfe3abe2de54315dd851d54af8cc83dd97fc92853f6416f16f1c7644",
     "crates/engine-core/src/render.rs": "48f24f095194eaf41e44b3c17aed4aa462d581d49ca191325c7bff2338156d86",
     "crates/engine-core/src/render_scene_update.rs": "6212d77b4c16fa5bc5ec9894c1df6eb7c7bcd3f34951c08ca73567a43177c71d",
-    "crates/engine-core/src/runtime.rs": "ce262e6296c695dceecdc0801aff8ac9b8f0bcd9b4a31ac66e0d36624da17a43",
+    "crates/engine-core/src/runtime.rs": "a3da72c8d1e2fa7d85f7233c466245643e1316bcbd17972423c8e6a111e26979",
     "crates/engine-core/src/scenes.rs": "39b44994ab417e228fdcc0c3532d47f278964778b5e0f0130e5d6b6b3611fd64",
     "crates/engine-core/src/script_settings.rs": "bd48ca9eb645443f154e620dcbade4555020947411a21d53fb0c82b5bd0a9bf3",
     "crates/engine-core/src/settings.rs": "3f2f83dc5920aee6934678ccd9e9898f8f8bb907b5440ea93485b3cf5d84bd89",

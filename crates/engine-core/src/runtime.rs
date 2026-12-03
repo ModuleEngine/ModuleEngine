@@ -250,7 +250,9 @@ impl Runtime {
                     node.module
                 ))
             };
-            let descriptor = registry.descriptor(&node.module).ok_or_else(&unsupported)?;
+            let Some(descriptor) = registry.descriptor(&node.module) else {
+                return Err(unsupported());
+            };
             if descriptor.has_role(ModuleRole::SceneSource)
                 || descriptor.has_role(ModuleRole::ViewportOutput)
             {
