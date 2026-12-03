@@ -1192,6 +1192,7 @@ mod tests {
         let mut modules = ModuleRegistry::builtin();
         modules
             .register_module(ModuleDescriptor {
+                roles: vec![],
                 id: "audit.catalog".into(),
                 label: "Catalog contract".into(),
                 description: String::new(),

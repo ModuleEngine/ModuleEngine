@@ -982,7 +982,7 @@ pub(crate) fn sdk_core_sources() -> impl Iterator<Item = &'static str> {
     NATIVE_FILES
         .iter()
         .copied()
-        .filter(|path| path.starts_with("crates/engine-core/src/"))
+        .filter(|path| path.starts_with("crates/engine-core/") && path.ends_with(".rs"))
         .chain(SDK_CORE_EXTRA.iter().copied())
 }
 fn native_source_path(path: &str) -> bool {
@@ -1336,6 +1336,7 @@ mod delivery_tests {
             "crates/vendor/rfd/src/backend/xdg_desktop_portal/window_identifier/LICENSE",
             "crates/project-tools/src/scene_files.rs",
             "crates/engine-core/src/component_schema.rs",
+            "crates/engine-core/builtin_contracts.rs",
             "crates/engine-core/src/module_manifest.rs",
             "crates/engine-core/src/physics.rs",
             "crates/physics-rapier/Cargo.toml",

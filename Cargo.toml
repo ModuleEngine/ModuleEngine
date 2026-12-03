@@ -72,6 +72,7 @@ module-engine-content = [
 ]
 
 module-engine-core = [
+    "builtin_contracts.rs",
     "src/animation_pose.rs",
     "src/backend.rs",
     "src/capabilities.rs",

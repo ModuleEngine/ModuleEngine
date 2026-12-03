@@ -1,3 +1,4 @@
+use crate::builtin_contracts::{SCENE_EXTRACT_ID, SCRIPT_SCALAR_ID, SCRIPT_UPDATE_ID};
 use crate::{
     DefaultRendererAdapter, EcsWorld, FrameRenderer, GraphDocument, Node, ObjectsWorld,
     RendererAdapter, SoftwareRenderer, WorldCommand, WorldKind, WorldObject, WorldProvider,
@@ -5,7 +6,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// A named pin contract; type names are compared exactly, without implicit casts.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -15,7 +16,33 @@ pub struct PortDescriptor {
     pub required: bool,
 }
 
-/// The public, serializable contract of a registered source module.
+/// Execution shape of a source-backed script node. The host binds its provider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptMode {
+    Scalar,
+    Update,
+}
+
+/// Behavior declared by the installed module, independent of its persisted ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModuleRole {
+    Renderer,
+    SceneSource,
+    ViewportOutput,
+    ScriptRuntime(ScriptMode),
+    /// Consumes the extended Core render component contracts.
+    RenderComponents,
+    ScalarValue,
+    ClockTime,
+    InterfaceInput,
+    InterfaceOutput,
+    /// The authored shader manifest declares the node's pins.
+    ShaderManifestPorts,
+    CompoundRenderer,
+    SoftwareRasterizer,
+}
+
+/// The public contract of a registered source module.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ModuleDescriptor {
     pub id: String,
@@ -25,6 +52,27 @@ pub struct ModuleDescriptor {
     pub outputs: Vec<PortDescriptor>,
     #[serde(default)]
     pub properties: Vec<crate::PropertySchema>,
+    /// Installation metadata. Project and delivery wire data retain exact IDs and pins.
+    #[serde(skip)]
+    pub roles: Vec<ModuleRole>,
+}
+
+impl ModuleDescriptor {
+    pub fn has_role(&self, role: ModuleRole) -> bool {
+        self.roles.contains(&role)
+    }
+
+    pub fn script_mode(&self) -> Option<ScriptMode> {
+        self.roles.iter().find_map(|role| match role {
+            ModuleRole::ScriptRuntime(mode) => Some(*mode),
+            _ => None,
+        })
+    }
+
+    fn with_roles(mut self, roles: impl IntoIterator<Item = ModuleRole>) -> Self {
+        self.roles.extend(roles);
+        self
+    }
 }
 
 type WorldFactory =
@@ -90,6 +138,11 @@ impl Default for ModuleRegistry {
 }
 
 impl ModuleRegistry {
+    pub(crate) fn builtin_ref() -> &'static Self {
+        static REGISTRY: OnceLock<ModuleRegistry> = OnceLock::new();
+        REGISTRY.get_or_init(Self::builtin)
+    }
+
     /// Create the installed source registry for this prototype.
     pub fn builtin() -> Self {
         let mut registry = Self {
@@ -104,68 +157,77 @@ impl ModuleRegistry {
         };
         for descriptor in [
             module(
-                "scene.extract",
+                SCENE_EXTRACT_ID,
                 "Scene extraction",
                 "Extract neutral meshes and transforms from the selected World provider.",
                 vec![pin("world", "World", true)],
                 vec![pin("scene", "Scene3D", false)],
-            ),
+            )
+            .with_roles([ModuleRole::SceneSource]),
             module(
                 "render.software3d",
                 "Software 3D",
                 "Compound perspective renderer: inspect its actual rasterizer graph.",
                 vec![pin("scene", "Scene3D", true)],
                 vec![pin("frame", "Frame3D", false)],
-            ),
+            )
+            .with_roles([ModuleRole::Renderer, ModuleRole::CompoundRenderer]),
             module(
                 "render.rasterize",
                 "Depth rasterizer",
                 "CPU triangle rasterization with perspective projection and a depth buffer.",
                 vec![pin("scene", "Scene3D", true)],
                 vec![pin("frame", "Frame3D", false)],
-            ),
+            )
+            .with_roles([ModuleRole::SoftwareRasterizer]),
             module(
                 "viewport.output",
                 "Viewport",
                 "Present the connected rendered frame.",
                 vec![pin("frame", "Frame3D", true)],
                 vec![],
-            ),
+            )
+            .with_roles([ModuleRole::ViewportOutput]),
             module(
                 "scalar.value",
                 "Scalar",
                 "A numeric source. Parameter: value.",
                 vec![],
                 vec![pin("value", "Scalar", false)],
-            ),
+            )
+            .with_roles([ModuleRole::ScalarValue]),
             module(
                 "clock.time",
                 "Time",
                 "Host simulation time in seconds, evaluated by the scalar host.",
                 vec![],
                 vec![pin("value", "Scalar", false)],
-            ),
+            )
+            .with_roles([ModuleRole::ClockTime]),
             module(
-                "custom.rust",
+                SCRIPT_SCALAR_ID,
                 "Custom Rust",
                 "Host-evaluated supported Rust expressions; unsupported source remains explicit.",
                 vec![pin("time", "Scalar", false), pin("base", "Scalar", false)],
                 vec![pin("value", "Scalar", false)],
-            ),
+            )
+            .with_roles([ModuleRole::ScriptRuntime(ScriptMode::Scalar)]),
             module(
                 "interface.input",
                 "Interface input",
                 "Nested input. Parameters: parent port, data_type; output pin is value.",
                 vec![],
                 vec![],
-            ),
+            )
+            .with_roles([ModuleRole::InterfaceInput]),
             module(
                 "interface.output",
                 "Interface output",
                 "Nested output. Parameters: parent port, data_type; input pin is value.",
                 vec![],
                 vec![],
-            ),
+            )
+            .with_roles([ModuleRole::InterfaceOutput]),
         ] {
             registry.descriptors.push(descriptor);
         }
@@ -178,7 +240,7 @@ impl ModuleRegistry {
             Arc::new(crate::backend::SoftwareRendererAdapter),
         );
         registry.descriptors.push(module(
-            "custom.rust.update",
+            SCRIPT_UPDATE_ID,
             "Custom update",
             "Compiled Rust produces portable world and renderer commands for the current frame.",
             vec![],
@@ -186,8 +248,8 @@ impl ModuleRegistry {
                 pin("world", "WorldCommands", false),
                 pin("render", "RenderCommands", false),
             ],
-        ));
-        for id in ["custom.rust", "custom.rust.update"] {
+        ).with_roles([ModuleRole::ScriptRuntime(ScriptMode::Update)]));
+        for id in [SCRIPT_SCALAR_ID, SCRIPT_UPDATE_ID] {
             registry
                 .declare_delivery_source(id, DeliverySourceKind::Rust)
                 .expect("registered built-in source module");
@@ -242,7 +304,7 @@ impl ModuleRegistry {
         };
         for (id, owner, kind, routes) in [
             (
-                "scene.extract",
+                SCENE_EXTRACT_ID,
                 Owner::Engine,
                 Kind::SourceContract,
                 vec![Route::RootGraph],
@@ -278,7 +340,7 @@ impl ModuleRegistry {
                 vec![Route::RootGraph],
             ),
             (
-                "custom.rust",
+                SCRIPT_SCALAR_ID,
                 Owner::Engine,
                 Kind::SourceContract,
                 vec![Route::RootGraph, Route::RustSource],
@@ -296,7 +358,7 @@ impl ModuleRegistry {
                 vec![Route::RootGraph, Route::RenderGraph],
             ),
             (
-                "custom.rust.update",
+                SCRIPT_UPDATE_ID,
                 Owner::Engine,
                 Kind::ExecutableSystem,
                 vec![Route::RootGraph, Route::ExecutionGraph, Route::RustSource],
@@ -346,6 +408,15 @@ impl ModuleRegistry {
     /// Look up the contract of an installed module.
     pub fn descriptor(&self, id: &str) -> Option<&ModuleDescriptor> {
         self.descriptors.iter().find(|d| d.id == id)
+    }
+
+    pub fn has_role(&self, id: &str, role: ModuleRole) -> bool {
+        self.descriptor(id)
+            .is_some_and(|descriptor| descriptor.has_role(role))
+    }
+
+    pub fn script_mode(&self, id: &str) -> Option<ScriptMode> {
+        self.descriptor(id)?.script_mode()
     }
 
     pub fn module_version(&self, id: &str) -> Option<&str> {
@@ -445,6 +516,15 @@ impl ModuleRegistry {
         self.world_metadata.get(id)
     }
 
+    /// Find the default installed provider for a kind in installation order.
+    pub fn world_module_for_kind(&self, kind: WorldKind) -> Option<&str> {
+        self.descriptors().iter().find_map(|descriptor| {
+            self.world_metadata(&descriptor.id)
+                .filter(|metadata| metadata.kind == kind)
+                .map(|_| descriptor.id.as_str())
+        })
+    }
+
     /// Register an executable source renderer and its visible external contract.
     pub fn register_renderer<F>(
         &mut self,
@@ -462,7 +542,7 @@ impl ModuleRegistry {
 
     pub fn register_renderer_with_adapter<A, F>(
         &mut self,
-        descriptor: ModuleDescriptor,
+        mut descriptor: ModuleDescriptor,
         adapter: A,
         factory: F,
     ) -> Result<(), String>
@@ -483,6 +563,9 @@ impl ModuleRegistry {
         {
             return Err("Renderer must expose scene:Scene3D and frame:Frame3D".into());
         }
+        if !descriptor.has_role(ModuleRole::Renderer) {
+            descriptor.roles.push(ModuleRole::Renderer);
+        }
         let id = descriptor.id.clone();
         self.register_module(descriptor)?;
         self.renderer_factories
@@ -493,6 +576,18 @@ impl ModuleRegistry {
 
     /// Register a pass contract. Its parent renderer owns execution.
     pub fn register_module(&mut self, descriptor: ModuleDescriptor) -> Result<(), String> {
+        if descriptor
+            .roles
+            .iter()
+            .filter(|role| matches!(role, ModuleRole::ScriptRuntime(_)))
+            .count()
+            > 1
+        {
+            return Err(format!(
+                "Module '{}' declares multiple script modes",
+                descriptor.id
+            ));
+        }
         for schema in &descriptor.properties {
             crate::validate_property_schema(schema)?;
         }
@@ -536,14 +631,23 @@ impl ModuleRegistry {
             .map(|adapter| adapter.as_ref())
     }
 
+    pub fn validate_renderer_controls(
+        &self,
+        node: &Node,
+        document: &GraphDocument,
+        controls: &crate::RenderOverrides,
+    ) -> Result<(), crate::RendererError> {
+        self.renderer_adapter(&node.module)
+            .ok_or_else(|| crate::RendererError::MissingRenderer(node.module.clone()))?
+            .validate_controls_with_registry(node, document, controls, self)
+    }
+
     pub fn create_renderer(
         &self,
         node: &Node,
         document: &GraphDocument,
     ) -> Result<Box<dyn FrameRenderer>, crate::RendererError> {
-        self.renderer_adapter(&node.module)
-            .ok_or_else(|| crate::RendererError::MissingRenderer(node.module.clone()))?
-            .validate_controls(node, document, &crate::RenderOverrides::default())?;
+        self.validate_renderer_controls(node, document, &crate::RenderOverrides::default())?;
         self.renderer_factories
             .get(&node.module)
             .ok_or_else(|| crate::RendererError::MissingRenderer(node.module.clone()))?(
@@ -666,6 +770,7 @@ fn module(
         inputs,
         outputs,
         properties: vec![],
+        roles: vec![],
     }
 }
 
@@ -817,7 +922,7 @@ mod tests {
         node.subgraph = Some(Box::new(Graph {
             nodes: vec![make_node(
                 "custom",
-                "custom.rust",
+                SCRIPT_SCALAR_ID,
                 "Custom",
                 [8., 9.],
                 json!({"source_id":"effect","code_layout":{"x":4},"code_layout_keys":["x"]}),
@@ -846,6 +951,31 @@ mod tests {
         );
         node.subgraph.as_mut().unwrap().nodes[0].params["source_id"] = json!("different");
         assert_ne!(renderer_node_configuration(&node), original);
+
+        let mut registry = ModuleRegistry::builtin();
+        let mut alias = registry.descriptor(SCRIPT_SCALAR_ID).unwrap().clone();
+        alias.id = "fixture.script-source".into();
+        registry.register_module(alias).unwrap();
+        let child = &mut node.subgraph.as_mut().unwrap().nodes[0];
+        child.module = "fixture.script-source".into();
+        let baseline = node.clone();
+        node.subgraph.as_mut().unwrap().nodes[0].params["code_layout"] = json!({"x": 105});
+        assert!(
+            baseline
+                .subgraph
+                .as_ref()
+                .unwrap()
+                .execution_eq_with_registry(node.subgraph.as_ref().unwrap(), &registry)
+        );
+        assert_eq!(
+            DefaultRendererAdapter.configuration_key_with_registry(&baseline, &document, &registry),
+            DefaultRendererAdapter.configuration_key_with_registry(&node, &document, &registry)
+        );
+        node.subgraph.as_mut().unwrap().nodes[0].params["source_id"] = json!("semantic-edit");
+        assert_ne!(
+            DefaultRendererAdapter.configuration_key_with_registry(&baseline, &document, &registry),
+            DefaultRendererAdapter.configuration_key_with_registry(&node, &document, &registry)
+        );
     }
 
     #[test]
@@ -1002,7 +1132,7 @@ mod tests {
     }
 
     #[test]
-    fn third_renderer_runs_real_pixels_through_legacy_runtime_and_neutral_defaults() {
+    fn registered_role_aliases_run_real_pixels_through_the_runtime() {
         let mut registry = ModuleRegistry::builtin();
         let factories = Arc::new(AtomicU64::new(0));
         let built = factories.clone();
@@ -1025,6 +1155,22 @@ mod tests {
         renderer.module = "render.source".into();
         renderer.params = json!({"tint":37});
         renderer.subgraph = None;
+        for (node_id, new_id) in [
+            ("extract", "fixture.scene-source"),
+            ("viewport", "fixture.present-frame"),
+            ("speed", "fixture.script-scalar"),
+        ] {
+            let node = document
+                .root
+                .nodes
+                .iter_mut()
+                .find(|node| node.id == node_id)
+                .unwrap();
+            let mut descriptor = registry.descriptor(&node.module).unwrap().clone();
+            descriptor.id = new_id.into();
+            registry.register_module(descriptor).unwrap();
+            node.module = new_id.into();
+        }
         let composition =
             crate::CompositionContext::new(registry.clone(), crate::SystemRegistry::builtin())
                 .unwrap();
@@ -1033,8 +1179,49 @@ mod tests {
             .capture_lock(&document, profile, Some(crate::SdkIdentity::current()))
             .unwrap()
             .apply_to(&mut document);
+        let active = composition.activity(&document).unwrap();
+        for id in [
+            "render.source",
+            "fixture.scene-source",
+            "fixture.present-frame",
+            "fixture.script-scalar",
+        ] {
+            assert!(active.modules.contains(id), "{id}");
+        }
+        assert!(active.components.contains("mesh"));
+        assert!(
+            composition
+                .capture_lock(
+                    &document,
+                    document.engine_lock.as_ref().unwrap().profile.clone(),
+                    None
+                )
+                .unwrap_err()
+                .contains("explicit SDK identity")
+        );
+        composition
+            .validate_lock(&document, Some(&crate::SdkIdentity::current()))
+            .unwrap();
         let runtime = Runtime::from_document(&document, &registry).unwrap();
+        assert_eq!(runtime.world_speed_source().as_deref(), Some("speed"));
         assert_eq!(runtime.backend_name(), "Source CPU");
+
+        let mut invalid = document.clone();
+        let extract = invalid
+            .root
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == "extract")
+            .unwrap();
+        let mut roleless = registry.descriptor(&extract.module).unwrap().clone();
+        roleless.id = "fixture.scene-lookalike".into();
+        roleless.roles.clear();
+        extract.module.clone_from(&roleless.id);
+        registry.register_module(roleless).unwrap();
+        assert_eq!(
+            registry.render_route(&invalid).err().unwrap(),
+            "Renderer needs an installed scene-source adapter"
+        );
         let frame = runtime.render(64, 48, Camera::default()).unwrap();
         assert_eq!(frame.rgba.len(), 64 * 48 * 4);
         assert!(

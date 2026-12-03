@@ -51,7 +51,7 @@ pub fn stamp_module_versions(document: &mut GraphDocument, registry: &ModuleRegi
             }
         }
     }
-    for id in module_engine_core::effective_modules(document) {
+    for id in module_engine_core::effective_modules_with_registry(document, registry) {
         if let Some(version) = registry.module_version(&id) {
             document
                 .module_versions

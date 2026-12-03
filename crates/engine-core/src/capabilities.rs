@@ -200,7 +200,10 @@ impl CompositionContext {
             .iter()
             .map(|d| d.id.clone())
             .collect();
-        ids.extend(crate::effective_modules(document));
+        ids.extend(crate::effective_modules_with_registry(
+            document,
+            &self.modules,
+        ));
         if let Some(game) = &document.game {
             ids.extend(
                 game.execution
