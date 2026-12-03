@@ -11,7 +11,9 @@ $target = 'x86_64-pc-windows-msvc'
 $targetRoot = $env:CARGO_TARGET_DIR
 if (-not $targetRoot) { throw 'This route requires a queue-owned Cargo target' }
 git merge-base --is-ancestor $baseline $candidate
-$work = (New-Item -ItemType Directory -Path 'work/mf23-reference').FullName
+# Keep the old Full package on a short, queue-owned path for nested MSVC builds.
+$resultDirectory = (Get-Item -LiteralPath $Artifacts).Parent.FullName
+$work = (New-Item -ItemType Directory -Path (Join-Path $resultDirectory 'work')).FullName
 $reference = (New-Item -ItemType Directory -Path "$work/source").FullName
 git archive --format=tar "--output=$work/reference.tar" $baseline
 tar.exe -xf "$work/reference.tar" -C $reference
@@ -46,20 +48,21 @@ function Build-Editor([string]$Root, [string]$TargetDirectory) {
 
 $oldEditor = Build-Editor $reference "$work/target"
 $newEditor = Build-Editor $checkout $targetRoot
+function Read-NativePaths([string]$Source) {
+    $array = [regex]::Match($Source, '(?ms)^const NATIVE_FILES: &\[&str\] = &\[(.*?)^\];')
+    if (-not $array.Success) { throw 'Could not identify the native source inventory' }
+    foreach ($line in ($array.Groups[1].Value -split '\r?\n')) {
+        if ($line -cmatch '^\s+"([^"]+)",$') { $Matches[1] }
+    }
+}
 $oldDistribution = (git show "$($baseline):crates/editor/src/distribution.rs") -join [char]10
-$oldList = [regex]::Match($oldDistribution, '(?ms)^const NATIVE_FILES: &\[&str\] = &\[(.*?)^\];')
-$oldNative = @($oldList.Groups[1].Value -split '\n' | ForEach-Object {
-    if ($_ -cmatch '^\s+"([^"]+)",$') { $Matches[1] }
-})
+$oldNative = @(Read-NativePaths $oldDistribution)
 if ($oldNative.Count -ne 341) { throw 'Could not identify the reference native source inventory' }
 $newList = @(Get-ChildItem -LiteralPath "$targetRoot/$target/release/build" -Recurse -File -Filter 'native-delivery.rs')
 if (-not $newList.Count) { throw 'Editor build did not produce the native inventory' }
 $expectedNative = @($oldNative + 'crates/editor/build.rs')
 foreach ($entry in $newList) {
-    $newNative = @(Get-Content -LiteralPath $entry.FullName | Select-Object -Skip 1 |
-        Select-Object -First $expectedNative.Count | ForEach-Object {
-            if ($_ -cmatch '^\s+"([^"]+)",$') { $Matches[1] }
-        })
+    $newNative = @(Read-NativePaths (Get-Content -Raw -LiteralPath $entry.FullName))
     if ($newNative.Count -ne $expectedNative.Count -or
         (Compare-Object $expectedNative $newNative -CaseSensitive)) {
         throw 'Generated native source list differs from the reference plus the new Editor build source'
