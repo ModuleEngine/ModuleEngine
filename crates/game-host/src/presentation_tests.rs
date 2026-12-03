@@ -220,6 +220,7 @@ fn host_with_pose(
             compile_root: None,
             render: RenderMode::Graph,
             services: HostServiceRegistry::new(),
+            script_runtimes: Default::default(),
             services_enabled: false,
         },
         None,
@@ -816,6 +817,7 @@ pub(crate) fn gpu_settings_host() -> (
             compile_root: None,
             render: RenderMode::Graph,
             services: HostServiceRegistry::new(),
+            script_runtimes: Default::default(),
             services_enabled: false,
         },
         None,
@@ -889,29 +891,26 @@ fn compiled_settings_host() -> (
 ) {
     let (base, _, temp) = gpu_settings_host();
     let mut composition = base.composition.clone();
+    module_engine_script::install_rust_system(&mut composition.systems).unwrap();
+    const ALIAS: &str = "fixture.script_update";
+    let mut module = composition
+        .modules
+        .descriptor("custom.rust.update")
+        .unwrap()
+        .clone();
+    module.id = ALIAS.into();
+    composition.modules.register_module(module).unwrap();
+    let mut system = composition
+        .systems
+        .descriptor("custom.rust.update")
+        .unwrap()
+        .clone();
+    system.id = ALIAS.into();
     composition
         .systems
-        .register(
-            SystemDescriptor {
-                id: "custom.rust.update".into(),
-                state_schema: "owned-rust-state-v1".into(),
-                components: vec![],
-                requires: vec![],
-                ports: [
-                    ("world", "GameWorld", ResourceAccess::ReadWrite),
-                    ("input", "GameInput", ResourceAccess::Read),
-                    ("events", "GameEvents", ResourceAccess::ReadWrite),
-                ]
-                .into_iter()
-                .map(|(name, data_type, access)| SystemPort {
-                    name: name.into(),
-                    data_type: data_type.into(),
-                    access,
-                })
-                .collect(),
-            },
-            |_| Err("Custom needs a Host-bound compiled instance".into()),
-        )
+        .register(system, |_| {
+            Err("Custom needs a Host-bound compiled instance".into())
+        })
         .unwrap();
     let reject = Arc::new(AtomicBool::new(false));
     let final_reject = reject.clone();
@@ -975,7 +974,7 @@ fn compiled_settings_host() -> (
                 },
                 SystemNode {
                     id: "menu-b".into(),
-                    module: "custom.rust.update".into(),
+                    module: ALIAS.into(),
                     params: json!({"source_id":"shared-menu"}),
                     bindings: BTreeMap::from([
                         ("world".into(), "world".into()),
@@ -1044,6 +1043,7 @@ fn update(ctx: &mut ScriptContext) {
             compile_root: Some(root),
             render: RenderMode::Graph,
             services,
+            script_runtimes: super::test_support::rust_runtime_registry(),
             services_enabled: true,
         },
         None,

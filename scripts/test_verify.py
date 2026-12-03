@@ -87,7 +87,7 @@ class RegistryTests(Fixture):
         self.assertCountEqual(actual, registered, "Every real #[ignore] needs a purpose and profile/exclusion decision")
 
     def test_profiles_are_explicit_and_native_never_leaks_into_quick_contracts(self):
-        self.assertEqual(set(self.data["profiles"]), {"quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu", "perf-cpu-custom", "module-parity", "export-reproducibility"})
+        self.assertEqual(set(self.data["profiles"]), {"quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu", "perf-cpu-custom", "script-runtime", "module-parity", "export-reproducibility"})
         for name in ["quick", "contracts"]:
             chosen = verify.plan(self.data, self.steps, name)["steps"]
             self.assertTrue(chosen)

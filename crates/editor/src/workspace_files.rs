@@ -1,7 +1,7 @@
 //! Author project creation/relocation. Engine installation and editable game
 //! resources have separate roots; saving never creates a runtime projection.
 use crate::distribution::{Distribution, ProjectEngineBinding, project_binding_path};
-use module_engine_core::{AuthoredScene, GameProject, GraphDocument};
+use module_engine_core::{AuthoredScene, GameProject, GraphDocument, ModuleRegistry, ScriptMode};
 use module_engine_project::{
     AssetManifest, collect_hlsl_dependencies, hash_file, normalize_relative, resolve_relative,
 };
@@ -53,12 +53,14 @@ pub fn migrate_copy(
     // complete author resource set, with no world/simulation construction.
     let files = collect_resources(&candidate.document, asset_root, &distribution.package_root)?;
     let mut scripts = BTreeMap::new();
+    let modules = crate::host::registry_at(&distribution.package_root)?;
     fn root_scripts(
         graph: &module_engine_core::Graph,
+        modules: &ModuleRegistry,
         scripts: &mut BTreeMap<String, module_engine_script::ScriptKind>,
     ) {
         for node in &graph.nodes {
-            if matches!(node.module.as_str(), "custom.rust" | "custom.rust.update")
+            if let Some(mode) = modules.script_mode(&node.module)
                 && let Some(id) = node
                     .params
                     .get("source_id")
@@ -66,7 +68,7 @@ pub fn migrate_copy(
             {
                 scripts.insert(
                     id.into(),
-                    if node.module == "custom.rust" {
+                    if mode == ScriptMode::Scalar {
                         module_engine_script::ScriptKind::Speed
                     } else {
                         module_engine_script::ScriptKind::Update
@@ -74,13 +76,13 @@ pub fn migrate_copy(
                 );
             }
             if let Some(inner) = &node.subgraph {
-                root_scripts(inner, scripts);
+                root_scripts(inner, modules, scripts);
             }
         }
     }
-    root_scripts(&candidate.document.root, &mut scripts);
+    root_scripts(&candidate.document.root, &modules, &mut scripts);
     if let Some(game) = &candidate.document.game {
-        for id in crate::game_host::script_ids(game) {
+        for id in crate::game_host::script_ids(game, &modules) {
             scripts.insert(id, module_engine_script::ScriptKind::Update);
         }
     }
@@ -195,7 +197,7 @@ pub(super) fn template_document_with_registry(
     };
     document.custom_sources = engine_sources;
     for (id, source) in &mut document.custom_sources {
-        if distribution.can_edit_custom_source(id, current) {
+        if distribution.can_edit_custom_source(id, current, &composition.modules) {
             *source = "fn update(_ctx: &mut ScriptContext) {}\n".into();
         }
     }
@@ -219,7 +221,7 @@ pub(super) fn template_document_with_registry(
                 // A Team installation explicitly freezes its execution contract.
                 // Reuse that contract with fresh project code, not old logic.
                 game.execution = existing.execution.clone();
-                for id in crate::game_host::script_ids(&game) {
+                for id in crate::game_host::script_ids(&game, &composition.modules) {
                     document
                         .custom_sources
                         .insert(id, "fn update(_ctx: &mut ScriptContext) {}\n".into());
@@ -243,7 +245,7 @@ pub(super) fn template_document_with_registry(
         let content = (entry.populate)(input);
         for (id, source) in content.custom_sources {
             if document.custom_sources.contains_key(&id)
-                && !distribution.can_edit_custom_source(&id, current)
+                && !distribution.can_edit_custom_source(&id, current, &composition.modules)
             {
                 return Err(format!(
                     "Project source '{id}' conflicts with an Engine-owned source"
@@ -262,7 +264,7 @@ pub(super) fn template_document_with_registry(
     if distribution.can_author_engine() {
         crate::engine_profiles::attach(&mut document, &composition, &profile)?;
     } else if let Some(game) = &document.game {
-        for id in crate::game_host::script_ids(game) {
+        for id in crate::game_host::script_ids(game, &composition.modules) {
             document
                 .custom_sources
                 .insert(id, "fn update(_ctx: &mut ScriptContext) {}\n".into());
@@ -2474,8 +2476,16 @@ mod tests {
             .identity;
         for kind in [DistributionProfile::Full, DistributionProfile::Team] {
             let (_capability_sources, capability) = distribution(&current, kind);
-            assert!(capability.can_edit_custom_source("root-project-controller", &current));
-            assert!(!capability.can_edit_custom_source("protected-unused-engine-source", &current));
+            assert!(capability.can_edit_custom_source(
+                "root-project-controller",
+                &current,
+                &crate::host::registry().unwrap()
+            ));
+            assert!(!capability.can_edit_custom_source(
+                "protected-unused-engine-source",
+                &current,
+                &crate::host::registry().unwrap()
+            ));
             let fresh = template_document(&current, ProjectTemplate::Empty, &capability).unwrap();
             assert_eq!(fresh.root, current.root);
             assert_eq!(
@@ -2540,7 +2550,11 @@ mod tests {
             "fn update(ctx: &mut ScriptContext) { ctx.set_color(1,[9,8,7,255]); }".into(),
         );
         let (_full_sources, full) = distribution(&shared, DistributionProfile::Full);
-        assert!(full.can_edit_custom_source("game-controller", &shared));
+        assert!(full.can_edit_custom_source(
+            "game-controller",
+            &shared,
+            &crate::host::registry().unwrap()
+        ));
         let fresh = template_document(&shared, ProjectTemplate::TwoArenas, &full).unwrap();
         assert_eq!(fresh.root, shared.root);
         assert!(fresh.custom_sources["game-controller"].contains("game.counter.v1"));
@@ -2593,7 +2607,11 @@ mod tests {
             .unwrap()
             .apply_to(&mut protected);
         let (_full_sources, full) = distribution(&protected, DistributionProfile::Full);
-        assert!(!full.can_edit_custom_source("game-controller", &protected));
+        assert!(!full.can_edit_custom_source(
+            "game-controller",
+            &protected,
+            &crate::host::registry().unwrap()
+        ));
         let before = protected.clone();
         assert!(
             template_document(&protected, ProjectTemplate::TwoArenas, &full)

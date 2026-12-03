@@ -128,25 +128,7 @@ fn custom_worker_tick_cost() {
         ("input", "GameInput", ResourceAccess::Read),
         ("events", "GameEvents", ResourceAccess::ReadWrite),
     ];
-    systems
-        .register(
-            SystemDescriptor {
-                id: "custom.rust.update".into(),
-                state_schema: "owned-rust-state-v1".into(),
-                components: vec![],
-                requires: vec![],
-                ports: ports
-                    .iter()
-                    .map(|&(name, data_type, access)| SystemPort {
-                        name: name.into(),
-                        data_type: data_type.into(),
-                        access,
-                    })
-                    .collect(),
-            },
-            |_| Err("Custom requires a host-bound instance".into()),
-        )
-        .unwrap();
+    module_engine_script::install_rust_system(&mut systems).unwrap();
     fixture.composition =
         CompositionContext::new(fixture.composition.modules.clone(), systems).unwrap();
     let game = fixture.document.game.as_mut().unwrap();
@@ -188,6 +170,7 @@ fn update(ctx: &mut ScriptContext) {
         HostServiceRegistry::new(),
         false,
     );
+    module_engine_script::install_rust_runtime(&mut options.script_runtimes).unwrap();
     options.compile_root = Some(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
@@ -218,6 +201,16 @@ fn update(ctx: &mut ScriptContext) {
     assert_eq!(
         host.slots["custom-probe"].lock().unwrap().state().unwrap()["ticks"],
         json!(WARMUP + SAMPLES),
+    );
+    assert_eq!(
+        host.session
+            .state()
+            .world
+            .object(1)
+            .unwrap()
+            .transform
+            .translation,
+        [(WARMUP + SAMPLES) as f32, 0., 0.],
     );
     let mean = elapsed.iter().sum::<f64>() / SAMPLES as f64;
     elapsed.sort_unstable_by(f64::total_cmp);
@@ -1123,6 +1116,7 @@ impl Fixture {
             compile_root: None,
             render,
             services,
+            script_runtimes: Default::default(),
             services_enabled: enabled,
         }
     }

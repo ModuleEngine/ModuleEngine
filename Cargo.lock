@@ -2259,6 +2259,7 @@ dependencies = [
  "module-engine-physics-rapier",
  "module-engine-project",
  "module-engine-project-puzzle",
+ "module-engine-script",
  "module-engine-two-arenas",
  "module-engine-vulkan",
  "png",

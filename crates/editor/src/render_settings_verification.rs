@@ -171,6 +171,7 @@ pub fn run(output: &Path) -> Result<Value, String> {
             compile_root: None,
             render: RenderMode::Graph,
             services: HostServiceRegistry::new(),
+            script_runtimes: module_engine_player::script_runtime_registry()?,
             services_enabled: false,
         },
         None,

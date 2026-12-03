@@ -1,5 +1,5 @@
 //! Explicit delivery profiles and source capability checks, independent of tools.
-use module_engine_core::{Graph, GraphDocument};
+use module_engine_core::{Graph, GraphDocument, ModuleRegistry, ScriptMode};
 use module_engine_project::{
     collect_hlsl_source_dependencies, hash_bytes, hash_file, normalize_relative, resolve_relative,
 };
@@ -320,6 +320,7 @@ pub(crate) fn detect_with_consent_directory(
             .diagnostics
             .push("Complete source manifest is missing; Engine authoring is unavailable".into());
     }
+    let modules = crate::host::registry_at(&package_root)?;
     let gameplay_source_ids = manifest
         .as_ref()
         .filter(|m| m.profile == DistributionProfile::Team)
@@ -330,7 +331,7 @@ pub(crate) fn detect_with_consent_directory(
                 .filter(|b| b.profile == DistributionProfile::Team)
                 .map(|b| b.gameplay_source_ids.clone())
         })
-        .unwrap_or_else(|| gameplay_sources(document));
+        .unwrap_or_else(|| gameplay_sources(document, &modules));
     let frozen_hash = manifest
         .as_ref()
         .filter(|m| m.profile == DistributionProfile::Team)
@@ -341,7 +342,7 @@ pub(crate) fn detect_with_consent_directory(
                 .filter(|b| b.profile == DistributionProfile::Team)
                 .and_then(|b| b.blueprint_hash.clone())
         })
-        .unwrap_or(blueprint_hash(document, &gameplay_source_ids)?);
+        .unwrap_or(blueprint_hash(document, &gameplay_source_ids, &modules)?);
     if profile == DistributionProfile::Team {
         diagnostics.push("Team profile permanently disables Engine authoring".into());
     }
@@ -398,20 +399,29 @@ impl Distribution {
     pub fn can_author_engine(&self) -> bool {
         self.profile == DistributionProfile::Full && self.source_status.available
     }
-    pub fn can_edit_custom_source(&self, id: &str, document: &GraphDocument) -> bool {
+    pub fn can_edit_custom_source(
+        &self,
+        id: &str,
+        document: &GraphDocument,
+        modules: &ModuleRegistry,
+    ) -> bool {
         let allowed = if self.profile == DistributionProfile::Team {
-            self.gameplay_source_ids.clone()
+            self.gameplay_source_ids.contains(id)
         } else {
-            gameplay_sources(document)
+            gameplay_sources(document, modules).contains(id)
         };
-        allowed.contains(id) && document.custom_sources.contains_key(id)
+        allowed && document.custom_sources.contains_key(id)
     }
     pub fn validate_document(&self, document: &GraphDocument) -> Result<(), String> {
         if self.profile == DistributionProfile::Team && !document.engine.initialized {
             return Err("Team requires initialized Engine policy".into());
         }
         if self.profile == DistributionProfile::Team
-            && blueprint_hash(document, &self.gameplay_source_ids)? != self.frozen_hash
+            && blueprint_hash(
+                document,
+                &self.gameplay_source_ids,
+                &crate::host::registry_at(&self.package_root)?,
+            )? != self.frozen_hash
         {
             return Err("Team project changed its frozen engine blueprint, exposure configuration or Engine Rust source".into());
         }
@@ -447,11 +457,12 @@ impl Distribution {
         candidate: &GraphDocument,
         baseline: &GraphDocument,
     ) -> Result<(), String> {
-        module_engine_core::validate_project_edit(candidate, baseline, &crate::host::registry()?)?;
+        let modules = crate::host::registry_at(&self.package_root)?;
+        module_engine_core::validate_project_edit(candidate, baseline, &modules)?;
         let allowed = if self.profile == DistributionProfile::Team {
             self.gameplay_source_ids.clone()
         } else {
-            gameplay_sources(baseline)
+            gameplay_sources(baseline, &modules)
         };
         for (id, text) in &baseline.custom_sources {
             if !allowed.contains(id) && candidate.custom_sources.get(id) != Some(text) {
@@ -555,7 +566,7 @@ impl Distribution {
             .join(format!("{workspace}.json"))
     }
 }
-pub fn gameplay_sources(document: &GraphDocument) -> BTreeSet<String> {
+pub fn gameplay_sources(document: &GraphDocument, modules: &ModuleRegistry) -> BTreeSet<String> {
     let mut active = BTreeSet::new();
     let mut pending = document
         .root
@@ -580,7 +591,9 @@ pub fn gameplay_sources(document: &GraphDocument) -> BTreeSet<String> {
         .root
         .nodes
         .iter()
-        .filter(|n| n.module == "custom.rust.update" && active.contains(&n.id))
+        .filter(|n| {
+            modules.script_mode(&n.module) == Some(ScriptMode::Update) && active.contains(&n.id)
+        })
         .filter_map(|n| {
             n.params
                 .get("source_id")
@@ -589,23 +602,27 @@ pub fn gameplay_sources(document: &GraphDocument) -> BTreeSet<String> {
         })
         .collect();
     if let Some(game) = &document.game {
-        sources.extend(crate::game_host::script_ids(game));
+        sources.extend(crate::game_host::script_ids(game, modules));
     }
     sources
 }
 pub fn blueprint_hash(
     document: &GraphDocument,
     gameplay: &BTreeSet<String>,
+    modules: &ModuleRegistry,
 ) -> Result<String, String> {
     let mut value = serde_json::to_value(document).map_err(|e| e.to_string())?;
-    fn scrub(graph: &mut serde_json::Value, gameplay: &BTreeSet<String>) {
+    fn scrub(graph: &mut serde_json::Value, gameplay: &BTreeSet<String>, modules: &ModuleRegistry) {
         if let Some(nodes) = graph
             .get_mut("nodes")
             .and_then(serde_json::Value::as_array_mut)
         {
             for node in nodes {
-                let game = node.get("module").and_then(serde_json::Value::as_str)
-                    == Some("custom.rust.update")
+                let game = node
+                    .get("module")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|id| modules.script_mode(id))
+                    == Some(ScriptMode::Update)
                     && node
                         .pointer("/params/source_id")
                         .and_then(serde_json::Value::as_str)
@@ -623,12 +640,12 @@ pub fn blueprint_hash(
                     params.remove("code_layout_keys");
                 }
                 if let Some(inner) = node.get_mut("subgraph") {
-                    scrub(inner, gameplay);
+                    scrub(inner, gameplay, modules);
                 }
             }
         }
     }
-    scrub(&mut value["root"], gameplay);
+    scrub(&mut value["root"], gameplay, modules);
     let fixed_sources = document
         .custom_sources
         .iter()
@@ -780,7 +797,8 @@ pub fn write_full_manifest(
         .cloned()
         .collect::<Vec<_>>();
     let mut ids = module_engine_core::effective_modules(document);
-    for descriptor in crate::host::registry()?.descriptors() {
+    let modules = crate::host::registry_at(root)?;
+    for descriptor in modules.descriptors() {
         ids.insert(descriptor.id.clone());
     }
     let module_sources = ids.into_iter().map(|id| (id, sources.clone())).collect();
@@ -794,7 +812,7 @@ pub fn write_full_manifest(
         profile: DistributionProfile::Full,
         files,
         module_sources,
-        gameplay_source_ids: gameplay_sources(document),
+        gameplay_source_ids: gameplay_sources(document, &modules),
         blueprint_hash: None,
         sdk_files,
         backend_files,
@@ -840,14 +858,14 @@ pub fn write_team_manifest(
         }
         backend_files.insert(name.into(), hash_file(&root.join(name))?);
     }
-    let gameplay_source_ids = gameplay_sources(document);
+    let gameplay_source_ids = gameplay_sources(document, &modules);
     let manifest = PackageManifest {
         schema_version: 1,
         engine_version: env!("CARGO_PKG_VERSION").into(),
         profile: DistributionProfile::Team,
         files: BTreeMap::new(),
         module_sources: BTreeMap::new(),
-        blueprint_hash: Some(blueprint_hash(document, &gameplay_source_ids)?),
+        blueprint_hash: Some(blueprint_hash(document, &gameplay_source_ids, &modules)?),
         gameplay_source_ids,
         sdk_files,
         backend_files,
@@ -1387,7 +1405,8 @@ mod delivery_tests {
     #[test]
     fn team_blueprint_allows_gameplay_and_cosmetics_but_locks_architecture() {
         let doc = crate::host::settings_demo_document(WorldKind::Objects);
-        let game = gameplay_sources(&doc);
+        let modules = crate::host::registry().unwrap();
+        let game = gameplay_sources(&doc, &modules);
         assert!(game.contains("controller"));
         assert!(!game.contains("speed"));
         let dist = Distribution {
@@ -1396,7 +1415,7 @@ mod delivery_tests {
             source_status: SourceStatus::default(),
             diagnostics: vec![],
             manifest: None,
-            frozen_hash: blueprint_hash(&doc, &game).unwrap(),
+            frozen_hash: blueprint_hash(&doc, &game, &modules).unwrap(),
             gameplay_source_ids: game,
             custom_consent: None,
         };
@@ -1490,7 +1509,8 @@ mod delivery_tests {
         let package = fixture();
         let project = fixture();
         let doc = crate::host::settings_demo_document(WorldKind::Objects);
-        let gameplay = gameplay_sources(&doc);
+        let modules = crate::host::registry().unwrap();
+        let gameplay = gameplay_sources(&doc, &modules);
         let mut backend_files = BTreeMap::new();
         let mandatory = team_backend_requirements(&doc, &package).unwrap();
         for relative in mandatory.into_iter().chain(
@@ -1513,7 +1533,7 @@ mod delivery_tests {
                 files: BTreeMap::new(),
                 module_sources: BTreeMap::new(),
                 gameplay_source_ids: gameplay.clone(),
-                blueprint_hash: Some(blueprint_hash(&doc, &gameplay).unwrap()),
+                blueprint_hash: Some(blueprint_hash(&doc, &gameplay, &modules).unwrap()),
                 sdk_files: BTreeMap::new(),
                 backend_files,
             },
@@ -1531,7 +1551,7 @@ mod delivery_tests {
         assert!(detect(&path, &doc, Some(DistributionProfile::Full)).is_err());
         let mut illegal = doc.clone();
         illegal.root.nodes[0].module = "world.ecs".into();
-        binding.blueprint_hash = Some(blueprint_hash(&illegal, &gameplay).unwrap());
+        binding.blueprint_hash = Some(blueprint_hash(&illegal, &gameplay, &modules).unwrap());
         fs::write(&sidecar, serde_json::to_vec(&binding).unwrap()).unwrap();
         assert!(
             detect(&path, &illegal, None)

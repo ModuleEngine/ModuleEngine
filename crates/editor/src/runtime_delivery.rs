@@ -121,7 +121,7 @@ fn project(document: &GraphDocument, modules: &ModuleRegistry) -> GraphDocument 
     // A scheduled system is executable even when it has no graph output. Its
     // order, resource bindings, dependencies and enabled modules are untouched.
     if let Some(game) = &prepared.game {
-        rust_ids.extend(crate::game_host::script_ids(game));
+        rust_ids.extend(crate::game_host::script_ids(game, modules));
     }
     prepared
         .custom_sources
@@ -743,6 +743,7 @@ pub(crate) mod tests {
                     world_node: "world".into(),
                 },
                 services: module_engine_host_services::HostServiceRegistry::new(),
+                script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
                 services_enabled: false,
             },
             None,
