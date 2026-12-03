@@ -186,6 +186,8 @@ EngineConfiguration задаёт активные feature-модули, exposed 
 
 Full Engine требует полного совместимого native source manifest. Team всегда Project-only: blueprint фиксирует архитектуру, игровой ExecutionGraph, bindings/source IDs, shaders и версии; сцены, активные шаблоны и разрешённый gameplay Rust остаются игровыми данными. Изменённые Full sources остаются editable. `.sdk` Team нужен для compiled Custom; package tools/assets root отделён от SDK source root. Самостоятельный Player имеет готовые workers и `.spirv`, не требует SDK/Rust/DXC. Это политики поставки, а не sandbox произвольного native/Rust кода.
 
+Установленный модуль объявляет участие авторских исходников Rust или HLSL в поставке. Адаптеры рендереров отдельно объявляют кэш шейдеров Player, запекание текстур и инструменты Team. Full использует обязательный список исходников, сгенерированный из Cargo-метаданных workspace. Из того же списка берутся исходники Core для Team SDK.
+
 Личные Engine/Project dock layouts хранятся вне игры. Начальный Game layout создаётся только при отсутствии сохранённого личного layout; существующая раскладка сохраняется. В ней Game/Scene можно выбрать вручную из списка окон. Legacy Preview области имеют независимые камеры/выбор при общем шаге Runtime. Игровой scene viewport показывает отдельную Play-копию. Pause сохраняет runtime, Stop его уничтожает и возвращает авторские данные. Граф исполнения редактируется локальным черновиком; Apply требует Stop и проверяет целый кандидат. Координаты его canvas хранятся отдельно в `.user/full/game-systems-positions.json`.
 
 ## GPU и измерения

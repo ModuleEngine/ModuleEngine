@@ -49,3 +49,6 @@ libc = "0.2"
 [dev-dependencies]
 # Integration fixtures exercise the complete reference composition.
 module-engine-editor-composition = { path = "../editor-composition" }
+
+[build-dependencies]
+serde_json.workspace = true
