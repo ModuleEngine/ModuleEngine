@@ -18,7 +18,9 @@ mod test_support;
 use crate::activity::{ActivitySnapshot, BuildProgress};
 use module_engine_content::ContentLibrary;
 use module_engine_core::*;
-use module_engine_host_services::{HostServiceContext, HostServiceRegistry, HostServices};
+use module_engine_host_services::{
+    HostServiceContext, HostServiceRegistry, HostServices, PREFERENCES_STORAGE_SLOT,
+};
 use module_engine_script::{
     CompiledProgramStore, CompiledScript, JobLease, ScriptCompiler, ScriptKind, ScriptTick,
 };
@@ -309,11 +311,16 @@ fn service_requests(
 fn preference_requests(
     game: &GameProject,
     gameplay: &[HostServiceRequest],
+    registry: &HostServiceRegistry,
+    enabled: bool,
 ) -> Result<Vec<HostServiceRequest>, String> {
-    let request = player_preferences_service_request(game)?;
+    if !enabled && registry.provider(PREFERENCES_STORAGE_SLOT).is_none() {
+        return Ok(Vec::new());
+    }
+    let request = registry.preferences_request(game)?;
     if let Some(preference) = &request
         && gameplay.iter().any(|service| {
-            service.id == preference.id
+            registry.canonical_id(&service.id) == preference.id
                 && service.config.get("namespace") == preference.config.get("namespace")
                 && service
                     .config
@@ -990,7 +997,12 @@ impl GameHost {
         self.services.set_enabled(enabled);
         self.preference_services.set_enabled(enabled);
         if let Ok(mut settings) = self.player_settings.lock() {
-            settings.observe_storage(&self.preference_services.diagnostics(), false);
+            settings.observe_storage(
+                self.preference_services
+                    .slot_diagnostics(PREFERENCES_STORAGE_SLOT)
+                    .as_ref(),
+                false,
+            );
         }
     }
     fn effective_controls(&self, raw: &RenderOverrides) -> Result<RenderOverrides, String> {
@@ -1008,7 +1020,9 @@ impl GameHost {
         }
         if let Ok(mut settings) = self.player_settings.lock() {
             settings.observe_storage(
-                &self.preference_services.diagnostics(),
+                self.preference_services
+                    .slot_diagnostics(PREFERENCES_STORAGE_SLOT)
+                    .as_ref(),
                 events
                     .iter()
                     .any(|event| event.name == PLAYER_SETTINGS_WRITE_EVENT),
@@ -1294,24 +1308,32 @@ impl GameHost {
         let retired = Arc::new(std::sync::atomic::AtomicBool::new(false));
         check_preparation_cancelled(cancelled)?;
         let requests = service_requests(&contributions, session.project())?;
+        let services_enabled = options.services_enabled && renderer.is_some();
+        let preferences = preference_requests(
+            session.project(),
+            &requests,
+            &options.services,
+            services_enabled,
+        )?;
         let services = options.services.build(
             &requests,
             &HostServiceContext {
                 asset_root: &root,
                 asset_paths: &asset_paths,
+                resolve_relative: module_engine_project::resolve_relative,
                 retired: retired.clone(),
             },
-            options.services_enabled && renderer.is_some(),
+            services_enabled,
         )?;
-        let preference_requests = preference_requests(session.project(), &requests)?;
         let preference_services = options.services.build(
-            &preference_requests,
+            &preferences,
             &HostServiceContext {
                 asset_root: &root,
                 asset_paths: &asset_paths,
+                resolve_relative: module_engine_project::resolve_relative,
                 retired: retired.clone(),
             },
-            options.services_enabled && renderer.is_some(),
+            services_enabled,
         )?;
         let preference_data = preference_services.initial_module_data()?;
         player_settings
@@ -1320,8 +1342,9 @@ impl GameHost {
             .load(
                 &document,
                 preference_data.get(PLAYER_SETTINGS_DATA_KEY),
-                !preference_requests.is_empty() && preference_services.enabled(),
-                &preference_services.diagnostics(),
+                preference_services
+                    .slot_diagnostics(PREFERENCES_STORAGE_SLOT)
+                    .as_ref(),
             );
         player_settings
             .lock()
@@ -1534,19 +1557,31 @@ impl GameHost {
         }
         let requests = service_requests(&self.contributions, session.project())?;
         let old_requests = service_requests(&self.contributions, self.session.project())?;
-        let preferences = preference_requests(session.project(), &requests)?;
-        let old_preferences = preference_requests(self.session.project(), &old_requests)?;
+        let preferences_enabled = self.options.services_enabled
+            && self.renderer.is_some()
+            && self.preference_services.enabled();
+        let preferences = preference_requests(
+            session.project(),
+            &requests,
+            &self.options.services,
+            preferences_enabled,
+        )?;
+        let old_preferences = preference_requests(
+            self.session.project(),
+            &old_requests,
+            &self.options.services,
+            preferences_enabled,
+        )?;
         let preference_services = if preferences != old_preferences {
             Some(self.options.services.build(
                 &preferences,
                 &HostServiceContext {
                     asset_root: &self.root,
                     asset_paths: &asset_paths,
+                    resolve_relative: module_engine_project::resolve_relative,
                     retired: self.retired.clone(),
                 },
-                self.options.services_enabled
-                    && self.renderer.is_some()
-                    && self.preference_services.enabled(),
+                preferences_enabled,
             )?)
         } else {
             None
@@ -1561,8 +1596,7 @@ impl GameHost {
             preference_state.load(
                 document,
                 data.get(PLAYER_SETTINGS_DATA_KEY),
-                !preferences.is_empty() && services.enabled(),
-                &services.diagnostics(),
+                services.slot_diagnostics(PREFERENCES_STORAGE_SLOT).as_ref(),
             );
             preference_state.validate_loaded(document, |controls| {
                 let route = composition.modules.render_route(document)?;
@@ -1582,6 +1616,7 @@ impl GameHost {
                     &HostServiceContext {
                         asset_root: &self.root,
                         asset_paths: &asset_paths,
+                        resolve_relative: module_engine_project::resolve_relative,
                         retired: self.retired.clone(),
                     },
                     self.options.services_enabled && self.renderer.is_some(),

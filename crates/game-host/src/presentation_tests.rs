@@ -339,6 +339,7 @@ fn source_pose_failure_is_visual_and_does_not_reject_committed_gameplay() {
             &module_engine_host_services::HostServiceContext {
                 asset_root: &host.root,
                 asset_paths: &BTreeMap::new(),
+                resolve_relative: module_engine_project::resolve_relative,
                 retired: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             },
             true,
@@ -1131,7 +1132,18 @@ fn compiled_settings_menu_scopes_instances_and_local_choice_overrides_rules_and_
         json!(1)
     );
     assert_eq!(host.accepted_document(), &authored);
+    let options = host.options.clone();
+    let composition = host.composition.clone();
     drop(host);
+    let reopened = GameHost::build(authored, composition, options, None).unwrap();
+    let resumed = &reopened.player_settings_snapshot().unwrap()["edge-mode"];
+    assert_eq!(resumed.selected.as_deref(), Some("off"));
+    assert_eq!(resumed.source, "local");
+    assert!(resumed.persistence.saved);
+    assert_eq!(
+        reopened.player_preferences_diagnostics()["persistence.json"]["writes"],
+        0
+    );
 }
 
 #[test]

@@ -56,6 +56,7 @@ checkout. Сначала закоммитьте необходимые исхо�
 | render | gpu | Offscreen-профиль с обязательными возможностями, проверками retained Host и Vulkan. |
 | module-parity | gpu | [Паритет модулей](verification.md#module-parity) с обязательными внеоконными возможностями. Сохраняет ввод и события R1.5, а также кадры Game и Player. |
 | mf21-editor-no-physics | gpu | Проверяет дерево зависимостей и собирает Release Editor с ARPG, Puzzle и G1 без Rapier. Сохранённый EXE создаёт проект Two Arenas с плоскими столкновениями. |
+| mf22-host-services | gpu | Запускает проверки сервисов хоста и старого аудио, экспортирует образец настроек в Release Player без Kira и восстанавливает выбор между двумя изолированными процессами Player. |
 | r5-materials | gpu | Offscreen-прогон оригинальных шлемов Khronos, BC7/BC5 и сохранённого материала из Editor в экспортированном Player. |
 | r56-material-details | gpu | Editor на Windows проверяет открытие Assets → Details за один клик в широкой и компактной областях, изменение Roughness мышью, изоляцию черновика и Apply. Проверка заново открывает сохранённый проект Khronos и сравнивает кадр Game с кадром экспортированного Player. |
 | r52-lighting | gpu | Offscreen-замер S4 с 256 точечными источниками, GPU timestamps и кадрами на эталонном GPU. |
