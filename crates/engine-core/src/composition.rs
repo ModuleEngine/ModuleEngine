@@ -1,7 +1,8 @@
 //! Shared installed catalogs and activity derived from the authored blueprint.
+use crate::world::{BASIC_RENDER_COMPONENTS, EXTENDED_RENDER_COMPONENTS};
 use crate::{
     ComponentValidationContext, Diagnostic, GraphDocument, ModuleDescriptor, ModuleRegistry,
-    Severity, SystemRegistry,
+    ModuleRole, Severity, SystemRegistry,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,6 +32,7 @@ impl CompositionContext {
             } else {
                 let description = systems.capability_metadata(id);
                 modules.register_module(ModuleDescriptor {
+                    roles: vec![],
                     id: id.clone(),
                     label: description.map_or_else(|| id.clone(), |m| m.label.clone()),
                     description: description.map_or_else(|| "Installed source system or component owner; purpose and ownership not described".into(), |m| m.purpose.clone()),
@@ -144,7 +146,7 @@ impl CompositionContext {
             .collect()
     }
     pub fn activity(&self, document: &GraphDocument) -> Result<CompositionActivity, String> {
-        let mut modules = crate::effective_modules(document);
+        let mut modules = crate::effective_modules_with_registry(document, &self.modules);
         let mut components = BTreeSet::new();
         if let Some(game) = &document.game {
             components = self.systems.active_components(&game.execution)?;
@@ -156,31 +158,18 @@ impl CompositionContext {
                     .map(|node| node.module.clone()),
             );
         }
-        let connected = crate::connected_modules(document);
-        let renderer = connected
+        let connected = crate::connected_modules_with_registry(document, &self.modules);
+        if connected
             .iter()
-            .filter_map(|id| self.modules.descriptor(id))
-            .any(|descriptor| {
-                descriptor
-                    .inputs
-                    .iter()
-                    .any(|pin| pin.data_type == "Scene3D")
-                    && descriptor
-                        .outputs
-                        .iter()
-                        .any(|pin| pin.data_type == "Frame3D")
-            });
-        if renderer {
-            components.extend(["mesh".into(), "material".into()]);
-            if connected.contains("render.vulkan")
+            .any(|id| self.modules.has_role(id, ModuleRole::Renderer))
+        {
+            components.extend(BASIC_RENDER_COMPONENTS.map(str::to_owned));
+            if connected
+                .iter()
+                .any(|id| self.modules.has_role(id, ModuleRole::RenderComponents))
                 && document.schema_version >= crate::ENGINE_LOCK_DOCUMENT_VERSION
             {
-                for name in [
-                    crate::MATERIAL_ASSET_COMPONENT,
-                    crate::LIGHT_COMPONENT,
-                    crate::LIGHT_SHADOWS_COMPONENT,
-                    crate::ENVIRONMENT_COMPONENT,
-                ] {
+                for name in EXTENDED_RENDER_COMPONENTS {
                     if document
                         .engine_lock
                         .as_ref()
@@ -191,7 +180,7 @@ impl CompositionContext {
                 }
             }
         } else {
-            for component in ["mesh", "material"] {
+            for component in BASIC_RENDER_COMPONENTS {
                 let consumed = document.game.as_ref().is_some_and(|game| {
                     game.execution
                         .stages
@@ -569,6 +558,7 @@ mod tests {
         let mut modules = ModuleRegistry::builtin();
         modules
             .register_module(ModuleDescriptor {
+                roles: vec![],
                 id: "external.root-owner".into(),
                 label: "Root source".into(),
                 description: "Root-owned data contract".into(),

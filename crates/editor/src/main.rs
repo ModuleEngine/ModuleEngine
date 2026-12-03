@@ -64,7 +64,7 @@ mod verification;
 mod workspace_files;
 
 use module_engine_core::{
-    Camera, ControlCommand, Frame, GraphDocument, Runtime, ScriptContext, WorldKind,
+    Camera, ControlCommand, Frame, GraphDocument, Runtime, ScriptContext, ScriptMode, WorldKind,
 };
 #[cfg(any(test, feature = "verification"))]
 use module_engine_core::{ModuleRegistry, demo_document};
@@ -753,6 +753,7 @@ fn run() -> Result<(), String> {
             )?;
             scalar::world_speed_compiled(
                 &document,
+                runtime.module_registry(),
                 runtime.world_speed_source().as_deref(),
                 0.0,
                 &|id, time, base| compiled_speed(&scripts, id, time, base, &document),
@@ -1023,10 +1024,13 @@ fn advance_at(
         let time = frame as f64 / 60.0;
         runtime.begin_frame();
         runtime.apply_project_settings(time)?;
-        let speed =
-            scalar::world_speed_compiled(document, source.as_deref(), time, &|id, time, base| {
-                compiled_speed(&scripts, id, time, base, document)
-            })?;
+        let speed = scalar::world_speed_compiled(
+            document,
+            runtime.module_registry(),
+            source.as_deref(),
+            time,
+            &|id, time, base| compiled_speed(&scripts, id, time, base, document),
+        )?;
         let mut commands = vec![];
         let mut pending_ticks = vec![];
         for source in runtime.command_sources() {
@@ -1125,7 +1129,7 @@ fn prepare_scripts_at(
             continue;
         }
         if let Some(node) = document.root.nodes.iter().find(|n| n.id == id) {
-            if node.module == "custom.rust"
+            if runtime.module_registry().script_mode(&node.module) == Some(ScriptMode::Scalar)
                 && let Some(key) = node
                     .params
                     .get("source_id")
@@ -1246,7 +1250,17 @@ mod tests {
     #[test]
     fn self_check_constructor_publishes_neutral_profile_before_public_persistence() {
         let backend = module_engine_vulkan::resource_root();
-        for kind in [WorldKind::Objects, WorldKind::Ecs] {
+        // These canonical locks were captured with the legacy role selection.
+        for (kind, lock_fingerprint) in [
+            (
+                WorldKind::Objects,
+                "f2886704dd09f1ec13a298db4a71e4622106ef859c3f0f241b79082375f87f46",
+            ),
+            (
+                WorldKind::Ecs,
+                "b395721d68cab28e3f34b57607ff38233ddb1165d6a0ea55ecd65ef4400dcca3",
+            ),
+        ] {
             let document = self_check_document(kind).unwrap();
             engine_profiles::validate(&document, &backend).unwrap();
             assert_eq!(
@@ -1254,6 +1268,10 @@ mod tests {
                 "module-engine.neutral"
             );
             assert!(document.engine_profile.is_some());
+            assert_eq!(
+                document.engine_lock.as_ref().unwrap().lock_fingerprint,
+                lock_fingerprint
+            );
             assert_eq!(
                 Runtime::from_document(&document, &ModuleRegistry::builtin())
                     .unwrap()

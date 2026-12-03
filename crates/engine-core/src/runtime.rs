@@ -1,7 +1,7 @@
 use crate::{
     Camera, ControlCommand, Diagnostic, Frame, FrameRenderer, Graph, GraphDocument, ModuleRegistry,
-    Node, RenderOverrides, RenderSubmission, RendererError, SceneSnapshot, Severity, WorldError,
-    WorldKind, WorldObject, WorldProvider, validate_graph,
+    ModuleRole, Node, RenderOverrides, RenderSubmission, RendererError, SceneSnapshot, ScriptMode,
+    Severity, WorldError, WorldKind, WorldObject, WorldProvider, validate_graph,
 };
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -101,7 +101,7 @@ impl ModuleRegistry {
         let mut outputs = graph
             .nodes
             .iter()
-            .filter(|node| node.module == "viewport.output");
+            .filter(|node| self.has_role(&node.module, ModuleRole::ViewportOutput));
         let viewport = outputs
             .next()
             .ok_or("Runtime requires exactly one viewport.output")?;
@@ -116,8 +116,8 @@ impl ModuleRegistry {
         }
         let extract =
             upstream(graph, renderer, "scene", "scene").map_err(|error| error.to_string())?;
-        if extract.module != "scene.extract" {
-            return Err("Renderer needs the installed scene.extract adapter".into());
+        if !self.has_role(&extract.module, ModuleRole::SceneSource) {
+            return Err("Renderer needs an installed scene-source adapter".into());
         }
         require_no_params(extract).map_err(|error| error.to_string())?;
         let source =
@@ -244,46 +244,38 @@ impl Runtime {
             if registry.is_world_provider(&node.module) || registry.is_renderer(&node.module) {
                 continue;
             }
-            match node.module.as_str() {
-                "scene.extract" | "viewport.output" => {}
-                "custom.rust.update" => {
-                    require_parameter_keys(
-                        node,
-                        &["source_id", "code_layout", "code_layout_keys"],
-                    )?;
-                    if node.subgraph.is_some() {
-                        return Err(route_error(
-                            "Rust update uses source, not a module subgraph",
-                        ));
-                    }
-                }
-                "scalar.value" | "clock.time" | "custom.rust" => {
-                    if node.subgraph.is_some() {
-                        return Err(route_error(format!(
-                            "Scalar module '{}' does not execute nested graphs",
-                            node.id
-                        )));
-                    }
-                    if node.module == "clock.time" {
-                        require_no_params(node)?;
-                    }
-                    if node.module == "scalar.value" {
-                        require_parameter_keys(node, &["value"])?;
-                    }
-                    if node.module == "custom.rust" {
-                        require_parameter_keys(
-                            node,
-                            &["source_id", "code_layout", "code_layout_keys"],
-                        )?;
-                    }
-                }
-                _ => {
-                    return Err(route_error(format!(
-                        "Active module '{}' has no supported execution route",
-                        node.module
-                    )));
-                }
+            let unsupported = || {
+                route_error(format!(
+                    "Active module '{}' has no supported execution route",
+                    node.module
+                ))
+            };
+            let Some(descriptor) = registry.descriptor(&node.module) else {
+                return Err(unsupported());
+            };
+            if descriptor.has_role(ModuleRole::SceneSource)
+                || descriptor.has_role(ModuleRole::ViewportOutput)
+            {
+                continue;
             }
+            let script_mode = descriptor.script_mode();
+            let keys: &[&str] = if script_mode.is_some() {
+                &["source_id", "code_layout", "code_layout_keys"]
+            } else if descriptor.has_role(ModuleRole::ScalarValue) {
+                &["value"]
+            } else if descriptor.has_role(ModuleRole::ClockTime) {
+                &[]
+            } else {
+                return Err(unsupported());
+            };
+            if node.subgraph.is_some() {
+                return Err(route_error(if script_mode == Some(ScriptMode::Update) {
+                    "Rust update uses source, not a module subgraph".to_owned()
+                } else {
+                    format!("Scalar module '{}' does not execute nested graphs", node.id)
+                }));
+            }
+            require_parameter_keys(node, keys)?;
         }
         let provider = registry.create_world(&world.module, &world.params)?;
         let executable_renderer = registry.create_renderer(renderer, document)?;
@@ -740,13 +732,10 @@ impl Runtime {
             if !(world || render) {
                 continue;
             }
-            let Some(node) = self
-                .document
-                .root
-                .nodes
-                .iter()
-                .find(|n| n.id == edge.from_node && n.module == "custom.rust.update")
-            else {
+            let Some(node) = self.document.root.nodes.iter().find(|n| {
+                n.id == edge.from_node
+                    && self.registry.script_mode(&n.module) == Some(ScriptMode::Update)
+            }) else {
                 continue;
             };
             let Some(source_id) = node
@@ -784,6 +773,11 @@ impl Runtime {
         &self.world_node_id
     }
 
+    /// The installed catalog used to validate this executable graph.
+    pub fn module_registry(&self) -> &ModuleRegistry {
+        &self.registry
+    }
+
     /// Upstream node connected to speed, or None if the host should use its
     /// documented unconnected default. Pin type has already been validated.
     pub fn world_speed_source(&self) -> Option<String> {
@@ -804,10 +798,11 @@ impl Runtime {
     /// Custom leaves the current provider unchanged; a custom module is selected
     /// by changing its graph module ID and rebuilding with from_document.
     pub fn set_world_kind(&mut self, kind: WorldKind) {
-        let module = match kind {
-            WorldKind::Objects => "world.objects",
-            WorldKind::Ecs => "world.ecs",
-            WorldKind::Custom => return,
+        if kind == WorldKind::Custom {
+            return;
+        }
+        let Some(module) = self.registry.world_module_for_kind(kind) else {
+            return;
         };
         let mut document = self.document.clone();
         if let Some(world) = document
@@ -938,7 +933,10 @@ fn require_no_params(node: &Node) -> Result<(), RuntimeError> {
     require_parameter_keys(node, &[])
 }
 
-pub(crate) fn validate_software_renderer(node: &Node) -> Result<(), RuntimeError> {
+pub(crate) fn validate_software_renderer(
+    node: &Node,
+    registry: &ModuleRegistry,
+) -> Result<(), RuntimeError> {
     require_no_params(node)?;
     let graph = node
         .subgraph
@@ -952,10 +950,10 @@ pub(crate) fn validate_software_renderer(node: &Node) -> Result<(), RuntimeError
     let output = graph
         .nodes
         .iter()
-        .find(|n| n.module == "interface.output")
+        .find(|n| registry.has_role(&n.module, ModuleRole::InterfaceOutput))
         .ok_or_else(|| route_error("Renderer has no output interface"))?;
     let rasterizer = upstream(graph, output, "value", "frame")?;
-    if rasterizer.module != "render.rasterize" {
+    if !registry.has_role(&rasterizer.module, ModuleRole::SoftwareRasterizer) {
         return Err(route_error(
             "Software3D output must come from render.rasterize",
         ));
@@ -967,7 +965,10 @@ pub(crate) fn validate_software_renderer(node: &Node) -> Result<(), RuntimeError
         ));
     }
     let input = upstream(graph, rasterizer, "scene", "value")?;
-    if input.module != "interface.input" || input.subgraph.is_some() || output.subgraph.is_some() {
+    if !registry.has_role(&input.module, ModuleRole::InterfaceInput)
+        || input.subgraph.is_some()
+        || output.subgraph.is_some()
+    {
         return Err(route_error(
             "Software3D needs a direct input interface -> rasterizer -> output interface route",
         ));

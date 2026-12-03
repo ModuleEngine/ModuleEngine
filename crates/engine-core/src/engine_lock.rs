@@ -233,7 +233,7 @@ impl CompositionContext {
         let requires_sdk = activity
             .modules
             .iter()
-            .any(|id| matches!(id.as_str(), "custom.rust" | "custom.rust.update"));
+            .any(|id| self.modules.script_mode(id).is_some());
         Ok(RequiredContracts {
             module_versions,
             component_schemas,
@@ -262,15 +262,16 @@ impl CompositionContext {
             .map(|lock| lock.component_schemas.clone())
             .unwrap_or_default();
         component_schemas.extend(required.component_schemas);
-        // Explicit publication offers new stock Vulkan components even when
-        // an older exact profile did not publish their schemas.
-        if crate::connected_modules(document).contains("render.vulkan") {
-            for name in [
-                crate::MATERIAL_ASSET_COMPONENT,
-                crate::LIGHT_COMPONENT,
-                crate::LIGHT_SHADOWS_COMPONENT,
-                crate::ENVIRONMENT_COMPONENT,
-            ] {
+        // Explicit publication offers the connected renderer's extended
+        // components even when an older exact profile did not publish their schemas.
+        if crate::connected_modules_with_registry(document, &self.modules)
+            .iter()
+            .any(|id| {
+                self.modules
+                    .has_role(id, crate::ModuleRole::RenderComponents)
+            })
+        {
+            for name in crate::world::EXTENDED_RENDER_COMPONENTS {
                 if let Some(schema) = self.systems.components().schema(name) {
                     component_schemas.insert(name.into(), SchemaPin::capture(schema)?);
                 }
@@ -520,7 +521,8 @@ mod tests {
             .unwrap();
         let mut modules = ModuleRegistry::builtin();
         let mut descriptor = modules.descriptor(&renderer.module).unwrap().clone();
-        descriptor.id = "render.vulkan".into();
+        descriptor.id = "fixture.extended-renderer".into();
+        descriptor.roles.push(crate::ModuleRole::RenderComponents);
         renderer.module.clone_from(&descriptor.id);
         modules.register_module(descriptor).unwrap();
         let composition = CompositionContext::new(modules, SystemRegistry::builtin()).unwrap();

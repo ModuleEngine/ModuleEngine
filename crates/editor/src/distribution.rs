@@ -982,7 +982,7 @@ pub(crate) fn sdk_core_sources() -> impl Iterator<Item = &'static str> {
     NATIVE_FILES
         .iter()
         .copied()
-        .filter(|path| path.starts_with("crates/engine-core/src/"))
+        .filter(|path| path.starts_with("crates/engine-core/") && path.ends_with(".rs"))
         .chain(SDK_CORE_EXTRA.iter().copied())
 }
 fn native_source_path(path: &str) -> bool {
@@ -1021,10 +1021,20 @@ fn check_manifest_version(m: &PackageManifest) -> Result<(), String> {
     Ok(())
 }
 fn verify_sdk(root: &Path, m: &PackageManifest) -> Result<(), String> {
+    // The accepted pre-role 0.4.0 Core entry point has no crate-root role module.
+    // Its sealed entry still passes the same byte check as other SDK files.
+    const PRE_ROLE_LIB: &str = "2a0621d9350d70c02ee131d79fc05ab11671f01ffdc830eac7724b81247d6bb2";
+    let pre_role_sdk = m
+        .sdk_files
+        .get(".sdk/crates/engine-core/src/lib.rs")
+        .is_some_and(|digest| digest.eq_ignore_ascii_case(PRE_ROLE_LIB));
     for file in NATIVE_FILES
         .iter()
         .filter(|p| p.starts_with("crates/engine-core/"))
     {
+        if pre_role_sdk && *file == module_engine_script::SDK_CORE_ROLE_SOURCE {
+            continue;
+        }
         if !m.sdk_files.contains_key(&format!(".sdk/{file}")) {
             return Err(format!("Team SDK inventory missing {file}"));
         }
@@ -1336,6 +1346,7 @@ mod delivery_tests {
             "crates/vendor/rfd/src/backend/xdg_desktop_portal/window_identifier/LICENSE",
             "crates/project-tools/src/scene_files.rs",
             "crates/engine-core/src/component_schema.rs",
+            "crates/engine-core/builtin_contracts.rs",
             "crates/engine-core/src/module_manifest.rs",
             "crates/engine-core/src/physics.rs",
             "crates/physics-rapier/Cargo.toml",

@@ -776,9 +776,10 @@ pub fn module_descriptors() -> Vec<ModuleDescriptor> {
                 })
                 .collect(),
             properties: vec![],
+            roles: vec![],
         });
     }
-    result.push(ModuleDescriptor{id:"gpu.custom".into(),label:"Custom HLSL".into(),description:"Independent compute or raster pass. Named resources and optional scene vertex input are declared in params.manifest.".into(),inputs:vec![],outputs:vec![],properties:vec![]});
+    result.push(ModuleDescriptor{id:"gpu.custom".into(),label:"Custom HLSL".into(),description:"Independent compute or raster pass. Named resources and optional scene vertex input are declared in params.manifest.".into(),inputs:vec![],outputs:vec![],properties:vec![],roles:vec![module_engine_core::ModuleRole::ShaderManifestPorts]});
     result
 }
 pub fn default_graph(path: RenderPath) -> Graph {

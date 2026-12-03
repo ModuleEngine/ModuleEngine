@@ -2,7 +2,7 @@
 //! Published profiles remain archival contracts; only the delivered working
 //! graph and its source maps are projected onto executable dependencies.
 use module_engine_core::{
-    DeliverySourceKind, Graph, GraphDocument, ModuleRegistry, TeamDeliveryTool,
+    DeliverySourceKind, Graph, GraphDocument, ModuleRegistry, ModuleRole, TeamDeliveryTool,
 };
 use std::{collections::BTreeSet, path::Path};
 
@@ -106,7 +106,7 @@ pub(crate) fn team_tools(
     document: &GraphDocument,
     modules: &ModuleRegistry,
 ) -> BTreeSet<TeamDeliveryTool> {
-    module_engine_core::connected_modules(document)
+    module_engine_core::connected_modules_with_registry(document, modules)
         .into_iter()
         .filter_map(|id| modules.renderer_adapter(&id))
         .flat_map(|adapter| adapter.delivery().team_tools.iter().copied())
@@ -115,7 +115,7 @@ pub(crate) fn team_tools(
 
 fn project(document: &GraphDocument, modules: &ModuleRegistry) -> GraphDocument {
     let mut prepared = document.clone();
-    retain_dependencies(&mut prepared.root, false);
+    retain_dependencies(&mut prepared.root, modules, false);
     let (mut rust_ids, mut shader_ids) = (BTreeSet::new(), BTreeSet::new());
     source_ids(&prepared.root, modules, &mut rust_ids, &mut shader_ids);
     // A scheduled system is executable even when it has no graph output. Its
@@ -132,7 +132,7 @@ fn project(document: &GraphDocument, modules: &ModuleRegistry) -> GraphDocument 
     prepared
 }
 
-fn retain_dependencies(graph: &mut Graph, nested: bool) {
+fn retain_dependencies(graph: &mut Graph, modules: &ModuleRegistry, nested: bool) {
     let mut retained = BTreeSet::new();
     let mut pending = graph
         .nodes
@@ -141,9 +141,10 @@ fn retain_dependencies(graph: &mut Graph, nested: bool) {
             if nested {
                 // Compound contracts require input mappings even when this
                 // implementation does not consume one of the inputs.
-                matches!(node.module.as_str(), "interface.input" | "interface.output")
+                modules.has_role(&node.module, ModuleRole::InterfaceInput)
+                    || modules.has_role(&node.module, ModuleRole::InterfaceOutput)
             } else {
-                node.module == "viewport.output"
+                modules.has_role(&node.module, ModuleRole::ViewportOutput)
             }
         })
         .map(|node| node.id.clone())
@@ -165,7 +166,7 @@ fn retain_dependencies(graph: &mut Graph, nested: bool) {
         .retain(|edge| retained.contains(&edge.from_node) && retained.contains(&edge.to_node));
     for node in &mut graph.nodes {
         if let Some(inner) = &mut node.subgraph {
-            retain_dependencies(inner, true);
+            retain_dependencies(inner, modules, true);
         }
     }
 }
@@ -534,7 +535,7 @@ pub(crate) mod tests {
             ],
             edges: vec![make_edge("value", "value", "output", "value")],
         };
-        retain_dependencies(&mut graph, true);
+        retain_dependencies(&mut graph, &ModuleRegistry::builtin(), true);
         assert_eq!(
             graph
                 .nodes

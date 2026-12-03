@@ -7,9 +7,9 @@ use crate::{
 };
 use module_engine_core::{
     Camera, DeliverySourceKind, Frame, FrameRenderer, Graph, GraphDocument, ModuleDescriptor,
-    ModuleRegistry, Node, PortDescriptor, RenderControlTargets, RenderOverrides, RenderSubmission,
-    RendererAdapter, RendererDelivery, RendererError, RendererPerformance, SceneSnapshot,
-    SceneSync, SceneUpdate, TeamDeliveryTool,
+    ModuleRegistry, ModuleRole, Node, PortDescriptor, RenderControlTargets, RenderOverrides,
+    RenderSubmission, RendererAdapter, RendererDelivery, RendererError, RendererPerformance,
+    SceneSnapshot, SceneSync, SceneUpdate, TeamDeliveryTool,
 };
 use std::{
     collections::BTreeMap,
@@ -104,6 +104,7 @@ fn renderer_descriptor() -> ModuleDescriptor {
             required: false,
         }],
         properties: vec![],
+        roles: vec![ModuleRole::Renderer, ModuleRole::RenderComponents],
     }
 }
 

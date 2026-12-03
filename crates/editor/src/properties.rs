@@ -966,7 +966,8 @@ impl Editor {
         }
         ui.separator();
         ui.label("Active module components");
-        let active = module_engine_core::effective_modules(&self.document);
+        let active =
+            module_engine_core::effective_modules_with_registry(&self.document, &self.registry);
         let mut components = BTreeMap::new();
         for descriptor in self.registry.descriptors() {
             if !active.contains(&descriptor.id) {
@@ -1252,6 +1253,7 @@ mod tests {
         editor
             .registry
             .register_module(module_engine_core::ModuleDescriptor {
+                roles: vec![],
                 id: "test.settings".into(),
                 label: "Module options".into(),
                 description: "Settings fixture".into(),
