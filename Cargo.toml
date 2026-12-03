@@ -310,6 +310,7 @@ module-engine-script = [
     "src/persistent.rs",
     "src/program_store.rs",
     "src/reproducible.rs",
+    "src/runtime.rs",
     "src/sdk_cache.rs",
     "src/worker_stdio.rs",
 ]

@@ -138,6 +138,7 @@ pub fn new_at_with_controls(
             compile_root: compile_root.map(Path::to_path_buf),
             render: RenderMode::Graph,
             services,
+            script_runtimes: module_engine_player::script_runtime_registry()?,
             services_enabled: true,
         },
         controls.progress,

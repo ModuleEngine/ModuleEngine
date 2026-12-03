@@ -5,6 +5,7 @@ use super::test_support::{
     selected_render_graph, validate_candidate_controls, validate_render_settings_at,
 };
 use super::*;
+use module_engine_script::{ScriptCompiler, ScriptKind};
 use module_engine_vulkan::{RenderPath, VulkanRenderer};
 #[test]
 fn invalid_active_renderer_route_never_falls_back_to_unused_vulkan() {

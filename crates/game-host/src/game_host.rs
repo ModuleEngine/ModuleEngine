@@ -22,7 +22,7 @@ use module_engine_host_services::{
     HostServiceContext, HostServiceRegistry, HostServices, PREFERENCES_STORAGE_SLOT,
 };
 use module_engine_script::{
-    CompiledProgramStore, CompiledScript, JobLease, ScriptCompiler, ScriptKind, ScriptTick,
+    CompiledProgramStore, CompiledScript, JobLease, ScriptInput, ScriptRuntimeRegistry, ScriptTick,
 };
 use player_settings::PlayerSettingsState;
 use retained_presentation::RetainedPresentation;
@@ -53,6 +53,7 @@ pub struct HostOptions {
     pub compile_root: Option<PathBuf>,
     pub render: RenderMode,
     pub services: HostServiceRegistry,
+    pub script_runtimes: ScriptRuntimeRegistry,
     pub services_enabled: bool,
 }
 
@@ -590,12 +591,12 @@ impl ExecutableSystem for RustSystem {
     }
 }
 
-pub fn script_ids(game: &GameProject) -> Vec<String> {
+pub fn script_ids(game: &GameProject, modules: &ModuleRegistry) -> Vec<String> {
     game.execution
         .stages
         .iter()
         .flat_map(|s| &s.nodes)
-        .filter(|n| n.module == "custom.rust.update")
+        .filter(|node| modules.script_mode(&node.module) == Some(ScriptMode::Update))
         .filter_map(|n| {
             n.params
                 .get("source_id")
@@ -636,7 +637,14 @@ fn bind_game_registry_with_settings(
     active_components: &BTreeSet<String>,
 ) -> Result<SystemRegistry, String> {
     let mut registry = composition.systems.clone();
-    if registry.descriptor("custom.rust.update").is_none() {
+    let installed: Vec<_> = registry
+        .descriptors()
+        .filter(|descriptor| {
+            composition.modules.script_mode(&descriptor.id) == Some(ScriptMode::Update)
+        })
+        .map(|descriptor| descriptor.id.clone())
+        .collect();
+    if installed.is_empty() {
         if !slots.is_empty() {
             return Err("Compiled Custom slots require an installed Custom contract".into());
         }
@@ -649,7 +657,7 @@ fn bind_game_registry_with_settings(
     let slots = slots.clone();
     let root = root.to_path_buf();
 
-    registry.bind_factory("custom.rust.update", move |params| {
+    let factory = move |params: &Value| -> Result<Box<dyn ExecutableSystem>, String> {
         let id = params
             .get("source_id")
             .and_then(Value::as_str)
@@ -676,7 +684,10 @@ fn bind_game_registry_with_settings(
             components: components.clone(),
             active_components: active_components.clone(),
         }))
-    })?;
+    };
+    for id in installed {
+        registry.bind_factory(&id, factory.clone())?;
+    }
     Ok(registry)
 }
 
@@ -1145,26 +1156,24 @@ impl GameHost {
         if let Some(progress) = progress {
             progress.stage("Preparing Rust Custom");
         }
-        for id in script_ids(&game) {
+        let modules = &composition.modules;
+        for id in script_ids(&game, modules) {
             check_preparation_cancelled(cancelled)?;
             if sources.contains_key(&id) {
                 continue;
             }
+            let runtime = options.script_runtimes.resolve()?;
             let script = if let Some(compile_root) = compile_root {
                 let source = document
                     .custom_sources
                     .get(&id)
                     .ok_or_else(|| format!("Missing game Custom '{id}'"))?;
-                let mut compiler = ScriptCompiler::new(
-                    compile_root.to_path_buf(),
-                    compile_root.join(".work/game-scripts"),
-                );
-                if let Some(programs) = &programs {
-                    compiler = compiler.with_program_store(programs.clone());
-                }
-                compiler
-                    .compile_kind_cancellable(source, ScriptKind::Update, cancelled)
-                    .map_err(|e| e.to_string())?
+                runtime.prepare(ScriptInput::Authored {
+                    sdk: compile_root,
+                    source,
+                    programs: programs.as_ref(),
+                    cancelled,
+                })?
             } else {
                 if id.is_empty()
                     || !id
@@ -1173,11 +1182,10 @@ impl GameHost {
                 {
                     return Err("Invalid precompiled script ID".into());
                 }
-                CompiledScript::load_precompiled(
-                    &root.join("scripts").join(&id).join("script.json"),
-                    &root,
-                )
-                .map_err(|e| e.to_string())?
+                runtime.prepare(ScriptInput::Packaged {
+                    manifest: &root.join("scripts").join(&id).join("script.json"),
+                    asset_root: &root,
+                })?
             };
             let script = script.with_asset_root(&root).map_err(|e| e.to_string())?;
             sources.insert(id, script);
@@ -1189,7 +1197,7 @@ impl GameHost {
             .stages
             .iter_mut()
             .flat_map(|s| &mut s.nodes)
-            .filter(|n| n.module == "custom.rust.update")
+            .filter(|node| modules.script_mode(&node.module) == Some(ScriptMode::Update))
         {
             let id = node
                 .params
@@ -1487,7 +1495,9 @@ impl GameHost {
             .stages
             .iter_mut()
             .flat_map(|stage| &mut stage.nodes)
-            .filter(|node| node.module == "custom.rust.update")
+            .filter(|node| {
+                composition.modules.script_mode(&node.module) == Some(ScriptMode::Update)
+            })
         {
             node.params["__instance_id"] = json!(node.id);
         }

@@ -87,7 +87,7 @@ class RegistryTests(Fixture):
         self.assertCountEqual(actual, registered, "Every real #[ignore] needs a purpose and profile/exclusion decision")
 
     def test_profiles_are_explicit_and_native_never_leaks_into_quick_contracts(self):
-        self.assertEqual(set(self.data["profiles"]), {"quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu", "module-parity", "export-reproducibility"})
+        self.assertEqual(set(self.data["profiles"]), {"quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu", "perf-cpu-custom", "script-runtime", "module-parity", "export-reproducibility"})
         for name in ["quick", "contracts"]:
             chosen = verify.plan(self.data, self.steps, name)["steps"]
             self.assertTrue(chosen)
@@ -97,12 +97,18 @@ class RegistryTests(Fixture):
         self.assertEqual([s["id"] for s in render if s.get("ignored")], ["r23-host-vulkan"])
         self.assertEqual({s["id"] for s in ignored if s.get("excluded")}, {
             "fixture-emitter", "catchup-diagnostic", "g1-team-palette", "audio-loopback", "native-dialogs",
-            "render-settings-history", "custom-player-settings", "custom-player-settings-rollback", "custom-player-settings-stale",
+            "render-settings-history",
             "native-window-icons", "native-window-z-order", "native-window-acquire-recovery",
-            "r12-existing-game-roundtrip", "r12-player-stable-id-ipc",
+            "r12-player-stable-id-ipc",
             "r16-s3-vulkan", "r71-gltf-playback",
             "r61-custom-physics", "r61-s2-physics",
         })
+        script_runtime = verify.plan(self.data, self.steps, "script-runtime")["steps"]
+        self.assertEqual([s["id"] for s in script_runtime if s.get("ignored")], [
+            "custom-player-settings", "custom-player-settings-rollback",
+            "custom-player-settings-stale", "r12-existing-game-roundtrip",
+            "native-reuse", "native-slow-ui",
+        ])
         self.assertEqual(len(verify.plan(self.data, self.steps, "native")["steps"]), 5)
         self.assertEqual(len(verify.plan(self.data, self.steps, "package")["steps"]), 2)
         tools = verify.plan(self.data, self.steps, "native-tools")["steps"]
@@ -132,16 +138,20 @@ class RegistryTests(Fixture):
             self.assertTrue(all(step["release"] and step["ignored"] and step["exact"]
                                 and step["status"] == "planned" and step["perf_metrics"]
                                 for step in chosen))
-        for name in set(self.data["profiles"]) - {"perf-cpu"}:
+        for name in set(self.data["profiles"]) - {"perf-cpu", "perf-cpu-custom"}:
             self.assertTrue(set(ids).isdisjoint(self.data["profiles"][name]["steps"]))
 
     def test_performance_markers_must_match_the_complete_registered_inventory(self):
-        step = {"id": "probe", "perf_metrics": {"mean_us": "blocking", "p95_us": "tracked"}}
+        step = {"id": "probe", "exact": True, "filter": "tests::probe",
+                "perf_metrics": {"mean_us": "blocking", "p95_us": "tracked"}}
         mean = "MODULEENGINE_PERF\tprobe\tmean_us\t2.5\n"
         tail = "MODULEENGINE_PERF\tprobe\tp95_us\t3.5\n"
         self.assertEqual(verify.performance_metrics("other log\n" + mean + tail, step),
                          {"mean_us": 2.5, "p95_us": 3.5})
-        for text in ("", mean, mean * 2 + tail, mean + tail.replace("p95_us", "extra_us"),
+        self.assertEqual(verify.performance_metrics("test tests::probe ... " + mean + tail, step),
+                         {"mean_us": 2.5, "p95_us": 3.5})
+        for text in ("", mean, mean * 2 + tail, "test tests::probe ... " + mean * 2 + tail,
+                     "test tests::another ... " + mean + tail, mean + tail.replace("p95_us", "extra_us"),
                      mean + tail.replace("\tprobe\t", "\tother\t"),
                      mean + tail.replace("3.5", "nan"), mean + tail.replace("3.5", "inf"),
                      mean + tail.replace("3.5", "0"), mean + tail.replace("3.5", "text"),

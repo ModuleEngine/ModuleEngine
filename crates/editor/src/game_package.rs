@@ -3,7 +3,7 @@ use crate::game_host::script_ids;
 use module_engine_content::ContentLibrary;
 use module_engine_core::GraphDocument;
 use module_engine_project::{AssetManifest, hash_file, resolve_relative};
-use module_engine_script::{ScriptCompiler, ScriptKind};
+use module_engine_script::{ScriptCompiler, ScriptInput};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -493,7 +493,7 @@ fn select_player_assets(document: &mut GraphDocument, backend: &Path) -> Result<
     }
     // Arbitrary Rust can construct asset IDs dynamically. Its declared manifest
     // remains conservative until source modules provide a narrower contract.
-    if script_ids(game).is_empty() {
+    if script_ids(game, &composition.modules).is_empty() {
         let mut manifest = AssetManifest::from_value(&document.asset_manifest)?;
         let paths = references
             .iter()
@@ -763,11 +763,8 @@ fn export_into_staging(
             ));
         }
     }
-    let compiler = ScriptCompiler::new(
-        compile_root.to_path_buf(),
-        compile_root.join(".work/game-export-scripts"),
-    );
-    for id in script_ids(game) {
+    let runtimes = module_engine_player::script_runtime_registry()?;
+    for id in script_ids(game, &composition.modules) {
         if id.is_empty()
             || !id
                 .chars()
@@ -779,9 +776,12 @@ fn export_into_staging(
             .custom_sources
             .get(&id)
             .ok_or_else(|| format!("Missing Custom source '{id}'"))?;
-        compiler
-            .compile_for_export(source, ScriptKind::Update)
-            .map_err(|e| e.to_string())?
+        runtimes
+            .resolve()?
+            .prepare(ScriptInput::Export {
+                sdk: compile_root,
+                source,
+            })?
             .export_precompiled(&destination.join("scripts").join(id))
             .map_err(|e| e.to_string())?;
     }
@@ -945,9 +945,12 @@ struct PreparedFile {
     hash: String,
 }
 
-fn script_directories(game: &module_engine_core::GameProject) -> Result<BTreeSet<String>, String> {
+fn script_directories(
+    game: &module_engine_core::GameProject,
+    modules: &module_engine_core::ModuleRegistry,
+) -> Result<BTreeSet<String>, String> {
     let mut directories = BTreeMap::<String, String>::new();
-    for id in script_ids(game) {
+    for id in script_ids(game, modules) {
         if id.is_empty()
             || !id
                 .chars()
@@ -1009,11 +1012,11 @@ fn prepare_files(
     asset_root: &Path,
     backend_root: &Path,
 ) -> Result<BTreeMap<String, PreparedFile>, String> {
-    let scripts = script_directories(game)?;
     let manifest = AssetManifest::from_value(&document.asset_manifest)?;
     let mut library = ContentLibrary::new(asset_root)?;
     library.set_asset_paths(manifest.asset_paths());
     let composition = crate::host::composition_at(backend_root)?;
+    let scripts = script_directories(game, &composition.modules)?;
     let environment_active = composition
         .activity(document)?
         .components
@@ -2556,7 +2559,7 @@ mod tests {
         for reference in ["asset://model", "assets/models/demo_crystal.glb"] {
             let mut authored = crate::game_host::puzzle_document();
             let game = authored.game.as_mut().unwrap();
-            assert!(script_ids(game).is_empty());
+            assert!(script_ids(game, &crate::host::registry().unwrap()).is_empty());
             game.scenes.get_mut("board").unwrap().objects[0]
                 .components
                 .insert("mesh".into(), serde_json::json!({"path":reference}));

@@ -2522,6 +2522,7 @@ fn neutral_test_host() -> GameHost {
             compile_root: None,
             render: module_engine_host::RenderMode::Graph,
             services: module_engine_host_services::HostServiceRegistry::new(),
+            script_runtimes: crate::script_runtime_registry().unwrap(),
             services_enabled: false,
         },
         None,

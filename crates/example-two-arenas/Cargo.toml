@@ -20,4 +20,5 @@ serde_json.workspace = true
 
 [dev-dependencies]
 module-engine-host = { path = "../game-host" }
+module-engine-script = { path = "../runtime-script" }
 module-engine-physics-rapier = { path = "../physics-rapier", features = ["verification"] }
