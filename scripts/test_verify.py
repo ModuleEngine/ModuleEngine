@@ -87,7 +87,7 @@ class RegistryTests(Fixture):
         self.assertCountEqual(actual, registered, "Every real #[ignore] needs a purpose and profile/exclusion decision")
 
     def test_profiles_are_explicit_and_native_never_leaks_into_quick_contracts(self):
-        self.assertEqual(set(self.data["profiles"]), {"quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu", "module-parity"})
+        self.assertEqual(set(self.data["profiles"]), {"quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu", "module-parity", "export-reproducibility"})
         for name in ["quick", "contracts"]:
             chosen = verify.plan(self.data, self.steps, name)["steps"]
             self.assertTrue(chosen)
@@ -148,6 +148,14 @@ class RegistryTests(Fixture):
                      mean + tail.replace("3.5", "3.5\tbad")):
             with self.subTest(text=text), self.assertRaises(verify.VerificationError):
                 verify.performance_metrics(text, step)
+
+    def test_export_reproducibility_uses_the_native_windows_toolchain(self):
+        windows = verify.plan(self.data, self.steps, "export-reproducibility", "windows")["steps"]
+        linux = verify.plan(self.data, self.steps, "export-reproducibility", "linux")["steps"]
+        self.assertEqual([(step["id"], step["status"]) for step in windows],
+                         [("export-reproducibility", "planned")])
+        self.assertTrue(windows[0]["pinned_rust"])
+        self.assertEqual(linux[0]["status"], "skipped")
 
     def test_windows_only_is_an_explicit_linux_skip(self):
         chosen = verify.plan(self.data, self.steps, "native", "linux")["steps"]

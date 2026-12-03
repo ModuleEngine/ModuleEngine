@@ -192,6 +192,8 @@ EngineConfiguration defines active feature modules, exposed ranges, and ready-ma
 
 Full Engine requires a complete compatible native source manifest. Team is always Project-only: its blueprint pins the architecture, game ExecutionGraph, bindings/source IDs, shaders, and versions; scenes, active prefabs, and permitted gameplay Rust remain game data. Modified Full sources remain editable. Team's `.sdk` is required for compiled Custom; the package tools/assets root is separate from the SDK source root. Standalone Player has ready-made workers and `.spirv` and does not require SDK/Rust/DXC. These are delivery policies, not a sandbox for arbitrary native/Rust code.
 
+The installed module declares how authored Rust or HLSL sources participate in delivery. Renderer adapters declare Player shader cache, texture baking and Team tools separately. Full uses a required source inventory generated from workspace Cargo metadata. The same inventory supplies the Core sources for the Team SDK.
+
 Personal Engine/Project dock layouts are stored outside the game. The initial Game layout is created only when no saved personal layout exists; an existing layout is retained. Game/Scene can be selected manually from its window list. Legacy Preview areas have independent cameras/selections while sharing a Runtime step. The game scene viewport displays a separate Play copy. Pause preserves the runtime; Stop destroys it and restores authored data. The execution graph is edited in a local draft; Apply requires Stop and validates the entire candidate. Its canvas coordinates are stored separately in `.user/full/game-systems-positions.json`.
 
 <a id="gpu-и-измерения"></a>

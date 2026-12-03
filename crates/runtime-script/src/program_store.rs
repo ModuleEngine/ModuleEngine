@@ -778,6 +778,7 @@ impl CompiledProgramStore {
                 cancel,
                 Some(&mut facts),
                 Some(&self.counters.cargo_build_invocations),
+                crate::WorkerBuild::Interactive,
             );
             self.counters
                 .build_micros
