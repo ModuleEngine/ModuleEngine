@@ -58,6 +58,13 @@ impl Default for WorldMetadata {
     }
 }
 
+/// Authored source retained by a delivered graph node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeliverySourceKind {
+    Rust,
+    Hlsl,
+}
+
 /// Installed source modules and their executable world factories.
 ///
 /// A third world is registered in the application composition root through
@@ -70,6 +77,7 @@ pub struct ModuleRegistry {
     world_metadata: BTreeMap<String, WorldMetadata>,
     renderer_factories: BTreeMap<String, RendererFactory>,
     renderer_adapters: BTreeMap<String, Arc<dyn RendererAdapter>>,
+    delivery_sources: BTreeMap<String, DeliverySourceKind>,
     versions: BTreeMap<String, String>,
     capability_metadata: BTreeMap<String, crate::CapabilityMetadata>,
 }
@@ -89,6 +97,7 @@ impl ModuleRegistry {
             world_metadata: BTreeMap::new(),
             renderer_factories: BTreeMap::new(),
             renderer_adapters: BTreeMap::new(),
+            delivery_sources: BTreeMap::new(),
             versions: BTreeMap::new(),
             capability_metadata: BTreeMap::new(),
         };
@@ -177,6 +186,11 @@ impl ModuleRegistry {
                 pin("render", "RenderCommands", false),
             ],
         ));
+        for id in ["custom.rust", "custom.rust.update"] {
+            registry
+                .declare_delivery_source(id, DeliverySourceKind::Rust)
+                .expect("registered built-in source module");
+        }
         registry
             .register_module(crate::motion_property_module())
             .expect("unique gameplay schema module");
@@ -491,6 +505,24 @@ impl ModuleRegistry {
             .insert(descriptor.id.clone(), env!("CARGO_PKG_VERSION").into());
         self.descriptors.push(descriptor);
         Ok(())
+    }
+
+    pub fn declare_delivery_source(
+        &mut self,
+        id: &str,
+        kind: DeliverySourceKind,
+    ) -> Result<(), String> {
+        if self.descriptor(id).is_none() || self.delivery_sources.contains_key(id) {
+            return Err(format!(
+                "Delivery source requires a registered module and unique declaration: '{id}'"
+            ));
+        }
+        self.delivery_sources.insert(id.into(), kind);
+        Ok(())
+    }
+
+    pub fn delivery_source(&self, id: &str) -> Option<DeliverySourceKind> {
+        self.delivery_sources.get(id).copied()
     }
 
     pub fn is_renderer(&self, id: &str) -> bool {

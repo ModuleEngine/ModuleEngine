@@ -1,7 +1,9 @@
 //! The working execution graph shared by Team and standalone Player delivery.
 //! Published profiles remain archival contracts; only the delivered working
 //! graph and its source maps are projected onto executable dependencies.
-use module_engine_core::{Graph, GraphDocument};
+use module_engine_core::{
+    DeliverySourceKind, Graph, GraphDocument, ModuleRegistry, TeamDeliveryTool,
+};
 use std::{collections::BTreeSet, path::Path};
 
 pub fn prepare(document: &GraphDocument, backend: &Path) -> Result<GraphDocument, String> {
@@ -9,7 +11,8 @@ pub fn prepare(document: &GraphDocument, backend: &Path) -> Result<GraphDocument
     // fragment. In particular, exporting never repairs pins or republishes a profile.
     crate::engine_profiles::validate(document, backend)?;
     crate::host::validate_document_at(document, backend)?;
-    let mut prepared = project(document);
+    let composition = crate::host::composition_at(backend)?;
+    let mut prepared = project(document, &composition.modules);
     if prepared.game.is_some() {
         let authored_execution = prepared.game.as_ref().unwrap().execution.clone();
         let mut runtime_game = crate::host::prepare_game_at(&prepared, backend)?;
@@ -18,7 +21,6 @@ pub fn prepare(document: &GraphDocument, backend: &Path) -> Result<GraphDocument
                 "Runtime preparation changed the authored player-preferences identity".into(),
             );
         }
-        let composition = crate::host::composition_at(backend)?;
         let original_contracts = composition.required_contracts(&prepared)?;
         let mut runtime_document = prepared.clone();
         runtime_document.game = Some(runtime_game.clone());
@@ -100,11 +102,22 @@ pub fn shader_dependencies(
     Ok(paths)
 }
 
-fn project(document: &GraphDocument) -> GraphDocument {
+pub(crate) fn team_tools(
+    document: &GraphDocument,
+    modules: &ModuleRegistry,
+) -> BTreeSet<TeamDeliveryTool> {
+    module_engine_core::connected_modules(document)
+        .into_iter()
+        .filter_map(|id| modules.renderer_adapter(&id))
+        .flat_map(|adapter| adapter.delivery().team_tools.iter().copied())
+        .collect()
+}
+
+fn project(document: &GraphDocument, modules: &ModuleRegistry) -> GraphDocument {
     let mut prepared = document.clone();
     retain_dependencies(&mut prepared.root, false);
     let (mut rust_ids, mut shader_ids) = (BTreeSet::new(), BTreeSet::new());
-    source_ids(&prepared.root, &mut rust_ids, &mut shader_ids);
+    source_ids(&prepared.root, modules, &mut rust_ids, &mut shader_ids);
     // A scheduled system is executable even when it has no graph output. Its
     // order, resource bindings, dependencies and enabled modules are untouched.
     if let Some(game) = &prepared.game {
@@ -157,25 +170,30 @@ fn retain_dependencies(graph: &mut Graph, nested: bool) {
     }
 }
 
-fn source_ids(graph: &Graph, rust: &mut BTreeSet<String>, hlsl: &mut BTreeSet<String>) {
+fn source_ids(
+    graph: &Graph,
+    modules: &ModuleRegistry,
+    rust: &mut BTreeSet<String>,
+    hlsl: &mut BTreeSet<String>,
+) {
     for node in &graph.nodes {
         if let Some(id) = node
             .params
             .get("source_id")
             .and_then(serde_json::Value::as_str)
         {
-            match node.module.as_str() {
-                "gpu.custom" => {
+            match modules.delivery_source(&node.module) {
+                Some(DeliverySourceKind::Hlsl) => {
                     hlsl.insert(id.into());
                 }
-                "custom.rust" | "custom.rust.update" => {
+                Some(DeliverySourceKind::Rust) => {
                     rust.insert(id.into());
                 }
-                _ => {}
+                None => {}
             }
         }
         if let Some(inner) = &node.subgraph {
-            source_ids(inner, rust, hlsl);
+            source_ids(inner, modules, rust, hlsl);
         }
     }
 }

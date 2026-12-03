@@ -1,5 +1,5 @@
 //! Standalone game export: runtime executable, authored data, assets and compiled code.
-use crate::game_host::{render_graph, script_ids};
+use crate::game_host::script_ids;
 use module_engine_content::ContentLibrary;
 use module_engine_core::GraphDocument;
 use module_engine_project::{AssetManifest, hash_file, resolve_relative};
@@ -705,13 +705,20 @@ fn export_into_staging(
     let features = selected_features_at(&prepared, backend_root, Some(asset_root))?;
     require_native_service_support(&features)?;
     let document = &prepared;
+    let asset_root = asset_root.canonicalize().map_err(|e| e.to_string())?;
+    let backend_root = backend_root.canonicalize().map_err(|e| e.to_string())?;
+    let composition = crate::host::composition_at(&backend_root)?;
+    let renderer = composition.modules.render_route(document)?.renderer;
+    let adapter = composition
+        .modules
+        .renderer_adapter(&renderer.module)
+        .ok_or("Missing renderer delivery adapter")?;
+    let delivery = adapter.delivery();
     let game = document
         .game
         .as_ref()
         .ok_or("Project has no authored game")?;
     game.validate_scene_data()?;
-    let asset_root = asset_root.canonicalize().map_err(|e| e.to_string())?;
-    let backend_root = backend_root.canonicalize().map_err(|e| e.to_string())?;
     // Validate the complete plan before creating an export directory. Assets
     // belong to the selected project; immutable GPU sources belong to backend.
     let files = prepare_files(document, game, &asset_root, &backend_root)?;
@@ -778,7 +785,7 @@ fn export_into_staging(
             .export_precompiled(&destination.join("scripts").join(id))
             .map_err(|e| e.to_string())?;
     }
-    if uses_vulkan_renderer(document, &backend_root)? {
+    if delivery.bake_textures {
         let manifest = AssetManifest::from_value(&document.asset_manifest)?;
         let mut content = ContentLibrary::new(&destination)?;
         content.set_asset_paths(manifest.asset_paths());
@@ -786,13 +793,11 @@ fn export_into_staging(
             &asset_root,
             &crate::host::active_game_entities_at(document, &backend_root)?,
         )?;
-        module_engine_vulkan::precompile_graph_at(
-            &render_graph(document),
-            &document.shader_sources,
-            &backend_root,
-            &destination,
-        )
-        .map_err(|error| error.to_string())?;
+    }
+    if delivery.shader_cache.is_some() {
+        adapter
+            .precompile_delivery(renderer, document, &destination)
+            .map_err(|error| error.to_string())?;
     }
     let player = build_native_player_variant(&backend_root, features.clone())?;
     fs::copy(player, destination.join(PLAYER_EXECUTABLE)).map_err(|e| e.to_string())?;
@@ -851,13 +856,20 @@ fn export_into_staging(
     Ok(destination)
 }
 
-fn uses_vulkan_renderer(document: &GraphDocument, backend: &Path) -> Result<bool, String> {
-    Ok(crate::host::composition_at(backend)?
+#[cfg(test)]
+fn renderer_requires_shader_cache(
+    document: &GraphDocument,
+    backend: &Path,
+) -> Result<bool, String> {
+    let composition = crate::host::composition_at(backend)?;
+    let route = composition.modules.render_route(document)?;
+    Ok(composition
         .modules
-        .render_route(document)?
-        .renderer
-        .module
-        == "render.vulkan")
+        .renderer_adapter(&route.renderer.module)
+        .ok_or("Missing renderer delivery adapter")?
+        .delivery()
+        .shader_cache
+        .is_some())
 }
 
 /// Verify the copied binary itself, including its exact feature fingerprint.
@@ -1909,7 +1921,7 @@ mod tests {
             .unwrap()
             .is_empty()
         );
-        assert!(!uses_vulkan_renderer(&prepared, &backend).unwrap());
+        assert!(!renderer_requires_shader_cache(&prepared, &backend).unwrap());
         assert!(
             !selected_features(&prepared, &backend)
                 .unwrap()
@@ -1935,7 +1947,7 @@ mod tests {
                 .unwrap()
                 .contains("vulkan")
         );
-        assert!(!uses_vulkan_renderer(&prepared, &backend).unwrap());
+        assert!(!renderer_requires_shader_cache(&prepared, &backend).unwrap());
         assert!(
             prepare_files(
                 &prepared,
@@ -1952,7 +1964,7 @@ mod tests {
             module_engine_core::WorldKind::Ecs,
             module_engine_vulkan::RenderPath::Forward,
         );
-        assert!(uses_vulkan_renderer(&actual, &backend).unwrap());
+        assert!(renderer_requires_shader_cache(&actual, &backend).unwrap());
     }
 
     #[test]
