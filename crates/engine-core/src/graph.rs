@@ -1,4 +1,5 @@
-use crate::{ModuleRegistry, PortDescriptor, WorldKind};
+use crate::builtin_contracts::{SCENE_EXTRACT_ID, SCRIPT_SCALAR_ID};
+use crate::{ModuleRegistry, ModuleRole, PortDescriptor, WorldKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -74,17 +75,23 @@ pub struct Edge {
 
 impl Graph {
     /// Compare executable connections and parameters, excluding only editor
-    /// positions, labels and the two Rust nodes' visual-code layout metadata.
+    /// positions, labels and installed script nodes' visual-code layout metadata.
     /// Node/edge order is retained, as are unknown parameters and nested scopes.
     pub fn execution_eq(&self, other: &Self) -> bool {
+        self.execution_eq_with_registry(other, ModuleRegistry::builtin_ref())
+    }
+
+    pub fn execution_eq_with_registry(&self, other: &Self, registry: &ModuleRegistry) -> bool {
         self.edges == other.edges
             && self.nodes.len() == other.nodes.len()
             && self.nodes.iter().zip(&other.nodes).all(|(left, right)| {
                 left.id == right.id
                     && left.module == right.module
-                    && params_execution_eq(left, right)
+                    && params_execution_eq(left, right, registry)
                     && match (&left.subgraph, &right.subgraph) {
-                        (Some(left), Some(right)) => left.execution_eq(right),
+                        (Some(left), Some(right)) => {
+                            left.execution_eq_with_registry(right, registry)
+                        }
                         (None, None) => true,
                         _ => false,
                     }
@@ -92,8 +99,8 @@ impl Graph {
     }
 }
 
-fn params_execution_eq(left: &Node, right: &Node) -> bool {
-    if !matches!(left.module.as_str(), "custom.rust" | "custom.rust.update") {
+fn params_execution_eq(left: &Node, right: &Node, registry: &ModuleRegistry) -> bool {
+    if registry.script_mode(&left.module).is_none() {
         return left.params == right.params;
     }
     let (Some(left), Some(right)) = (left.params.as_object(), right.params.as_object()) else {
@@ -112,6 +119,10 @@ impl GraphDocument {
     /// A conservative document comparison that ignores graph presentation only.
     /// Sources, assets, scenes, settings and every other document field must match.
     pub fn execution_eq(&self, other: &Self) -> bool {
+        self.execution_eq_with_registry(other, ModuleRegistry::builtin_ref())
+    }
+
+    pub fn execution_eq_with_registry(&self, other: &Self, registry: &ModuleRegistry) -> bool {
         // Keep this exhaustive so adding a document field also requires deciding
         // whether that field may bypass execution/author-scene reconstruction.
         let Self {
@@ -132,7 +143,7 @@ impl GraphDocument {
         } = self;
         *schema_version == other.schema_version
             && name == &other.name
-            && root.execution_eq(&other.root)
+            && root.execution_eq_with_registry(&other.root, registry)
             && custom_sources == &other.custom_sources
             && shader_sources == &other.shader_sources
             && asset_manifest == &other.asset_manifest
@@ -185,7 +196,7 @@ pub fn validate_graph(document: &GraphDocument, registry: &ModuleRegistry) -> Ve
             ),
         );
     }
-    for module in crate::effective_modules(document) {
+    for module in crate::effective_modules_with_registry(document, registry) {
         let pinned = document.module_versions.get(&module);
         let installed = registry.module_version(&module);
         if pinned.is_none() || pinned.map(String::as_str) != installed {
@@ -204,11 +215,11 @@ pub fn validate_graph(document: &GraphDocument, registry: &ModuleRegistry) -> Ve
     validate_scope(&document.root, registry, "", None, &mut result);
     let mut source_modes = BTreeMap::new();
     for node in &document.root.nodes {
-        if node.module == "custom.rust" || node.module == "custom.rust.update" {
+        if let Some(mode) = registry.script_mode(&node.module) {
             let key = node.params.get("source_id").and_then(Value::as_str);
             if let Some(key) = key
-                && let Some(previous) = source_modes.insert(key, node.module.as_str())
-                && previous != node.module
+                && let Some(previous) = source_modes.insert(key, mode)
+                && previous != mode
             {
                 emit(
                     &mut result,
@@ -238,7 +249,7 @@ pub fn validate_graph(document: &GraphDocument, registry: &ModuleRegistry) -> Ve
         .root
         .nodes
         .iter()
-        .filter(|n| n.module == "viewport.output")
+        .filter(|n| registry.has_role(&n.module, ModuleRole::ViewportOutput))
         .collect();
     let mut active = BTreeSet::new();
     let mut pending: Vec<String> = outputs.iter().map(|n| n.id.clone()).collect();
@@ -289,20 +300,22 @@ pub fn node_ports(
     registry: &ModuleRegistry,
 ) -> Option<(Vec<PortDescriptor>, Vec<PortDescriptor>)> {
     let descriptor = registry.descriptor(&node.module)?;
-    if node.module == "interface.input" || node.module == "interface.output" {
+    let interface_input = descriptor.has_role(ModuleRole::InterfaceInput);
+    let interface_output = descriptor.has_role(ModuleRole::InterfaceOutput);
+    if interface_input || interface_output {
         let data_type = node.params.get("data_type")?.as_str()?.to_owned();
         let port = PortDescriptor {
             name: "value".into(),
             data_type,
-            required: node.module == "interface.output",
+            required: interface_output,
         };
-        return Some(if node.module == "interface.input" {
+        return Some(if interface_input {
             (vec![], vec![port])
         } else {
             (vec![port], vec![])
         });
     }
-    if node.module == "gpu.custom" {
+    if descriptor.has_role(ModuleRole::ShaderManifestPorts) {
         fn pins(value: Option<&Value>, inputs: bool) -> Option<Vec<PortDescriptor>> {
             let Some(value) = value else {
                 return Some(vec![]);
@@ -391,7 +404,7 @@ fn validate_scope(
                 "Node position must be finite".into(),
             );
         }
-        if node.module == "scalar.value"
+        if registry.has_role(&node.module, ModuleRole::ScalarValue)
             && node.params.get("value").and_then(Value::as_f64).is_none()
         {
             emit(
@@ -401,7 +414,9 @@ fn validate_scope(
                 "Scalar value needs a numeric value parameter".into(),
             );
         }
-        if node.module.starts_with("interface.") {
+        if registry.has_role(&node.module, ModuleRole::InterfaceInput)
+            || registry.has_role(&node.module, ModuleRole::InterfaceOutput)
+        {
             if parent.is_none() {
                 emit(
                     out,
@@ -421,7 +436,8 @@ fn validate_scope(
                 );
             }
         }
-        if node.module == "render.software3d" && node.subgraph.is_none() {
+        if registry.has_role(&node.module, ModuleRole::CompoundRenderer) && node.subgraph.is_none()
+        {
             emit(
                 out,
                 Severity::Error,
@@ -540,23 +556,31 @@ fn validate_scope(
     if let Some(parent) = parent
         && let Some(descriptor) = registry.descriptor(&parent.module)
     {
-        for (module, pins) in [
-            ("interface.input", &descriptor.inputs),
-            ("interface.output", &descriptor.outputs),
+        for (role, name, pins) in [
+            (
+                ModuleRole::InterfaceInput,
+                "interface.input",
+                &descriptor.inputs,
+            ),
+            (
+                ModuleRole::InterfaceOutput,
+                "interface.output",
+                &descriptor.outputs,
+            ),
         ] {
             for pin in pins {
                 let matches: Vec<_> = graph
                     .nodes
                     .iter()
                     .filter(|n| {
-                        n.module == module
+                        registry.has_role(&n.module, role)
                             && n.params.get("port").and_then(Value::as_str)
                                 == Some(pin.name.as_str())
                     })
                     .collect();
                 // Optional host controls need not be forwarded into the nested
                 // resource graph. Required data inputs and all outputs do.
-                if module == "interface.input" && !pin.required && matches.is_empty() {
+                if role == ModuleRole::InterfaceInput && !pin.required && matches.is_empty() {
                     continue;
                 }
                 if matches.len() != 1
@@ -568,13 +592,17 @@ fn validate_scope(
                         Severity::Error,
                         Some(scope.into()),
                         format!(
-                            "Nested {module} must map '{}' exactly once with type {}",
+                            "Nested {name} must map '{}' exactly once with type {}",
                             pin.name, pin.data_type
                         ),
                     );
                 }
             }
-            for node in graph.nodes.iter().filter(|n| n.module == module) {
+            for node in graph
+                .nodes
+                .iter()
+                .filter(|n| registry.has_role(&n.module, role))
+            {
                 if !pins.iter().any(|p| {
                     node.params.get("port").and_then(Value::as_str) == Some(p.name.as_str())
                 }) {
@@ -644,12 +672,12 @@ pub fn demo_document(kind: WorldKind) -> GraphDocument {
         root: Graph {
             nodes: vec![
                 make_node("world", module, "World", [70.0, 120.0], json!({})),
-                make_node("extract", "scene.extract", "Extract scene", [325.0, 120.0], json!({})),
+                make_node("extract", SCENE_EXTRACT_ID, "Extract scene", [325.0, 120.0], json!({})),
                 renderer,
                 make_node("viewport", "viewport.output", "Viewport", [840.0, 120.0], json!({})),
                 make_node("clock", "clock.time", "Time", [40.0, 375.0], json!({})),
                 make_node("base", "scalar.value", "Base speed", [40.0, 540.0], json!({"value":1.0})),
-                make_node("speed", "custom.rust", "Custom speed", [315.0, 400.0], json!({"source_id":"speed"})),
+                make_node("speed", SCRIPT_SCALAR_ID, "Custom speed", [315.0, 400.0], json!({"source_id":"speed"})),
             ],
             edges: vec![
                 make_edge("world", "world", "extract", "world"),
@@ -784,7 +812,7 @@ mod tests {
         let mut original = demo_document(WorldKind::Objects);
         original.root.nodes.push(make_node(
             "update",
-            "custom.rust.update",
+            crate::builtin_contracts::SCRIPT_UPDATE_ID,
             "Update",
             [1., 2.],
             json!({"source_id":"update"}),
@@ -794,7 +822,10 @@ mod tests {
             for node in &mut graph.nodes {
                 node.position[0] += 50.;
                 node.label.push_str(" edited label");
-                if matches!(node.module.as_str(), "custom.rust" | "custom.rust.update") {
+                if ModuleRegistry::builtin_ref()
+                    .script_mode(&node.module)
+                    .is_some()
+                {
                     node.params["code_layout"] = json!({"statement": [30., 40.]});
                     node.params["code_layout_keys"] = json!(["statement"]);
                 }
@@ -822,7 +853,7 @@ mod tests {
             |g| {
                 g.nodes
                     .iter_mut()
-                    .find(|n| n.module == "custom.rust")
+                    .find(|n| n.module == SCRIPT_SCALAR_ID)
                     .unwrap()
                     .params["source_id"] = json!("another source")
             },
@@ -849,7 +880,7 @@ mod tests {
         malformed
             .nodes
             .iter_mut()
-            .find(|n| n.module == "custom.rust")
+            .find(|n| n.module == SCRIPT_SCALAR_ID)
             .unwrap()
             .params = Value::Null;
         assert!(!original.execution_eq(&malformed));

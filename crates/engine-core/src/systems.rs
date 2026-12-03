@@ -615,7 +615,10 @@ impl SystemRegistry {
         crate::register_builtin_component_schemas(result.components_mut())
             .expect("Valid built-in component schemas");
         result
-            .install_module("scene.extract", env!("CARGO_PKG_VERSION"))
+            .install_module(
+                crate::builtin_contracts::SCENE_EXTRACT_ID,
+                env!("CARGO_PKG_VERSION"),
+            )
             .expect("Valid built-in scene module");
         result
     }

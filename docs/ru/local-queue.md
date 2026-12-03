@@ -54,6 +54,7 @@ checkout. Сначала закоммитьте необходимые исхо�
 | format | gpu | Проверка форматирования workspace. |
 | quick, contracts, clippy, native, package | gpu | Указанный профиль в его собственных границах, с логами и отчётами. |
 | render | gpu | Offscreen-профиль с обязательными возможностями, проверками retained Host и Vulkan. |
+| software3d-parity | gpu | Запускает существующую самопроверку Software3D и сохраняет проекты обоих миров, кадры и отчёт для точного сравнения. |
 | module-parity | gpu | [Паритет модулей](verification.md#module-parity) с обязательными внеоконными возможностями. Сохраняет ввод и события R1.5, а также кадры Game и Player. |
 | mf21-editor-no-physics | gpu | Проверяет дерево зависимостей и собирает Release Editor с ARPG, Puzzle и G1 без Rapier. Сохранённый EXE создаёт проект Two Arenas с плоскими столкновениями. |
 | mf22-host-services | gpu | Запускает проверки сервисов хоста и старого аудио, экспортирует образец настроек в Release Player без Kira и восстанавливает выбор между двумя изолированными процессами Player. |

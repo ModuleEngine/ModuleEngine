@@ -7,6 +7,8 @@
 
 mod animation_pose;
 mod backend;
+#[path = "../builtin_contracts.rs"]
+mod builtin_contracts;
 mod capabilities;
 mod component_schema;
 mod composition;

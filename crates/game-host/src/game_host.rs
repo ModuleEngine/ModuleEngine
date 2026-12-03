@@ -172,7 +172,7 @@ fn renderer_key(modules: &ModuleRegistry, document: &GraphDocument) -> Result<Va
     Ok(json!([
         route.renderer.id,
         route.renderer.module,
-        adapter.configuration_key(route.renderer, document)
+        adapter.configuration_key_with_registry(route.renderer, document, modules)
     ]))
 }
 pub fn graphics_only_change(
@@ -185,7 +185,7 @@ pub fn graphics_only_change(
     normalized.engine.exposure = previous.engine.exposure.clone();
     normalized.project = previous.project.clone();
     normalize_renderer_nodes(modules, &previous.root, &mut normalized.root);
-    previous.execution_eq(&normalized)
+    previous.execution_eq_with_registry(&normalized, modules)
 }
 fn normalize_renderer_nodes(modules: &ModuleRegistry, previous: &Graph, graph: &mut Graph) {
     for (node, old) in graph.nodes.iter_mut().zip(&previous.nodes) {
@@ -198,7 +198,7 @@ fn normalize_renderer_nodes(modules: &ModuleRegistry, previous: &Graph, graph: &
 pub fn engine_structure_eq(modules: &ModuleRegistry, previous: &Graph, graph: &Graph) -> bool {
     let mut normalized = graph.clone();
     normalize_renderer_nodes(modules, previous, &mut normalized);
-    previous.execution_eq(&normalized)
+    previous.execution_eq_with_registry(&normalized, modules)
 }
 fn retained_render_controls(
     modules: &ModuleRegistry,
@@ -264,10 +264,7 @@ pub fn validate_render_settings(
     document: &GraphDocument,
 ) -> Result<(), String> {
     let route = modules.render_route(document)?;
-    let adapter = modules
-        .renderer_adapter(&route.renderer.module)
-        .ok_or("Missing renderer adapter")?;
-    adapter.validate_controls(
+    modules.validate_renderer_controls(
         route.renderer,
         document,
         &effective_render_controls(document, 0., &RenderOverrides::default())?,
@@ -276,7 +273,7 @@ pub fn validate_render_settings(
         for variant in group.options.values() {
             let mut controls = RenderOverrides::default();
             controls.apply_commands(&variant.commands)?;
-            adapter.validate_controls(route.renderer, document, &controls)?;
+            modules.validate_renderer_controls(route.renderer, document, &controls)?;
         }
     }
     Ok(())
@@ -290,9 +287,7 @@ fn validate_candidate_controls(
     validate_render_settings(modules, document)?;
     let route = modules.render_route(document)?;
     modules
-        .renderer_adapter(&route.renderer.module)
-        .ok_or("Missing renderer adapter")?
-        .validate_controls(
+        .validate_renderer_controls(
             route.renderer,
             document,
             &effective_render_controls(document, time, controls)?,
@@ -502,9 +497,7 @@ impl ExecutableSystem for RustSystem {
             |effective| {
                 let route = self.modules.render_route(&document)?;
                 self.modules
-                    .renderer_adapter(&route.renderer.module)
-                    .ok_or("Missing renderer adapter")?
-                    .validate_controls(route.renderer, &document, effective)
+                    .validate_renderer_controls(route.renderer, &document, effective)
                     .map_err(String::from)
             },
         );
@@ -1353,9 +1346,7 @@ impl GameHost {
                 let route = composition.modules.render_route(&document)?;
                 composition
                     .modules
-                    .renderer_adapter(&route.renderer.module)
-                    .ok_or("Missing renderer adapter")?
-                    .validate_controls(route.renderer, &document, controls)
+                    .validate_renderer_controls(route.renderer, &document, controls)
                     .map_err(String::from)
             })?;
         session.seed_module_data(services.initial_module_data()?)?;
@@ -1423,14 +1414,16 @@ impl GameHost {
         {
             return Err("Authored preview refresh is unavailable during Play; stop first".into());
         }
-        if document.execution_eq(&self.document) {
+        if document.execution_eq_with_registry(&self.document, &self.composition.modules) {
             // Graph gestures update the saved/live source without reconstructing
             // systems, decoding content or disturbing accepted Custom state.
             return self.sync_document(document);
         }
         let previous = self.document.game.as_ref().ok_or("No authored preview")?;
         let mut game = document.game.clone().ok_or("No authored game project")?;
-        if !document.root.execution_eq(&self.document.root)
+        if !document
+            .root
+            .execution_eq_with_registry(&self.document.root, &self.composition.modules)
             || document.shader_sources != self.document.shader_sources
             || game.execution != previous.execution
         {
@@ -1602,9 +1595,7 @@ impl GameHost {
                 let route = composition.modules.render_route(document)?;
                 composition
                     .modules
-                    .renderer_adapter(&route.renderer.module)
-                    .ok_or("Missing renderer adapter")?
-                    .validate_controls(route.renderer, document, controls)
+                    .validate_renderer_controls(route.renderer, document, controls)
                     .map_err(String::from)
             })?;
         }
@@ -2809,17 +2800,20 @@ impl GameHost {
         {
             return self.refresh_author_preview(document);
         }
-        if document.execution_eq(&self.document) {
+        if document.execution_eq_with_registry(&self.document, &self.composition.modules) {
             return self.accept_document(document);
         }
         if self.renderer.is_none() {
-            if !document.root.execution_eq(&self.document.root) {
+            if !document
+                .root
+                .execution_eq_with_registry(&self.document.root, &self.composition.modules)
+            {
                 return Err("Headless engine structure changed; rebuild explicitly".into());
             }
             return self.accept_document(document);
         }
         if let Some((failed, error)) = &self.rejected_render
-            && failed.execution_eq(document)
+            && failed.execution_eq_with_registry(document, &self.composition.modules)
             && !self
                 .rejected_render_dependencies
                 .as_mut()
@@ -2920,7 +2914,9 @@ impl GameHost {
         if self
             .rejected_preparation
             .as_ref()
-            .is_some_and(|(failed, _)| !failed.execution_eq(document))
+            .is_some_and(|(failed, _)| {
+                !failed.execution_eq_with_registry(document, &self.composition.modules)
+            })
         {
             self.rejected_preparation = None;
             self.rejected_preparation_dependencies = None;
@@ -2930,7 +2926,7 @@ impl GameHost {
         if document == &self.document {
             return Ok(());
         }
-        if document.execution_eq(&self.document) {
+        if document.execution_eq_with_registry(&self.document, &self.composition.modules) {
             self.cancel_preparation();
             return self.accept_document(document);
         }
@@ -2942,7 +2938,7 @@ impl GameHost {
             return self.sync_document(document);
         }
         if let Some((failed, error)) = &self.rejected_preparation
-            && failed.execution_eq(document)
+            && failed.execution_eq_with_registry(document, &self.composition.modules)
             && !self
                 .rejected_preparation_dependencies
                 .as_mut()
@@ -2997,7 +2993,9 @@ impl GameHost {
         if self
             .rejected_preparation
             .as_ref()
-            .is_some_and(|(failed, _)| !failed.execution_eq(document))
+            .is_some_and(|(failed, _)| {
+                !failed.execution_eq_with_registry(document, &self.composition.modules)
+            })
         {
             self.rejected_preparation = None;
             self.rejected_preparation_dependencies = None;
@@ -3014,7 +3012,10 @@ impl GameHost {
             }
         };
         let job = self.render_preparation.take().unwrap();
-        if !job.document.execution_eq(document) {
+        if !job
+            .document
+            .execution_eq_with_registry(document, &self.composition.modules)
+        {
             job.progress
                 .succeed("Stale request superseded; current renderer preserved");
             retire_in_background(result);
@@ -3071,6 +3072,11 @@ impl GameHost {
     }
     pub fn accepted_document(&self) -> &GraphDocument {
         &self.document
+    }
+
+    pub(crate) fn accepted_execution_eq(&self, document: &GraphDocument) -> bool {
+        self.document
+            .execution_eq_with_registry(document, &self.composition.modules)
     }
     fn accept_render_document(
         &mut self,

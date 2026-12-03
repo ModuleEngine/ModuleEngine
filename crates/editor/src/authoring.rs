@@ -4,6 +4,7 @@ use crate::activity::{ActivitySnapshot, BuildProgress};
 use crate::game_host::ShaderDependencyWatch;
 use module_engine_core::{
     ControlCommand, GraphDocument, ModuleRegistry, PresentationTarget, Runtime, ScriptContext,
+    ScriptMode,
 };
 use module_engine_script::{
     CompiledScript, JobLease, ScriptCompiler, ScriptKind, ScriptTick, spawn_job,
@@ -166,7 +167,7 @@ impl Scripts {
         self.status = format!("Rust {id}: compiling in the background");
     }
 
-    pub fn poll(&mut self, document: &GraphDocument) {
+    pub fn poll(&mut self, document: &GraphDocument, modules: &ModuleRegistry) {
         match module_engine_project::AssetManifest::from_value(&document.asset_manifest) {
             Ok(manifest) => {
                 self.asset_paths = manifest.asset_paths();
@@ -197,19 +198,19 @@ impl Scripts {
                 .root
                 .nodes
                 .iter()
-                .find(|n| {
-                    n.params
+                .find_map(|node| {
+                    if node
+                        .params
                         .get("source_id")
                         .and_then(serde_json::Value::as_str)
-                        == Some(id.as_str())
-                        && (n.module == "custom.rust" || n.module == "custom.rust.update")
-                })
-                .map(|n| {
-                    if n.module == "custom.rust.update" {
-                        ScriptKind::Update
-                    } else {
-                        ScriptKind::Speed
+                        != Some(id.as_str())
+                    {
+                        return None;
                     }
+                    Some(match modules.script_mode(&node.module)? {
+                        ScriptMode::Scalar => ScriptKind::Speed,
+                        ScriptMode::Update => ScriptKind::Update,
+                    })
                 })
                 .unwrap_or(kind);
             if document.custom_sources.get(&id) != Some(&source) || current_kind != kind {
@@ -601,7 +602,9 @@ impl PreviewBuilder {
         if self.pending.is_none() {
             if self.rejected.as_mut().is_some_and(|attempt| {
                 attempt.backend_root != backend_root
-                    || !attempt.document.execution_eq(document)
+                    || !attempt
+                        .document
+                        .execution_eq_with_registry(document, registry)
                     || attempt.dependencies.changed(document, backend_root)
             }) {
                 self.request_at(document, registry, backend_root);
@@ -615,7 +618,11 @@ impl PreviewBuilder {
             Err(_) => Err("Renderer build thread ended without a result".into()),
         };
         let candidate = self.pending.take().unwrap();
-        if !candidate.document.execution_eq(document) || candidate.backend_root != backend_root {
+        if !candidate
+            .document
+            .execution_eq_with_registry(document, registry)
+            || candidate.backend_root != backend_root
+        {
             let _ = spawn_job(move |_| drop(result));
             self.latest = None;
             self.request_at(document, registry, backend_root);
@@ -872,10 +879,63 @@ mod tests {
         scripts.activities.insert(id.into(), progress);
     }
     #[test]
+    fn stale_script_mode_resubmits_the_current_registered_mode() {
+        let artifacts = module_engine_script::TestArtifactGuard::new(
+            &std::env::temp_dir(),
+            "stale-script-mode",
+        )
+        .unwrap();
+        let mut scripts = Scripts::with_root(artifacts.path().to_path_buf());
+        let mut document = demo_document(WorldKind::Objects);
+        let mut modules = ModuleRegistry::builtin();
+        let speed = document
+            .root
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == "speed")
+            .unwrap();
+        let mut descriptor = modules.descriptor(&speed.module).unwrap().clone();
+        descriptor.id = "fixture.recompile-scalar".into();
+        speed.module.clone_from(&descriptor.id);
+        modules.register_module(descriptor).unwrap();
+        let (sender, receiver) = mpsc::channel();
+        sender
+            .send(Err("superseded update compile".into()))
+            .unwrap();
+        scripts.pending.insert(
+            "speed".into(),
+            ScriptJob {
+                source: document.custom_sources["speed"].clone(),
+                kind: ScriptKind::Update,
+                _job: None,
+                receiver: receiver.into(),
+            },
+        );
+        scripts.poll(&document, &modules);
+        assert_eq!(scripts.pending["speed"].kind, ScriptKind::Speed);
+        assert!(!scripts.errors.contains_key("speed"));
+        assert!(!scripts.has_active("speed"));
+    }
+
+    #[test]
     fn completed_preview_survives_layout_edits_but_rejects_runtime_edits() {
         for layout_only in [true, false] {
-            let document = demo_document(WorldKind::Objects);
-            let registry = ModuleRegistry::builtin();
+            let mut document = demo_document(WorldKind::Objects);
+            let mut registry = ModuleRegistry::builtin();
+            let speed = document
+                .root
+                .nodes
+                .iter_mut()
+                .find(|node| node.id == "speed")
+                .unwrap();
+            let mut descriptor = registry.descriptor(&speed.module).unwrap().clone();
+            descriptor.id = "fixture.preview-script".into();
+            speed.module.clone_from(&descriptor.id);
+            registry.register_module(descriptor).unwrap();
+            document.module_versions.insert(
+                speed.module.clone(),
+                registry.module_version(&speed.module).unwrap().into(),
+            );
             let runtime = Runtime::from_document(&document, &registry).unwrap();
             let (sender, receiver) = mpsc::channel();
             sender.send(Ok(runtime)).unwrap();
@@ -891,7 +951,14 @@ mod tests {
                 receiver: receiver.into(),
             });
             let mut edited = document;
+            let speed = edited
+                .root
+                .nodes
+                .iter_mut()
+                .find(|node| node.id == "speed")
+                .unwrap();
             if layout_only {
+                speed.params["code_layout"] = serde_json::json!({"start":[1,2]});
                 edited.root.nodes[0].position = [420., 210.];
                 edited.root.nodes[0].label.push_str(" renamed");
             } else {
@@ -1017,7 +1084,7 @@ mod tests {
             .register("stable", "assets/data/value.txt", &first)
             .unwrap();
         doc.asset_manifest = serde_json::to_value(manifest).unwrap();
-        scripts.poll(&doc);
+        scripts.poll(&doc, &ModuleRegistry::builtin());
         let context = ScriptContext::new(0., 1. / 60., vec![]);
         let commands = scripts.update("assets", &context).unwrap();
         scripts.commit_updates().unwrap();
@@ -1036,7 +1103,7 @@ mod tests {
             .register("stable", "assets/data/value.txt", &second)
             .unwrap();
         doc.asset_manifest = serde_json::to_value(relocated_manifest).unwrap();
-        scripts.poll(&doc);
+        scripts.poll(&doc, &ModuleRegistry::builtin());
         assert_eq!(scripts.active["assets"].state().unwrap()["ticks"], 1);
         let commands = scripts.update("assets", &context).unwrap();
         scripts.commit_updates().unwrap();
@@ -1091,7 +1158,7 @@ mod tests {
         let mut document = demo_document(WorldKind::Objects);
         document.custom_sources.insert("one".into(), edited.clone());
         supply_candidate(&mut scripts, "one", &edited, candidate);
-        scripts.poll(&document);
+        scripts.poll(&document, &ModuleRegistry::builtin());
         assert_eq!(scripts.active_source("one"), Some(edited.as_str()));
         assert_eq!(
             scripts.activity_snapshots()[0].state,
@@ -1113,7 +1180,7 @@ mod tests {
             &incompatible_source,
             incompatible.clone(),
         );
-        scripts.poll(&document);
+        scripts.poll(&document, &ModuleRegistry::builtin());
         assert!(scripts.has_rejected_candidate("one"));
         assert_eq!(
             scripts.activity_snapshots()[0].state,

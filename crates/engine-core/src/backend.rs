@@ -1,6 +1,9 @@
 //! Executable renderer boundary. The core never owns a graphics API device.
 
-use crate::{Camera, Frame, GraphDocument, Node, RenderOverrides, SceneSnapshot, render_scene};
+use crate::{
+    Camera, Frame, GraphDocument, ModuleRegistry, Node, RenderOverrides, SceneSnapshot,
+    render_scene,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::Arc};
@@ -104,6 +107,18 @@ pub trait RendererAdapter: Send + Sync {
     fn configuration_key(&self, node: &Node, document: &GraphDocument) -> Value {
         json!({"node":renderer_node_configuration(node),"shader_sources":document.shader_sources})
     }
+    /// Installed metadata is available for adapters with registry-aware keys.
+    fn configuration_key_with_registry(
+        &self,
+        node: &Node,
+        document: &GraphDocument,
+        registry: &ModuleRegistry,
+    ) -> Value {
+        let mut node = node.clone();
+        strip_script_layout(&mut node, registry);
+        self.configuration_key(&node, document)
+    }
+
     fn dependency_revision(
         &self,
         _node: &Node,
@@ -127,6 +142,16 @@ pub trait RendererAdapter: Send + Sync {
     ) -> Result<(), RendererError> {
         reject_unsupported_controls(controls)
     }
+
+    fn validate_controls_with_registry(
+        &self,
+        node: &Node,
+        document: &GraphDocument,
+        controls: &RenderOverrides,
+        _registry: &ModuleRegistry,
+    ) -> Result<(), RendererError> {
+        self.validate_controls(node, document, controls)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -136,24 +161,33 @@ impl RendererAdapter for DefaultRendererAdapter {}
 /// Executable node JSON with exactly the graph presentation exclusions used by
 /// Graph::execution_eq, shared by source renderer adapters.
 pub fn renderer_node_configuration(node: &Node) -> Value {
-    fn normalize(node: &mut Node) {
+    fn normalize_canvas(node: &mut Node) {
         node.label.clear();
         node.position = [0.; 2];
-        if matches!(node.module.as_str(), "custom.rust" | "custom.rust.update")
-            && let Some(params) = node.params.as_object_mut()
-        {
-            params.remove("code_layout");
-            params.remove("code_layout_keys");
-        }
         if let Some(graph) = &mut node.subgraph {
             for child in &mut graph.nodes {
-                normalize(child);
+                normalize_canvas(child);
             }
         }
     }
     let mut node = node.clone();
-    normalize(&mut node);
+    strip_script_layout(&mut node, ModuleRegistry::builtin_ref());
+    normalize_canvas(&mut node);
     serde_json::to_value(node).expect("Node contains portable JSON")
+}
+
+fn strip_script_layout(node: &mut Node, registry: &ModuleRegistry) {
+    if registry.script_mode(&node.module).is_some()
+        && let Some(params) = node.params.as_object_mut()
+    {
+        params.remove("code_layout");
+        params.remove("code_layout_keys");
+    }
+    if let Some(graph) = &mut node.subgraph {
+        for child in &mut graph.nodes {
+            strip_script_layout(child, registry);
+        }
+    }
 }
 
 fn reject_unsupported_controls(controls: &RenderOverrides) -> Result<(), RendererError> {
@@ -297,10 +331,26 @@ impl RendererAdapter for SoftwareRendererAdapter {
     fn validate_controls(
         &self,
         node: &Node,
-        _document: &GraphDocument,
+        document: &GraphDocument,
         controls: &RenderOverrides,
     ) -> Result<(), RendererError> {
-        crate::runtime::validate_software_renderer(node).map_err(RendererError::backend)?;
+        self.validate_controls_with_registry(
+            node,
+            document,
+            controls,
+            ModuleRegistry::builtin_ref(),
+        )
+    }
+
+    fn validate_controls_with_registry(
+        &self,
+        node: &Node,
+        _: &GraphDocument,
+        controls: &RenderOverrides,
+        registry: &ModuleRegistry,
+    ) -> Result<(), RendererError> {
+        crate::runtime::validate_software_renderer(node, registry)
+            .map_err(RendererError::backend)?;
         reject_unsupported_controls(controls)
     }
 }

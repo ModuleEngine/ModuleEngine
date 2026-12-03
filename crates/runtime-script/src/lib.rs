@@ -28,7 +28,7 @@ mod freshness;
 mod native_tools;
 mod program_store;
 mod reproducible;
-pub use reproducible::sdk_workspace_manifest;
+pub use reproducible::{SDK_CORE_ROLE_SOURCE, sdk_workspace_manifest};
 mod sdk_cache;
 #[doc(hidden)]
 pub mod verification {

@@ -2,7 +2,8 @@
 //! project's permitted controls. These checks apply to UI and compiled scripts.
 
 use crate::{
-    ControlCommand, Graph, GraphDocument, ModuleDescriptor, ModuleRegistry, RenderCommand,
+    ControlCommand, Graph, GraphDocument, ModuleDescriptor, ModuleRegistry, ModuleRole,
+    RenderCommand, ScriptMode,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -410,14 +411,33 @@ pub fn cleanup_removed_render_settings(
 /// Connected modules plus explicitly included features; an installed palette
 /// descriptor alone never activates a contribution.
 pub fn effective_modules(document: &GraphDocument) -> BTreeSet<String> {
-    let mut modules = connected_modules(document);
+    effective_modules_with_registry(document, ModuleRegistry::builtin_ref())
+}
+
+pub fn effective_modules_with_registry(
+    document: &GraphDocument,
+    registry: &ModuleRegistry,
+) -> BTreeSet<String> {
+    let mut modules = connected_modules_with_registry(document, registry);
     modules.extend(document.engine.enabled_modules.iter().cloned());
     modules
 }
 
 /// Modules participating in the connected root graph, excluding feature toggles.
 pub fn connected_modules(document: &GraphDocument) -> BTreeSet<String> {
-    fn visit(graph: &Graph, roots: Vec<String>, modules: &mut BTreeSet<String>) {
+    connected_modules_with_registry(document, ModuleRegistry::builtin_ref())
+}
+
+pub fn connected_modules_with_registry(
+    document: &GraphDocument,
+    registry: &ModuleRegistry,
+) -> BTreeSet<String> {
+    fn visit(
+        graph: &Graph,
+        roots: Vec<String>,
+        modules: &mut BTreeSet<String>,
+        registry: &ModuleRegistry,
+    ) {
         let mut seen = BTreeSet::new();
         let mut pending = roots;
         while let Some(id) = pending.pop() {
@@ -432,10 +452,11 @@ pub fn connected_modules(document: &GraphDocument) -> BTreeSet<String> {
                         inner
                             .nodes
                             .iter()
-                            .filter(|n| n.module == "interface.output")
+                            .filter(|n| registry.has_role(&n.module, ModuleRole::InterfaceOutput))
                             .map(|n| n.id.clone())
                             .collect(),
                         modules,
+                        registry,
                     );
                 }
                 pending.extend(
@@ -455,10 +476,11 @@ pub fn connected_modules(document: &GraphDocument) -> BTreeSet<String> {
             .root
             .nodes
             .iter()
-            .filter(|n| n.module == "viewport.output")
+            .filter(|n| registry.has_role(&n.module, ModuleRole::ViewportOutput))
             .map(|n| n.id.clone())
             .collect(),
         &mut modules,
+        registry,
     );
     modules
 }
@@ -476,8 +498,9 @@ fn available(
     owner: &str,
     schema: &PropertySchema,
     object: Option<u64>,
+    registry: &ModuleRegistry,
 ) -> bool {
-    let modules = effective_modules(document);
+    let modules = effective_modules_with_registry(document, registry);
     if !modules.contains(owner) || schema.requires_modules.iter().any(|m| !modules.contains(m)) {
         return false;
     }
@@ -507,7 +530,9 @@ pub fn applicable_properties(
 ) -> Vec<PropertySchema> {
     contributions(registry)
         .into_iter()
-        .filter(|(owner, s)| &s.scope == scope && available(document, owner, s, object_id))
+        .filter(|(owner, s)| {
+            &s.scope == scope && available(document, owner, s, object_id, registry)
+        })
         .map(|(_, s)| s.clone())
         .collect()
 }
@@ -521,7 +546,7 @@ pub fn visible_property_schemas(
     contributions(registry)
         .into_iter()
         .filter(|(owner, s)| {
-            available(document, owner, s, object_id)
+            available(document, owner, s, object_id, registry)
                 && match s.scope {
                     PropertyScope::Global | PropertyScope::Module => object_id.is_none(),
                     _ => object_id.is_some(),
@@ -576,7 +601,7 @@ fn validate_values(
         if owner.is_some_and(|o| o != module) {
             return Err(format!("Property {id} belongs to {module}"));
         }
-        if !available(document, module, schema, object) {
+        if !available(document, module, schema, object, registry) {
             return Err(format!(
                 "Property {id} is inactive or its object does not participate; archive it explicitly"
             ));
@@ -620,7 +645,9 @@ pub fn validate_settings(
         &data.global,
     )?;
     for (module, values) in &data.modules {
-        if !effective_modules(document).contains(module) || registry.descriptor(module).is_none() {
+        if !effective_modules_with_registry(document, registry).contains(module)
+            || registry.descriptor(module).is_none()
+        {
             return Err(format!("Property module {module} is unknown or inactive"));
         }
         validate_values(
@@ -647,10 +674,9 @@ pub fn validate_settings(
             let scope = PropertyScope::Component {
                 component: component.clone(),
             };
-            if !schemas
-                .iter()
-                .any(|(owner, s)| s.scope == scope && available(document, owner, s, Some(*id)))
-            {
+            if !schemas.iter().any(|(owner, s)| {
+                s.scope == scope && available(document, owner, s, Some(*id), registry)
+            }) {
                 return Err(format!(
                     "Component {component} is unknown or inactive for object {id}"
                 ));
@@ -1025,6 +1051,7 @@ pub fn default_renderer_exposure(tonemap_pass: &str, aa_pass: &str) -> EngineExp
 /// It deliberately provides no fictitious networking execution backend.
 pub fn motion_property_module() -> ModuleDescriptor {
     ModuleDescriptor {
+        roles: vec![],
         id: "game.motion".into(),
         label: "Gameplay motion".into(),
         description: "Typed per-participant motion data available to Rust Custom".into(),
@@ -1056,8 +1083,13 @@ fn merge_values(target: &mut PropertyValues, values: PropertyValues) -> Result<(
     Ok(())
 }
 
-fn module_allows(document: &GraphDocument, owner: &str, schema: &PropertySchema) -> bool {
-    let modules = effective_modules(document);
+fn module_allows(
+    document: &GraphDocument,
+    owner: &str,
+    schema: &PropertySchema,
+    registry: &ModuleRegistry,
+) -> bool {
+    let modules = effective_modules_with_registry(document, registry);
     modules.contains(owner) && schema.requires_modules.iter().all(|m| modules.contains(m))
 }
 
@@ -1068,7 +1100,7 @@ fn component_known_available(
 ) -> bool {
     contributions(registry).iter().any(|(owner, s)| {
         matches!(&s.scope,PropertyScope::Component{component:c} if c==component)
-            && module_allows(document, owner, s)
+            && module_allows(document, owner, s, registry)
     })
 }
 
@@ -1088,7 +1120,7 @@ fn reconcile_component_presence(
         for (object, component) in keys {
             let available = contributions(registry).iter().any(|(owner, s)| {
                 matches!(&s.scope,PropertyScope::Component{component:c} if c==&component)
-                    && available(document, owner, s, Some(object))
+                    && available(document, owner, s, Some(object), registry)
             });
             if !available {
                 let values = document
@@ -1144,7 +1176,7 @@ fn reconcile_component_presence(
             let attached = document.properties.active.components.get(&object);
             let restorable = contributions(registry).iter().any(|(owner, s)| {
                 matches!(&s.scope,PropertyScope::Component{component:c} if c==&component)
-                    && module_allows(document, owner, s)
+                    && module_allows(document, owner, s, registry)
                     && s.requires_components
                         .iter()
                         .all(|id| id == &component || attached.is_some_and(|c| c.contains_key(id)))
@@ -1186,7 +1218,7 @@ pub fn reconcile_properties(
     let active = candidate.properties.active.clone();
     for id in active.global.keys() {
         if !find_schema(registry, &PropertyScope::Global, id)
-            .is_some_and(|(owner, s)| available(&candidate, owner, s, None))
+            .is_some_and(|(owner, s)| available(&candidate, owner, s, None, registry))
         {
             let value = candidate.properties.active.global.remove(id).unwrap();
             merge_values(
@@ -1197,9 +1229,9 @@ pub fn reconcile_properties(
     }
     for (module, values) in &active.modules {
         for id in values.keys() {
-            if !find_schema(registry, &PropertyScope::Module, id)
-                .is_some_and(|(owner, s)| owner == module && available(&candidate, owner, s, None))
-            {
+            if !find_schema(registry, &PropertyScope::Module, id).is_some_and(|(owner, s)| {
+                owner == module && available(&candidate, owner, s, None, registry)
+            }) {
                 let value = candidate
                     .properties
                     .active
@@ -1223,7 +1255,7 @@ pub fn reconcile_properties(
     for (object, values) in &active.objects {
         for id in values.keys() {
             if !find_schema(registry, &PropertyScope::Object, id)
-                .is_some_and(|(owner, s)| available(&candidate, owner, s, Some(*object)))
+                .is_some_and(|(owner, s)| available(&candidate, owner, s, Some(*object), registry))
             {
                 let value = candidate
                     .properties
@@ -1251,9 +1283,9 @@ pub fn reconcile_properties(
                 let scope = PropertyScope::Component {
                     component: component.clone(),
                 };
-                if !find_schema(registry, &scope, id)
-                    .is_some_and(|(owner, s)| available(&candidate, owner, s, Some(*object)))
-                {
+                if !find_schema(registry, &scope, id).is_some_and(|(owner, s)| {
+                    available(&candidate, owner, s, Some(*object), registry)
+                }) {
                     let value = candidate
                         .properties
                         .active
@@ -1282,7 +1314,7 @@ pub fn reconcile_properties(
     let inactive = candidate.properties.inactive.clone();
     for (id, value) in inactive.global {
         if find_schema(registry, &PropertyScope::Global, &id)
-            .is_some_and(|(owner, s)| available(&candidate, owner, s, None))
+            .is_some_and(|(owner, s)| available(&candidate, owner, s, None, registry))
         {
             merge_values(
                 &mut candidate.properties.active.global,
@@ -1293,9 +1325,9 @@ pub fn reconcile_properties(
     }
     for (module, values) in inactive.modules {
         for (id, value) in values {
-            if find_schema(registry, &PropertyScope::Module, &id)
-                .is_some_and(|(owner, s)| owner == module && available(&candidate, owner, s, None))
-            {
+            if find_schema(registry, &PropertyScope::Module, &id).is_some_and(|(owner, s)| {
+                owner == module && available(&candidate, owner, s, None, registry)
+            }) {
                 merge_values(
                     candidate
                         .properties
@@ -1318,7 +1350,7 @@ pub fn reconcile_properties(
     for (object, values) in inactive.objects {
         for (id, value) in values {
             if find_schema(registry, &PropertyScope::Object, &id)
-                .is_some_and(|(owner, s)| available(&candidate, owner, s, Some(object)))
+                .is_some_and(|(owner, s)| available(&candidate, owner, s, Some(object), registry))
             {
                 merge_values(
                     candidate
@@ -1345,9 +1377,9 @@ pub fn reconcile_properties(
                 let scope = PropertyScope::Component {
                     component: component.clone(),
                 };
-                if find_schema(registry, &scope, &id)
-                    .is_some_and(|(owner, s)| available(&candidate, owner, s, Some(object)))
-                {
+                if find_schema(registry, &scope, &id).is_some_and(|(owner, s)| {
+                    available(&candidate, owner, s, Some(object), registry)
+                }) {
                     merge_values(
                         candidate
                             .properties
@@ -1493,7 +1525,7 @@ pub fn detach_component(
         .unwrap_or_default();
     for id in values.keys() {
         if !find_schema(registry, &PropertyScope::Object, id)
-            .is_some_and(|(owner, s)| available(&candidate, owner, s, Some(object)))
+            .is_some_and(|(owner, s)| available(&candidate, owner, s, Some(object), registry))
         {
             let value = candidate
                 .properties
@@ -1528,7 +1560,7 @@ pub fn resolved_properties(
     let mut result = PropertyData::default();
     for (owner, schema) in contributions(registry) {
         match &schema.scope {
-            PropertyScope::Global if available(document, owner, schema, None) => {
+            PropertyScope::Global if available(document, owner, schema, None, registry) => {
                 result.global.insert(
                     schema.id.clone(),
                     document
@@ -1540,7 +1572,7 @@ pub fn resolved_properties(
                         .unwrap_or_else(|| schema.default.clone()),
                 );
             }
-            PropertyScope::Module if available(document, owner, schema, None) => {
+            PropertyScope::Module if available(document, owner, schema, None, registry) => {
                 result.modules.entry(owner.into()).or_default().insert(
                     schema.id.clone(),
                     document
@@ -1555,7 +1587,7 @@ pub fn resolved_properties(
             }
             PropertyScope::Object | PropertyScope::Component { .. } => {
                 for object in objects {
-                    if !available(document, owner, schema, Some(*object)) {
+                    if !available(document, owner, schema, Some(*object), registry) {
                         continue;
                     }
                     match &schema.scope {
@@ -1609,25 +1641,25 @@ pub fn validate_project_edit(
     baseline: &GraphDocument,
     registry: &ModuleRegistry,
 ) -> Result<(), String> {
-    fn architecture(graph: &Graph) -> Graph {
+    fn architecture(graph: &Graph, registry: &ModuleRegistry) -> Graph {
         let mut result = graph.clone();
         for node in &mut result.nodes {
             node.position = [0.0, 0.0];
             node.label.clear();
-            if node.module == "custom.rust.update"
+            if registry.script_mode(&node.module) == Some(ScriptMode::Update)
                 && let Some(params) = node.params.as_object_mut()
             {
                 params.remove("code_layout");
                 params.remove("code_layout_keys");
             }
             if let Some(inner) = &mut node.subgraph {
-                **inner = architecture(inner);
+                **inner = architecture(inner, registry);
             }
         }
         result
     }
     if candidate.schema_version != baseline.schema_version
-        || architecture(&candidate.root) != architecture(&baseline.root)
+        || architecture(&candidate.root, registry) != architecture(&baseline.root, registry)
         || candidate.engine != baseline.engine
         || candidate.shader_sources != baseline.shader_sources
         || candidate.module_versions != baseline.module_versions
@@ -1647,7 +1679,7 @@ pub fn validate_project_edit(
         .root
         .nodes
         .iter()
-        .filter(|n| n.module == "custom.rust.update")
+        .filter(|n| registry.script_mode(&n.module) == Some(ScriptMode::Update))
         .filter_map(|n| n.params.get("source_id").and_then(Value::as_str))
         .collect::<BTreeSet<_>>();
     if let Some(game) = &baseline.game {
@@ -1656,7 +1688,7 @@ pub fn validate_project_edit(
                 .stages
                 .iter()
                 .flat_map(|s| &s.nodes)
-                .filter(|n| n.module == "custom.rust.update")
+                .filter(|n| registry.script_mode(&n.module) == Some(ScriptMode::Update))
                 .filter_map(|n| n.params.get("source_id").and_then(Value::as_str)),
         );
     }
@@ -1705,6 +1737,7 @@ mod tests {
             requires_components,
         };
         ModuleDescriptor {
+            roles: vec![],
             id: "fixture.network".into(),
             label: "Network schema fixture".into(),
             description: "No multiplayer implementation".into(),
@@ -2411,6 +2444,7 @@ mod tests {
         registry
             .register_renderer(
                 ModuleDescriptor {
+                    roles: vec![],
                     id: "test.policy_renderer".into(),
                     label: "Policy renderer".into(),
                     description: "Portable validation fixture".into(),
@@ -2516,7 +2550,7 @@ mod tests {
         let mut baseline = demo_document(WorldKind::Objects);
         baseline.root.nodes.push(crate::make_node(
             "update",
-            "custom.rust.update",
+            crate::builtin_contracts::SCRIPT_UPDATE_ID,
             "Gameplay",
             [0.0, 0.0],
             json!({"source_id":"update"}),

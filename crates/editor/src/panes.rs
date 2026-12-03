@@ -1514,7 +1514,7 @@ pub fn participating_modules_panel(
     registry: &ModuleRegistry,
 ) {
     ui.heading("Participating Modules");
-    for module in module_engine_core::effective_modules(document) {
+    for module in module_engine_core::effective_modules_with_registry(document, registry) {
         ui.push_id(&module, |ui| {
             if let Some(descriptor) = registry.descriptor(&module) {
                 ui.collapsing(&descriptor.label, |ui| {

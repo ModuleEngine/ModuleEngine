@@ -7,8 +7,8 @@ use crate::{
 };
 use eframe::egui::{self, Color32, RichText, Vec2};
 use module_engine_core::{
-    Camera, ControlCommand, Graph, GraphDocument, ModuleRegistry, Runtime, Severity, WorldKind,
-    make_edge, make_node, node_ports, software3d_graph, validate_graph,
+    Camera, ControlCommand, Graph, GraphDocument, ModuleRegistry, ModuleRole, Runtime, ScriptMode,
+    Severity, WorldKind, make_edge, make_node, node_ports, software3d_graph, validate_graph,
 };
 use module_engine_custom::{
     CodeNodeKind, CommandNodeKind, CommandProgram, CustomProgram, demo_source,
@@ -238,7 +238,7 @@ impl Editor {
             .root
             .nodes
             .iter()
-            .find(|n| n.module == "custom.rust.update")
+            .find(|n| self.registry.script_mode(&n.module) == Some(ScriptMode::Update))
             .and_then(|n| n.params.get("source_id"))
             .and_then(serde_json::Value::as_str)
         {
@@ -505,7 +505,7 @@ impl Editor {
             overview_navigation: None,
             interactive_ui: false,
             game_workbench: {
-                let mut workbench = crate::game_ui::GameWorkbench::default();
+                let mut workbench = crate::game_ui::GameWorkbench::with_modules(registry.clone());
                 workbench.set_gpu_presentation(bridge.clone());
                 workbench
             },
@@ -677,7 +677,7 @@ impl Editor {
             return true;
         }
         self.document.root.nodes.iter().any(|node| {
-            node.module == "custom.rust.update"
+            self.registry.script_mode(&node.module) == Some(ScriptMode::Update)
                 && node
                     .params
                     .get("source_id")
@@ -692,21 +692,16 @@ impl Editor {
             .root
             .nodes
             .iter()
-            .filter(|n| n.module == "custom.rust.update" || n.module == "custom.rust")
-            .filter_map(|n| {
-                n.params
+            .filter_map(|node| {
+                let kind = match self.registry.script_mode(&node.module)? {
+                    ScriptMode::Update => ScriptKind::Update,
+                    ScriptMode::Scalar => ScriptKind::Speed,
+                };
+                let id = node
+                    .params
                     .get("source_id")
-                    .and_then(serde_json::Value::as_str)
-                    .map(|id| {
-                        (
-                            id.to_owned(),
-                            if n.module == "custom.rust.update" {
-                                ScriptKind::Update
-                            } else {
-                                ScriptKind::Speed
-                            },
-                        )
-                    })
+                    .and_then(serde_json::Value::as_str)?;
+                Some((id.to_owned(), kind))
             })
             .collect::<Vec<_>>();
         for (id, kind) in ids {
@@ -914,7 +909,7 @@ impl Editor {
     }
 
     fn poll_candidates(&mut self) {
-        self.scripts.poll(&self.document);
+        self.scripts.poll(&self.document, &self.registry);
         if let Err(error) = self.game_workbench.poll_preparation(&self.document) {
             self.game_preparation_error = Some((error.clone(), error.clone()));
             self.runtime_error = Some(error);
@@ -986,7 +981,7 @@ impl Editor {
             self.rust_edits.remove(&id);
             if self.is_game_source(&id)
                 && !self.document.root.nodes.iter().any(|node| {
-                    node.module.starts_with("custom.rust")
+                    self.registry.script_mode(&node.module).is_some()
                         && node
                             .params
                             .get("source_id")
@@ -1194,9 +1189,10 @@ impl Editor {
             key: &str,
             value: &serde_json::Value,
             keys: &serde_json::Value,
+            registry: &ModuleRegistry,
         ) {
             for node in &mut graph.nodes {
-                if (node.module == "custom.rust" || node.module == "custom.rust.update")
+                if registry.script_mode(&node.module).is_some()
                     && node
                         .params
                         .get("source_id")
@@ -1207,13 +1203,19 @@ impl Editor {
                     node.params["code_layout_keys"] = keys.clone();
                 }
                 if let Some(inner) = &mut node.subgraph {
-                    visit(inner, key, value, keys);
+                    visit(inner, key, value, keys, registry);
                 }
             }
         }
         if let Ok(value) = serde_json::to_value(&self.code_positions) {
             let keys = serde_json::to_value(self.code_layout_keys()).expect("serializable layout");
-            visit(&mut self.document.root, &self.current_source, &value, &keys);
+            visit(
+                &mut self.document.root,
+                &self.current_source,
+                &value,
+                &keys,
+                &self.registry,
+            );
         }
     }
 
@@ -1221,9 +1223,10 @@ impl Editor {
         fn find(
             graph: &Graph,
             key: &str,
+            registry: &ModuleRegistry,
         ) -> Option<(serde_json::Value, Option<serde_json::Value>)> {
             for node in &graph.nodes {
-                if (node.module == "custom.rust" || node.module == "custom.rust.update")
+                if registry.script_mode(&node.module).is_some()
                     && node
                         .params
                         .get("source_id")
@@ -1237,14 +1240,14 @@ impl Editor {
                         .map(|v| (v, node.params.get("code_layout_keys").cloned()));
                 }
                 if let Some(inner) = &node.subgraph
-                    && let Some(value) = find(inner, key)
+                    && let Some(value) = find(inner, key, registry)
                 {
                     return Some(value);
                 }
             }
             None
         }
-        self.code_positions = find(&self.document.root, &self.current_source)
+        self.code_positions = find(&self.document.root, &self.current_source, &self.registry)
             .map(|(positions, keys)| {
                 let positions = serde_json::from_value::<BTreeMap<String, [f32; 2]>>(positions)
                     .unwrap_or_default();
@@ -1391,7 +1394,8 @@ impl Editor {
                     }
                 };
                 self.registry = registry;
-                self.game_workbench = crate::game_ui::GameWorkbench::default();
+                self.game_workbench =
+                    crate::game_ui::GameWorkbench::with_modules(self.registry.clone());
                 self.game_workbench
                     .set_gpu_presentation(self.gpu_bridge.clone());
                 self.game_workbench
@@ -1536,12 +1540,15 @@ impl Editor {
             .descriptor(module)
             .map(|d| d.label.clone())
             .unwrap_or_else(|| module.into());
+        let script_mode = self.registry.script_mode(module);
         let params = match module {
-            "scalar.value" => serde_json::json!({"value":1.0}),
+            _ if self.registry.has_role(module, ModuleRole::ScalarValue) => {
+                serde_json::json!({"value":1.0})
+            }
             "gpu.ssao" => serde_json::json!({"strength":0.8,"enabled":true}),
             "gpu.tonemap" => serde_json::json!({"exposure":1.0,"mode":"aces"}),
             "gpu.fxaa" => serde_json::json!({"enabled":true}),
-            "custom.rust" | "custom.rust.update" => {
+            _ if script_mode.is_some() => {
                 serde_json::json!({"source_id":unused_source_id(&self.document.custom_sources, &format!("custom_{id}"))})
             }
             "gpu.custom" => {
@@ -1610,11 +1617,11 @@ impl Editor {
                 RenderPath::Deferred,
             )));
         }
-        if module == "custom.rust" {
+        if script_mode == Some(ScriptMode::Scalar) {
             let key = node.params["source_id"].as_str().unwrap().to_owned();
             self.document.custom_sources.insert(key, demo_source());
         }
-        if module == "custom.rust.update" {
+        if script_mode == Some(ScriptMode::Update) {
             let key = node.params["source_id"].as_str().unwrap().to_owned();
             self.document
                 .custom_sources
@@ -1673,7 +1680,7 @@ impl Editor {
                         })
                         .collect(),
                     expandable: node.subgraph.is_some()
-                        || node.module.starts_with("custom.rust")
+                        || self.registry.script_mode(&node.module).is_some()
                         || node.module == "gpu.custom",
                     opaque: false,
                 }
@@ -1713,7 +1720,7 @@ impl Editor {
                             self.graph_canvas.home();
                             self.graph_canvas.zoom = if gpu { 0.48 } else { 0.9 };
                             self.graph_canvas.selected = None;
-                        } else if node.module.starts_with("custom.rust")
+                        } else if self.registry.script_mode(&node.module).is_some()
                             && let Some(source) = node
                                 .params
                                 .get("source_id")
@@ -2036,6 +2043,7 @@ impl Editor {
             let speed_source = runtime.world_speed_source();
             match scalar::world_speed_compiled(
                 &self.document,
+                runtime.module_registry(),
                 speed_source.as_deref(),
                 self.time,
                 &|id, time, base| self.scripts.speed(id, time, base),
@@ -2225,8 +2233,9 @@ impl Editor {
             !module.starts_with("gpu.")
                 && !self.registry.is_world_provider(module)
                 && !self.registry.is_renderer(module)
-                && !matches!(module, "viewport.output" | "scene.extract")
-                && !module.starts_with("custom.rust")
+                && !self.registry.has_role(module, ModuleRole::ViewportOutput)
+                && !self.registry.has_role(module, ModuleRole::SceneSource)
+                && self.registry.script_mode(module).is_none()
         }
     }
 
@@ -2923,7 +2932,10 @@ impl Editor {
             if node.module.starts_with("gpu.") {
                 self.gpu_pass_controls(ui, &node);
             }
-            if node.module == "scalar.value" {
+            if self
+                .registry
+                .has_role(&node.module, ModuleRole::ScalarValue)
+            {
                 let mut value = node
                     .params
                     .get("value")
@@ -2948,7 +2960,8 @@ impl Editor {
             if node.subgraph.is_some() && ui.button("Open graph").clicked() {
                 self.engine_actions(vec![CanvasAction::Open(node.id.clone())]);
             }
-            if node.module.starts_with("custom.rust") && ui.button("Edit Rust").clicked() {
+            if self.registry.script_mode(&node.module).is_some() && ui.button("Edit Rust").clicked()
+            {
                 self.engine_actions(vec![CanvasAction::Open(node.id.clone())]);
             }
             if ui
@@ -3806,7 +3819,7 @@ mod tests {
         click_test_panel(&mut editor, &ctx, "Allow compilation", modal);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
         while !editor.scripts.has_active("probe") {
-            editor.scripts.poll(&editor.document);
+            editor.scripts.poll(&editor.document, &editor.registry);
             assert!(
                 !editor.scripts.errors.contains_key("probe"),
                 "{}",
@@ -5808,7 +5821,7 @@ mod tests {
                 "Compilation did not complete"
             );
             std::thread::sleep(std::time::Duration::from_millis(20));
-            editor.scripts.poll(&editor.document);
+            editor.scripts.poll(&editor.document, &editor.registry);
         }
         for id in ["a", "b"] {
             assert_eq!(

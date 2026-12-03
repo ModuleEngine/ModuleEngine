@@ -146,33 +146,31 @@ pub fn new_at_with_controls(
     )
 }
 
-pub fn graphics_only_change(previous: &GraphDocument, document: &GraphDocument) -> bool {
-    comparison_registry().is_some_and(|modules| {
-        let mut previous = previous.clone();
-        let mut document = document.clone();
-        previous.root = connected_root(&previous.root);
-        document.root = connected_root(&document.root);
-        module_engine_host::graphics_only_change(modules, &previous, &document)
-    })
+pub fn graphics_only_change(
+    modules: &ModuleRegistry,
+    previous: &GraphDocument,
+    document: &GraphDocument,
+) -> bool {
+    let mut previous = previous.clone();
+    let mut document = document.clone();
+    previous.root = connected_root(&previous.root, modules);
+    document.root = connected_root(&document.root, modules);
+    module_engine_host::graphics_only_change(modules, &previous, &document)
 }
-pub fn engine_structure_eq(previous: &Graph, graph: &Graph) -> bool {
-    if previous.execution_eq(graph) {
-        return true;
-    }
-    comparison_registry().is_some_and(|modules| {
-        module_engine_host::engine_structure_eq(
+pub fn engine_structure_eq(modules: &ModuleRegistry, previous: &Graph, graph: &Graph) -> bool {
+    previous.execution_eq_with_registry(graph, modules)
+        || module_engine_host::engine_structure_eq(
             modules,
-            &connected_root(previous),
-            &connected_root(graph),
+            &connected_root(previous, modules),
+            &connected_root(graph, modules),
         )
-    })
 }
-fn connected_root(graph: &Graph) -> Graph {
+fn connected_root(graph: &Graph, modules: &ModuleRegistry) -> Graph {
     let mut active = std::collections::BTreeSet::new();
     let mut pending = graph
         .nodes
         .iter()
-        .filter(|node| node.module == "viewport.output")
+        .filter(|node| modules.has_role(&node.module, ModuleRole::ViewportOutput))
         .map(|node| node.id.clone())
         .collect::<Vec<_>>();
     while let Some(id) = pending.pop() {
@@ -193,7 +191,7 @@ fn connected_root(graph: &Graph) -> Graph {
         .retain(|edge| active.contains(&edge.from_node) && active.contains(&edge.to_node));
     connected
 }
-fn comparison_registry() -> Option<&'static ModuleRegistry> {
+pub(super) fn comparison_registry() -> Option<&'static ModuleRegistry> {
     static MODULES: std::sync::OnceLock<Result<ModuleRegistry, String>> =
         std::sync::OnceLock::new();
     MODULES.get_or_init(crate::host::registry).as_ref().ok()
@@ -303,8 +301,12 @@ mod world_selection_tests {
         );
         let mut active_only = document.clone();
         active_only.root.nodes.retain(|node| node.id != "archived");
-        assert!(engine_structure_eq(&document.root, &active_only.root));
-        assert!(graphics_only_change(&document, &active_only));
+        assert!(engine_structure_eq(
+            &modules,
+            &document.root,
+            &active_only.root
+        ));
+        assert!(graphics_only_change(&modules, &document, &active_only));
         document
             .root
             .nodes

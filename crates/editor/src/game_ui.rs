@@ -181,6 +181,7 @@ struct TemplateDraft {
 }
 
 pub struct GameWorkbench {
+    modules: ModuleRegistry,
     // Code outlives Stop; mutable script instances and Game actors do not.
     programs: Arc<CompiledProgramStore>,
     pub host: Option<GameHost>,
@@ -271,7 +272,17 @@ pub struct GameWorkbench {
 }
 impl Default for GameWorkbench {
     fn default() -> Self {
+        Self::with_modules(
+            game_host::comparison_registry()
+                .cloned()
+                .unwrap_or_default(),
+        )
+    }
+}
+impl GameWorkbench {
+    pub(super) fn with_modules(modules: ModuleRegistry) -> Self {
         Self {
+            modules,
             programs: Arc::default(),
             host: None,
             game_document: None,
@@ -701,7 +712,9 @@ impl GameWorkbench {
         // Deferred GPU preparation can recover an external include without a
         // new UI command. Its accepted snapshot is the authoritative result.
         if let Some(candidate) = &self.worker_rejected_document
-            && snapshot.accepted_document.execution_eq(candidate)
+            && snapshot
+                .accepted_document
+                .execution_eq_with_registry(candidate, &self.modules)
             && snapshot.preparation_error.is_none()
         {
             self.game_document = Some((**candidate).clone());
@@ -774,11 +787,9 @@ impl GameWorkbench {
             return Ok(());
         }
         let mut first_error = self.poll_host_preparation(document, false).err();
-        if self
-            .rejected_game
-            .as_ref()
-            .is_some_and(|(failed, _, _)| !failed.execution_eq(document))
-        {
+        if self.rejected_game.as_ref().is_some_and(|(failed, _, _)| {
+            !failed.execution_eq_with_registry(document, &self.modules)
+        }) {
             self.rejected_game = None;
             self.rejected_game_dependencies = None;
             self.game_activity = None;
@@ -796,7 +807,9 @@ impl GameWorkbench {
             if self
                 .rejected_preview
                 .as_ref()
-                .is_some_and(|(failed, _, _)| !failed.execution_eq(&preview))
+                .is_some_and(|(failed, _, _)| {
+                    !failed.execution_eq_with_registry(&preview, &self.modules)
+                })
             {
                 self.rejected_preview = None;
                 self.rejected_preview_dependencies = None;
@@ -867,8 +880,8 @@ impl GameWorkbench {
                         .is_some_and(|accepted| accepted != document))
                 && (self.play_session
                     || self.game_document.as_ref().is_some_and(|accepted| {
-                        accepted.execution_eq(document)
-                            || game_host::graphics_only_change(accepted, document)
+                        accepted.execution_eq_with_registry(document, &self.modules)
+                            || game_host::graphics_only_change(&self.modules, accepted, document)
                     }))
             {
                 self.queue_worker_document(document, false);
@@ -883,8 +896,8 @@ impl GameWorkbench {
             // before ensure has installed its separate source-world copy.
             if !self.play_session
                 && self.game_document.as_ref().is_none_or(|accepted| {
-                    !accepted.execution_eq(document)
-                        && !game_host::graphics_only_change(accepted, document)
+                    !accepted.execution_eq_with_registry(document, &self.modules)
+                        && !game_host::graphics_only_change(&self.modules, accepted, document)
                 })
             {
                 return Ok(());
@@ -925,7 +938,11 @@ impl GameWorkbench {
         };
         // The request already resolved the provider in the selected Engine.
         // Its execution document and Engine context own the completion.
-        if current_context.as_ref() != Some(&job.context) || !job.document.execution_eq(document) {
+        if current_context.as_ref() != Some(&job.context)
+            || !job
+                .document
+                .execution_eq_with_registry(document, &self.modules)
+        {
             job.progress
                 .succeed("Request superseded by a new configuration; previous result preserved");
             retire_in_background(result);
@@ -1002,7 +1019,7 @@ impl GameWorkbench {
         };
         if let Some((failed, failed_context, error)) = failed
             && failed_context == &context
-            && failed.execution_eq(document)
+            && failed.execution_eq_with_registry(document, &self.modules)
             && !(if preview {
                 &mut self.rejected_preview_dependencies
             } else {
@@ -1129,7 +1146,7 @@ impl GameWorkbench {
                 return Ok(());
             }
             let structure_changed = self.game_document.as_ref().is_some_and(|previous| {
-                !game_host::engine_structure_eq(&previous.root, &candidate.root)
+                !game_host::engine_structure_eq(&self.modules, &previous.root, &candidate.root)
                     || previous.game.as_ref().map(|game| &game.execution)
                         != candidate.game.as_ref().map(|game| &game.execution)
             });
@@ -1138,8 +1155,8 @@ impl GameWorkbench {
             }
             if !self.play_session {
                 let authoring = self.game_document.as_ref().is_some_and(|previous| {
-                    !previous.execution_eq(&candidate)
-                        && !game_host::graphics_only_change(previous, &candidate)
+                    !previous.execution_eq_with_registry(&candidate, &self.modules)
+                        && !game_host::graphics_only_change(&self.modules, previous, &candidate)
                 });
                 self.queue_worker_document(&candidate, authoring);
             }
@@ -1182,7 +1199,11 @@ impl GameWorkbench {
             if !preview && self.play_session {
                 if baseline.as_ref().is_some_and(|previous| {
                     host.session.world_kind() != kind
-                        || !game_host::engine_structure_eq(&previous.root, &candidate.root)
+                        || !game_host::engine_structure_eq(
+                            &self.modules,
+                            &previous.root,
+                            &candidate.root,
+                        )
                         || previous.game.as_ref().map(|game| &game.execution)
                             != candidate.game.as_ref().map(|game| &game.execution)
                 }) {
@@ -1203,15 +1224,20 @@ impl GameWorkbench {
                 if previous == candidate.as_ref() {
                     return Ok(());
                 }
-                if previous.execution_eq(&candidate) {
+                if previous.execution_eq_with_registry(&candidate, &self.modules) {
                     host.sync_document(&candidate)?;
-                } else if game_host::graphics_only_change(previous, &candidate) {
+                } else if game_host::graphics_only_change(&self.modules, previous, &candidate) {
                     host.sync_document_deferred(&candidate)?;
-                    if !host.accepted_document().execution_eq(&candidate) {
+                    if !host
+                        .accepted_document()
+                        .execution_eq_with_registry(&candidate, &self.modules)
+                    {
                         return Ok(());
                     }
                 } else {
-                    let structure_changed = !previous.root.execution_eq(&candidate.root)
+                    let structure_changed = !previous
+                        .root
+                        .execution_eq_with_registry(&candidate.root, &self.modules)
                         || previous.shader_sources != candidate.shader_sources
                         || previous.game.as_ref().map(|game| &game.execution)
                             != candidate.game.as_ref().map(|game| &game.execution);
@@ -1413,10 +1439,9 @@ impl GameWorkbench {
                 return Ok(());
             }
             if host.session.world_kind() == kind
-                && self
-                    .game_document
-                    .as_ref()
-                    .is_some_and(|previous| previous.execution_eq(document))
+                && self.game_document.as_ref().is_some_and(|previous| {
+                    previous.execution_eq_with_registry(document, &self.modules)
+                })
             {
                 host.sync_document(document)?;
                 self.game_document = Some(document.clone());
@@ -1424,7 +1449,9 @@ impl GameWorkbench {
             }
             let structure_changed = host.session.world_kind() != kind
                 || self.game_document.as_ref().is_some_and(|previous| {
-                    !previous.root.execution_eq(&document.root)
+                    !previous
+                        .root
+                        .execution_eq_with_registry(&document.root, &self.modules)
                         || previous.shader_sources != document.shader_sources
                         || previous.game.as_ref().map(|game| &game.execution)
                             != document.game.as_ref().map(|game| &game.execution)

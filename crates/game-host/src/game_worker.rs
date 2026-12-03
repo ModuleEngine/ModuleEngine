@@ -1158,7 +1158,7 @@ impl Actor {
             self.host.sync_document_deferred(&document)
         };
         match result {
-            Ok(()) if self.host.accepted_document().execution_eq(&document) => {
+            Ok(()) if self.host.accepted_execution_eq(&document) => {
                 self.preparation_error = None;
                 self.document = None;
                 if authoring && let Some(target) = self.host.frame_target() {
