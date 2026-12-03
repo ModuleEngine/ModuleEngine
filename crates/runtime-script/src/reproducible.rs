@@ -1,7 +1,7 @@
 use crate::{ScriptCompiler, ScriptError, cargo_target_argument};
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
     process::Command,
@@ -57,6 +57,48 @@ fn copy_sources(source: &Path, destination: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Let Cargo apply its normal configuration and target precedence from the
+/// existing worker cwd. Build scripts receive the effective flags as an
+/// encoded string, including flags from target tables and the global config.
+pub(crate) fn prepare_flag_probe(
+    command: &mut Command,
+    target: &Path,
+) -> Result<PathBuf, ScriptError> {
+    let probe = target.join("flag-probe");
+    let manifest = probe.join("Cargo.toml");
+    let probe_target = cargo_target_argument(&probe.join("target"));
+    let setup =
+        |error: io::Error| ScriptError::Setup(format!("Prepare Cargo flag selection: {error}"));
+    fs::create_dir(&probe).map_err(setup)?;
+    fs::write(
+        &manifest,
+        "[package]\nname = \"module_engine_export_flags\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[lib]\npath = \"lib.rs\"\n",
+    ).map_err(setup)?;
+    fs::write(
+        probe.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname = \"module_engine_export_flags\"\nversion = \"0.0.0\"\n",
+    )
+    .map_err(setup)?;
+    fs::write(probe.join("lib.rs"), "").map_err(setup)?;
+    fs::write(
+        probe.join("build.rs"),
+        r#"fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    let flags = std::env::var_os("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("resolved-rustflags");
+    std::fs::write(output, flags.as_encoded_bytes()).expect("write resolved Cargo flags");
+}
+"#,
+    )
+    .map_err(setup)?;
+    command
+        .args(["check", "--offline", "--locked", "--manifest-path"])
+        .arg(cargo_target_argument(&manifest))
+        .env("CARGO_TARGET_DIR", &probe_target)
+        .env("CARGO_BUILD_BUILD_DIR", &probe_target);
+    Ok(probe.join("resolved-rustflags"))
+}
+
 pub(crate) fn configure(
     command: &mut Command,
     compiler: &ScriptCompiler,
@@ -64,8 +106,12 @@ pub(crate) fn configure(
     sdk: &Path,
     workspace: &Path,
     target: &Path,
+    configured: &str,
 ) {
-    let mut flags = inherited_flags(host);
+    let mut flags = Vec::new();
+    if !configured.is_empty() {
+        flags.push(OsString::from(configured));
+    }
     flags.extend(["-Ccodegen-units=1", "-Cdebuginfo=0", "-Cstrip=debuginfo"].map(OsString::from));
     if host.ends_with("-msvc") {
         flags.extend(["-Clink-arg=/Brepro", "-Clink-arg=/DEBUG:NONE"].map(OsString::from));
@@ -95,25 +141,10 @@ pub(crate) fn configure(
     }
 
     command
-        .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"))
+        .env("CARGO_ENCODED_RUSTFLAGS", flags.join(OsStr::new("\x1f")))
         .env("CARGO_PROFILE_DEV_DEBUG", "0")
         .env("CARGO_PROFILE_DEV_CODEGEN_UNITS", "1")
         .env("CARGO_BUILD_BUILD_DIR", cargo_target_argument(target));
-}
-
-fn inherited_flags(host: &str) -> Vec<OsString> {
-    // Cargo's encoded variant preserves flags containing spaces.
-    if let Some(flags) = env::var_os("CARGO_ENCODED_RUSTFLAGS") {
-        return vec![flags];
-    }
-    let target = host.to_ascii_uppercase().replace('-', "_");
-    env::var("RUSTFLAGS")
-        .or_else(|_| env::var(format!("CARGO_TARGET_{target}_RUSTFLAGS")))
-        .or_else(|_| env::var("CARGO_BUILD_RUSTFLAGS"))
-        .unwrap_or_default()
-        .split_whitespace()
-        .map(OsString::from)
-        .collect()
 }
 
 fn remap(flags: &mut Vec<OsString>, path: &Path, logical: &str) {
