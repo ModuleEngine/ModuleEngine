@@ -33,6 +33,21 @@ pub(crate) fn stage_sdk(root: &Path, workspace: &Path) -> Result<(), ScriptError
     // Give the selected Core a constant relative location in each private build.
     copy_sources(&source.join("src"), &destination.join("src")).map_err(setup)?;
     fs::copy(source.join("Cargo.toml"), destination.join("Cargo.toml")).map_err(setup)?;
+    // The selected SDK can declare Rust modules relative to its crate root.
+    for entry in fs::read_dir(&source).map_err(setup)? {
+        let entry = entry.map_err(setup)?;
+        let path = entry.path();
+        if path.extension() != Some(OsStr::new("rs")) {
+            continue;
+        }
+        if !entry.file_type().map_err(setup)?.is_file() {
+            return Err(ScriptError::Setup(format!(
+                "Unsupported SDK source entry {}",
+                path.display()
+            )));
+        }
+        fs::copy(&path, destination.join(entry.file_name())).map_err(setup)?;
+    }
     fs::write(sdk.join("Cargo.toml"), manifest).map_err(setup)?;
     Ok(())
 }
@@ -162,5 +177,55 @@ fn remap(flags: &mut Vec<OsString>, path: &Path, logical: &str) {
     #[cfg(windows)]
     if let Some(path) = native.to_str() {
         flags.push(format!("--remap-path-prefix={}={logical}", path.replace('\\', "/")).into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_sdk_preserves_crate_root_rust_modules() {
+        let fixture = crate::TestArtifactGuard::new(&env::temp_dir(), "export-sdk-root").unwrap();
+        let root = fixture.path().join("source");
+        let core = root.join("crates/engine-core");
+        let worker = fixture.path().join("worker");
+        fs::create_dir_all(core.join("src")).unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace.package]\nversion=\"0.4.0\"\n",
+        )
+        .unwrap();
+        fs::write(
+            core.join("Cargo.toml"),
+            "[package]\nname=\"module-engine-core\"\n",
+        )
+        .unwrap();
+        fs::write(
+            core.join("src/lib.rs"),
+            "#[path = \"../builtin_contracts.rs\"]\nmod builtin_contracts;",
+        )
+        .unwrap();
+        fs::write(
+            core.join("builtin_contracts.rs"),
+            "pub const VERSION: u32 = 1;",
+        )
+        .unwrap();
+        fs::write(core.join("README.md"), "authoring notes").unwrap();
+        stage_sdk(&root, &worker).unwrap();
+
+        let staged = worker.join("sdk/crates/engine-core");
+        for relative in ["Cargo.toml", "src/lib.rs", "builtin_contracts.rs"] {
+            assert_eq!(
+                fs::read(core.join(relative)).unwrap(),
+                fs::read(staged.join(relative)).unwrap()
+            );
+        }
+        assert!(!staged.join("README.md").exists());
+
+        // A source workspace from before the new declaration still stages.
+        fs::remove_file(core.join("builtin_contracts.rs")).unwrap();
+        fs::write(core.join("src/lib.rs"), "").unwrap();
+        stage_sdk(&root, &fixture.path().join("legacy-worker")).unwrap();
     }
 }

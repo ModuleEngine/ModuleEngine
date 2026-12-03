@@ -299,7 +299,11 @@ fn prepared_model_validation_keeps_last_good_graph_preview_and_headless_skips_mo
 
 #[test]
 fn corrupt_environment_keeps_the_last_accepted_editor_preview() {
-    let fixture = Fixture::new_for_renderer(false, "render.vulkan");
+    let fixture = Fixture::new_for_renderer(
+        false,
+        "render.test_environment",
+        vec![ModuleRole::RenderComponents],
+    );
     let mut host = fixture.host();
     let mut accepted = fixture.document.clone();
     let environment = json!({
@@ -783,10 +787,10 @@ pub(crate) struct Fixture {
 }
 impl Fixture {
     pub(crate) fn new(custom_world: bool) -> Self {
-        Self::new_for_renderer(custom_world, "render.test_cpu")
+        Self::new_for_renderer(custom_world, "render.test_cpu", vec![])
     }
 
-    fn new_for_renderer(custom_world: bool, renderer_id: &str) -> Self {
+    fn new_for_renderer(custom_world: bool, renderer_id: &str, roles: Vec<ModuleRole>) -> Self {
         let root = std::env::temp_dir().join(format!(
             "ModuleEngine neutral host {} {}",
             std::process::id(),
@@ -802,7 +806,7 @@ impl Fixture {
         modules
             .register_renderer_with_adapter(
                 ModuleDescriptor {
-                    roles: vec![],
+                    roles,
                     id: renderer_id.into(),
                     label: "Independent CPU renderer".into(),
                     description: "Native test source".into(),
