@@ -410,7 +410,10 @@ impl NativeEditorBenchmark {
         }
         self.finished = true;
         let document_unchanged = self.editor.document == self.original;
-        let execution_unchanged = self.editor.document.execution_eq(&self.original);
+        let execution_unchanged = self
+            .editor
+            .document
+            .execution_eq_with_registry(&self.original, &self.editor.registry);
         let project_file_unchanged =
             std::fs::read(&self.project_path).is_ok_and(|bytes| bytes == self.project_bytes);
         let complete = self.measured == [MEASURED_FRAMES; 2] && interrupted.is_none();

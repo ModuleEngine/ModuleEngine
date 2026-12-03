@@ -956,6 +956,9 @@ mod tests {
         let mut alias = registry.descriptor(SCRIPT_SCALAR_ID).unwrap().clone();
         alias.id = "fixture.script-source".into();
         registry.register_module(alias).unwrap();
+        let adapter = Metadata {
+            revision: Arc::new(AtomicU64::new(0)),
+        };
         let child = &mut node.subgraph.as_mut().unwrap().nodes[0];
         child.module = "fixture.script-source".into();
         let baseline = node.clone();
@@ -968,13 +971,13 @@ mod tests {
                 .execution_eq_with_registry(node.subgraph.as_ref().unwrap(), &registry)
         );
         assert_eq!(
-            DefaultRendererAdapter.configuration_key_with_registry(&baseline, &document, &registry),
-            DefaultRendererAdapter.configuration_key_with_registry(&node, &document, &registry)
+            adapter.configuration_key_with_registry(&baseline, &document, &registry),
+            adapter.configuration_key_with_registry(&node, &document, &registry)
         );
         node.subgraph.as_mut().unwrap().nodes[0].params["source_id"] = json!("semantic-edit");
         assert_ne!(
-            DefaultRendererAdapter.configuration_key_with_registry(&baseline, &document, &registry),
-            DefaultRendererAdapter.configuration_key_with_registry(&node, &document, &registry)
+            adapter.configuration_key_with_registry(&baseline, &document, &registry),
+            adapter.configuration_key_with_registry(&node, &document, &registry)
         );
     }
 

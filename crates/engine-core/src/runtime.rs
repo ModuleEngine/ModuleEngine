@@ -244,7 +244,13 @@ impl Runtime {
             if registry.is_world_provider(&node.module) || registry.is_renderer(&node.module) {
                 continue;
             }
-            let descriptor = registry.descriptor(&node.module).expect("validated module");
+            let unsupported = || {
+                route_error(format!(
+                    "Active module '{}' has no supported execution route",
+                    node.module
+                ))
+            };
+            let descriptor = registry.descriptor(&node.module).ok_or_else(&unsupported)?;
             if descriptor.has_role(ModuleRole::SceneSource)
                 || descriptor.has_role(ModuleRole::ViewportOutput)
             {
@@ -258,10 +264,7 @@ impl Runtime {
             } else if descriptor.has_role(ModuleRole::ClockTime) {
                 &[]
             } else {
-                return Err(route_error(format!(
-                    "Active module '{}' has no supported execution route",
-                    node.module
-                )));
+                return Err(unsupported());
             };
             if node.subgraph.is_some() {
                 return Err(route_error(if script_mode == Some(ScriptMode::Update) {
@@ -766,6 +769,11 @@ impl Runtime {
     /// Selected world node ID; useful for graph-driven host scalar evaluation.
     pub fn world_node_id(&self) -> &str {
         &self.world_node_id
+    }
+
+    /// The installed catalog used to validate this executable graph.
+    pub fn module_registry(&self) -> &ModuleRegistry {
+        &self.registry
     }
 
     /// Upstream node connected to speed, or None if the host should use its

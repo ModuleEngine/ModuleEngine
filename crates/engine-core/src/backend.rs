@@ -112,9 +112,11 @@ pub trait RendererAdapter: Send + Sync {
         &self,
         node: &Node,
         document: &GraphDocument,
-        _registry: &ModuleRegistry,
+        registry: &ModuleRegistry,
     ) -> Value {
-        self.configuration_key(node, document)
+        let mut node = node.clone();
+        strip_script_layout(&mut node, registry);
+        self.configuration_key(&node, document)
     }
 
     fn dependency_revision(
@@ -154,45 +156,38 @@ pub trait RendererAdapter: Send + Sync {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DefaultRendererAdapter;
-impl RendererAdapter for DefaultRendererAdapter {
-    fn configuration_key_with_registry(
-        &self,
-        node: &Node,
-        document: &GraphDocument,
-        registry: &ModuleRegistry,
-    ) -> Value {
-        json!({
-            "node": renderer_node_configuration_with_registry(node, registry),
-            "shader_sources": document.shader_sources
-        })
-    }
-}
+impl RendererAdapter for DefaultRendererAdapter {}
 
 /// Executable node JSON with exactly the graph presentation exclusions used by
 /// Graph::execution_eq, shared by source renderer adapters.
 pub fn renderer_node_configuration(node: &Node) -> Value {
-    renderer_node_configuration_with_registry(node, ModuleRegistry::builtin_ref())
-}
-
-pub fn renderer_node_configuration_with_registry(node: &Node, registry: &ModuleRegistry) -> Value {
-    fn normalize(node: &mut Node, registry: &ModuleRegistry) {
+    fn normalize_canvas(node: &mut Node) {
         node.label.clear();
         node.position = [0.; 2];
-        if registry.script_mode(&node.module).is_some()
-            && let Some(params) = node.params.as_object_mut()
-        {
-            params.remove("code_layout");
-            params.remove("code_layout_keys");
-        }
         if let Some(graph) = &mut node.subgraph {
             for child in &mut graph.nodes {
-                normalize(child, registry);
+                normalize_canvas(child);
             }
         }
     }
     let mut node = node.clone();
-    normalize(&mut node, registry);
+    strip_script_layout(&mut node, ModuleRegistry::builtin_ref());
+    normalize_canvas(&mut node);
     serde_json::to_value(node).expect("Node contains portable JSON")
+}
+
+fn strip_script_layout(node: &mut Node, registry: &ModuleRegistry) {
+    if registry.script_mode(&node.module).is_some()
+        && let Some(params) = node.params.as_object_mut()
+    {
+        params.remove("code_layout");
+        params.remove("code_layout_keys");
+    }
+    if let Some(graph) = &mut node.subgraph {
+        for child in &mut graph.nodes {
+            strip_script_layout(child, registry);
+        }
+    }
 }
 
 fn reject_unsupported_controls(controls: &RenderOverrides) -> Result<(), RendererError> {
@@ -333,15 +328,6 @@ pub struct SoftwareRenderer;
 
 pub(crate) struct SoftwareRendererAdapter;
 impl RendererAdapter for SoftwareRendererAdapter {
-    fn configuration_key_with_registry(
-        &self,
-        node: &Node,
-        document: &GraphDocument,
-        registry: &ModuleRegistry,
-    ) -> Value {
-        DefaultRendererAdapter.configuration_key_with_registry(node, document, registry)
-    }
-
     fn validate_controls(
         &self,
         node: &Node,

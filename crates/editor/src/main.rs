@@ -64,7 +64,7 @@ mod verification;
 mod workspace_files;
 
 use module_engine_core::{
-    Camera, ControlCommand, Frame, GraphDocument, Runtime, ScriptContext, WorldKind,
+    Camera, ControlCommand, Frame, GraphDocument, Runtime, ScriptContext, ScriptMode, WorldKind,
 };
 #[cfg(any(test, feature = "verification"))]
 use module_engine_core::{ModuleRegistry, demo_document};
@@ -753,6 +753,7 @@ fn run() -> Result<(), String> {
             )?;
             scalar::world_speed_compiled(
                 &document,
+                runtime.module_registry(),
                 runtime.world_speed_source().as_deref(),
                 0.0,
                 &|id, time, base| compiled_speed(&scripts, id, time, base, &document),
@@ -1023,10 +1024,13 @@ fn advance_at(
         let time = frame as f64 / 60.0;
         runtime.begin_frame();
         runtime.apply_project_settings(time)?;
-        let speed =
-            scalar::world_speed_compiled(document, source.as_deref(), time, &|id, time, base| {
-                compiled_speed(&scripts, id, time, base, document)
-            })?;
+        let speed = scalar::world_speed_compiled(
+            document,
+            runtime.module_registry(),
+            source.as_deref(),
+            time,
+            &|id, time, base| compiled_speed(&scripts, id, time, base, document),
+        )?;
         let mut commands = vec![];
         let mut pending_ticks = vec![];
         for source in runtime.command_sources() {
@@ -1125,7 +1129,7 @@ fn prepare_scripts_at(
             continue;
         }
         if let Some(node) = document.root.nodes.iter().find(|n| n.id == id) {
-            if node.module == "custom.rust"
+            if runtime.module_registry().script_mode(&node.module) == Some(ScriptMode::Scalar)
                 && let Some(key) = node
                     .params
                     .get("source_id")

@@ -601,7 +601,9 @@ impl PreviewBuilder {
         if self.pending.is_none() {
             if self.rejected.as_mut().is_some_and(|attempt| {
                 attempt.backend_root != backend_root
-                    || !attempt.document.execution_eq(document)
+                    || !attempt
+                        .document
+                        .execution_eq_with_registry(document, registry)
                     || attempt.dependencies.changed(document, backend_root)
             }) {
                 self.request_at(document, registry, backend_root);
@@ -615,7 +617,11 @@ impl PreviewBuilder {
             Err(_) => Err("Renderer build thread ended without a result".into()),
         };
         let candidate = self.pending.take().unwrap();
-        if !candidate.document.execution_eq(document) || candidate.backend_root != backend_root {
+        if !candidate
+            .document
+            .execution_eq_with_registry(document, registry)
+            || candidate.backend_root != backend_root
+        {
             let _ = spawn_job(move |_| drop(result));
             self.latest = None;
             self.request_at(document, registry, backend_root);
@@ -874,8 +880,22 @@ mod tests {
     #[test]
     fn completed_preview_survives_layout_edits_but_rejects_runtime_edits() {
         for layout_only in [true, false] {
-            let document = demo_document(WorldKind::Objects);
-            let registry = ModuleRegistry::builtin();
+            let mut document = demo_document(WorldKind::Objects);
+            let mut registry = ModuleRegistry::builtin();
+            let speed = document
+                .root
+                .nodes
+                .iter_mut()
+                .find(|node| node.id == "speed")
+                .unwrap();
+            let mut descriptor = registry.descriptor(&speed.module).unwrap().clone();
+            descriptor.id = "fixture.preview-script".into();
+            speed.module.clone_from(&descriptor.id);
+            registry.register_module(descriptor).unwrap();
+            document.module_versions.insert(
+                speed.module.clone(),
+                registry.module_version(&speed.module).unwrap().into(),
+            );
             let runtime = Runtime::from_document(&document, &registry).unwrap();
             let (sender, receiver) = mpsc::channel();
             sender.send(Ok(runtime)).unwrap();
@@ -891,7 +911,14 @@ mod tests {
                 receiver: receiver.into(),
             });
             let mut edited = document;
+            let speed = edited
+                .root
+                .nodes
+                .iter_mut()
+                .find(|node| node.id == "speed")
+                .unwrap();
             if layout_only {
+                speed.params["code_layout"] = serde_json::json!({"start":[1,2]});
                 edited.root.nodes[0].position = [420., 210.];
                 edited.root.nodes[0].label.push_str(" renamed");
             } else {
