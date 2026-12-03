@@ -58,6 +58,12 @@
     "snapshot_artifacts": ["outputs/verification"],
     "steps": [["python", "-B", "scripts/verify.py", "--profile", "export-reproducibility", "--output-root", "outputs/verification"]]
   },
+  "software3d-parity": {
+    "group": "gpu",
+    "timeout_seconds": 3600,
+    "artifacts": ["software3d/objects-3d.png", "software3d/ecs-3d.png", "software3d/objects-world.json", "software3d/ecs-world.json", "software3d/report.json"],
+    "steps": [["cargo", "run", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--", "--self-check", "{artifacts}/software3d"]]
+  },
   "module-parity": {
     "group": "gpu",
     "timeout_seconds": 7200,
