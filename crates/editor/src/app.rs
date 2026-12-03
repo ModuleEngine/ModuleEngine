@@ -5700,13 +5700,28 @@ mod tests {
     }
     #[test]
     fn world_switch_preserves_renderer_and_custom() {
+        module_engine_script::requires_offline_sdk!();
+        let root = project::source_root();
+        let copies = module_engine_script::TestArtifactGuard::new(
+            &root.join(".work/test-temp"),
+            "legacy-world-migration",
+        )
+        .unwrap();
         for (file, initial, target) in [
             ("objects-world.json", WorldKind::Objects, WorldKind::Ecs),
             ("ecs-world.json", WorldKind::Ecs, WorldKind::Objects),
         ] {
-            let path = project::source_root().join("examples").join(file);
+            let path = root.join("examples").join(file);
             let original = std::fs::read(&path).unwrap();
-            let mut document = project::read(&path).unwrap();
+            let migrated = copies.path().join(file);
+            let (_, report) = crate::workspace_files::migrate_copy(
+                &path,
+                &migrated,
+                crate::engine_profiles::ProfileKind::Neutral,
+            )
+            .unwrap();
+            assert_eq!(report.source_schema, 1);
+            let document = project::read(&migrated).unwrap();
             let archived = make_node(
                 "archived-world",
                 ModuleRegistry::builtin()
@@ -5716,10 +5731,10 @@ mod tests {
                 [0., 0.],
                 serde_json::json!({}),
             );
-            document.root.nodes.insert(0, archived.clone());
             let (_sources, mut editor) = isolated_editor(document);
             assert_eq!(editor.runtime.as_ref().unwrap().world_kind(), initial);
             // The wired world still determines the selection before the preview exists.
+            editor.document.root.nodes.insert(0, archived.clone());
             editor.runtime = None;
             let renderer = editor
                 .document
