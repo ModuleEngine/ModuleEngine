@@ -66,9 +66,13 @@ implementations without constructing them. The host uses that exact world and a
 resolve the connected provider's kind from the selected Engine's catalog. A
 disconnected world node can be added or moved without changing that selection.
 The execution document and Engine context identify each pending preparation.
-A completion for a superseded document or context is discarded. The legacy
-editor world selector changes the built-in world node in the graph
-before entering this shared route.
+A completion for a superseded document or context is discarded. The Objects and
+ECS controls resolve the default provider for the requested kind from the
+registry and edit the world node wired to the viewport. The requested provider
+validates the current node parameters before the Editor changes the graph or
+stops Play. The Host compatibility constructor can switch a default Objects or
+ECS route to the requested default. A separately registered provider is selected
+by its graph module ID.
 
 Default ECS gameplay keeps its canonical ECS as the sole mutable owner and never
 constructs a second provider. Registered projection providers are populated from
