@@ -1380,6 +1380,7 @@ mod tests {
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn legacy_game_audio_uses_the_installed_playback_alias_and_host_asset_resolver() {
+        use crate::engine_profiles::{ProfileKind, migration_candidate};
         use module_engine_host_services::{
             AUDIO_SERVICE_ID, HostServiceContext, HostServiceRegistry, WAV_SERVICE_ID,
             install_audio,

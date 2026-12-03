@@ -81,7 +81,7 @@
     "crates/editor/src/engine_profiles.rs": "26d5bdc561f29b99f806127abf9d6931424688947cf2e8c37d92b18bde60bec8",
     "crates/editor/src/g1_verification.rs": "1c8f2e66861416c1df2494137a2a64f5ec033d1920afcbeb28e0f0ce5ccf6624",
     "crates/editor/src/game_host.rs": "5ca1d4e481682efd1d9bbb72c4d74d15076a92d52acb319f0110086e95f49045",
-    "crates/editor/src/game_package.rs": "8cb0cef9e0d240edf0bf5ede26c7ceebffce152010f3fe912314bcf084ec09e9",
+    "crates/editor/src/game_package.rs": "4b51f1e826786c2f7bc851ddb1160ba85c9d01c6c3f5d44a2af478400a78ace1",
     "crates/editor/src/game_templates.rs": "070d2454dafcbdc475723ebe92d2d92ee5bdd8a9df6574fccb2fface3edbaab1",
     "crates/editor/src/game_timing_overlay.rs": "a0ca523bfe34282ad72703676df0d20d2df96ab31acf05fde6600dd96446734b",
     "crates/editor/src/game_ui.rs": "bdc4562bfecb62ea0a16f14dd522601f28b1d939c0f05e9840fc6a877c8cfed9",
