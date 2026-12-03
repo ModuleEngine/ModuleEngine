@@ -819,7 +819,14 @@ pub fn write_team_manifest(
     let mut sdk_files = BTreeMap::new();
     inventory_tree(root, &root.join(".sdk"), &mut sdk_files)?;
     let mut backend_files = BTreeMap::new();
-    for name in ["assets/gpu", "tools/dxc", "players"] {
+    let modules = crate::host::composition_at(root)?.modules;
+    let mut directories = BTreeSet::from(["assets/gpu", "players"]);
+    directories.extend(
+        crate::runtime_delivery::team_tools(document, &modules)
+            .into_iter()
+            .map(|tool| tool.directory),
+    );
+    for name in directories {
         inventory_tree(root, &root.join(name), &mut backend_files)?;
     }
     for source in document.shader_sources.values() {
@@ -969,349 +976,15 @@ pub fn package_compile_root() -> Result<PathBuf, String> {
     Err("No Team SDK selected".into())
 }
 
-const NATIVE_FILES: &[&str] = &[
-    "crates/engine-core/src/tick_data.rs",
-    "crates/engine-core/src/tick_data_tests.rs",
-    "crates/game-host/examples/r110_arpg.rs",
-    "engine-sdk.json",
-    "assets/engine-contracts/v0.4.0.json",
-    "crates/editor/src/engine_profiles.rs",
-    "crates/editor/src/engine_profile_verification.rs",
-    "crates/runtime-script/src/cleanup.rs",
-    "crates/runtime-script/src/cargo_build.rs",
-    "crates/runtime-script/src/program_store.rs",
-    "crates/runtime-script/src/cache_context.rs",
-    "crates/runtime-script/src/sdk_cache.rs",
-    "crates/runtime-script/src/native_tools.rs",
-    "crates/runtime-script/src/freshness.rs",
-    "crates/runtime-script/src/dep_info.rs",
-    "crates/runtime-script/src/freshness/audited_dependencies.rs",
-    "crates/runtime-script/src/jobs.rs",
-    "crates/engine-core/src/engine_lock.rs",
-    "crates/engine-core/src/presentation.rs",
-    "crates/project-tools/src/engine_profile.rs",
-    "crates/project-tools/src/asset_fields.rs",
-    "crates/project-tools/src/engine_migration.rs",
-    "crates/player/Cargo.toml",
-    "crates/player/build.rs",
-    "crates/player/src/composition.rs",
-    "crates/player/src/install.rs",
-    "crates/player/src/lib.rs",
-    "crates/player/src/main.rs",
-    "crates/player/src/package.rs",
-    "crates/player/src/presentations.rs",
-    "crates/player/src/source_modules.rs",
-    "crates/player/src/ui.rs",
-    "crates/player/src/gpu_presentation.rs",
-    "crates/player/examples/gpu_presentation_check.rs",
-    "crates/game-host/Cargo.toml",
-    "crates/game-host/src/lib.rs",
-    "crates/game-host/src/game_host.rs",
-    "crates/game-host/src/game_worker.rs",
-    "crates/game-host/src/game_wait.rs",
-    "crates/game-host/src/activity.rs",
-    "crates/game-host/src/compat_tests.rs",
-    "crates/game-host/src/test_support.rs",
-    "crates/game-host/src/neutral_tests.rs",
-    "crates/game-host/src/presentation_tests.rs",
-    "crates/host-services/Cargo.toml",
-    "crates/host-services/src/lib.rs",
-    "crates/host-services/src/manifest.rs",
-    "crates/host-services/src/audio.rs",
-    "crates/host-services/src/audio_codec.rs",
-    "crates/host-services/src/persistence.rs",
-    "crates/host-services/src/wav.rs",
-    "crates/host-services/src/audio_output.rs",
-    "crates/editor-composition/Cargo.toml",
-    "crates/editor-composition/src/lib.rs",
-    "crates/editor-composition/tests/support/independent.rs",
-    "crates/render-vulkan/src/window_diagnostic.rs",
-    "crates/native-ui/Cargo.toml",
-    "crates/vendor/egui-ash-renderer/Cargo.toml",
-    "crates/vendor/egui-ash-renderer/LICENSE",
-    "crates/vendor/egui-ash-renderer/src/error.rs",
-    "crates/vendor/egui-ash-renderer/src/lib.rs",
-    "crates/vendor/egui-ash-renderer/src/renderer/allocator/default.rs",
-    "crates/vendor/egui-ash-renderer/src/renderer/allocator/gpu.rs",
-    "crates/vendor/egui-ash-renderer/src/renderer/allocator/vkmem.rs",
-    "crates/vendor/egui-ash-renderer/src/renderer/allocator.rs",
-    "crates/vendor/egui-ash-renderer/src/renderer/vulkan.rs",
-    "crates/vendor/egui-ash-renderer/src/renderer.rs",
-    "crates/vendor/egui-ash-renderer/src/shaders/shader.frag",
-    "crates/vendor/egui-ash-renderer/src/shaders/shader.frag.spv",
-    "crates/vendor/egui-ash-renderer/src/shaders/shader.vert",
-    "crates/vendor/egui-ash-renderer/src/shaders/shader.vert.spv",
-    "crates/vendor/rfd/Cargo.toml",
-    "crates/vendor/rfd/LICENSE",
-    "crates/vendor/rfd/PATCH.md",
-    "crates/vendor/rfd/build.rs",
-    "crates/vendor/rfd/src/backend.rs",
-    "crates/vendor/rfd/src/backend/gtk3.rs",
-    "crates/vendor/rfd/src/backend/gtk3/file_dialog.rs",
-    "crates/vendor/rfd/src/backend/gtk3/file_dialog/dialog_ffi.rs",
-    "crates/vendor/rfd/src/backend/gtk3/gtk_future.rs",
-    "crates/vendor/rfd/src/backend/gtk3/message_dialog.rs",
-    "crates/vendor/rfd/src/backend/gtk3/utils.rs",
-    "crates/vendor/rfd/src/backend/gtk4.rs",
-    "crates/vendor/rfd/src/backend/linux/mod.rs",
-    "crates/vendor/rfd/src/backend/linux/zenity.rs",
-    "crates/vendor/rfd/src/backend/macos.rs",
-    "crates/vendor/rfd/src/backend/macos/file_dialog.rs",
-    "crates/vendor/rfd/src/backend/macos/file_dialog/panel_ffi.rs",
-    "crates/vendor/rfd/src/backend/macos/message_dialog.rs",
-    "crates/vendor/rfd/src/backend/macos/modal_future.rs",
-    "crates/vendor/rfd/src/backend/macos/utils.rs",
-    "crates/vendor/rfd/src/backend/macos/utils/focus_manager.rs",
-    "crates/vendor/rfd/src/backend/macos/utils/policy_manager.rs",
-    "crates/vendor/rfd/src/backend/macos/utils/user_alert.rs",
-    "crates/vendor/rfd/src/backend/wasm.rs",
-    "crates/vendor/rfd/src/backend/wasm/file_dialog.rs",
-    "crates/vendor/rfd/src/backend/wasm/style.css",
-    "crates/vendor/rfd/src/backend/win_cid.rs",
-    "crates/vendor/rfd/src/backend/win_cid/file_dialog.rs",
-    "crates/vendor/rfd/src/backend/win_cid/file_dialog/com.rs",
-    "crates/vendor/rfd/src/backend/win_cid/file_dialog/dialog_ffi.rs",
-    "crates/vendor/rfd/src/backend/win_cid/message_dialog.rs",
-    "crates/vendor/rfd/src/backend/win_cid/utils.rs",
-    "crates/vendor/rfd/src/backend/xdg_desktop_portal.rs",
-    "crates/vendor/rfd/src/backend/xdg_desktop_portal/portal/ffi.rs",
-    "crates/vendor/rfd/src/backend/xdg_desktop_portal/portal/file_dialog.rs",
-    "crates/vendor/rfd/src/backend/xdg_desktop_portal/portal/libdbus.rs",
-    "crates/vendor/rfd/src/backend/xdg_desktop_portal/portal/mod.rs",
-    "crates/vendor/rfd/src/backend/xdg_desktop_portal/window_identifier/LICENSE",
-    "crates/vendor/rfd/src/backend/xdg_desktop_portal/window_identifier/mod.rs",
-    "crates/vendor/rfd/src/backend/xdg_desktop_portal/window_identifier/wayland.rs",
-    "crates/vendor/rfd/src/file_dialog.rs",
-    "crates/vendor/rfd/src/file_handle/mod.rs",
-    "crates/vendor/rfd/src/file_handle/native.rs",
-    "crates/vendor/rfd/src/file_handle/web.rs",
-    "crates/vendor/rfd/src/lib.rs",
-    "crates/vendor/rfd/src/message_dialog.rs",
-    "crates/vendor/rfd/src/oneshot.rs",
-    "crates/native-ui/src/gpu.rs",
-    "crates/native-ui/src/lib.rs",
-    "crates/native-ui/src/offscreen.rs",
-    "crates/native-ui/src/painter.rs",
-    "crates/native-ui/src/sampled.rs",
-    "crates/native-ui/src/shell.rs",
-    "crates/native-ui/src/thin.hlsl",
-    "crates/native-ui/src/thin.rs",
-    "crates/native-ui/src/viewports.rs",
-    "crates/game-ui/Cargo.toml",
-    "crates/game-ui/src/lib.rs",
-    "crates/game-ui/src/authoring.rs",
-    "crates/example-two-arenas/src/authoring.rs",
-    "crates/example-two-arenas/src/verification.rs",
-    "crates/project-g1/src/editor_ui.rs",
-    "crates/project-g1/src/verification.rs",
-    "crates/project-puzzle/src/authoring.rs",
-    "crates/project-puzzle/src/verification.rs",
-    "crates/game-kit/Cargo.toml",
-    "crates/game-kit/src/lib.rs",
-    "crates/game-kit/src/grid.rs",
-    "crates/game-kit/src/history.rs",
-    "crates/game-kit/src/campaign.rs",
-    "crates/game-kit/src/actions.rs",
-    "crates/player/src/native_features.rs",
-    "crates/render-vulkan/src/adapter.rs",
-    "crates/render-vulkan/src/presentation.rs",
-    "crates/render-vulkan/src/retirement.rs",
-    "crates/editor/src/source_modules.rs",
-    "crates/editor/src/engine_overview.rs",
-    "crates/editor/src/render_settings_ui.rs",
-    "crates/editor/src/render_settings_verification.rs",
-    "crates/editor/src/player_settings_verification.rs",
-    "crates/engine-core/src/script_settings.rs",
-    "crates/game-host/src/player_settings.rs",
-    "crates/player/src/script_ui.rs",
-    "crates/player/src/settings_check.rs",
-    "crates/editor/src/editor_ui.rs",
-    "crates/editor/src/inspector_drafts.rs",
-    "crates/editor/src/node_drafts.rs",
-    "crates/editor/src/scene_sources.rs",
-    "crates/editor/src/hierarchy_ui.rs",
-    "crates/editor/src/workspaces.rs",
-    "crates/editor/src/native_windows.rs",
-    "crates/engine-core/src/component_schema.rs",
-    "crates/engine-core/src/composition.rs",
-    "crates/engine-core/src/capabilities.rs",
-    "crates/player/src/capabilities.rs",
-    "crates/editor/src/workspace_files.rs",
-    "crates/editor/src/native_dialogs.rs",
-    "crates/editor/src/editor_workflow.rs",
-    "crates/editor/src/assets_ui.rs",
-    "crates/editor/src/assets_workspace_ui.rs",
-    "crates/editor/src/scene_tools.rs",
-    "crates/editor/src/scene_view_ui.rs",
-    "crates/editor/src/scene_workspace.rs",
-    "crates/editor/src/scene_assets_verification.rs",
-    "crates/editor/src/window_navigation.rs",
-    "crates/editor/src/ui_capture.rs",
-    "crates/editor/src/game_host.rs",
-    "crates/editor/src/game_worker.rs",
-    "crates/editor/src/game_worker_verification.rs",
-    "crates/editor/src/game_ui.rs",
-    "crates/editor/src/game_package.rs",
-    "crates/editor/src/runtime_delivery.rs",
-    "crates/editor/src/game_verification.rs",
-    "crates/editor/src/player.rs",
-    "crates/engine-core/src/game.rs",
-    "crates/engine-core/src/game_contributions.rs",
-    "crates/editor/src/game_templates.rs",
-    "crates/editor/src/puzzle_verification.rs",
-    "crates/editor/src/g1_verification.rs",
-    "crates/project-puzzle/Cargo.toml",
-    "crates/project-puzzle/src/lib.rs",
-    "crates/project-puzzle/src/components.rs",
-    "crates/project-puzzle/src/systems.rs",
-    "crates/project-puzzle/src/project.rs",
-    "crates/project-puzzle/src/tests.rs",
-    "crates/project-puzzle/src/ui.rs",
-    "crates/project-g1/Cargo.toml",
-    "crates/project-g1/src/lib.rs",
-    "crates/project-g1/src/components.rs",
-    "crates/project-g1/src/levels.rs",
-    "crates/project-g1/src/authoring.rs",
-    "crates/project-g1/src/rules.rs",
-    "crates/project-g1/src/ui.rs",
-    "crates/project-g1/src/grid_ui.rs",
-    "crates/project-g1/src/tests.rs",
-    "crates/example-two-arenas/Cargo.toml",
-    "crates/example-two-arenas/src/lib.rs",
-    "crates/example-two-arenas/src/content.rs",
-    "crates/gameplay-arpg/Cargo.toml",
-    "crates/gameplay-arpg/src/lib.rs",
-    "crates/gameplay-arpg/src/components.rs",
-    "crates/gameplay-arpg/src/reusable_contract_tests.rs",
-    "crates/gameplay-arpg/src/events.rs",
-    "crates/gameplay-arpg/src/presentation.rs",
-    "crates/gameplay-arpg/src/project.rs",
-    "crates/gameplay-arpg/src/queries.rs",
-    "crates/gameplay-arpg/src/state.rs",
-    "crates/gameplay-arpg/src/systems.rs",
-    "crates/gameplay-arpg/src/verification.rs",
-    "crates/gameplay-arpg/src/regressions.rs",
-    "crates/gameplay-arpg/src/ui/mod.rs",
-    "crates/gameplay-arpg/src/ui/combat_visuals.rs",
-    "crates/engine-core/src/scenes.rs",
-    "crates/engine-core/src/systems.rs",
-    "crates/engine-content/Cargo.toml",
-    "crates/engine-content/src/animation.rs",
-    "crates/engine-content/src/gltf_clips.rs",
-    "crates/engine-content/src/lib.rs",
-    "crates/engine-content/src/material.rs",
-    "crates/engine-content/src/texture_cache.rs",
-    "crates/runtime-script/src/persistent.rs",
-    "crates/runtime-script/src/worker_stdio.rs",
-    "Cargo.toml",
-    "Cargo.lock",
-    "crates/editor/Cargo.toml",
-    "crates/editor/assets/editor.ico",
-    "crates/editor/src/main.rs",
-    "crates/editor/src/app.rs",
-    "crates/editor/src/host.rs",
-    "crates/editor/src/project.rs",
-    "crates/editor/src/distribution.rs",
-    "crates/editor/src/team_custom_consent.rs",
-    "crates/editor/tests/verification_cli.rs",
-    "crates/editor/src/authoring.rs",
-    "crates/editor/src/activity.rs",
-    "crates/editor/src/editor_benchmark.rs",
-    "crates/editor/src/canvas.rs",
-    "crates/editor/src/dock.rs",
-    "crates/editor/src/panes.rs",
-    "crates/editor/src/properties.rs",
-    "crates/editor/src/layout.rs",
-    "crates/editor/src/panels.rs",
-    "crates/editor/src/post_effect_packages.rs",
-    "crates/editor/src/post_effect_milestone.rs",
-    "crates/editor/src/post_effect_verification.rs",
-    "crates/editor/src/animation_bench.rs",
-    "crates/editor/src/animation_verification.rs",
-    "crates/editor/src/hot_path_bench.rs",
-    "crates/engine-core/src/animation_pose.rs",
-    "crates/engine-core/src/hot_path_probe.rs",
-    "crates/animation-composition/Cargo.toml",
-    "crates/animation-composition/src/lib.rs",
-    "crates/animation-gltf/Cargo.toml",
-    "crates/animation-gltf/src/lib.rs",
-    "crates/editor/src/scalar.rs",
-    "crates/editor/src/verification.rs",
-    "crates/editor/src/settings_verification.rs",
-    "crates/editor/src/material_asset_ui.rs",
-    "crates/editor/src/material_verification.rs",
-    "crates/editor/src/bench/lighting.rs",
-    "crates/editor/src/material_khronos_sha256.txt",
-    "crates/engine-core/Cargo.toml",
-    "crates/engine-core/src/lib.rs",
-    "crates/engine-core/src/world.rs",
-    "crates/engine-core/src/material_asset.rs",
-    "crates/engine-core/src/lighting.rs",
-    "crates/engine-core/src/environment.rs",
-    "crates/engine-core/src/runtime.rs",
-    "crates/engine-core/src/settings.rs",
-    "crates/engine-core/src/backend.rs",
-    "crates/engine-core/src/control.rs",
-    "crates/engine-core/src/physics.rs",
-    "crates/physics-rapier/Cargo.toml",
-    "crates/physics-rapier/src/lib.rs",
-    "crates/physics-rapier/src/schema.rs",
-    "crates/physics-rapier/src/simulation.rs",
-    "crates/physics-rapier/src/queries.rs",
-    "crates/physics-rapier/src/debug_draw.rs",
-    "crates/physics-rapier/src/tests.rs",
-    "crates/physics-rapier/src/acceptance.rs",
-    "crates/engine-core/src/graph.rs",
-    "crates/engine-core/src/registry.rs",
-    "crates/engine-core/src/render.rs",
-    "crates/render-vulkan/Cargo.toml",
-    "crates/render-vulkan/src/lib.rs",
-    "crates/render-vulkan/src/vulkan.rs",
-    "crates/render-vulkan/src/meshlet_probe.rs",
-    "crates/render-vulkan/src/meshlet_probe.hlsl",
-    "crates/editor/src/bench/meshlets.rs",
-    "crates/render-vulkan/src/compiler.rs",
-    "crates/render-vulkan/src/geometry.rs",
-    "crates/render-vulkan/src/graph.rs",
-    "crates/render-vulkan/src/graph_memory.rs",
-    "crates/render-vulkan/src/graph_record.rs",
-    "crates/custom-rust/Cargo.toml",
-    "crates/custom-rust/src/lib.rs",
-    "crates/custom-rust/src/command.rs",
-    "crates/runtime-script/Cargo.toml",
-    "crates/runtime-script/src/lib.rs",
-    "crates/project-tools/Cargo.toml",
-    "crates/project-tools/src/lib.rs",
-    "crates/project-tools/src/assets.rs",
-    "crates/project-tools/src/asset_workspace.rs",
-    "crates/project-tools/src/scene_files.rs",
-    "crates/project-tools/src/history.rs",
-    "crates/project-tools/src/merge.rs",
-    "assets/gpu/forward.hlsl",
-    "assets/gpu/surface_material.hlsli",
-    "assets/gpu/cluster_lights.hlsli",
-    "assets/gpu/cluster_lights.hlsl",
-    "assets/gpu/shadow_depth.hlsl",
-    "assets/gpu/shadow_surface.hlsli",
-    "assets/gpu/environment.hlsli",
-    "assets/gpu/environment_sky.hlsl",
-    "crates/render-vulkan/src/lighting.rs",
-    "crates/render-vulkan/src/environment_bake.rs",
-    "crates/render-vulkan/src/environment_gpu.rs",
-    "crates/render-vulkan/src/shadow_projection.rs",
-    "crates/render-vulkan/src/shadows.rs",
-    "assets/gpu/fullscreen.hlsl",
-    "assets/gpu/depth_normal.hlsl",
-    "assets/gpu/gbuffer.hlsl",
-    "assets/gpu/deferred.hlsl",
-    "assets/gpu/ssao.hlsl",
-    "assets/gpu/tonemap.hlsl",
-    "assets/gpu/fxaa.hlsl",
-    "assets/gpu/color_encode.hlsl",
-    "assets/gpu/custom_compute.hlsl",
-    "assets/gpu/custom_raster.hlsl",
-    "assets/gpu/custom_fullscreen.hlsl",
-];
+include!(concat!(env!("OUT_DIR"), "/native-delivery.rs"));
+
+pub(crate) fn sdk_core_sources() -> impl Iterator<Item = &'static str> {
+    NATIVE_FILES
+        .iter()
+        .copied()
+        .filter(|path| path.starts_with("crates/engine-core/src/"))
+        .chain(SDK_CORE_EXTRA.iter().copied())
+}
 fn native_source_path(path: &str) -> bool {
     matches!(
         path,
@@ -1369,22 +1042,18 @@ fn verify_sdk(root: &Path, m: &PackageManifest) -> Result<(), String> {
     }
     Ok(())
 }
-fn team_backend_requirements(document: &GraphDocument) -> Vec<&'static str> {
+fn team_backend_requirements(
+    document: &GraphDocument,
+    root: &Path,
+) -> Result<Vec<&'static str>, String> {
+    let modules = crate::host::composition_at(root)?.modules;
     let mut files = vec![EDITOR_EXECUTABLE, "toolchain-manifest.json"];
-    if module_engine_core::connected_modules(document).contains("render.vulkan") {
-        if cfg!(windows) {
-            files.extend([
-                "tools/dxc/dxc.exe",
-                "tools/dxc/dxcompiler.dll",
-                "tools/dxc/dxil.dll",
-                "tools/dxc/LICENSE-MS.txt",
-                "tools/dxc/LICENSE-LLVM.txt",
-            ]);
-        } else if cfg!(target_os = "linux") {
-            files.extend(["tools/dxc/bin/dxc", "tools/dxc/lib/libdxcompiler.so"]);
-        }
-    }
-    files
+    let required = crate::runtime_delivery::team_tools(document, &modules)
+        .into_iter()
+        .flat_map(|tool| tool.required_files.iter().copied())
+        .collect::<BTreeSet<_>>();
+    files.extend(required);
+    Ok(files)
 }
 
 fn verify_team_backend(
@@ -1392,7 +1061,7 @@ fn verify_team_backend(
     m: &PackageManifest,
     document: &GraphDocument,
 ) -> Result<(), String> {
-    for file in team_backend_requirements(document) {
+    for file in team_backend_requirements(document, root)? {
         if !m.backend_files.contains_key(file) {
             return Err(format!("Team backend inventory missing {file}"));
         }
@@ -1420,7 +1089,7 @@ pub(crate) fn copy_native_fixture(root: &Path) {
         .iter()
         .chain(module_engine_player::ANIMATION_EXTENSION_SOURCE_FILES)
         .copied()
-        .chain(["crates/engine-core/src/render_scene_update.rs"])
+        .chain(SDK_CORE_EXTRA.iter().copied())
     {
         let p = root.join(relative);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -1539,7 +1208,7 @@ mod delivery_tests {
     #[test]
     fn team_backend_uses_native_tools_only_for_a_connected_vulkan_renderer() {
         let mut doc = crate::host::settings_demo_document(WorldKind::Ecs);
-        let required = team_backend_requirements(&doc);
+        let required = team_backend_requirements(&doc, Path::new(".")).unwrap();
         assert!(required.contains(&EDITOR_EXECUTABLE));
         #[cfg(windows)]
         assert!(required.contains(&"tools/dxc/dxc.exe"));
@@ -1555,7 +1224,7 @@ mod delivery_tests {
         }
         // A neutral/headless Team does not acquire an unused compiler service.
         doc.root.edges.clear();
-        let required = team_backend_requirements(&doc);
+        let required = team_backend_requirements(&doc, Path::new(".")).unwrap();
         assert_eq!(required, vec![EDITOR_EXECUTABLE, "toolchain-manifest.json"]);
     }
     #[test]
@@ -1811,7 +1480,7 @@ mod delivery_tests {
         let doc = crate::host::settings_demo_document(WorldKind::Objects);
         let gameplay = gameplay_sources(&doc);
         let mut backend_files = BTreeMap::new();
-        let mandatory = team_backend_requirements(&doc);
+        let mandatory = team_backend_requirements(&doc, &package).unwrap();
         for relative in mandatory.into_iter().chain(
             NATIVE_FILES
                 .iter()

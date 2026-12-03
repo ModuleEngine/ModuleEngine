@@ -596,8 +596,12 @@ pub fn export_team_with_package_root(
     }
     copy_tree(&source.join("scripts"), &target.join("scripts"))?;
     copy_tree(&resource.join("assets"), &target.join("assets"))?;
-    if module_engine_core::connected_modules(&packaged).contains("render.vulkan") {
-        copy_tree(&resource.join("tools/dxc"), &target.join("tools/dxc"))?;
+    let tool_directories = crate::runtime_delivery::team_tools(&packaged, &registry)
+        .into_iter()
+        .map(|tool| tool.directory)
+        .collect::<std::collections::BTreeSet<_>>();
+    for directory in tool_directories {
+        copy_tree(&resource.join(directory), &target.join(directory))?;
     }
     export_assets(asset_root, &assets, &target)?;
     export_assets(&resource, &headers, &target)?;
@@ -704,19 +708,15 @@ pub(crate) fn create_custom_sdk(source: &Path, target: &Path) -> Result<(), Stri
         &source.join("engine-sdk.json"),
         &sdk.join("engine-sdk.json"),
     )?;
-    fs::create_dir_all(sdk.join("crates/engine-core")).map_err(|e| e.to_string())?;
-    copy_tree(
-        &source.join("crates/engine-core/src"),
-        &sdk.join("crates/engine-core/src"),
-    )?;
+    for relative in crate::distribution::sdk_core_sources() {
+        let output = sdk.join(relative);
+        if let Some(parent) = output.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        copy_new(&source.join(relative), &output)?;
+    }
     let root_manifest = fs::read_to_string(source.join("Cargo.toml")).map_err(|e| e.to_string())?;
-    let package = root_manifest
-        .find("[workspace.package]")
-        .ok_or("SDK source workspace metadata missing")?;
-    let sdk_manifest = format!(
-        "[workspace]\nmembers=[\"crates/engine-core\"]\nresolver=\"3\"\n\n{}",
-        &root_manifest[package..]
-    );
+    let sdk_manifest = module_engine_script::sdk_workspace_manifest(&root_manifest)?;
     fs::write(sdk.join("Cargo.toml"), sdk_manifest).map_err(|e| e.to_string())?;
     let original_core = fs::read_to_string(source.join("crates/engine-core/Cargo.toml"))
         .map_err(|e| e.to_string())?;

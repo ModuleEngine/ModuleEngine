@@ -235,19 +235,6 @@ impl ShaderDependencyWatch {
         self.inner.changed(document, &self.modules)
     }
 }
-pub fn render_graph(document: &GraphDocument) -> Graph {
-    let Ok(composition) = crate::host::composition_at(&module_engine_vulkan::resource_root())
-    else {
-        return Graph::default();
-    };
-    composition
-        .modules
-        .render_route(document)
-        .ok()
-        .and_then(|r| r.renderer.subgraph.as_deref())
-        .cloned()
-        .unwrap_or_default()
-}
 /// Resolve only the package selected and checked by distribution policy. A
 /// relocated authored project supplies assets; it never has to contain DXC or
 /// installed backend files. Precompiled Player packages own both roots.

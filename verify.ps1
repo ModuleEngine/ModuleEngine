@@ -1,6 +1,6 @@
 param(
     [switch]$NativeBenchmarks,
-    [ValidateSet('quick', 'contracts', 'clippy', 'native', 'native-tools', 'package', 'render', 'perf-cpu', 'module-parity')]
+    [ValidateSet('quick', 'contracts', 'clippy', 'native', 'native-tools', 'package', 'render', 'perf-cpu', 'module-parity', 'export-reproducibility')]
     [string]$Profile,
     [string]$Python,
     [switch]$Plan,

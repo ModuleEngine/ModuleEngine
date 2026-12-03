@@ -10,6 +10,8 @@ Engine доступен только Full с полным Cargo/native Rust/HLSL
 
 Compile-time original workspace не выдаёт авторский доступ. Выбирается marker около executable/проекта или текущего каталога. Team marker имеет приоритет и отвергает --profile full. .sdk без marker отклоняется без заимствования исходников исходной установки.
 
+Team копирует готовый исполняемый файл Editor. Release-сборка пакета Editor использует одну единицу генерации кода. Под MSVC линкер получает `/Brepro` и `/DEBUG:NONE`. Профиль `export-reproducibility` дважды собирает Release Editor из одних исходников и сравнивает полные бинарники после публикации в пакетах Team.
+
 ## Frozen blueprint
 
 Hash фиксирует граф Engine, bindings/source IDs, exposure/ranges/варианты, shaders, module pins, граф исполнения игровых систем и Engine Rust. Разрешённый Rust — подключённые custom.rust.update исходники, включая игровые системы; legacy scalar speed принадлежит Engine. Source key set и привязки неизменны. Позиции/label обычных Graph nodes и code_layout/code_layout_keys gameplay не входят в hash. В ExecutionGraph нет координат: его стадии, узлы, параметры, after и bindings заморожены для Team. Авторские сцены и активные шаблоны остаются редактируемыми игровыми данными.

@@ -3,6 +3,413 @@ members = ["crates/native-ui", "crates/game-ui", "crates/engine-core", "crates/c
 exclude = ["crates/vendor/egui-ash-renderer", "crates/vendor/rfd"]
 resolver = "3"
 
+# Files required by the native source/Team delivery contracts. Package roots
+# come from Cargo metadata. Keep the compatibility inventory explicit so
+# a checkout's untracked files cannot be delivered by accident.
+[workspace.metadata.moduleengine-native]
+shared = [
+    "Cargo.lock",
+    "Cargo.toml",
+    "assets/engine-contracts/v0.4.0.json",
+    "assets/gpu/cluster_lights.hlsl",
+    "assets/gpu/cluster_lights.hlsli",
+    "assets/gpu/color_encode.hlsl",
+    "assets/gpu/custom_compute.hlsl",
+    "assets/gpu/custom_fullscreen.hlsl",
+    "assets/gpu/custom_raster.hlsl",
+    "assets/gpu/deferred.hlsl",
+    "assets/gpu/depth_normal.hlsl",
+    "assets/gpu/environment.hlsli",
+    "assets/gpu/environment_sky.hlsl",
+    "assets/gpu/forward.hlsl",
+    "assets/gpu/fullscreen.hlsl",
+    "assets/gpu/fxaa.hlsl",
+    "assets/gpu/gbuffer.hlsl",
+    "assets/gpu/shadow_depth.hlsl",
+    "assets/gpu/shadow_surface.hlsli",
+    "assets/gpu/ssao.hlsl",
+    "assets/gpu/surface_material.hlsli",
+    "assets/gpu/tonemap.hlsl",
+    "engine-sdk.json",
+]
+sdk-extra = [
+    "crates/engine-core/src/render_scene_update.rs",
+]
+
+[workspace.metadata.moduleengine-native.packages]
+module-engine-animation-composition = [
+    "src/lib.rs",
+]
+
+module-engine-animation-gltf = [
+    "src/lib.rs",
+]
+
+module-engine-arpg = [
+    "src/components.rs",
+    "src/events.rs",
+    "src/lib.rs",
+    "src/presentation.rs",
+    "src/project.rs",
+    "src/queries.rs",
+    "src/regressions.rs",
+    "src/reusable_contract_tests.rs",
+    "src/state.rs",
+    "src/systems.rs",
+    "src/ui/combat_visuals.rs",
+    "src/ui/mod.rs",
+    "src/verification.rs",
+]
+
+module-engine-content = [
+    "src/animation.rs",
+    "src/gltf_clips.rs",
+    "src/lib.rs",
+    "src/material.rs",
+    "src/texture_cache.rs",
+]
+
+module-engine-core = [
+    "src/animation_pose.rs",
+    "src/backend.rs",
+    "src/capabilities.rs",
+    "src/component_schema.rs",
+    "src/composition.rs",
+    "src/control.rs",
+    "src/engine_lock.rs",
+    "src/environment.rs",
+    "src/game.rs",
+    "src/game_contributions.rs",
+    "src/graph.rs",
+    "src/hot_path_probe.rs",
+    "src/lib.rs",
+    "src/lighting.rs",
+    "src/material_asset.rs",
+    "src/physics.rs",
+    "src/presentation.rs",
+    "src/registry.rs",
+    "src/render.rs",
+    "src/runtime.rs",
+    "src/scenes.rs",
+    "src/script_settings.rs",
+    "src/settings.rs",
+    "src/systems.rs",
+    "src/tick_data.rs",
+    "src/tick_data_tests.rs",
+    "src/world.rs",
+]
+
+module-engine-custom = [
+    "src/command.rs",
+    "src/lib.rs",
+]
+
+module-engine-editor = [
+    "assets/editor.ico",
+    "build.rs",
+    "src/activity.rs",
+    "src/animation_bench.rs",
+    "src/animation_verification.rs",
+    "src/app.rs",
+    "src/assets_ui.rs",
+    "src/assets_workspace_ui.rs",
+    "src/authoring.rs",
+    "src/bench/lighting.rs",
+    "src/bench/meshlets.rs",
+    "src/canvas.rs",
+    "src/distribution.rs",
+    "src/dock.rs",
+    "src/editor_benchmark.rs",
+    "src/editor_ui.rs",
+    "src/editor_workflow.rs",
+    "src/engine_overview.rs",
+    "src/engine_profile_verification.rs",
+    "src/engine_profiles.rs",
+    "src/g1_verification.rs",
+    "src/game_host.rs",
+    "src/game_package.rs",
+    "src/game_templates.rs",
+    "src/game_ui.rs",
+    "src/game_verification.rs",
+    "src/game_worker.rs",
+    "src/game_worker_verification.rs",
+    "src/hierarchy_ui.rs",
+    "src/host.rs",
+    "src/hot_path_bench.rs",
+    "src/inspector_drafts.rs",
+    "src/layout.rs",
+    "src/main.rs",
+    "src/material_asset_ui.rs",
+    "src/material_khronos_sha256.txt",
+    "src/material_verification.rs",
+    "src/native_dialogs.rs",
+    "src/native_windows.rs",
+    "src/node_drafts.rs",
+    "src/panels.rs",
+    "src/panes.rs",
+    "src/player.rs",
+    "src/player_settings_verification.rs",
+    "src/post_effect_milestone.rs",
+    "src/post_effect_packages.rs",
+    "src/post_effect_verification.rs",
+    "src/project.rs",
+    "src/properties.rs",
+    "src/puzzle_verification.rs",
+    "src/render_settings_ui.rs",
+    "src/render_settings_verification.rs",
+    "src/runtime_delivery.rs",
+    "src/scalar.rs",
+    "src/scene_assets_verification.rs",
+    "src/scene_sources.rs",
+    "src/scene_tools.rs",
+    "src/scene_view_ui.rs",
+    "src/scene_workspace.rs",
+    "src/settings_verification.rs",
+    "src/source_modules.rs",
+    "src/team_custom_consent.rs",
+    "src/ui_capture.rs",
+    "src/verification.rs",
+    "src/window_navigation.rs",
+    "src/workspace_files.rs",
+    "src/workspaces.rs",
+    "tests/verification_cli.rs",
+]
+
+module-engine-editor-composition = [
+    "src/lib.rs",
+    "tests/support/independent.rs",
+]
+
+module-engine-g1 = [
+    "src/authoring.rs",
+    "src/components.rs",
+    "src/editor_ui.rs",
+    "src/grid_ui.rs",
+    "src/levels.rs",
+    "src/lib.rs",
+    "src/rules.rs",
+    "src/tests.rs",
+    "src/ui.rs",
+    "src/verification.rs",
+]
+
+module-engine-game-kit = [
+    "src/actions.rs",
+    "src/campaign.rs",
+    "src/grid.rs",
+    "src/history.rs",
+    "src/lib.rs",
+]
+
+module-engine-game-ui = [
+    "src/authoring.rs",
+    "src/lib.rs",
+]
+
+module-engine-host = [
+    "examples/r110_arpg.rs",
+    "src/activity.rs",
+    "src/compat_tests.rs",
+    "src/game_host.rs",
+    "src/game_wait.rs",
+    "src/game_worker.rs",
+    "src/lib.rs",
+    "src/neutral_tests.rs",
+    "src/player_settings.rs",
+    "src/presentation_tests.rs",
+    "src/test_support.rs",
+]
+
+module-engine-host-services = [
+    "src/audio.rs",
+    "src/audio_codec.rs",
+    "src/audio_output.rs",
+    "src/lib.rs",
+    "src/manifest.rs",
+    "src/persistence.rs",
+    "src/wav.rs",
+]
+
+module-engine-native-ui = [
+    "src/gpu.rs",
+    "src/lib.rs",
+    "src/offscreen.rs",
+    "src/painter.rs",
+    "src/sampled.rs",
+    "src/shell.rs",
+    "src/thin.hlsl",
+    "src/thin.rs",
+    "src/viewports.rs",
+]
+
+module-engine-physics-rapier = [
+    "src/acceptance.rs",
+    "src/debug_draw.rs",
+    "src/lib.rs",
+    "src/queries.rs",
+    "src/schema.rs",
+    "src/simulation.rs",
+    "src/tests.rs",
+]
+
+module-engine-player = [
+    "build.rs",
+    "examples/gpu_presentation_check.rs",
+    "src/capabilities.rs",
+    "src/composition.rs",
+    "src/gpu_presentation.rs",
+    "src/install.rs",
+    "src/lib.rs",
+    "src/main.rs",
+    "src/native_features.rs",
+    "src/package.rs",
+    "src/presentations.rs",
+    "src/script_ui.rs",
+    "src/settings_check.rs",
+    "src/source_modules.rs",
+    "src/ui.rs",
+]
+
+module-engine-project = [
+    "src/asset_fields.rs",
+    "src/asset_workspace.rs",
+    "src/assets.rs",
+    "src/engine_migration.rs",
+    "src/engine_profile.rs",
+    "src/history.rs",
+    "src/lib.rs",
+    "src/merge.rs",
+    "src/scene_files.rs",
+]
+
+module-engine-project-puzzle = [
+    "src/authoring.rs",
+    "src/components.rs",
+    "src/lib.rs",
+    "src/project.rs",
+    "src/systems.rs",
+    "src/tests.rs",
+    "src/ui.rs",
+    "src/verification.rs",
+]
+
+module-engine-script = [
+    "src/cache_context.rs",
+    "src/cargo_build.rs",
+    "src/cleanup.rs",
+    "src/dep_info.rs",
+    "src/freshness.rs",
+    "src/freshness/audited_dependencies.rs",
+    "src/jobs.rs",
+    "src/lib.rs",
+    "src/native_tools.rs",
+    "src/persistent.rs",
+    "src/program_store.rs",
+    "src/reproducible.rs",
+    "src/sdk_cache.rs",
+    "src/worker_stdio.rs",
+]
+
+module-engine-two-arenas = [
+    "src/authoring.rs",
+    "src/content.rs",
+    "src/lib.rs",
+    "src/verification.rs",
+]
+
+module-engine-vulkan = [
+    "src/adapter.rs",
+    "src/compiler.rs",
+    "src/environment_bake.rs",
+    "src/environment_gpu.rs",
+    "src/geometry.rs",
+    "src/graph.rs",
+    "src/graph_memory.rs",
+    "src/graph_record.rs",
+    "src/lib.rs",
+    "src/lighting.rs",
+    "src/meshlet_probe.hlsl",
+    "src/meshlet_probe.rs",
+    "src/presentation.rs",
+    "src/retirement.rs",
+    "src/shadow_projection.rs",
+    "src/shadows.rs",
+    "src/vulkan.rs",
+    "src/window_diagnostic.rs",
+]
+
+[workspace.metadata.moduleengine-native.vendors]
+"crates/vendor/egui-ash-renderer" = [
+    "Cargo.toml",
+    "LICENSE",
+    "src/error.rs",
+    "src/lib.rs",
+    "src/renderer.rs",
+    "src/renderer/allocator.rs",
+    "src/renderer/allocator/default.rs",
+    "src/renderer/allocator/gpu.rs",
+    "src/renderer/allocator/vkmem.rs",
+    "src/renderer/vulkan.rs",
+    "src/shaders/shader.frag",
+    "src/shaders/shader.frag.spv",
+    "src/shaders/shader.vert",
+    "src/shaders/shader.vert.spv",
+]
+
+"crates/vendor/rfd" = [
+    "Cargo.toml",
+    "LICENSE",
+    "PATCH.md",
+    "build.rs",
+    "src/backend.rs",
+    "src/backend/gtk3.rs",
+    "src/backend/gtk3/file_dialog.rs",
+    "src/backend/gtk3/file_dialog/dialog_ffi.rs",
+    "src/backend/gtk3/gtk_future.rs",
+    "src/backend/gtk3/message_dialog.rs",
+    "src/backend/gtk3/utils.rs",
+    "src/backend/gtk4.rs",
+    "src/backend/linux/mod.rs",
+    "src/backend/linux/zenity.rs",
+    "src/backend/macos.rs",
+    "src/backend/macos/file_dialog.rs",
+    "src/backend/macos/file_dialog/panel_ffi.rs",
+    "src/backend/macos/message_dialog.rs",
+    "src/backend/macos/modal_future.rs",
+    "src/backend/macos/utils.rs",
+    "src/backend/macos/utils/focus_manager.rs",
+    "src/backend/macos/utils/policy_manager.rs",
+    "src/backend/macos/utils/user_alert.rs",
+    "src/backend/wasm.rs",
+    "src/backend/wasm/file_dialog.rs",
+    "src/backend/wasm/style.css",
+    "src/backend/win_cid.rs",
+    "src/backend/win_cid/file_dialog.rs",
+    "src/backend/win_cid/file_dialog/com.rs",
+    "src/backend/win_cid/file_dialog/dialog_ffi.rs",
+    "src/backend/win_cid/message_dialog.rs",
+    "src/backend/win_cid/utils.rs",
+    "src/backend/xdg_desktop_portal.rs",
+    "src/backend/xdg_desktop_portal/portal/ffi.rs",
+    "src/backend/xdg_desktop_portal/portal/file_dialog.rs",
+    "src/backend/xdg_desktop_portal/portal/libdbus.rs",
+    "src/backend/xdg_desktop_portal/portal/mod.rs",
+    "src/backend/xdg_desktop_portal/window_identifier/LICENSE",
+    "src/backend/xdg_desktop_portal/window_identifier/mod.rs",
+    "src/backend/xdg_desktop_portal/window_identifier/wayland.rs",
+    "src/file_dialog.rs",
+    "src/file_handle/mod.rs",
+    "src/file_handle/native.rs",
+    "src/file_handle/web.rs",
+    "src/lib.rs",
+    "src/message_dialog.rs",
+    "src/oneshot.rs",
+]
+
+# Team publishes the ready Editor built with this package-specific profile.
+[profile.release.package.module-engine-editor]
+codegen-units = 1
+
 [workspace.package]
 version = "0.4.0"
 edition = "2024"

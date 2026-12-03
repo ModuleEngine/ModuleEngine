@@ -51,6 +51,13 @@
     "snapshot_artifacts": ["outputs/verification"],
     "steps": [["python", "-B", "scripts/verify.py", "--profile", "render", "--require-capabilities", "--output-root", "outputs/verification"]]
   },
+  "export-reproducibility": {
+    "group": "gpu",
+    "timeout_seconds": 5500,
+    "render": "offscreen",
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "export-reproducibility", "--output-root", "outputs/verification"]]
+  },
   "module-parity": {
     "group": "gpu",
     "timeout_seconds": 7200,
@@ -73,6 +80,13 @@
     "render": "offscreen",
     "artifacts": ["services.log", "legacy-audio.log", "host-settings.log", "audio-cargo-tree.txt", "player-cargo-tree.txt", "ModuleEngine.exe", "sample/project.json", "player/Player.exe", "player/player.json", "write/settings-report.json", "reopen/settings-report.json", "build.json"],
     "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf22-host-services.ps1", "-Artifacts", "{artifacts}"]]
+  },
+  "mf23-delivery-parity": {
+    "group": "gpu",
+    "timeout_seconds": 9000,
+    "render": "offscreen",
+    "artifacts": ["parity.json", "native-delivery.rs", "team-sdk.rlib", "team-sdk.json", "before/team/.module-engine-package.json", "after/team/.module-engine-package.json", "before/player/player.json", "after/player/player.json", "fixture/project.json"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", ".github/scripts/mf23-delivery-parity.ps1", "-Artifacts", "{artifacts}"]]
   },
   "r5-materials": {
     "group": "gpu",

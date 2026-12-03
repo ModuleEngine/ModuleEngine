@@ -69,8 +69,38 @@ impl From<RendererError> for String {
     }
 }
 
+/// Files supplied by the Full backend for this renderer's Team authoring tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TeamDeliveryTool {
+    pub directory: &'static str,
+    pub required_files: &'static [&'static str],
+}
+
+/// Requirements for delivering the selected renderer to Team and Player.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RendererDelivery {
+    pub shader_cache: Option<&'static str>,
+    pub bake_textures: bool,
+    pub team_tools: &'static [TeamDeliveryTool],
+}
+
 /// Cheap installation metadata available even when device preparation fails.
 pub trait RendererAdapter: Send + Sync {
+    fn delivery(&self) -> RendererDelivery {
+        RendererDelivery::default()
+    }
+
+    fn precompile_delivery(
+        &self,
+        _node: &Node,
+        _document: &GraphDocument,
+        _destination: &std::path::Path,
+    ) -> Result<(), RendererError> {
+        Err(RendererError::Unsupported(
+            "Renderer does not precompile shaders for delivery",
+        ))
+    }
+
     fn configuration_key(&self, node: &Node, document: &GraphDocument) -> Value {
         json!({"node":renderer_node_configuration(node),"shader_sources":document.shader_sources})
     }

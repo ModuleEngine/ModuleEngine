@@ -289,9 +289,20 @@ pub(crate) struct CandidateArtifacts {
 }
 
 impl CandidateArtifacts {
+    #[cfg(test)]
     pub(crate) fn create(
         work: &Path,
         target: &Path,
+        package: &str,
+        fixture: Option<Arc<TestArtifacts>>,
+    ) -> Result<Self, String> {
+        Self::create_for_package(work, target, package, package, fixture)
+    }
+
+    pub(crate) fn create_for_package(
+        work: &Path,
+        target: &Path,
+        candidate: &str,
         package: &str,
         fixture: Option<Arc<TestArtifacts>>,
     ) -> Result<Self, String> {
@@ -307,7 +318,7 @@ impl CandidateArtifacts {
                 work.display()
             )
         })?;
-        let directory = parent.join(package);
+        let directory = parent.join(candidate);
         fs::create_dir(&directory).map_err(|error| {
             format!(
                 "Cannot create script candidate {}: {error}",
@@ -355,7 +366,7 @@ impl CandidateArtifacts {
             if !parent.starts_with(&this.target) || parent == this.target {
                 return Err("Worker executable cache escapes the selected target directory".into());
             }
-            let directory = parent.join(package);
+            let directory = parent.join(candidate);
             // Never adopt or clean up an existing candidate's runnable copy.
             fs::create_dir(&directory).map_err(|error| error.to_string())?;
             this.executable_directory = Some(directory);

@@ -6,9 +6,10 @@ use crate::{
     render_graph_targets, shader_dependency_revision_at,
 };
 use module_engine_core::{
-    Camera, Frame, FrameRenderer, Graph, GraphDocument, ModuleDescriptor, ModuleRegistry, Node,
-    PortDescriptor, RenderControlTargets, RenderOverrides, RenderSubmission, RendererAdapter,
-    RendererError, RendererPerformance, SceneSnapshot, SceneSync, SceneUpdate,
+    Camera, DeliverySourceKind, Frame, FrameRenderer, Graph, GraphDocument, ModuleDescriptor,
+    ModuleRegistry, Node, PortDescriptor, RenderControlTargets, RenderOverrides, RenderSubmission,
+    RendererAdapter, RendererDelivery, RendererError, RendererPerformance, SceneSnapshot,
+    SceneSync, SceneUpdate, TeamDeliveryTool,
 };
 use std::{
     collections::BTreeMap,
@@ -43,6 +44,9 @@ pub fn install(registry: &mut ModuleRegistry, resource_root: &Path) -> Result<()
             .describe_module(&id, metadata)
             .map_err(VulkanError::Registration)?;
     }
+    registry
+        .declare_delivery_source("gpu.custom", DeliverySourceKind::Hlsl)
+        .map_err(VulkanError::Registration)?;
     let resource_root = resource_root.to_path_buf();
     registry
         .register_renderer_with_adapter(
@@ -138,7 +142,51 @@ impl VulkanAdapter {
     }
 }
 
+const TEAM_DXC_FILES: &[&str] = &[
+    #[cfg(windows)]
+    "tools/dxc/dxc.exe",
+    #[cfg(windows)]
+    "tools/dxc/dxcompiler.dll",
+    #[cfg(windows)]
+    "tools/dxc/dxil.dll",
+    #[cfg(windows)]
+    "tools/dxc/LICENSE-MS.txt",
+    #[cfg(windows)]
+    "tools/dxc/LICENSE-LLVM.txt",
+    #[cfg(target_os = "linux")]
+    "tools/dxc/bin/dxc",
+    #[cfg(target_os = "linux")]
+    "tools/dxc/lib/libdxcompiler.so",
+];
+
 impl RendererAdapter for VulkanAdapter {
+    fn delivery(&self) -> RendererDelivery {
+        RendererDelivery {
+            shader_cache: Some(".spirv"),
+            bake_textures: true,
+            team_tools: &[TeamDeliveryTool {
+                directory: "tools/dxc",
+                required_files: TEAM_DXC_FILES,
+            }],
+        }
+    }
+
+    fn precompile_delivery(
+        &self,
+        node: &Node,
+        document: &GraphDocument,
+        destination: &Path,
+    ) -> Result<(), RendererError> {
+        crate::precompile_graph_at(
+            renderer_graph(node).map_err(RendererError::backend)?,
+            &document.shader_sources,
+            &self.resource_root,
+            destination,
+        )
+        .map(|_| ())
+        .map_err(RendererError::backend)
+    }
+
     fn dependency_revision(
         &self,
         node: &Node,
@@ -538,6 +586,14 @@ mod tests {
         install(&mut registry, &absent).unwrap();
         let document = custom_document("#include \"missing.hlsli\"\ninvalid HLSL".into());
         let adapter = registry.renderer_adapter("render.vulkan").unwrap();
+        let delivery = adapter.delivery();
+        assert_eq!(delivery.shader_cache, Some(".spirv"));
+        assert!(delivery.bake_textures);
+        assert_eq!(delivery.team_tools[0].directory, "tools/dxc");
+        assert_eq!(
+            registry.delivery_source("gpu.custom"),
+            Some(DeliverySourceKind::Hlsl)
+        );
         adapter
             .validate_controls(node(&document), &document, &RenderOverrides::default())
             .unwrap();

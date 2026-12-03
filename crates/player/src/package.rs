@@ -249,8 +249,16 @@ pub fn build_package_host_with_state_root(
         RenderMode::Headless { world_node: world }
     } else {
         let route = composition.modules.render_route(&document)?;
-        if route.renderer.module == "render.vulkan" && !root.join(".spirv").is_dir() {
-            return Err("Vulkan Player requires its sealed .spirv artifacts; source compilation is unavailable".into());
+        let adapter = composition
+            .modules
+            .renderer_adapter(&route.renderer.module)
+            .ok_or("Missing renderer delivery adapter")?;
+        if let Some(cache) = adapter.delivery().shader_cache
+            && !root.join(cache).is_dir()
+        {
+            return Err(format!(
+                "Player requires its sealed {cache} artifacts; source compilation is unavailable"
+            ));
         }
         RenderMode::Graph
     };
