@@ -1477,26 +1477,40 @@ impl Editor {
             self.status = "Engine authoring unavailable in this profile/source package".into();
             return;
         }
-        if self.json_dirty {
+        if self.json_dirty || kind == WorldKind::Custom {
             return;
         }
-        let module = match kind {
-            WorldKind::Objects => "world.objects",
-            WorldKind::Ecs => "world.ecs",
-            WorldKind::Custom => return,
+        let Some((module, metadata)) =
+            self.registry
+                .world_module_for_kind(kind)
+                .and_then(|module| {
+                    self.registry
+                        .world_metadata(module)
+                        .map(|metadata| (module, metadata))
+                })
+        else {
+            self.status = format!("No installed world provider for {kind:?}");
+            return;
         };
-        let active_id = self.runtime.as_ref().map(|r| r.world_node_id().to_owned());
-        let index = active_id
-            .as_ref()
-            .and_then(|id| self.document.root.nodes.iter().position(|n| &n.id == id))
-            .or_else(|| {
-                self.document
-                    .root
-                    .nodes
-                    .iter()
-                    .position(|n| self.registry.is_world_provider(&n.module))
-            });
-        if let Some(node) = index.and_then(|i| self.document.root.nodes.get_mut(i)) {
+        let world = match self.registry.render_route(&self.document) {
+            Ok(route) => route.world,
+            Err(error) => {
+                self.status = error;
+                return;
+            }
+        };
+        if let Err(error) = (metadata.validate_params)(&world.params) {
+            self.status = format!("World selection rejected: {error}");
+            return;
+        }
+        let id = world.id.clone();
+        if let Some(node) = self
+            .document
+            .root
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == id)
+        {
             node.module = module.into();
             self.game_workbench.stop();
             if self.document.game.is_some() {
@@ -3418,6 +3432,9 @@ mod tests {
             document.root.edges.truncate(3);
             document.custom_sources.clear();
             document.root.nodes[0].module = module.into();
+            if expected == WorldKind::Custom {
+                document.root.nodes[0].params = serde_json::json!({"fixture_state": "keep"});
+            }
             document.game = Some(GameProject::empty());
             crate::distribution::write_full_manifest(root, &document).unwrap();
             for archived_at in [None, Some(0), Some(4)] {
@@ -3471,6 +3488,16 @@ mod tests {
                         });
                     if scene == Some(expected) && play == Some(expected) && playing {
                         assert!(editor.game_workbench.is_play_session());
+                        if expected == WorldKind::Custom && archived_at == Some(4) {
+                            let actor = editor.game_workbench.game_snapshot().unwrap().actor_id;
+                            editor.switch_world(WorldKind::Objects);
+                            assert!(editor.status.starts_with("World selection rejected:"));
+                            assert!(editor.playing && editor.game_workbench.is_play_session());
+                            assert_eq!(
+                                editor.game_workbench.game_snapshot().unwrap().actor_id,
+                                actor
+                            );
+                        }
                         assert_eq!(editor.document, document);
                         break;
                     }
@@ -5673,32 +5700,81 @@ mod tests {
     }
     #[test]
     fn world_switch_preserves_renderer_and_custom() {
-        let (_sources, mut editor) = isolated_editor(demo_document(WorldKind::Objects));
-        let renderer = editor
-            .document
-            .root
-            .nodes
-            .iter()
-            .find(|n| n.module == "render.software3d")
-            .unwrap()
-            .clone();
-        let source = editor.document.custom_sources.clone();
-        editor.switch_world(WorldKind::Ecs);
-        assert_eq!(
-            editor.runtime.as_ref().unwrap().world_kind(),
-            WorldKind::Ecs
-        );
-        assert_eq!(
-            *editor
+        module_engine_script::requires_offline_sdk!();
+        let root = project::source_root();
+        let copies = module_engine_script::TestArtifactGuard::new(
+            &root.join(".work/test-temp"),
+            "legacy-world-migration",
+        )
+        .unwrap();
+        let full = copies.path().join("full");
+        crate::distribution::copy_native_fixture(&full);
+        let migrated_root = copies.path().join("migrated");
+        std::fs::create_dir(&migrated_root).unwrap();
+        for (file, initial, target) in [
+            ("objects-world.json", WorldKind::Objects, WorldKind::Ecs),
+            ("ecs-world.json", WorldKind::Ecs, WorldKind::Objects),
+        ] {
+            let archive = root.join("examples").join(file);
+            let original = std::fs::read(&archive).unwrap();
+            let legacy_copy = full.join(file);
+            std::fs::write(&legacy_copy, &original).unwrap();
+            let legacy = module_engine_project::inspect_legacy_document(&original).unwrap();
+            crate::distribution::write_full_manifest(&full, &legacy).unwrap();
+            let migrated = migrated_root.join(file);
+            let (_, report) = crate::workspace_files::migrate_copy(
+                &legacy_copy,
+                &migrated,
+                crate::engine_profiles::ProfileKind::Neutral,
+            )
+            .unwrap();
+            assert_eq!(report.source_schema, 1);
+            let document = project::read(&migrated).unwrap();
+            let archived = make_node(
+                "archived-world",
+                ModuleRegistry::builtin()
+                    .world_module_for_kind(initial)
+                    .unwrap(),
+                "Archived",
+                [0., 0.],
+                serde_json::json!({}),
+            );
+            let mut editor = Editor::new(document, migrated);
+            assert!(editor.can_author_engine());
+            assert_eq!(editor.runtime.as_ref().unwrap().world_kind(), initial);
+            // The wired world still determines the selection before the preview exists.
+            editor.document.root.nodes.insert(0, archived.clone());
+            editor.runtime = None;
+            let renderer = editor
                 .document
                 .root
                 .nodes
                 .iter()
                 .find(|n| n.module == "render.software3d")
-                .unwrap(),
-            renderer
-        );
-        assert_eq!(editor.document.custom_sources, source);
+                .unwrap()
+                .clone();
+            let source = editor.document.custom_sources.clone();
+            editor.switch_world(target);
+            assert_eq!(editor.runtime.as_ref().unwrap().world_kind(), target);
+            assert_eq!(editor.document.root.nodes[0], archived);
+            assert_eq!(
+                *editor
+                    .document
+                    .root
+                    .nodes
+                    .iter()
+                    .find(|n| n.module == "render.software3d")
+                    .unwrap(),
+                renderer
+            );
+            assert_eq!(editor.document.custom_sources, source);
+            assert_eq!(std::fs::read(legacy_copy).unwrap(), original);
+            assert_eq!(std::fs::read(archive).unwrap(), original);
+            println!(
+                "Migrated {file} from v{} to v{} and switched {initial:?} to {target:?}; the original bytes match.",
+                report.source_schema, report.target_schema
+            );
+        }
     }
     #[test]
     fn applying_invalid_json_does_not_replace_model_or_draft() {

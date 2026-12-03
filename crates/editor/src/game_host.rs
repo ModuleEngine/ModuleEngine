@@ -106,26 +106,8 @@ pub fn new_at_with_controls(
     kind: WorldKind,
     controls: PreparationControls<'_>,
 ) -> Result<GameHost, String> {
-    // Compatibility for the existing world selector: make its selection an
-    // explicit graph change before entering the shared host.
-    if kind != WorldKind::Custom {
-        let modules = crate::host::composition_at(backend_root)?.modules;
-        let world_id = modules.render_route(&document)?.world.id.clone();
-        let world = document
-            .root
-            .nodes
-            .iter_mut()
-            .find(|n| n.id == world_id)
-            .unwrap();
-        if matches!(world.module.as_str(), "world.objects" | "world.ecs") {
-            world.module = match kind {
-                WorldKind::Objects => "world.objects",
-                _ => "world.ecs",
-            }
-            .into();
-        }
-    }
     let composition = crate::host::composition_at(backend_root)?;
+    apply_legacy_world_selection(&mut document, &composition.modules, kind)?;
     // Play profiles belong to this authored project's personal data, never the
     // shipping Player's per-user profile or its installed Engine/SDK directory.
     let services = module_engine_player::service_registry_at(root.join(".user/editor-play-state"))?;
@@ -145,6 +127,41 @@ pub fn new_at_with_controls(
         controls.cancelled,
         Some(controls.programs),
     )
+}
+
+/// The legacy constructor can switch the default Objects and ECS worlds.
+/// A separately registered provider keeps its explicit identity in the graph.
+fn apply_legacy_world_selection(
+    document: &mut GraphDocument,
+    modules: &ModuleRegistry,
+    kind: WorldKind,
+) -> Result<(), String> {
+    if kind == WorldKind::Custom {
+        return Ok(());
+    }
+    let world = modules.render_route(document)?.world;
+    let current_kind = modules
+        .world_metadata(&world.module)
+        .ok_or("Missing selected world metadata")?
+        .kind;
+    if current_kind == kind
+        || current_kind == WorldKind::Custom
+        || modules.world_module_for_kind(current_kind) != Some(world.module.as_str())
+    {
+        return Ok(());
+    }
+    let replacement = modules
+        .world_module_for_kind(kind)
+        .ok_or_else(|| format!("No installed world provider for {kind:?}"))?;
+    let id = world.id.clone();
+    let node = document
+        .root
+        .nodes
+        .iter_mut()
+        .find(|node| node.id == id)
+        .ok_or("The selected world node is missing")?;
+    node.module = replacement.into();
+    Ok(())
 }
 
 pub fn graphics_only_change(
@@ -271,6 +288,56 @@ pub fn backend_root_for(asset_root: &Path, compile_root: Option<&Path>) -> Resul
 #[cfg(test)]
 mod world_selection_tests {
     use super::*;
+
+    #[test]
+    fn legacy_kind_selects_the_registered_default_and_preserves_an_explicit_provider() {
+        let mut modules = ModuleRegistry::builtin();
+        let id = "world.object_projection";
+        modules
+            .register_world_with_metadata(
+                world_descriptor(id, "Registered projection", "A second provider for Objects"),
+                WorldMetadata {
+                    kind: WorldKind::Objects,
+                    ..Default::default()
+                },
+                |_| {
+                    Err(WorldError::Configuration(
+                        "Selection must not construct a world".into(),
+                    ))
+                },
+            )
+            .unwrap();
+        let mut document = module_engine_core::demo_document(WorldKind::Objects);
+        let archived = make_node(
+            "archived",
+            "world.ecs",
+            "Archived",
+            [0., 0.],
+            serde_json::json!({}),
+        );
+        document.root.nodes.insert(0, archived.clone());
+        for kind in [WorldKind::Ecs, WorldKind::Objects] {
+            apply_legacy_world_selection(&mut document, &modules, kind).unwrap();
+            let world = modules.render_route(&document).unwrap().world;
+            assert_eq!(
+                Some(world.module.as_str()),
+                modules.world_module_for_kind(kind)
+            );
+            assert_eq!(document.root.nodes[0], archived);
+        }
+        document
+            .root
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == "world")
+            .unwrap()
+            .module = id.into();
+        let before = document.clone();
+        apply_legacy_world_selection(&mut document, &modules, WorldKind::Ecs).unwrap();
+        assert_eq!(document, before);
+        assert_eq!(modules.render_route(&document).unwrap().world.module, id);
+    }
+
     #[test]
     fn selection_uses_active_world_metadata_and_ignores_disconnected_ecs() {
         let mut modules = ModuleRegistry::builtin();
