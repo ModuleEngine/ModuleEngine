@@ -5,8 +5,8 @@ use super::{
     simulation,
 };
 use module_engine_core::{
-    AuthoredObject, AuthoredScene, ExecutableSystem, ExecutionGraph, GameProject, GameSession,
-    SystemContext, SystemNode, SystemResource, SystemStage, Transform, WorldObject,
+    AuthoredObject, AuthoredScene, EcsWorld, ExecutableSystem, ExecutionGraph, GameProject,
+    GameSession, SystemContext, SystemNode, SystemResource, SystemStage, Transform, WorldObject,
 };
 use serde_json::{Value, json};
 use std::{
@@ -254,4 +254,18 @@ pub fn ccd_projectile_components() -> [(&'static str, Value); 2] {
             }),
         ),
     ]
+}
+
+/// Read the accepted native body column in the CCD rollback fixture.
+pub fn typed_body_velocity(world: &EcsWorld, object: u64) -> Option<[f32; 3]> {
+    world
+        .typed_component::<BodySpec>(object)
+        .map(|body| body.linear_velocity)
+}
+
+/// Read the accepted native collider column in the CCD rollback fixture.
+pub fn typed_collider_half_extents(world: &EcsWorld, object: u64) -> Option<[f32; 3]> {
+    world
+        .typed_component::<ColliderSpec>(object)
+        .map(|collider| collider.half_extents)
 }

@@ -2,15 +2,15 @@
 use module_engine_arpg::{GameStateExt, GameStatus};
 use module_engine_core::{
     CompositionContext, ExecutableSystem, GameInput, GraphDocument, ModuleRegistry,
-    ProfileIdentity, SdkIdentity, SystemContext, SystemDescriptor, SystemNode, SystemRegistry,
-    SystemStage, WorldCommand, WorldKind,
+    ProfileIdentity, ResourceAccess, SdkIdentity, SystemContext, SystemDescriptor, SystemNode,
+    SystemPort, SystemRegistry, SystemStage, WorldCommand, WorldKind,
 };
 use module_engine_host::{GameHost, HostOptions, RenderMode};
 use module_engine_physics_rapier::{
     BODY, COLLIDER, COLLISION_STARTED, MODULE_ID, install,
     verification::{
         BALL, FLOOR, authored, captures, ccd_projectile_components, fixture, install_timed, node,
-        physics_node, register, register_reject,
+        physics_node, register, register_reject, typed_body_velocity, typed_collider_half_extents,
     },
 };
 use serde_json::{Value, json};
@@ -231,20 +231,9 @@ fn declined_wall_edit_cannot_poison_the_ccd_cache_on_retry() {
     for host in [&mut candidate, &mut expected] {
         assert_eq!(host.step(1. / 60., &input).unwrap(), 1);
         let world = &host.session.state().world;
-        assert_eq!(
-            world
-                .typed_component::<BodySpec>(BALL)
-                .unwrap()
-                .linear_velocity,
-            [60., 0., 0.]
-        );
-        assert_eq!(
-            world
-                .typed_component::<ColliderSpec>(FLOOR)
-                .unwrap()
-                .half_extents[0],
-            0.125
-        );
+        assert_eq!(typed_body_velocity(world, BALL), Some([60., 0., 0.]));
+        let extents = typed_collider_half_extents(world, FLOOR).unwrap();
+        assert_eq!(extents[0], 0.125);
         assert!((0.99..1.01).contains(&(ball_x(host) - x_before)));
     }
     assert_eq!(captures(&candidate.session), captures(&expected.session));
