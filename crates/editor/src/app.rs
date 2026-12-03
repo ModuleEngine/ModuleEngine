@@ -5707,15 +5707,23 @@ mod tests {
             "legacy-world-migration",
         )
         .unwrap();
+        let full = copies.path().join("full");
+        crate::distribution::copy_native_fixture(&full);
+        let migrated_root = copies.path().join("migrated");
+        std::fs::create_dir(&migrated_root).unwrap();
         for (file, initial, target) in [
             ("objects-world.json", WorldKind::Objects, WorldKind::Ecs),
             ("ecs-world.json", WorldKind::Ecs, WorldKind::Objects),
         ] {
-            let path = root.join("examples").join(file);
-            let original = std::fs::read(&path).unwrap();
-            let migrated = copies.path().join(file);
+            let archive = root.join("examples").join(file);
+            let original = std::fs::read(&archive).unwrap();
+            let legacy_copy = full.join(file);
+            std::fs::write(&legacy_copy, &original).unwrap();
+            let legacy = module_engine_project::inspect_legacy_document(&original).unwrap();
+            crate::distribution::write_full_manifest(&full, &legacy).unwrap();
+            let migrated = migrated_root.join(file);
             let (_, report) = crate::workspace_files::migrate_copy(
-                &path,
+                &legacy_copy,
                 &migrated,
                 crate::engine_profiles::ProfileKind::Neutral,
             )
@@ -5731,7 +5739,8 @@ mod tests {
                 [0., 0.],
                 serde_json::json!({}),
             );
-            let (_sources, mut editor) = isolated_editor(document);
+            let mut editor = Editor::new(document, migrated);
+            assert!(editor.can_author_engine());
             assert_eq!(editor.runtime.as_ref().unwrap().world_kind(), initial);
             // The wired world still determines the selection before the preview exists.
             editor.document.root.nodes.insert(0, archived.clone());
@@ -5759,7 +5768,8 @@ mod tests {
                 renderer
             );
             assert_eq!(editor.document.custom_sources, source);
-            assert_eq!(std::fs::read(path).unwrap(), original);
+            assert_eq!(std::fs::read(legacy_copy).unwrap(), original);
+            assert_eq!(std::fs::read(archive).unwrap(), original);
             println!(
                 "Migrated {file} from v{} to v{} and switched {initial:?} to {target:?}; the original bytes match.",
                 report.source_schema, report.target_schema
