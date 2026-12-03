@@ -97,12 +97,18 @@ class RegistryTests(Fixture):
         self.assertEqual([s["id"] for s in render if s.get("ignored")], ["r23-host-vulkan"])
         self.assertEqual({s["id"] for s in ignored if s.get("excluded")}, {
             "fixture-emitter", "catchup-diagnostic", "g1-team-palette", "audio-loopback", "native-dialogs",
-            "render-settings-history", "custom-player-settings", "custom-player-settings-rollback", "custom-player-settings-stale",
+            "render-settings-history",
             "native-window-icons", "native-window-z-order", "native-window-acquire-recovery",
-            "r12-existing-game-roundtrip", "r12-player-stable-id-ipc",
+            "r12-player-stable-id-ipc",
             "r16-s3-vulkan", "r71-gltf-playback",
             "r61-custom-physics", "r61-s2-physics",
         })
+        script_runtime = verify.plan(self.data, self.steps, "script-runtime")["steps"]
+        self.assertEqual([s["id"] for s in script_runtime if s.get("ignored")], [
+            "custom-player-settings", "custom-player-settings-rollback",
+            "custom-player-settings-stale", "r12-existing-game-roundtrip",
+            "native-reuse", "native-slow-ui",
+        ])
         self.assertEqual(len(verify.plan(self.data, self.steps, "native")["steps"]), 5)
         self.assertEqual(len(verify.plan(self.data, self.steps, "package")["steps"]), 2)
         tools = verify.plan(self.data, self.steps, "native-tools")["steps"]
