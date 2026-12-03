@@ -5,10 +5,6 @@ use module_engine_core::{
     WorldKind,
 };
 use serde_json::{Value, json};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
 
 const INPUT: &str = "fixture.move";
 const QUERY: &str = "fixture.query";

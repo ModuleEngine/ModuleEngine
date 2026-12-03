@@ -97,7 +97,7 @@ The authored schedule runs eight native ARPG systems, the Rapier wall step,
 and the stock Custom controller. The arena has six static wall colliders
 and no rigid-body or joint rows. Rapier still syncs its shape rows and
 offers obstacle queries. This does not reproduce the
-[R6.1 continuous CCD projectile load](../../../crates/physics-rapier/src/acceptance.rs).
+[R6.1 continuous CCD projectile load](https://github.com/ModuleEngine/ModuleEngine/blob/33920d8be77a339c7fb4ea9e85de3e1cda0b9afc/crates/physics-rapier/src/acceptance.rs#L414).
 The Fox meshes use the default glTF provider with no authored animation
 selection or parameters. Pose tracks, the sampled transforms, and skin
 vertices are already native values.
