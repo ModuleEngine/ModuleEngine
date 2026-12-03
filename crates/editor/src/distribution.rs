@@ -1336,6 +1336,7 @@ mod delivery_tests {
             "crates/vendor/rfd/src/backend/xdg_desktop_portal/window_identifier/LICENSE",
             "crates/project-tools/src/scene_files.rs",
             "crates/engine-core/src/component_schema.rs",
+            "crates/engine-core/src/module_manifest.rs",
             "crates/engine-core/src/physics.rs",
             "crates/physics-rapier/Cargo.toml",
             "crates/engine-core/src/composition.rs",
