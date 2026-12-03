@@ -27,6 +27,7 @@ pub const RULES: module_engine_core::GameplaySystemRole =
     module_engine_core::GameplaySystemRole::new("garden-rules", "g1.rules");
 pub const MANIFEST: module_engine_core::GameplayManifest = module_engine_core::GameplayManifest {
     native_feature: "g1",
+    version: env!("CARGO_PKG_VERSION"),
     contribution: "g1.presentation",
     systems: &[RULES],
 };

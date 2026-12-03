@@ -16,6 +16,7 @@ pub const PLAYER_COMPONENT: &str = "player";
 
 pub const MANIFEST: GameplayManifest = GameplayManifest {
     native_feature: "arpg",
+    version: env!("CARGO_PKG_VERSION"),
     contribution: "arpg.presentation",
     systems: &[
         INPUT, AI, MOVEMENT, COLLISION, COMBAT, HEALTH, PORTALS, AUDIO,

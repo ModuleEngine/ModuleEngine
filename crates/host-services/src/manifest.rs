@@ -1,5 +1,7 @@
 //! Source-owned native service declarations shared by registration and delivery.
 
+use module_engine_core::{CapabilityOwner, ModuleManifest};
+
 pub const AUDIO_SERVICE_ID: &str = "audio.playback";
 pub const WAV_SERVICE_ID: &str = "audio.wav";
 pub const PERSISTENCE_SERVICE_ID: &str = "persistence.json";
@@ -16,6 +18,14 @@ pub struct HostServiceManifest {
 }
 
 impl HostServiceManifest {
+    pub fn module_manifest(self, owner: CapabilityOwner) -> Result<ModuleManifest, String> {
+        let mut manifest = ModuleManifest::native(self.id, self.version, owner);
+        if let Some(slot) = self.slot {
+            manifest.provides.push(slot.parse()?);
+        }
+        Ok(manifest)
+    }
+
     pub fn ids(self) -> impl Iterator<Item = &'static str> {
         std::iter::once(self.id).chain(self.aliases.iter().copied())
     }

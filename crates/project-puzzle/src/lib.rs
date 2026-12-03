@@ -24,6 +24,7 @@ pub const RESULT: module_engine_core::GameplaySystemRole =
     module_engine_core::GameplaySystemRole::new("result", "puzzle.result");
 pub const MANIFEST: module_engine_core::GameplayManifest = module_engine_core::GameplayManifest {
     native_feature: "puzzle",
+    version: env!("CARGO_PKG_VERSION"),
     contribution: "puzzle.presentation",
     systems: &[TURN, RESULT],
 };

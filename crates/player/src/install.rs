@@ -110,12 +110,14 @@ impl InstallContext<'_> {
         manifest: module_engine_core::GameplayManifest,
         install: fn(&mut SystemRegistry) -> Result<(), String>,
     ) -> Result<(), String> {
+        let module = manifest.module_manifest();
+        module.validate()?;
         match self {
             Self::Systems(registry) => install(registry),
             Self::NativeFeatures(catalog) => catalog.register(
                 manifest.native_feature,
                 manifest.systems.iter().map(|role| role.module.into()),
-                [manifest.contribution.into()],
+                [module.id],
                 [],
             ),
             _ => Ok(()),

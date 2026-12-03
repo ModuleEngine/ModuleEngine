@@ -1,5 +1,8 @@
 //! Small source contributions shared by headless hosts and UI applications.
-use crate::{Camera, GameEvent, GameInput, GameProject, GameState, GraphDocument, SceneSnapshot};
+use crate::{
+    Camera, CapabilityOwner, GameEvent, GameInput, GameProject, GameState, GraphDocument,
+    ModuleCost, ModuleManifest, SceneSnapshot,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,11 +63,19 @@ impl GameplaySystemRole {
 #[derive(Clone, Copy, Debug)]
 pub struct GameplayManifest {
     pub native_feature: &'static str,
+    pub version: &'static str,
     pub contribution: &'static str,
     pub systems: &'static [GameplaySystemRole],
 }
 
 impl GameplayManifest {
+    pub fn module_manifest(self) -> ModuleManifest {
+        let mut manifest =
+            ModuleManifest::native(self.contribution, self.version, CapabilityOwner::Gameplay);
+        manifest.cost = ModuleCost::Hot;
+        manifest
+    }
+
     pub fn activation_modules(self) -> BTreeSet<String> {
         self.systems.iter().map(|role| role.module.into()).collect()
     }

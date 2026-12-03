@@ -157,23 +157,30 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
         ));
     }
 
+    let wrong_abi = package("wrong-abi", "1.0.0");
+    let good_shader = fs::read_to_string(fixtures.join("b/1.0.0/effect.hlsl"))
+        .map_err(|error| error.to_string())?;
+    install_fixture(&author, &wrong_abi, "render.post_effect@2", &good_shader)?;
+    let abi_rejection = editor
+        .replace_post_effect_package(EFFECT, &wrong_abi)
+        .expect_err("incompatible color ABI must be refused");
+    if !abi_rejection.ends_with(
+        "Input 'color' expects render.post_effect@2, provider offers render.post_effect@1",
+    ) || document_before != editor.document
+        || bytes_before != fs::read(&author_path).map_err(|error| error.to_string())?
+    {
+        return Err(format!(
+            "Incompatible ABI changed the accepted project: {abi_rejection}"
+        ));
+    }
+
     let bad_shader = package("broken", "1.0.0");
-    let folder = author.join(PACKAGES).join("broken/1.0.0");
-    fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-    fs::write(
-        folder.join("effect.hlsl"),
+    install_fixture(
+        &author,
+        &bad_shader,
+        ABI,
         "this is deliberately invalid HLSL",
-    )
-    .map_err(|error| error.to_string())?;
-    fs::write(
-        folder.join("pass.json"),
-        json!({
-            "id": "broken", "version": "1.0.0", "owner": "Verification fixture", "abi": ABI,
-            "manifest": module_engine_vulkan::custom_compute_manifest()
-        })
-        .to_string(),
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     let shader_rejection = editor
         .replace_post_effect_package(EFFECT, &bad_shader)
         .expect_err("invalid HLSL must be refused");
@@ -205,10 +212,25 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
         serde_json::to_vec_pretty(&json!({
             "legacy_reopened_sha256":round_trip,"a_sha256":a_frame,"b_v1_sha256":b1_frame,
             "b_v2_sha256":b2_frame,"player":player_proof,"invalid_input":rejection,
-            "invalid_shader":shader_rejection,"saved_project_sha256":hash_file(&author_path)?,
+            "invalid_abi":abi_rejection,"invalid_shader":shader_rejection,"saved_project_sha256":hash_file(&author_path)?,
             "demo_project_sha256":hash_file(&demo_path)?
         }))
         .map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())
+}
+
+fn install_fixture(author: &Path, key: &PackageId, abi: &str, source: &str) -> Result<(), String> {
+    let folder = author.join(PACKAGES).join(&key.id).join(&key.version);
+    fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    fs::write(folder.join("effect.hlsl"), source).map_err(|error| error.to_string())?;
+    fs::write(
+        folder.join("pass.json"),
+        json!({
+            "id": key.id, "version": key.version, "owner": "Verification fixture", "abi": abi,
+            "manifest": module_engine_vulkan::custom_compute_manifest()
+        })
+        .to_string(),
     )
     .map_err(|error| error.to_string())
 }

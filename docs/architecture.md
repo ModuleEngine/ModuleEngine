@@ -64,6 +64,15 @@ The native feature catalog uses the same wiring. System, renderer and
 presentation IDs come from the adapters' runtime registrations, and service
 IDs come from their owning package.
 
+Core's `ModuleManifest` describes a module's exact version, owner, ABI,
+provided and required contracts, and source metadata for schemas, tools and
+delivery. A `ContractRef` pairs a `ContractId` with an exact major. Post-effect
+packages and the pose, physics, service and gameplay adapters form this
+metadata in their existing load or installation paths. A slot and the module
+that provides it have separate versions. The declarations are installation
+metadata. Authored graphs, component schemas and engine-lock pins still use
+their existing formats.
+
 Editor Game and standalone Player use the same game-owned entries in
 `UiRegistry`, validated against the installed runtime catalog. Editor
 composition selects its own authoring adapters for `AuthoringRegistry` and
