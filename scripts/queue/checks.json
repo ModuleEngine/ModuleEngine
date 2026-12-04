@@ -32,6 +32,12 @@
     "snapshot_artifacts": ["outputs/verification"],
     "steps": [["python", "-B", "scripts/verify.py", "--profile", "clippy", "--output-root", "outputs/verification"]]
   },
+  "mf44-cli": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [["python", "-B", "scripts/mf44_cli.py", "--output", "outputs/verification/mf44-cli"]]
+  },
   "feature-subsets": {
     "group": "gpu",
     "timeout_seconds": 5400,
