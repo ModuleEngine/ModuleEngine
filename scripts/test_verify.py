@@ -169,6 +169,17 @@ class RegistryTests(Fixture):
         self.assertTrue(windows[0]["pinned_rust"])
         self.assertEqual(linux[0]["status"], "skipped")
 
+    def test_feature_subsets_require_the_build_step_on_both_platforms(self):
+        name = "feature-subsets"
+        for system in ("linux", "windows"):
+            with self.subTest(system=system):
+                step, = verify.plan(self.data, self.steps, name, system)["steps"]
+                self.assertEqual(step["status"], "planned")
+                self.assertEqual(step["argv"][0], "{python}")
+                restricted = {**self.steps, name: {**self.steps[name], "platforms": []}}
+                with self.assertRaisesRegex(verify.VerificationError, "requires all steps"):
+                    verify.plan(self.data, restricted, name, system)
+
     def test_windows_only_is_an_explicit_linux_skip(self):
         chosen = verify.plan(self.data, self.steps, "native", "linux")["steps"]
         skipped = [s for s in chosen if s["status"] == "skipped"]

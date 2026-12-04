@@ -85,10 +85,12 @@ fixture is outside that graph.
 The feature subsets job builds each of G1, Puzzle and ARPG on its own for
 Editor and Player, an Editor with no game, and a headless Player in all eight
 combinations of audio, persistence and Rapier. It also builds a Player with
-the glTF pose provider. For each configuration Cargo metadata identifies the
-declared providers and feature endpoints. CI checks them against Cargo's
+the glTF pose provider. Every Editor case requires both glTF and Bone sway.
+Cargo metadata identifies the declared providers and feature endpoints and
+rejects overlap between independently selectable groups. CI checks them against Cargo's
 normal and build dependency tree for the native target, then builds and
 hashes the resulting executable. The profile reports each case and its time.
+Planning fails if the build step is unavailable on either CI platform.
 
 The ordinary matrix plans and runs `clippy` separately on both platforms. On the pinned
 native target it runs `--workspace --all-targets --all-features` and then
@@ -159,7 +161,8 @@ native/package steps and each feature subset. [The verification registry](../scr
 defines the profile names and all prerequisite jobs with their route conditions.
 After editing the job table, run `python scripts/ci_plan.py --sync-workflow`
 to update GitHub's static `required.needs` list. Planning and the required check
-both fail if the checked-in list differs from the registry.
+both fail if the checked-in list differs from the registry or a native job
+cuts a platform from the shared matrix or masks its failures.
 If branch protection/ruleset has not yet been
 applied, CI provides a signal but does not technically prohibit merging. Enabling the rule
 requires a known repository and appropriate permissions; local unit checks

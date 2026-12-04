@@ -18,9 +18,10 @@ EDITOR = "module-engine-editor"
 PLAYER = "module-engine-player"
 GAMES = ("g1", "puzzle", "arpg")
 PLAYER_SERVICES = ("audio", "persistence", "rapier-physics")
+EDITOR_POSES = ("animation-gltf", "animation-solvers")
 CONTROLLED = {
     EDITOR: (*GAMES, "rapier-physics"),
-    PLAYER: (*GAMES, *PLAYER_SERVICES, "vulkan", "animation-gltf", "animation-solvers"),
+    PLAYER: (*GAMES, *PLAYER_SERVICES, "vulkan", *EDITOR_POSES),
 }
 # These external backend aliases are checked at their owning Cargo declarations.
 # Package identities, including aliases and all game providers, come from metadata.
@@ -126,8 +127,15 @@ def product_policy(data):
         raise VerificationError("Cargo metadata did not identify all workspace products")
     features = {product: {name: feature_members(packages, product, name) for name in controlled}
                 for product, controlled in CONTROLLED.items()}
-    games = {guard for declared in features.values() for game in GAMES for guard in declared[game]
-             if guard[1] is None}
+    owners = {}
+    for product in features.values():
+        for feature, guards in product.items():
+            for guard in sorted(guards, key=lambda item: (item[0], item[1] or "")):
+                other = owners.setdefault(guard, feature)
+                if other != feature:
+                    raise VerificationError(
+                        f"Cargo metadata assigns {display_guards([guard])} to both features {other} and {feature}")
+    games = {guard for guard, owner in owners.items() if owner in GAMES and guard[1] is None}
     return packages, features, games
 
 
@@ -137,6 +145,9 @@ def case_guards(case, features, games):
     for feature in case.features:
         required.add((case.package, feature))
         required.update(declared.get(feature, ()))
+    if case.package == EDITOR:
+        # Stock Editor links both pose providers even in its game-free build.
+        required.update(guard for feature in EDITOR_POSES for guard in features[PLAYER][feature])
     protected = games.union(*declared.values())
     return required, protected - required
 
