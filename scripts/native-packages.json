@@ -1,0 +1,51 @@
+[
+  {
+    "feature": "ui",
+    "player": ["dep:module-engine-native-ui", "dep:module-engine-game-ui", "dep:eframe", "dep:winit", "dep:log"]
+  },
+  {
+    "feature": "arpg",
+    "editor_default": true,
+    "game": {
+      "package": "module-engine-arpg",
+      "directory": "gameplay-arpg",
+      "manifest": "manifest::MANIFEST",
+      "authoring": {
+        "package": "module-engine-two-arenas",
+        "directory": "example-two-arenas",
+        "alias": "two_arenas",
+        "install": "authoring::install",
+        "without_physics": "authoring::install_without_physics",
+        "verification": true,
+        "diagnostic": "Unique example registrations"
+      }
+    }
+  },
+  {
+    "feature": "puzzle",
+    "editor_default": true,
+    "game": {
+      "package": "module-engine-project-puzzle",
+      "directory": "project-puzzle",
+      "manifest": "MANIFEST",
+      "authoring": {"install": "authoring::install", "verification": true, "diagnostic": "Unique puzzle registrations"}
+    }
+  },
+  {
+    "feature": "g1",
+    "editor_default": true,
+    "game": {
+      "package": "module-engine-g1",
+      "directory": "project-g1",
+      "manifest": "MANIFEST",
+      "authoring": {"install": "editor_ui::install", "verification": true, "diagnostic": "Unique G1 registrations"},
+      "library_package": "module-engine-game-kit"
+    }
+  },
+  {"feature": "vulkan", "player": ["dep:module-engine-vulkan"], "adapter": "install_vulkan"},
+  {"feature": "audio", "player": ["module-engine-host-services/audio"], "adapter": "install_audio"},
+  {"feature": "persistence", "player": ["module-engine-host-services/persistence"], "adapter": "install_storage"},
+  {"feature": "rapier-physics", "editor_default": true, "player": ["dep:module-engine-physics-rapier"], "adapter": "install_rapier"},
+  {"feature": "animation-gltf", "player": ["module-engine-animation-composition/gltf"]},
+  {"feature": "animation-solvers", "player": ["module-engine-animation-composition/extensions"]}
+]

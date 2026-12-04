@@ -5,18 +5,7 @@ use module_engine_host_services::HostServiceManifest;
 use module_engine_host_services::PREFERENCES_STORAGE_SLOT;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const KNOWN_NATIVE_FEATURES: &[&str] = &[
-    "ui",
-    "arpg",
-    "puzzle",
-    "g1",
-    "vulkan",
-    "audio",
-    "persistence",
-    "rapier-physics",
-    "animation-gltf",
-    "animation-solvers",
-];
+pub use crate::install::KNOWN_NATIVE_FEATURES;
 
 /// A source installer declares which native feature owns its contracts. A base
 /// contract is always compiled; a missing mapping is an error, never a default.
@@ -216,9 +205,10 @@ pub fn installed_native_features() -> Result<NativeFeatureCatalog, String> {
             .map(|m| m.id.clone()),
     )?;
     catalog.register_base(["custom.rust.update".into()])?;
+    let features = crate::compiled_features();
     let animation = module_engine_animation_composition::catalog(
-        cfg!(feature = "animation-gltf"),
-        cfg!(feature = "animation-solvers"),
+        features.contains("animation-gltf"),
+        features.contains("animation-solvers"),
     )?;
     let default = animation.default_solver().map(|solver| solver.id);
     catalog.register(
@@ -236,8 +226,7 @@ pub fn installed_native_features() -> Result<NativeFeatureCatalog, String> {
         [],
         [],
     )?;
-    crate::InstallContext::NativeFeatures(&mut catalog)
-        .install_selected(&crate::compiled_features())?;
+    crate::InstallContext::NativeFeatures(&mut catalog).install_selected(&features)?;
     Ok(catalog)
 }
 

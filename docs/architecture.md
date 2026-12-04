@@ -64,6 +64,15 @@ The native feature catalog uses the same wiring. System, renderer and
 presentation IDs come from the adapters' runtime registrations, and service
 IDs come from their owning package.
 
+Stock package wiring is declared in [native-packages.json](../scripts/native-packages.json).
+A game row selects its runtime, presentation and Editor authoring adapters,
+including any separate example and compile-selected libraries. A row also
+declares participation in the default Editor build and any verification feature.
+Run `python scripts/ci_native_packages.py` after editing the declarations. It
+updates the marked Cargo feature and dependency sections and the Rust assembly
+tables. CI checks the generated sections. Cargo uses the checked-in files when
+building Editor and Player.
+
 Core's `ModuleManifest` describes a module's exact version, owner, ABI,
 provided and required contracts, and source metadata for schemas, tools and
 delivery. A `ContractRef` pairs a `ContractId` with an exact major. Post-effect

@@ -28,6 +28,111 @@ pub enum InstallContext<'a> {
     NativeFeatures(&'a mut NativeFeatureCatalog),
 }
 
+// BEGIN native packages: player table
+pub const KNOWN_NATIVE_FEATURES: &[&str] = &[
+    "ui",
+    "arpg",
+    "puzzle",
+    "g1",
+    "vulkan",
+    "audio",
+    "persistence",
+    "rapier-physics",
+    "animation-gltf",
+    "animation-solvers",
+];
+
+pub(crate) const COMPILED_NATIVE_FEATURES: &[&str] = &[
+    #[cfg(feature = "ui")]
+    "ui",
+    #[cfg(feature = "arpg")]
+    "arpg",
+    #[cfg(feature = "puzzle")]
+    "puzzle",
+    #[cfg(feature = "g1")]
+    "g1",
+    #[cfg(feature = "vulkan")]
+    "vulkan",
+    #[cfg(feature = "audio")]
+    "audio",
+    #[cfg(feature = "persistence")]
+    "persistence",
+    #[cfg(feature = "rapier-physics")]
+    "rapier-physics",
+    #[cfg(feature = "animation-gltf")]
+    "animation-gltf",
+    #[cfg(feature = "animation-solvers")]
+    "animation-solvers",
+];
+
+type NativeInstaller = fn(&mut InstallContext<'_>, &str) -> Result<(), String>;
+#[rustfmt::skip]
+const NATIVE_INSTALLERS: &[(&str, NativeInstaller)] = &[
+    #[cfg(feature = "arpg")]
+    ("arpg", |context, feature| {
+        context.install_gameplay(
+            feature,
+            module_engine_arpg::manifest::MANIFEST,
+            module_engine_arpg::install,
+        )?;
+        #[cfg(feature = "ui")]
+        context.install_presentation(module_engine_arpg::ui::install)?;
+        Ok(())
+    }),
+    #[cfg(feature = "puzzle")]
+    ("puzzle", |context, feature| {
+        context.install_gameplay(
+            feature,
+            module_engine_project_puzzle::MANIFEST,
+            module_engine_project_puzzle::install,
+        )?;
+        #[cfg(feature = "ui")]
+        context.install_presentation(module_engine_project_puzzle::ui::install)?;
+        Ok(())
+    }),
+    #[cfg(feature = "g1")]
+    ("g1", |context, feature| {
+        context.install_gameplay(
+            feature,
+            module_engine_g1::MANIFEST,
+            module_engine_g1::install,
+        )?;
+        #[cfg(feature = "ui")]
+        context.install_presentation(module_engine_g1::ui::install)?;
+        Ok(())
+    }),
+    #[cfg(feature = "vulkan")]
+    ("vulkan", |context, feature| context.install_vulkan(feature)),
+    #[cfg(feature = "audio")]
+    ("audio", |context, feature| context.install_audio(feature)),
+    #[cfg(feature = "persistence")]
+    ("persistence", |context, feature| context.install_storage(feature)),
+    #[cfg(feature = "rapier-physics")]
+    ("rapier-physics", |context, feature| context.install_rapier(feature)),
+];
+
+pub(crate) fn linked_libraries() -> impl Iterator<Item = crate::capabilities::LinkedLibrary> {
+    type Provider = fn() -> Vec<crate::capabilities::LinkedLibrary>;
+    const PROVIDERS: &[Provider] = &[
+        #[cfg(feature = "g1")]
+        || {
+            module_engine_g1::library_capabilities()
+                .into_iter()
+                .map(|library| crate::capabilities::LinkedLibrary {
+                    id: library.id,
+                    label: library.label,
+                    purpose: library.purpose,
+                    gameplay: library.gameplay,
+                    package: "module-engine-game-kit",
+                    version: module_engine_g1::library_package_version(),
+                })
+                .collect()
+        },
+    ];
+    PROVIDERS.iter().flat_map(|provider| provider())
+}
+// END native packages: player table
+
 impl InstallContext<'_> {
     /// Editor composition chooses its own authoring adapters. The standalone
     /// Player supplies runtime and presentation adapters only.
@@ -51,81 +156,63 @@ impl InstallContext<'_> {
     }
 
     pub(crate) fn install_selected(&mut self, features: &BTreeSet<String>) -> Result<(), String> {
-        #[cfg(not(any(
-            feature = "arpg",
-            feature = "puzzle",
-            feature = "g1",
-            feature = "rapier-physics",
-            feature = "vulkan",
-            feature = "audio",
-            feature = "persistence",
-        )))]
-        let _ = features;
-        #[cfg(feature = "arpg")]
-        if features.contains(module_engine_arpg::manifest::MANIFEST.native_feature) {
-            self.install_gameplay(
-                module_engine_arpg::manifest::MANIFEST,
-                module_engine_arpg::install,
-            )?;
-            #[cfg(feature = "ui")]
-            self.install_presentation(module_engine_arpg::ui::install)?;
-        }
-        #[cfg(feature = "puzzle")]
-        if features.contains(module_engine_project_puzzle::MANIFEST.native_feature) {
-            self.install_gameplay(
-                module_engine_project_puzzle::MANIFEST,
-                module_engine_project_puzzle::install,
-            )?;
-            #[cfg(feature = "ui")]
-            self.install_presentation(module_engine_project_puzzle::ui::install)?;
-        }
-        #[cfg(feature = "g1")]
-        if features.contains(module_engine_g1::MANIFEST.native_feature) {
-            self.install_gameplay(module_engine_g1::MANIFEST, module_engine_g1::install)?;
-            #[cfg(feature = "ui")]
-            self.install_presentation(module_engine_g1::ui::install)?;
-        }
-        #[cfg(feature = "rapier-physics")]
-        if features.contains("rapier-physics") {
-            self.install_systems("rapier-physics", module_engine_physics_rapier::install)?;
-        }
-        #[cfg(feature = "vulkan")]
-        if features.contains("vulkan") {
-            self.install_modules("vulkan", |registry, root| {
-                module_engine_vulkan::install(registry, root).map_err(|error| error.to_string())
-            })?;
-        }
-        #[cfg(feature = "audio")]
-        if features.contains("audio") {
-            self.install_service(
-                "audio",
-                module_engine_host_services::AUDIO_SERVICE_MANIFEST,
-                |registry, _| module_engine_host_services::install_audio(registry),
-            )?;
-        }
-        #[cfg(feature = "persistence")]
-        if features.contains("persistence") {
-            self.install_service(
-                "persistence",
-                module_engine_host_services::PERSISTENCE_SERVICE_MANIFEST,
-                install_persistence,
-            )?;
+        for &(feature, install) in NATIVE_INSTALLERS {
+            if features.contains(feature) {
+                install(self, feature)?;
+            }
         }
         Ok(())
+    }
+
+    #[cfg(feature = "rapier-physics")]
+    fn install_rapier(&mut self, feature: &str) -> Result<(), String> {
+        self.install_systems(feature, module_engine_physics_rapier::install)
+    }
+
+    #[cfg(feature = "vulkan")]
+    fn install_vulkan(&mut self, feature: &str) -> Result<(), String> {
+        self.install_modules(feature, |registry, root| {
+            module_engine_vulkan::install(registry, root).map_err(|error| error.to_string())
+        })
+    }
+
+    #[cfg(feature = "audio")]
+    fn install_audio(&mut self, feature: &str) -> Result<(), String> {
+        self.install_service(
+            feature,
+            module_engine_host_services::AUDIO_SERVICE_MANIFEST,
+            |registry, _| module_engine_host_services::install_audio(registry),
+        )
+    }
+
+    #[cfg(feature = "persistence")]
+    fn install_storage(&mut self, feature: &str) -> Result<(), String> {
+        self.install_service(
+            feature,
+            module_engine_host_services::PERSISTENCE_SERVICE_MANIFEST,
+            install_persistence,
+        )
     }
 
     #[cfg(any(feature = "arpg", feature = "puzzle", feature = "g1"))]
     fn install_gameplay(
         &mut self,
+        feature: &str,
         manifest: module_engine_core::GameplayManifest,
         install: fn(&mut SystemRegistry) -> Result<(), String>,
     ) -> Result<(), String> {
+        if feature != manifest.native_feature {
+            return Err(format!(
+                "Gameplay manifest declares native feature {:?}, expected {feature:?}",
+                manifest.native_feature
+            ));
+        }
         let module = manifest.module_manifest();
         module.validate()?;
         match self {
             Self::Systems(registry) => install(registry),
             Self::NativeFeatures(catalog) => catalog.register(
-                manifest.native_feature,
+                feature,
                 manifest.systems.iter().map(|role| role.module.into()),
                 [module.id],
                 [],
