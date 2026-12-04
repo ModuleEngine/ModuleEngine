@@ -655,6 +655,7 @@ impl CompiledProgramStore {
                     Validation::Miss {
                         scope: freshness::MissScope::Sdk,
                         reason: freshness::MissReason::InvalidArtifact,
+                        detail: "SDK lease or receipt unverified",
                         hints: hints.clone().unwrap_or_default(),
                     }
                 };
@@ -735,10 +736,11 @@ impl CompiledProgramStore {
                     hints,
                     scope,
                     reason,
+                    detail,
                 } = validation
                 {
                     self.trace.log(format_args!(
-                        "cached input validation failed: scope={scope:?} reason={reason:?}"
+                        "cached input validation failed: scope={scope:?} reason={reason:?} detail={detail}"
                     ));
                     self.reject(&reason);
                     force_fresh_sdk = scope == freshness::MissScope::Sdk;

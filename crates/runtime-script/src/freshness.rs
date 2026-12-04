@@ -92,6 +92,7 @@ pub(crate) enum Validation {
     Miss {
         scope: MissScope,
         reason: MissReason,
+        detail: &'static str,
         hints: DependencyHints,
     },
 }
@@ -1584,46 +1585,79 @@ pub(crate) fn validate(
     seal: &FreshnessSeal,
     cancel: &AtomicBool,
 ) -> Result<Validation, ScriptError> {
-    let fail = |scope, reason| Validation::Miss {
+    let fail = |scope, reason, detail| Validation::Miss {
         scope,
         reason,
+        detail,
         hints: seal.hints.clone(),
     };
     check(cancel).map_err(|_| ScriptError::Worker("compilation cancelled".into()))?;
     if let Eligibility::Uncacheable(reason) = &prepared.eligibility {
-        return Ok(fail(MissScope::Sdk, reason.clone()));
+        return Ok(fail(MissScope::Sdk, reason.clone(), "inputs ineligible"));
     }
     if prepared.sdk_key != seal.sdk_key {
-        return Ok(fail(MissScope::Sdk, MissReason::ContentChanged));
+        return Ok(fail(
+            MissScope::Sdk,
+            MissReason::ContentChanged,
+            "SDK key changed",
+        ));
     }
     if prepared.root_lookup_key != seal.root_key {
-        return Ok(fail(MissScope::Root, MissReason::ContentChanged));
+        return Ok(fail(
+            MissScope::Root,
+            MissReason::ContentChanged,
+            "worker key changed",
+        ));
     }
     if seal
         .absent_worker_configuration
         .iter()
         .any(|path| !matches!(path.try_exists(), Ok(false)))
     {
-        return Ok(fail(MissScope::Sdk, MissReason::UnsupportedConfiguration));
+        return Ok(fail(
+            MissScope::Sdk,
+            MissReason::UnsupportedConfiguration,
+            "Cargo configuration appeared or became unreadable",
+        ));
     }
     for (path, expected) in &seal.generated_root_inputs {
         match checked_hash(path, MAX_SOURCE_BYTES, cancel)? {
             Ok(actual) if actual == *expected => {}
-            _ => return Ok(fail(MissScope::Root, MissReason::InvalidArtifact)),
+            _ => {
+                return Ok(fail(
+                    MissScope::Root,
+                    MissReason::InvalidArtifact,
+                    "generated worker input changed or unreadable",
+                ));
+            }
         }
     }
     for (path, expected) in &seal.extra_sdk_files {
         match checked_hash(path, MAX_TOOL_BYTES, cancel)? {
             Ok(actual) if actual == *expected => {}
-            _ => return Ok(fail(MissScope::Sdk, MissReason::InvalidArtifact)),
+            _ => {
+                return Ok(fail(
+                    MissScope::Sdk,
+                    MissReason::InvalidArtifact,
+                    "SDK input changed or unreadable",
+                ));
+            }
         }
     }
     if runnable(&seal.executable).is_err() {
-        return Ok(fail(MissScope::Root, MissReason::InvalidArtifact));
+        return Ok(fail(
+            MissScope::Root,
+            MissReason::InvalidArtifact,
+            "worker executable unavailable or not runnable",
+        ));
     }
     match checked_hash(&seal.executable, MAX_TOOL_BYTES, cancel)? {
         Ok(actual) if actual == seal.executable_hash => Ok(Validation::Hit),
-        _ => Ok(fail(MissScope::Root, MissReason::InvalidArtifact)),
+        _ => Ok(fail(
+            MissScope::Root,
+            MissReason::InvalidArtifact,
+            "worker executable changed or unreadable",
+        )),
     }
 }
 

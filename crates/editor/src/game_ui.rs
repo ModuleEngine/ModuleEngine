@@ -4456,6 +4456,13 @@ pub fn update(ctx: &mut ScriptContext) {
             .expect("new workbench owns its program store")
             .enable_reuse_diagnostics();
         let programs = workbench.programs.clone();
+        let changed_environment_keys = |left: &BTreeMap<_, _>, right: &BTreeMap<_, _>| {
+            left.keys()
+                .chain(right.keys())
+                .filter(|key| left.get(*key) != right.get(*key))
+                .cloned()
+                .collect::<BTreeSet<_>>()
+        };
         eprintln!("native-reuse phase: Game");
         let original_environment = std::env::vars_os().collect::<BTreeMap<_, _>>();
         workbench
@@ -4471,7 +4478,12 @@ pub fn update(ctx: &mut ScriptContext) {
         assert!(old_state["ticks"].as_u64().unwrap() > 0);
         let old_pid = old_state["pid"].as_u64().unwrap();
         assert_ne!(old_pid, 0);
-        eprintln!("native-reuse phase: Scene");
+        let before_scene = std::env::vars_os().collect::<BTreeMap<_, _>>();
+        eprintln!(
+            "native-reuse phase: Scene; after Game={game_programs:?}; changed env keys during Game init={:?}, before Scene={:?}",
+            changed_environment_keys(&original_environment, &game_environment),
+            changed_environment_keys(&game_environment, &before_scene),
+        );
         workbench
             .ensure_preview(&document, &root, Some(&root), WorldKind::Ecs)
             .unwrap();
@@ -4482,7 +4494,10 @@ pub fn update(ctx: &mut ScriptContext) {
         assert!(!Arc::ptr_eq(&old_slot, &preview_slot));
         let initial = json!({"ticks":0,"pid":0});
         assert_eq!(preview_slot.lock().unwrap().state().unwrap(), initial);
-        eprintln!("native-reuse phase: Stop");
+        eprintln!(
+            "native-reuse phase: Stop; after Scene={scene_programs:?}; changed env keys during Scene init={:?}",
+            changed_environment_keys(&before_scene, &scene_environment),
+        );
         workbench.stop();
         assert!(Arc::ptr_eq(&programs, &workbench.programs));
         assert!(workbench.host.is_none());
@@ -4506,13 +4521,6 @@ pub fn update(ctx: &mut ScriptContext) {
         assert_eq!(preview_slot.lock().unwrap().state().unwrap(), initial);
         assert_eq!(serde_json::to_vec(&document).unwrap(), before);
         let stats = workbench.program_store_stats();
-        let changed_environment_keys = |left: &BTreeMap<_, _>, right: &BTreeMap<_, _>| {
-            left.keys()
-                .chain(right.keys())
-                .filter(|key| left.get(*key) != right.get(*key))
-                .cloned()
-                .collect::<BTreeSet<_>>()
-        };
         assert_eq!(game_programs.root_artifacts_built, 1);
         // Native graphics initialization can change the inherited environment
         // (Windows drivers may add a per-drive current-directory entry). That
