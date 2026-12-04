@@ -6,18 +6,22 @@ license.workspace = true
 publish = false
 
 [features]
+# BEGIN native packages: games
 default = ["arpg", "puzzle", "g1"]
 arpg = ["dep:module-engine-arpg", "dep:module-engine-two-arenas", "module-engine-player/arpg"]
 puzzle = ["dep:module-engine-project-puzzle", "module-engine-player/puzzle"]
 g1 = ["dep:module-engine-g1", "module-engine-player/g1"]
-rapier-physics = ["module-engine-player/rapier-physics", "module-engine-player/physics-debug-draw"]
 verification = ["module-engine-two-arenas?/verification", "module-engine-project-puzzle?/verification", "module-engine-g1?/verification"]
+# END native packages: games
+rapier-physics = ["module-engine-player/rapier-physics", "module-engine-player/physics-debug-draw"]
 
 [dependencies]
 module-engine-core = { path = "../engine-core" }
 module-engine-game-ui = { path = "../game-ui" }
 module-engine-player = { path = "../player", default-features = false, features = ["ui", "animation-gltf", "animation-solvers"] }
+# BEGIN native packages: game dependencies
 module-engine-arpg = { path = "../gameplay-arpg", features = ["ui"], optional = true }
 module-engine-two-arenas = { path = "../example-two-arenas", features = ["ui"], optional = true }
 module-engine-project-puzzle = { path = "../project-puzzle", features = ["ui"], optional = true }
 module-engine-g1 = { path = "../project-g1", features = ["ui"], optional = true }
+# END native packages: game dependencies

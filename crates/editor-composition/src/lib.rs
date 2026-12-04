@@ -2,6 +2,7 @@
 use module_engine_game_ui::authoring::AuthoringRegistry;
 use std::sync::OnceLock;
 
+// BEGIN native packages: editor table
 #[cfg(feature = "arpg")]
 pub use module_engine_arpg as arpg;
 #[cfg(feature = "g1")]
@@ -10,6 +11,26 @@ pub use module_engine_g1 as g1;
 pub use module_engine_project_puzzle as puzzle;
 #[cfg(feature = "arpg")]
 pub use module_engine_two_arenas as two_arenas;
+
+type AuthoringInstaller = fn(&mut AuthoringRegistry) -> Result<(), String>;
+#[rustfmt::skip]
+const STOCK_AUTHORING: &[(AuthoringInstaller, &str)] = &[
+    #[cfg(all(feature = "arpg", feature = "rapier-physics"))]
+    (
+        two_arenas::authoring::install,
+        "Unique example registrations",
+    ),
+    #[cfg(all(feature = "arpg", not(feature = "rapier-physics")))]
+    (
+        two_arenas::authoring::install_without_physics,
+        "Unique example registrations",
+    ),
+    #[cfg(feature = "puzzle")]
+    (puzzle::authoring::install, "Unique puzzle registrations"),
+    #[cfg(feature = "g1")]
+    (g1::editor_ui::install, "Unique G1 registrations"),
+];
+// END native packages: editor table
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProjectTemplate(pub &'static str);
@@ -29,26 +50,10 @@ pub fn authoring() -> &'static AuthoringRegistry {
     static REGISTRY: OnceLock<AuthoringRegistry> = OnceLock::new();
     REGISTRY.get_or_init(|| {
         let mut registry = AuthoringRegistry::default();
-        #[cfg(any(feature = "arpg", feature = "puzzle", feature = "g1"))]
         let mut context = module_engine_player::InstallContext::Authoring(&mut registry);
-        #[cfg(not(any(feature = "arpg", feature = "puzzle", feature = "g1")))]
-        let _ = &mut registry;
-        #[cfg(all(feature = "arpg", feature = "rapier-physics"))]
-        context
-            .install_authoring(two_arenas::authoring::install)
-            .expect("Unique example registrations");
-        #[cfg(all(feature = "arpg", not(feature = "rapier-physics")))]
-        context
-            .install_authoring(two_arenas::authoring::install_without_physics)
-            .expect("Unique example registrations");
-        #[cfg(feature = "puzzle")]
-        context
-            .install_authoring(puzzle::authoring::install)
-            .expect("Unique puzzle registrations");
-        #[cfg(feature = "g1")]
-        context
-            .install_authoring(g1::editor_ui::install)
-            .expect("Unique G1 registrations");
+        for &(install, diagnostic) in STOCK_AUTHORING {
+            context.install_authoring(install).expect(diagnostic);
+        }
         registry
     })
 }
