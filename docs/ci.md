@@ -5,7 +5,7 @@
 [English](ci.md) | [Русский](ru/ci.md) | [Documentation](README.md)
 
 Ordinary PRs run the workspace tests, the minimal Player configuration, the
-default Release Editor's CLI test, and separate `contracts` and `clippy`
+default Release Editor's CLI test, the feature-subset builds, and separate `contracts` and `clippy`
 checks on Windows and Linux.
 Executable-source changes add native and package checks.
 Documentation, `site/` and narrowly scoped CI policy changes can skip the build matrix. `CI required` succeeds after planning and
@@ -63,8 +63,8 @@ The `full` route runs both platforms with native and package checks.
 
 | Runner | Ordinary matrix | When sources change |
 | --- | --- | --- |
-| `windows-2025` | Workspace, minimal Player, Python unit checks, [license policy](licensing.md#third-party-code), `contracts`, `clippy` | `native-tools` and `package` |
-| `ubuntu-24.04` | Workspace on Mesa lavapipe with pinned DXC, exact no-DXC check, minimal Player, Python unit checks, [license policy](licensing.md#third-party-code), `contracts`, `clippy` | `native` on Mesa lavapipe and `package` |
+| `windows-2025` | Workspace, minimal Player, Python unit checks, [license policy](licensing.md#third-party-code), `contracts`, `clippy`, feature subsets | `native-tools` and `package` |
+| `ubuntu-24.04` | Workspace on Mesa lavapipe with pinned DXC, exact no-DXC check, minimal Player, Python unit checks, [license policy](licensing.md#third-party-code), `contracts`, `clippy`, feature subsets | `native` on Mesa lavapipe and `package` |
 
 Every Rust job fetches locked dependencies. The workspace job runs the regular tests
 with pinned cargo-nextest and the doc-tests with Cargo. It combines Nextest JUnit
@@ -81,6 +81,14 @@ The minimal Player is built and tested in separate Cargo invocations with
 `-p module-engine-player --no-default-features`. Its normal and build dependency
 graph must exclude game packages and Vulkan. The Player's test-only Two Arenas
 fixture is outside that graph.
+
+The feature subsets job builds each of G1, Puzzle and ARPG on its own for
+Editor and Player, an Editor with no game, and a headless Player in all eight
+combinations of audio, persistence and Rapier. It also builds a Player with
+the glTF pose provider. For each configuration Cargo metadata identifies the
+declared providers and feature endpoints. CI checks them against Cargo's
+normal and build dependency tree for the native target, then builds and
+hashes the resulting executable. The profile reports each case and its time.
 
 The ordinary matrix plans and runs `clippy` separately on both platforms. On the pinned
 native target it runs `--workspace --all-targets --all-features` and then
@@ -103,7 +111,7 @@ interactive desktop acceptance. `package` uses minimal Cargo fixtures,
 not a real game export. Linux CI passes `--require-capabilities` so missing Vulkan or DXC fails the required offscreen check.
 
 Each platform runs separate workspace, default Release Editor build and CLI test,
-Clippy, contracts and minimal Player jobs. The plan can also select native and package
+Clippy, contracts, minimal Player and feature-subset jobs. The plan can also select native and package
 jobs independently. Each job gets its own hosted VM and TEMP. GPU and native tests
 within a job run serially. Windows places Cargo products on a Dev Drive.
 The release job also builds the Editor with `--no-default-features` and rejects game crates in its normal or build dependency tree.
@@ -147,7 +155,12 @@ workflow appears in the target GitHub repository and the first successful PR/pus
 The aggregate with `if: always()` rejects any required job result other than
 `success` and rejects missing route outputs. It expects the unselected job to be
 skipped. The ordinary matrix requires success on both OSes, including its selected
-native/package steps. If branch protection/ruleset has not yet been
+native/package steps and each feature subset. [The verification registry](../scripts/verification.json)
+defines the profile names and all prerequisite jobs with their route conditions.
+After editing the job table, run `python scripts/ci_plan.py --sync-workflow`
+to update GitHub's static `required.needs` list. Planning and the required check
+both fail if the checked-in list differs from the registry.
+If branch protection/ruleset has not yet been
 applied, CI provides a signal but does not technically prohibit merging. Enabling the rule
 requires a known repository and appropriate permissions; local unit checks
 do not prove execution of GitHub Actions.
@@ -178,6 +191,7 @@ python scripts/ci_plan.py --base <full-base-SHA>
 python scripts/verify.py --profile clippy --plan
 python scripts/verify.py --profile clippy
 python scripts/verify.py --profile native-tools --plan
+python scripts/verify.py --profile feature-subsets --plan
 ```
 
 Policy fixtures check path selection, safe Git argv, and aggregate rejection on

@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import ci_feature_subsets as subsets
 import ci_plan
 import ci_linux_dxc
 import ci_workspace_tests
@@ -144,11 +145,13 @@ class PolicyTests(unittest.TestCase):
             selected = {"light": str(light).lower(), "native": str(native).lower(),
                         "package": str(package).lower(), "route": route}
             needs = {job: {"result": "skipped" if light else "success"} for job in
-                     ("workspace", "release", "player", "clippy", "contracts")}
+                     ("workspace", "release", "player", "clippy", "contracts", "subsets")}
             for job, enabled in (("documentation", True), ("native", native), ("package", package)):
                 needs[job] = {"result": "success" if enabled else "skipped"}
             needs["plan"] = {"result": "success", "outputs": selected}
             ci_plan.check_gate(needs)
+            with self.assertRaisesRegex(ValueError, "unexpected prerequisite"):
+                ci_plan.check_gate({**needs, "unlisted": {"result": "success"}})
             for job in needs:
                 with self.assertRaises(ValueError):
                     ci_plan.check_gate({k: v for k, v in needs.items() if k != job})
@@ -169,11 +172,25 @@ class PolicyTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ci_plan.check_gate({**needs, "plan": {"result": "success", "outputs": invalid}})
 
+    def test_required_needs_generation_rejects_drift(self):
+        jobs = ci_plan.load_jobs()
+        workflow = ci_plan.WORKFLOW_FILE.read_text(encoding="utf-8")
+        missing_subset = workflow.replace(", subsets, native", ", native", 1)
+        self.assertNotEqual(workflow, missing_subset)
+        with self.assertRaisesRegex(ValueError, "sync-workflow"):
+            ci_plan.check_workflow(missing_subset, jobs)
+        self.assertEqual(ci_plan.render_required_needs(missing_subset, jobs), workflow)
+        for drift in (workflow.replace("\n  subsets:\n", "\n  other:\n", 1),
+                      workflow + "\n  extra:\n", workflow + "\n  subsets:\n"):
+            with self.assertRaisesRegex(ValueError, "Workflow jobs"):
+                ci_plan.check_workflow(drift, jobs)
+
+
     def test_parallel_workflow_covers_each_route_and_requires_both_platforms(self):
         root = Path(__file__).resolve().parents[1]
         text = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         setup = (root / ".github/actions/ci-setup/action.yml").read_text(encoding="utf-8")
-        self.assertIn("needs: [plan, workspace, release, clippy, contracts, player, native, package, documentation]", text)
+        self.assertEqual(ci_plan.render_required_needs(text, ci_plan.load_jobs()), text)
         self.assertIn("name: CI required\n    if: always()", text)
         self.assertIn("CI_NEEDS: ${{ toJSON(needs) }}", text)
         self.assertIn("os: [windows-2025, ubuntu-24.04]", text)
@@ -193,6 +210,7 @@ class PolicyTests(unittest.TestCase):
                           "--profile contracts --timeout", "--manifest-path crates/ecs-spike/Cargo.toml"],
             "player": ["--check-minimal-player", "cargo build --locked -p module-engine-player",
                        "cargo test --locked -p module-engine-player"],
+            "subsets": ["--profile feature-subsets --plan", "--profile feature-subsets\n"],
             "native": ["--profile native-tools", "--profile native --require-capabilities"],
             "package": ["--profile package --timeout"],
         }
@@ -370,14 +388,31 @@ class WorkspaceReportingTests(unittest.TestCase):
         with self.assertRaisesRegex(ci_workspace_tests.VerificationError, "No Cargo package"):
             ci_workspace_tests.report(["test result: ok. 1 passed; 0 failed; 0 ignored;"], {})
 
-    def test_minimal_player_rejects_game_and_vulkan_dependencies(self):
-        with patch("ci_workspace_tests.subprocess.check_output",
-                   return_value="module-engine-player v0.4.0\nmodule-engine-host v0.4.0\n"):
-            ci_workspace_tests.check_minimal_player()
-        for dependency in ("module-engine-vulkan", "module-engine-project-puzzle", "module-engine-two-arenas"):
-            with patch("ci_workspace_tests.subprocess.check_output", return_value=f"{dependency} v0.4.0\n"):
-                with self.assertRaisesRegex(ci_workspace_tests.VerificationError, dependency):
-                    ci_workspace_tests.check_minimal_player()
+    def test_subset_exclusions_follow_aliased_cargo_metadata_and_selected_features(self):
+        product = subsets.PLAYER
+        packages = {
+            product: {"features": {"puzzle": ["dep:game"], "persistence": ["services/persistence"]},
+                      "dependencies": [
+                          {"name": "new-game-id", "rename": "game", "kind": None, "optional": True},
+                          {"name": "host-services", "rename": "services", "kind": None, "optional": False},
+                          {"name": "unrelated-fixture", "rename": "game", "kind": "dev", "optional": True}]},
+            "new-game-id": {"features": {}, "dependencies": []},
+            "host-services": {"features": {"persistence": []}, "dependencies": []},
+        }
+        features = {product: {feature: subsets.feature_members(packages, product, feature)
+                              for feature in ("puzzle", "persistence")}}
+        games = {("new-game-id", None), ("editor-only-arpg-fixture", None)}
+        base = "module-engine-player v0.4.0|\nhost-services v0.4.0|\n"
+        subsets.audit_tree(subsets.PLAYER_MINIMAL, base, features, games)
+        for leak in ("new-game-id v0.4.0|", "editor-only-arpg-fixture v0.4.0|",
+                     "host-services v0.4.0|persistence"):
+            with self.subTest(leak=leak), self.assertRaisesRegex(subsets.VerificationError, "excluded dependencies"):
+                subsets.audit_tree(subsets.PLAYER_MINIMAL, base + leak, features, games)
+        puzzle = subsets.Case("player-puzzle", product, ("puzzle",))
+        selected = base.replace("module-engine-player v0.4.0|", "module-engine-player v0.4.0|puzzle")
+        subsets.audit_tree(puzzle, selected + "new-game-id v0.4.0|", features, games)
+        with self.assertRaisesRegex(subsets.VerificationError, "missing selected dependencies: new-game-id"):
+            subsets.audit_tree(puzzle, selected, features, games)
 
 
 class DxcRestoreTests(unittest.TestCase):

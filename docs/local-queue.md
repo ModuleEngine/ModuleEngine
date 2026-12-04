@@ -49,6 +49,7 @@ Windows permissions as its daemon.
 | roadmap | light | Installed roadmap validator reads both languages and templates from the snapshot. |
 | format | gpu | Workspace format check. |
 | quick, contracts, clippy, native, package | gpu | Named verification profile and its own scope, logs and reports. |
+| feature-subsets | gpu | Builds the isolated Editor and Player compositions and records Cargo graphs, executable hashes and per-case timing. |
 | render | gpu | Offscreen profile with required capabilities, including retained Host and Vulkan checks. |
 | software3d-parity | gpu | Runs the existing Software3D self-check and retains both world documents, frames and report for exact comparison. |
 | module-parity | gpu | [Module parity](verification.md#module-parity) with required offscreen capabilities. Retains the R1.5 input and event logs and Game/Player frame artifacts. |

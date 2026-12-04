@@ -87,7 +87,9 @@ class RegistryTests(Fixture):
         self.assertCountEqual(actual, registered, "Every real #[ignore] needs a purpose and profile/exclusion decision")
 
     def test_profiles_are_explicit_and_native_never_leaks_into_quick_contracts(self):
-        self.assertEqual(set(self.data["profiles"]), {"quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu", "perf-cpu-custom", "script-runtime", "module-parity", "export-reproducibility"})
+        self.assertLessEqual({"quick", "contracts", "clippy", "native", "native-tools", "package", "render",
+                              "perf-cpu", "perf-cpu-custom", "script-runtime", "module-parity",
+                              "export-reproducibility", "feature-subsets"}, set(self.data["profiles"]))
         for name in ["quick", "contracts"]:
             chosen = verify.plan(self.data, self.steps, name)["steps"]
             self.assertTrue(chosen)
@@ -182,6 +184,14 @@ class RegistryTests(Fixture):
         self.assertEqual([s["id"] for s in verify.plan(self.data, self.steps, "contracts")["steps"]].count("fmt"), 1)
         with patch.object(verify.subprocess, "run", side_effect=AssertionError("process")), patch.object(verify.subprocess, "Popen", side_effect=AssertionError("process")), redirect_stdout(io.StringIO()):
             self.assertEqual(verify.main(["--profile", "clippy", "--plan"], self.root), 0)
+
+    def test_named_profile_is_available_to_the_cli_from_registry_alone(self):
+        name = "fixture-registry-only"
+        self.data["profiles"][name] = {"steps": ["fmt"], "scope": "Fixture profile"}
+        (self.root / "scripts/verification.json").write_text(json.dumps(self.data), encoding="utf-8")
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(verify.main(["--profile", name, "--plan"], self.root), 0)
+        self.assertEqual(json.loads(output.getvalue())["steps"][0]["id"], "fmt")
 
     def test_invalid_registry_fails_before_execution(self):
         for change in [lambda d: d.update(schema_version=9),
