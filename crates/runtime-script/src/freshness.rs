@@ -35,6 +35,7 @@ pub(crate) struct CompileContext {
     pub sdk_root: PathBuf,
     pub work_root: PathBuf,
     pub target_root: PathBuf,
+    /// The directory whose Cargo configuration is included in the proof.
     pub cargo_home: Option<PathBuf>,
     pub sdk_identity: SdkIdentity,
     pub tool: ToolIdentity,
@@ -367,8 +368,8 @@ fn config_chain(context: &CompileContext) -> Result<ConfigurationSnapshot, MissR
     }
     let mut files = vec![];
     let mut inventory = BTreeMap::new();
-    // Cargo may otherwise read its implicit global home, or resolve a relative
-    // home against the generated worker cwd. Neither provenance is proven here.
+    // Cargo may otherwise read a global config outside the audited paths or
+    // resolve a relative home against the generated worker cwd.
     // Keep the ordinary compile path but allocate a fresh SDK generation.
     let mut supported = context
         .cargo_home
@@ -2121,7 +2122,9 @@ mod tests {
     #[test]
     fn seal_checks_configuration_absence_membership_and_artifact_contents() {
         crate::requires_offline_sdk!();
-        let f = fixture();
+        let mut f = fixture();
+        let cargo_home = f.context.work_root.join("profile/.cargo");
+        f.context.cargo_home = Some(cargo_home.clone());
         let before = prepared(&f, None);
         let build = facts(&f, None);
         let seal = match seal_from_build(&before, &build, &AtomicBool::new(false)).unwrap() {
@@ -2154,20 +2157,25 @@ mod tests {
                 ..
             }
         ));
-        write(&f.context.work_root.join(".cargo/config.toml"), "");
-        assert!(matches!(
-            validate(&before, &seal, &AtomicBool::new(false)).unwrap(),
-            Validation::Miss {
-                scope: MissScope::Sdk,
-                reason: MissReason::UnsupportedConfiguration,
-                ..
-            }
-        ));
-        assert!(matches!(
-            seal_from_build(&before, &build, &AtomicBool::new(false)).unwrap(),
-            SealOutcome::ChangedDuringBuild
-        ));
-        fs::remove_file(f.context.work_root.join(".cargo/config.toml")).unwrap();
+        for config in [
+            f.context.work_root.join(".cargo/config.toml"),
+            cargo_home.join("config.toml"),
+        ] {
+            write(&config, "");
+            assert!(matches!(
+                validate(&before, &seal, &AtomicBool::new(false)).unwrap(),
+                Validation::Miss {
+                    scope: MissScope::Sdk,
+                    reason: MissReason::UnsupportedConfiguration,
+                    ..
+                }
+            ));
+            assert!(matches!(
+                seal_from_build(&before, &build, &AtomicBool::new(false)).unwrap(),
+                SealOutcome::ChangedDuringBuild
+            ));
+            fs::remove_file(config).unwrap();
+        }
         write(
             &f.context.tool.sysroot.join("bin/new-compiler.dll"),
             "new loader input",
@@ -2466,7 +2474,7 @@ mod tests {
         );
     }
     #[test]
-    fn implicit_or_relative_cargo_home_never_claims_configuration_proof() {
+    fn unknown_or_relative_cargo_home_never_claims_configuration_proof() {
         crate::requires_offline_sdk!();
         let mut f = fixture();
         for home in [None, Some(PathBuf::from("relative-cargo-home"))] {
