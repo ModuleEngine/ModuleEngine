@@ -8,6 +8,17 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::{Condvar, Mutex, OnceLock, Weak};
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct ReuseTrace(bool);
+
+impl ReuseTrace {
+    pub(super) fn log(self, event: std::fmt::Arguments<'_>) {
+        if self.0 {
+            let _ = writeln!(std::io::stderr().lock(), "native-reuse cache: {event}");
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ProgramStoreLimits {
     pub max_entries: usize,
@@ -213,6 +224,7 @@ type HandoffTestHook = Arc<dyn Fn(HandoffTestPoint) + Send + Sync>;
 /// Lifetime belongs to an editor/host. Dropping this owner releases cached code
 /// while active scripts retain their independent artifact leases.
 pub struct CompiledProgramStore {
+    trace: ReuseTrace,
     #[cfg(test)]
     handoff_test_hook: Mutex<Option<HandoffTestHook>>,
     limits: ProgramStoreLimits,
@@ -248,6 +260,7 @@ impl CompiledProgramStore {
             ));
         }
         Ok(Self {
+            trace: ReuseTrace::default(),
             #[cfg(test)]
             handoff_test_hook: Mutex::new(None),
             limits,
@@ -256,6 +269,11 @@ impl CompiledProgramStore {
             counters: Counters::default(),
         })
     }
+    /// Emit cache decisions for this owner to the native verification log.
+    pub fn enable_reuse_diagnostics(&mut self) {
+        self.trace = ReuseTrace(true);
+    }
+
     /// Atomic snapshot only: safe for progress/UI reporting without filesystem IO.
     pub fn stats(&self) -> ProgramStoreStats {
         let c = &self.counters;
@@ -386,7 +404,7 @@ impl CompiledProgramStore {
             else {
                 return Ok(None);
             };
-            if !lease.verify(prepared, cancel, false)?
+            if !lease.verify(prepared, cancel, false, self.trace)?
                 || !matches!(
                     freshness::validate(prepared, seal, cancel)?,
                     Validation::Hit
@@ -473,6 +491,9 @@ impl CompiledProgramStore {
         build: Arc<BuildSpec>,
     ) -> Option<PublishedProof> {
         if bytes > self.limits.max_artifact_bytes {
+            self.trace.log(format_args!(
+                "not retained: artifact size exceeds cache limit"
+            ));
             return None;
         }
         let outcome = PublishedProof {
@@ -521,6 +542,8 @@ impl CompiledProgramStore {
                     .unwrap()
                     .0
                     .clone();
+                self.trace
+                    .log(format_args!("evicted root={key}: cache limit"));
                 retired.push(state.entries.remove(&key).unwrap());
                 self.counters.evictions.fetch_add(1, Ordering::Relaxed);
             }
@@ -587,6 +610,18 @@ impl CompiledProgramStore {
                     )
                 })
             };
+            self.trace.log(format_args!(
+                "lookup root={} sdk={} candidate={} eligibility={:?} cargo_home_known={}",
+                key,
+                prepared.sdk_key,
+                candidate.is_some(),
+                prepared.eligibility,
+                resolved
+                    .context
+                    .cargo_home
+                    .as_deref()
+                    .is_some_and(Path::is_absolute),
+            ));
             if let Some((program, seal, build)) = candidate {
                 // Fresh resolve/prepare above is mandatory for every retry.
                 // A successful same-flight witness can then share its actual
@@ -609,8 +644,9 @@ impl CompiledProgramStore {
                     compiler.compile_timeout,
                 )?;
                 let sdk_proven = if let Some(lease) = &sdk_lease {
-                    lease.verify(&prepared, cancel, false)?
+                    lease.verify(&prepared, cancel, false, self.trace)?
                 } else {
+                    self.trace.log(format_args!("cached SDK lease unavailable"));
                     false
                 };
                 let validation = if sdk_proven {
@@ -633,6 +669,7 @@ impl CompiledProgramStore {
                         program.artifacts.as_deref(),
                         cancel,
                         &self.counters.cargo_build_invocations,
+                        self.trace,
                     )?;
                     self.counters
                         .build_micros
@@ -654,20 +691,43 @@ impl CompiledProgramStore {
                                 .proof_micros
                                 .fetch_add(elapsed(started), Ordering::Relaxed);
                             if !sdk_lease.as_ref().unwrap().unchanged(&prepared, cancel)? {
+                                self.trace.log(format_args!(
+                                    "cached SDK outputs changed during Cargo verification"
+                                ));
                                 self.reject(&freshness::MissReason::ChangedDuringBuild);
                                 force_fresh_sdk = true;
                             } else {
                                 match sealed {
-                                SealOutcome::Cacheable(post_seal)=>{
-                                    if seal.same_products(&post_seal) && matches!(sdk_lease.as_ref().unwrap().publish(&prepared,cancel)?,crate::sdk_cache::Publication::Published) {
-                                        check_cancel(cancel)?;self.counters.program_hits.fetch_add(1,Ordering::Relaxed);return Ok(program.instantiate())
+                                    SealOutcome::Cacheable(post_seal) => {
+                                        if seal.same_products(&post_seal) {
+                                            let publication = sdk_lease.as_ref().unwrap().publish(&prepared, cancel)?;
+                                            if matches!(publication, crate::sdk_cache::Publication::Published) {
+                                                check_cancel(cancel)?;
+                                                self.counters.program_hits.fetch_add(1, Ordering::Relaxed);
+                                                self.trace.log(format_args!("hit: Cargo confirmed fresh root and matching products"));
+                                                return Ok(program.instantiate());
+                                            }
+                                            self.trace.log(format_args!("cached SDK receipt publication: {publication:?}"));
+                                        } else {
+                                            self.trace.log(format_args!("cached worker product seal changed"));
+                                        }
+                                        self.reject(&freshness::MissReason::InvalidArtifact);
+                                        force_fresh_sdk = true;
                                     }
-                                    self.reject(&freshness::MissReason::InvalidArtifact);force_fresh_sdk=true;
+                                    SealOutcome::ChangedDuringBuild => return Err(ScriptError::Compile(
+                                        "Custom inputs changed during cached Cargo verification; apply again after saving inputs".into()
+                                    )),
+                                    SealOutcome::Uncacheable { hints, reason } => {
+                                        self.trace.log(format_args!("cached worker seal rejected: {reason:?}"));
+                                        self.reject(&reason);
+                                        self.remember_hints(hint_key.clone(), hints);
+                                        force_fresh_sdk = true;
+                                    }
                                 }
-                                SealOutcome::ChangedDuringBuild=>return Err(ScriptError::Compile("Custom inputs changed during cached Cargo verification; apply again after saving inputs".into())),
-                                SealOutcome::Uncacheable{hints,reason}=>{self.reject(&reason);self.remember_hints(hint_key.clone(),hints);force_fresh_sdk=true;},
                             }
-                            }
+                        } else {
+                            self.trace
+                                .log(format_args!("Cargo did not report a fresh root binary"));
                         }
                     }
                 }
@@ -677,6 +737,9 @@ impl CompiledProgramStore {
                     reason,
                 } = validation
                 {
+                    self.trace.log(format_args!(
+                        "cached input validation failed: scope={scope:?} reason={reason:?}"
+                    ));
                     self.reject(&reason);
                     force_fresh_sdk = scope == freshness::MissScope::Sdk;
                     self.remember_hints(hint_key.clone(), hints)
@@ -735,7 +798,7 @@ impl CompiledProgramStore {
                             cancel,
                             compiler.compile_timeout,
                         )? {
-                            if lease.verify(&prepared, cancel, true)? {
+                            if lease.verify(&prepared, cancel, true, self.trace)? {
                                 sdk_lease = Some(lease);
                                 Some(path)
                             } else {
@@ -743,10 +806,13 @@ impl CompiledProgramStore {
                                 None
                             }
                         } else {
+                            self.trace.log(format_args!("build SDK lease unavailable"));
                             None
                         }
                     }
                     Err(_) => {
+                        self.trace
+                            .log(format_args!("build SDK namespace unavailable"));
                         self.reject(&freshness::MissReason::InvalidArtifact);
                         None
                     }
@@ -754,6 +820,10 @@ impl CompiledProgramStore {
             } else {
                 None
             };
+            self.trace.log(format_args!(
+                "build worker: persistent_sdk={}",
+                persistent.is_some()
+            ));
             if let Some(target) = persistent {
                 selected.target_dir = Some(target);
             } else {
@@ -798,6 +868,9 @@ impl CompiledProgramStore {
             if let Some(lease) = &sdk_lease
                 && !lease.unchanged(&prepared, cancel)?
             {
+                self.trace.log(format_args!(
+                    "retry: SDK outputs changed during worker build"
+                ));
                 self.reject(&freshness::MissReason::ChangedDuringBuild);
                 force_next_sdk = true;
                 continue;
@@ -813,6 +886,8 @@ impl CompiledProgramStore {
                     } else {
                         crate::sdk_cache::Publication::Unavailable
                     };
+                    self.trace
+                        .log(format_args!("built worker SDK receipt: {publication:?}"));
                     if matches!(publication, crate::sdk_cache::Publication::Changed) {
                         self.reject(&freshness::MissReason::ChangedDuringBuild);
                         force_next_sdk = true;
@@ -848,6 +923,8 @@ impl CompiledProgramStore {
                         .into(),
                 )),
                 SealOutcome::Uncacheable { hints, reason } => {
+                    self.trace
+                        .log(format_args!("built worker not retained: {reason:?}"));
                     self.reject(&reason);
                     #[cfg(test)]
                     eprintln!("Custom reuse seal rejected: {reason:?}");
