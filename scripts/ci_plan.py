@@ -8,7 +8,10 @@ import re
 import subprocess
 import sys
 
-ROUTES_FILE = Path(__file__).resolve().parent.parent / ".github" / "ci-routes.json"
+ROOT = Path(__file__).resolve().parent.parent
+ROUTES_FILE = ROOT / ".github" / "ci-routes.json"
+WORKFLOW_FILE = ROOT / ".github" / "workflows" / "ci.yml"
+VERIFICATION_FILE = ROOT / "scripts" / "verification.json"
 ROUTES = ("native", "package", "light")
 LIGHT_ROUTES = ("docs", "site", "policy")
 LIGHT_REASONS = {
@@ -104,7 +107,7 @@ def git_blob(oid):
 def unique_object(pairs):
     data = dict(pairs)
     if len(data) != len(pairs):
-        raise ValueError("Duplicate package manifest key")
+        raise ValueError("Duplicate JSON key")
     return data
 
 
@@ -201,27 +204,83 @@ def summary(selected, limit=40):
     return "\n".join(lines) + "\n"
 
 
-CORE_JOBS = ("workspace", "release", "clippy", "contracts", "player")
+def load_jobs(path=VERIFICATION_FILE):
+    registry = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+    jobs = registry.get("ci_jobs")
+    if (not isinstance(jobs, dict) or jobs.get("plan") != "always" or jobs.get("documentation") != "always"
+            or any(not re.fullmatch(r"[a-z][a-z0-9_-]*", job) or job == "required"
+                   or when not in ("always", "full", "native", "package") for job, when in jobs.items())):
+        raise ValueError("Invalid verification registry CI job table")
+    return jobs
 
 
-def check_gate(needs):
+def check_native_matrices(blocks):
+    shared = ("    strategy: &os_matrix\n"
+              "      fail-fast: false\n"
+              "      matrix:\n"
+              "        os: [windows-2025, ubuntu-24.04]")
+    reference = "    strategy: *os_matrix"
+    declarations = 0
+    for job, block in blocks.items():
+        strategies = re.findall(r"^    strategy:[^\n]*(?:\n(?!    \S)[^\n]*)*", block, flags=re.M)
+        if len(strategies) != 1 or strategies[0].rstrip() not in (shared, reference):
+            raise ValueError(f"{job} requires the shared Windows and Linux matrix")
+        declarations += strategies[0].rstrip() == shared
+        runners = re.findall(r"^    runs-on:[^\n]*$", block, flags=re.M)
+        if runners != ["    runs-on: ${{ matrix.os }}"]:
+            raise ValueError(f"{job} must run on the selected matrix OS")
+        if re.search(r"^ +continue-on-error:", block, flags=re.M):
+            raise ValueError(f"{job} must propagate failures from both matrix runners")
+    if declarations != 1:
+        raise ValueError("Expected exactly one shared Windows and Linux matrix")
+
+
+def render_required_needs(workflow, jobs):
+    """Render the static YAML prerequisite list from the verification registry."""
+    prefix, marker, body = workflow.partition("\njobs:\n")
+    headers = list(re.finditer(r"^  ([a-z][a-z0-9_-]*):[ \t]*$", body, flags=re.M))
+    names = [header[1] for header in headers]
+    if len(names) != len(set(names)) or set(names) != {"required", *jobs}:
+        raise ValueError("Workflow jobs do not match the verification registry")
+    ends = [header.start() for header in headers[1:]] + [len(body)]
+    spans = {header[1]: (header.end(), end) for header, end in zip(headers, ends)}
+    check_native_matrices({job: body[slice(*spans[job])] for job, when in jobs.items() if when != "always"})
+    start, end = spans["required"]
+    needs = "    needs: [" + ", ".join(jobs) + "]"
+    block, count = re.subn(r"^    needs: [^\n]*$", needs, body[start:end], flags=re.M)
+    if count != 1:
+        raise ValueError("Workflow must have exactly one required.needs declaration")
+    return prefix + marker + body[:start] + block + body[end:]
+
+
+def check_workflow(workflow, jobs):
+    if workflow != render_required_needs(workflow, jobs):
+        raise ValueError("Update required.needs with python scripts/ci_plan.py --sync-workflow")
+
+
+def check_gate(needs, jobs=None):
+    jobs = load_jobs() if jobs is None else jobs
+    if (not isinstance(needs, dict) or set(needs) != set(jobs)
+            or not all(isinstance(job, dict) for job in needs.values())):
+        raise ValueError("Missing or unexpected prerequisite job")
     if needs.get("plan", {}).get("result") != "success":
         raise ValueError("CI requires successful route selection")
     selected = needs["plan"].get("outputs", {})
-    flags = {key: value for key, value in selected.items() if key != "route"}
-    if set(flags) != set(ROUTES) or any(value not in {"true", "false"} for value in flags.values()):
+    if not isinstance(selected, dict):
         raise ValueError("Missing or invalid route selection")
-    if selected.get("route") not in {*LIGHT_ROUTES, "full"} or (selected["route"] in LIGHT_ROUTES) != (flags["light"] == "true"):
+    flags = {key: value for key, value in selected.items() if key != "route"}
+    if set(flags) != set(ROUTES) or any(value not in ("true", "false") for value in flags.values()):
+        raise ValueError("Missing or invalid route selection")
+    if selected.get("route") not in (*LIGHT_ROUTES, "full") or (selected["route"] in LIGHT_ROUTES) != (flags["light"] == "true"):
         raise ValueError("Route name does not match the light/full selection")
     light = flags["light"] == "true"
     expected_flag = "false" if light else "true"
     if any(flags[key] != expected_flag for key in ("native", "package")):
         raise ValueError("Native and package must both be selected exactly for the full route")
-    expected = {key: not light for key in CORE_JOBS}
-    expected.update(documentation=True, native=not light, package=not light)
-    if set(needs) != {"plan", *expected}:
-        raise ValueError("Missing or unexpected prerequisite job")
-    for job, required in expected.items():
+    enabled = {"always": True, "full": not light, "native": flags["native"] == "true",
+               "package": flags["package"] == "true"}
+    for job, when in jobs.items():
+        required = enabled[when]
         result = needs[job].get("result")
         if result != ("success" if required else "skipped"):
             raise ValueError(f"Unexpected result for {job}: {result}")
@@ -230,10 +289,23 @@ def check_gate(needs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="")
-    parser.add_argument("--gate", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--gate", action="store_true")
+    mode.add_argument("--sync-workflow", action="store_true")
     args = parser.parse_args()
+    jobs = load_jobs()
+    with WORKFLOW_FILE.open(encoding="utf-8", newline="") as stream:
+        raw_workflow = stream.read()
+    workflow = raw_workflow.replace("\r\n", "\n")
+    if args.sync_workflow:
+        rendered = render_required_needs(workflow, jobs)
+        if rendered != workflow:
+            ending = "\r\n" if "\r\n" in raw_workflow else "\n"
+            WORKFLOW_FILE.write_bytes(rendered.replace("\n", ending).encode("utf-8"))
+        return
+    check_workflow(workflow, jobs)
     if args.gate:
-        check_gate(json.loads(os.environ["CI_NEEDS"]))
+        check_gate(json.loads(os.environ["CI_NEEDS"], object_pairs_hook=unique_object), jobs)
         print("CI required passed")
         return
     selected = plan(args.base)

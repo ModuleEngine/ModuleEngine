@@ -73,6 +73,7 @@ arguments retain the previous heavy legacy suite**.
 | `script-runtime` | Runtime registration and compatibility, relocated Custom Rust, presentation and preferences rollback, sealed Team policy, an archived project round trip and Editor Stop/Play reuse and Apply Rust. | Requires the native SDK and offscreen Vulkan for the relevant fixtures. The two menu instances use separate workers, including a scheduled module with a different ID. |
 | `module-parity` | G1 and ARPG collision replay and offscreen Host/Vulkan parity on Windows and Linux. Windows also checks the pinned R1.5 event stream and reference Game and exported Player frames. | The replay hash and Windows golden frames are platform-specific. Use the separate routes for desktop interaction and performance. |
 | `clippy` | Strict Clippy on all workspace targets and features, followed by the default Release Editor binary. Both passes use `-D warnings` and the pinned native toolchain. | No formatting, tests, or runtime checks; not engine or delivery acceptance. |
+| `feature-subsets` | Six single-game Editor/Player builds, game-free Editor, eight headless Player service combinations, and Player with glTF. Checks normal/build dependency graphs and hashes native executables. | Builds only. No runtime, GPU or audio-device acceptance. |
 | `render` | glTF import, CPU graph and cache checks, native DXC, offscreen Vulkan, and Editor FXAA authoring. On Windows it also captures the post-effect and character fixtures and checks package replacement and standalone export. | The sample's native Editor interaction uses [the separate window route](local-queue.md). Production delivery and performance require their own acceptance. |
 | `native` | Five explicit ignored tests: Stop/reuse, slow-UI/hot-apply, native linker, cache context, and Windows executable spellings. | Not desktop benchmark, screen latency, Full export, or strict 60 FPS. A Windows-only test is marked `skipped` on Linux, not passed. |
 | `native-tools` | Three native linker/cache/executable-spelling checks from `native`, without GameUI or GPU. | Not full `native`; a Windows-only test is marked `skipped` on Linux. Used by Windows CI. |
@@ -197,7 +198,7 @@ and repeat reports do not establish hosted cache benefit or Editor cold-start.
 
 ## CI
 
-Each OS runs workspace, Release Editor, Clippy, contracts and minimal Player as separate jobs. Selected native and package jobs also run in parallel. The required check verifies each job result against the plan.
+Each OS runs workspace, Release Editor, Clippy, contracts, minimal Player and feature subsets as separate jobs. Selected native and package jobs also run in parallel. The required check verifies each job result against the plan.
 
 [GitHub Actions and the required check](ci.md) run separate `contracts` and `clippy` plans/checks on Windows and
 Linux for source changes, including native/package routes. Documentation-only PRs use the link and roadmap checks. Before offline
