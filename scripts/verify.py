@@ -87,7 +87,10 @@ def load_registry(path):
                                and mode in ("blocking", "tracked") for name, mode in metrics.items())
                     or "blocking" not in metrics.values()):
                 raise VerificationError("Performance metrics require an exact Release test and named timing gates")
-    for profile in data.get("profiles", {}).values():
+    profiles = data.get("profiles")
+    if not isinstance(profiles, dict) or not profiles:
+        raise VerificationError("Invalid verification profiles")
+    for profile in profiles.values():
         ids = profile.get("steps", [])
         if not isinstance(profile.get("require_capabilities", False), bool):
             raise VerificationError("Profile capability requirement must be a boolean")
@@ -407,7 +410,8 @@ class Runner:
             result["started_at"] = utc()
             try:
                 if step["kind"] == "command":
-                    argv = [self.host if arg == "{native_host}" else arg for arg in step["argv"]]
+                    substitutions = {"{native_host}": self.host, "{output}": str(self.output)}
+                    argv = [substitutions.get(arg, arg) for arg in step["argv"]]
                     self.command(argv, step["timeout"])
                 else:
                     result.update(self.test(step))
@@ -433,8 +437,14 @@ class Runner:
 
 def main(argv=None, root=None):
     require_python()
+    root = Path(root or Path(__file__).resolve().parent.parent).resolve()
+    try:
+        data, by_id = load_registry(root / "scripts/verification.json")
+    except (VerificationError, OSError, ValueError) as error:
+        print("Verification: " + str(error), file=sys.stderr)
+        return 2
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=["quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu", "perf-cpu-custom", "script-runtime", "module-parity", "export-reproducibility"], default="quick")
+    parser.add_argument("--profile", choices=sorted(data["profiles"]), default="quick")
     read_only = parser.add_mutually_exclusive_group()
     read_only.add_argument("--list", action="store_true")
     read_only.add_argument("--plan", action="store_true")
@@ -443,9 +453,7 @@ def main(argv=None, root=None):
     parser.add_argument("--output-root", type=Path)
     parser.add_argument("--timeout", type=float, help="Explicit per-command timeout override, including compilation; never changes product watchdogs")
     args = parser.parse_args(argv)
-    root = Path(root or Path(__file__).resolve().parent.parent).resolve()
     try:
-        data, by_id = load_registry(root / "scripts/verification.json")
         selected = plan(data, by_id, args.profile)
         require_capabilities = args.require_capabilities or data["profiles"][args.profile].get("require_capabilities", False)
         if args.timeout is not None and (not math.isfinite(args.timeout) or args.timeout <= 0):
