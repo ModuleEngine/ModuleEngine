@@ -45,7 +45,7 @@
   {"feature": "vulkan", "player": ["dep:module-engine-vulkan"], "adapter": "install_vulkan"},
   {"feature": "audio", "player": ["module-engine-host-services/audio"], "adapter": "install_audio"},
   {"feature": "persistence", "player": ["module-engine-host-services/persistence"], "adapter": "install_storage"},
-  {"feature": "rapier-physics", "editor_default": true, "player": ["dep:module-engine-physics-rapier"], "adapter": "install_rapier"},
+  {"feature": "rapier-physics", "editor_default": true, "player": ["dep:module-engine-physics-rapier"], "adapter": "install_rapier", "install_before": "vulkan"},
   {"feature": "animation-gltf", "player": ["module-engine-animation-composition/gltf"]},
   {"feature": "animation-solvers", "player": ["module-engine-animation-composition/extensions"]}
 ]

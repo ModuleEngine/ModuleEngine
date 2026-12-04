@@ -86,7 +86,9 @@ def player_table(rows):
         "const NATIVE_INSTALLERS: &[(&str, NativeInstaller)] = &[",
     ]
     library_rows = []
-    for row in rows:
+    positions = {row["feature"]: i for i, row in enumerate(rows)}
+    for row in sorted(rows, key=lambda item: (positions[item.get("install_before", item["feature"])],
+                                               "install_before" not in item)):
         feature = row["feature"]
         if game := row.get("game"):
             source = crate(game["package"])
@@ -143,10 +145,11 @@ def authoring_table(games):
         game = row["game"]
         authoring = game["authoring"]
         cfg = f'feature = "{feature}"'
-        exports.append((crate(game["package"]), feature, cfg))
-        alias = authoring.get("alias", feature)
-        if "package" in authoring:
-            exports.append((crate(authoring["package"]), alias, cfg))
+        runtime_alias = game.get("alias", crate(feature))
+        exports.append((crate(game["package"]), runtime_alias, cfg))
+        alias = authoring.get("alias", runtime_alias)
+        if "package" in authoring or alias != runtime_alias:
+            exports.append((crate(authoring.get("package", game["package"])), alias, cfg))
         diagnostic = json.dumps(authoring["diagnostic"])
         if fallback := authoring.get("without_physics"):
             installers += [
@@ -163,6 +166,9 @@ def authoring_table(games):
             ]
         else:
             installers += [f"    #[cfg({cfg})]", f'    ({alias}::{authoring["install"]}, {diagnostic}),']
+    aliases = [alias for _, alias, _ in exports]
+    if len(aliases) != len(set(aliases)) or not all(re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", alias) for alias in aliases):
+        raise ValueError("Stock games must have unique Rust aliases")
     lines = [line for source, alias, cfg in sorted(exports)
              for line in (f"#[cfg({cfg})]", f"pub use {source} as {alias};")]
     return lines + [
@@ -180,6 +186,7 @@ def outputs(root):
         raise ValueError("Stock features must have unique Cargo identifiers")
     games = [row for row in rows if "game" in row]
     editor, composition, player = cargo_features(rows, games)
+    game_features = ", ".join(f'feature = "{row["feature"]}"' for row in games)
     regions = {
         "crates/editor/Cargo.toml": [("games", editor, "#")],
         "crates/editor-composition/Cargo.toml": [
@@ -190,7 +197,10 @@ def outputs(root):
             ("features", player, "#"),
             ("game dependencies", game_dependencies(games), "#"),
         ],
-        "crates/player/src/install.rs": [("player table", player_table(rows), "//")],
+        "crates/player/src/install.rs": [
+            ("player table", player_table(rows), "//"),
+            ("game adapter gate", [f"#[cfg(any({game_features}))]"], "//"),
+        ],
         "crates/editor-composition/src/lib.rs": [("editor table", authoring_table(games), "//")],
     }
     for name, sections in regions.items():
