@@ -70,6 +70,7 @@ python3 scripts/verify.py --profile native --plan
 | `script-runtime` | Регистрация и совместимость runtime, Custom Rust при разнесённых путях, откат представления и настроек, запечатанные права Team, открытие и повторное сохранение архивного проекта, повторный запуск Editor после Stop и Apply Rust. | Нужен нативный SDK, для соответствующих сценариев нужен Vulkan без окна. Два экземпляра меню используют отдельные worker, один исполняется через модуль с другим ID. |
 | `module-parity` | Реплей столкновений G1 и ARPG и внеоконный паритет Host/Vulkan на Windows и Linux. Windows также проверяет закреплённый поток событий R1.5 и эталонные кадры Game и экспортированного Player. | Хеш реплея и эталонные кадры Windows привязаны к платформе. Рабочий стол и производительность проверяются отдельными маршрутами. |
 | `clippy` | Строгий Clippy для всех целей и features workspace, затем для обычного исполняемого файла Editor в Release. Оба шага используют `-D warnings` и закреплённый нативный toolchain. | Без formatting, tests или runtime-проверок; не приёмка движка или поставки. |
+| `feature-subsets` | Шесть сборок Editor/Player с одной игрой, Editor без игр, восемь сочетаний сервисов Player без графического вывода и Player с glTF. Проверяет обычные зависимости и зависимости сборки, хеширует нативные EXE. | Только сборки. Приёмка исполнения, GPU и аудиоустройств выполняется отдельно. |
 | `render` | Импорт glTF, CPU-проверки графа и кеша, нативная компиляция DXC, offscreen Vulkan и добавление FXAA в редакторе. На Windows также фиксирует сцены постэффекта и персонажа и проверяет замену пакета и отдельный экспорт. | Действия в нативном редакторе проверяет [отдельный оконный маршрут](local-queue.md). Для рабочей поставки и производительности предусмотрена отдельная приёмка. |
 | `native` | Пять явных ignored tests: Stop/reuse, slow-UI/hot-apply, native linker, cache context и Windows executable spellings. | Не desktop benchmark, screen latency, Full export или строгие 60 FPS. Windows-only test на Linux отмечается `skipped`, а не пройденным. |
 | `native-tools` | Три native linker/cache/executable-spelling проверки из `native`, без GameUI и GPU. | Не полный `native`; на Linux Windows-only test отмечается `skipped`. Используется Windows CI. |
@@ -196,7 +197,7 @@ compile/link, прямые тесты и затраты launcher/observer. Ло�
 
 ## CI
 
-На каждой ОС workspace, Release Editor, Clippy, contracts и минимальный Player выполняются отдельными заданиями. Выбранные задания native и package также запускаются параллельно; обязательная проверка сверяет результаты всех заданий с планом.
+На каждой ОС workspace, Release Editor, Clippy, contracts, минимальный Player и подмножества features выполняются отдельными заданиями. Выбранные задания native и package также запускаются параллельно; обязательная проверка сверяет результаты всех заданий с планом.
 
 [GitHub Actions и обязательный check](ci.md) выполняют отдельные планы/проверки `contracts` и `clippy` на Windows и
 Linux при изменениях исходников, включая маршруты native/package. PR только с документацией проходят проверки ссылок и дорожной карты. Перед offline

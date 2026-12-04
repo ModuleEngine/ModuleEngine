@@ -1,6 +1,5 @@
 param(
     [switch]$NativeBenchmarks,
-    [ValidateSet('quick', 'contracts', 'clippy', 'native', 'native-tools', 'package', 'render', 'perf-cpu', 'perf-cpu-custom', 'script-runtime', 'module-parity', 'export-reproducibility')]
     [string]$Profile,
     [string]$Python,
     [switch]$Plan,
@@ -32,7 +31,7 @@ if ($verificationNewArguments.Count -gt 0) {
     . (Join-Path $PSScriptRoot 'scripts/python-runtime.ps1')
     $verificationInterpreter = Find-ModuleEnginePython $verificationExplicitPython
     $verificationRunnerArguments = @()
-    if ($Profile) { $verificationRunnerArguments += @('--profile', $Profile) }
+    if ($Profile) { $verificationRunnerArguments += @("--profile=$Profile") }
     if ($Plan) { $verificationRunnerArguments += '--plan' }
     if ($List) { $verificationRunnerArguments += '--list' }
     if ($RequireCapabilities) { $verificationRunnerArguments += '--require-capabilities' }

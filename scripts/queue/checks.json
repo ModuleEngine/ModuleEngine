@@ -32,6 +32,12 @@
     "snapshot_artifacts": ["outputs/verification"],
     "steps": [["python", "-B", "scripts/verify.py", "--profile", "clippy", "--output-root", "outputs/verification"]]
   },
+  "feature-subsets": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "feature-subsets", "--output-root", "outputs/verification"]]
+  },
   "native": {
     "group": "gpu",
     "timeout_seconds": 5400,

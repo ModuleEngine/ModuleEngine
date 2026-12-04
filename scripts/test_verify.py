@@ -87,7 +87,9 @@ class RegistryTests(Fixture):
         self.assertCountEqual(actual, registered, "Every real #[ignore] needs a purpose and profile/exclusion decision")
 
     def test_profiles_are_explicit_and_native_never_leaks_into_quick_contracts(self):
-        self.assertEqual(set(self.data["profiles"]), {"quick", "contracts", "clippy", "native", "native-tools", "package", "render", "perf-cpu", "perf-cpu-custom", "script-runtime", "module-parity", "export-reproducibility"})
+        self.assertLessEqual({"quick", "contracts", "clippy", "native", "native-tools", "package", "render",
+                              "perf-cpu", "perf-cpu-custom", "script-runtime", "module-parity",
+                              "export-reproducibility", "feature-subsets"}, set(self.data["profiles"]))
         for name in ["quick", "contracts"]:
             chosen = verify.plan(self.data, self.steps, name)["steps"]
             self.assertTrue(chosen)
@@ -167,6 +169,17 @@ class RegistryTests(Fixture):
         self.assertTrue(windows[0]["pinned_rust"])
         self.assertEqual(linux[0]["status"], "skipped")
 
+    def test_feature_subsets_require_the_build_step_on_both_platforms(self):
+        name = "feature-subsets"
+        for system in ("linux", "windows"):
+            with self.subTest(system=system):
+                step, = verify.plan(self.data, self.steps, name, system)["steps"]
+                self.assertEqual(step["status"], "planned")
+                self.assertEqual(step["argv"][0], "{python}")
+                restricted = {**self.steps, name: {**self.steps[name], "platforms": []}}
+                with self.assertRaisesRegex(verify.VerificationError, "requires all steps"):
+                    verify.plan(self.data, restricted, name, system)
+
     def test_windows_only_is_an_explicit_linux_skip(self):
         chosen = verify.plan(self.data, self.steps, "native", "linux")["steps"]
         skipped = [s for s in chosen if s["status"] == "skipped"]
@@ -182,6 +195,14 @@ class RegistryTests(Fixture):
         self.assertEqual([s["id"] for s in verify.plan(self.data, self.steps, "contracts")["steps"]].count("fmt"), 1)
         with patch.object(verify.subprocess, "run", side_effect=AssertionError("process")), patch.object(verify.subprocess, "Popen", side_effect=AssertionError("process")), redirect_stdout(io.StringIO()):
             self.assertEqual(verify.main(["--profile", "clippy", "--plan"], self.root), 0)
+
+    def test_named_profile_is_available_to_the_cli_from_registry_alone(self):
+        name = "fixture-registry-only"
+        self.data["profiles"][name] = {"steps": ["fmt"], "scope": "Fixture profile"}
+        (self.root / "scripts/verification.json").write_text(json.dumps(self.data), encoding="utf-8")
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(verify.main(["--profile", name, "--plan"], self.root), 0)
+        self.assertEqual(json.loads(output.getvalue())["steps"][0]["id"], "fmt")
 
     def test_invalid_registry_fails_before_execution(self):
         for change in [lambda d: d.update(schema_version=9),

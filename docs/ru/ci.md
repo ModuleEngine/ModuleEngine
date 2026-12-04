@@ -3,7 +3,7 @@
 [English](../ci.md) | [Русский](ci.md) | [Документация](README.md)
 
 Обычные PR запускают тесты workspace, минимальную конфигурацию Player, проверку
-командной строки обычного Release Editor и отдельные проверки
+командной строки обычного Release Editor, сборки подмножеств features и отдельные проверки
 `contracts` и `clippy` на Windows и Linux.
 Изменение исполняемых исходников добавляет проверки native и package.
 Изменения документации, `site/` и узкие правки политики CI могут пропускать матрицу сборки. `CI required`
@@ -61,8 +61,8 @@ diff завершает планирование ошибкой. Шаг план
 
 | Runner | Обычная матрица | При изменении исходников |
 | --- | --- | --- |
-| `windows-2025` | Workspace, минимальный Player, Python unit checks, [проверка лицензий](licensing.md#third-party-code), `contracts`, `clippy` | `native-tools` и `package` |
-| `ubuntu-24.04` | Workspace на Mesa lavapipe с закреплённым DXC, точечная проверка без DXC, минимальный Player, Python unit checks, [проверка лицензий](licensing.md#third-party-code), `contracts`, `clippy` | `native` на Mesa lavapipe и `package` |
+| `windows-2025` | Workspace, минимальный Player, Python unit checks, [проверка лицензий](licensing.md#third-party-code), `contracts`, `clippy`, подмножества features | `native-tools` и `package` |
+| `ubuntu-24.04` | Workspace на Mesa lavapipe с закреплённым DXC, точечная проверка без DXC, минимальный Player, Python unit checks, [проверка лицензий](licensing.md#third-party-code), `contracts`, `clippy`, подмножества features | `native` на Mesa lavapipe и `package` |
 
 Каждое задание Rust загружает закреплённые зависимости. Задание workspace
 выполняет обычные тесты через закреплённый cargo-nextest, а doc-тесты через Cargo.
@@ -80,6 +80,16 @@ Custom SDK проваливает задание. На Linux тесты мигр
 `-p module-engine-player --no-default-features`. В графе обычных зависимостей и
 зависимостей сборки нет игровых пакетов и Vulkan. Two Arenas используется в
 тестовой fixture Player вне этого графа.
+
+Задание подмножеств собирает Editor и Player отдельно с G1, Puzzle и ARPG,
+Editor без игр и Player без графического вывода во всех восьми сочетаниях
+аудио, хранилища и Rapier. Также собирается Player с провайдером поз glTF.
+В каждой сборке Editor требуются glTF и Bone sway. Из Cargo metadata берутся
+объявленные провайдеры и features. Пересечения независимо выбираемых групп
+отклоняются. CI сверяет их с деревом обычных зависимостей и
+зависимостей сборки для нативной цели, затем собирает и хеширует исполняемый
+файл. Профиль записывает результат и время каждой конфигурации. Планирование
+завершается ошибкой, если шаг сборки недоступен на одной из платформ CI.
 
 Обычная матрица отдельно планирует и выполняет `clippy` на обеих платформах.
 На закреплённой
@@ -104,7 +114,7 @@ Linux full `native` запускает offscreen tests с software Vulkan, бе�
 не настоящий game export. Linux CI передаёт `--require-capabilities`, чтобы отсутствие Vulkan/DXC провалило обязательную offscreen-проверку.
 
 На каждой ОС отдельно запускаются workspace, сборка и проверка CLI обычного Release
-Editor, Clippy, contracts и минимальный Player. План может отдельно включить native
+Editor, Clippy, contracts, минимальный Player и подмножества features. План может отдельно включить native
 и package. У каждого задания своя hosted VM и TEMP. Внутри задания тесты GPU и
 native выполняются последовательно. В Windows Cargo собирает продукты на Dev Drive.
 Задание release также собирает Editor с `--no-default-features` и проверяет отсутствие игровых пакетов в дереве обычных и сборочных зависимостей.
@@ -148,7 +158,13 @@ workflow в целевом GitHub repository и первого успешног�
 Итоговый шлюз с `if: always()` отвергает любой результат обязательного задания,
 кроме `success`, и отсутствующие данные о маршруте. От невыбранного задания он
 ожидает `skipped`. Обычная матрица требует успеха обеих ОС, включая выбранные
-шаги native/package. Если branch protection/ruleset ещё не
+шаги native/package и каждое подмножество features. [Реестр проверок](../../scripts/verification.json)
+задаёт имена профилей и обязательные задания с условиями их запуска.
+После изменения таблицы заданий выполните `python scripts/ci_plan.py --sync-workflow`
+для обновления статического списка `required.needs` в GitHub. Планирование и
+обязательная проверка завершаются ошибкой, если список расходится с реестром
+или нативное задание исключает платформу из общей матрицы либо скрывает её ошибку.
+Если branch protection/ruleset ещё не
 применён, CI даёт сигнал, но технически не запрещает merge. Включение правила
 требует известного repository и соответствующих прав; локальные unit checks
 не доказывают выполнение GitHub Actions.
@@ -177,6 +193,7 @@ python scripts/ci_plan.py --base <full-base-SHA>
 python scripts/verify.py --profile clippy --plan
 python scripts/verify.py --profile clippy
 python scripts/verify.py --profile native-tools --plan
+python scripts/verify.py --profile feature-subsets --plan
 ```
 
 Policy fixtures проверяют выбор путей, безопасный Git argv и отказ aggregate на

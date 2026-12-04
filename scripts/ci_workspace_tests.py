@@ -9,6 +9,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+from ci_feature_subsets import EDITOR_MINIMAL, EDITOR_WITHOUT_PHYSICS, PLAYER_MINIMAL, check_case
 from python_runtime import require_python
 from verify import VerificationError, test_skips
 
@@ -19,14 +20,6 @@ HIDDEN_GAME_RUST_TEST = "app::tests::rust_panel_prepares_hidden_game_recovers_ba
 ALLOCATION_TEST = "vulkan::tests::failed_partial_native_allocations_release_owned_handles_and_device_recovers"
 SUMMARY = re.compile(r"^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;")
 CASE = re.compile(r"^test (.+?) \.\.\. (.*)$")
-GAME_PACKAGES = {
-    "module-engine-arpg", "module-engine-project-puzzle", "module-engine-g1",
-    "module-engine-two-arenas",
-}
-PHYSICS_PACKAGES = {"module-engine-physics-rapier", "rapier3d"}
-FORBIDDEN_PLAYER_PACKAGES = GAME_PACKAGES | PHYSICS_PACKAGES | {
-    "module-engine-vulkan", "ash",
-}
 
 
 def passed_cases(suite):
@@ -248,22 +241,8 @@ def without_dxc(output):
         raise VerificationError("Expected one allocation test to skip specifically because DXC is absent")
 
 
-def check_minimal_dependencies(package, forbidden_packages, *, features=(), required=()):
-    command = ["cargo", "tree", "--locked", "-p", package, "--no-default-features",
-               "--edges", "normal,build", "--prefix", "none", "--format", "{p}"]
-    if features:
-        command.extend(("--features", ",".join(features)))
-    tree = subprocess.check_output(command, encoding="utf-8")
-    print(tree, end="")
-    packages = {line.split()[0] for line in tree.splitlines() if line.strip()}
-    if forbidden := packages & forbidden_packages:
-        raise VerificationError(f"{package} includes excluded dependencies: " + ", ".join(sorted(forbidden)))
-    if missing := set(required) - packages:
-        raise VerificationError(f"{package} is missing selected dependencies: " + ", ".join(sorted(missing)))
-
-
 def check_minimal_player():
-    check_minimal_dependencies("module-engine-player", FORBIDDEN_PLAYER_PACKAGES)
+    check_case(PLAYER_MINIMAL)
 
 
 def main():
@@ -281,10 +260,9 @@ def main():
         if args.without_dxc:
             without_dxc(args.output)
         elif args.check_game_free_editor:
-            check_minimal_dependencies("module-engine-editor", GAME_PACKAGES | PHYSICS_PACKAGES)
+            check_case(EDITOR_MINIMAL)
         elif args.check_physics_free_editor:
-            check_minimal_dependencies("module-engine-editor", PHYSICS_PACKAGES,
-                                       features=("arpg", "puzzle", "g1"), required=GAME_PACKAGES)
+            check_case(EDITOR_WITHOUT_PHYSICS)
         elif args.check_minimal_player:
             check_minimal_player()
         else:
