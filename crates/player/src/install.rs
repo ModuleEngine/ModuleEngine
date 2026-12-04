@@ -101,14 +101,14 @@ const NATIVE_INSTALLERS: &[(&str, NativeInstaller)] = &[
         context.install_presentation(module_engine_g1::ui::install)?;
         Ok(())
     }),
+    #[cfg(feature = "rapier-physics")]
+    ("rapier-physics", |context, feature| context.install_rapier(feature)),
     #[cfg(feature = "vulkan")]
     ("vulkan", |context, feature| context.install_vulkan(feature)),
     #[cfg(feature = "audio")]
     ("audio", |context, feature| context.install_audio(feature)),
     #[cfg(feature = "persistence")]
     ("persistence", |context, feature| context.install_storage(feature)),
-    #[cfg(feature = "rapier-physics")]
-    ("rapier-physics", |context, feature| context.install_rapier(feature)),
 ];
 
 pub(crate) fn linked_libraries() -> impl Iterator<Item = crate::capabilities::LinkedLibrary> {
@@ -194,33 +194,6 @@ impl InstallContext<'_> {
         )
     }
 
-    #[cfg(any(feature = "arpg", feature = "puzzle", feature = "g1"))]
-    fn install_gameplay(
-        &mut self,
-        feature: &str,
-        manifest: module_engine_core::GameplayManifest,
-        install: fn(&mut SystemRegistry) -> Result<(), String>,
-    ) -> Result<(), String> {
-        if feature != manifest.native_feature {
-            return Err(format!(
-                "Gameplay manifest declares native feature {:?}, expected {feature:?}",
-                manifest.native_feature
-            ));
-        }
-        let module = manifest.module_manifest();
-        module.validate()?;
-        match self {
-            Self::Systems(registry) => install(registry),
-            Self::NativeFeatures(catalog) => catalog.register(
-                feature,
-                manifest.systems.iter().map(|role| role.module.into()),
-                [module.id],
-                [],
-            ),
-            _ => Ok(()),
-        }
-    }
-
     #[cfg(feature = "rapier-physics")]
     fn install_systems(
         &mut self,
@@ -295,11 +268,39 @@ impl InstallContext<'_> {
             _ => Ok(()),
         }
     }
+}
 
-    #[cfg(all(
-        feature = "ui",
-        any(feature = "arpg", feature = "puzzle", feature = "g1")
-    ))]
+// BEGIN native packages: game adapter gate
+#[cfg(any(feature = "arpg", feature = "puzzle", feature = "g1"))]
+// END native packages: game adapter gate
+impl InstallContext<'_> {
+    fn install_gameplay(
+        &mut self,
+        feature: &str,
+        manifest: module_engine_core::GameplayManifest,
+        install: fn(&mut SystemRegistry) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if feature != manifest.native_feature {
+            return Err(format!(
+                "Gameplay manifest declares native feature {:?}, expected {feature:?}",
+                manifest.native_feature
+            ));
+        }
+        let module = manifest.module_manifest();
+        module.validate()?;
+        match self {
+            Self::Systems(registry) => install(registry),
+            Self::NativeFeatures(catalog) => catalog.register(
+                feature,
+                manifest.systems.iter().map(|role| role.module.into()),
+                [module.id],
+                [],
+            ),
+            _ => Ok(()),
+        }
+    }
+
+    #[cfg(feature = "ui")]
     fn install_presentation(
         &mut self,
         install: fn(&mut UiRegistry) -> Result<(), String>,
