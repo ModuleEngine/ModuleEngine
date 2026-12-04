@@ -36,7 +36,8 @@
     "group": "gpu",
     "timeout_seconds": 5400,
     "snapshot_artifacts": ["outputs/verification"],
-    "steps": [["python", "-B", "scripts/mf44_cli.py", "--output", "outputs/verification/mf44-cli"]]
+    "render": "offscreen",
+    "steps": [["python", "-B", "scripts/mf44_cli.py", "--output", "outputs/verification/mf44-cli", "--legacy-profile-proof"]]
   },
   "feature-subsets": {
     "group": "gpu",

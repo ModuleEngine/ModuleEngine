@@ -3319,12 +3319,10 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
         }
         let mut candidate = document.clone();
         candidate.game.as_mut().unwrap().execution = draft;
-        if let Err(e) = candidate
-            .game
-            .as_ref()
-            .unwrap()
-            .validate_with_registry(&registry)
-        {
+        let game = candidate.game.as_ref().unwrap();
+        if let Err(e) = game.validate_with_registry(&registry).and_then(|()| {
+            validate_update_sources(&game.execution, &modules, &candidate.custom_sources)
+        }) {
             self.error = Some(format!("Draft rejected; saved graph unchanged: {e}"));
             return false;
         }
@@ -4052,6 +4050,31 @@ fn default_system_params(modules: &ModuleRegistry, module: &str, source: Option<
         return json!({ "source_id": source });
     }
     json!({})
+}
+
+/// Validate the source binding before committing even a deferred Apply.
+fn validate_update_sources(
+    execution: &ExecutionGraph,
+    modules: &ModuleRegistry,
+    sources: &std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    for node in execution.stages.iter().flat_map(|stage| &stage.nodes) {
+        if modules.script_mode(&node.module) == Some(ScriptMode::Update) {
+            let id = node
+                .params
+                .get("source_id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(|| format!("Update system '{}': choose a source_id", node.id))?;
+            if !sources.contains_key(id) {
+                return Err(format!(
+                    "Update system '{}': source '{id}' is missing",
+                    node.id
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn attach_resource(
@@ -5648,7 +5671,16 @@ pub fn update(ctx: &mut ScriptContext) {
             .push(node("third", "other-tick"));
         assert_eq!(sole_update_source(&game, &modules, &sources), None);
         game.execution.stages[0].nodes.pop();
+        assert!(validate_update_sources(&game.execution, &modules, &sources).is_ok());
+        let params = &mut game.execution.stages[0].nodes[0].params;
+        *params = json!({});
+        assert_eq!(
+            validate_update_sources(&game.execution, &modules, &sources).unwrap_err(),
+            "Update system 'first': choose a source_id"
+        );
+        game.execution.stages[0].nodes[0].params = json!({"source_id":"project-tick"});
         sources.remove("project-tick");
+        assert!(validate_update_sources(&game.execution, &modules, &sources).is_err());
         assert_eq!(sole_update_source(&game, &modules, &sources), None);
         assert_eq!(
             default_system_params(&modules, "custom.rust.update", None),
