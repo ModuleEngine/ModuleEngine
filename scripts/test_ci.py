@@ -186,6 +186,20 @@ class PolicyTests(unittest.TestCase):
                 ci_plan.check_workflow(drift, jobs)
 
 
+    def test_gate_rejects_a_shortened_or_masked_native_matrix(self):
+        jobs = ci_plan.load_jobs()
+        workflow = ci_plan.WORKFLOW_FILE.read_text(encoding="utf-8")
+        short = workflow.replace("os: [windows-2025, ubuntu-24.04]", "os: [windows-2025]")
+        excluded = workflow.replace("os: [windows-2025, ubuntu-24.04]\n",
+                                    "os: [windows-2025, ubuntu-24.04]\n\n        exclude:\n          - os: ubuntu-24.04\n")
+        section = workflow.split("\n  subsets:\n", 1)[1]
+        fixed_runner = workflow.replace(section, section.replace("runs-on: ${{ matrix.os }}", "runs-on: windows-2025", 1))
+        masked = workflow.replace(section, section.replace("    strategy: *os_matrix", "    continue-on-error: true\n    strategy: *os_matrix", 1))
+        for name, drift in (("short", short), ("excluded", excluded), ("runner", fixed_runner), ("masked", masked)):
+            with self.subTest(drift=name), self.assertRaises(ValueError):
+                ci_plan.check_workflow(drift, jobs)
+
+
     def test_parallel_workflow_covers_each_route_and_requires_both_platforms(self):
         root = Path(__file__).resolve().parents[1]
         text = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -387,6 +401,30 @@ class WorkspaceReportingTests(unittest.TestCase):
     def test_missing_cargo_attribution_cannot_turn_into_a_green_report(self):
         with self.assertRaisesRegex(ci_workspace_tests.VerificationError, "No Cargo package"):
             ci_workspace_tests.report(["test result: ok. 1 passed; 0 failed; 0 ignored;"], {})
+
+    def test_cross_feature_leaks_cannot_become_expected_providers(self):
+        roles = ("g1", "arpg")
+        deps = [{"name": name, "kind": None, "optional": True} for name in ("new-g1", "new-arpg")]
+        declarations = {"g1": ["dep:new-g1"], "arpg": ["dep:new-arpg"]}
+        products = [dict(id=name, name=name, features=declarations.copy(), dependencies=deps)
+                    for name in (subsets.EDITOR, subsets.PLAYER)]
+        products[1]["features"].update(audio=["dep:kira"], persistence=[])
+        products[1]["dependencies"] = [*deps, {"name": "kira", "kind": None, "optional": True}]
+        providers = [dict(id=d["name"], name=d["name"], features={}, dependencies=[]) for d in deps]
+        entries = products + providers
+        data = {"packages": entries, "workspace_members": [entry["id"] for entry in entries]}
+        controlled = {subsets.EDITOR: roles, subsets.PLAYER: (*roles, "audio", "persistence")}
+        with patch.object(subsets, "GAMES", roles), patch.object(subsets, "CONTROLLED", controlled):
+            _, _, allowed = subsets.product_policy(data)
+            self.assertEqual(allowed, {("new-g1", None), ("new-arpg", None)})
+            products[1]["features"]["g1"] = ["dep:new-g1", "arpg"]
+            with self.assertRaisesRegex(subsets.VerificationError, "new-arpg to both features arpg and g1"):
+                subsets.product_policy(data)
+            products[1]["features"]["g1"] = declarations["g1"]
+            products[1]["features"]["audio"].append("persistence")
+            with self.assertRaisesRegex(subsets.VerificationError, "player/persistence to both features audio and persistence"):
+                subsets.product_policy(data)
+
 
     def test_subset_exclusions_follow_aliased_cargo_metadata_and_selected_features(self):
         product = subsets.PLAYER

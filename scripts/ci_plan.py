@@ -214,6 +214,27 @@ def load_jobs(path=VERIFICATION_FILE):
     return jobs
 
 
+def check_native_matrices(blocks):
+    shared = ("    strategy: &os_matrix\n"
+              "      fail-fast: false\n"
+              "      matrix:\n"
+              "        os: [windows-2025, ubuntu-24.04]")
+    reference = "    strategy: *os_matrix"
+    declarations = 0
+    for job, block in blocks.items():
+        strategies = re.findall(r"^    strategy:[^\n]*(?:\n(?!    \S)[^\n]*)*", block, flags=re.M)
+        if len(strategies) != 1 or strategies[0].rstrip() not in (shared, reference):
+            raise ValueError(f"{job} requires the shared Windows and Linux matrix")
+        declarations += strategies[0].rstrip() == shared
+        runners = re.findall(r"^    runs-on:[^\n]*$", block, flags=re.M)
+        if runners != ["    runs-on: ${{ matrix.os }}"]:
+            raise ValueError(f"{job} must run on the selected matrix OS")
+        if re.search(r"^ +continue-on-error:", block, flags=re.M):
+            raise ValueError(f"{job} must propagate failures from both matrix runners")
+    if declarations != 1:
+        raise ValueError("Expected exactly one shared Windows and Linux matrix")
+
+
 def render_required_needs(workflow, jobs):
     """Render the static YAML prerequisite list from the verification registry."""
     prefix, marker, body = workflow.partition("\njobs:\n")
@@ -221,9 +242,10 @@ def render_required_needs(workflow, jobs):
     names = [header[1] for header in headers]
     if len(names) != len(set(names)) or set(names) != {"required", *jobs}:
         raise ValueError("Workflow jobs do not match the verification registry")
-    index = names.index("required")
-    start = headers[index].end()
-    end = headers[index + 1].start() if index + 1 < len(headers) else len(body)
+    ends = [header.start() for header in headers[1:]] + [len(body)]
+    spans = {header[1]: (header.end(), end) for header, end in zip(headers, ends)}
+    check_native_matrices({job: body[slice(*spans[job])] for job, when in jobs.items() if when != "always"})
+    start, end = spans["required"]
     needs = "    needs: [" + ", ".join(jobs) + "]"
     block, count = re.subn(r"^    needs: [^\n]*$", needs, body[start:end], flags=re.M)
     if count != 1:

@@ -94,6 +94,8 @@ def load_registry(path):
         ids = profile.get("steps", [])
         if not isinstance(profile.get("require_capabilities", False), bool):
             raise VerificationError("Profile capability requirement must be a boolean")
+        if not isinstance(profile.get("require_all_steps", False), bool):
+            raise VerificationError("Profile step requirement must be a boolean")
         if len(set(ids)) != len(ids) or any(i not in by_id or by_id[i].get("excluded") for i in ids):
             raise VerificationError("Unknown, duplicate or excluded profile step")
         if not ids and not profile.get("unavailable"):
@@ -105,11 +107,17 @@ def plan(data, by_id, name, system=PLATFORM):
     if name not in data["profiles"]:
         raise VerificationError("Unknown profile: " + name)
     profile = data["profiles"][name]
-    return {"profile": name, "scope": profile["scope"],
-            "unavailable": profile.get("unavailable"),
-            "steps": [dict(by_id[i], status="planned" if system in by_id[i].get("platforms", ["windows", "linux"])
-                           else "skipped", reason="platform not supported" if system not in by_id[i].get("platforms", ["windows", "linux"]) else None)
-                      for i in profile["steps"]]}
+    steps, skipped = [], []
+    for step_id in profile["steps"]:
+        step = by_id[step_id]
+        if system in step.get("platforms", ["windows", "linux"]):
+            steps.append(dict(step, status="planned", reason=None))
+        else:
+            steps.append(dict(step, status="skipped", reason="platform not supported"))
+            skipped.append(step_id)
+    if profile.get("require_all_steps") and skipped:
+        raise VerificationError(f"{name} requires all steps on {system}: " + ", ".join(skipped))
+    return {"profile": name, "scope": profile["scope"], "unavailable": profile.get("unavailable"), "steps": steps}
 
 
 def protected_snapshot(root, patterns):
@@ -410,7 +418,8 @@ class Runner:
             result["started_at"] = utc()
             try:
                 if step["kind"] == "command":
-                    substitutions = {"{native_host}": self.host, "{output}": str(self.output)}
+                    substitutions = {"{native_host}": self.host, "{output}": str(self.output),
+                                     "{python}": sys.executable}
                     argv = [substitutions.get(arg, arg) for arg in step["argv"]]
                     self.command(argv, step["timeout"])
                 else:
