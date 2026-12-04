@@ -46,6 +46,23 @@ fn capture_environment(
         })
         .collect()
 }
+fn cargo_home_for_proof(
+    selected_home: Option<&Path>,
+    environment: &BTreeMap<OsString, OsString>,
+    stock_windows: bool,
+) -> Option<PathBuf> {
+    if let Some(home) = selected_home {
+        return Some(home.to_path_buf());
+    }
+    if !stock_windows {
+        return None;
+    }
+    // Stock Windows Cargo uses USERPROFILE/.cargo when CARGO_HOME is absent.
+    // Audit that path without setting CARGO_HOME in the compiler process.
+    let profile = Path::new(environment.get(std::ffi::OsStr::new("USERPROFILE"))?);
+    profile.is_absolute().then(|| profile.join(".cargo"))
+}
+
 fn executable(program: &Path, env: &BTreeMap<OsString, OsString>) -> Result<PathBuf, ScriptError> {
     if program.components().count() > 1 || program.is_absolute() {
         let path = if program.is_absolute() {
@@ -395,7 +412,11 @@ pub(crate) fn resolve(
         sdk_root: root,
         work_root: work,
         target_root: target,
-        cargo_home: compiler.cargo_home.clone(),
+        cargo_home: cargo_home_for_proof(
+            compiler.cargo_home.as_deref(),
+            &environment,
+            cfg!(windows) && recognized,
+        ),
         sdk_identity: compiler.sdk_identity.clone(),
         tool: ToolIdentity {
             cargo: cargo.clone(),
@@ -746,6 +767,32 @@ mod tests {
         assert_eq!(prepared.eligibility, freshness::Eligibility::Cacheable);
         println!("actual native context eligible; source/tool proof complete");
     }
+    #[test]
+    fn stock_windows_proof_audits_the_absolute_profile_with_no_selected_home() {
+        let profile = std::env::current_dir().unwrap().join("profile");
+        let environment =
+            BTreeMap::from([("USERPROFILE".into(), profile.clone().into_os_string())]);
+        assert_eq!(
+            cargo_home_for_proof(None, &environment, true),
+            Some(profile.join(".cargo")),
+        );
+        for selected in [
+            profile.join("configured-cargo"),
+            PathBuf::from("relative-home"),
+        ] {
+            assert_eq!(
+                cargo_home_for_proof(Some(&selected), &environment, true),
+                Some(selected),
+            );
+        }
+        assert_eq!(cargo_home_for_proof(None, &environment, false), None);
+        assert_eq!(cargo_home_for_proof(None, &BTreeMap::new(), true), None);
+        for profile in ["", "relative-profile"] {
+            let environment = BTreeMap::from([("USERPROFILE".into(), profile.into())]);
+            assert_eq!(cargo_home_for_proof(None, &environment, true), None);
+        }
+    }
+
     #[test]
     fn windows_environment_canonicalization_preserves_values_and_selected_override() {
         let values = vec![
