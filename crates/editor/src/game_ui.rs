@@ -2985,6 +2985,7 @@ impl GameWorkbench {
         }
         let mut draft = self.graph_draft.clone().unwrap();
         let before = draft.clone();
+        let update_source = sole_update_source(game, &modules, &document.custom_sources);
         let mut apply = false;
         let mut discard = false;
         ui.horizontal_wrapped(|ui| {
@@ -3057,13 +3058,11 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                                 let node = SystemNode {
                                     id,
                                     module: descriptor.id.clone(),
-                                    params: if modules.script_mode(&descriptor.id)
-                                        == Some(ScriptMode::Update)
-                                    {
-                                        json!({"source_id":"game-controller"})
-                                    } else {
-                                        json!({})
-                                    },
+                                    params: default_system_params(
+                                        &modules,
+                                        &descriptor.id,
+                                        update_source.as_deref(),
+                                    ),
                                     bindings,
                                     after: vec![],
                                 };
@@ -3229,11 +3228,11 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                         let node = SystemNode {
                             id: id.clone(),
                             module: module.clone(),
-                            params: if modules.script_mode(&module) == Some(ScriptMode::Update) {
-                                json!({"source_id":"game-controller"})
-                            } else {
-                                json!({})
-                            },
+                            params: default_system_params(
+                                &modules,
+                                &module,
+                                update_source.as_deref(),
+                            ),
                             bindings,
                             after: vec![],
                         };
@@ -4031,6 +4030,30 @@ fn attach_asset(
         asset_kind(path).ok_or("Choose model or texture")?,
     )
 }
+/// Reuse a source only when the authored schedule identifies it unambiguously.
+fn sole_update_source(
+    game: &module_engine_core::GameProject,
+    modules: &ModuleRegistry,
+    sources: &std::collections::BTreeMap<String, String>,
+) -> Option<String> {
+    let ids: std::collections::BTreeSet<_> =
+        game_host::script_ids(game, modules).into_iter().collect();
+    if ids.len() == 1 {
+        ids.into_iter().next().filter(|id| sources.contains_key(id))
+    } else {
+        None
+    }
+}
+
+fn default_system_params(modules: &ModuleRegistry, module: &str, source: Option<&str>) -> Value {
+    if modules.script_mode(module) == Some(ScriptMode::Update)
+        && let Some(source) = source
+    {
+        return json!({ "source_id": source });
+    }
+    json!({})
+}
+
 pub(crate) fn attach_resource(
     object: &mut AuthoredObject,
     prefab: Option<&Prefab>,
@@ -5586,6 +5609,52 @@ pub fn update(ctx: &mut ScriptContext) {
         );
     }
     use super::*;
+
+    #[test]
+    fn new_update_binding_uses_only_one_existing_authored_source() {
+        let modules = crate::host::registry().unwrap();
+        let mut game = module_engine_core::GameProject::empty();
+        let mut sources = std::collections::BTreeMap::from([
+            ("project-tick".into(), "first".into()),
+            ("other-tick".into(), "second".into()),
+        ]);
+        assert_eq!(sole_update_source(&game, &modules, &sources), None);
+        let node = |id: &str, source: &str| SystemNode {
+            id: id.into(),
+            module: "custom.rust.update".into(),
+            params: json!({"source_id":source}),
+            bindings: Default::default(),
+            after: vec![],
+        };
+        game.execution.stages = vec![SystemStage {
+            name: "Update".into(),
+            nodes: vec![
+                node("first", "project-tick"),
+                node("second", "project-tick"),
+            ],
+        }];
+        let chosen = sole_update_source(&game, &modules, &sources);
+        assert_eq!(chosen.as_deref(), Some("project-tick"));
+        assert_eq!(
+            default_system_params(&modules, "custom.rust.update", chosen.as_deref()),
+            json!({"source_id":"project-tick"})
+        );
+        assert_eq!(
+            default_system_params(&modules, "world.ecs", chosen.as_deref()),
+            json!({})
+        );
+        game.execution.stages[0]
+            .nodes
+            .push(node("third", "other-tick"));
+        assert_eq!(sole_update_source(&game, &modules, &sources), None);
+        game.execution.stages[0].nodes.pop();
+        sources.remove("project-tick");
+        assert_eq!(sole_update_source(&game, &modules, &sources), None);
+        assert_eq!(
+            default_system_params(&modules, "custom.rust.update", None),
+            json!({})
+        );
+    }
 
     fn source_schema() -> ComponentSchema {
         let id = "example.stats";
