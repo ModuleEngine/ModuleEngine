@@ -161,15 +161,49 @@ pub(crate) struct FreshnessSeal {
 impl FreshnessSeal {
     /// A warm Cargo check must prove the same immutable program, rather than
     /// silently sealing different runnable bytes after the precheck succeeded.
-    pub(crate) fn same_products(&self, other: &Self) -> bool {
-        self.executable == other.executable
-            && self.executable_hash == other.executable_hash
-            && self.sdk_key == other.sdk_key
-            && self.root_key == other.root_key
-            && self.generated_root_inputs == other.generated_root_inputs
-            && self.extra_sdk_files == other.extra_sdk_files
-            && self.absent_worker_configuration == other.absent_worker_configuration
-            && self.hints.root_files == other.hints.root_files
+    pub(crate) fn compare_products<'a>(
+        &'a self,
+        other: &'a Self,
+    ) -> Result<(), (&'static str, Option<&'a OsStr>)> {
+        if self.executable != other.executable {
+            return Err(("worker executable path", None));
+        }
+        if self.executable_hash != other.executable_hash {
+            return Err(("worker executable digest", None));
+        }
+        if self.sdk_key != other.sdk_key {
+            return Err(("SDK key", None));
+        }
+        if self.root_key != other.root_key {
+            return Err(("worker key", None));
+        }
+        for (field, before, after) in [
+            (
+                "generated worker inputs",
+                &self.generated_root_inputs,
+                &other.generated_root_inputs,
+            ),
+            (
+                "SDK dependency files",
+                &self.extra_sdk_files,
+                &other.extra_sdk_files,
+            ),
+        ] {
+            if before != after {
+                let changed = before
+                    .keys()
+                    .find(|path| before.get(*path) != after.get(*path))
+                    .or_else(|| after.keys().find(|path| !before.contains_key(*path)));
+                return Err((field, changed.and_then(|path| path.file_name())));
+            }
+        }
+        if self.absent_worker_configuration != other.absent_worker_configuration {
+            return Err(("worker configuration paths", None));
+        }
+        if self.hints.root_files != other.hints.root_files {
+            return Err(("worker dependency hints", None));
+        }
+        Ok(())
     }
 }
 
@@ -2453,12 +2487,21 @@ mod tests {
             result => panic!("{result:?}"),
         };
         let first = sealed();
-        assert!(first.same_products(&sealed()));
+        assert_eq!(first.compare_products(&sealed()), Ok(()));
         write(&build.executable, "changed runnable");
-        assert!(!first.same_products(&sealed()));
+        assert_eq!(
+            first.compare_products(&sealed()),
+            Err(("worker executable digest", None))
+        );
         write(&build.executable, "worker binary");
         write(&build.units[0].artifacts[0], "changed SDK artifact");
-        assert!(!first.same_products(&sealed()));
+        assert_eq!(
+            first.compare_products(&sealed()),
+            Err((
+                "SDK dependency files",
+                build.units[0].artifacts[0].file_name()
+            ))
+        );
     }
     #[test]
     fn controlled_target_env_compares_canonical_directory_identity() {

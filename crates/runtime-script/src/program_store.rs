@@ -208,7 +208,7 @@ impl Handoff {
         self.key == key
             && Weak::ptr_eq(&self.proof.program, &Arc::downgrade(program))
             && Weak::ptr_eq(&self.proof.build, &Arc::downgrade(build))
-            && self.proof.seal.same_products(seal)
+            && self.proof.seal.compare_products(seal).is_ok()
             && self.proof.sdk_target == build.facts.target_directory
     }
 }
@@ -371,7 +371,7 @@ impl CompiledProgramStore {
             && self.lock().entries.get(key).is_some_and(|entry| {
                 Arc::ptr_eq(&entry.program, program)
                     && Arc::ptr_eq(&entry.build, build)
-                    && entry.seal.same_products(seal)
+                    && entry.seal.compare_products(seal).is_ok()
                     && entry.build.facts.target_directory == build.facts.target_directory
             })
     }
@@ -700,7 +700,9 @@ impl CompiledProgramStore {
                             } else {
                                 match sealed {
                                     SealOutcome::Cacheable(post_seal) => {
-                                        if seal.same_products(&post_seal) {
+                                        if let Err((field, file)) = seal.compare_products(&post_seal) {
+                                            self.trace.log(format_args!("cached worker product seal changed: field={field} file={file:?}"));
+                                        } else {
                                             let publication = sdk_lease.as_ref().unwrap().publish(&prepared, cancel)?;
                                             if matches!(publication, crate::sdk_cache::Publication::Published) {
                                                 check_cancel(cancel)?;
@@ -709,8 +711,6 @@ impl CompiledProgramStore {
                                                 return Ok(program.instantiate());
                                             }
                                             self.trace.log(format_args!("cached SDK receipt publication: {publication:?}"));
-                                        } else {
-                                            self.trace.log(format_args!("cached worker product seal changed"));
                                         }
                                         self.reject(&freshness::MissReason::InvalidArtifact);
                                         force_fresh_sdk = true;
