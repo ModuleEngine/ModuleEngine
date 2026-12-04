@@ -11,7 +11,7 @@ mod authoring;
 mod bench;
 mod canvas;
 mod distribution;
-#[cfg(all(feature = "verification", feature = "arpg", feature = "puzzle"))]
+#[cfg(feature = "verification")]
 mod engine_profile_verification;
 mod engine_profiles;
 #[cfg(all(feature = "verification", feature = "g1"))]
@@ -227,7 +227,23 @@ fn run() -> Result<(), String> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("ModuleEngine {}", env!("CARGO_PKG_VERSION"));
         println!(
-            "  module-engine-editor [project.json] [--profile full|team]\n  module-engine-editor --new-game game-project.json\n  module-engine-editor --play game-project.json\n  module-engine-editor --export-game game-project.json folder\n  module-engine-editor --check project.json\n  module-engine-editor --render project.json output.png\n  module-engine-editor --allow-team-custom-rust project.json\n  module-engine-editor --export project.json folder\n  module-engine-editor --export-team project.json folder\n  module-engine-editor --new-puzzle puzzle-project.json\n  module-engine-editor --new-g1 crate-garden/project.json\n  module-engine-editor --migrate-copy source.json new-project.json neutral|arpg|puzzle|g1"
+            "  module-engine-editor [project.json] [--profile full|team]\n  module-engine-editor --new <template> [project.json]\n  module-engine-editor --play game-project.json\n  module-engine-editor --export-game game-project.json folder\n  module-engine-editor --check project.json\n  module-engine-editor --render project.json output.png\n  module-engine-editor --allow-team-custom-rust project.json\n  module-engine-editor --export project.json folder\n  module-engine-editor --export-team project.json folder\n  module-engine-editor --migrate-copy source.json new-project.json <engine-profile>"
+        );
+        let templates = module_engine_editor_composition::authoring()
+            .templates()
+            .map(|template| template.id);
+        let installed = std::iter::once(module_engine_editor_composition::ProjectTemplate::Empty.0)
+            .chain(templates)
+            .collect::<Vec<_>>();
+        println!("  Installed templates: {}", installed.join(", "));
+        let profiles = engine_profiles::ProfileKind::installed();
+        println!(
+            "  Installed Engine profiles: {}",
+            profiles
+                .iter()
+                .map(|profile| profile.source_feature().unwrap_or("neutral"))
+                .collect::<Vec<_>>()
+                .join(", ")
         );
         #[cfg(feature = "verification")]
         println!(
@@ -266,13 +282,6 @@ fn run() -> Result<(), String> {
             required.0
         ));
     }
-    #[cfg(all(
-        feature = "verification",
-        not(all(feature = "arpg", feature = "puzzle"))
-    ))]
-    if command == Some("--engine-profile-check") {
-        return Err("Engine profile verification requires the ARPG and Puzzle fixtures".into());
-    }
     match args.first().map(String::as_str) {
         #[cfg(all(windows, feature = "r31-spike"))]
         Some("--r31-editor-vulkan") => return r31_spike::run(&args[1..], requested_profile),
@@ -297,6 +306,41 @@ fn run() -> Result<(), String> {
             }
             return bench::run(&args[1], Path::new(&args[2]));
         }
+        Some("--new") => {
+            let (id, destination) = match args.as_slice() {
+                [_, id] => (id.as_str(), Path::new("project.json")),
+                [_, id, path] => (id.as_str(), Path::new(path)),
+                _ => return Err("Usage: --new <template> [project.json]".into()),
+            };
+            let template = ProjectTemplate::resolve(id)?;
+            let profile = engine_profiles::ProfileKind::for_template(template)?;
+            // Resolve permissions from the real destination and installation.
+            // A build-time source directory is not a package anchor.
+            let full_required =
+                "Creating a template from the CLI requires a checked Full installation";
+            if requested_profile == Some(distribution::DistributionProfile::Team) {
+                return Err(full_required.into());
+            }
+            let seed = module_engine_core::demo_document(module_engine_core::WorldKind::Ecs);
+            let distribution = distribution::detect(destination, &seed, requested_profile)
+                .map_err(|error| format!("{full_required}: {error}"))?;
+            if !distribution.can_author_engine() {
+                return Err(full_required.into());
+            }
+            let backend = &distribution.package_root;
+            let current = engine_profiles::neutral_starter(backend)?;
+            let source = backend.join("new-project-template.json");
+            let saved = workspace_files::new_project_file_with_choice(
+                &source,
+                destination,
+                &current,
+                &distribution,
+                template,
+                engine_profiles::EngineChoice::Selected(profile),
+            )?;
+            println!("Authored project: {}", saved.path.display());
+            return Ok(());
+        }
         Some("--inspect-installed-contracts") => {
             let output = Path::new(
                 args.get(1)
@@ -317,7 +361,7 @@ fn run() -> Result<(), String> {
             let destination = Path::new(args.get(2).ok_or("Provide a different destination JSON")?);
             let kind = engine_profiles::ProfileKind::parse(
                 args.get(3)
-                    .ok_or("Explicitly select Engine: neutral, arpg, puzzle or g1")?,
+                    .ok_or("Explicitly select an installed Engine profile")?,
             )?;
             let (saved, report) = workspace_files::migrate_copy(source, destination, kind)?;
             println!(
@@ -329,7 +373,7 @@ fn run() -> Result<(), String> {
             );
             return Ok(());
         }
-        #[cfg(all(feature = "verification", feature = "arpg", feature = "puzzle"))]
+        #[cfg(feature = "verification")]
         Some("--engine-profile-check") => {
             let source = Path::new(args.get(1).ok_or("Provide the legacy author project")?);
             let output = Path::new(args.get(2).ok_or("Provide a new evidence directory")?);

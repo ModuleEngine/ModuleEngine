@@ -49,6 +49,28 @@ impl ProfileKind {
     pub fn source_feature(self) -> Option<&'static str> {
         self.source_feature
     }
+    fn from_contribution(
+        profile: module_engine_game_ui::authoring::EngineProfileContribution,
+    ) -> Self {
+        Self {
+            id: profile.id,
+            label: profile.label,
+            source_feature: Some(profile.source_feature),
+        }
+    }
+
+    pub fn for_template(
+        template: module_engine_editor_composition::ProjectTemplate,
+    ) -> Result<Self, String> {
+        use module_engine_editor_composition::{ProjectTemplate, authoring};
+        if template == ProjectTemplate::Empty {
+            return Ok(Self::Neutral);
+        }
+        Ok(Self::from_contribution(
+            authoring().template(template.0)?.engine_profile,
+        ))
+    }
+
     pub fn installed() -> Vec<Self> {
         let mut profiles = vec![Self::Neutral];
         for template in module_engine_editor_composition::authoring().templates() {
@@ -56,11 +78,7 @@ impl ProfileKind {
             if profiles.iter().any(|installed| installed.id == profile.id) {
                 continue;
             }
-            profiles.push(Self {
-                id: profile.id,
-                label: profile.label,
-                source_feature: Some(profile.source_feature),
-            });
+            profiles.push(Self::from_contribution(profile));
         }
         profiles
     }
@@ -176,6 +194,21 @@ pub fn select(kind: ProfileKind, backend: &Path) -> Result<EngineProfile, String
     if !ProfileKind::installed().contains(&kind) {
         return Err(format!("Engine profile '{}' is not installed", kind.id()));
     }
+    from_blueprint(
+        &starter_blueprint(),
+        &crate::host::composition_at(backend)?,
+        kind,
+    )
+}
+
+pub fn neutral_starter(backend: &Path) -> Result<GraphDocument, String> {
+    let mut document = starter_blueprint();
+    document.module_versions.clear();
+    finish_template(&mut document, ProfileKind::Neutral, backend)?;
+    Ok(document)
+}
+
+fn starter_blueprint() -> GraphDocument {
     let mut document =
         crate::host::gpu_document(WorldKind::Ecs, module_engine_vulkan::RenderPath::Forward);
     document.root.nodes.retain(|node| {
@@ -196,7 +229,7 @@ pub fn select(kind: ProfileKind, backend: &Path) -> Result<EngineProfile, String
         .retain(|e| ids.contains(&e.from_node) && ids.contains(&e.to_node));
     document.custom_sources.clear();
     crate::host::ensure_authoring_configuration(&mut document);
-    from_blueprint(&document, &crate::host::composition_at(backend)?, kind)
+    document
 }
 /// Explicit user operation, separate from ordinary Save/Play/export. Existing
 /// inactive pins survive; only required installed contracts are approved anew.

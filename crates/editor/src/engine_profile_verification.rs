@@ -9,6 +9,7 @@ use crate::{
     workspace_files::{self, ProjectTemplate},
 };
 use module_engine_core::{GameInput, GraphDocument, SdkIdentity};
+use module_engine_editor_composition::profile_verification::{self, Fixtures};
 use module_engine_host::{GameHost, HostOptions, RenderMode};
 use module_engine_host_services::{HostServiceRegistry, install_audio};
 use module_engine_project::{
@@ -146,6 +147,7 @@ fn rejected_legacy_contract(
     document: &GraphDocument,
     distribution: &Distribution,
     case: &Path,
+    profile: ProfileKind,
 ) -> Result<Value, String> {
     let mut value: Value =
         serde_json::from_slice(raw.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(raw))
@@ -167,7 +169,7 @@ fn rejected_legacy_contract(
     let before = read_bytes(&source)?;
     let binding_before = read_bytes(&binding)?;
     let destination = case.join("rejected-unknown-contract-copy/project.json");
-    let error = workspace_files::migrate_copy(&source, &destination, ProfileKind::Arpg)
+    let error = workspace_files::migrate_copy(&source, &destination, profile)
         .err()
         .ok_or("Unknown active legacy contract unexpectedly migrated")?;
     require(
@@ -185,49 +187,6 @@ fn rejected_legacy_contract(
     Ok(
         json!({"error":error,"source_sha256":hash_bytes(&before),"binding_sha256":hash_bytes(&binding_before),"source_bytes_unchanged":true,"copy_and_binding_absent":true}),
     )
-}
-
-fn boss_values(
-    document: &GraphDocument,
-    legacy_defaults: bool,
-    backend: &Path,
-) -> Result<BTreeMap<String, bool>, String> {
-    let mut values = BTreeMap::new();
-    let game = document
-        .game
-        .as_ref()
-        .ok_or("ARPG legacy source has no authored game")?;
-    let composition = crate::host::composition_at(backend)?;
-    for (scene, authored_scene) in &game.scenes {
-        let entities = if legacy_defaults {
-            game.resolve_scene(scene)?
-        } else {
-            game.resolve_scene_with_registry(scene, &composition.systems)?
-        };
-        for entity in entities {
-            if let Some(boss) = entity.components.get("boss") {
-                let authored = authored_scene
-                    .objects
-                    .iter()
-                    .find(|object| object.object.id == entity.object.id)
-                    .ok_or("Resolved boss has no authored object")?;
-                let value = if legacy_defaults {
-                    authored
-                        .overrides
-                        .get("boss.victory_on_death")
-                        .and_then(Value::as_bool)
-                        .or_else(|| boss.get("victory_on_death").and_then(Value::as_bool))
-                        .unwrap_or(true)
-                } else {
-                    boss.get("victory_on_death")
-                        .and_then(Value::as_bool)
-                        .ok_or("Migrated boss has no explicit effective rule")?
-                };
-                values.insert(format!("{scene}/{}", entity.object.id), value);
-            }
-        }
-    }
-    Ok(values)
 }
 
 fn rejected_publications(
@@ -309,73 +268,11 @@ fn controller_compatibility(
     document: &GraphDocument,
     asset_root: &Path,
     distribution: &Distribution,
+    fixtures: &Fixtures,
 ) -> Result<Value, String> {
     let mut diagnostic = document.clone();
-    let game = diagnostic
-        .game
-        .as_mut()
-        .ok_or("Migrated ARPG project missing")?;
-    let entry = game.entry_scene.clone();
     let composition = crate::host::composition_at(&distribution.package_root)?;
-    let resolved = game.resolve_scene_with_registry(&entry, &composition.systems)?;
-    let player = resolved
-        .iter()
-        .find(|entity| entity.components.contains_key("player"))
-        .ok_or("Legacy ARPG fixture has no player")?;
-    require(
-        player.object.id == 1,
-        "Known legacy game-controller fixture expects player ID1",
-    )?;
-    let team = player
-        .components
-        .get("actor")
-        .and_then(|actor| actor.get("team"))
-        .and_then(Value::as_str)
-        .ok_or("Legacy player team missing")?;
-    let target = resolved
-        .iter()
-        .find(|entity| {
-            entity
-                .components
-                .get("actor")
-                .and_then(|actor| actor.get("team"))
-                .and_then(Value::as_str)
-                .is_some_and(|other| other != team)
-                && entity.components.contains_key("health")
-        })
-        .ok_or("Legacy ARPG fixture has no enemy")?
-        .object
-        .id;
-    let enemies = resolved
-        .iter()
-        .filter(|entity| entity.components.contains_key("ai"))
-        .map(|entity| entity.object.id)
-        .collect::<Vec<_>>();
-    for prefab in game.prefabs.values_mut() {
-        prefab.components.remove("ai");
-        prefab.components.remove("obstacle");
-    }
-    let target_position = [0., 0.45, -0.8];
-    for (index, object) in game
-        .scenes
-        .get_mut(&entry)
-        .ok_or("Entry scene missing")?
-        .objects
-        .iter_mut()
-        .enumerate()
-    {
-        object.components.remove("obstacle");
-        if enemies.contains(&object.object.id) {
-            object.components.remove("ai");
-            object.object.transform.translation = [1000. + index as f32 * 3., 0.45, 1000.];
-        }
-        if object.object.id == 1 {
-            object.object.transform.translation = [0., 0.45, 0.];
-        }
-        if object.object.id == target {
-            object.object.transform.translation = target_position;
-        }
-    }
+    let controller = (fixtures.prepare_controller)(&mut diagnostic, &composition.systems)?;
     let world_node = composition
         .modules
         .render_route(&diagnostic)?
@@ -402,46 +299,44 @@ fn controller_compatibility(
         host.device == "Headless" && !host.services.enabled(),
         "Controller proof initialized graphical/audio service execution",
     )?;
-    let input = module_engine_editor_composition::arpg::ArpgInput {
-        aim_world: target_position,
-        attack: true,
-        interact: true,
-        ..Default::default()
-    }
-    .into_input();
-    host.step(DT, &input)?;
+    host.step(DT, &controller.input)?;
     require(
         host.session
             .state()
             .world
-            .object(1)
-            .is_some_and(|object| object.color == [250, 180, 75, 255]),
+            .object(controller.object)
+            .is_some_and(|object| object.color == controller.color),
         "Authored controller did not receive legacy input.interact",
     )?;
     let interact_event = host.session.events().iter().any(|event| {
-        event.name == "Sound" && event.payload.get("cue").and_then(Value::as_str) == Some("hit")
+        event.name == controller.interaction_event
+            && event
+                .payload
+                .get(controller.interaction_field)
+                .and_then(Value::as_str)
+                == Some(controller.interaction_value)
     });
     require(
         interact_event,
-        "Authored controller did not emit its interaction Sound event",
+        "Authored controller did not emit its interaction event",
     )?;
     let mut saw_hit = host
         .session
         .events()
         .iter()
-        .any(|event| event.name == "Hit");
-    let mut controller = Value::Null;
+        .any(|event| event.name == controller.native_event);
+    let mut state = Value::Null;
     for _ in 0..90 {
-        controller = host
+        state = host
             .slots
-            .get("game-controller")
-            .ok_or("Expected authored game-controller Custom slot")?
+            .get(fixtures.controller_source)
+            .ok_or("Expected authored controller Custom slot")?
             .lock()
             .map_err(|_| "Controller slot poisoned")?
             .state()
             .map_err(|error| error.to_string())?;
-        if controller
-            .get("hits")
+        if state
+            .get(controller.counter)
             .and_then(Value::as_u64)
             .is_some_and(|hits| hits > 0)
         {
@@ -452,18 +347,18 @@ fn controller_compatibility(
             .session
             .events()
             .iter()
-            .any(|event| event.name == "Hit");
+            .any(|event| event.name == controller.native_event);
     }
     require(
         saw_hit
-            && controller
-                .get("hits")
+            && state
+                .get(controller.counter)
                 .and_then(Value::as_u64)
                 .is_some_and(|hits| hits > 0),
         "Authored controller did not count a native Hit event",
     )?;
     Ok(
-        json!({"real_headless_host":true,"services_enabled":false,"unchanged_authored_source":true,"legacy_input_interact":true,"interaction_color":[250,180,75,255],"interaction_sound_event":interact_event,"native_hit_seen":saw_hit,"accepted_custom_state":controller}),
+        json!({"real_headless_host":true,"services_enabled":false,"unchanged_authored_source":true,"legacy_input_interact":true,"interaction_color":controller.color,"interaction_sound_event":interact_event,"native_hit_seen":saw_hit,"accepted_custom_state":state}),
     )
 }
 
@@ -626,6 +521,7 @@ fn export_relocate(
     case: &Path,
     name: &str,
     cwd: &Path,
+    empty_assets: bool,
 ) -> Result<Value, String> {
     let asset_root = source.parent().ok_or("Author project asset root missing")?;
     let destination = case.join(format!("native-{name}"));
@@ -653,22 +549,27 @@ fn export_relocate(
                 .exists(),
         "Standalone Player contains authoring/compiler/SDK artifacts",
     )?;
-    let is_puzzle = name == "puzzle";
     require(
         manifest
             .native_features
             .iter()
-            .any(|feature| feature == if is_puzzle { "puzzle" } else { "arpg" }),
+            .any(|feature| feature == name),
         "Native Player lacks its selected project package",
     )?;
     require(
-        !manifest
-            .native_features
+        ProfileKind::installed()
             .iter()
-            .any(|feature| feature == if is_puzzle { "arpg" } else { "puzzle" }),
+            .filter_map(|profile| profile.source_feature())
+            .all(|feature| {
+                feature == name
+                    || !manifest
+                        .native_features
+                        .iter()
+                        .any(|compiled| compiled == feature)
+            }),
         "Native Player compiled an unrelated game project",
     )?;
-    if is_puzzle {
+    if empty_assets {
         require(
             !manifest
                 .native_features
@@ -679,7 +580,7 @@ fn export_relocate(
                     .files
                     .keys()
                     .all(|path| !path.to_ascii_lowercase().ends_with(".wav")),
-            "Puzzle Player retained audio or unrelated authored assets",
+            "Player retained audio or unrelated authored assets",
         )?;
     }
     let before = file_hashes(&exported)?;
@@ -711,14 +612,23 @@ fn export_relocate(
         "Native executable fingerprint differs from Player manifest",
     )?;
     Ok(
-        json!({"exported":exported,"relocated":relocated,"copied_artifacts_sha256":before,"manifest_sha256":hash_file(&relocated.join("player.json"))?,"player_sha256":hash_file(&relocated.join(module_engine_player::package::PLAYER_EXECUTABLE))?,"native_features":manifest.native_features,"native_platform":manifest.native_platform,"assets":assets,"omissions":{"editor_executable":true,"sdk_sources_and_metadata":true,"rust_toolchain":true,"cargo_manifests":true,"unrelated_game_native_feature":true,"puzzle_audio":is_puzzle},"graphical":graphical,"headless":headless,"original_and_relocated_artifact_hashes_unchanged":true}),
+        json!({"exported":exported,"relocated":relocated,"copied_artifacts_sha256":before,"manifest_sha256":hash_file(&relocated.join("player.json"))?,"player_sha256":hash_file(&relocated.join(module_engine_player::package::PLAYER_EXECUTABLE))?,"native_features":manifest.native_features,"native_platform":manifest.native_platform,"assets":assets,"omissions":{"editor_executable":true,"sdk_sources_and_metadata":true,"rust_toolchain":true,"cargo_manifests":true,"unrelated_game_native_feature":true,"puzzle_audio":empty_assets},"graphical":graphical,"headless":headless,"original_and_relocated_artifact_hashes_unchanged":true}),
     )
 }
 
-/// The caller supplies the real legacy ARPG JSON and a separate evidence folder.
+/// The caller supplies the registered legacy fixture and a separate evidence folder.
 /// Publication uses checked existing APIs, and native exports build the selected
 /// Player features through the production exporter. Root owns invoking this CLI.
 pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
+    let fixtures = profile_verification::fixtures()?;
+    let source_profile = ProfileKind::for_template(fixtures.source)?;
+    let comparison_profile = ProfileKind::for_template(fixtures.comparison)?;
+    let source_feature = source_profile
+        .source_feature()
+        .ok_or("Legacy fixture has no game feature")?;
+    let comparison_feature = comparison_profile
+        .source_feature()
+        .ok_or("Comparison fixture has no game feature")?;
     let raw = read_bytes(source)?;
     let legacy = module_engine_project::inspect_legacy_document(&raw)?;
     let original = SourceEvidence::new(source, &legacy)?;
@@ -748,15 +658,16 @@ pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
     fs::create_dir(&case).map_err(|error| error.to_string())?;
     let case = case.canonicalize().map_err(|error| error.to_string())?;
     let result = (|| {
-        let before_bosses = boss_values(&legacy, true, &distribution.package_root)?;
+        let composition = crate::host::composition_at(&distribution.package_root)?;
+        let before_bosses = (fixtures.effective_values)(&legacy, true, &composition.systems)?;
         require(
             !before_bosses.is_empty(),
-            "Supplied ARPG fixture has no legacy boss rule to preserve",
+            "Supplied migration fixture has no legacy rule to preserve",
         )?;
         let (migrated, migration) = workspace_files::migrate_copy(
             source,
-            &case.join("migrated-arpg/project.json"),
-            ProfileKind::Arpg,
+            &case.join(format!("migrated-{source_feature}/project.json")),
+            source_profile,
         )?;
         let reopened = project::read(&migrated.path)?;
         require(
@@ -768,16 +679,18 @@ pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
             "Migration rewrote authored Custom source",
         )?;
         require(
-            boss_values(&reopened, false, &distribution.package_root)? == before_bosses,
+            (fixtures.effective_values)(&reopened, false, &composition.systems)? == before_bosses,
             "Migration changed the effective boss victory rule",
         )?;
         let capability = distribution::detect(&migrated.path, &reopened, None)?;
-        let rejected_legacy = rejected_legacy_contract(&raw, &reopened, &capability, &case)?;
+        let rejected_legacy =
+            rejected_legacy_contract(&raw, &reopened, &capability, &case, source_profile)?;
         let rejected = rejected_publications(&reopened, &migrated.path, &capability, &case)?;
         let controller = controller_compatibility(
             &reopened,
             migrated.path.parent().ok_or("Migrated root missing")?,
             &capability,
+            &fixtures,
         )?;
         let empty = workspace_files::new_project_with_choice(
             &migrated.path,
@@ -801,13 +714,13 @@ pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
                     .iter()
                     .flat_map(|stage| &stage.nodes)
                     .all(|node| !node.module.starts_with("game.")),
-            "Empty inherited implicit ARPG gameplay",
+            "Empty inherited implicit game-specific gameplay",
         )?;
         require(
             !empty
                 .document
                 .custom_sources
-                .contains_key("game-controller")
+                .contains_key(fixtures.controller_source)
                 && EngineProfile::from_document(&empty.document)?.identity == profile.identity,
             "Empty copied project controller or changed inherited identity",
         )?;
@@ -818,34 +731,42 @@ pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
         )?;
         let puzzle = workspace_files::new_project_with_choice(
             &migrated.path,
-            &case.join("new-puzzle-selected"),
+            &case.join(format!("new-{comparison_feature}-selected")),
             &reopened,
             &capability,
-            ProjectTemplate::Puzzle,
-            EngineChoice::Selected(ProfileKind::Puzzle),
+            fixtures.comparison,
+            EngineChoice::Selected(comparison_profile),
         )?;
         project::save(&puzzle.path, &puzzle.document)?;
         let puzzle_document = project::read(&puzzle.path)?;
         require(
             puzzle_document == puzzle.document
                 && EngineProfile::from_document(&puzzle_document)?.identity.id
-                    == "module-engine.puzzle",
-            "Selected Puzzle Save/reopen changed identity/data",
+                    == comparison_profile.id(),
+            "Selected comparison template Save/reopen changed identity/data",
         )?;
         let cwd = case.join("unrelated process cwd");
         fs::create_dir(&cwd).map_err(|error| error.to_string())?;
-        let puzzle_player = export_relocate(
+        let comparison_player = export_relocate(
             &puzzle_document,
             &puzzle.path,
             &capability,
             &case,
-            "puzzle",
+            comparison_feature,
             &cwd,
+            fixtures.comparison_empty_assets,
         )?;
-        let arpg_player =
-            export_relocate(&reopened, &migrated.path, &capability, &case, "arpg", &cwd)?;
+        let source_player = export_relocate(
+            &reopened,
+            &migrated.path,
+            &capability,
+            &case,
+            source_feature,
+            &cwd,
+            false,
+        )?;
         Ok::<_, String>(
-            json!({"schema_version":1,"kind":"engine-profile-migration-native-player-proof","functional_checks_passed":true,"case":case,"strict_legacy_rejection":strict_error,"migration":{"report":migration,"copy_path":migrated.path,"copy_sha256":hash_file(&migrated.path)?,"engine_profile":EngineProfile::from_document(&reopened)?.identity,"boss_effective_values":before_bosses,"authored_custom_text_unchanged":true,"reopened_equal":true},"rejected_unknown_active_legacy_contract":rejected_legacy,"rejected_publications":rejected,"authored_controller_compatibility":controller,"new_empty":{"path":empty.path,"inherited_profile":profile.identity,"execution":empty_game.execution,"project_controller_omitted":true,"saved_reopened_equal":true},"new_puzzle":{"path":puzzle.path,"profile":EngineProfile::from_document(&puzzle_document)?.identity,"saved_reopened_equal":true},"native_puzzle":puzzle_player,"native_arpg":arpg_player,"source":original.verify()?}),
+            json!({"schema_version":1,"kind":"engine-profile-migration-native-player-proof","functional_checks_passed":true,"case":case,"strict_legacy_rejection":strict_error,"migration":{"report":migration,"copy_path":migrated.path,"copy_sha256":hash_file(&migrated.path)?,"engine_profile":EngineProfile::from_document(&reopened)?.identity,"boss_effective_values":before_bosses,"authored_custom_text_unchanged":true,"reopened_equal":true},"rejected_unknown_active_legacy_contract":rejected_legacy,"rejected_publications":rejected,"authored_controller_compatibility":controller,"new_empty":{"path":empty.path,"inherited_profile":profile.identity,"execution":empty_game.execution,"project_controller_omitted":true,"saved_reopened_equal":true},"new_puzzle":{"path":puzzle.path,"profile":EngineProfile::from_document(&puzzle_document)?.identity,"saved_reopened_equal":true},"native_puzzle":comparison_player,"native_arpg":source_player,"source":original.verify()?}),
         )
     })();
     let source_evidence = original.verify()?;

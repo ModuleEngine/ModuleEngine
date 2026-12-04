@@ -44,6 +44,10 @@ Placement and browser work are described in [Scene and Assets](scene-assets.md),
 | Export → Full source project… | Exports the full engine and game source project. |
 | Exit | Closes the editor after checking for unsaved changes. |
 
+From a checked Full installation, use the Editor CLI command `--new <template> [project.json]` to create a project with the template's declared Engine profile. Run `--help` to see the template IDs installed in this build. `empty` uses the neutral profile. With no destination argument the command creates `project.json` in the working directory. An unavailable template or an existing destination fails before publication. Scripts using `--new-game`, `--new-puzzle` and `--new-g1` retain their existing creation paths.
+
+Both ways of adding an Update system reuse a source when the authored schedule references exactly one existing Update source. For any other schedule, set the new node's `source_id` explicitly in the draft parameters. Apply rejects missing sources and keeps the draft open.
+
 **New Project** preserves the module graph, source identifiers, HLSL, Engine settings, and system execution graph of the current project. Permitted game Rust `update` sources are replaced with empty logic, and the previous game's object settings are cleared. This allows a new game to start on an already configured engine. If the architecture must change only for the new game, first make a copy and edit Engine in it with Full access.
 
 The empty scene uses the current renderer's existing preview camera and lighting. The new stage does not add separate authored Camera/Light components or a lighting-schema editor. Import and geometry creation are described in [editor-game.md](editor-game.md).
