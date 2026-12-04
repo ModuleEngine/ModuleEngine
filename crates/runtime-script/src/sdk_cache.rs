@@ -21,6 +21,7 @@ pub(crate) struct Lease {
     _lock: fs::File,
     baseline: std::cell::RefCell<Option<BTreeMap<PathBuf, String>>>,
 }
+#[derive(Debug)]
 pub(crate) enum Publication {
     Published,
     Unavailable,
@@ -73,6 +74,7 @@ impl Lease {
         prepared: &PreparedInputs,
         cancel: &AtomicBool,
         allow_empty: bool,
+        trace: crate::program_store::ReuseTrace,
     ) -> Result<bool, ScriptError> {
         check(cancel)?;
         let path = self.directory.join(RECEIPT);
@@ -88,19 +90,36 @@ impl Lease {
                         })
                     })
                 });
+            if !empty {
+                trace.log(format_args!(
+                    "SDK receipt missing for existing outputs or cached worker"
+                ));
+            }
             return Ok(empty);
         }
         let Some(receipt) = read_receipt(&path) else {
+            trace.log(format_args!("SDK receipt unreadable or malformed"));
             return Ok(false);
         };
         if receipt.schema != 1
             || receipt.sdk_key != prepared.sdk_key
             || receipt.target != self.directory
         {
+            trace.log(format_args!("SDK receipt schema, key or target mismatch"));
             return Ok(false);
         }
         let current = freshness::sdk_outputs(prepared, &self.directory, cancel)?;
-        let valid = current.is_ok_and(|files| files == receipt.files);
+        let valid = match current {
+            Ok(files) if files == receipt.files => true,
+            Ok(_) => {
+                trace.log(format_args!("SDK output inventory differs from receipt"));
+                false
+            }
+            Err(reason) => {
+                trace.log(format_args!("SDK output inventory unavailable: {reason:?}"));
+                false
+            }
+        };
         if valid {
             *self.baseline.borrow_mut() = Some(receipt.files);
         }

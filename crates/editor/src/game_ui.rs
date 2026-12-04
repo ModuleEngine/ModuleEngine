@@ -4452,7 +4452,11 @@ pub fn update(ctx: &mut ScriptContext) {
         );
         let before = serde_json::to_vec(&document).unwrap();
         let mut workbench = GameWorkbench::default();
+        Arc::get_mut(&mut workbench.programs)
+            .expect("new workbench owns its program store")
+            .enable_reuse_diagnostics();
         let programs = workbench.programs.clone();
+        eprintln!("native-reuse phase: Game");
         let original_environment = std::env::vars_os().collect::<BTreeMap<_, _>>();
         workbench
             .ensure(&document, &root, Some(&root), WorldKind::Ecs)
@@ -4467,6 +4471,7 @@ pub fn update(ctx: &mut ScriptContext) {
         assert!(old_state["ticks"].as_u64().unwrap() > 0);
         let old_pid = old_state["pid"].as_u64().unwrap();
         assert_ne!(old_pid, 0);
+        eprintln!("native-reuse phase: Scene");
         workbench
             .ensure_preview(&document, &root, Some(&root), WorldKind::Ecs)
             .unwrap();
@@ -4477,12 +4482,14 @@ pub fn update(ctx: &mut ScriptContext) {
         assert!(!Arc::ptr_eq(&old_slot, &preview_slot));
         let initial = json!({"ticks":0,"pid":0});
         assert_eq!(preview_slot.lock().unwrap().state().unwrap(), initial);
+        eprintln!("native-reuse phase: Stop");
         workbench.stop();
         assert!(Arc::ptr_eq(&programs, &workbench.programs));
         assert!(workbench.host.is_none());
         assert!(!workbench.is_play_session());
         let stopped_environment = std::env::vars_os().collect::<BTreeMap<_, _>>();
         assert!(scene_environment == stopped_environment);
+        eprintln!("native-reuse phase: Game after Stop");
         workbench
             .ensure(&document, &root, Some(&root), WorldKind::Ecs)
             .unwrap();
