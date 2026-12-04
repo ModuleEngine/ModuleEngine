@@ -160,6 +160,8 @@ jobs:
         run: python scripts/third_party_licenses.py --check
       - name: Launcher and CI policy unit checks
         run: python -B -m unittest discover -s scripts -p "test_*.py" -v
+      - name: Check stock package declarations
+        run: python -B scripts/ci_native_packages.py --check
       - name: Inspect contracts plan
         run: python scripts/verify.py --profile contracts --plan
       - name: Contracts

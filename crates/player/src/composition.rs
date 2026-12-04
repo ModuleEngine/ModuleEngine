@@ -5,22 +5,11 @@ use module_engine_script::ScriptRuntimeRegistry;
 use std::{collections::BTreeSet, path::Path};
 
 pub fn compiled_features() -> BTreeSet<String> {
-    [
-        ("ui", cfg!(feature = "ui")),
-        ("arpg", cfg!(feature = "arpg")),
-        ("puzzle", cfg!(feature = "puzzle")),
-        ("g1", cfg!(feature = "g1")),
-        ("vulkan", cfg!(feature = "vulkan")),
-        ("animation-gltf", cfg!(feature = "animation-gltf")),
-        ("animation-solvers", cfg!(feature = "animation-solvers")),
-        ("audio", cfg!(feature = "audio")),
-        ("persistence", cfg!(feature = "persistence")),
-        ("rapier-physics", cfg!(feature = "rapier-physics")),
-    ]
-    .into_iter()
-    .filter(|(_, enabled)| *enabled)
-    .map(|(id, _)| id.into())
-    .collect()
+    crate::install::COMPILED_NATIVE_FEATURES
+        .iter()
+        .copied()
+        .map(str::to_owned)
+        .collect()
 }
 
 pub fn composition_at(root: &Path) -> Result<CompositionContext, String> {

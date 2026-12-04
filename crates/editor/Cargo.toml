@@ -6,10 +6,12 @@ license.workspace = true
 publish = false
 
 [features]
+# BEGIN native packages: games
 default = ["arpg", "puzzle", "g1", "rapier-physics"]
 arpg = ["module-engine-editor-composition/arpg"]
 puzzle = ["module-engine-editor-composition/puzzle"]
 g1 = ["module-engine-editor-composition/g1"]
+# END native packages: games
 rapier-physics = ["module-engine-editor-composition/rapier-physics"]
 bench = ["module-engine-vulkan/bench"]
 mf-hot-path-probe = ["verification", "arpg", "module-engine-core/mf-hot-path-probe", "module-engine-host-services/mf-hot-path-probe", "module-engine-content/gltf-playback"]
