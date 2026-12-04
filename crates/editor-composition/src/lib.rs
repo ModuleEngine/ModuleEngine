@@ -62,6 +62,10 @@ pub fn authoring() -> &'static AuthoringRegistry {
         for &(install, diagnostic) in STOCK_AUTHORING {
             context.install_authoring(install).expect(diagnostic);
         }
+        assert!(
+            registry.template(ProjectTemplate::Empty.0).is_err(),
+            "Authoring providers may not replace the built-in empty template"
+        );
         registry
     })
 }

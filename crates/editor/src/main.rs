@@ -314,10 +314,22 @@ fn run() -> Result<(), String> {
             };
             let template = ProjectTemplate::resolve(id)?;
             let profile = engine_profiles::ProfileKind::for_template(template)?;
-            let backend = project::source_root();
-            let current = engine_profiles::neutral_starter(&backend)?;
+            // Resolve permissions from the real destination and installation.
+            // A build-time source directory is not a package anchor.
+            let full_required =
+                "Creating a template from the CLI requires a checked Full installation";
+            if requested_profile == Some(distribution::DistributionProfile::Team) {
+                return Err(full_required.into());
+            }
+            let seed = module_engine_core::demo_document(module_engine_core::WorldKind::Ecs);
+            let distribution = distribution::detect(destination, &seed, requested_profile)
+                .map_err(|error| format!("{full_required}: {error}"))?;
+            if !distribution.can_author_engine() {
+                return Err(full_required.into());
+            }
+            let backend = &distribution.package_root;
+            let current = engine_profiles::neutral_starter(backend)?;
             let source = backend.join("new-project-template.json");
-            let distribution = distribution::detect(&source, &current, requested_profile)?;
             let saved = workspace_files::new_project_file_with_choice(
                 &source,
                 destination,

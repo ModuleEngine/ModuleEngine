@@ -743,7 +743,7 @@ pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
             puzzle_document == puzzle.document
                 && EngineProfile::from_document(&puzzle_document)?.identity.id
                     == comparison_profile.id(),
-            "Selected Puzzle Save/reopen changed identity/data",
+            "Selected comparison template Save/reopen changed identity/data",
         )?;
         let cwd = case.join("unrelated process cwd");
         fs::create_dir(&cwd).map_err(|error| error.to_string())?;
