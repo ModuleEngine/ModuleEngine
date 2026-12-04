@@ -119,8 +119,10 @@ def exercise(output, exe, templates):
             run("installed-full", "--new", "empty", binary=installed_exe, cwd=isolated)
             sidecar, = (p for p in isolated.glob("project.json*") if p != unanchored)
             locator = json.loads(sidecar.read_bytes())
-            require(Path(locator["package_root"]).resolve() == installation.resolve(),
-                    "Project bound to the build checkout instead of the running installation")
+            bound_root = Path(locator["package_root"])
+            require(bound_root.samefile(installation),
+                    f"Project bound to {bound_root} instead of the running installation {installation}")
+            rows[-1]["bound_package_root"] = str(bound_root)
         finally:
             require(installation.resolve().parent == output.resolve() and not installation.is_symlink(),
                     "Temporary installation left the owned verification directory")
