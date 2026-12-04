@@ -728,6 +728,7 @@ impl ScriptCompiler {
         artifacts: Option<&cleanup::CandidateArtifacts>,
         cancelled: &AtomicBool,
         build_counter: &AtomicU64,
+        trace: program_store::ReuseTrace,
     ) -> Result<Option<freshness::BuildFacts>, ScriptError> {
         if cancelled.load(Ordering::Acquire) {
             return Err(ScriptError::Worker("compilation cancelled".into()));
@@ -781,12 +782,19 @@ impl ScriptCompiler {
             Some(selector),
         )?;
         if !output.success {
+            trace.log(format_args!("cached Cargo verification failed to build"));
             return Ok(None);
         }
         let Some(build) = output.cargo else {
+            trace.log(format_args!(
+                "cached Cargo verification produced no build events"
+            ));
             return Ok(None);
         };
         if build.executable(&previous.native_host, target).is_err() {
+            trace.log(format_args!(
+                "cached Cargo verification could not validate the executable"
+            ));
             return Ok(None);
         }
         let worker_lock = fs::read_to_string(directory.join("Cargo.lock"))
