@@ -2149,7 +2149,9 @@ mod tests {
             }
         ));
         write(&build.generated_inputs[0].0, &build.generated_inputs[0].1);
-        write(&build.units[0].artifacts[0], "tampered library");
+        let library = &build.units[0].artifacts[0];
+        let library_bytes = fs::read(library).unwrap();
+        write(library, "tampered library");
         assert!(matches!(
             validate(&before, &seal, &AtomicBool::new(false)).unwrap(),
             Validation::Miss {
@@ -2157,25 +2159,41 @@ mod tests {
                 ..
             }
         ));
-        for config in [
-            f.context.work_root.join(".cargo/config.toml"),
-            cargo_home.join("config.toml"),
-        ] {
-            write(&config, "");
-            assert!(matches!(
-                validate(&before, &seal, &AtomicBool::new(false)).unwrap(),
-                Validation::Miss {
-                    scope: MissScope::Sdk,
-                    reason: MissReason::UnsupportedConfiguration,
-                    ..
-                }
-            ));
-            assert!(matches!(
-                seal_from_build(&before, &build, &AtomicBool::new(false)).unwrap(),
-                SealOutcome::ChangedDuringBuild
-            ));
-            fs::remove_file(config).unwrap();
-        }
+        write(library, library_bytes);
+
+        let worker_config = f.context.work_root.join(".cargo/config.toml");
+        write(&worker_config, "");
+        assert!(matches!(
+            validate(&before, &seal, &AtomicBool::new(false)).unwrap(),
+            Validation::Miss {
+                scope: MissScope::Sdk,
+                reason: MissReason::UnsupportedConfiguration,
+                ..
+            }
+        ));
+        assert!(matches!(
+            seal_from_build(&before, &build, &AtomicBool::new(false)).unwrap(),
+            SealOutcome::ChangedDuringBuild
+        ));
+        fs::remove_file(worker_config).unwrap();
+
+        let home_config = cargo_home.join("config.toml");
+        write(&home_config, "");
+        // A subsequent compile prepares its proof anew, including the global config.
+        let with_home_config = prepared(&f, None);
+        assert!(matches!(
+            validate(&with_home_config, &seal, &AtomicBool::new(false)).unwrap(),
+            Validation::Miss {
+                scope: MissScope::Sdk,
+                reason: MissReason::ContentChanged,
+                ..
+            }
+        ));
+        assert!(matches!(
+            seal_from_build(&before, &build, &AtomicBool::new(false)).unwrap(),
+            SealOutcome::ChangedDuringBuild
+        ));
+        fs::remove_file(home_config).unwrap();
         write(
             &f.context.tool.sysroot.join("bin/new-compiler.dll"),
             "new loader input",
