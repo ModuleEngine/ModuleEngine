@@ -7,6 +7,7 @@ publish = false
 
 [features]
 default = []
+# BEGIN native packages: features
 ui = ["dep:module-engine-native-ui", "dep:module-engine-game-ui", "dep:eframe", "dep:winit", "dep:log", "module-engine-arpg?/ui", "module-engine-project-puzzle?/ui", "module-engine-g1?/ui"]
 arpg = ["dep:module-engine-arpg"]
 puzzle = ["dep:module-engine-project-puzzle"]
@@ -15,9 +16,10 @@ vulkan = ["dep:module-engine-vulkan"]
 audio = ["module-engine-host-services/audio"]
 persistence = ["module-engine-host-services/persistence"]
 rapier-physics = ["dep:module-engine-physics-rapier"]
-physics-debug-draw = ["module-engine-physics-rapier?/debug-draw"]
 animation-gltf = ["module-engine-animation-composition/gltf"]
 animation-solvers = ["module-engine-animation-composition/extensions"]
+# END native packages: features
+physics-debug-draw = ["module-engine-physics-rapier?/debug-draw"]
 
 [dependencies]
 module-engine-native-ui = { path = "../native-ui", optional = true }
@@ -28,9 +30,11 @@ module-engine-host = { path = "../game-host" }
 module-engine-host-services = { path = "../host-services", default-features = false }
 module-engine-script = { path = "../runtime-script" }
 module-engine-project = { path = "../project-tools" }
+# BEGIN native packages: game dependencies
 module-engine-arpg = { path = "../gameplay-arpg", optional = true }
 module-engine-project-puzzle = { path = "../project-puzzle", optional = true }
 module-engine-g1 = { path = "../project-g1", optional = true }
+# END native packages: game dependencies
 module-engine-vulkan = { path = "../render-vulkan", optional = true }
 module-engine-physics-rapier = { path = "../physics-rapier", optional = true }
 eframe = { workspace = true, optional = true }

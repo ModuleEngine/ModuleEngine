@@ -4,6 +4,15 @@ use module_engine_host_services::HostServiceRegistry;
 use module_engine_project::EngineProfile;
 use std::collections::BTreeSet;
 
+pub(crate) struct LinkedLibrary {
+    pub(crate) id: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) purpose: &'static str,
+    pub(crate) gameplay: bool,
+    pub(crate) package: &'static str,
+    pub(crate) version: &'static str,
+}
+
 pub fn capability_inventory(
     document: &GraphDocument,
     composition: &CompositionContext,
@@ -77,8 +86,7 @@ pub fn capability_inventory(
     let service_inventory = services.capability_inventory(&requests);
     inventory.records.extend(service_inventory.records);
     inventory.diagnostics.extend(service_inventory.diagnostics);
-    #[cfg(feature = "g1")]
-    for library in module_engine_g1::library_capabilities() {
+    for library in crate::install::linked_libraries() {
         let consumers: BTreeSet<_> = inventory
             .records
             .iter()
@@ -99,9 +107,9 @@ pub fn capability_inventory(
             id: library.id.into(),
             metadata: CapabilityMetadata::new(library.label, library.purpose,
                 if library.gameplay { CapabilityOwner::Gameplay } else { CapabilityOwner::Engine },
-                CapabilityKind::Library, "module-engine-game-kit")
+                CapabilityKind::Library, library.package)
                 .configured_by([CapabilityConfiguration::NativeSource]),
-            version: Some(module_engine_g1::library_package_version().into()), installed: true,
+            version: Some(library.version.into()), installed: true,
             available: CapabilityFact::known(true, "Compile-selected helper API linked by an installed source package; not a graph module"),
             participation, dependencies: BTreeSet::new(), provided_components: BTreeSet::new(), consumed_components: BTreeSet::new(),
         });
