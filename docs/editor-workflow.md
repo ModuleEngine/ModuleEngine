@@ -124,6 +124,8 @@ On Open and New, the old document, history, and drafts remain available until th
 
 Invalid JSON does not replace the document or permit continuation through saving. The **File** window's JSON draft is validated and applied before Save after completing the Gameplay Systems draft. Correct it or explicitly discard the draft if the changes are unnecessary.
 
+**File → Apply** and saving its draft check the selected Engine profile, exact pins, and supplied module inputs before publishing the edit. A rejected binding names the input or contract and leaves the draft, saved project, and working preview available. An unfinished graph may leave an input disconnected.
+
 **Save As** first validates the JSON draft as a separate candidate. Canceling selection, a system-dialog error, or a copy-write error leaves the original document, draft, history, Recent Projects, and current Play unchanged. The candidate becomes the open document only after successfully writing JSON, the Engine binding, and resources. Saving to the same path keeps history available; game state changes only when edits requiring its recreation are successfully applied.
 
 **Gameplay Systems** has its own graph draft. Before saving, finish it through **Apply graph draft** or **Discard draft**. If the protection dialog is already open, click **Cancel**, return to Gameplay Systems, and finish the draft, then repeat Save or the required command. An unfinished draft is not presented as a saved graph and is not included in export. Typed resource and application details are in [editor-game.md](editor-game.md).

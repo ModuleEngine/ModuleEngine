@@ -95,7 +95,14 @@
   "module-binding-validation": {
     "group": "gpu",
     "timeout_seconds": 5400,
-    "steps": [["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "app::tests::file_apply_module_bindings_", "--", "--nocapture", "--test-threads=1"]]
+    "render": "offscreen",
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "app::tests::file_apply_module_bindings_", "--", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-core", "systems::tests::the_schedule_selects_one_compatible_physics_provider", "--", "--exact"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-host", "preferences_require_stable_identity_and_never_share_gameplay_storage_slot"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/verify-post-effect.ps1", "-Target", "x86_64-pc-windows-msvc", "-Output", "outputs/verification/mf42-post-effect-pose"]
+    ]
   },
   "software3d-parity": {
     "group": "gpu",

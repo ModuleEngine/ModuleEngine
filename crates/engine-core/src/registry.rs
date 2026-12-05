@@ -1223,7 +1223,7 @@ mod tests {
         registry.register_module(roleless).unwrap();
         assert_eq!(
             registry.render_route(&invalid).err().unwrap(),
-            "Renderer needs an installed scene-source adapter"
+            "Input 'renderer.scene' requires a registered scene-source adapter, got 'fixture.scene-lookalike'"
         );
         let frame = runtime.render(64, 48, Camera::default()).unwrap();
         assert_eq!(frame.rgba.len(), 64 * 48 * 4);

@@ -1269,7 +1269,7 @@ impl Editor {
         }
         match serde_json::from_str::<GraphDocument>(&self.json_draft) {
             Ok(document) => {
-                if let Err(error) = self.validate_candidate(&document, self.can_author_engine()) {
+                if let Err(error) = self.validate_file_bindings(&document) {
                     self.status = error;
                     return false;
                 }
@@ -1282,6 +1282,34 @@ impl Editor {
                 false
             }
         }
+    }
+
+    fn validate_file_bindings(&self, candidate: &GraphDocument) -> Result<(), String> {
+        self.validate_candidate(candidate, self.can_author_engine())?;
+        if candidate.root != self.document.root {
+            self.registry
+                .validate_connected_render_bindings(candidate)?;
+            post_effect_packages::validate_bound_ports(candidate)?;
+        }
+        if let Some(game) = &candidate.game {
+            crate::game_ui::validate_update_sources(
+                &game.execution,
+                &self.registry,
+                &candidate.custom_sources,
+            )
+            .map_err(|error| {
+                format!("{}: {error}", module_engine_script::SCRIPT_RUNTIME_CONTRACT)
+            })?;
+        }
+        if candidate.engine_profile.is_some() || self.document.engine_profile.is_some() {
+            let backend = self
+                .distribution
+                .as_ref()
+                .map(|distribution| distribution.package_root.clone())
+                .unwrap_or_else(project::source_root);
+            crate::engine_profiles::validate(candidate, &backend)?;
+        }
+        Ok(())
     }
 
     /// Install a validated candidate after explicit Apply or successful Save As.
@@ -1489,7 +1517,10 @@ impl Editor {
                         .map(|metadata| (module, metadata))
                 })
         else {
-            self.status = format!("No installed world provider for {kind:?}");
+            self.status = format!(
+                "World input {} has no installed provider for {kind:?}",
+                module_engine_core::WORLD_STORE_CONTRACT
+            );
             return;
         };
         let world = match self.registry.render_route(&self.document) {
@@ -1503,7 +1534,11 @@ impl Editor {
             return;
         }
         if let Err(error) = (metadata.validate_params)(&world.params) {
-            self.status = format!("World selection rejected: {error}");
+            self.status = format!(
+                "World selection rejected: Input '{}' ({}) for '{module}': {error}",
+                world.id,
+                module_engine_core::WORLD_STORE_CONTRACT
+            );
             return;
         }
         let mut candidate = self.document.clone();
@@ -1529,7 +1564,11 @@ impl Editor {
                 )
             });
             if let Err(error) = result {
-                self.status = format!("World selection rejected: {error}");
+                self.status = format!(
+                    "World selection rejected: Input '{}' ({}) for '{module}': {error}",
+                    world.id,
+                    module_engine_core::WORLD_STORE_CONTRACT
+                );
                 return;
             }
         }
@@ -5984,7 +6023,7 @@ mod tests {
         }
     }
     #[test]
-    fn file_apply_module_bindings_rejects_incompatible_world_major() {
+    fn file_apply_module_bindings_keeps_the_project_and_running_preview() {
         let mut document = demo_document(WorldKind::Objects);
         document.root.nodes.truncate(4);
         document.root.edges.truncate(3);
@@ -6006,31 +6045,146 @@ mod tests {
 
         let before = editor.document.clone();
         let author_bytes = std::fs::read(&path).unwrap();
-        let live = editor.runtime.as_ref().unwrap().objects().unwrap();
-        let mut candidate = before.clone();
-        candidate.engine_profile.as_mut().unwrap()["bindings"]["world_store"] =
+        let runtime = editor.runtime.as_ref().unwrap();
+        let live = runtime.objects().unwrap();
+        let pixels = runtime.render(64, 48, Camera::default()).unwrap().rgba;
+        let mut world_version = before.clone();
+        world_version.engine_profile.as_mut().unwrap()["bindings"]["world_store"] =
             serde_json::json!("world.store@2");
-        let draft = serde_json::to_string(&candidate).unwrap();
-        editor.json_draft = draft.clone();
+        let mut frame_provider = before.clone();
+        let renderer = frame_provider
+            .root
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == "renderer")
+            .unwrap();
+        renderer.module = "scalar.value".into();
+        renderer.params = serde_json::json!({"value": 1});
+        renderer.subgraph = None;
+        let mut world_parameters = before.clone();
+        world_parameters.root.nodes[0].params = serde_json::json!({"unknown": true});
+        let mut post_effect = before.clone();
+        let mut manifest = module_engine_vulkan::custom_compute_manifest();
+        manifest.inputs.clear();
+        let renderer = post_effect
+            .root
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == "renderer")
+            .unwrap();
+        renderer.module = "render.vulkan".into();
+        renderer.subgraph = Some(Box::new(Graph {
+            nodes: vec![make_node(
+                "effect",
+                "gpu.custom",
+                "Effect",
+                [0.; 2],
+                serde_json::json!({
+                    "manifest": manifest, "post_effect_package": {"id":"fixture","version":"1.0.0"}
+                }),
+            )],
+            edges: vec![],
+        }));
+        let mut pose_provider = before.clone();
+        let mut pose_game = module_engine_core::GameProject::empty();
+        pose_game.scenes.get_mut("empty").unwrap().objects.push(
+            module_engine_core::AuthoredObject {
+                object: live
+                    .iter()
+                    .find(|object| object.parent.is_none())
+                    .unwrap()
+                    .clone(),
+                name: Default::default(),
+                prefab: None,
+                components: BTreeMap::from([(
+                    "mesh".into(),
+                    serde_json::json!({
+                        "path":"models/fixture.glb",
+                        "animation":{"solver":{"id":"fixture.missing-pose","version":7}}
+                    }),
+                )]),
+                overrides: Default::default(),
+                references: Default::default(),
+            },
+        );
+        pose_provider.game = Some(pose_game);
+        let mut missing_source = before.clone();
+        let mut script_game = module_engine_core::GameProject::empty();
+        script_game.execution = serde_json::from_value(serde_json::json!({
+            "resources":[
+                {"name":"world","data_type":"GameWorld","external":true},
+                {"name":"input","data_type":"GameInput","external":true},
+                {"name":"events","data_type":"GameEvents","external":true}
+            ],
+            "stages":[{"name":"Update","nodes":[{
+                "id":"controller","module":"custom.rust.update",
+                "params":{"source_id":"missing-controller"},
+                "bindings":{"world":"world","input":"input","events":"events"}
+            }]}]
+        }))
+        .unwrap();
+        missing_source.game = Some(script_game);
+        for (candidate, diagnostic) in [
+            (
+                world_version,
+                "World input requires world.store@1, saved binding is 'world.store@2'",
+            ),
+            (
+                frame_provider,
+                "Input 'viewport.frame' requires a registered renderer, got 'scalar.value'",
+            ),
+            (world_parameters, "Input 'extract.world' (world.store@1)"),
+            (
+                post_effect,
+                "Pass 'effect': Input 'color' expects hdr_linear / rgba32float",
+            ),
+            (
+                pose_provider,
+                "input 'mesh.animation': Unavailable animation.pose@1 solver 'fixture.missing-pose' version 7",
+            ),
+            (
+                missing_source,
+                "script.runtime@1: Update system 'controller': source 'missing-controller' is missing",
+            ),
+        ] {
+            let draft = serde_json::to_string(&candidate).unwrap();
+            editor.json_draft = draft.clone();
+            editor.json_dirty = true;
+            assert!(!editor.apply_json(), "File Apply accepted {diagnostic}");
+            assert!(editor.status.contains(diagnostic), "{}", editor.status);
+            assert!(!editor.save(), "Save accepted {diagnostic}");
+            assert!(editor.status.contains(diagnostic), "{}", editor.status);
+            assert_eq!(editor.document, before);
+            assert_eq!(std::fs::read(&path).unwrap(), author_bytes);
+            assert!(editor.json_dirty);
+            assert_eq!(editor.json_draft, draft);
+            let runtime = editor.runtime.as_ref().unwrap();
+            assert_eq!(runtime.world_kind(), WorldKind::Ecs);
+            assert_eq!(runtime.objects().unwrap(), live);
+            assert_eq!(
+                runtime.render(64, 48, Camera::default()).unwrap().rgba,
+                pixels
+            );
+            println!(
+                "File Apply and Save refused {diagnostic} and preserved project bytes and preview pixels"
+            );
+        }
+        let mut valid = before;
+        valid.name = "Accepted JSON edit".into();
+        editor.json_draft = serde_json::to_string(&valid).unwrap();
+        assert!(editor.apply_json(), "{}", editor.status);
+        assert_eq!(editor.document, valid);
+        assert!(!editor.json_dirty);
+
+        let mut incomplete = valid;
+        incomplete
+            .root
+            .edges
+            .retain(|edge| edge.to_node != "viewport");
+        editor.json_draft = serde_json::to_string(&incomplete).unwrap();
         editor.json_dirty = true;
-        assert!(
-            !editor.apply_json(),
-            "Incompatible world.store@2 was accepted by File Apply"
-        );
-        assert!(
-            editor.status.contains("world.store@1") && editor.status.contains("world.store@2"),
-            "{}",
-            editor.status
-        );
-        assert_eq!(editor.document, before);
-        assert_eq!(std::fs::read(&path).unwrap(), author_bytes);
-        assert!(editor.json_dirty);
-        assert_eq!(editor.json_draft, draft);
-        assert_eq!(
-            editor.runtime.as_ref().unwrap().world_kind(),
-            WorldKind::Ecs
-        );
-        assert_eq!(editor.runtime.as_ref().unwrap().objects().unwrap(), live);
+        assert!(editor.apply_json(), "{}", editor.status);
+        assert_eq!(editor.document, incomplete);
     }
 
     #[test]
