@@ -79,6 +79,9 @@ def load_registry(path):
             raise VerificationError("Exact tests require a name")
         if step.get("timeout", 300) <= 0:
             raise VerificationError("Timeout must be positive")
+        measurement_only = step.get("perf_measurement_only", False)
+        if not isinstance(measurement_only, bool) or (measurement_only and "perf_metrics" not in step):
+            raise VerificationError("Measurement-only steps require a boolean flag and timing metrics")
         if "perf_metrics" in step:
             metrics = step["perf_metrics"]
             if (step["kind"] != "tests" or not step.get("exact") or not step.get("release")
@@ -86,6 +89,10 @@ def load_registry(path):
                     or not all(re.fullmatch(r"[a-z0-9_/-]+_(?:us|ms)", name)
                                and mode in ("blocking", "tracked") for name, mode in metrics.items())):
                 raise VerificationError("Performance metrics require an exact Release test and named timings")
+            if measurement_only and "blocking" in metrics.values():
+                raise VerificationError("Measurement-only steps may only use tracked timings")
+            if not measurement_only and "blocking" not in metrics.values():
+                raise VerificationError("Performance gates require a blocking timing")
     profiles = data.get("profiles")
     if not isinstance(profiles, dict) or not profiles:
         raise VerificationError("Invalid verification profiles")

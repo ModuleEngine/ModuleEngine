@@ -152,7 +152,24 @@ class RegistryTests(Fixture):
             self.assertEqual(step["status"], "planned")
             self.assertEqual(step["id"], "module-boundary-tick-cost")
             self.assertEqual(step["perf_metrics"], metrics)
+            self.assertIs(step["perf_measurement_only"], True)
             self.assertTrue(step["release"] and step["ignored"] and step["exact"])
+
+    def test_tracked_only_timings_require_explicit_measurement_registration(self):
+        cases = [
+            ("r14-s3-tick-cost", {"perf_metrics": {"tick_us": "tracked"}}, "require a blocking timing"),
+            ("module-boundary-tick-cost", {"perf_metrics": {"tick_us": "blocking"}}, "only use tracked timings"),
+            ("module-boundary-tick-cost", {"perf_measurement_only": "true"}, "require a boolean flag"),
+        ]
+        registry = self.root / "scripts/verification.json"
+        for step_id, changes, error in cases:
+            with self.subTest(step=step_id, changes=changes):
+                data = copy.deepcopy(self.data)
+                step = next(step for step in data["steps"] if step["id"] == step_id)
+                step.update(changes)
+                registry.write_text(json.dumps(data), encoding="utf-8")
+                with self.assertRaisesRegex(verify.VerificationError, error):
+                    verify.load_registry(registry)
 
     def test_performance_markers_must_match_the_complete_registered_inventory(self):
         step = {"id": "probe", "exact": True, "filter": "tests::probe",
