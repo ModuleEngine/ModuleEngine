@@ -165,6 +165,37 @@ impl EngineLock {
         }
         Ok(())
     }
+
+    /// Seal an explicit provider choice without updating unrelated or conflicting pins.
+    pub fn bind_provider(
+        &self,
+        previous: &ProfileIdentity,
+        selected: ProfileIdentity,
+        module_versions: &mut BTreeMap<String, String>,
+        module: &str,
+        version: &str,
+    ) -> Result<Self, String> {
+        self.validate_profile(previous)?;
+        self.validate_integrity(module_versions)?;
+        selected.validate()?;
+        let mut versions = module_versions.clone();
+        match versions.get(module) {
+            Some(pinned) if pinned != version => {
+                return Err(format!(
+                    "Required module '{module}' pins '{pinned}', installed '{version}'"
+                ));
+            }
+            Some(_) => {}
+            None => {
+                versions.insert(module.into(), version.into());
+            }
+        }
+        let mut lock = self.clone();
+        lock.profile = selected;
+        lock.lock_fingerprint = lock.fingerprint(&versions)?;
+        *module_versions = versions;
+        Ok(lock)
+    }
 }
 
 /// Transient derivation. It is never a persisted enable/disable list.
