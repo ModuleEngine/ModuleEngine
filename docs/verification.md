@@ -69,6 +69,7 @@ arguments retain the previous heavy legacy suite**.
 | `quick` | `cargo fmt --all -- --check`, all lib tests of `module-engine-core` and `module-engine-project`. | Not the workspace, Editor, Vulkan runtime, secondary Custom builds, or ignored acceptance. Cold compilation can still be slow. |
 | `contracts` | Quick plus Cargo product selection, Inspector and workflow preservation, diagnostic personal-path isolation, G1/ARPG [collision replay](physics-rapier.md#verify), Kira mixing and editor transform/picker contracts. | Headless. Use the explicit loopback and picker checks for device and desktop evidence. |
 | `perf-cpu` | Sequential native Release R1.4, R1.9 and G1 timing probes with machine-readable metrics. | Use the paired comparison for a regression verdict. Desktop, GPU, audio and storage IO have separate checks. |
+| `perf-cpu-module-boundary` | Paired Release executor timings for JSON and typed module data at 8, 64 and 512 neutral counter nodes. | Baseline measurement with an equivalence check. Reports the median and range of per-batch tick timings. |
 | `perf-cpu-custom` | The `perf-cpu` probes plus 300 timed Host ticks through a real Custom Rust worker, after warmup. Mean and p95 block paired regression acceptance. | Uses a native SDK and a headless Host with services disabled. Use `scripts/perf_cpu.py --profile perf-cpu-custom` for a comparison against a baseline with the same probe. |
 | `script-runtime` | Runtime registration and compatibility, relocated Custom Rust, presentation and preferences rollback, sealed Team policy, an archived project round trip and Editor Stop/Play reuse and Apply Rust. | Requires the native SDK and offscreen Vulkan for the relevant fixtures. The two menu instances use separate workers, including a scheduled module with a different ID. |
 | `module-parity` | G1 and ARPG collision replay and offscreen Host/Vulkan parity on Windows and Linux. Windows also checks the pinned R1.5 event stream and reference Game and exported Player frames. | The replay hash and Windows golden frames are platform-specific. Use the separate routes for desktop interaction and performance. |
@@ -419,6 +420,57 @@ two disposable worktrees. The route checks the original probe files
 against that ref and records the patch, measured source inventories and
 tooling SHA separately from the two runtime commits. See the
 [local Windows queue](local-queue.md) for the preserved MF-3b comparison.
+
+<a id="perf-cpu-module-boundary"></a>
+
+### Module data boundary
+
+Run `./verify.ps1 -Profile perf-cpu-module-boundary` on Windows or
+`./verify.sh --profile perf-cpu-module-boundary` on Linux. On the shared
+Windows stand submit `perf-cpu-module-boundary` through the local queue.
+
+Both paths run the same ordered graph through `SystemExecutor` and
+`dyn ExecutableSystem`. The graph has 8, 64 or 512 counter nodes. Each node
+increments all eight fields of the same fixed-size shared counter payload.
+The JSON route decodes and publishes the portable envelope at every node.
+The typed route uses `register_tick_data` to decode once at tick entry and
+publish once at tick end. The test checks the expected counter values after
+warm-up and each timed pair and compares the published portable data.
+
+Each path warms up for 64 fixed ticks. Then ten pairs alternate which path
+runs first. Each sample divides elapsed wall time for 128 whole executor
+ticks by 128. The report records the median, minimum and maximum of those
+batch means in microseconds per tick. Raw batches remain in the test log.
+The timing includes checkpointing, scheduling, dynamic dispatch and
+publication, with an empty world and no gameplay, rendering, audio or
+workers. These timings describe the measured payload and schedule on the
+recorded stand. The separate profile leaves the existing CPU gates intact.
+
+<a id="mf-02-baseline"></a>
+
+#### MF-0.2 baseline
+
+Pueue task 311 measured commit `d39711eb91ad44273a3e7eefc4f3056a10de356e`
+with source digest `e5e3a7ac71efbdb5b05bc7654d2bd7d918eda8b8b5ded947eba4ed9564250145`.
+The stand used Windows build 26300, Ryzen 9 3900X (12 cores, 24 logical
+processors), AMD Ryzen Balanced, and Rust 1.99.0 Release for
+`x86_64-pc-windows-msvc`. The command was
+`python -B scripts/verify.py --profile perf-cpu-module-boundary --output-root outputs/verification/module-boundary`.
+The test executable SHA-256 was
+`a0d8d1750dbfac99733106c8d8c2c9c4d5f09b24a99416e6663f1c5f656d05d2`.
+
+| Nodes | JSON median [min–max], µs/tick | Typed median [min–max], µs/tick | Typed / JSON median |
+| ---: | ---: | ---: | ---: |
+| 8 | 3.784 [3.659–4.376] | 16.925 [16.443–17.792] | 4.47 |
+| 64 | 24.218 [23.830–25.352] | 29.251 [28.444–30.034] | 1.21 |
+| 512 | 191.181 [186.538–202.297] | 131.501 [129.097–135.645] | 0.69 |
+
+The first successful run, Pueue 310 at `4044af643112f56d0733ef0a89fd512f40162058`,
+showed the same ordering at each workload. The typed route took more time at
+8 and 64 nodes and less time at 512. The timings include the executor's
+transaction and the conversions at its boundaries. Raw batches, the verifier
+result, machine settings and the exact executable are preserved with the
+Pueue report.
 
 <a id="legacy-и-performance"></a>
 
