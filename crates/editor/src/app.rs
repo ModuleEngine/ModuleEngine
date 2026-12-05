@@ -5984,6 +5984,56 @@ mod tests {
         }
     }
     #[test]
+    fn file_apply_module_bindings_rejects_incompatible_world_major() {
+        let mut document = demo_document(WorldKind::Objects);
+        document.root.nodes.truncate(4);
+        document.root.edges.truncate(3);
+        document.custom_sources.clear();
+        let (fixture, mut editor) = isolated_editor(document);
+        let root = fixture.path();
+        let path = root.join("world.json");
+        crate::engine_profiles::finish_template(
+            &mut editor.document,
+            crate::engine_profiles::ProfileKind::Neutral,
+            root,
+        )
+        .unwrap();
+        project::save(&path, &editor.document).unwrap();
+        editor.path = path.to_string_lossy().into();
+        assert!(editor.load(), "{}", editor.status);
+        editor.switch_world(WorldKind::Ecs);
+        assert!(editor.save(), "{}", editor.status);
+
+        let before = editor.document.clone();
+        let author_bytes = std::fs::read(&path).unwrap();
+        let live = editor.runtime.as_ref().unwrap().objects().unwrap();
+        let mut candidate = before.clone();
+        candidate.engine_profile.as_mut().unwrap()["bindings"]["world_store"] =
+            serde_json::json!("world.store@2");
+        let draft = serde_json::to_string(&candidate).unwrap();
+        editor.json_draft = draft.clone();
+        editor.json_dirty = true;
+        assert!(
+            !editor.apply_json(),
+            "Incompatible world.store@2 was accepted by File Apply"
+        );
+        assert!(
+            editor.status.contains("world.store@1") && editor.status.contains("world.store@2"),
+            "{}",
+            editor.status
+        );
+        assert_eq!(editor.document, before);
+        assert_eq!(std::fs::read(&path).unwrap(), author_bytes);
+        assert!(editor.json_dirty);
+        assert_eq!(editor.json_draft, draft);
+        assert_eq!(
+            editor.runtime.as_ref().unwrap().world_kind(),
+            WorldKind::Ecs
+        );
+        assert_eq!(editor.runtime.as_ref().unwrap().objects().unwrap(), live);
+    }
+
+    #[test]
     fn applying_invalid_json_does_not_replace_model_or_draft() {
         let (_sources, mut editor) = isolated_editor(demo_document(WorldKind::Objects));
         let before = editor.document.clone();
