@@ -5939,8 +5939,11 @@ mod tests {
     fn world_binding_archived_profile_preserves_author_bytes() {
         let source =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/modular-animation/p0");
-        let original = std::fs::read(source.join("project.json")).unwrap();
-        let authored: GraphDocument = serde_json::from_slice(&original).unwrap();
+        let source_project = source.join("project.json");
+        let original = std::fs::read(&source_project).unwrap();
+        let authored = module_engine_project::read_project_source(&source_project)
+            .unwrap()
+            .document;
         let (fixture, _) = isolated_editor(demo_document(WorldKind::Ecs));
         let root = fixture.path();
         let path = root.join("project.json");
