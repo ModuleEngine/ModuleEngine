@@ -15,6 +15,13 @@ by connected nodes, settings and the system schedule. Inactive pins are preserve
 as an archive; they do not by themselves require enabling the module in the native Player build.
 Inspector uses active component contracts.
 
+An explicit world replacement in Full saves `engine_profile.bindings.world_store`
+with contract `world.store@1`. The connected world node chooses the implementation,
+and `module_versions` pins its exact version. The profile and lock fingerprints
+cover the binding. Scene, Play and Player use the connected selection. A conflicting
+headless world request fails. An older reader rejects the new field on Open. A
+project without the field keeps its previous format and pins on a no-op Open/Save.
+
 <a id="новый-проект-и-смена-контрактов"></a>
 
 ## New project and contract changes

@@ -236,6 +236,7 @@ fn starter_blueprint() -> GraphDocument {
 pub fn update_contracts(document: &GraphDocument, backend: &Path) -> Result<GraphDocument, String> {
     let composition = crate::host::composition_at(backend)?;
     let previous = EngineProfile::from_document(document)?;
+    let bound_world = previous.has_world_store_binding();
     let mut blueprint = previous.blueprint;
     blueprint.root = document.root.clone();
     blueprint.engine = document.engine.clone();
@@ -258,6 +259,11 @@ pub fn update_contracts(document: &GraphDocument, backend: &Path) -> Result<Grap
             |v| v.to_string(),
         );
     let profile = EngineProfile::new(previous.identity.id, version, blueprint)?;
+    let profile = if bound_world {
+        profile.with_world_store_reader()?
+    } else {
+        profile
+    };
     let mut candidate = document.clone();
     attach(&mut candidate, &composition, &profile)?;
     Ok(candidate)

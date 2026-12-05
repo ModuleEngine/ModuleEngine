@@ -70,9 +70,9 @@ A completion for a superseded document or context is discarded. The Objects and
 ECS controls resolve the default provider for the requested kind from the
 registry and edit the world node wired to the viewport. The requested provider
 validates the current node parameters before the Editor changes the graph or
-stops Play. The Host compatibility constructor can switch a default Objects or
-ECS route to the requested default. A separately registered provider is selected
-by its graph module ID.
+stops Play. For profiles without a `world.store@1` binding, the Host compatibility
+constructor can switch a default Objects or ECS route to the requested default.
+A separately registered provider is selected by its graph module ID.
 
 Default ECS gameplay keeps its canonical ECS as the sole mutable owner and never
 constructs a second provider. Registered projection providers are populated from
@@ -283,9 +283,11 @@ performance benchmarks have separate verification routes.
 
 ## Headless and optional services
 
-`RenderMode::Headless { world_node }` selects an explicit registered world without
-requiring a viewport or invoking any renderer factory. Composition and component
-contracts remain validated. Construction skips GPU/tool initialization, eager
+`RenderMode::Headless { world_node }` names a registered world without invoking any
+renderer factory. A profile with an explicit `world.store@1` binding requires that
+node to be the world connected to the renderer route. Existing headless documents
+without this binding can name an active world without a viewport. Composition and
+component contracts remain validated. Construction skips GPU/tool initialization, eager
 model decoding and native host services. The worker publishes `frame=None`; an
 explicit render call returns an error before decoding content.
 
