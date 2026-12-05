@@ -1499,28 +1499,49 @@ impl Editor {
                 return;
             }
         };
+        if world.module == module {
+            return;
+        }
         if let Err(error) = (metadata.validate_params)(&world.params) {
             self.status = format!("World selection rejected: {error}");
             return;
         }
-        let id = world.id.clone();
-        if let Some(node) = self
-            .document
+        let mut candidate = self.document.clone();
+        let node = candidate
             .root
             .nodes
             .iter_mut()
-            .find(|node| node.id == id)
+            .find(|node| node.id == world.id)
+            .expect("the selected world is in the cloned root graph");
+        node.module = module.into();
+        if let Some(distribution) = &self.distribution
+            && candidate.engine_profile.is_some()
         {
-            node.module = module.into();
-            self.game_workbench.stop();
-            if self.document.game.is_some() {
-                self.playing = false;
+            let result = host::composition_at(&distribution.package_root).and_then(|composition| {
+                module_engine_project::EngineProfile::bind_world_store(
+                    &mut candidate,
+                    &composition,
+                )?;
+                module_engine_project::EngineProfile::from_document(&candidate)?.validate_with_sdk(
+                    &candidate,
+                    &composition,
+                    Some(&module_engine_core::SdkIdentity::current()),
+                )
+            });
+            if let Err(error) = result {
+                self.status = format!("World selection rejected: {error}");
+                return;
             }
-            self.policy_baseline = self.document.clone();
-            self.changed(true);
-            self.status =
-                "World module changed. The renderer and its internal graph are preserved.".into();
         }
+        self.document = candidate;
+        self.game_workbench.stop();
+        if self.document.game.is_some() {
+            self.playing = false;
+        }
+        self.policy_baseline = self.document.clone();
+        self.changed(true);
+        self.status =
+            "World module changed. The renderer and its internal graph are preserved.".into();
     }
 
     fn add_node(&mut self, module: &str) {
@@ -5739,9 +5760,17 @@ mod tests {
                 [0., 0.],
                 serde_json::json!({}),
             );
-            let mut editor = Editor::new(document, migrated);
+            let unbound = std::fs::read(&migrated).unwrap();
+            let old_lock = document.engine_lock.clone();
+            let old_versions = document.module_versions.clone();
+            let mut editor = Editor::new(document, migrated.clone());
             assert!(editor.can_author_engine());
             assert_eq!(editor.runtime.as_ref().unwrap().world_kind(), initial);
+            assert!(editor.load(), "{}", editor.status);
+            assert!(editor.save(), "{}", editor.status);
+            assert_eq!(std::fs::read(&migrated).unwrap(), unbound);
+            assert_eq!(editor.document.engine_lock, old_lock);
+            assert_eq!(editor.document.module_versions, old_versions);
             // The wired world still determines the selection before the preview exists.
             editor.document.root.nodes.insert(0, archived.clone());
             editor.runtime = None;
@@ -5768,12 +5797,104 @@ mod tests {
                 renderer
             );
             assert_eq!(editor.document.custom_sources, source);
+            assert!(editor.save(), "{}", editor.status);
+            assert!(editor.load(), "{}", editor.status);
+            assert_eq!(editor.runtime.as_ref().unwrap().world_kind(), target);
+            assert!(
+                module_engine_project::EngineProfile::from_document(&editor.document)
+                    .unwrap()
+                    .has_world_store_binding()
+            );
             assert_eq!(std::fs::read(legacy_copy).unwrap(), original);
             assert_eq!(std::fs::read(archive).unwrap(), original);
             println!(
                 "Migrated {file} from v{} to v{} and switched {initial:?} to {target:?}; the original bytes match.",
                 report.source_schema, report.target_schema
             );
+        }
+    }
+
+    #[test]
+    fn world_binding_reopens_and_controls_headless_host() {
+        use module_engine_host::{GameHost, HostOptions, RenderMode};
+        for (initial, target) in [
+            (WorldKind::Objects, WorldKind::Ecs),
+            (WorldKind::Ecs, WorldKind::Objects),
+        ] {
+            let mut document = demo_document(initial);
+            document.root.nodes.truncate(4);
+            document.root.edges.truncate(3);
+            document.custom_sources.clear();
+            document.game = Some(module_engine_core::GameProject::empty());
+            let mut archived = document.root.nodes[0].clone();
+            archived.id = "disconnected".into();
+            document.root.nodes.insert(0, archived);
+            let (fixture, mut editor) = isolated_editor(document);
+            let root = fixture.path();
+            let path = root.join("world.json");
+            crate::engine_profiles::finish_template(
+                &mut editor.document,
+                crate::engine_profiles::ProfileKind::Neutral,
+                root,
+            )
+            .unwrap();
+            project::save(&path, &editor.document).unwrap();
+            editor.path = path.to_string_lossy().into();
+            assert!(editor.load(), "{}", editor.status);
+            let before = std::fs::read(&path).unwrap();
+            let old_pins = editor.document.module_versions.clone();
+            editor.switch_world(initial);
+            assert!(editor.save(), "{}", editor.status);
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+
+            editor.switch_world(target);
+            assert!(editor.save(), "{}", editor.status);
+            assert!(editor.load(), "{}", editor.status);
+            let composition = crate::host::composition_at(root).unwrap();
+            assert_eq!(editor.runtime.as_ref().unwrap().world_kind(), target);
+            assert_eq!(editor.document.module_versions, old_pins);
+            assert_eq!(editor.document.root.nodes[0].id, "disconnected");
+            let play = crate::game_host::new_at(editor.document.clone(), root, root, None, initial)
+                .unwrap();
+            assert_eq!(play.session.world_kind(), target);
+            let options = |node: &str| HostOptions {
+                asset_root: root.into(),
+                backend_root: None,
+                compile_root: None,
+                render: RenderMode::Headless {
+                    world_node: node.into(),
+                },
+                services: Default::default(),
+                services_enabled: false,
+                script_runtimes: Default::default(),
+            };
+            let host = GameHost::build(
+                editor.document.clone(),
+                composition.clone(),
+                options("world"),
+            )
+            .unwrap();
+            assert_eq!(host.session.world_kind(), target);
+            let failure = GameHost::build(
+                editor.document.clone(),
+                composition,
+                options("disconnected"),
+            )
+            .err()
+            .expect("the explicit binding may not use another world");
+            assert_eq!(
+                failure,
+                "World input world.store@1 is connected to 'world', not 'disconnected'"
+            );
+            let passed = std::fs::read(&path).unwrap();
+            assert_eq!(project::read(&path).unwrap(), editor.document);
+            if let Some(output) = std::env::var_os("MODULE_ENGINE_WORLD_BINDING_EVIDENCE") {
+                let folder = PathBuf::from(output).join(format!("{initial:?}-to-{target:?}"));
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(folder.join("unbound.json"), &before).unwrap();
+                std::fs::write(folder.join("bound.json"), &passed).unwrap();
+                std::fs::write(folder.join("headless-rejected.txt"), &failure).unwrap();
+            }
         }
     }
     #[test]

@@ -12,6 +12,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// Version of the native storage interface implemented by every registered world factory.
+pub const WORLD_STORE_CONTRACT: &str = "world.store@1";
+
 pub(crate) const BASIC_RENDER_COMPONENTS: [&str; 2] = ["mesh", "material"];
 pub(crate) const EXTENDED_RENDER_COMPONENTS: [&str; 4] = [
     crate::MATERIAL_ASSET_COMPONENT,
