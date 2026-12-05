@@ -15,8 +15,12 @@ fn targets_pass(command: &RenderCommand, id: &str) -> bool {
 }
 
 /// These are authored settings, never a claim about an accepted live renderer.
-fn renderer_lines(document: &GraphDocument, time: f64) -> Vec<String> {
-    let Some(renderer) = active_renderer_node(document) else {
+fn renderer_lines(
+    document: &GraphDocument,
+    renderer: Option<&module_engine_core::Node>,
+    time: f64,
+) -> Vec<String> {
+    let Some(renderer) = renderer else {
         return vec!["No unique renderer is connected to the root viewport.".into()];
     };
     let mut lines = vec![format!(
@@ -205,10 +209,11 @@ impl Editor {
                 ui.label("AA smooths jagged edges. AO darkens occluded areas where surfaces are close.");
                 // The legacy preview clock does not track Game execution.
                 let reference_time = if self.document.game.is_some() { 0. } else { self.time };
-                for line in renderer_lines(&self.document, reference_time) {
+                let renderer = registered_renderer(&self.document, &self.registry);
+                for line in renderer_lines(&self.document, renderer, reference_time) {
                     ui.add(egui::Label::new(line).wrap());
                 }
-                if let Some(graph) = active_vulkan_node(&self.document).and_then(|node| node.subgraph.as_deref()) {
+                if let Some(graph) = registered_vulkan_renderer(&self.document, &self.registry).and_then(|node| node.subgraph.as_deref()) {
                     egui::CollapsingHeader::new("Passes present in the renderer graph").show(ui, |ui| {
                         for node in &graph.nodes {
                             if !matches!(node.module.as_str(), "interface.input" | "interface.output") {
@@ -317,8 +322,8 @@ mod tests {
             },
         });
         let before = document.clone();
-        let early = renderer_lines(&document, 0.).join("\n");
-        let later = renderer_lines(&document, 3.).join("\n");
+        let early = renderer_lines(&document, active_renderer_node(&document), 0.).join("\n");
+        let later = renderer_lines(&document, active_renderer_node(&document), 3.).join("\n");
         assert!(early.contains("base setting enabled"));
         assert!(early.contains("reference time 0.00 s: disabled"));
         assert!(later.contains("reference time 3.00 s: enabled"));
@@ -342,14 +347,16 @@ mod tests {
         module_engine_core::validate_settings(&document, &crate::host::registry().unwrap())
             .unwrap();
         let before = document.clone();
-        let game_summary = renderer_lines(&document, 0.).join("\n");
+        let game_summary =
+            renderer_lines(&document, active_renderer_node(&document), 0.).join("\n");
         assert!(game_summary.contains("base setting enabled"));
         assert!(game_summary.contains("reference time 0.00 s: disabled"));
         assert!(!game_summary.contains("not initialized; base pass settings are used"));
         assert_eq!(document, before);
 
         document.game = None;
-        let legacy_summary = renderer_lines(&document, 0.).join("\n");
+        let legacy_summary =
+            renderer_lines(&document, active_renderer_node(&document), 0.).join("\n");
         assert!(legacy_summary.contains("Legacy preview Project exposure is not initialized"));
         assert!(legacy_summary.contains("reference time 0.00 s: enabled"));
     }
@@ -376,7 +383,7 @@ mod tests {
             .unwrap()
             .params = json!({"enabled":false});
         document.engine.initialized = false;
-        let disabled = renderer_lines(&document, 0.).join("\n");
+        let disabled = renderer_lines(&document, active_renderer_node(&document), 0.).join("\n");
         assert!(disabled.contains("pass present; base setting disabled"));
         assert!(!disabled.contains("unused-renderer"));
         let graph = document
@@ -391,7 +398,7 @@ mod tests {
         graph
             .nodes
             .retain(|node| !matches!(node.module.as_str(), "gpu.fxaa" | "gpu.ssao"));
-        let absent = renderer_lines(&document, 0.).join("\n");
+        let absent = renderer_lines(&document, active_renderer_node(&document), 0.).join("\n");
         assert!(absent.contains("Anti-aliasing (FXAA): built-in pass absent"));
         assert!(absent.contains("Ambient occlusion (SSAO): built-in pass absent"));
         assert!(!absent.contains("pass present"));

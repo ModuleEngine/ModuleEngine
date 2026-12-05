@@ -180,6 +180,12 @@ struct TemplateDraft {
     value: Prefab,
 }
 
+pub(crate) struct PoseAlternatives {
+    pub object: String,
+    pub model: Option<std::sync::Arc<module_engine_content::LoadedModel>>,
+    pub selected: Option<&'static module_engine_core::PoseSolver>,
+}
+
 pub struct GameWorkbench {
     modules: ModuleRegistry,
     // Code outlives Stop; mutable script instances and Game actors do not.
@@ -2726,6 +2732,60 @@ impl GameWorkbench {
         self.animation_selection_enabled = selection_enabled;
     }
 
+    fn animation_model(
+        &mut self,
+        manifest: &module_engine_project::AssetManifest,
+        mesh: &Value,
+    ) -> Result<Option<std::sync::Arc<module_engine_content::LoadedModel>>, String> {
+        let Some(path) = mesh.get("path").and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        let (_, content) = self
+            .animation_models
+            .as_mut()
+            .ok_or("Model content is unavailable")?;
+        content.set_asset_paths(manifest.asset_paths());
+        let model = content.load_model(path)?;
+        Ok((!model.pose_nodes().is_empty()).then_some(model))
+    }
+
+    pub(crate) fn inspect_pose_alternatives(
+        &mut self,
+        document: &GraphDocument,
+        solvers: &module_engine_core::PoseRegistry,
+    ) -> Result<Option<PoseAlternatives>, String> {
+        let Some(game) = document.game.as_ref() else {
+            return Ok(None);
+        };
+        let Some(object) = self.selected.and_then(|id| {
+            game.scenes
+                .get(&self.scene)?
+                .objects
+                .iter()
+                .find(|o| o.object.id == id)
+        }) else {
+            return Ok(None);
+        };
+        let prefab = object
+            .prefab
+            .as_ref()
+            .and_then(|name| game.prefabs.get(name));
+        let mesh = component_value(object, prefab, "mesh");
+        let object = hierarchy_ui::object_label(object);
+        let manifest = module_engine_project::AssetManifest::from_value(&document.asset_manifest)?;
+        let model = self.animation_model(&manifest, &mesh)?;
+        let selected = model
+            .as_ref()
+            .map(|_| solvers.select(mesh.get(module_engine_core::MESH_ANIMATION_KEY)))
+            .transpose()?
+            .flatten();
+        Ok(Some(PoseAlternatives {
+            object,
+            model,
+            selected,
+        }))
+    }
+
     fn animation_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -2736,19 +2796,9 @@ impl GameWorkbench {
     ) {
         use module_engine_core::{MESH_ANIMATION_KEY, PoseParameterKind, pose_parameters};
         let mesh = component_value(object, prefab, "mesh");
-        let Some((_, content)) = self.animation_models.as_mut() else {
+        let Ok(Some(model)) = self.animation_model(manifest, &mesh) else {
             return;
         };
-        let Some(path) = mesh.get("path").and_then(Value::as_str) else {
-            return;
-        };
-        content.set_asset_paths(manifest.asset_paths());
-        let Ok(model) = content.load_model(path) else {
-            return;
-        };
-        if model.pose_nodes().is_empty() {
-            return;
-        }
         let original = mesh.get(MESH_ANIMATION_KEY);
         let Ok(mut selected) = solvers.select(original) else {
             return;
