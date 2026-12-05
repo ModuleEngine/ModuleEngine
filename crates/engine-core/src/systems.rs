@@ -734,7 +734,12 @@ impl SystemRegistry {
         for node in graph.stages.iter().flat_map(|s| &s.nodes) {
             result.extend(
                 self.descriptor(&node.module)
-                    .ok_or("Missing system descriptor")?
+                    .ok_or_else(|| {
+                        format!(
+                            "System '{}': module '{}' is not installed",
+                            node.id, node.module
+                        )
+                    })?
                     .components
                     .iter()
                     .cloned(),
@@ -822,20 +827,17 @@ impl SystemRegistry {
                         ));
                     }
                 }
-                if node.bindings.len() != d.ports.len() {
-                    return Err(format!(
-                        "System '{}' has missing or extra resource bindings",
-                        node.id
-                    ));
-                }
                 for port in &d.ports {
                     let id = node
                         .bindings
                         .get(&port.name)
                         .ok_or_else(|| format!("System '{}' needs pin '{}'", node.id, port.name))?;
-                    let r = resources
-                        .get(id)
-                        .ok_or_else(|| format!("Resource '{id}' is not declared"))?;
+                    let r = resources.get(id).ok_or_else(|| {
+                        format!(
+                            "System '{}.{}': resource '{id}' is not declared",
+                            node.id, port.name
+                        )
+                    })?;
                     if r.data_type != port.data_type {
                         return Err(format!(
                             "Type mismatch on '{}.{}': {} versus {}",
@@ -848,6 +850,14 @@ impl SystemRegistry {
                             node.id
                         ));
                     }
+                }
+                if node.bindings.len() > d.ports.len()
+                    && let Some(extra) = node
+                        .bindings
+                        .keys()
+                        .find(|name| !d.ports.iter().any(|port| port.name == **name))
+                {
+                    return Err(format!("System '{}': unknown binding '{extra}'", node.id));
                 }
                 for port in &d.ports {
                     if port.access != ResourceAccess::Read {
@@ -1499,7 +1509,11 @@ mod tests {
                         id: id.into(),
                         state_schema: "1".into(),
                         components: vec![],
-                        ports: vec![],
+                        ports: vec![SystemPort {
+                            name: "world".into(),
+                            data_type: "GameWorld".into(),
+                            access: ResourceAccess::ReadWrite,
+                        }],
                         requires: vec![],
                     },
                     |_| Ok(Box::new(BoundNoop)),
@@ -1526,11 +1540,17 @@ mod tests {
 
         let mut graph = ExecutionGraph::default();
         assert!(registry.scheduled_physics_provider(&graph).is_none());
+        graph.resources.push(SystemResource {
+            name: "world".into(),
+            data_type: "GameWorld".into(),
+            external: true,
+            initial: Value::Null,
+        });
         let node = |id: &str| SystemNode {
             id: id.into(),
             module: id.into(),
             params: Value::Null,
-            bindings: BTreeMap::new(),
+            bindings: BTreeMap::from([("world".into(), "world".into())]),
             after: vec![],
         };
         graph.stages.push(SystemStage {
@@ -1542,6 +1562,20 @@ mod tests {
             "fixture.second"
         );
         registry.validate(&graph).unwrap();
+        let bindings = &mut graph.stages[0].nodes[0].bindings;
+        bindings.remove("world");
+        assert_eq!(
+            registry.validate(&graph).unwrap_err(),
+            "System 'fixture.second' needs pin 'world'"
+        );
+        graph.stages[0].nodes[0]
+            .bindings
+            .insert("world".into(), "unlisted".into());
+        assert_eq!(
+            registry.validate(&graph).unwrap_err(),
+            "System 'fixture.second.world': resource 'unlisted' is not declared"
+        );
+        graph.stages[0].nodes[0] = node("fixture.second");
         graph.stages[0].nodes.push(node("fixture.first"));
         assert!(
             registry

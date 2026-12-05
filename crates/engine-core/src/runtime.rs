@@ -89,6 +89,24 @@ impl ModuleRegistry {
     }
 
     pub fn render_route<'a>(&self, document: &'a GraphDocument) -> Result<RenderRoute<'a>, String> {
+        self.inspect_render_route(document, false)?
+            .ok_or_else(|| "No executable render route".into())
+    }
+
+    /// Check the supplied inputs on the viewport route while allowing an
+    /// unfinished graph to leave an input disconnected.
+    pub fn validate_connected_render_bindings(
+        &self,
+        document: &GraphDocument,
+    ) -> Result<(), String> {
+        self.inspect_render_route(document, true).map(|_| ())
+    }
+
+    fn inspect_render_route<'a>(
+        &self,
+        document: &'a GraphDocument,
+        allow_disconnected: bool,
+    ) -> Result<Option<RenderRoute<'a>>, String> {
         let graph = &document.root;
         let mut ids = BTreeSet::new();
         if graph
@@ -102,36 +120,63 @@ impl ModuleRegistry {
             .nodes
             .iter()
             .filter(|node| self.has_role(&node.module, ModuleRole::ViewportOutput));
-        let viewport = outputs
-            .next()
-            .ok_or("Runtime requires exactly one viewport.output")?;
+        let Some(viewport) = outputs.next() else {
+            return if allow_disconnected {
+                Ok(None)
+            } else {
+                Err("Runtime requires exactly one viewport.output".into())
+            };
+        };
         if outputs.next().is_some() {
             return Err("Runtime requires exactly one viewport.output".into());
         }
         require_no_params(viewport).map_err(|error| error.to_string())?;
-        let renderer =
-            upstream(graph, viewport, "frame", "frame").map_err(|error| error.to_string())?;
+        let input = |node, name| {
+            if allow_disconnected {
+                connected_source(graph, node, name, name)
+            } else {
+                upstream(graph, node, name, name).map(Some)
+            }
+            .map_err(|error| error.to_string())
+        };
+        let Some(renderer) = input(viewport, "frame")? else {
+            return Ok(None);
+        };
         if !self.is_renderer(&renderer.module) {
-            return Err("Viewport needs a registered executable renderer module".into());
+            return Err(format!(
+                "Input '{}.frame' requires a registered renderer, got '{}'",
+                viewport.id, renderer.module
+            ));
         }
-        let extract =
-            upstream(graph, renderer, "scene", "scene").map_err(|error| error.to_string())?;
+        let Some(extract) = input(renderer, "scene")? else {
+            return Ok(None);
+        };
         if !self.has_role(&extract.module, ModuleRole::SceneSource) {
-            return Err("Renderer needs an installed scene-source adapter".into());
+            return Err(format!(
+                "Input '{}.scene' requires a registered scene-source adapter, got '{}'",
+                renderer.id, extract.module
+            ));
         }
         require_no_params(extract).map_err(|error| error.to_string())?;
-        let source =
-            upstream(graph, extract, "world", "world").map_err(|error| error.to_string())?;
-        let world = self.world_node(document, &source.id)?;
+        let Some(source) = input(extract, "world")? else {
+            return Ok(None);
+        };
+        let world = self.world_node(document, &source.id).map_err(|error| {
+            format!(
+                "Input '{}.world' ({}): {error}",
+                extract.id,
+                crate::WORLD_STORE_CONTRACT
+            )
+        })?;
         if extract.subgraph.is_some() || viewport.subgraph.is_some() {
             return Err("Extraction and viewport do not execute nested graphs".into());
         }
-        Ok(RenderRoute {
+        Ok(Some(RenderRoute {
             viewport,
             renderer,
             extract,
             world,
-        })
+        }))
     }
 }
 
@@ -883,13 +928,23 @@ fn upstream<'a>(
     input: &str,
     expected_output: &str,
 ) -> Result<&'a Node, RuntimeError> {
+    connected_source(graph, node, input, expected_output)?
+        .ok_or_else(|| route_error(format!("Missing input {}.{}", node.id, input)))
+}
+
+fn connected_source<'a>(
+    graph: &'a Graph,
+    node: &Node,
+    input: &str,
+    expected_output: &str,
+) -> Result<Option<&'a Node>, RuntimeError> {
     let mut edges = graph
         .edges
         .iter()
         .filter(|e| e.to_node == node.id && e.to_port == input);
-    let edge = edges
-        .next()
-        .ok_or_else(|| route_error(format!("Missing input {}.{}", node.id, input)))?;
+    let Some(edge) = edges.next() else {
+        return Ok(None);
+    };
     if edges.next().is_some() {
         return Err(route_error(format!(
             "Duplicate input {}.{}",
@@ -903,13 +958,19 @@ fn upstream<'a>(
         )));
     }
     let mut sources = graph.nodes.iter().filter(|n| n.id == edge.from_node);
-    let source = sources
-        .next()
-        .ok_or_else(|| route_error("Source node disappeared"))?;
+    let source = sources.next().ok_or_else(|| {
+        route_error(format!(
+            "Input '{}.{input}' source node '{}' is missing",
+            node.id, edge.from_node
+        ))
+    })?;
     if sources.next().is_some() {
-        return Err(route_error("Source node is duplicated"));
+        return Err(route_error(format!(
+            "Input '{}.{input}' source node '{}' is duplicated",
+            node.id, edge.from_node
+        )));
     }
-    Ok(source)
+    Ok(Some(source))
 }
 
 fn require_parameter_keys(node: &Node, supported: &[&str]) -> Result<(), RuntimeError> {
