@@ -104,6 +104,14 @@
       ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/verify-post-effect.ps1", "-Target", "x86_64-pc-windows-msvc", "-Output", "outputs/verification/mf42-post-effect-pose"]
     ]
   },
+  "module-alternatives": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "render": "offscreen",
+    "steps": [
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "app::engine_overview::tests::", "--", "--nocapture", "--test-threads=1"]
+    ]
+  },
   "software3d-parity": {
     "group": "gpu",
     "timeout_seconds": 3600,

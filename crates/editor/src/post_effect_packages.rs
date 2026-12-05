@@ -13,7 +13,9 @@ use serde_json::json;
 use std::{fs, io::Read, path::Path};
 
 const PACKAGES: &str = "assets/gpu/passes";
-const ABI: &str = "render.post_effect@1";
+pub(super) const ABI: &str = "render.post_effect@1";
+
+pub(super) type PackageCatalog = Vec<(PackageId, Result<(), String>)>;
 
 #[cfg(feature = "verification")]
 #[path = "post_effect_milestone.rs"]
@@ -190,6 +192,22 @@ fn check_contract(manifest: &PassManifest) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn is_replaceable(node: &Node) -> bool {
+    node.module == "gpu.custom"
+        && gpu_node_manifest(node).is_some_and(|manifest| check_contract(&manifest).is_ok())
+}
+
+pub(super) fn catalog(root: &Path) -> Result<PackageCatalog, String> {
+    Ok(discover(root)?
+        .into_iter()
+        .map(|key| {
+            let compatibility =
+                load(root, &key).and_then(|(manifest, _)| check_contract(&manifest));
+            (key, compatibility)
+        })
+        .collect())
+}
+
 pub(super) fn binding(node: &Node) -> Option<PackageId> {
     serde_json::from_value(node.params.get(POST_EFFECT_PACKAGE_BINDING)?.clone()).ok()
 }
@@ -212,9 +230,7 @@ impl Editor {
     }
 
     pub(super) fn post_effect_package_controls(&mut self, ui: &mut egui::Ui, node: &Node) {
-        if !self.post_effect_scope()
-            || !gpu_node_manifest(node).is_some_and(|manifest| check_contract(&manifest).is_ok())
-        {
+        if !self.post_effect_scope() || !is_replaceable(node) {
             return;
         }
         let selected = binding(node);
