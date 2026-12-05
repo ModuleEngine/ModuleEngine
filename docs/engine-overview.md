@@ -57,6 +57,32 @@ usage/request relationships, **not execution, compilation or readiness**. For
 example, an installed audio implementation does not certify an output device,
 and a participating helper library is not an executable graph node.
 
+## Alternatives
+
+Choose **Alternatives** to see replacements for the working configuration.
+The world and renderer sections show the connected provider and build-installed
+modules, including those outside the project's module library. **Use** switches
+the connected Objects/ECS world through the existing checked operation. Use the
+root graph for renderer wiring and **Project Settings** for prepared variants.
+
+For each compatible pass in the connected Vulkan graph, the catalog shows its
+current package version or inline HLSL. **Open pass** selects that exact node.
+Use **Post effect package** in its node inspector (**Selected node** in a narrow
+graph pane). The catalog checks discovered package inputs and reports the reason
+for rejection. Shader preparation is part of the selection itself. Use
+**Refresh** after adding or changing package files under `assets/gpu/passes`.
+
+Select a model object in **Hierarchy** to see its current pose provider and the
+installed providers' compatibility with that model. **Open Inspector → Animation**
+opens the ordinary Inspector for the same object. Use **Animation → Solver**
+there, including **Off** for the rest pose. Provider-specific settings remain in
+the mesh when switching providers. Stop Play before an effect or pose change.
+
+Changes use the existing Full source checks and authored selection. Save and
+reopen the project to see the retained choice. Build-time and singleton
+capabilities remain discoverable under **Capabilities** and use their existing
+configuration routes.
+
 ## Navigation and limits
 
 The detail offers only existing tool categories from source metadata, resolving
@@ -89,10 +115,8 @@ basis is refreshed with the inventory. No per-frame project JSON
 serialization or capability inventory rebuild is added. Group, search and selection are
 transient per-area UI state, not new project fields.
 
-This stage adds discovery and navigation. Dedicated render-path/exposure controls,
-application progress, broader window regrouping and routes to other subsystems
-remain later tasks in the saved plan. Existing graphs/tools still own validation
-and edits; no new rendering or performance guarantee follows from this UI.
+Existing graphs and tools still own validation and edits. The catalog does not
+establish live renderer readiness or performance.
 
 <a id="stage2-verification"></a>
 

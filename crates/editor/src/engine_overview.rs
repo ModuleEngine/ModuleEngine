@@ -1,8 +1,11 @@
-//! Read-only discovery of source-owned capabilities; existing tools own edits.
-use super::{Editor, EditorType, Graph, WorkspaceKind, egui, panes::PaneMemory};
+//! Discovery of source-owned capabilities and routes to their authoring tools.
+use super::{
+    Editor, EditorType, Graph, WorkspaceKind, egui, panes::PaneMemory, post_effect_packages,
+};
 use module_engine_core::{
     CapabilityConfiguration as Route, CapabilityDependencyKind, CapabilityFact,
-    CapabilityInventory, CapabilityKind, CapabilityOwner, CapabilityRecord,
+    CapabilityInventory, CapabilityKind, CapabilityOwner, CapabilityRecord, PoseRegistry,
+    WorldKind,
 };
 use std::sync::Arc;
 
@@ -10,6 +13,8 @@ use std::sync::Arc;
 pub(super) struct OverviewCache {
     inventory: Option<Arc<CapabilityInventory>>,
     basis: Option<Result<String, String>>,
+    pose: Option<Arc<PoseRegistry>>,
+    post_effects: Option<Result<post_effect_packages::PackageCatalog, String>>,
     invalidated_at: Option<f64>,
 }
 
@@ -42,6 +47,7 @@ pub(super) struct OverviewPane {
     search: String,
     owner: CapabilityOwner,
     detail_open: bool,
+    alternatives_open: bool,
 }
 impl Default for OverviewPane {
     fn default() -> Self {
@@ -50,6 +56,7 @@ impl Default for OverviewPane {
             search: String::new(),
             owner: CapabilityOwner::Engine,
             detail_open: false,
+            alternatives_open: false,
         }
     }
 }
@@ -166,7 +173,9 @@ impl Editor {
             .as_ref()
             .map(|p| p.package_root.clone())
             .unwrap_or_else(crate::project::source_root);
+        self.overview.pose = None;
         let result = crate::host::composition_at(&root).and_then(|composition| {
+            self.overview.pose = Some(composition.animation.clone());
             let services = module_engine_player::service_registry_at(
                 self.project_asset_root().join(".user/editor-play-state"),
             )?;
@@ -233,7 +242,28 @@ impl Editor {
                 }
             }
         }
-        ui.add_space(16.);
+        ui.add_space(8.);
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut pane.alternatives_open, false, "Capabilities");
+            ui.selectable_value(&mut pane.alternatives_open, true, "Alternatives");
+            if pane.alternatives_open && ui.button("Refresh").clicked() {
+                self.overview.post_effects = None;
+                self.refresh_overview();
+            }
+        });
+        if pane.alternatives_open {
+            let inventory = self.overview.inventory.as_ref().unwrap().clone();
+            egui::ScrollArea::vertical()
+                .id_salt("alternatives")
+                .show(ui, |ui| {
+                    self.overview_world_alternatives(ui, &inventory);
+                    self.overview_render_alternatives(ui, &inventory);
+                    self.overview_post_effect_alternatives(ui);
+                    self.overview_pose_alternatives(ui);
+                });
+            return;
+        }
+        ui.add_space(8.);
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut pane.search)
@@ -561,6 +591,244 @@ impl Editor {
         }
     }
 
+    fn overview_route(&mut self, ui: &mut egui::Ui, label: &str, target: OverviewTarget) {
+        let availability = self.overview_target_valid(&target);
+        let button = ui.add_enabled(availability.is_ok(), egui::Button::new(label).wrap());
+        if button.clicked() {
+            self.overview_navigation = Some(target);
+        }
+        if let Err(reason) = availability {
+            button.on_disabled_hover_text(reason);
+        }
+    }
+
+    fn overview_world_alternatives(&mut self, ui: &mut egui::Ui, inventory: &CapabilityInventory) {
+        super::editor_ui::section(ui, "World storage");
+        let selected = self
+            .registry
+            .render_route(&self.document)
+            .map(|route| route.world);
+        let current = match &selected {
+            Ok(world) => format!("Current: {} · {}", world.module, world.id),
+            Err(error) => format!("Current world unavailable: {error}"),
+        };
+        ui.label(current);
+        let editable = self.can_author_engine() && !self.json_dirty && selected.is_ok();
+        let selected = selected.ok().map(|world| world.module.clone());
+        for record in inventory.records.iter().filter(|record| {
+            record.metadata.kind == CapabilityKind::WorldStorage && record.installed
+        }) {
+            let chosen = selected.as_deref() == Some(&record.id);
+            show_implementation(ui, record, chosen);
+            let kind = self
+                .registry
+                .world_metadata(&record.id)
+                .map(|metadata| metadata.kind);
+            if let Some(kind) = kind.filter(|kind| {
+                *kind != WorldKind::Custom
+                    && self.registry.world_module_for_kind(*kind) == Some(&record.id)
+            }) {
+                if !chosen
+                    && ui
+                        .add_enabled(
+                            editable && record.available.value != Some(false),
+                            egui::Button::new(format!("Use {}", record.metadata.label)).wrap(),
+                        )
+                        .clicked()
+                {
+                    self.switch_world(kind);
+                }
+            } else if !chosen && record.available.value != Some(false) {
+                self.overview_route(
+                    ui,
+                    "Open root graph",
+                    OverviewTarget::Graph {
+                        scope: vec![],
+                        node: None,
+                    },
+                );
+            }
+        }
+    }
+
+    fn overview_render_alternatives(&mut self, ui: &mut egui::Ui, inventory: &CapabilityInventory) {
+        super::editor_ui::section(ui, "Renderer");
+        let selected = super::active_renderer_node(&self.document);
+        ui.label(selected.map_or_else(
+            || "No unique renderer is connected.".into(),
+            |node| format!("Current: {} · {}", node.module, node.id),
+        ));
+        for record in inventory
+            .records
+            .iter()
+            .filter(|record| record.metadata.kind == CapabilityKind::Renderer && record.installed)
+        {
+            show_implementation(
+                ui,
+                record,
+                selected.is_some_and(|node| node.module == record.id),
+            );
+        }
+        let node = selected.map(|node| node.id.clone());
+        self.overview_route(
+            ui,
+            "Open root graph",
+            OverviewTarget::Graph {
+                scope: vec![],
+                node,
+            },
+        );
+        if !self.document.engine.exposure.variants.is_empty() {
+            egui::CollapsingHeader::new("Prepared Project choices").show(ui, |ui| {
+                for (id, group) in &self.document.engine.exposure.variants {
+                    let selected = self
+                        .document
+                        .project
+                        .variants
+                        .get(id)
+                        .unwrap_or(&group.default);
+                    ui.label(format!(
+                        "{id} · Current: {}",
+                        super::render_settings_ui::variant_label(group, selected)
+                    ));
+                    for option in group.options.values() {
+                        ui.small(&option.label);
+                    }
+                }
+                self.overview_route(
+                    ui,
+                    "Open Project Settings",
+                    OverviewTarget::Window(EditorType::ProjectSettings),
+                );
+            });
+        }
+    }
+
+    fn overview_post_effect_alternatives(&mut self, ui: &mut egui::Ui) {
+        super::editor_ui::section(ui, "Post-effect packages");
+        let mut passes = vec![];
+        if let Some(renderer) = super::active_vulkan_node(&self.document)
+            && let Some(graph) = renderer.subgraph.as_deref()
+        {
+            for node in graph
+                .nodes
+                .iter()
+                .filter(|node| post_effect_packages::is_replaceable(node))
+            {
+                let binding = post_effect_packages::binding(node);
+                let current = binding
+                    .as_ref()
+                    .map_or_else(|| "Inline HLSL".into(), ToString::to_string);
+                passes.push((
+                    node.id.clone(),
+                    current,
+                    OverviewTarget::Graph {
+                        scope: vec![renderer.id.clone()],
+                        node: Some(node.id.clone()),
+                    },
+                ));
+            }
+        }
+        if passes.is_empty() {
+            ui.label("The connected Vulkan graph has no compatible custom post-effect pass.");
+        }
+        for (pass, current, target) in passes {
+            ui.label(format!("{pass} · Current: {current}"));
+            self.overview_route(ui, &format!("Open pass {pass}"), target);
+        }
+        let root = self.project_asset_root();
+        match self
+            .overview
+            .post_effects
+            .get_or_insert_with(|| post_effect_packages::catalog(&root))
+        {
+            Ok(packages) if packages.is_empty() => {
+                ui.small("No packages found under assets/gpu/passes.");
+            }
+            Ok(packages) => {
+                ui.small(format!(
+                    "{} package inputs · validated again on selection",
+                    post_effect_packages::ABI
+                ));
+                for (key, compatibility) in packages {
+                    ui.label(key.to_string());
+                    if let Err(error) = compatibility {
+                        ui.small(format!("Unavailable: {error}"));
+                    }
+                }
+            }
+            Err(error) => {
+                ui.label(format!("Package catalog unavailable: {error}"));
+            }
+        }
+    }
+
+    fn overview_pose_alternatives(&mut self, ui: &mut egui::Ui) {
+        super::editor_ui::section(ui, "Animation pose");
+        let Some(solvers) = self.overview.pose.clone() else {
+            ui.label("The pose provider registry is unavailable.");
+            return;
+        };
+        let root = self.project_asset_root();
+        let can_select = self.can_author_engine();
+        self.game_workbench.set_animation_context(&root, can_select);
+        let model = match self
+            .game_workbench
+            .inspect_pose_alternatives(&self.document, &solvers)
+        {
+            Ok(Some(pose)) => {
+                if let Some(model) = pose.model {
+                    ui.label(format!(
+                        "{} · Current: {}",
+                        pose.object,
+                        pose.selected.map_or("Off", |solver| solver.label)
+                    ));
+                    ui.small("Off · Rest pose");
+                    self.overview_route(
+                        ui,
+                        "Open Inspector → Animation",
+                        OverviewTarget::Window(EditorType::Inspector),
+                    );
+                    Some(model)
+                } else {
+                    ui.label(format!("{} has no model pose to select.", pose.object));
+                    None
+                }
+            }
+            Ok(None) => {
+                if self.document.game.is_some() {
+                    ui.label("Select a model object in Hierarchy to see its current and compatible providers.");
+                    self.overview_route(
+                        ui,
+                        "Open Hierarchy",
+                        OverviewTarget::Window(EditorType::Hierarchy),
+                    );
+                } else {
+                    ui.label("This project has no authored game scene.");
+                }
+                None
+            }
+            Err(error) => {
+                ui.label(format!("Model pose unavailable: {error}"));
+                None
+            }
+        };
+        for solver in solvers.solvers() {
+            let availability = match model.as_ref() {
+                Some(model) if model.supports_solver(solver) => "Compatible",
+                Some(_) => "Unavailable for this model",
+                None => "Installed",
+            };
+            ui.label(format!(
+                "{} · {} @ {} · {availability}",
+                solver.label, solver.id, solver.version
+            ));
+        }
+        if solvers.solvers().next().is_none() {
+            ui.small("No pose providers are installed.");
+        }
+    }
+
     fn overview_actions(
         &self,
         record: &CapabilityRecord,
@@ -843,6 +1111,23 @@ impl Editor {
     }
 }
 
+fn show_implementation(ui: &mut egui::Ui, record: &CapabilityRecord, chosen: bool) {
+    let state = if chosen {
+        "Current"
+    } else {
+        match record.available.value {
+            Some(true) => "Available",
+            Some(false) => "Outside the project’s module library",
+            None => "Installed · availability unknown",
+        }
+    };
+    let version = record.version.as_deref().unwrap_or("unversioned");
+    ui.label(format!(
+        "{} · {} @ {version} · {state}",
+        record.metadata.label, record.id
+    ));
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{
@@ -876,17 +1161,28 @@ mod tests {
         ctx: &egui::Context,
         events: Vec<egui::Event>,
     ) -> Vec<(String, egui::Pos2)> {
+        panel_frame(ctx, [1440., 1080.], events, |ui| {
+            editor.engine_overview_panel(ui, pane)
+        })
+    }
+
+    fn panel_frame(
+        ctx: &egui::Context,
+        size: [f32; 2],
+        events: Vec<egui::Event>,
+        draw: impl FnMut(&mut egui::Ui),
+    ) -> Vec<(String, egui::Pos2)> {
         let output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(1440., 1080.),
+                    egui::vec2(size[0], size[1]),
                 )),
                 focused: true,
                 events,
                 ..Default::default()
             },
-            |ui| editor.engine_overview_panel(ui, pane),
+            draw,
         );
         let text = output
             .shapes
@@ -901,6 +1197,248 @@ mod tests {
             .collect();
         output.drop_without_applying_deltas();
         text
+    }
+
+    fn click(label: &str, mut draw: impl FnMut(Vec<egui::Event>) -> Vec<(String, egui::Pos2)>) {
+        let text = draw(vec![]);
+        let pos = text
+            .iter()
+            .find(|(value, _)| value == label)
+            .unwrap_or_else(|| {
+                panic!(
+                    "Missing {label} in {:?}",
+                    text.iter().map(|(value, _)| value).collect::<Vec<_>>()
+                )
+            })
+            .1;
+        for pressed in [true, false] {
+            draw(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ]);
+        }
+    }
+
+    #[test]
+    fn alternatives_world_selection_survives_save_and_reopen_in_a_compact_pane() {
+        let mut document = demo_document(WorldKind::Objects);
+        document.root.nodes.truncate(4);
+        document.root.edges.truncate(3);
+        document.custom_sources.clear();
+        let fixture = fixture(&document);
+        crate::engine_profiles::finish_template(
+            &mut document,
+            crate::engine_profiles::ProfileKind::Neutral,
+            fixture.path(),
+        )
+        .unwrap();
+        let path = fixture.path().join("project.json");
+        crate::project::save(&path, &document).unwrap();
+        let mut editor = Editor::new(document.clone(), path);
+        assert!(editor.load(), "{}", editor.status);
+        let ctx = egui::Context::default();
+        let mut pane = OverviewPane::default();
+        let mut draw = |editor: &mut Editor, events| {
+            panel_frame(&ctx, [390., 360.], events, |ui| {
+                editor.engine_overview_panel(ui, &mut pane)
+            })
+        };
+        click("Alternatives", |events| draw(&mut editor, events));
+        let records = inventory(&mut editor);
+        let ecs = &record(&records, "world.ecs").metadata.label;
+        click(&format!("Use {ecs}"), |events| draw(&mut editor, events));
+        assert_eq!(
+            editor.runtime.as_ref().unwrap().world_kind(),
+            WorldKind::Ecs
+        );
+        assert_eq!(editor.document.root.edges, document.root.edges);
+        assert_eq!(editor.document.module_versions, document.module_versions);
+        assert!(editor.save() && editor.load(), "{}", editor.status);
+        assert!(
+            module_engine_project::EngineProfile::from_document(&editor.document)
+                .unwrap()
+                .has_world_store_binding()
+        );
+        assert!(
+            draw(&mut editor, vec![])
+                .iter()
+                .any(|(text, _)| text.starts_with("Current: world.ecs"))
+        );
+    }
+
+    #[cfg(feature = "verification")]
+    #[test]
+    fn alternatives_open_the_real_pass_and_pose_controls_and_reopen_both_selections() {
+        use crate::post_effect_verification::{EFFECT, install_reference_pass};
+        use module_engine_core::{AuthoredObject, GameProject, MESH_ANIMATION_KEY, WorldObject};
+        use serde_json::json;
+        use std::fs;
+
+        let mut document = crate::host::gpu_document(
+            WorldKind::Objects,
+            module_engine_vulkan::RenderPath::Forward,
+        );
+        install_reference_pass(&mut document).unwrap();
+        let mut game = GameProject::empty();
+        let mut object = AuthoredObject::new(WorldObject {
+            id: 1,
+            parent: None,
+            transform: Default::default(),
+            color: [255; 4],
+        });
+        let model = "assets/models/wave.gltf";
+        object.components.insert("mesh".into(), json!({"path": model,
+            (MESH_ANIMATION_KEY): {"solver": {"id": "animation.gltf", "version": 1}, "settings": {"animation.gltf": {"speed": 1.75}}}
+        }));
+        game.scenes.get_mut("empty").unwrap().objects.push(object);
+        document.game = Some(game);
+        let fixture = fixture(&document);
+        let root = fixture.path();
+        let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/modular-post-effect");
+        fs::create_dir_all(root.join("assets/models")).unwrap();
+        fs::copy(examples.join("wave.gltf"), root.join(model)).unwrap();
+        for package in ["b/1.0.0", "b/2.0.0", "incompatible/1.0.0"] {
+            let dir = root.join("assets/gpu/passes").join(package);
+            fs::create_dir_all(&dir).unwrap();
+            for name in ["pass.json", "effect.hlsl"] {
+                fs::copy(
+                    examples.join("passes").join(package).join(name),
+                    dir.join(name),
+                )
+                .unwrap();
+            }
+        }
+        crate::engine_profiles::finish_template(
+            &mut document,
+            crate::engine_profiles::ProfileKind::Neutral,
+            root,
+        )
+        .unwrap();
+        let path = root.join("project.json");
+        crate::project::save(&path, &document).unwrap();
+        let mut editor = Editor::new(document.clone(), path);
+        assert!(editor.load(), "{}", editor.status);
+        editor.workspace = WorkspaceKind::Engine;
+        editor.playing = false;
+        editor.game_workbench.selected = Some(1);
+        let ctx = egui::Context::default();
+        let mut pane = OverviewPane::default();
+        let mut draw = |editor: &mut Editor, events| {
+            panel_frame(&ctx, [1200., 1300.], events, |ui| {
+                editor.engine_overview_panel(ui, &mut pane)
+            })
+        };
+        click("Alternatives", |events| draw(&mut editor, events));
+        let text = draw(&mut editor, vec![]);
+        for label in ["b 1.0.0", "b 2.0.0", "incompatible 1.0.0"] {
+            assert!(text.iter().any(|(value, _)| value == label), "{label}");
+        }
+        assert!(
+            text.iter().any(
+                |(value, _)| value.starts_with("Unavailable: Input") && value.contains("color")
+            )
+        );
+        let extension = editor
+            .overview
+            .pose
+            .as_ref()
+            .unwrap()
+            .solvers()
+            .find(|solver| solver.id == "animation.bone-sway")
+            .unwrap();
+        assert!(
+            text.iter()
+                .any(|(value, _)| value.contains(extension.id) && value.ends_with("Compatible"))
+        );
+
+        click(&format!("Open pass {EFFECT}"), |events| {
+            draw(&mut editor, events)
+        });
+        editor.apply_overview_navigation();
+        let id = editor.active_window().unwrap();
+        let mut memory = editor.engine_panes.remove(&id).unwrap();
+        assert_eq!(memory.graph_canvas.selected.as_deref(), Some(EFFECT));
+        memory.swap(&mut editor);
+        let graph = editor.graph().clone();
+        let ctx_pass = egui::Context::default();
+        for label in ["Inline HLSL", "b 1.0.0"] {
+            click(label, |events| {
+                panel_frame(&ctx_pass, [760., 800.], events, |ui| {
+                    editor.node_inspector(ui)
+                })
+            });
+        }
+        assert_eq!(editor.graph().edges, graph.edges);
+        let pass = editor
+            .graph()
+            .nodes
+            .iter()
+            .find(|node| node.id == EFFECT)
+            .unwrap();
+        assert_eq!(
+            pass.params["gain"],
+            graph
+                .nodes
+                .iter()
+                .find(|node| node.id == EFFECT)
+                .unwrap()
+                .params["gain"]
+        );
+        assert_eq!(
+            post_effect_packages::binding(pass).unwrap().version,
+            "1.0.0",
+            "{}",
+            editor.status
+        );
+        memory.swap(&mut editor);
+        editor.engine_panes.insert(id, memory);
+
+        click("Open Inspector → Animation", |events| {
+            draw(&mut editor, events)
+        });
+        editor.apply_overview_navigation();
+        assert!(
+            editor
+                .engine_layout
+                .panes()
+                .contains(&(editor.active_window().unwrap(), EditorType::Inspector))
+        );
+        let ctx_pose = egui::Context::default();
+        let default = editor
+            .overview
+            .pose
+            .as_ref()
+            .unwrap()
+            .default_solver()
+            .unwrap();
+        for label in ["Animation", default.label, extension.label] {
+            click(label, |events| {
+                panel_frame(&ctx_pose, [820., 1200.], events, |ui| {
+                    editor.scene_inspector_panel(ui)
+                })
+            });
+        }
+        assert!(editor.save() && editor.load(), "{}", editor.status);
+        let game = editor.document.game.as_ref().unwrap();
+        let binding = &game.scenes["empty"].objects[0].components["mesh"][MESH_ANIMATION_KEY];
+        assert_eq!(binding["solver"], extension.selection());
+        assert_eq!(binding["settings"][default.id]["speed"], 1.75);
+        editor.game_workbench.selected = Some(1);
+        let text = draw(&mut editor, vec![]);
+        assert!(
+            text.iter()
+                .any(|(value, _)| value.ends_with("Current: b 1.0.0"))
+        );
+        assert!(
+            text.iter()
+                .any(|(value, _)| value.ends_with(&format!("Current: {}", extension.label)))
+        );
     }
 
     #[test]

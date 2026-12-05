@@ -150,7 +150,7 @@ pub fn baseline(source: &Path, output: &Path) -> Result<(), String> {
     })).map_err(|error| error.to_string())?).map_err(|error| error.to_string())
 }
 
-fn install_reference_pass(document: &mut GraphDocument) -> Result<(), String> {
+pub(crate) fn install_reference_pass(document: &mut GraphDocument) -> Result<(), String> {
     let graph = document
         .root
         .nodes
