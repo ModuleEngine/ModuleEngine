@@ -84,18 +84,24 @@ impl Graph {
     pub fn execution_eq_with_registry(&self, other: &Self, registry: &ModuleRegistry) -> bool {
         self.edges == other.edges
             && self.nodes.len() == other.nodes.len()
-            && self.nodes.iter().zip(&other.nodes).all(|(left, right)| {
-                left.id == right.id
-                    && left.module == right.module
-                    && params_execution_eq(left, right, registry)
-                    && match (&left.subgraph, &right.subgraph) {
-                        (Some(left), Some(right)) => {
-                            left.execution_eq_with_registry(right, registry)
-                        }
-                        (None, None) => true,
-                        _ => false,
-                    }
-            })
+            && self
+                .nodes
+                .iter()
+                .zip(&other.nodes)
+                .all(|(left, right)| left.execution_eq_with_registry(right, registry))
+    }
+}
+
+impl Node {
+    pub fn execution_eq_with_registry(&self, other: &Self, registry: &ModuleRegistry) -> bool {
+        self.id == other.id
+            && self.module == other.module
+            && params_execution_eq(self, other, registry)
+            && match (&self.subgraph, &other.subgraph) {
+                (Some(left), Some(right)) => left.execution_eq_with_registry(right, registry),
+                (None, None) => true,
+                _ => false,
+            }
     }
 }
 
