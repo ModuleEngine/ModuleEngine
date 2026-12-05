@@ -5872,13 +5872,15 @@ mod tests {
                 editor.document.clone(),
                 composition.clone(),
                 options("world"),
+                None,
             )
             .unwrap();
             assert_eq!(host.session.world_kind(), target);
             let failure = GameHost::build(
                 editor.document.clone(),
-                composition,
+                composition.clone(),
                 options("disconnected"),
+                None,
             )
             .err()
             .expect("the explicit binding may not use another world");
@@ -5888,6 +5890,41 @@ mod tests {
             );
             let passed = std::fs::read(&path).unwrap();
             assert_eq!(project::read(&path).unwrap(), editor.document);
+            let published =
+                crate::engine_profiles::update_contracts(&editor.document, root).unwrap();
+            assert!(
+                module_engine_project::EngineProfile::from_document(&published)
+                    .unwrap()
+                    .has_world_store_binding()
+            );
+            assert_eq!(
+                crate::game_host::selected_world_kind(&published, &composition.modules).unwrap(),
+                target
+            );
+
+            let profile =
+                module_engine_project::EngineProfile::from_document(&editor.document).unwrap();
+            let inactive = composition.modules.world_module_for_kind(initial).unwrap();
+            editor
+                .document
+                .module_versions
+                .insert(inactive.into(), "unavailable-version".into());
+            composition
+                .capture_lock(
+                    &editor.document,
+                    profile.identity,
+                    editor.document.engine_lock.as_ref().unwrap().sdk.clone(),
+                )
+                .unwrap()
+                .apply_to(&mut editor.document);
+            let conflicting = editor.document.clone();
+            editor.switch_world(initial);
+            assert!(editor.status.contains(&format!(
+                "Required module '{inactive}' pins 'unavailable-version'"
+            )));
+            assert_eq!(editor.document, conflicting);
+            assert_eq!(editor.runtime.as_ref().unwrap().world_kind(), target);
+            assert_eq!(std::fs::read(&path).unwrap(), passed);
             if let Some(output) = std::env::var_os("MODULE_ENGINE_WORLD_BINDING_EVIDENCE") {
                 let folder = PathBuf::from(output).join(format!("{initial:?}-to-{target:?}"));
                 std::fs::create_dir_all(&folder).unwrap();
@@ -5895,6 +5932,52 @@ mod tests {
                 std::fs::write(folder.join("bound.json"), &passed).unwrap();
                 std::fs::write(folder.join("headless-rejected.txt"), &failure).unwrap();
             }
+        }
+    }
+
+    #[test]
+    fn world_binding_archived_profile_preserves_author_bytes() {
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/modular-animation/p0");
+        let original = std::fs::read(source.join("project.json")).unwrap();
+        let authored: GraphDocument = serde_json::from_slice(&original).unwrap();
+        let (fixture, _) = isolated_editor(demo_document(WorldKind::Ecs));
+        let root = fixture.path();
+        let path = root.join("project.json");
+        std::fs::write(&path, &original).unwrap();
+        let game = authored.game.as_ref().unwrap();
+        let scenes: Vec<_> = game
+            .scene_assets
+            .values()
+            .map(|binding| {
+                let relative = Path::new(&binding.path);
+                let dest = root.join(relative);
+                let bytes = std::fs::read(source.join(relative)).unwrap();
+                std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+                std::fs::write(&dest, &bytes).unwrap();
+                (dest, bytes)
+            })
+            .collect();
+        let loaded = project::read_with_source_state(&path).unwrap();
+        assert!(
+            !module_engine_project::EngineProfile::from_document(&loaded.document)
+                .unwrap()
+                .has_world_store_binding()
+        );
+        project::save_with_source_state(&path, &loaded.document, &loaded.files).unwrap();
+        let reopened = project::read(&path).unwrap();
+        assert_eq!(reopened.engine_lock, authored.engine_lock);
+        assert_eq!(reopened.module_versions, authored.module_versions);
+        let saved = std::fs::read(&path).unwrap();
+        assert_eq!(saved, original);
+        for (file, bytes) in scenes {
+            assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        }
+        if let Some(output) = std::env::var_os("MODULE_ENGINE_WORLD_BINDING_EVIDENCE") {
+            let folder = PathBuf::from(output).join("archived-format-4");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("before.json"), original).unwrap();
+            std::fs::write(folder.join("after.json"), saved).unwrap();
         }
     }
     #[test]
