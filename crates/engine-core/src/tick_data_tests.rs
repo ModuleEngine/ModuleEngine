@@ -369,3 +369,218 @@ fn replacement_initialization_sees_prior_native_flush_and_following_native_sees_
         .unwrap();
     assert_eq!(game.module_data["counter"], json!([0, 1, 2, 3, 4, 5]));
 }
+
+mod module_boundary_bench {
+    //! Paired executor measurements of portable and typed module data.
+
+    use crate::{
+        Camera, EcsWorld, ExecutableSystem, ExecutionGraph, GameContribution, GameEvent, GameInput,
+        GameState, SessionControl, SystemContext, SystemDescriptor, SystemExecutor, SystemNode,
+        SystemRegistry, SystemStage,
+    };
+    use serde::{Deserialize, Serialize};
+    use serde_json::Value;
+    use std::{collections::BTreeMap, time::Instant};
+
+    const MODULE: &str = "benchmark.counter";
+    const DATA: &str = "counters";
+    const LANES: usize = 8;
+    const WARMUP_TICKS: usize = 64;
+    const TICKS_PER_SAMPLE: usize = 128;
+    const SAMPLES: usize = 10;
+    const DT: f32 = 1. / 60.;
+
+    #[derive(Serialize, Deserialize)]
+    struct Counters([u64; LANES]);
+
+    impl Counters {
+        fn advance(&mut self) {
+            for value in &mut self.0 {
+                *value += 1;
+            }
+        }
+    }
+
+    fn read_counters(game: &GameState) -> Result<Counters, String> {
+        serde_json::from_value(game.module_data[DATA].clone()).map_err(|error| error.to_string())
+    }
+
+    fn write_counters(counters: Counters, game: &mut GameState) -> Result<(), String> {
+        let envelope = serde_json::to_value(counters).map_err(|error| error.to_string())?;
+        game.module_data.insert(DATA.into(), envelope);
+        Ok(())
+    }
+
+    struct JsonCounter;
+
+    impl ExecutableSystem for JsonCounter {
+        fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
+            let mut counters = read_counters(ctx.game)?;
+            counters.advance();
+            write_counters(counters, ctx.game)
+        }
+    }
+
+    struct TypedCounter;
+
+    impl ExecutableSystem for TypedCounter {
+        fn tick_data_contribution(&self) -> Option<&str> {
+            Some(MODULE)
+        }
+
+        fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
+            ctx.with_tick_data::<Counters, _>(|_, counters| {
+                counters.advance();
+                Ok(())
+            })
+            .expect("registered counter tick data")
+        }
+    }
+
+    struct Probe {
+        executor: SystemExecutor,
+        game: GameState,
+        events: Vec<GameEvent>,
+    }
+
+    impl Probe {
+        fn new(graph: &ExecutionGraph, typed: bool) -> Self {
+            let mut registry = SystemRegistry::default();
+            registry
+                .register(
+                    SystemDescriptor {
+                        id: MODULE.into(),
+                        state_schema: "1".into(),
+                        components: vec![],
+                        ports: vec![],
+                        requires: vec![],
+                    },
+                    move |_| -> Result<Box<dyn ExecutableSystem>, String> {
+                        if typed {
+                            Ok(Box::new(TypedCounter))
+                        } else {
+                            Ok(Box::new(JsonCounter))
+                        }
+                    },
+                )
+                .unwrap();
+            registry
+                .register_game_contribution(GameContribution {
+                    id: MODULE.into(),
+                    activation_modules: [MODULE.into()].into(),
+                    begin_tick: |_| Ok(()),
+                    initial_camera: |_| Camera::default(),
+                    follow_target: |_| None,
+                    decorate_snapshot: |_, _| {},
+                    script_input: |_| Value::Null,
+                    validate_event: |_| Ok(()),
+                    validate_state: |_| Ok(()),
+                    service_requests: |_| Ok(vec![]),
+                    diagnostics: |_| Value::Null,
+                })
+                .unwrap();
+            if typed {
+                registry
+                    .register_tick_data(MODULE, read_counters, write_counters)
+                    .unwrap();
+            }
+            let mut game = GameState {
+                scene: "counter".into(),
+                tick: 0,
+                time: 0.,
+                world: EcsWorld::from_entities(vec![]).unwrap(),
+                module_data: BTreeMap::new(),
+                control: SessionControl::default(),
+            };
+            write_counters(Counters([0; LANES]), &mut game).unwrap();
+            Self {
+                executor: SystemExecutor::new(graph, &registry).unwrap(),
+                game,
+                events: vec![],
+            }
+        }
+
+        fn run(&mut self, input: &GameInput, ticks: usize) {
+            for _ in 0..ticks {
+                self.executor
+                    .step(&mut self.game, input, DT, &mut self.events)
+                    .unwrap();
+            }
+        }
+
+        fn sample(&mut self, input: &GameInput) -> f64 {
+            let start = Instant::now();
+            self.run(input, TICKS_PER_SAMPLE);
+            start.elapsed().as_secs_f64() * 1e6 / TICKS_PER_SAMPLE as f64
+        }
+
+        fn assert_counters(&self, expected: u64) {
+            assert_eq!(read_counters(&self.game).unwrap().0, [expected; LANES]);
+            assert!(self.events.is_empty());
+        }
+    }
+
+    fn report(nodes: usize, path: &str, mut samples: [f64; SAMPLES]) {
+        samples.sort_by(f64::total_cmp);
+        let middle = SAMPLES / 2;
+        let median = (samples[middle - 1] + samples[middle]) * 0.5;
+        let [min, max] = [samples[0], samples[SAMPLES - 1]];
+        for (metric, value) in [("min", min), ("median", median), ("max", max)] {
+            println!(
+                "MODULEENGINE_PERF\tmodule-boundary-tick-cost\t{nodes}n/{path}/{metric}_us\t{value:.6}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "Release timing on an uncontended stand; use perf-cpu-module-boundary"]
+    fn module_boundary_tick_cost() {
+        let input = GameInput::default();
+        for nodes in [8, 64, 512] {
+            let graph = ExecutionGraph {
+                resources: vec![],
+                stages: vec![SystemStage {
+                    name: "Counters".into(),
+                    nodes: (0..nodes)
+                        .map(|index| SystemNode {
+                            id: format!("counter-{index}"),
+                            module: MODULE.into(),
+                            params: Value::Null,
+                            bindings: BTreeMap::new(),
+                            after: vec![],
+                        })
+                        .collect(),
+                }],
+            };
+            let mut json = Probe::new(&graph, false);
+            let mut typed = Probe::new(&graph, true);
+            json.run(&input, WARMUP_TICKS);
+            typed.run(&input, WARMUP_TICKS);
+            json.assert_counters((nodes * WARMUP_TICKS) as u64);
+            typed.assert_counters((nodes * WARMUP_TICKS) as u64);
+            let mut json_samples = [0.; SAMPLES];
+            let mut typed_samples = [0.; SAMPLES];
+            for round in 0..SAMPLES {
+                let (json_us, typed_us) = if round % 2 == 0 {
+                    let json_us = json.sample(&input);
+                    (json_us, typed.sample(&input))
+                } else {
+                    let typed_us = typed.sample(&input);
+                    (json.sample(&input), typed_us)
+                };
+                let expected = (nodes * (WARMUP_TICKS + (round + 1) * TICKS_PER_SAMPLE)) as u64;
+                json.assert_counters(expected);
+                typed.assert_counters(expected);
+                assert_eq!(json.game.module_data, typed.game.module_data);
+                json_samples[round] = json_us;
+                typed_samples[round] = typed_us;
+                println!(
+                    "boundary sample: nodes={nodes} round={} json_us={json_us:.6} typed_us={typed_us:.6}",
+                    round + 1
+                );
+            }
+            report(nodes, "json", json_samples);
+            report(nodes, "typed", typed_samples);
+        }
+    }
+}

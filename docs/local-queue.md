@@ -73,6 +73,7 @@ Windows permissions as its daemon.
 | mf-arpg-frame-contracts | gpu | Core and ARPG contracts plus a headless Custom Rust/Rapier bridge with a portable control and late rollback/retry. |
 | world-selection | gpu | Registry world selection in the Host and Editor, including saved Objects and ECS examples and Scene/Play with a registered provider. |
 | perf-cpu | gpu | Single native Release CPU timing profile with a verification report and raw metrics. |
+| perf-cpu-module-boundary | gpu | [Neutral module-boundary measurement](verification.md#perf-cpu-module-boundary) with stand information and the verification report. |
 | script-runtime | gpu | Real Custom worker and Editor compatibility, presentation/rollback, and sealed Team authoring policy. |
 | mf25-script-cpu | gpu | Paired `perf-cpu-custom` comparison against the MF-2.5 measurement commit before runtime selection moved to the registry. |
 | perf-cpu-aa | gpu | Standard profile followed by an A/A control using one set of test executables. |

@@ -84,9 +84,8 @@ def load_registry(path):
             if (step["kind"] != "tests" or not step.get("exact") or not step.get("release")
                     or not isinstance(metrics, dict) or not metrics
                     or not all(re.fullmatch(r"[a-z0-9_/-]+_(?:us|ms)", name)
-                               and mode in ("blocking", "tracked") for name, mode in metrics.items())
-                    or "blocking" not in metrics.values()):
-                raise VerificationError("Performance metrics require an exact Release test and named timing gates")
+                               and mode in ("blocking", "tracked") for name, mode in metrics.items())):
+                raise VerificationError("Performance metrics require an exact Release test and named timings")
     profiles = data.get("profiles")
     if not isinstance(profiles, dict) or not profiles:
         raise VerificationError("Invalid verification profiles")

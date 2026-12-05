@@ -77,6 +77,7 @@ checkout. Сначала закоммитьте необходимые исхо�
 | mf-arpg-frame-contracts | gpu | Контракты Core и ARPG, headless-проверка связки Custom Rust и Rapier с переносимым контролем, поздним откатом и повтором. |
 | world-selection | gpu | Выбор мира в Host и Editor через реестр, включая сохранённые примеры Objects и ECS и запуск Scene/Play с зарегистрированным провайдером. |
 | perf-cpu | gpu | Один запуск нативного Release-профиля CPU со штатным отчётом и исходными измерениями. |
+| perf-cpu-module-boundary | gpu | [Замер на нейтральных узлах](verification.md#perf-cpu-module-boundary) с данными стенда и штатным отчётом. |
 | script-runtime | gpu | Совместимость настоящего Custom worker и Editor, представление и откат, запечатанные права авторства Team. |
 | mf25-script-cpu | gpu | Парный `perf-cpu-custom` с измерительным коммитом MF-2.5 до переноса выбора runtime в реестр. |
 | perf-cpu-aa | gpu | Штатный профиль и контроль A/A на одном наборе тестовых EXE. |

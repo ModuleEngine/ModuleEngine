@@ -298,6 +298,15 @@
     "snapshot_artifacts": ["outputs/verification"],
     "steps": [["python", "-B", "scripts/verify.py", "--profile", "perf-cpu"]]
   },
+  "perf-cpu-module-boundary": {
+    "group": "gpu",
+    "timeout_seconds": 3600,
+    "artifacts": ["machine.txt"],
+    "steps": [
+      ["pwsh", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true; Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors | Format-List | Out-String | Set-Content -LiteralPath '{artifacts}/machine.txt'; powercfg /getactivescheme | Add-Content -LiteralPath '{artifacts}/machine.txt'; rustc -vV | Add-Content -LiteralPath '{artifacts}/machine.txt'"],
+      ["python", "-B", "scripts/verify.py", "--profile", "perf-cpu-module-boundary", "--output-root", "{artifacts}/module-boundary"]
+    ]
+  },
   "perf-cpu-aa": {
     "group": "gpu",
     "timeout_seconds": 4500,
