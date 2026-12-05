@@ -63,16 +63,24 @@ fn validate_host_contracts(
     render: &RenderMode,
 ) -> Result<(), String> {
     let sdk = SdkIdentity::current();
-    if document.engine_profile.is_some() {
-        module_engine_project::EngineProfile::from_document(document)?.validate_with_sdk(
-            document,
-            composition,
-            Some(&sdk),
-        )?;
+    let bound_world = if document.engine_profile.is_some() {
+        let profile = module_engine_project::EngineProfile::from_document(document)?;
+        profile.validate_with_sdk(document, composition, Some(&sdk))?;
+        profile.has_world_store_binding()
     } else {
         composition.validate_lock(document, Some(&sdk))?;
-    }
+        false
+    };
     if let RenderMode::Headless { world_node } = render {
+        if bound_world {
+            let selected = composition.modules.render_route(document)?.world;
+            if selected.id != *world_node {
+                return Err(format!(
+                    "World input {WORLD_STORE_CONTRACT} is connected to '{}', not '{world_node}'",
+                    selected.id
+                ));
+            }
+        }
         let world = composition.modules.world_node(document, world_node)?;
         let activity = composition.activity(document)?;
         if !activity.modules.contains(&world.module) {

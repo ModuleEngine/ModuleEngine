@@ -139,6 +139,11 @@ fn apply_legacy_world_selection(
     if kind == WorldKind::Custom {
         return Ok(());
     }
+    if document.engine_profile.is_some()
+        && module_engine_project::EngineProfile::from_document(document)?.has_world_store_binding()
+    {
+        return Ok(());
+    }
     let world = modules.render_route(document)?.world;
     let current_kind = modules
         .world_metadata(&world.module)
