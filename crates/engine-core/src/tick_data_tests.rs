@@ -370,6 +370,7 @@ fn replacement_initialization_sees_prior_native_flush_and_following_native_sees_
     assert_eq!(game.module_data["counter"], json!([0, 1, 2, 3, 4, 5]));
 }
 
+#[cfg(not(debug_assertions))]
 mod module_boundary_bench {
     //! Paired executor measurements of portable and typed module data.
 
