@@ -421,8 +421,6 @@ against that ref and records the patch, measured source inventories and
 tooling SHA separately from the two runtime commits. See the
 [local Windows queue](local-queue.md) for the preserved MF-3b comparison.
 
-<a id="legacy-и-performance"></a>
-
 <a id="perf-cpu-module-boundary"></a>
 
 ### Module data boundary
@@ -473,6 +471,8 @@ showed the same ordering at each workload. The typed route took more time at
 transaction and the conversions at its boundaries. Raw batches, the verifier
 result, machine settings and the exact executable are preserved with the
 Pueue report.
+
+<a id="legacy-и-performance"></a>
 
 ## Legacy and Performance
 
