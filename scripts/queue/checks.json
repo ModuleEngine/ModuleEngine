@@ -109,7 +109,9 @@
     "timeout_seconds": 5400,
     "render": "offscreen",
     "steps": [
-      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "app::engine_overview::tests::", "--", "--nocapture", "--test-threads=1"]
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "app::engine_overview::tests::", "--", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "app::render_settings_ui::tests::", "--", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "app::tests::file_apply_module_bindings_", "--", "--nocapture", "--test-threads=1"]
     ]
   },
   "software3d-parity": {

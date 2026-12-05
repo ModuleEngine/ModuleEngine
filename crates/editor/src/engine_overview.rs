@@ -299,7 +299,7 @@ impl Editor {
                 .iter()
                 .any(|r| CapabilityKey::from(r) == *key && r.metadata.owner == pane.owner)
         }) {
-            let active = super::active_renderer_node(&self.document);
+            let active = super::registered_renderer(&self.document, &self.registry);
             pane.selected = inventory
                 .records
                 .iter()
@@ -654,7 +654,7 @@ impl Editor {
 
     fn overview_render_alternatives(&mut self, ui: &mut egui::Ui, inventory: &CapabilityInventory) {
         super::editor_ui::section(ui, "Renderer");
-        let selected = super::active_renderer_node(&self.document);
+        let selected = super::registered_renderer(&self.document, &self.registry);
         ui.label(selected.map_or_else(
             || "No unique renderer is connected.".into(),
             |node| format!("Current: {} · {}", node.module, node.id),
@@ -708,7 +708,7 @@ impl Editor {
     fn overview_post_effect_alternatives(&mut self, ui: &mut egui::Ui) {
         super::editor_ui::section(ui, "Post-effect packages");
         let mut passes = vec![];
-        if let Some(renderer) = super::active_vulkan_node(&self.document)
+        if let Some(renderer) = super::registered_vulkan_renderer(&self.document, &self.registry)
             && let Some(graph) = renderer.subgraph.as_deref()
         {
             for node in graph
@@ -779,11 +779,11 @@ impl Editor {
         {
             Ok(Some(pose)) => {
                 if let Some(model) = pose.model {
-                    ui.label(format!(
-                        "{} · Current: {}",
-                        pose.object,
-                        pose.selected.map_or("Off", |solver| solver.label)
-                    ));
+                    let current = pose.selected.map_or_else(
+                        || "Off".into(),
+                        |solver| format!("{} ({})", solver.label, solver.id),
+                    );
+                    ui.label(format!("{} · Current: {current}", pose.object));
                     ui.small("Off · Rest pose");
                     self.overview_route(
                         ui,
@@ -892,8 +892,9 @@ impl Editor {
                         }
                     }
                     if instances.is_empty() || record.metadata.kind != CapabilityKind::Renderer {
-                        if let Some(renderer) = super::active_vulkan_node(&self.document)
-                            .filter(|n| n.subgraph.is_some())
+                        if let Some(renderer) =
+                            super::registered_vulkan_renderer(&self.document, &self.registry)
+                                .filter(|n| n.subgraph.is_some())
                         {
                             add(
                                 "Open active render graph".into(),
@@ -1276,6 +1277,62 @@ mod tests {
         );
     }
 
+    #[test]
+    fn alternatives_follow_a_registered_viewport_alias() {
+        let document = crate::host::gpu_document(
+            WorldKind::Objects,
+            module_engine_vulkan::RenderPath::Forward,
+        );
+        let fixture = fixture(&document);
+        let mut editor = Editor::new(document, fixture.path().join("project.json"));
+        let mut viewport = editor
+            .registry
+            .descriptor("viewport.output")
+            .unwrap()
+            .clone();
+        viewport.id = "fixture.present-frame".into();
+        editor.registry.register_module(viewport).unwrap();
+        editor
+            .document
+            .root
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == "viewport")
+            .unwrap()
+            .module = "fixture.present-frame".into();
+        let inventory = inventory(&mut editor);
+        let ctx = egui::Context::default();
+        let view = |editor: &mut Editor| {
+            panel_frame(&ctx, [1000., 500.], vec![], |ui| {
+                editor.overview_render_alternatives(ui, &inventory)
+            })
+        };
+        assert!(
+            view(&mut editor)
+                .iter()
+                .any(|(text, _)| text == "Current: render.vulkan · renderer")
+        );
+        assert!(
+            super::super::registered_vulkan_renderer(&editor.document, &editor.registry).is_some()
+        );
+        let edge = editor
+            .document
+            .root
+            .edges
+            .iter_mut()
+            .find(|edge| edge.to_node == "viewport")
+            .unwrap();
+        edge.from_node = "world".into();
+        assert!(
+            view(&mut editor)
+                .iter()
+                .any(|(text, _)| text == "No unique renderer is connected.")
+        );
+        assert!(
+            super::super::registered_vulkan_renderer(&editor.document, &editor.registry).is_none()
+        );
+    }
+
     #[cfg(feature = "verification")]
     #[test]
     fn alternatives_open_the_real_pass_and_pose_controls_and_reopen_both_selections() {
@@ -1301,7 +1358,10 @@ mod tests {
         object.name = AuthoredName::Text("Wave".into());
         let model = "assets/models/wave.gltf";
         object.components.insert("mesh".into(), json!({"path": model,
-            (MESH_ANIMATION_KEY): {"solver": {"id": "animation.gltf", "version": 1}, "settings": {"animation.gltf": {"speed": 1.75}}}
+            (MESH_ANIMATION_KEY): {"solver": {"id": "animation.gltf", "version": 1}, "settings": {
+                "animation.gltf": {"speed": 1.75},
+                "animation.bone-sway": {"bone": "Right arm", "amplitude_degrees": 70.0}
+            }}
         }));
         game.scenes.get_mut("empty").unwrap().objects.push(object);
         document.game = Some(game);
@@ -1465,9 +1525,25 @@ mod tests {
             text.iter()
                 .any(|(value, _)| value.ends_with("Current: b 1.0.0"))
         );
-        assert!(
-            text.iter()
-                .any(|(value, _)| value.ends_with(&format!("Current: {}", extension.label)))
+        assert!(text.iter().any(|(value, _)| {
+            value.ends_with(&format!("Current: {} ({})", extension.label, extension.id))
+        }));
+        let reopened_graph =
+            super::super::registered_vulkan_renderer(&editor.document, &editor.registry)
+                .unwrap()
+                .subgraph
+                .as_deref()
+                .unwrap();
+        assert_eq!(reopened_graph.edges, graph.edges);
+        let reopened_pass = reopened_graph
+            .nodes
+            .iter()
+            .find(|node| node.id == EFFECT)
+            .unwrap();
+        let source = reopened_pass.params["source_id"].as_str().unwrap();
+        assert_eq!(
+            editor.document.shader_sources[source],
+            fs::read_to_string(root.join("assets/gpu/passes/b/1.0.0/effect.hlsl")).unwrap()
         );
         let distribution = editor.distribution.as_ref().unwrap();
         let compiler = distribution.compile_root().unwrap();
@@ -1479,12 +1555,31 @@ mod tests {
             WorldKind::Objects,
         )
         .unwrap();
+        host.set_detailed_stats(true);
+        let geometry = |host: &mut module_engine_host::GameHost| {
+            let snapshot = host.author_snapshot().unwrap();
+            super::super::animation_verification::geometry_digest(
+                snapshot
+                    .items
+                    .iter()
+                    .filter(|item| item.id == 1)
+                    .map(|item| (&item.mesh, item.model)),
+            )
+            .unwrap()
+        };
+        let rest = geometry(&mut host);
         for _ in 0..3 {
             host.step(1. / 60., &GameInput::default()).unwrap();
         }
+        let posed = geometry(&mut host);
+        assert_ne!(posed, rest);
         let frame = host.render(192, 108).unwrap();
         assert!(frame.is_valid());
         assert_eq!(frame.stats.visible_objects, 1);
+        println!(
+            "Reopened B 1.0.0 and {}: {:?}, pose {rest} → {posed}",
+            extension.id, host.device
+        );
     }
 
     #[test]
