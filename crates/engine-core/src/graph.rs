@@ -84,18 +84,24 @@ impl Graph {
     pub fn execution_eq_with_registry(&self, other: &Self, registry: &ModuleRegistry) -> bool {
         self.edges == other.edges
             && self.nodes.len() == other.nodes.len()
-            && self.nodes.iter().zip(&other.nodes).all(|(left, right)| {
-                left.id == right.id
-                    && left.module == right.module
-                    && params_execution_eq(left, right, registry)
-                    && match (&left.subgraph, &right.subgraph) {
-                        (Some(left), Some(right)) => {
-                            left.execution_eq_with_registry(right, registry)
-                        }
-                        (None, None) => true,
-                        _ => false,
-                    }
-            })
+            && self
+                .nodes
+                .iter()
+                .zip(&other.nodes)
+                .all(|(left, right)| left.execution_eq_with_registry(right, registry))
+    }
+}
+
+impl Node {
+    pub fn execution_eq_with_registry(&self, other: &Self, registry: &ModuleRegistry) -> bool {
+        self.id == other.id
+            && self.module == other.module
+            && params_execution_eq(self, other, registry)
+            && match (&self.subgraph, &other.subgraph) {
+                (Some(left), Some(right)) => left.execution_eq_with_registry(right, registry),
+                (None, None) => true,
+                _ => false,
+            }
     }
 }
 
@@ -213,37 +219,7 @@ pub fn validate_graph(document: &GraphDocument, registry: &ModuleRegistry) -> Ve
         }
     }
     validate_scope(&document.root, registry, "", None, &mut result);
-    let mut source_modes = BTreeMap::new();
-    for node in &document.root.nodes {
-        if let Some(mode) = registry.script_mode(&node.module) {
-            let key = node.params.get("source_id").and_then(Value::as_str);
-            if let Some(key) = key
-                && let Some(previous) = source_modes.insert(key, mode)
-                && previous != mode
-            {
-                emit(
-                    &mut result,
-                    Severity::Error,
-                    Some(node.id.clone()),
-                    format!(
-                        "Rust source '{key}' cannot share speed and update modes; use separate source IDs"
-                    ),
-                );
-            }
-            if key.is_none()
-                || !document
-                    .custom_sources
-                    .contains_key(key.unwrap_or_default())
-            {
-                emit(
-                    &mut result,
-                    Severity::Error,
-                    Some(node.id.clone()),
-                    "Custom node needs source_id referring to custom_sources".into(),
-                );
-            }
-        }
-    }
+    result.extend(root_script_binding_errors(document, registry));
     // Report disconnected nodes rather than executing unrelated fragments.
     let outputs: Vec<_> = document
         .root
@@ -276,6 +252,48 @@ pub fn validate_graph(document: &GraphDocument, registry: &ModuleRegistry) -> Ve
         }
     }
     result
+}
+
+/// Check the authored source inputs shared by the graph editor and Runtime.
+pub fn root_script_binding_errors(
+    document: &GraphDocument,
+    registry: &ModuleRegistry,
+) -> Vec<Diagnostic> {
+    let mut errors = Vec::new();
+    let mut source_modes = BTreeMap::new();
+    for node in &document.root.nodes {
+        let Some(mode) = registry.script_mode(&node.module) else {
+            continue;
+        };
+        let source = node.params.get("source_id").and_then(Value::as_str);
+        if let Some(source) = source
+            && let Some(previous) = source_modes.insert(source, mode)
+            && previous != mode
+        {
+            emit(
+                &mut errors,
+                Severity::Error,
+                Some(node.id.clone()),
+                format!(
+                    "Input '{}.source_id': Rust source '{source}' cannot share speed and update modes; use separate source IDs",
+                    node.id
+                ),
+            );
+        }
+        if source.is_none_or(|source| !document.custom_sources.contains_key(source)) {
+            let source = source.map_or_else(
+                || "a source ID is required".into(),
+                |id| format!("Rust source '{id}' is missing"),
+            );
+            emit(
+                &mut errors,
+                Severity::Error,
+                Some(node.id.clone()),
+                format!("Input '{}.source_id': {source}", node.id),
+            );
+        }
+    }
+    errors
 }
 
 fn emit(out: &mut Vec<Diagnostic>, severity: Severity, node: Option<String>, message: String) {

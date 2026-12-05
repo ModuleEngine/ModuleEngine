@@ -4053,7 +4053,7 @@ fn default_system_params(modules: &ModuleRegistry, module: &str, source: Option<
 }
 
 /// Validate the source binding before committing even a deferred Apply.
-fn validate_update_sources(
+pub(super) fn validate_update_sources(
     execution: &ExecutionGraph,
     modules: &ModuleRegistry,
     sources: &std::collections::BTreeMap<String, String>,

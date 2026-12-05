@@ -92,6 +92,18 @@
       ["pwsh", "-NoProfile", "-NonInteractive", "-Command", "$env:MODULE_ENGINE_WORLD_BINDING_EVIDENCE = '{artifacts}/world-bindings'; cargo test --offline --locked --release --target x86_64-pc-windows-msvc -p module-engine-editor --features verification --bin module-engine-editor app::tests::world_binding_ -- --nocapture --test-threads=1; exit $LASTEXITCODE"]
     ]
   },
+  "module-binding-validation": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "render": "offscreen",
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "app::tests::file_apply_module_bindings_", "--", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-core", "systems::tests::the_schedule_selects_one_compatible_physics_provider", "--", "--exact"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-host", "preferences_require_stable_identity_and_never_share_gameplay_storage_slot"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/verify-post-effect.ps1", "-Target", "x86_64-pc-windows-msvc", "-Output", "outputs/verification/mf42-post-effect-pose"]
+    ]
+  },
   "software3d-parity": {
     "group": "gpu",
     "timeout_seconds": 3600,

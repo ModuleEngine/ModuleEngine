@@ -156,6 +156,28 @@ fn check_ports(
     Ok(())
 }
 
+pub(super) fn validate_bound_ports(
+    document: &module_engine_core::GraphDocument,
+) -> Result<(), String> {
+    let Some(graph) =
+        active_vulkan_node(document).and_then(|renderer| renderer.subgraph.as_deref())
+    else {
+        return Ok(());
+    };
+    for node in &graph.nodes {
+        if node.module == "gpu.custom" && node.params.get(POST_EFFECT_PACKAGE_BINDING).is_some() {
+            let manifest = gpu_node_manifest(node).ok_or_else(|| {
+                format!(
+                    "Pass '{}': Input 'color' requires a valid post-effect manifest",
+                    node.id
+                )
+            })?;
+            check_contract(&manifest).map_err(|error| format!("Pass '{}': {error}", node.id))?;
+        }
+    }
+    Ok(())
+}
+
 fn check_contract(manifest: &PassManifest) -> Result<(), String> {
     let expected = custom_compute_manifest();
     check_ports("Input", &expected.inputs, &manifest.inputs)?;

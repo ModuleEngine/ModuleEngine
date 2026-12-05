@@ -379,7 +379,10 @@ mod tests {
         game.player_preferences = Some(PlayerPreferencesConfig {
             namespace: "sample/game-a".into(),
         });
-        assert!(registry.preferences_request(&game).is_err());
+        assert_eq!(
+            registry.preferences_request(&game).unwrap_err(),
+            "Input 'player_preferences' requires an installed preferences.storage@1 provider"
+        );
         assert!(
             super::super::preference_requests(&game, &[], &registry, false)
                 .unwrap()
