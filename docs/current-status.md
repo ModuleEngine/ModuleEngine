@@ -21,6 +21,8 @@ Editor and Player use the shared Vulkan shell. The root and detached windows pre
 
 ## Implemented
 
+- **Implementation choice.** In checked Full, [Engine Overview](engine-overview.md#alternatives) lists world and renderer options, post-effect package versions, and pose providers for the selected model. The connected world switches in the catalog. Graph and Inspector remain the authoring tools for post effects and pose providers.
+
 - **Editor.** Full with verified sources can change Engine and Project. Team freezes the architecture and allows only the exposed Project changes. Scene, Hierarchy, Inspector and Assets edit the authored project. Game runs a separate Play copy. See [editor workflow](editor-workflow.md) and [distribution](distribution.md).
 - **Mesh shader experiment.** On the fixed S5 view, the original Tier B prototype reduced the median run mean GPU graph time from 4.552 to 2.461 ms. Meshlet preparation took 15.93 seconds. R2.4 is the production path. See the [source-bound comparison](r81-s5-meshlets.md#r81-result) and [decision](decisions.md#r81-meshlet-prototype).
 - **Vulkan editor prototype.** Both painters drew the Editor root on an R2 device and met the timing and text criteria at native 100% and 150% DPI on the Windows reference machine. The R3.2 shell starts with the library painter. See the [measurements and captures](editor-vulkan-spike.md#r31-results).

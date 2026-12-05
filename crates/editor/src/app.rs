@@ -1289,7 +1289,7 @@ impl Editor {
         if changed_graph {
             self.registry
                 .validate_connected_render_bindings(candidate)?;
-            post_effect_packages::validate_bound_ports(candidate)?;
+            post_effect_packages::validate_bound_ports(candidate, &self.registry)?;
             if let Ok(route) = self.registry.render_route(candidate)
                 && self
                     .registry
@@ -3332,11 +3332,29 @@ pub fn configure_style(ctx: &egui::Context) {
 /// Global render settings address the renderer wired to the active viewport.
 /// An unused alternative renderer may reuse local pass IDs without owning them.
 fn active_renderer_node(document: &GraphDocument) -> Option<&module_engine_core::Node> {
+    renderer_connected_to_viewport(document, |id| id == "viewport.output")
+}
+
+fn registered_renderer<'a>(
+    document: &'a GraphDocument,
+    registry: &ModuleRegistry,
+) -> Option<&'a module_engine_core::Node> {
+    // Rendering controls can describe a wired frame while the rest of the graph is being edited.
+    renderer_connected_to_viewport(document, |id| {
+        registry.has_role(id, ModuleRole::ViewportOutput)
+    })
+    .filter(|node| registry.is_renderer(&node.module))
+}
+
+fn renderer_connected_to_viewport(
+    document: &GraphDocument,
+    is_viewport: impl Fn(&str) -> bool,
+) -> Option<&module_engine_core::Node> {
     let mut outputs = document
         .root
         .nodes
         .iter()
-        .filter(|node| node.module == "viewport.output");
+        .filter(|node| is_viewport(&node.module));
     let output = outputs.next()?;
     if outputs.next().is_some() {
         return None;
@@ -3347,18 +3365,27 @@ fn active_renderer_node(document: &GraphDocument) -> Option<&module_engine_core:
         .iter()
         .filter(|edge| edge.to_node == output.id && edge.to_port == "frame");
     let source = sources.next()?;
-    if sources.next().is_some() {
+    if source.from_port != "frame" || sources.next().is_some() {
         return None;
     }
-    document
+    let mut matches = document
         .root
         .nodes
         .iter()
-        .find(|node| node.id == source.from_node)
+        .filter(|node| node.id == source.from_node);
+    let renderer = matches.next()?;
+    matches.next().is_none().then_some(renderer)
 }
 
 fn active_vulkan_node(document: &GraphDocument) -> Option<&module_engine_core::Node> {
     active_renderer_node(document).filter(|node| node.module == "render.vulkan")
+}
+
+fn registered_vulkan_renderer<'a>(
+    document: &'a GraphDocument,
+    registry: &ModuleRegistry,
+) -> Option<&'a module_engine_core::Node> {
+    registered_renderer(document, registry).filter(|node| node.module == "render.vulkan")
 }
 
 fn document_render_targets(document: &GraphDocument) -> (BTreeSet<String>, BTreeSet<String>) {

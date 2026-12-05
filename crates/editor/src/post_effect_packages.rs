@@ -1,7 +1,10 @@
 //! Full Editor installation and in-place replacement of an HDR color pass.
-use super::{Editor, active_vulkan_node, egui, gpu_node_manifest, unused_source_id};
+#[cfg(feature = "verification")]
+use super::active_vulkan_node;
+use super::{Editor, egui, gpu_node_manifest, registered_vulkan_renderer, unused_source_id};
 use module_engine_core::{
-    ContractRef, DeliverySourceKind, Graph, ModuleCost, ModuleImplementation, ModuleManifest, Node,
+    ContractRef, DeliverySourceKind, Graph, GraphDocument, ModuleCost, ModuleImplementation,
+    ModuleManifest, ModuleRegistry, Node,
 };
 use module_engine_project::{
     EngineProfile, POST_EFFECT_PACKAGE_BINDING, PostEffectPackageId as PackageId,
@@ -13,7 +16,9 @@ use serde_json::json;
 use std::{fs, io::Read, path::Path};
 
 const PACKAGES: &str = "assets/gpu/passes";
-const ABI: &str = "render.post_effect@1";
+pub(super) const ABI: &str = "render.post_effect@1";
+
+pub(super) type PackageCatalog = Vec<(PackageId, Result<(), String>)>;
 
 #[cfg(feature = "verification")]
 #[path = "post_effect_milestone.rs"]
@@ -157,10 +162,11 @@ fn check_ports(
 }
 
 pub(super) fn validate_bound_ports(
-    document: &module_engine_core::GraphDocument,
+    document: &GraphDocument,
+    registry: &ModuleRegistry,
 ) -> Result<(), String> {
-    let Some(graph) =
-        active_vulkan_node(document).and_then(|renderer| renderer.subgraph.as_deref())
+    let Some(graph) = registered_vulkan_renderer(document, registry)
+        .and_then(|renderer| renderer.subgraph.as_deref())
     else {
         return Ok(());
     };
@@ -190,6 +196,22 @@ fn check_contract(manifest: &PassManifest) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn is_replaceable(node: &Node) -> bool {
+    node.module == "gpu.custom"
+        && gpu_node_manifest(node).is_some_and(|manifest| check_contract(&manifest).is_ok())
+}
+
+pub(super) fn catalog(root: &Path) -> Result<PackageCatalog, String> {
+    Ok(discover(root)?
+        .into_iter()
+        .map(|key| {
+            let compatibility =
+                load(root, &key).and_then(|(manifest, _)| check_contract(&manifest));
+            (key, compatibility)
+        })
+        .collect())
+}
+
 pub(super) fn binding(node: &Node) -> Option<PackageId> {
     serde_json::from_value(node.params.get(POST_EFFECT_PACKAGE_BINDING)?.clone()).ok()
 }
@@ -206,15 +228,13 @@ pub(super) fn bound_source(graph: &Graph, source: &str) -> bool {
 
 impl Editor {
     fn post_effect_scope(&self) -> bool {
-        active_vulkan_node(&self.document)
+        registered_vulkan_renderer(&self.document, &self.registry)
             .and_then(|renderer| renderer.subgraph.as_deref())
             .is_some_and(|graph| std::ptr::eq(graph, self.graph()))
     }
 
     pub(super) fn post_effect_package_controls(&mut self, ui: &mut egui::Ui, node: &Node) {
-        if !self.post_effect_scope()
-            || !gpu_node_manifest(node).is_some_and(|manifest| check_contract(&manifest).is_ok())
-        {
+        if !self.post_effect_scope() || !is_replaceable(node) {
             return;
         }
         let selected = binding(node);
@@ -322,7 +342,7 @@ impl Editor {
                 .document_value()?,
         );
         self.validate_candidate(&candidate, true)?;
-        let graph = active_vulkan_node(&candidate)
+        let graph = registered_vulkan_renderer(&candidate, &self.registry)
             .and_then(|renderer| renderer.subgraph.as_deref())
             .ok_or("The active Vulkan graph is unavailable")?;
         let backend = self

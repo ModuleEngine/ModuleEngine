@@ -228,7 +228,7 @@ fn assert_binding(document: &GraphDocument, expected: &Value) -> Result<(), Stri
     }
 }
 
-fn geometry_digest<'a>(
+pub(crate) fn geometry_digest<'a>(
     parts: impl Iterator<Item = (&'a module_engine_core::Mesh, module_engine_core::BoneMatrix)>,
 ) -> Result<String, String> {
     let mut coordinates = Vec::new();
