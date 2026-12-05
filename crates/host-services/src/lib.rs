@@ -179,8 +179,10 @@ impl HostServiceRegistry {
         };
         let provider = self
             .provider(PREFERENCES_STORAGE_SLOT)
-            .ok_or("Player preferences storage service is not installed")?;
-        config.service_request(provider).map(Some)
+            .ok_or_else(|| format!("Input 'player_preferences' requires an installed {PREFERENCES_STORAGE_SLOT} provider"))?;
+        config.service_request(provider).map(Some).map_err(|error| {
+            format!("Input 'player_preferences' ({PREFERENCES_STORAGE_SLOT}): {error}")
+        })
     }
 
     fn requested_ids<'a>(

@@ -308,14 +308,15 @@ impl Editor {
         if self.game_workbench.has_graph_draft() {
             return Err("Apply or discard the Gameplay Systems draft before saving. It is not included in the saved project.".into());
         }
-        let candidate = if self.json_dirty {
-            serde_json::from_str(&self.json_draft)
-                .map_err(|error| format!("JSON not applied: {error}"))?
+        if self.json_dirty {
+            let candidate = serde_json::from_str(&self.json_draft)
+                .map_err(|error| format!("JSON not applied: {error}"))?;
+            self.validate_file_bindings(&candidate)?;
+            Ok(candidate)
         } else {
-            self.document.clone()
-        };
-        self.validate_candidate(&candidate, self.can_author_engine())?;
-        Ok(candidate)
+            self.validate_candidate(&self.document, self.can_author_engine())?;
+            Ok(self.document.clone())
+        }
     }
     fn save_workflow(&mut self) -> bool {
         if let Err(error) = self.prepare_file_operation() {

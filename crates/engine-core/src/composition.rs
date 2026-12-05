@@ -308,7 +308,10 @@ impl CompositionContext {
                     continue;
                 };
                 let solver = self.animation.select(Some(binding)).map_err(|error| {
-                    format!("Scene '{scene}', object {}: {error}", entity.object.id)
+                    format!(
+                        "Scene '{scene}', object {}, input 'mesh.animation': {error}",
+                        entity.object.id
+                    )
                 })?;
                 if let Some(solver) = solver {
                     required.insert(solver.id.into());
