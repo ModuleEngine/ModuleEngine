@@ -1285,11 +1285,42 @@ impl Editor {
     }
 
     fn validate_file_bindings(&self, candidate: &GraphDocument) -> Result<(), String> {
-        self.validate_candidate(candidate, self.can_author_engine())?;
-        if candidate.root != self.document.root {
+        let changed_graph = candidate.root != self.document.root;
+        if changed_graph {
             self.registry
                 .validate_connected_render_bindings(candidate)?;
             post_effect_packages::validate_bound_ports(candidate)?;
+            if let Ok(route) = self.registry.render_route(candidate)
+                && self
+                    .registry
+                    .render_route(&self.document)
+                    .ok()
+                    .is_none_or(|current| {
+                        current.renderer.module != route.renderer.module
+                            || current.renderer.params != route.renderer.params
+                    })
+            {
+                self.registry
+                    .validate_renderer_controls(
+                        route.renderer,
+                        candidate,
+                        &module_engine_core::RenderOverrides::default(),
+                    )
+                    .map_err(|error| {
+                        format!(
+                            "Input '{}.frame' from '{}': {error}",
+                            route.viewport.id, route.renderer.id
+                        )
+                    })?;
+            }
+        }
+        if (changed_graph || candidate.custom_sources != self.document.custom_sources)
+            && let Some(error) =
+                module_engine_core::root_script_binding_errors(candidate, &self.registry)
+                    .into_iter()
+                    .next()
+        {
+            return Err(error.message);
         }
         if let Some(game) = &candidate.game {
             crate::game_ui::validate_update_sources(
@@ -1301,6 +1332,7 @@ impl Editor {
                 format!("{}: {error}", module_engine_script::SCRIPT_RUNTIME_CONTRACT)
             })?;
         }
+        self.validate_candidate(candidate, self.can_author_engine())?;
         if candidate.engine_profile.is_some() || self.document.engine_profile.is_some() {
             let backend = self
                 .distribution
@@ -6024,11 +6056,7 @@ mod tests {
     }
     #[test]
     fn file_apply_module_bindings_keeps_the_project_and_running_preview() {
-        let mut document = demo_document(WorldKind::Objects);
-        document.root.nodes.truncate(4);
-        document.root.edges.truncate(3);
-        document.custom_sources.clear();
-        let (fixture, mut editor) = isolated_editor(document);
+        let (fixture, mut editor) = isolated_editor(demo_document(WorldKind::Objects));
         let root = fixture.path();
         let path = root.join("world.json");
         crate::engine_profiles::finish_template(
@@ -6063,6 +6091,26 @@ mod tests {
         renderer.subgraph = None;
         let mut world_parameters = before.clone();
         world_parameters.root.nodes[0].params = serde_json::json!({"unknown": true});
+        let mut missing_world = before.clone();
+        missing_world.root.nodes[0].module = "fixture.world".into();
+        let mut missing_renderer = frame_provider.clone();
+        missing_renderer
+            .root
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == "renderer")
+            .unwrap()
+            .module = "fixture.renderer".into();
+        let mut renderer_parameters = before.clone();
+        renderer_parameters
+            .root
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == "renderer")
+            .unwrap()
+            .params = serde_json::json!({"unexpected":true});
+        let mut missing_scalar = before.clone();
+        missing_scalar.custom_sources.remove("speed");
         let mut post_effect = before.clone();
         let mut manifest = module_engine_vulkan::custom_compute_manifest();
         manifest.inputs.clear();
@@ -6134,6 +6182,22 @@ mod tests {
                 "Input 'viewport.frame' requires a registered renderer, got 'scalar.value'",
             ),
             (world_parameters, "Input 'extract.world' (world.store@1)"),
+            (
+                missing_world,
+                "Input 'extract.world' (world.store@1): Module 'fixture.world' has no installed World provider",
+            ),
+            (
+                missing_renderer,
+                "Input 'viewport.frame' requires a registered renderer, got 'fixture.renderer'",
+            ),
+            (
+                renderer_parameters,
+                "Input 'viewport.frame' from 'renderer'",
+            ),
+            (
+                missing_scalar,
+                "Input 'speed.source_id': Rust source 'speed' is missing",
+            ),
             (
                 post_effect,
                 "Pass 'effect': Input 'color' expects hdr_linear / rgba32float",
