@@ -143,6 +143,17 @@ class RegistryTests(Fixture):
         for name in set(self.data["profiles"]) - {"perf-cpu", "perf-cpu-custom"}:
             self.assertTrue(set(ids).isdisjoint(self.data["profiles"][name]["steps"]))
 
+    def test_module_boundary_baseline_has_its_own_release_profile(self):
+        metrics = {f"{nodes}n/{path}/{metric}_us": "tracked"
+                   for nodes in (8, 64, 512) for path in ("json", "typed")
+                   for metric in ("min", "median", "max")}
+        for system in ("windows", "linux"):
+            step, = verify.plan(self.data, self.steps, "perf-cpu-module-boundary", system)["steps"]
+            self.assertEqual(step["status"], "planned")
+            self.assertEqual(step["id"], "module-boundary-tick-cost")
+            self.assertEqual(step["perf_metrics"], metrics)
+            self.assertTrue(step["release"] and step["ignored"] and step["exact"])
+
     def test_performance_markers_must_match_the_complete_registered_inventory(self):
         step = {"id": "probe", "exact": True, "filter": "tests::probe",
                 "perf_metrics": {"mean_us": "blocking", "p95_us": "tracked"}}
