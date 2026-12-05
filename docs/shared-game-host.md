@@ -283,9 +283,11 @@ performance benchmarks have separate verification routes.
 
 ## Headless and optional services
 
-`RenderMode::Headless { world_node }` selects an explicit registered world without
-requiring a viewport or invoking any renderer factory. Composition and component
-contracts remain validated. Construction skips GPU/tool initialization, eager
+`RenderMode::Headless { world_node }` names a registered world without invoking any
+renderer factory. A profile with an explicit `world.store@1` binding requires that
+node to be the world connected to the renderer route. Existing headless documents
+without this binding can name an active world without a viewport. Composition and
+component contracts remain validated. Construction skips GPU/tool initialization, eager
 model decoding and native host services. The worker publishes `frame=None`; an
 explicit render call returns an error before decoding content.
 
