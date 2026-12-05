@@ -1296,8 +1296,9 @@ impl Editor {
                     .render_route(&self.document)
                     .ok()
                     .is_none_or(|current| {
-                        current.renderer.module != route.renderer.module
-                            || current.renderer.params != route.renderer.params
+                        !current
+                            .renderer
+                            .execution_eq_with_registry(route.renderer, &self.registry)
                     })
             {
                 self.registry
@@ -6111,6 +6112,39 @@ mod tests {
             .params = serde_json::json!({"unexpected":true});
         let mut missing_scalar = before.clone();
         missing_scalar.custom_sources.remove("speed");
+        let mut nested_renderer = before.clone();
+        nested_renderer
+            .root
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == "renderer")
+            .unwrap()
+            .subgraph
+            .as_mut()
+            .unwrap()
+            .nodes
+            .iter_mut()
+            .find(|node| node.module == "render.rasterize")
+            .unwrap()
+            .params = serde_json::json!({"unexpected":true});
+        let mut replacement_renderer = before.clone();
+        let mut alternative = nested_renderer
+            .root
+            .nodes
+            .iter()
+            .find(|node| node.id == "renderer")
+            .unwrap()
+            .clone();
+        alternative.id = "other-renderer".into();
+        replacement_renderer.root.nodes.push(alternative);
+        for edge in &mut replacement_renderer.root.edges {
+            if edge.from_node == "renderer" {
+                edge.from_node = "other-renderer".into();
+            }
+            if edge.to_node == "renderer" {
+                edge.to_node = "other-renderer".into();
+            }
+        }
         let mut post_effect = before.clone();
         let mut manifest = module_engine_vulkan::custom_compute_manifest();
         manifest.inputs.clear();
@@ -6193,6 +6227,11 @@ mod tests {
             (
                 renderer_parameters,
                 "Input 'viewport.frame' from 'renderer'",
+            ),
+            (nested_renderer, "Input 'viewport.frame' from 'renderer'"),
+            (
+                replacement_renderer,
+                "Input 'viewport.frame' from 'other-renderer'",
             ),
             (
                 missing_scalar,
