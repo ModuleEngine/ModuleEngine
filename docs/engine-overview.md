@@ -60,8 +60,9 @@ and a participating helper library is not an executable graph node.
 ## Alternatives
 
 Choose **Alternatives** to see replacements for the working configuration.
-The world and renderer sections show the connected provider and build-installed
-modules, including those outside the project's module library. **Use** switches
+The world and renderer sections follow the registered viewport and renderer
+roles. They show the connected provider and build-installed modules, including
+those outside the project's module library. **Use** switches
 the connected Objects/ECS world through the existing checked operation. Use the
 root graph for renderer wiring and **Project Settings** for prepared variants.
 
