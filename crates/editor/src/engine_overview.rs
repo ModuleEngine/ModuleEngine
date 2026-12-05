@@ -1336,6 +1336,7 @@ mod tests {
     #[cfg(feature = "verification")]
     #[test]
     fn alternatives_open_the_real_pass_and_pose_controls_and_reopen_both_selections() {
+        crate::requires_editor_vulkan!();
         use crate::post_effect_verification::{EFFECT, install_reference_pass};
         use module_engine_core::{
             AuthoredName, AuthoredObject, GameInput, GameProject, MESH_ANIMATION_KEY, WorldObject,
