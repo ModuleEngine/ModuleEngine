@@ -5,7 +5,7 @@
 
 use module_engine_core::{
     CompositionContext, EngineConfiguration, ExecutionGraph, Graph, GraphDocument, ProfileIdentity,
-    SdkIdentity,
+    SdkIdentity, WORLD_STORE_CONTRACT,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -37,6 +37,16 @@ pub struct EngineProfile {
     /// shader snapshot remains ordinary gpu.custom data in the authored graph.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     post_effect_package_schema: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bindings: Option<EngineBindings>,
+}
+
+/// Reader requirements for explicit slots. Graph and exact pins retain the
+/// implementation ID and version, so neither needs to be duplicated here.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EngineBindings {
+    world_store: String,
 }
 
 pub const POST_EFFECT_PACKAGE_BINDING: &str = "post_effect_package";
@@ -107,13 +117,25 @@ impl EngineProfile {
             identity,
             blueprint,
             post_effect_package_schema,
+            bindings: None,
         };
         profile.validate()?;
         Ok(profile)
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        self.identity.validate_payload(&self.blueprint)?;
+        if let Some(bindings) = &self.bindings {
+            if bindings.world_store != WORLD_STORE_CONTRACT {
+                return Err(format!(
+                    "World input requires {WORLD_STORE_CONTRACT}, saved binding is '{}'",
+                    bindings.world_store
+                ));
+            }
+            self.identity
+                .validate_payload(&(&self.blueprint, bindings))?;
+        } else {
+            self.identity.validate_payload(&self.blueprint)?;
+        }
         self.validate_post_effect_package_reader(&self.blueprint.root)?;
         if self
             .blueprint
@@ -158,6 +180,57 @@ impl EngineProfile {
     pub fn with_post_effect_package_reader(mut self) -> Self {
         self.post_effect_package_schema = Some(1);
         self
+    }
+
+    pub fn has_world_store_binding(&self) -> bool {
+        self.bindings.is_some()
+    }
+
+    pub fn with_world_store_reader(mut self) -> Result<Self, String> {
+        let bindings = EngineBindings {
+            world_store: WORLD_STORE_CONTRACT.into(),
+        };
+        self.identity = ProfileIdentity::from_payload(
+            &self.identity.id,
+            &self.identity.version,
+            &(&self.blueprint, &bindings),
+        )?;
+        self.bindings = Some(bindings);
+        Ok(self)
+    }
+
+    /// Called by an explicit world replacement after changing the graph candidate.
+    pub fn bind_world_store(
+        document: &mut GraphDocument,
+        composition: &CompositionContext,
+    ) -> Result<(), String> {
+        let previous = Self::from_document(document)?;
+        let world = composition.modules.render_route(document)?.world;
+        let module = world.module.clone();
+        if !previous.blueprint.available_modules.contains(&module) {
+            return Err(format!(
+                "World input {WORLD_STORE_CONTRACT}: '{module}' is unavailable in the selected profile"
+            ));
+        }
+        let version = composition.modules.module_version(&module).ok_or_else(|| {
+            format!("World input {WORLD_STORE_CONTRACT}: '{module}' has no installed version")
+        })?;
+        let selected = previous.clone().with_world_store_reader()?;
+        let profile = selected.document_value()?;
+        let lock = document
+            .engine_lock
+            .as_ref()
+            .ok_or("World binding requires an exact engine lock")?;
+        let lock = lock.bind_provider(
+            &previous.identity,
+            selected.identity,
+            &mut document.module_versions,
+            &module,
+            version,
+        )?;
+        document.engine_profile = Some(profile);
+        document.engine_lock = Some(lock);
+        Ok(())
     }
 
     pub fn document_value(&self) -> Result<Value, String> {
@@ -315,6 +388,87 @@ mod tests {
             .unwrap()
             .apply_to(&mut document);
         document
+    }
+
+    #[test]
+    fn explicit_world_binding_reuses_the_connected_node_and_exact_pin_map() {
+        let composition = composition();
+        let profile = profile(&composition);
+        let mut document = document(&profile, &composition);
+        assert!(
+            document
+                .engine_profile
+                .as_ref()
+                .unwrap()
+                .get("bindings")
+                .is_none()
+        );
+        document.module_versions.remove("world.ecs");
+        composition
+            .capture_lock(
+                &document,
+                profile.identity.clone(),
+                Some(SdkIdentity::current()),
+            )
+            .unwrap()
+            .apply_to(&mut document);
+        let previous = document.engine_lock.clone().unwrap();
+        let nodes = &mut document.root.nodes;
+        nodes[0].module = "world.ecs".into();
+        let old_pins = document.module_versions.clone();
+        EngineProfile::bind_world_store(&mut document, &composition).unwrap();
+        let bound = EngineProfile::from_document(&document).unwrap();
+        assert!(bound.has_world_store_binding());
+        assert_eq!(
+            document.engine_profile.as_ref().unwrap()["bindings"],
+            json!({"world_store": WORLD_STORE_CONTRACT})
+        );
+        assert_eq!(
+            composition
+                .modules
+                .render_route(&document)
+                .unwrap()
+                .world
+                .module,
+            "world.ecs"
+        );
+        assert_eq!(
+            document.module_versions.remove("world.ecs").as_deref(),
+            composition.module_version("world.ecs")
+        );
+        assert_eq!(document.module_versions, old_pins);
+        document.module_versions.insert(
+            "world.ecs".into(),
+            composition.module_version("world.ecs").unwrap().into(),
+        );
+        let lock = document.engine_lock.as_ref().unwrap();
+        assert_eq!(lock.sdk, previous.sdk);
+        assert_eq!(lock.component_schemas, previous.component_schemas);
+        assert_eq!(lock.system_state_schemas, previous.system_state_schemas);
+        assert_ne!(lock.profile.fingerprint, previous.profile.fingerprint);
+        bound
+            .validate_with_sdk(&document, &composition, Some(&SdkIdentity::current()))
+            .unwrap();
+
+        let mut incompatible = document.clone();
+        incompatible.engine_profile.as_mut().unwrap()["bindings"]["world_store"] =
+            json!("world.store@2");
+        assert_eq!(
+            EngineProfile::from_document(&incompatible).unwrap_err(),
+            "World input requires world.store@1, saved binding is 'world.store@2'"
+        );
+        document
+            .engine_profile
+            .as_mut()
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("bindings");
+        assert!(
+            EngineProfile::from_document(&document)
+                .unwrap_err()
+                .contains("fingerprint differs")
+        );
     }
 
     #[test]
