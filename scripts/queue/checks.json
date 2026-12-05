@@ -92,6 +92,11 @@
       ["pwsh", "-NoProfile", "-NonInteractive", "-Command", "$env:MODULE_ENGINE_WORLD_BINDING_EVIDENCE = '{artifacts}/world-bindings'; cargo test --offline --locked --release --target x86_64-pc-windows-msvc -p module-engine-editor --features verification --bin module-engine-editor app::tests::world_binding_ -- --nocapture --test-threads=1; exit $LASTEXITCODE"]
     ]
   },
+  "module-binding-validation": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "steps": [["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "app::tests::file_apply_module_bindings_", "--", "--nocapture", "--test-threads=1"]]
+  },
   "software3d-parity": {
     "group": "gpu",
     "timeout_seconds": 3600,
