@@ -47,6 +47,7 @@ pub(super) struct OverviewPane {
     search: String,
     owner: CapabilityOwner,
     detail_open: bool,
+    #[serde(skip)]
     alternatives_open: bool,
 }
 impl Default for OverviewPane {
@@ -1259,6 +1260,10 @@ mod tests {
         assert_eq!(editor.document.root.edges, document.root.edges);
         assert_eq!(editor.document.module_versions, document.module_versions);
         assert!(editor.save() && editor.load(), "{}", editor.status);
+        assert_eq!(
+            editor.runtime.as_ref().unwrap().world_kind(),
+            WorldKind::Ecs
+        );
         assert!(
             module_engine_project::EngineProfile::from_document(&editor.document)
                 .unwrap()
@@ -1275,7 +1280,9 @@ mod tests {
     #[test]
     fn alternatives_open_the_real_pass_and_pose_controls_and_reopen_both_selections() {
         use crate::post_effect_verification::{EFFECT, install_reference_pass};
-        use module_engine_core::{AuthoredObject, GameProject, MESH_ANIMATION_KEY, WorldObject};
+        use module_engine_core::{
+            AuthoredName, AuthoredObject, GameInput, GameProject, MESH_ANIMATION_KEY, WorldObject,
+        };
         use serde_json::json;
         use std::fs;
 
@@ -1291,6 +1298,7 @@ mod tests {
             transform: Default::default(),
             color: [255; 4],
         });
+        object.name = AuthoredName::Text("Wave".into());
         let model = "assets/models/wave.gltf";
         object.components.insert("mesh".into(), json!({"path": model,
             (MESH_ANIMATION_KEY): {"solver": {"id": "animation.gltf", "version": 1}, "settings": {"animation.gltf": {"speed": 1.75}}}
@@ -1326,7 +1334,6 @@ mod tests {
         assert!(editor.load(), "{}", editor.status);
         editor.workspace = WorkspaceKind::Engine;
         editor.playing = false;
-        editor.game_workbench.selected = Some(1);
         let ctx = egui::Context::default();
         let mut pane = OverviewPane::default();
         let mut draw = |editor: &mut Editor, events| {
@@ -1335,6 +1342,18 @@ mod tests {
             })
         };
         click("Alternatives", |events| draw(&mut editor, events));
+        click("Open Hierarchy", |events| draw(&mut editor, events));
+        editor.apply_overview_navigation();
+        let ctx_hierarchy = egui::Context::default();
+        let select_wave = |editor: &mut Editor| {
+            click("Wave", |events| {
+                panel_frame(&ctx_hierarchy, [720., 500.], events, |ui| {
+                    editor.scene_hierarchy_panel(ui)
+                })
+            });
+            assert_eq!(editor.scene_selection(), Some(("empty".into(), 1)));
+        };
+        select_wave(&mut editor);
         let text = draw(&mut editor, vec![]);
         for label in ["b 1.0.0", "b 2.0.0", "incompatible 1.0.0"] {
             assert!(text.iter().any(|(value, _)| value == label), "{label}");
@@ -1354,7 +1373,8 @@ mod tests {
             .unwrap();
         assert!(
             text.iter()
-                .any(|(value, _)| value.contains(extension.id) && value.ends_with("Compatible"))
+                .any(|(value, _)| value.contains(extension.id) && value.ends_with("Compatible")),
+            "{text:?}"
         );
 
         click(&format!("Open pass {EFFECT}"), |events| {
@@ -1396,6 +1416,16 @@ mod tests {
             "{}",
             editor.status
         );
+        let accepted = editor.document.clone();
+        for label in ["b 1.0.0", "incompatible 1.0.0"] {
+            click(label, |events| {
+                panel_frame(&ctx_pass, [760., 800.], events, |ui| {
+                    editor.node_inspector(ui)
+                })
+            });
+        }
+        assert!(editor.status.contains("Input 'color'"), "{}", editor.status);
+        assert_eq!(editor.document, accepted);
         memory.swap(&mut editor);
         editor.engine_panes.insert(id, memory);
 
@@ -1429,7 +1459,7 @@ mod tests {
         let binding = &game.scenes["empty"].objects[0].components["mesh"][MESH_ANIMATION_KEY];
         assert_eq!(binding["solver"], extension.selection());
         assert_eq!(binding["settings"][default.id]["speed"], 1.75);
-        editor.game_workbench.selected = Some(1);
+        select_wave(&mut editor);
         let text = draw(&mut editor, vec![]);
         assert!(
             text.iter()
@@ -1439,6 +1469,22 @@ mod tests {
             text.iter()
                 .any(|(value, _)| value.ends_with(&format!("Current: {}", extension.label)))
         );
+        let distribution = editor.distribution.as_ref().unwrap();
+        let compiler = distribution.compile_root().unwrap();
+        let mut host = crate::game_host::new_at(
+            editor.document.clone(),
+            root,
+            &distribution.package_root,
+            Some(&compiler),
+            WorldKind::Objects,
+        )
+        .unwrap();
+        for _ in 0..3 {
+            host.step(1. / 60., &GameInput::default()).unwrap();
+        }
+        let frame = host.render(192, 108).unwrap();
+        assert!(frame.is_valid());
+        assert_eq!(frame.stats.visible_objects, 1);
     }
 
     #[test]
@@ -1470,6 +1516,15 @@ mod tests {
                 .iter()
                 .any(|e| e.editor == EditorType::EngineOverview)
         );
+    }
+
+    #[test]
+    fn opening_alternatives_keeps_the_existing_layout_format() {
+        let old = serde_json::json!({"selected":null, "search":"pose", "owner":"engine", "detail_open": true});
+        let mut pane: OverviewPane = serde_json::from_value(old.clone()).unwrap();
+        assert!(!pane.alternatives_open);
+        pane.alternatives_open = true;
+        assert_eq!(serde_json::to_value(pane).unwrap(), old);
     }
 
     #[test]
