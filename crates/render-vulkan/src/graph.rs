@@ -2,7 +2,10 @@ use crate::VulkanError;
 use module_engine_core::{Graph, ModuleDescriptor, PortDescriptor, make_edge, make_node};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderPath {
@@ -237,28 +240,7 @@ impl Plan {
                 while !used_ids.insert(id.clone()) {
                     id.push('_');
                 }
-                let mut manifest = manifest(
-                    "raster",
-                    vec![
-                        resource("scene", "scene", "scene3d", "vertex_read"),
-                        resource("opaque_color", "rgba32float", "hdr_linear", "sampled_read"),
-                        resource(
-                            "opaque_depth",
-                            "r32float",
-                            "camera_linear_depth",
-                            "sampled_read",
-                        ),
-                    ],
-                    vec![resource(
-                        "color",
-                        "rgba32float",
-                        "hdr_linear",
-                        "color_write",
-                    )],
-                    &[],
-                );
-                manifest.scene_materials = true;
-                manifest.bindless_materials = true;
+                let manifest = stock_pass("gpu.internal_blend").unwrap().manifest.clone();
                 let inputs = manifest
                     .inputs
                     .iter()
@@ -340,25 +322,7 @@ pub(crate) fn environment_sky_pass(
 ) -> Result<Pass, VulkanError> {
     let source = include_str!("../../../assets/gpu/environment_sky.hlsl");
     let dependency_hash = crate::compiler::dependency_fingerprint_at(root, source)?;
-    let manifest = manifest(
-        "compute",
-        vec![
-            resource("scene_color", "rgba32float", "hdr_linear", "sampled_read"),
-            resource(
-                "scene_depth",
-                "r32float",
-                "camera_linear_depth",
-                "sampled_read",
-            ),
-        ],
-        vec![resource(
-            "color",
-            "rgba32float",
-            "hdr_linear",
-            "storage_write",
-        )],
-        &[],
-    );
+    let manifest = stock_pass("gpu.internal_sky").unwrap().manifest.clone();
     let inputs = manifest
         .inputs
         .iter()
@@ -413,102 +377,70 @@ fn manifest(
         parameters: parameters.iter().map(|s| (*s).into()).collect(),
     }
 }
-pub fn builtin_manifest(module: &str) -> Option<PassManifest> {
-    let hdr = || resource("color", "rgba32float", "hdr_linear", "sampled_read");
-    let ldr = || resource("color", "rgba32float", "ldr_linear", "sampled_read");
-    let normal = || resource("normals", "rgba32float", "world_normals", "sampled_read");
-    let depth = || resource("depth", "r32float", "camera_linear_depth", "sampled_read");
-    let output = |semantic: &str| resource("color", "rgba32float", semantic, "storage_write");
-    Some(match module {
-        "gpu.forward" | "gpu.gbuffer" | "gpu.depth_normal" => {
-            let color_name = if module == "gpu.gbuffer" {
-                "albedo"
-            } else {
-                "color"
-            };
-            let semantic = if module == "gpu.gbuffer" {
-                "albedo_linear"
-            } else {
-                "hdr_linear"
-            };
-            let mut outputs = vec![
-                resource(color_name, "rgba32float", semantic, "color_write"),
-                resource("normals", "rgba32float", "world_normals", "color_write"),
-                resource("depth", "r32float", "camera_linear_depth", "color_write"),
-            ];
-            if module == "gpu.depth_normal" {
-                outputs.remove(0);
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StockPass {
+    descriptor: Option<StockDescriptor>,
+    #[serde(default)]
+    editable: bool,
+    manifest: PassManifest,
+    #[serde(default)]
+    scalars: BTreeMap<String, BuiltinScalar>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StockDescriptor {
+    label: String,
+    description: String,
+}
+
+// Built into Editor and Player just like the stock HLSL. A project's
+// versioned post-effect packages are resolved separately as gpu.custom.
+macro_rules! stock_passes {
+    ($($name:ident),+ $(,)?) => {
+        fn stock_pass(module: &str) -> Option<&'static StockPass> {
+            match module {
+                $(concat!("gpu.", stringify!($name)) => {
+                    static PASS: LazyLock<StockPass> = LazyLock::new(|| {
+                        let json = include_str!(concat!(
+                            "../../../assets/gpu/passes/", stringify!($name), ".json"
+                        ));
+                        serde_json::from_str(json).unwrap_or_else(|error| {
+                            panic!("Invalid stock Vulkan manifest {}.json: {error}", stringify!($name))
+                        })
+                    });
+                    Some(&PASS)
+                })+
+                _ => None,
             }
-            let mut result = manifest(
-                "raster",
-                vec![resource("scene", "scene", "scene3d", "vertex_read")],
-                outputs,
-                &[],
-            );
-            result.scene_materials = module != "gpu.depth_normal";
-            result.bindless_materials = result.scene_materials;
-            result
         }
-        "gpu.deferred" => manifest(
-            "compute",
-            vec![
-                resource("albedo", "rgba32float", "albedo_linear", "sampled_read"),
-                normal(),
-                depth(),
-            ],
-            vec![output("hdr_linear")],
-            &[],
-        ),
-        "gpu.ssao" => manifest(
-            "compute",
-            vec![hdr(), normal(), depth()],
-            vec![output("hdr_linear")],
-            &["strength"],
-        ),
-        "gpu.tonemap" => manifest(
-            "compute",
-            vec![hdr()],
-            vec![output("ldr_linear")],
-            &["exposure", "mode"],
-        ),
-        CAMERA_TONEMAP => manifest(
-            "compute",
-            vec![hdr()],
-            vec![output("ldr_linear")],
-            &CAMERA_PARAMETERS.map(|(name, _, _, _)| name),
-        ),
-        BLOOM => manifest(
-            "compute",
-            vec![hdr()],
-            vec![output("hdr_linear")],
-            &BLOOM_PARAMETERS.map(|(name, _, _, _)| name),
-        ),
-        AUTO_EXPOSURE => manifest(
-            "compute",
-            vec![hdr()],
-            vec![output("hdr_linear")],
-            &AUTO_EXPOSURE_PARAMETERS.map(|(name, _, _, _)| name),
-        ),
-        TEMPORAL_AA => manifest(
-            "compute",
-            vec![ldr(), normal(), depth()],
-            vec![output("ldr_linear")],
-            &TEMPORAL_PARAMETERS.map(|(name, _, _, _)| name),
-        ),
-        "gpu.fxaa" => manifest("compute", vec![ldr()], vec![output("ldr_linear")], &[]),
-        "gpu.color_encode" => manifest(
-            "compute",
-            vec![ldr()],
-            vec![resource(
-                "frame",
-                "rgba8unorm",
-                "srgb_display",
-                "storage_write",
-            )],
-            &[],
-        ),
-        _ => return None,
-    })
+
+        const STOCK_PASSES: &[&str] = &[$(concat!("gpu.", stringify!($name))),+];
+    };
+}
+
+stock_passes!(
+    forward,
+    gbuffer,
+    deferred,
+    depth_normal,
+    ssao,
+    tonemap,
+    camera_tonemap,
+    bloom,
+    auto_exposure,
+    taa,
+    fxaa,
+    color_encode,
+    internal_blend,
+    internal_sky,
+);
+
+pub fn builtin_manifest(module: &str) -> Option<PassManifest> {
+    let stock = stock_pass(module)?;
+    stock.descriptor.as_ref()?;
+    Some(stock.manifest.clone())
 }
 pub(crate) const CAMERA_TONEMAP: &str = "gpu.camera_tonemap";
 pub(crate) const BLOOM: &str = "gpu.bloom";
@@ -519,13 +451,13 @@ pub(crate) const TEMPORAL_READ_BINDING: u32 = 4;
 pub(crate) const TEMPORAL_WRITE_BINDING: u32 = 5;
 pub(crate) const TEMPORAL_RECORDS_BINDING: u32 = 6;
 
-type ParameterSpec = (&'static str, f64, f64, f64);
-
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct BuiltinScalar {
     pub default: f64,
     pub min: f64,
     pub max: f64,
+    #[serde(default)]
     pub integer: bool,
 }
 
@@ -535,47 +467,8 @@ impl BuiltinScalar {
     }
 }
 
-// Order matches camera_tonemap.hlsl push constants.
-const CAMERA_PARAMETERS: [ParameterSpec; 5] = [
-    ("f_number", 2.8, 0.5, 64.),
-    ("shutter_seconds", 1. / 60., 1. / 32000., 60.),
-    ("iso", 400., 12., 204800.),
-    ("compensation_ev", 0., -16., 16.),
-    ("tone_curve", 0., 0., 1.),
-];
-
-// Order matches bloom.hlsl push constants.
-const BLOOM_PARAMETERS: [ParameterSpec; 4] = [
-    ("threshold", 1., 0., 10000.),
-    ("knee", 0.5, 0., 10000.),
-    ("intensity", 0.12, 0., 4.),
-    ("radius_pixels", 3., 1., 32.),
-];
-
-const AUTO_EXPOSURE_PARAMETERS: [ParameterSpec; 3] = [
-    ("target_luminance", 12.5, 0.01, 10000.),
-    ("adaptation_half_life", 0.35, 0.05, 10.),
-    ("max_compensation_ev", 12., 0., 16.),
-];
-
-const TEMPORAL_PARAMETERS: [ParameterSpec; 1] = [("history_weight", 0.88, 0., 0.97)];
-
 pub fn builtin_scalar(module: &str, name: &str) -> Option<BuiltinScalar> {
-    let parameters: &[ParameterSpec] = match module {
-        CAMERA_TONEMAP => &CAMERA_PARAMETERS,
-        BLOOM => &BLOOM_PARAMETERS,
-        AUTO_EXPOSURE => &AUTO_EXPOSURE_PARAMETERS,
-        TEMPORAL_AA => &TEMPORAL_PARAMETERS,
-        _ => return None,
-    };
-    parameters.iter().find_map(|&(key, default, min, max)| {
-        (key == name).then_some(BuiltinScalar {
-            default,
-            min,
-            max,
-            integer: key == "tone_curve",
-        })
-    })
+    stock_pass(module)?.scalars.get(name).copied()
 }
 
 pub fn port_type(spec: &ResourceSpec) -> &'static str {
@@ -690,73 +583,16 @@ pub fn remove_pass_with_bypass(graph: &mut Graph, id: &str) -> Option<usize> {
 }
 pub fn module_descriptors() -> Vec<ModuleDescriptor> {
     let mut result = Vec::new();
-    for (id, label, purpose) in [
-        (
-            "gpu.forward",
-            "Vulkan Forward",
-            "Rasterize scene geometry with lighting directly into a high-dynamic-range color image.",
-        ),
-        (
-            "gpu.gbuffer",
-            "Vulkan G-buffer",
-            "Rasterize scene material, normal and depth data for deferred lighting.",
-        ),
-        (
-            "gpu.deferred",
-            "Deferred lighting",
-            "Calculate lighting from the G-buffer produced by the geometry pass.",
-        ),
-        (
-            "gpu.depth_normal",
-            "Depth and normals",
-            "Rasterize depth and normals for image effects that need scene geometry information.",
-        ),
-        (
-            "gpu.ssao",
-            "Ambient occlusion (SSAO)",
-            "Use screen-space depth and normals to darken occluded areas of the color image.",
-        ),
-        (
-            "gpu.tonemap",
-            "Tone mapping",
-            "Map high-dynamic-range lighting into the display range using the selected tone curve.",
-        ),
-        (
-            CAMERA_TONEMAP,
-            "Camera tone mapping",
-            "Expose HDR lighting using f-number, shutter and ISO, then map it with ACES or AgX.",
-        ),
-        (
-            BLOOM,
-            "HDR bloom",
-            "Spread bright highlights over nearby pixels before tone mapping.",
-        ),
-        (
-            AUTO_EXPOSURE,
-            "Automatic exposure",
-            "Meter HDR scene luminance and adapt the exposure before tone mapping.",
-        ),
-        (
-            TEMPORAL_AA,
-            "Anti-aliasing (TAA)",
-            "Reproject tone-mapped, linear-display history using camera and rigid-object motion.",
-        ),
-        (
-            "gpu.fxaa",
-            "Anti-aliasing (FXAA)",
-            "Smooth jagged image edges using only the current frame; no motion vectors or frame history.",
-        ),
-        (
-            "gpu.color_encode",
-            "sRGB encoding",
-            "Encode linear color for display; this is separate from lighting and tone mapping.",
-        ),
-    ] {
-        let m = builtin_manifest(id).unwrap();
+    for &id in STOCK_PASSES {
+        let stock = stock_pass(id).unwrap();
+        let Some(descriptor) = &stock.descriptor else {
+            continue;
+        };
+        let m = &stock.manifest;
         result.push(ModuleDescriptor {
             id: id.into(),
-            label: label.into(),
-            description: purpose.into(),
+            label: descriptor.label.clone(),
+            description: descriptor.description.clone(),
             inputs: m
                 .inputs
                 .iter()
@@ -1379,10 +1215,14 @@ pub fn demo_custom_fullscreen_source() -> String {
 /// Return the exact shipped HLSL so an installed pass can be converted into an
 /// editable Custom instance without changing its resource contract or graph ID.
 pub fn builtin_hlsl_source(module: &str) -> Option<&'static str> {
-    builtin_manifest(module)
-        .filter(|_| !matches!(module, AUTO_EXPOSURE | TEMPORAL_AA))
-        .map(|_| builtin_source(module))
+    let stock = stock_pass(module)?;
+    stock.descriptor.as_ref()?;
+    stock.editable.then(|| builtin_source(module))
 }
+
+#[cfg(test)]
+#[path = "stock_plan_tests.rs"]
+mod stock_plan_tests;
 
 #[cfg(test)]
 mod removal_tests {

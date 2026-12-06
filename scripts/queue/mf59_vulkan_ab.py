@@ -16,6 +16,11 @@ TARGET = "x86_64-pc-windows-msvc"
 BUILD = ["cargo", "build", "--offline", "--locked", "--release", "--target", TARGET]
 S4_SIGNATURE = ("scene adapter camera fixture render_pixels window_pixels_at_close monitor gui_graphics "
                 "gui_vsync frame_profiling effective_present_mode warmup_completed measured_completed")
+R53_VARIANT = "r53/forward-quality-original-control.png"
+R53_KNOWN_HASHES = {
+    "a60f027931908b27c62d3a60085a89c130a73de04334e59c9ea65e07a237ae52",
+    "2cad18afe233feb8a84c2e69127109129fa086db1489e432a830b284295d9e7b",
+}
 ROOT = Path.cwd()
 
 
@@ -59,7 +64,7 @@ def prepare_side(root, target, artifacts, fixtures):
             cwd=root, env=env)
     editor = artifacts / "ModuleEngine.exe"
     gpu = artifacts / "gpu_benchmark.exe"
-    editor.parent.mkdir(parents=True)
+    editor.parent.mkdir(parents=True, exist_ok=True)
     release = target / TARGET / "release"
     for built, retained in ((release / "module-engine-editor.exe", editor),
                             (release / "examples/gpu_benchmark.exe", gpu)):
@@ -150,11 +155,41 @@ def compare(runs):
     return result
 
 
+def compare_stock_plans(baseline, candidate_target, out):
+    graph = Path("crates/render-vulkan/src/graph.rs")
+    test = graph.with_name("stock_plan_tests.rs")
+    shutil.copy2(ROOT / test, baseline / test)
+    with (baseline / graph).open("a", encoding="utf-8", newline="\n") as source:
+        source.write('\n#[cfg(test)]\n#[path = "stock_plan_tests.rs"]\nmod stock_plan_tests;\n')
+    run_test = ["cargo", "test", "--offline", "--locked", "--release", "--target", TARGET,
+                "-p", "module-engine-vulkan", "--lib", "--",
+                "graph::stock_plan_tests::stock_passes_prepare_default_temporal_and_extended_plans", "--exact"]
+    roots = {"baseline": (baseline, baseline / "target"), "candidate": (ROOT, candidate_target)}
+    paths = {name: out / name / "stock-plans.json" for name in roots}
+    for name, (root, target) in roots.items():
+        paths[name].parent.mkdir(parents=True)
+        env = dict(os.environ, CARGO_TARGET_DIR=str(target), MODULE_ENGINE_RESOURCE_ROOT=str(root),
+                   MODULE_ENGINE_TEST_STOCK_PLAN_OUTPUT=str(paths[name]))
+        checked(*run_test, cwd=root, env=env)
+    first, second = paths["baseline"], paths["candidate"]
+    expected, actual = read(first), read(second)
+    require(len(expected["catalog"]) == 12 and len(expected["plans"]) == 6,
+            "The code-derived stock catalog and plan inventory is incomplete")
+    for key, value in expected.items():
+        require(value.keys() == actual[key].keys(), f"Stock Vulkan {key} inventory differs")
+        for scenario, snapshot in value.items():
+            require(snapshot == actual[key][scenario], f"Stock Vulkan {key} differs in {scenario}")
+    require(sha(first) == sha(second), "Stock plan snapshots differ")
+    return {"sha256": sha(first), "catalog_entries": len(expected["catalog"]),
+            "plan_scenarios": list(expected["plans"])}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline")
     parser.add_argument("artifacts", type=Path)
     parser.add_argument("fixtures", type=Path)
+    parser.add_argument("--compare-stock-plans", action="store_true")
     args = parser.parse_args()
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     base = subprocess.check_output(["git", "rev-parse", f"{args.baseline}^{{commit}}"], text=True).strip()
@@ -170,6 +205,7 @@ def main():
         source.extractall(baseline_root, filter="data")
     out = args.artifacts.resolve()
     fixtures = args.fixtures.resolve()
+    stock_plans = compare_stock_plans(baseline_root, target, out) if args.compare_stock_plans else None
     sides = {
         "baseline": prepare_side(baseline_root, baseline_root / "target", out / "baseline", fixtures),
         "candidate": prepare_side(ROOT, target, out / "candidate", fixtures),
@@ -209,6 +245,10 @@ def main():
                       for file, digest in pixels["baseline"].items() if digest != pixels["candidate"][file]}
         quality = {file: diff for file, diff in mismatches.items() if "r53/" in file and "-quality-" in file}
         require(mismatches.keys() == quality.keys(), f"Scored R5.2/R5.3 pixels differ in pair {index}: {mismatches}")
+        if args.compare_stock_plans:
+            for file, hashes in quality.items():
+                require(file == R53_VARIANT and set(hashes.values()) == R53_KNOWN_HASHES,
+                        f"Unexpected supplemental R5.3 pixels in pair {index}: {file}: {hashes}")
         quality_capture_differences.append(quality)
         pixel_pairs.append(pixels)
     s4_pixels = {key: frame_hashes(side, out / key / "s4-floor") for key, side in sides.items()}
@@ -239,6 +279,7 @@ def main():
         "independent_prewarm_runs_per_side": 1, "renderer_performance": work,
         "s4_floor_pixels": s4_pixels["baseline"], "r52_r53_pixels_per_pair": pixel_pairs,
         "r53_quality_capture_differences": quality_capture_differences, "shader_cache_sha256": shader_cache,
+        **({"stock_plans": stock_plans} if args.compare_stock_plans else {}),
     })
     require(not slower, f"Timing means or p95 above measured tolerance: {', '.join(slower)}")
 

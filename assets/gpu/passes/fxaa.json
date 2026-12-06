@@ -1,0 +1,16 @@
+{
+  "descriptor": {
+    "label": "Anti-aliasing (FXAA)",
+    "description": "Smooth jagged image edges using only the current frame; no motion vectors or frame history."
+  },
+  "editable": true,
+  "manifest": {
+    "stage": "compute",
+    "inputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "ldr_linear", "access": "sampled_read"}
+    ],
+    "outputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "ldr_linear", "access": "storage_write"}
+    ]
+  }
+}
