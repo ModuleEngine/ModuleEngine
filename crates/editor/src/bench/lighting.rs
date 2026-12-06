@@ -111,7 +111,13 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
             let mut warmup = Vec::with_capacity(WARMUP);
             let mut costs = Vec::with_capacity(FRAMES);
             let mut receiver_times = Vec::with_capacity(FRAMES);
+            let before_warmup = renderer.performance();
+            let mut after_warmup = before_warmup;
             for index in 0..WARMUP + FRAMES {
+                if index == WARMUP {
+                    after_warmup = renderer.performance();
+                }
+                let started = std::time::Instant::now();
                 let frame = renderer
                     .render_scene(
                         SceneInput::Retained(&mut resident),
@@ -123,6 +129,7 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
                         &RenderOverrides::default(),
                     )
                     .map_err(|e| e.to_string())?;
+                let render_ms = started.elapsed().as_secs_f64() * 1000.;
                 let work = renderer
                     .last_frame_work()
                     .ok_or("R5.2 missing completed frame work")?;
@@ -156,7 +163,11 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
                 {
                     return Err("R5.2 frame has invalid clustered lighting timing scopes".into());
                 }
-                let sample = json!({ "cluster_ms":cluster, "receiver_ms":receiver, "graph_ms":graph_ms, "passes":passes });
+                let sample = json!({
+                    "cluster_ms":cluster, "receiver_ms":receiver, "graph_ms":graph_ms,
+                    "passes":passes, "render_ms":render_ms,
+                    "cpu_prepare_ms":work.cpu_prepare_ms, "cpu_record_ms":work.cpu_record_ms,
+                });
                 if index < WARMUP {
                     warmup.push(sample);
                 } else {
@@ -189,6 +200,10 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
             pairs.push(json!({
                 "mode":mode,"cluster_and_receiver_ms":summarize(costs),
                 "warmup":warmup,"samples":samples,
+                "renderer_performance":{
+                    "before_warmup":before_warmup, "after_warmup":after_warmup,
+                    "after_measurement":renderer.performance(),
+                },
             }));
         }
         if point_changed_pixels == 0 {

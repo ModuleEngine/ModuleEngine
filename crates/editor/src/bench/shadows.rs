@@ -55,12 +55,19 @@ fn profile(gpu: &Frame, scope: &str, expect_atlas: bool) -> Result<(f64, f64, Va
     ))
 }
 
+fn timed<T>(render: impl FnOnce() -> Result<T, String>) -> Result<(T, f64), String> {
+    let started = std::time::Instant::now();
+    let frame = render()?;
+    Ok((frame, started.elapsed().as_secs_f64() * 1000.))
+}
+
 fn measure(
     case: (&str, &str, bool),
     fixture: &Fixture,
     scope: &str,
-    mut control: impl FnMut(Camera) -> Result<Frame, String>,
-    mut shadowed: impl FnMut(Camera) -> Result<(Frame, usize), String>,
+    renderers: [&mut VulkanRenderer; 2],
+    mut control: impl FnMut(&mut VulkanRenderer, Camera) -> Result<Frame, String>,
+    mut shadowed: impl FnMut(&mut VulkanRenderer, Camera) -> Result<(Frame, usize), String>,
     output: &Path,
 ) -> Result<CaseStats, String> {
     let (label, mode, redraw) = case;
@@ -69,15 +76,35 @@ fn measure(
     let mut incremental = Vec::new();
     let mut observed = Vec::new();
     let mut pixel_count = 0;
+    let [control_renderer, shadowed_renderer] = renderers;
+    let before_warmup = [
+        control_renderer.performance(),
+        shadowed_renderer.performance(),
+    ];
+    let mut after_warmup = before_warmup;
     for index in 0..WARMUP + SAMPLES {
+        if index == WARMUP {
+            after_warmup = [
+                control_renderer.performance(),
+                shadowed_renderer.performance(),
+            ];
+        }
         // Alternate order to keep thermal drift and fixed rendering order out of
         // the paired comparison.
-        let (baseline, (with_shadows, updated)) = if index % 2 == 0 {
-            (control(fixture.camera)?, shadowed(fixture.camera)?)
+        let (baseline, with_shadows) = if index % 2 == 0 {
+            (
+                timed(|| control(control_renderer, fixture.camera))?,
+                timed(|| shadowed(shadowed_renderer, fixture.camera))?,
+            )
         } else {
-            let candidate = shadowed(fixture.camera)?;
-            (control(fixture.camera)?, candidate)
+            let candidate = timed(|| shadowed(shadowed_renderer, fixture.camera))?;
+            (
+                timed(|| control(control_renderer, fixture.camera))?,
+                candidate,
+            )
         };
+        let (baseline, control_render_ms) = baseline;
+        let ((with_shadows, updated), shadowed_render_ms) = with_shadows;
         let (base_ms, _, base_gpu) = profile(&baseline, scope, false)?;
         let (candidate_ms, atlas_ms, shadow_gpu) = profile(&with_shadows, scope, true)?;
         let delta = (candidate_ms - base_ms).max(0.);
@@ -85,6 +112,9 @@ fn measure(
             "shadow_ms":atlas_ms + delta, "atlas_ms":atlas_ms,
             "sampling_increment_ms":delta, "atlas_tiles_redrawn":updated,
             "control":base_gpu,"shadowed":shadow_gpu,
+            "control_render_ms":control_render_ms, "shadowed_render_ms":shadowed_render_ms,
+            "control_cpu_record_ms":baseline.timings.as_ref().and_then(|t| t.cpu_record_ms),
+            "shadowed_cpu_record_ms":with_shadows.timings.as_ref().and_then(|t| t.cpu_record_ms),
         });
         if index < WARMUP {
             warmup.push(sample);
@@ -133,6 +163,12 @@ fn measure(
         json!({
             "mode":mode, "shadow_cost_ms":stats, "dimmed_pixels":pixel_count,
             "warmup":warmup, "samples":samples,
+            "renderer_performance":{
+                "control":{"before_warmup":before_warmup[0], "after_warmup":after_warmup[0],
+                    "after_measurement":control_renderer.performance()},
+                "shadowed":{"before_warmup":before_warmup[1], "after_warmup":after_warmup[1],
+                    "after_measurement":shadowed_renderer.performance()},
+            },
         }),
         budget,
         observed,
@@ -273,15 +309,11 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
                 (label, mode, !cache_static),
                 &fixture,
                 scope,
-                |camera| render(&mut control_renderer, &mut control_scene, camera, &standard),
-                |camera| {
-                    let frame = render(
-                        &mut candidate_renderer,
-                        &mut candidate_scene,
-                        camera,
-                        &standard,
-                    )?;
-                    let work = candidate_renderer
+                [&mut control_renderer, &mut candidate_renderer],
+                |renderer, camera| render(renderer, &mut control_scene, camera, &standard),
+                |renderer, camera| {
+                    let frame = render(renderer, &mut candidate_scene, camera, &standard)?;
+                    let work = renderer
                         .last_frame_work()
                         .ok_or("R5.3 missing completed work")?;
                     if work.shadow_views != EXPECTED_VIEWS

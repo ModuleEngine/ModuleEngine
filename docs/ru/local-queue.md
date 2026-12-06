@@ -66,6 +66,7 @@ checkout. Сначала закоммитьте необходимые исхо�
 | r56-material-details | gpu | Editor на Windows проверяет открытие Assets → Details за один клик в широкой и компактной областях, изменение Roughness мышью, изоляцию черновика и Apply. Проверка заново открывает сохранённый проект Khronos и сравнивает кадр Game с кадром экспортированного Player. |
 | r52-lighting | gpu | Offscreen-замер S4 с 256 точечными источниками, GPU timestamps и кадрами на эталонном GPU. |
 | r53-shadows | gpu | Offscreen-замер и кадры S4 для кэшированных и перерисованных теней солнца, точки и прожектора. |
+| mf06-renderer-baseline | gpu | Три последовательных раунда для оконной S4, R5.2, R5.3 и отдельного `gpu_benchmark`. Нужен разблокированный рабочий стол. Сохраняются два Release EXE, исходные отсчёты и счётчики рендера. |
 | r54-environment | gpu | Парные кадры исходных шлемов в Engine и Khronos Viewer в одинаковом HDR-окружении и кадры физического неба. |
 | r55-temporal | gpu | Кадры S4 в движении с TAA и FXAA, пространственный эталон и исходные GPU-замеры. |
 | mf-typed-columns | gpu | Проверки типизированного чтения, JSON-fallback, отката и точных байтов сохранения примеров в MF-3b.2. |
@@ -221,7 +222,7 @@ $config = 'E:\ModuleEngine-queue\pueue.yml'
 **git worktree remove** из его Git-репозитория. Незавершённой заявке по-прежнему
 нужен зарегистрированный checkout. Сохраняйте материалы незакрытых ошибок.
 
-Для `r52-lighting`, `r53-shadows` и `r55-temporal` поместите файлы из
+Для `r52-lighting`, `r53-shadows`, `r55-temporal` и `mf06-renderer-baseline` поместите файлы из
 [описи Sponza](../../examples/bench/sponza/manifest.json) в
 `fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea` внутри корня очереди.
 Маршрут сверяет SHA-256 и подготавливает входы внутри снимка. Заявка сохраняет

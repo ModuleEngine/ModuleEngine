@@ -4,6 +4,11 @@ use module_engine_core::{
 };
 use module_engine_vulkan::{RenderPath, VulkanRenderer, default_graph};
 use std::{collections::BTreeMap, time::Instant};
+
+const SIZE: [usize; 2] = [1920, 1080];
+const WARMUP: usize = 10;
+const FRAMES: usize = 120;
+
 fn main() -> Result<(), String> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut objects = (0..20)
@@ -45,23 +50,38 @@ fn main() -> Result<(), String> {
     let sources = BTreeMap::new();
     let overrides = RenderOverrides::default();
     let graph = default_graph(RenderPath::Forward);
-    for _ in 0..10 {
+    for _ in 0..WARMUP {
         renderer
-            .render(&scene, camera, 1920, 1080, &graph, &sources, &overrides)
+            .render(
+                &scene, camera, SIZE[0], SIZE[1], &graph, &sources, &overrides,
+            )
             .map_err(|error| error.to_string())?;
     }
-    let mut samples = vec![];
-    for frame in 0..120 {
+    let after_warmup = renderer.performance();
+    let mut samples = Vec::with_capacity(FRAMES);
+    for frame in 0..FRAMES {
         scene.items[0].model[0][3] = -6. + (frame as f32 * 0.06).sin();
         let start = Instant::now();
         renderer
-            .render(&scene, camera, 1920, 1080, &graph, &sources, &overrides)
+            .render(
+                &scene, camera, SIZE[0], SIZE[1], &graph, &sources, &overrides,
+            )
             .map_err(|error| error.to_string())?;
         samples.push(start.elapsed().as_secs_f64() * 1000.);
     }
-    samples.sort_by(f64::total_cmp);
+    let mut sorted = samples.clone();
+    sorted.sort_by(f64::total_cmp);
     let mean = samples.iter().sum::<f64>() / samples.len() as f64;
-    let report = serde_json::json!({"scope":"renderer only; no player input/audio/logic/display upload","adapter":renderer.device_name(),"resolution":[1920,1080],"imported_textured_objects":20,"frames":samples.len(),"mean_ms":mean,"p50_ms":samples[60],"p95_ms":samples[114],"mean_fps":1000./mean,"target_mean_60":mean<=1000./60.});
+    let report = serde_json::json!({
+        "scope":"renderer only; no player input/audio/logic/display upload",
+        "adapter":renderer.device_name(), "resolution":SIZE, "camera":camera,
+        "imported_textured_objects":20, "warmup_frames":WARMUP, "frames":samples.len(),
+        "mean_ms":mean, "p50_ms":sorted[FRAMES / 2], "p95_ms":sorted[FRAMES * 95 / 100],
+        "mean_fps":1000./mean, "target_mean_60":mean<=1000./60., "samples_ms":samples,
+        "renderer_performance":{
+            "after_warmup":after_warmup, "after_measurement":renderer.performance(),
+        },
+    });
     let path = std::env::args()
         .nth(1)
         .map(std::path::PathBuf::from)
