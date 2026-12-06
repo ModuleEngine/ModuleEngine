@@ -218,6 +218,21 @@ The catalog below keeps the original IDs and groups tasks by subsystem. Each mil
 
 **MF-1.5 Narrow Core API.** Requires MF-1.3. Replace `pub use *` in `engine-core/src/lib.rs` with an explicit list and mark internals `pub(crate)`. Build the workspace. Low priority. 2 days / ~0.2 day.
 
+<a id="mf-16-system-access"></a>
+
+**MF-1.6 System access contract.** Start this stage after the Sponza S4 investigation finishes. Deliver the implementation in its own PR. Keep the [authored system order and transactional tick](module-execution.md). A background task may compute from an immutable snapshot. The owning system applies its result on a defined tick under the usual validation and rollback rules. Parallel execution, job pools and frame allocators are outside this stage.
+
+**Registration and permissions.** Register ECS component reads and writes separately from the existing `SystemDescriptor`. Keep its fields and the existing registration signature source-compatible. A legacy registration has unspecified ECS access and emits one warning per system in verification mode. An explicit `writes: []` forbids all ECS component writes. For a bound resource, `Write` and `ReadWrite` permit writes. A `Read` port permits reads only. Migrate ARPG, Rapier and Puzzle in this stage.
+
+**Verification mode.** Attribute each write to the executing node as it happens, so a later node restoring the old value cannot hide the violation. An undeclared component write or a write to resources, game state or events that bypasses a port rolls back the tick. The diagnostic identifies the node and the affected component, resource, state or events. The port rule also applies to legacy registrations. If a mutable field of `SystemContext` bypasses verification, close that access path and route writes through a checked interface. This stage checks writes only. Compile the instrumentation out of normal Release builds.
+
+**Acceptance.**
+
+- Exercise one real system with a permitted component write and an undeclared write. Verify rollback and the node and component IDs. With `writes: []`, a component write fails and a resource write through a bound `Write` port succeeds.
+- In a dedicated regression, a node bound to a `Read` port attempts to change that resource through `ctx.resources`. Verify that the tick rolls back, the original value survives and the diagnostic identifies the node and resource.
+- Compile an unchanged external module that uses a `SystemDescriptor { … }` literal and the original registration call. Run multiple ticks and verify one warning. Separately open an old saved project and compare its source files byte for byte.
+- Run the Core and affected package tests and the paired [S1–S3 benchmarks](bench.md) against the baseline. Apply the existing no-regression criterion. List the systems with declared and unspecified ECS access in the PR.
+
 ### P2. Migrate existing modules
 
 **MF-2.1 Physics slot.** Requires MF-1.2. Declare `provides physics.step@1, physics.queries@1`. Replace the `physics.collider` literal with a neutral solid component/query. Supply debug lines through a trait and let ARPG discover the contract. Inspect `physics-rapier/src/{lib,schema,debug_draw}.rs`, `gameplay-arpg/src/systems.rs:298`, `engine-core/src/physics.rs`, `editor/src/scene_view_ui.rs:17,309` and `scene_workspace.rs:203`. Verify collisions with/without physics, `acceptance.rs` at ≤1 ms/tick, replay parity and an Editor build without `physics-rapier`. Gates: `perf-cpu` and `module-parity`. 1 week / ~0.6 day.
