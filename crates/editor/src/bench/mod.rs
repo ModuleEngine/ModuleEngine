@@ -387,7 +387,6 @@ fn scene(id: &str, root: &Path, folder: &Path) -> Result<(), String> {
         r81 == Some(meshlets::PathUnderTest::Mesh),
         move |ctx, window, native_bridge| {
             let graphics = ui::window_graphics(window, &native_bridge);
-            ui::record_window_mode(native_bridge.present_mode);
             let mut renderer = native_bridge.graph_renderer(root)?;
             let bridge = Arc::new(GpuPresentationBridge::window(native_bridge));
             let mut meshlets = None;
@@ -485,9 +484,10 @@ fn scene(id: &str, root: &Path, folder: &Path) -> Result<(), String> {
                 frame_window,
                 last_ui: None,
                 last_painted: None,
+                last_present_mode: None,
                 samples: Vec::new(),
                 initial_work: None,
-                performance_after_warmup_submissions: None,
+                performance_after_warmup: None,
                 finished: false,
             }))
         },
@@ -566,10 +566,11 @@ struct SceneApp {
     max_pending: usize,
     frame_window: usize,
     last_painted: Option<Instant>,
+    last_present_mode: Option<&'static str>,
     last_ui: Option<u64>,
     samples: Vec<Sample>,
     initial_work: Option<FrameWork>,
-    performance_after_warmup_submissions: Option<RendererPerformance>,
+    performance_after_warmup: Option<RendererPerformance>,
     report: Arc<Mutex<Value>>,
     finished: bool,
 }
@@ -591,7 +592,7 @@ impl SceneApp {
         report["first_completed_frame_work"] = json!(self.initial_work);
         report["samples"] = json!(self.samples);
         report["renderer_performance"] = json!({
-            "after_warmup_submissions": self.performance_after_warmup_submissions,
+            "after_warmup": self.performance_after_warmup,
             "after_completion": counters,
         });
         report["producer_frame_slots"] = json!(self.renderer.frame_capacity());
@@ -676,6 +677,9 @@ impl SceneApp {
                 });
             }
             self.completed += 1;
+            if self.completed == self.warmup && self.frame_window == 1 {
+                self.performance_after_warmup = Some(self.renderer.performance());
+            }
             // Submit the next frame in this same callback. Waiting for another
             // UI callback would add one display interval to every sample.
         }
@@ -761,10 +765,6 @@ impl SceneApp {
                         tick,
                     });
                     self.submitted += 1;
-                    if self.submitted == self.warmup {
-                        self.performance_after_warmup_submissions =
-                            Some(self.renderer.performance());
-                    }
                     self.max_pending = self.max_pending.max(self.in_flight.len());
                 }
                 RenderSubmission::Busy => {
@@ -781,6 +781,13 @@ impl SceneApp {
 }
 
 impl module_engine_native_ui::NativeApp for SceneApp {
+    fn frame_presented(&mut self, frame: module_engine_native_ui::WindowPresentation) {
+        if self.last_present_mode != Some(frame.present_mode) {
+            ui::record_window_mode(frame.present_mode);
+            self.last_present_mode = Some(frame.present_mode);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _: &module_engine_native_ui::Window) {
         let ctx = ui.ctx().clone();
         let ui_frame = ctx.cumulative_frame_nr();
