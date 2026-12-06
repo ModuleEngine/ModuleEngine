@@ -322,7 +322,7 @@
     "crates/render-vulkan/src/environment_gpu.rs": "745c7a9276d0dbbcf567c6e23c898c953a19d62926cc095d7631a477ffec9aad",
     "crates/render-vulkan/src/exposure.rs": "3b16fa5c1e0f850f1f553c54a73a39871ef85b67f2195d44df17098b47b33189",
     "crates/render-vulkan/src/frames.rs": "03aded91c7d6ad799c62e5b4bd2b2df1d84ff680ed811a88dc8c2e4101c2bcf4",
-    "crates/render-vulkan/src/geometry.rs": "3ed32a32096d5c9d37f3136e78a13597f3678a7eb634a1bbe4089c8b1bafe5d9",
+    "crates/render-vulkan/src/geometry.rs": "b6f1e3cdb5def9d34245712be988848ed33106edf8c787f5317a7400709a04a2",
     "crates/render-vulkan/src/graph.rs": "c74b13e34f90cfd46209ece8e7fe0d63d86b863a9a3899f8aef22514de29f04e",
     "crates/render-vulkan/src/graph_memory.rs": "e516db315fc53a77658bcc63e32e7443d717def24b3719006efa1ace40b74358",
     "crates/render-vulkan/src/graph_record.rs": "6cfc620f30c4962c32a1c3842ffe996a43e733d56fae1c7011a1faeb8af51085",
