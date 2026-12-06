@@ -1,0 +1,51 @@
+{
+  "descriptor": {
+    "label": "Camera tone mapping",
+    "description": "Expose HDR lighting using f-number, shutter and ISO, then map it with ACES or AgX."
+  },
+  "editable": true,
+  "manifest": {
+    "stage": "compute",
+    "inputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "hdr_linear", "access": "sampled_read"}
+    ],
+    "outputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "ldr_linear", "access": "storage_write"}
+    ],
+    "parameters": [
+      "f_number",
+      "shutter_seconds",
+      "iso",
+      "compensation_ev",
+      "tone_curve"
+    ]
+  },
+  "scalars": {
+    "f_number": {
+      "default": 2.8,
+      "min": 0.5,
+      "max": 64
+    },
+    "shutter_seconds": {
+      "default": 0.016666666666666666,
+      "min": 3.125e-05,
+      "max": 60
+    },
+    "iso": {
+      "default": 400,
+      "min": 12,
+      "max": 204800
+    },
+    "compensation_ev": {
+      "default": 0,
+      "min": -16,
+      "max": 16
+    },
+    "tone_curve": {
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "integer": true
+    }
+  }
+}

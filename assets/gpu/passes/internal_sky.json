@@ -1,0 +1,12 @@
+{
+  "manifest": {
+    "stage": "compute",
+    "inputs": [
+      {"name": "scene_color", "format": "rgba32float", "semantic": "hdr_linear", "access": "sampled_read"},
+      {"name": "scene_depth", "format": "r32float", "semantic": "camera_linear_depth", "access": "sampled_read"}
+    ],
+    "outputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "hdr_linear", "access": "storage_write"}
+    ]
+  }
+}

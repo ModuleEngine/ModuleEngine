@@ -1027,6 +1027,7 @@ fn native_source_path(path: &str) -> bool {
         )
         || path.ends_with(".hlsl")
         || path.ends_with(".hlsli")
+        || (path.starts_with("assets/gpu/passes/") && NATIVE_FILES.binary_search(&path).is_ok())
 }
 fn check_manifest_version(m: &PackageManifest) -> Result<(), String> {
     if m.schema_version != 1 || m.engine_version != env!("CARGO_PKG_VERSION") {
@@ -1289,6 +1290,7 @@ mod delivery_tests {
                 .all(|paths| paths.iter().eq(mapped_sources.clone()))
         );
         for required in [
+            "assets/gpu/passes/fxaa.json",
             "crates/engine-content/src/animation.rs",
             "crates/runtime-script/src/worker_stdio.rs",
             "crates/editor/src/team_custom_consent.rs",
@@ -1310,6 +1312,9 @@ mod delivery_tests {
         let icon = "crates/editor/assets/editor.ico";
         assert!(m.files.contains_key(icon));
         assert!(!native_source_path("crates/editor/assets/unrelated.ico"));
+        assert!(!native_source_path(
+            "assets/gpu/passes/custom/1.0.0/pass.json"
+        ));
         let icon_bytes = fs::read(root.join(icon)).unwrap();
         fs::remove_file(root.join(icon)).unwrap();
         assert!(!inspect_full_sources(&root, &m, &doc).available);
@@ -1339,6 +1344,16 @@ mod delivery_tests {
         fs::remove_file(&p).unwrap();
         assert!(!inspect_full_sources(&root, &m, &doc).available);
         fs::write(&p, &original).unwrap();
+        let stock = "assets/gpu/passes/fxaa.json";
+        let path = root.join(stock);
+        let original = fs::read(&path).unwrap();
+        let mut changed = original.clone();
+        changed.push(b'\n');
+        fs::write(&path, changed).unwrap();
+        let status = inspect_full_sources(&root, &m, &doc);
+        assert!(status.available);
+        assert!(status.modified.iter().any(|path| path == stock));
+        fs::write(path, original).unwrap();
         for required in [
             "crates/editor/src/source_modules.rs",
             "crates/editor/src/engine_overview.rs",

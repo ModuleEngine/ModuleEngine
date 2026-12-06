@@ -1,0 +1,16 @@
+{
+  "descriptor": {
+    "label": "sRGB encoding",
+    "description": "Encode linear color for display; this is separate from lighting and tone mapping."
+  },
+  "editable": true,
+  "manifest": {
+    "stage": "compute",
+    "inputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "ldr_linear", "access": "sampled_read"}
+    ],
+    "outputs": [
+      {"name": "frame", "format": "rgba8unorm", "semantic": "srgb_display", "access": "storage_write"}
+    ]
+  }
+}
