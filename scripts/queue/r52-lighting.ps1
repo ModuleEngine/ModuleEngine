@@ -4,8 +4,7 @@ param(
     [Parameter(Mandatory)][string]$Artifacts,
     [Parameter(Mandatory)][string]$FixtureRoot,
     [ValidateSet('R52-lighting', 'R53-shadows', 'R55-temporal')][string]$Benchmark = 'R52-lighting',
-    [switch]$RendererBaseline,
-    [switch]$HotPathProbe
+    [switch]$RendererBaseline
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,54 +33,6 @@ if ($sha -cne (Get-FileHash -LiteralPath $built).Hash.ToLowerInvariant()) {
 }
 [pscustomobject]@{ editor_sha256 = $sha; sponza_revision = $manifest.commit } |
     ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $artifactsRoot 'lighting-binary.json')
-if ($HotPathProbe) {
-    $runnerHash = (Get-FileHash -LiteralPath $PSCommandPath).Hash.ToLowerInvariant()
-    if ($runnerHash -cne (Get-FileHash -LiteralPath 'scripts/queue/r52-lighting.ps1').Hash.ToLowerInvariant()) {
-        throw 'The deployed hot-path probe runner differs from the measured source'
-    }
-    $env:MODULE_ENGINE_RESOURCE_ROOT = (Get-Location).Path
-    $env:MODULE_ENGINE_GUI_VSYNC = 'off'
-    $env:MODULE_ENGINE_BENCHMARK_PROFILING = 'on'
-    $modes = 'off', 'tare', 'timed'
-    $signatures = @(for ($round = 0; $round -lt 3; ++$round) {
-        for ($position = 0; $position -lt 3; ++$position) {
-            $mode = $modes[($round + $position) % 3]
-            $path = Join-Path $artifactsRoot ('run-{0}-{1}' -f ($round + 1), $mode)
-            $env:MODULE_ENGINE_BENCH_VULKAN_HOT_PATH = $mode
-            Write-Host "S4 round $($round + 1) position $($position + 1) mode $mode"
-            & $editor --bench-scene S4 $path | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "S4 hot-path probe $mode exited with $LASTEXITCODE" }
-            $report = Get-Content -Raw -LiteralPath (Join-Path $path 'scene.json') | ConvertFrom-Json
-            if ($report.status -ne 'complete' -or $report.warmup_completed -ne 30 -or $report.samples.Count -ne 240 -or
-                $report.gpu_completed_frames -ne 270 -or $report.cpu_pixel_readback_bytes -ne 0 -or
-                $report.gui_vsync -ne $false -or $report.frame_profiling -ne $true -or
-                !$report.adapter -or !$report.effective_present_mode) { throw "Invalid S4 workload: $path" }
-            foreach ($sample in $report.samples) {
-                $probe = $sample.work.hot_path
-                if ($mode -eq 'off') {
-                    if ($null -ne $probe) { throw "An off control reported measurements: $path" }
-                } elseif ($probe.mode -cne $mode -or $probe.key_calls -le 0 -or
-                    $probe.used_pipelines -le 0 -or $probe.retained_pipelines -lt $probe.used_pipelines) {
-                    throw "Invalid S4 hot-path counters: $path"
-                }
-            }
-            "$($report.adapter)|$($report.effective_present_mode)"
-        }
-    })
-    $distinct = @($signatures | Sort-Object -Unique)
-    if ($signatures.Count -ne 9 -or $distinct.Count -ne 1) { throw 'The actual S4 adapter or present mode changed' }
-    $adapter, $present = $distinct[0] -split '\|'
-    [pscustomobject]@{
-        adapter = $adapter
-        present_mode = $present
-        editor_sha256 = $sha
-        runner_sha256 = $runnerHash
-        rustc = @(rustc -vV)
-        power_plan = (powercfg /getactivescheme)
-        benchmark_modes = $modes
-    } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $artifactsRoot 'renderer-hot-path.json')
-    return
-}
 if ($RendererBaseline) {
     $runnerHash = (Get-FileHash -LiteralPath $PSCommandPath).Hash.ToLowerInvariant()
     if ($runnerHash -cne (Get-FileHash -LiteralPath 'scripts/queue/r52-lighting.ps1').Hash.ToLowerInvariant()) {
