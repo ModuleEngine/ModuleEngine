@@ -212,6 +212,17 @@
       ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r52-lighting.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "-RendererBaseline"]
     ]
   },
+  "mf59-renderer-ab": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "render": "window",
+    "interactive": true,
+    "artifacts": ["comparison.json", "baseline/ModuleEngine.exe", "baseline/gpu_benchmark.exe", "candidate/ModuleEngine.exe", "candidate/gpu_benchmark.exe", "baseline/s4-floor/capture.json", "candidate/s4-floor/capture.json"],
+    "steps": [
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-vulkan", "--lib", "--", "--test-threads=1"],
+      ["python", "-B", "scripts/queue/mf59_vulkan_ab.py", "3fcfb6349d90ec36a9ccdce083fcd7ce746f7c06", "{artifacts}", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea"]
+    ]
+  },
   "r54-environment": {
     "group": "gpu",
     "timeout_seconds": 7200,

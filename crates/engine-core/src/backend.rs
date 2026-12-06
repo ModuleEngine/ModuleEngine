@@ -22,6 +22,10 @@ pub struct RendererPerformance {
     pub rejected_cache_hits: u64,
     pub pipeline_creations: u64,
     pub pipeline_build_attempts: u64,
+    /// Roots hashed during completed graph command recording.
+    pub record_pipeline_key_computations: u64,
+    /// Recorded passes that used a key from the prepared graph.
+    pub record_pipeline_key_cache_hits: u64,
     pub prepare_ns: u64,
     /// Actual pixel bytes mapped/copied to CPU by explicit render/readback.
     pub cpu_readback_bytes: u64,
