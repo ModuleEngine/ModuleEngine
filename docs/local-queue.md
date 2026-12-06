@@ -62,6 +62,7 @@ Windows permissions as its daemon.
 | r56-material-details | gpu | Windows Editor checks the single-click route to Assets Details in wide and compact panes, changes Roughness through the control, and checks both draft isolation and Apply. Reopens the saved Khronos project and matches its Game capture against a standalone exported Player. |
 | r52-lighting | gpu | Offscreen S4 timestamps and captures with 256 point lights on the reference GPU. |
 | r53-shadows | gpu | Offscreen S4 timestamps and captures with cached and redrawn directional, point and spot shadows. |
+| mf06-renderer-baseline | gpu | Three sequential rounds of native S4, R5.2, R5.3 and standalone `gpu_benchmark`. Requires an unlocked desktop and retains the two Release executables, raw samples and renderer counters. |
 | r54-environment | gpu | Paired Engine and Khronos Viewer captures of pinned helmets under the same HDR environment, plus physical sky images. |
 | r55-temporal | gpu | Moving S4 frames with TAA and FXAA, spatial reference and raw GPU timestamps. |
 | mf-typed-columns | gpu | MF-3b.2 native read, JSON fallback, rollback and exact example save checks. |
@@ -212,7 +213,7 @@ exact registered path against the report and remove only that snapshot through
 **git worktree remove** from its owning repository. An unfinished job still
 needs its registered checkout. Preserve failure material needed for diagnosis.
 
-For `r52-lighting`, `r53-shadows` and `r55-temporal`, populate
+For `r52-lighting`, `r53-shadows`, `r55-temporal` and `mf06-renderer-baseline`, populate
 `fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea`
 inside the queue root using the files in the
 [Sponza inventory](../examples/bench/sponza/manifest.json). The route checks
