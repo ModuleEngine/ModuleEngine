@@ -121,10 +121,15 @@ write(OUT / "identity.json", dict(base=BASE, built=str(built), probe_sha256=sha(
       stock_sha256=sha(SAVED), fixture_manifest_sha256=sha(manifest)))
 runs = []
 telemetry = shutil.which("nvidia-smi")
-with (OUT / "gpu.csv").open("wb") as gpu:
+with (OUT / "gpu.csv").open("wb") as gpu, (OUT / "pcie.txt").open("wb") as pcie:
     watcher = subprocess.Popen([telemetry, "--query-gpu=timestamp,name,pstate,clocks.gr,clocks.mem,utilization.gpu,power.draw",
                                 "--format=csv,noheader,nounits", "-lms", "500"], stdout=gpu, stderr=gpu) if telemetry else None
+    bus = None
     try:
+        # dmon may return unsupported values under WDDM. Keep the raw driver
+        # response; when available, rates are device-wide and sampled at 1 Hz.
+        bus = subprocess.Popen([telemetry, "dmon", "-s", "t", "-d", "1", "-o", "DT"],
+                               stdout=pcie, stderr=pcie) if telemetry else None
         execute("stock-331-open", binary=SAVED)
         # First pair warms both graph variants; the subsequent two pairs reverse order.
         execute("expanded-warm")
@@ -156,6 +161,9 @@ with (OUT / "gpu.csv").open("wb") as gpu:
         for name in ["reuse", "stage", "preload", "expanded-A3", "packed-P1", "packed-reuse"]:
             assert sha(OUT / (name + ".png")) == sha(OUT / "expanded-A1.png"), name
     finally:
+        if bus and bus.poll() is None:
+            bus.terminate()
+            bus.wait(timeout=10)
         if watcher:
             watcher.terminate()
             watcher.wait(timeout=10)
