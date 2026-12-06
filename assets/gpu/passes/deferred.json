@@ -1,0 +1,18 @@
+{
+  "descriptor": {
+    "label": "Deferred lighting",
+    "description": "Calculate lighting from the G-buffer produced by the geometry pass."
+  },
+  "editable": true,
+  "manifest": {
+    "stage": "compute",
+    "inputs": [
+      {"name": "albedo", "format": "rgba32float", "semantic": "albedo_linear", "access": "sampled_read"},
+      {"name": "normals", "format": "rgba32float", "semantic": "world_normals", "access": "sampled_read"},
+      {"name": "depth", "format": "r32float", "semantic": "camera_linear_depth", "access": "sampled_read"}
+    ],
+    "outputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "hdr_linear", "access": "storage_write"}
+    ]
+  }
+}
