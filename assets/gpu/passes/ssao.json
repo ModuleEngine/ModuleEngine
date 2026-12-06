@@ -1,0 +1,21 @@
+{
+  "descriptor": {
+    "label": "Ambient occlusion (SSAO)",
+    "description": "Use screen-space depth and normals to darken occluded areas of the color image."
+  },
+  "editable": true,
+  "manifest": {
+    "stage": "compute",
+    "inputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "hdr_linear", "access": "sampled_read"},
+      {"name": "normals", "format": "rgba32float", "semantic": "world_normals", "access": "sampled_read"},
+      {"name": "depth", "format": "r32float", "semantic": "camera_linear_depth", "access": "sampled_read"}
+    ],
+    "outputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "hdr_linear", "access": "storage_write"}
+    ],
+    "parameters": [
+      "strength"
+    ]
+  }
+}

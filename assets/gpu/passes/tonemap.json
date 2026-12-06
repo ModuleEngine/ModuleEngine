@@ -1,0 +1,20 @@
+{
+  "descriptor": {
+    "label": "Tone mapping",
+    "description": "Map high-dynamic-range lighting into the display range using the selected tone curve."
+  },
+  "editable": true,
+  "manifest": {
+    "stage": "compute",
+    "inputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "hdr_linear", "access": "sampled_read"}
+    ],
+    "outputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "ldr_linear", "access": "storage_write"}
+    ],
+    "parameters": [
+      "exposure",
+      "mode"
+    ]
+  }
+}

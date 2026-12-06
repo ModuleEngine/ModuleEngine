@@ -1,0 +1,16 @@
+{
+  "manifest": {
+    "stage": "raster",
+    "raster_mode": "scene",
+    "scene_materials": true,
+    "bindless_materials": true,
+    "inputs": [
+      {"name": "scene", "format": "scene", "semantic": "scene3d", "access": "vertex_read"},
+      {"name": "opaque_color", "format": "rgba32float", "semantic": "hdr_linear", "access": "sampled_read"},
+      {"name": "opaque_depth", "format": "r32float", "semantic": "camera_linear_depth", "access": "sampled_read"}
+    ],
+    "outputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "hdr_linear", "access": "color_write"}
+    ]
+  }
+}

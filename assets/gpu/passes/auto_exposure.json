@@ -1,0 +1,37 @@
+{
+  "descriptor": {
+    "label": "Automatic exposure",
+    "description": "Meter HDR scene luminance and adapt the exposure before tone mapping."
+  },
+  "manifest": {
+    "stage": "compute",
+    "inputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "hdr_linear", "access": "sampled_read"}
+    ],
+    "outputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "hdr_linear", "access": "storage_write"}
+    ],
+    "parameters": [
+      "target_luminance",
+      "adaptation_half_life",
+      "max_compensation_ev"
+    ]
+  },
+  "scalars": {
+    "target_luminance": {
+      "default": 12.5,
+      "min": 0.01,
+      "max": 10000
+    },
+    "adaptation_half_life": {
+      "default": 0.35,
+      "min": 0.05,
+      "max": 10
+    },
+    "max_compensation_ev": {
+      "default": 12,
+      "min": 0,
+      "max": 16
+    }
+  }
+}

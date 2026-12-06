@@ -1,0 +1,27 @@
+{
+  "descriptor": {
+    "label": "Anti-aliasing (TAA)",
+    "description": "Reproject tone-mapped, linear-display history using camera and rigid-object motion."
+  },
+  "manifest": {
+    "stage": "compute",
+    "inputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "ldr_linear", "access": "sampled_read"},
+      {"name": "normals", "format": "rgba32float", "semantic": "world_normals", "access": "sampled_read"},
+      {"name": "depth", "format": "r32float", "semantic": "camera_linear_depth", "access": "sampled_read"}
+    ],
+    "outputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "ldr_linear", "access": "storage_write"}
+    ],
+    "parameters": [
+      "history_weight"
+    ]
+  },
+  "scalars": {
+    "history_weight": {
+      "default": 0.88,
+      "min": 0,
+      "max": 0.97
+    }
+  }
+}
