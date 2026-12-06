@@ -18,6 +18,21 @@ const SOLUTION: [Direction; 5] = [
     Direction::East,
     Direction::North,
 ];
+
+#[cfg(feature = "system-access-checks")]
+#[test]
+fn checked_puzzle_finishes_with_declared_cell_and_transform_writes() {
+    let mut registry = registry();
+    registry.enable_system_access_checks();
+    let mut session = GameSession::new_with_registry(project(), WorldKind::Ecs, registry).unwrap();
+    for direction in SOLUTION {
+        assert_eq!(session.step(DT, &direction_input(direction)).unwrap(), 1);
+    }
+    assert_eq!(
+        frame(session.state()).unwrap().outcome,
+        PuzzleOutcome::Solved
+    );
+}
 fn new_session(project: GameProject, kind: WorldKind) -> GameSession {
     GameSession::new_with_registry(project, kind, registry()).unwrap()
 }

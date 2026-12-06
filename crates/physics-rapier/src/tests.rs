@@ -9,6 +9,22 @@ use serde_json::{Value, json};
 const INPUT: &str = "fixture.move";
 const QUERY: &str = "fixture.query";
 
+#[cfg(feature = "system-access-checks")]
+#[test]
+fn checked_rapier_step_publishes_its_declared_transform() {
+    let mut registry = SystemRegistry::builtin();
+    install(&mut registry).unwrap();
+    registry.enable_system_access_checks();
+    let mut session =
+        GameSession::new_with_registry(fixture(vec![physics_node()]), WorldKind::Ecs, registry)
+            .unwrap();
+    let start = session.state().world.transform(BALL).unwrap().translation;
+    for _ in 0..10 {
+        assert_eq!(session.step(1. / 60., &GameInput::default()).unwrap(), 1);
+    }
+    assert!(session.state().world.transform(BALL).unwrap().translation[1] < start[1]);
+}
+
 struct MoveFromInput;
 impl ExecutableSystem for MoveFromInput {
     fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {

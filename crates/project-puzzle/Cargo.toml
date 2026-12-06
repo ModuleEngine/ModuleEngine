@@ -8,6 +8,7 @@ publish = false
 [features]
 verification = ["dep:module-engine-host"]
 default = []
+system-access-checks = ["module-engine-core/system-access-checks"]
 ui = ["dep:egui", "dep:module-engine-game-ui"]
 
 [dependencies]

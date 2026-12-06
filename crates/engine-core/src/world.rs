@@ -1637,7 +1637,7 @@ impl EcsWorld {
     pub fn references_mut(&mut self, id: u64) -> Option<&mut BTreeMap<String, u64>> {
         #[cfg(feature = "system-access-checks")]
         if self.access_audit.is_some() && self.contains(id) {
-            self.record_component_write("References");
+            self.record_component_write(crate::ECS_OBJECT_DATA);
         }
         Some(&mut self.object_data_mut(id)?.references)
     }
@@ -1781,6 +1781,10 @@ impl EcsWorld {
     }
 
     pub fn clear(&mut self) {
+        #[cfg(feature = "system-access-checks")]
+        if self.access_audit.is_some() && self.entity_ids().next().is_some() {
+            self.record_component_write(crate::ECS_OBJECT_DATA);
+        }
         if self.staged.is_some() {
             let ids = self.entity_ids().collect::<Vec<_>>();
             self.remove_rows(ids);
@@ -1818,28 +1822,12 @@ impl EcsWorld {
         {
             audit.component(crate::ECS_TRANSFORM);
         }
-        if original
-            .as_ref()
-            .is_none_or(|old| old.object.color != candidate.object.color)
-        {
-            audit.component("Color");
-        }
-        if original
-            .as_ref()
-            .map(|old| old.object.parent)
-            .unwrap_or(None)
-            != candidate.object.parent
-        {
-            audit.component("Parent");
-        }
-        if original
-            .as_ref()
-            .map(|old| &old.references)
-            .map_or(!candidate.references.is_empty(), |old| {
-                old != &candidate.references
-            })
-        {
-            audit.component("References");
+        if original.as_ref().is_none_or(|old| {
+            old.object.color != candidate.object.color
+                || old.object.parent != candidate.object.parent
+                || old.references != candidate.references
+        }) {
+            audit.component(crate::ECS_OBJECT_DATA);
         }
         if let Some(old) = &original {
             for name in old
@@ -1860,6 +1848,9 @@ impl EcsWorld {
     #[cfg(feature = "system-access-checks")]
     pub(crate) fn audit_replacement(&self, candidate: &mut Self) {
         if let Some(audit) = &self.access_audit {
+            if self.entity_ids().any(|id| !candidate.contains(id)) {
+                audit.component(crate::ECS_OBJECT_DATA);
+            }
             for entity in candidate.entities_snapshot() {
                 self.audit_entity(&entity);
             }
@@ -1966,9 +1957,12 @@ impl EcsWorld {
                         WorldCommand::SetPosition { .. }
                         | WorldCommand::Translate { .. }
                         | WorldCommand::SetTransform { .. } => &[crate::ECS_TRANSFORM],
-                        WorldCommand::SetColor { .. } => &["Color"],
-                        WorldCommand::Spawn { .. } => &[crate::ECS_TRANSFORM, "Color", "Parent"],
-                        WorldCommand::Remove { .. } => &[],
+                        WorldCommand::SetColor { .. } | WorldCommand::Remove { .. } => {
+                            &[crate::ECS_OBJECT_DATA]
+                        }
+                        WorldCommand::Spawn { .. } => {
+                            &[crate::ECS_TRANSFORM, crate::ECS_OBJECT_DATA]
+                        }
                     }
                 })
                 .copied()
