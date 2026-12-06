@@ -372,10 +372,12 @@ impl RetainedPresentation {
         Ok(())
     }
 
-    pub fn expanded_snapshot(&self, time: f32) -> Option<SceneSnapshot> {
-        // Deformed positions change with each pose. The expanded draw stream
-        // owns them per frame and avoids interning them in the resident pool.
-        (!self.animated.is_empty()).then(|| self.snapshot(time))
+    pub fn expanded_snapshot(
+        &self,
+        renderer: &mut dyn FrameRenderer,
+        time: f32,
+    ) -> Option<SceneSnapshot> {
+        (!renderer.set_deformed_objects(&self.animated)).then(|| self.snapshot(time))
     }
 
     fn snapshot(&self, time: f32) -> SceneSnapshot {
