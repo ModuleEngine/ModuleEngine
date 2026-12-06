@@ -493,6 +493,95 @@ reasons. The R0.2 gate still uses the metrics declared above. The
 Use `--no-profiling` for the R0.6 baseline when comparing against R0.2, and
 record the profiling setting and effective present modes in the R0.6 report.
 
+<a id="mf06-vulkan-baseline"></a>
+
+## MF-0.6 evidence for MF-5.9
+
+| Accepted record | Reuse |
+| --- | --- |
+| [Short P0, PR #87](https://github.com/ModuleEngine/ModuleEngine/pull/87), queue 124 at `ae12a8d71c4ac315c751e0c76738dc337bcc70dd` | The held-tick cube and Wave / Right arm at tick 3 (0.05 s) supply the 960×540 Game/Player pixel references. Both PNG pairs had equal SHA-256. The receipt stores the original projects, pinned assets, camera, tolerance and three series of 30 wall-clock samples per scene. The run medians were 5.700–5.707 ms and 5.767–5.877 ms. |
+| [R0.6 S1–S5](bench-r06-20261122.md), `731661c47e181847450e00480e60c0645abd4753` | Preserve the five fixture definitions and the 15-run reference (largest declared spread 2.39%). [R2.5](evidence/r25-s4/README.md) adds S4 Forward/Deferred pixel and allocation references. [R8.1](r81-s5-meshlets.md#r81-result) adds a separate S5 meshlet comparison. Those graphics paths and measurement conditions have their own recorded baselines. |
+| [MF-0.3 animated S2](https://github.com/ModuleEngine/ModuleEngine/pull/88) | Queue 143 used the same twenty pinned Fox rigs, one 60 Hz tick per 960×540 offscreen frame and 150 warmup / 240 measured frames. Frame medians were 9.494 → 9.291 ms with 3.98% → 1.89% run spread. [MF-3b](evidence/mf-3b.5/README.md) adds the matched S2/S3 window and CPU results on its own revisions. |
+| [MF-0.2 boundary](verification.md#mf-02-baseline), queue 311 | JSON and typed native counter runs execute equivalent work at 8, 64 and 512 nodes. They quantify executor data transfer at the measured revision. |
+
+MF-5.9 changes the CPU work of preparing and recording Vulkan frames.
+The accepted P0 and R2.5 frames serve as image references. The R0.6, animation
+and executor timings describe their original implementations. This series
+repeats only S4 and the related Vulkan probes because the accepted reports
+lack matching warm `RendererPerformance` samples on the current render path.
+The original [R5.2](https://github.com/ModuleEngine/ModuleEngine/pull/80) and
+[R5.3](https://github.com/ModuleEngine/ModuleEngine/pull/81) reports supply the
+same lighting and shadow workloads and pass budgets.
+
+Submit `mf06-renderer-baseline` in the [Windows GPU queue](local-queue.md).
+It builds `module-engine-editor` (`bench`) and `module-engine-vulkan`
+(`bench`, example `gpu_benchmark`) with `cargo build --offline --locked
+--release --target x86_64-pc-windows-msvc`. The runner validates all Sponza
+inputs with the [pinned manifest](../examples/bench/sponza/manifest.json).
+For each of three rounds it starts a fresh process per workload, in order:
+
+- `ModuleEngine.exe --bench-scene S4 <round>/s4` uses the stock Forward path
+  at 1920×1080 on a visible native window. It requests vsync off, records the
+  actual present mode and enables frame profiling. It warms 30 frames and
+  measures 240 with one producer request in flight and zero CPU pixel readback.
+- `ModuleEngine.exe --bench-scene R52-lighting <round>/r52` runs the stock
+  Forward and Deferred lighting cases offscreen, including the 256-point
+  case, with 90 warmup and 60 measured frames per mode.
+- `ModuleEngine.exe --bench-scene R53-shadows <round>/r53` alternates the
+  shadowed and control draws. Each Forward/Deferred cached and redraw case
+  uses 90 warmup and 60 measured pairs with the same offscreen camera.
+- `gpu_benchmark.exe <round>/gpu-benchmark.json` uses 20 copies of the pinned
+  `demo_crystal.glb`, a floor and one moving transform on the stock Forward
+  path at 1920×1080. It makes 10 warmup and 120 timed synchronous render and
+  readback calls with detailed stats and GPU frame profiling disabled.
+
+The series opens no game audio device. The queue receipt, `scene.json`,
+`lighting-report.json`, `shadows-report.json` and `gpu-benchmark.json` retain
+the source and executable identities, driver, toolchain, scene parameters and
+chronological samples. Queue 316 passed on 6 December 2026 at
+`550c3ec3dd37002533ee2a40e215b6eace8007db`, based on accepted main
+`33a29fd60d141d525975ddf3c481b55551a3a6ab`. The source digest was
+`d25e117048cf4476ad644be4214704e1d72488ec2e0b65b75fd96b62ca93bc85` before
+and after. Windows build 26300 used Ryzen 9 3900X (12c/24t), AMD Ryzen
+Balanced, RTX 4080 SUPER (NVIDIA 617.42), and rustc 1.99.0 MSVC. All S4
+runs used Ash/Vulkan with `Immediate` on a 3440×1440, 144 Hz, 100% display.
+The local archive retains both executable hashes, fixture inputs, DXC hash,
+original logs and two-second GPU telemetry during the measured series.
+
+| Metric (ms) | Range of run medians | Range of run p95s |
+| --- | ---: | ---: |
+| S4 window frame interval | 96.757–99.071 | 102.801–104.440 |
+| S4 CPU submission | 50.578–52.017 | 57.884–59.156 |
+| S4 CPU frame preparation (`FrameWork`) | 47.599–48.988 | 54.678–55.864 |
+| S4 GPU graph | 46.555–46.681 | 49.384–49.887 |
+| R5.2 Forward, 256 points, render with readback | 3.502–3.586 | 3.825–3.906 |
+| R5.2 Deferred, 256 points, render with readback | 2.813–3.224 | 3.102–3.516 |
+| R5.3 Forward, cached / redraw, shadowed render with readback | 3.843–4.010 / 4.213–4.497 | 4.138–4.203 / 4.588–4.772 |
+| R5.3 Deferred, cached / redraw, shadowed render with readback | 3.020–3.035 / 3.394–3.448 | 3.312–3.434 / 3.665–3.789 |
+| Standalone `gpu_benchmark`, render with readback | 2.209–2.303 | 2.352–2.528 |
+
+All R5.2 and R5.3 pixel checks passed. R5.2's GPU budget p95 ranged from
+1.280–1.313 ms on Forward and 0.591–0.847 ms on Deferred against the 2 ms
+limit. The largest R5.3 shadow-cost p95 was 0.895 ms against 2.5 ms.
+The S4 and standalone times describe these two distinct routes on the measured
+hardware. Historical window times for R0.6 used a different GUI backend and
+profiling setting.
+
+Warm work is the difference between the cumulative
+counter after the measured frames and the counter just after warmup.
+S4 recorded 164–170 plan hits and 70–76 plan builds over 240 measured
+frames. The 256-point R5.2 modes recorded 59 hits and one build per 60
+frames. R5.3 recorded 57–59 hits and one to three builds per 60 frames per
+renderer. The standalone route recorded 119 hits and one build per 120
+frames. Every measured interval recorded zero pipeline creations.
+`prepare_ns` covers successful preparation when a plan is built. Include
+freshness can trigger a rebuild every 250 ms even with a static graph. A `plan_cache_hits`
+increment confirms the plan was reused, and `pipeline_creations` counts actual
+creations. Neither counter measures how often a pass key is computed, a
+cached plan is cloned or pending frames retain pipeline references. Use direct
+source verification of those operations and a fresh matched comparison with
+the MF-5.9 candidate under the recorded conditions. [Comparison rule](#not-worse)
+
 <a id="r52-checks"></a>
 
 ## R5.2 S4 lighting check

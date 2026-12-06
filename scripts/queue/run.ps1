@@ -227,6 +227,7 @@ try {
             $report.environment.actual_adapters = @($materials.captures.graphs.adapter | Sort-Object -Unique)
         }
         $s4Reports = @{
+            'mf06-renderer-baseline' = 'renderer-baseline.json'
             'r52-lighting' = 'r52/lighting-report.json'
             'r53-shadows' = 'r53/shadows-report.json'
             'r55-temporal' = 'r55/temporal-report.json'
