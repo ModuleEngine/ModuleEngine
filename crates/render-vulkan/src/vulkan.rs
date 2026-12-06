@@ -25,6 +25,7 @@ use module_engine_core::{
     RendererPerformance, SceneSnapshot,
 };
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     ffi::{CStr, CString},
     hash::{Hash, Hasher},
@@ -135,9 +136,14 @@ impl AllocationCounts {
 struct RejectedPreparation {
     graph: Graph,
     sources: BTreeMap<String, String>,
-    signature: Option<Vec<String>>,
+    signature: Option<Arc<[String]>>,
     checked: Instant,
     error: VulkanError,
+}
+
+struct PreparedPlan {
+    plan: Plan,
+    pipeline_keys: Arc<[String]>,
 }
 impl RejectedPreparation {
     fn matches(&self, graph: &Graph, sources: &BTreeMap<String, String>) -> bool {
@@ -733,7 +739,7 @@ pub struct VulkanRenderer {
     pipelines: BTreeMap<String, Arc<Pipeline>>,
     next_ticket: u64,
     producer_error: Option<VulkanError>,
-    prepared: Option<Plan>,
+    prepared: Option<PreparedPlan>,
     diagnostics: Vec<String>,
     detailed_stats: bool,
     frame_profiling: bool,
@@ -1435,7 +1441,7 @@ impl VulkanRenderer {
         &mut self,
         graph: &Graph,
         sources: &BTreeMap<String, String>,
-        signature: Option<Vec<String>>,
+        signature: Option<Arc<[String]>>,
         error: VulkanError,
     ) -> Result<(), VulkanError> {
         self.diagnostics = vec![error.to_string()];
@@ -1463,27 +1469,31 @@ impl VulkanRenderer {
                 return self.reject_preparation(graph, sources, None, error);
             }
         };
-        let signature = plan.passes.iter().map(pipeline_key).collect::<Vec<_>>();
+        let signature: Arc<[String]> = plan.passes.iter().map(pipeline_key).collect();
         if reuse_rejection
             && let Some(rejected) = &mut self.rejected_inputs
             && rejected.matches(graph, sources)
-            && rejected.signature.as_ref() == Some(&signature)
+            && rejected.signature.as_deref() == Some(signature.as_ref())
         {
             rejected.checked = Instant::now();
             self.performance.rejected_cache_hits += 1;
             return Err(rejected.error.clone());
         }
-        if let Err(error) = self.prepare_plan(plan) {
+        if let Err(error) = self.prepare_plan(&plan, &signature) {
             return self.reject_preparation(graph, sources, Some(signature), error);
         }
+        self.prepared = Some(PreparedPlan {
+            plan,
+            pipeline_keys: signature,
+        });
         self.prepared_inputs = Some((graph.clone(), sources.clone(), Instant::now()));
         self.rejected_inputs = None;
         self.performance.prepare_ns += started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
         self.diagnostics.clear();
         Ok(())
     }
-    fn prepare_plan(&mut self, plan: Plan) -> Result<(), VulkanError> {
-        if let Err(error) = schedule_overrides(&plan, &RenderOverrides::default()) {
+    fn prepare_plan(&mut self, plan: &Plan, keys: &[String]) -> Result<(), VulkanError> {
+        if let Err(error) = schedule_overrides(plan, &RenderOverrides::default()) {
             self.diagnostics = vec![error.to_string()];
             return Err(error);
         }
@@ -1492,32 +1502,33 @@ impl VulkanRenderer {
         }
         if self.pipelines.len() > 256 {
             let mut keep = BTreeSet::new();
-            for pass in plan
-                .passes
-                .iter()
-                .chain(self.prepared.iter().flat_map(|p| &p.passes))
-            {
-                let key = pipeline_key(pass);
+            let previous = self.prepared.iter().flat_map(|prepared| {
+                prepared
+                    .plan
+                    .passes
+                    .iter()
+                    .zip(prepared.pipeline_keys.iter())
+            });
+            for (pass, key) in plan.passes.iter().zip(keys).chain(previous) {
                 if pass.has_bindless_variant() && self.material_layout.is_some() {
-                    keep.insert(atlas_pipeline_key(&key));
+                    keep.insert(atlas_pipeline_key(key));
                 }
                 if pass.resident_geometry() && self.capabilities.resident_scene {
-                    keep.insert(resident_pipeline_key(&key));
+                    keep.insert(resident_pipeline_key(key));
                     if self.capabilities.gpu_frustum_culling {
-                        keep.insert(culled_pipeline_key(&key));
+                        keep.insert(culled_pipeline_key(key));
                     }
                 }
-                keep.insert(key);
+                keep.insert(key.clone());
             }
             self.pipelines.retain(|key, _| keep.contains(key));
         }
-        for pass in &plan.passes {
-            let key = pipeline_key(pass);
+        for (pass, key) in plan.passes.iter().zip(keys) {
             self.prepare_pipeline(pass, key.clone(), true, Geometry::Expanded)?;
             if pass.resident_geometry() && self.capabilities.resident_scene {
-                self.prepare_pipeline(pass, resident_pipeline_key(&key), true, Geometry::Resident)?;
+                self.prepare_pipeline(pass, resident_pipeline_key(key), true, Geometry::Resident)?;
                 if self.capabilities.gpu_frustum_culling {
-                    self.prepare_pipeline(pass, culled_pipeline_key(&key), true, Geometry::Culled)?;
+                    self.prepare_pipeline(pass, culled_pipeline_key(key), true, Geometry::Culled)?;
                 }
             }
         }
@@ -1527,7 +1538,6 @@ impl VulkanRenderer {
         {
             self.culling_pipelines = Some(Arc::new(culling::Pipelines::new(self)?));
         }
-        self.prepared = Some(plan);
         Ok(())
     }
     fn prepare_pipeline(
@@ -2830,9 +2840,14 @@ impl VulkanRenderer {
         let has_lights = accepts_lighting && !scene.lights.is_empty();
         let has_environment = accepts_lighting && scene.environment.is_some();
         let material_plan = (has_surfaces || has_lights || has_environment)
-            .then(|| prepared.with_surface_payload())
+            .then(|| prepared.plan.with_surface_payload())
             .flatten();
-        let mut plan = material_plan.unwrap_or_else(|| prepared.clone());
+        // Scene-derived shader variants change manifests or pass flags. Use
+        // the prepared keys only for the unchanged pass sequence and contents.
+        let prepared_keys =
+            (material_plan.is_none() && !has_blend && !has_lights && !has_environment)
+                .then(|| prepared.pipeline_keys.clone());
+        let mut plan = material_plan.unwrap_or_else(|| prepared.plan.clone());
         let temporal_enabled = plan
             .passes
             .iter()
@@ -3515,25 +3530,28 @@ impl VulkanRenderer {
                 timestamps.begin(command, pass_index as u32 + 1 + extra_scopes);
             }
             let enabled = pass_enabled(pass, overrides);
-            let key = pipeline_key(pass);
+            let key = match &prepared_keys {
+                Some(keys) => Cow::Borrowed(keys[pass_index].as_str()),
+                None => Cow::Owned(pipeline_key(pass)),
+            };
             let key = if resident.is_some() && enabled && pass.resident_geometry() {
-                if scene_culling.is_some() {
+                Cow::Owned(if scene_culling.is_some() {
                     culled_pipeline_key(&key)
                 } else {
                     resident_pipeline_key(&key)
-                }
+                })
             } else if atlas_overflow_fallback && enabled && pass.has_bindless_variant() {
-                atlas_pipeline_key(&key)
+                Cow::Owned(atlas_pipeline_key(&key))
             } else {
                 key
             };
             #[cfg(feature = "bench")]
             let key = if meshlet_frame && enabled && pass.geometry() {
-                meshlet_pipeline_key(&key)
+                Cow::Owned(meshlet_pipeline_key(&key))
             } else {
                 key
             };
-            let pipeline = &self.pipelines[&key];
+            let pipeline = &self.pipelines[key.as_ref()];
             let compute = pipeline.compute;
             let stage = if compute {
                 vk::PipelineStageFlags::COMPUTE_SHADER
@@ -4194,6 +4212,12 @@ impl VulkanRenderer {
         unsafe { self.device.end_command_buffer(command) }
             .map_err(VulkanError::api("end graph command buffer"))?;
         frame_work.cpu_record_ms = recording_started.elapsed().as_secs_f64() * 1000.;
+        let recorded_passes = plan.passes.len() as u64;
+        if prepared_keys.is_some() {
+            self.performance.record_pipeline_key_cache_hits += recorded_passes;
+        } else {
+            self.performance.record_pipeline_key_computations += recorded_passes;
+        }
         let timings = capture.map(|capture| PendingTimings {
             capture,
             record_ms: frame_work.cpu_record_ms,
@@ -6778,6 +6802,7 @@ mod tests {
                         .prepared
                         .as_ref()
                         .unwrap()
+                        .plan
                         .passes
                         .iter()
                         .map(|pass| pass.id.as_str())
@@ -6829,19 +6854,16 @@ mod tests {
         }
         let (custom_graph, mut custom_sources) = custom_graph();
         renderer.prepare(&custom_graph, &custom_sources).unwrap();
-        let previous = renderer.prepared.clone().unwrap();
+        let previous = renderer.prepared.as_ref().unwrap();
+        let previous_keys = previous.pipeline_keys.clone();
+        let previous = previous.plan.clone();
         custom_sources.insert("custom".into(), "not HLSL".into());
         assert!(renderer.prepare(&custom_graph, &custom_sources).is_err());
-        assert_eq!(renderer.prepared.as_ref().unwrap().output, previous.output);
+        let retained = renderer.prepared.as_ref().unwrap();
+        assert!(Arc::ptr_eq(&retained.pipeline_keys, &previous_keys));
+        assert_eq!(retained.plan.output, previous.output);
         assert_eq!(
-            renderer
-                .prepared
-                .as_ref()
-                .unwrap()
-                .passes
-                .last()
-                .unwrap()
-                .id,
+            retained.plan.passes.last().unwrap().id,
             previous.passes.last().unwrap().id
         );
     }
@@ -7157,15 +7179,22 @@ mod include_regression {
             )
             .unwrap();
         let pipeline_count = renderer.pipelines.len();
-        let key = pipeline_key(
-            renderer
-                .prepared
-                .as_ref()
-                .unwrap()
+        let prepared_ao_key = |renderer: &VulkanRenderer| {
+            let prepared = renderer.prepared.as_ref().unwrap();
+            let index = prepared
+                .plan
                 .passes
                 .iter()
-                .find(|p| p.id == "ao")
-                .unwrap(),
+                .position(|pass| pass.id == "ao")
+                .unwrap();
+            prepared.pipeline_keys[index].clone()
+        };
+        let key = prepared_ao_key(&renderer);
+        let first_counters = renderer.performance();
+        assert_eq!(first_counters.record_pipeline_key_computations, 0);
+        assert_eq!(
+            first_counters.record_pipeline_key_cache_hits,
+            renderer.prepared.as_ref().unwrap().plan.passes.len() as u64
         );
         renderer.prepare(&graph, &sources).unwrap();
         assert_eq!(
@@ -7180,16 +7209,7 @@ mod include_regression {
             "DXC must consume changed nested include with identical inline text"
         );
         renderer.prepare(&graph, &sources).unwrap();
-        let changed_key = pipeline_key(
-            renderer
-                .prepared
-                .as_ref()
-                .unwrap()
-                .passes
-                .iter()
-                .find(|p| p.id == "ao")
-                .unwrap(),
-        );
+        let changed_key = prepared_ao_key(&renderer);
         assert_ne!(key, changed_key);
         assert_eq!(
             renderer.pipelines.len(),
@@ -7283,16 +7303,7 @@ mod include_regression {
             "unchanged failed include bytes must not invoke DXC again after polling"
         );
         assert_eq!(
-            pipeline_key(
-                renderer
-                    .prepared
-                    .as_ref()
-                    .unwrap()
-                    .passes
-                    .iter()
-                    .find(|pass| pass.id == "ao")
-                    .unwrap()
-            ),
+            prepared_ao_key(&renderer),
             changed_key,
             "last good GPU plan survives every rejected reload"
         );

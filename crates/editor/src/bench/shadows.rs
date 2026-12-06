@@ -350,7 +350,10 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
             lights: &quality_shadowed,
             changes: &[],
         })?;
+        let mut quality_recording = Vec::new();
         for (name, camera) in quality_cameras {
+            let before_control = control_renderer.performance();
+            let before_shadowed = candidate_renderer.performance();
             let baseline = render(&mut control_renderer, &mut control_scene, camera, &quality)?;
             let candidate = render(
                 &mut candidate_renderer,
@@ -358,6 +361,11 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
                 camera,
                 &quality,
             )?;
+            quality_recording.push(json!({
+                "camera":name,
+                "control":{"before":before_control,"after":control_renderer.performance()},
+                "shadowed":{"before":before_shadowed,"after":candidate_renderer.performance()},
+            }));
             crate::write_png(
                 &output.join(format!("{label}-quality-{name}-control.png")),
                 &baseline,
@@ -367,7 +375,8 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
                 &candidate,
             )?;
         }
-        results.push(json!({"path":label,"receiver":scope,"modes":modes,"identical_cached_and_redrawn_rgba8":true}));
+        results.push(json!({"path":label,"receiver":scope,"modes":modes,
+            "quality_recording":quality_recording,"identical_cached_and_redrawn_rgba8":true}));
     }
     let inventory = fixture
         .inventory
