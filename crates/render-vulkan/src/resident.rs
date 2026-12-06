@@ -47,7 +47,7 @@ impl Default for ResidentScene {
 }
 
 impl ResidentScene {
-    pub(super) fn set_deformed_objects(&mut self, objects: &BTreeSet<u64>) {
+    pub(crate) fn set_deformed_objects(&mut self, objects: &BTreeSet<u64>) {
         if self.deformed != *objects {
             self.deformed.clone_from(objects);
             self.require_reconciliation();
