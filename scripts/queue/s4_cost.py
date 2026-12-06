@@ -5,6 +5,7 @@ output, one exact probe executable, its digest and the chronological samples.
 """
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -52,12 +53,30 @@ def execute(label, flags=(), profil=True, binary=EXE, capture=False):
     assert report["status"] == "complete" and len(samples) == 240 and report["warmup_completed"] == 30
     assert report["cpu_pixel_readback_bytes"] == 0 and report["gpu_completed_frames"] == 270
     assert report["gui_vsync"] is False and report["frame_profiling"] == profil
+    assert report["adapter"] == "NVIDIA GeForce RTX 4080 SUPER" and report["effective_present_mode"] == "Immediate"
+    assert report["render_pixels"] == report["window_pixels_at_close"] == [1920, 1080]
+    assert report["producer_frame_slots"] == 2 and report["monitor"]["pixels"]
     assert report["producer_max_pending"] == (2 if "two" in flags else 1)
+    if binary == EXE:
+        assert report["retained_input"] == ("resident" in flags)
+        assert report["requested_window"] == report["producer_max_pending"]
     assert report["loaded_draw_items"] == 105 and report["loaded_triangles"] == 262961
     for sample in samples:
         work = sample["work"]
+        for value in [sample["frame_interval_ms"], sample["cpu_submit_ms"],
+                      *[v for k, v in work.items() if k.endswith("_ms")]]:
+            assert math.isfinite(value) and value >= 0, (label, value)
         assert work["punctual_lights"] == 0 and work["resident_scene"] == ("resident" in flags)
         assert work["vertex_write_bytes"] == (0 if "resident" in flags else 69421704)
+        if profil:
+            gpu = sample["timings"]["gpu"]
+            assert gpu["status"] == "available" and math.isfinite(gpu["graph_ms"]) and gpu["graph_ms"] > 0
+            assert [p["id"] for p in gpu["passes"]] == ["geometry", "ao", "tonemap", "aa", "encode"]
+            assert all(not p["bypassed"] and math.isfinite(p["ms"]) and p["ms"] >= 0 for p in gpu["passes"])
+        else:
+            assert sample["timings"] is None
+        if binary == EXE:
+            assert work["s4_fallback"] == ("none" if "resident" in flags else "snapshot input")
     signature = {k: report[k] for k in
         ("camera","fixture","render_pixels","window_pixels_at_close","adapter","gui_graphics",
          "effective_present_mode","monitor","requested_culling")}
