@@ -34,6 +34,10 @@ if ($sha -cne (Get-FileHash -LiteralPath $built).Hash.ToLowerInvariant()) {
 [pscustomobject]@{ editor_sha256 = $sha; sponza_revision = $manifest.commit } |
     ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $artifactsRoot 'lighting-binary.json')
 if ($RendererBaseline) {
+    $runnerHash = (Get-FileHash -LiteralPath $PSCommandPath).Hash.ToLowerInvariant()
+    if ($runnerHash -cne (Get-FileHash -LiteralPath 'scripts/queue/r52-lighting.ps1').Hash.ToLowerInvariant()) {
+        throw 'The deployed renderer baseline runner differs from the measured source'
+    }
     $builtGpu = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release/examples/gpu_benchmark.exe'
     $gpu = Join-Path $artifactsRoot 'gpu_benchmark.exe'
     Copy-Item -LiteralPath $builtGpu -Destination $gpu
@@ -49,6 +53,8 @@ if ($RendererBaseline) {
         'R52-lighting' = 'r52/lighting-report.json'
         'R53-shadows' = 'r53/shadows-report.json'
     }
+    $started = [DateTimeOffset]::UtcNow.ToString('o')
+    $presentModes = @()
     $adapters = foreach ($repeat in 1..3) {
         $round = Join-Path $artifactsRoot "run-$repeat"
         New-Item -ItemType Directory -Path $round | Out-Null
@@ -60,9 +66,12 @@ if ($RendererBaseline) {
             if ($scene -eq 'S4') {
                 if ($report.status -ne 'complete' -or $report.measured_completed -ne 240 -or
                     $report.gpu_completed_frames -ne 270 -or $report.cpu_pixel_readback_bytes -ne 0 -or
-                    $null -eq $report.renderer_performance.after_warmup_submissions) {
+                    $report.renderer_performance.after_warmup.gpu_presentation_frames -ne 30 -or
+                    $report.gui_vsync -ne $false -or $report.frame_profiling -ne $true -or
+                    -not $report.effective_present_mode) {
                     throw "Run $repeat did not complete the native S4 workload"
                 }
+                $presentModes += $report.effective_present_mode
             }
             $report.adapter
         }
@@ -81,8 +90,15 @@ if ($RendererBaseline) {
     if (@($adapters).Count -ne 12 -or $distinct.Count -ne 1 -or -not $distinct[0]) {
         throw "Expected all 12 workloads to identify the same Vulkan adapter: $($adapters -join ', ')"
     }
+    if (@($presentModes | Sort-Object -Unique).Count -ne 1) {
+        throw "S4 present mode changed between runs: $($presentModes -join ', ')"
+    }
     [pscustomobject]@{
+        started_utc = $started
+        finished_utc = [DateTimeOffset]::UtcNow.ToString('o')
         adapter = $distinct[0]
+        s4_present_mode = $presentModes[0]
+        runner_sha256 = $runnerHash
         editor_sha256 = $sha
         gpu_benchmark_sha256 = $gpuHash
         sponza_manifest_sha256 = (Get-FileHash -LiteralPath 'examples/bench/sponza/manifest.json').Hash.ToLowerInvariant()
