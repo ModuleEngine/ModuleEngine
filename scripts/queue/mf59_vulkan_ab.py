@@ -184,6 +184,52 @@ def compare_stock_plans(baseline, candidate_target, out):
             "plan_scenarios": list(expected["plans"])}
 
 
+def audit_r53_quality(sides, out, pixel_pairs, differences, signature):
+    # Keep the accepted #114 control. A new diagnostic difference needs both
+    # exact EXEs to reproduce all observed states. Scored frames stay exact,
+    # including during the extra diagnostic runs.
+    needed = {}
+    for pair in differences:
+        for file, hashes in pair.items():
+            states = set(hashes.values())
+            if file == R53_VARIANT and states == R53_KNOWN_HASHES:
+                continue
+            needed.setdefault(file, set()).update(states)
+    seen = {side: {} for side in sides}
+    for name in sides:
+        for file in needed:
+            seen[name][file] = {"prewarm": sha(out / name / "prewarm" / file)}
+            seen[name][file].update({f"run-{i}": pair[name][file] for i, pair in enumerate(pixel_pairs, 1)})
+
+    def missing():
+        return {name: {file: sorted(needed[file] - set(captures.values()))
+                       for file, captures in files.items()
+                       if not needed[file].issubset(captures.values())}
+                for name, files in seen.items()}
+
+    for i in range(1, 5):
+        remaining = missing()
+        if not any(remaining.values()):
+            break
+        for name, files in remaining.items():
+            if not files:
+                continue
+            root, env, editor, *_ = sides[name]
+            phase = f"quality-repeat-{i}"
+            folder = out / name / phase
+            folder.mkdir()
+            checked(editor, "--bench-scene", "R53-shadows", folder / "r53", cwd=root, env=env)
+            report = read(folder / "r53/shadows-report.json")
+            require(report["status"] == "passed" and all(report[key] == value for key, value in signature.items()),
+                    f"R5.3 diagnostic retry changed the workload: {name}/{phase}")
+            for file, digest in pixel_pairs[0][name].items():
+                if file.startswith("r53/") and "-quality-" not in file:
+                    require(sha(folder / file) == digest, f"Scored R5.3 retry pixels differ: {name}/{phase}/{file}")
+            for file in files:
+                seen[name][file][phase] = sha(folder / file)
+    return {"observed": seen, "missing": missing()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline")
@@ -245,10 +291,6 @@ def main():
                       for file, digest in pixels["baseline"].items() if digest != pixels["candidate"][file]}
         quality = {file: diff for file, diff in mismatches.items() if "r53/" in file and "-quality-" in file}
         require(mismatches.keys() == quality.keys(), f"Scored R5.2/R5.3 pixels differ in pair {index}: {mismatches}")
-        if args.compare_stock_plans:
-            for file, hashes in quality.items():
-                require(file == R53_VARIANT and set(hashes.values()) == R53_KNOWN_HASHES,
-                        f"Unexpected supplemental R5.3 pixels in pair {index}: {file}: {hashes}")
         quality_capture_differences.append(quality)
         pixel_pairs.append(pixels)
     s4_pixels = {key: frame_hashes(side, out / key / "s4-floor") for key, side in sides.items()}
@@ -268,6 +310,8 @@ def main():
     timing = compare(runs)
     slower = [f"{stream}/{stat}" for stream, metrics in timing.items() for stat in ("mean", "p95")
               if metrics[stat]["verdict"] == "slower"]
+    quality_audit = (audit_r53_quality(sides, out, pixel_pairs, quality_capture_differences, expected_signature["r53"])
+                     if args.compare_stock_plans else None)
     write(out / "comparison.json", {
         "adapter": expected_signature["s4"]["adapter"], "conditions": expected_signature,
         "baseline": base, "baseline_archive_sha256": sha(archive), "head": head,
@@ -279,8 +323,11 @@ def main():
         "independent_prewarm_runs_per_side": 1, "renderer_performance": work,
         "s4_floor_pixels": s4_pixels["baseline"], "r52_r53_pixels_per_pair": pixel_pairs,
         "r53_quality_capture_differences": quality_capture_differences, "shader_cache_sha256": shader_cache,
-        **({"stock_plans": stock_plans} if args.compare_stock_plans else {}),
+        **({"stock_plans": stock_plans, "r53_quality_audit": quality_audit} if args.compare_stock_plans else {}),
     })
+    if quality_audit is not None:
+        require(not any(quality_audit["missing"].values()),
+                f"Supplemental R5.3 difference did not reproduce on both EXEs: {quality_audit['missing']}")
     require(not slower, f"Timing means or p95 above measured tolerance: {', '.join(slower)}")
 
 
