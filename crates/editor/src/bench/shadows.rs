@@ -55,6 +55,12 @@ fn profile(gpu: &Frame, scope: &str, expect_atlas: bool) -> Result<(f64, f64, Va
     ))
 }
 
+fn timed<T>(render: impl FnOnce() -> Result<T, String>) -> Result<(T, f64), String> {
+    let started = std::time::Instant::now();
+    let frame = render()?;
+    Ok((frame, started.elapsed().as_secs_f64() * 1000.))
+}
+
 fn measure(
     case: (&str, &str, bool),
     fixture: &Fixture,
@@ -72,12 +78,17 @@ fn measure(
     for index in 0..WARMUP + SAMPLES {
         // Alternate order to keep thermal drift and fixed rendering order out of
         // the paired comparison.
-        let (baseline, (with_shadows, updated)) = if index % 2 == 0 {
-            (control(fixture.camera)?, shadowed(fixture.camera)?)
+        let (baseline, with_shadows) = if index % 2 == 0 {
+            (
+                timed(|| control(fixture.camera))?,
+                timed(|| shadowed(fixture.camera))?,
+            )
         } else {
-            let candidate = shadowed(fixture.camera)?;
-            (control(fixture.camera)?, candidate)
+            let candidate = timed(|| shadowed(fixture.camera))?;
+            (timed(|| control(fixture.camera))?, candidate)
         };
+        let (baseline, control_render_ms) = baseline;
+        let ((with_shadows, updated), shadowed_render_ms) = with_shadows;
         let (base_ms, _, base_gpu) = profile(&baseline, scope, false)?;
         let (candidate_ms, atlas_ms, shadow_gpu) = profile(&with_shadows, scope, true)?;
         let delta = (candidate_ms - base_ms).max(0.);
@@ -85,6 +96,9 @@ fn measure(
             "shadow_ms":atlas_ms + delta, "atlas_ms":atlas_ms,
             "sampling_increment_ms":delta, "atlas_tiles_redrawn":updated,
             "control":base_gpu,"shadowed":shadow_gpu,
+            "control_render_ms":control_render_ms, "shadowed_render_ms":shadowed_render_ms,
+            "control_cpu_record_ms":baseline.timings.as_ref().and_then(|t| t.cpu_record_ms),
+            "shadowed_cpu_record_ms":with_shadows.timings.as_ref().and_then(|t| t.cpu_record_ms),
         });
         if index < WARMUP {
             warmup.push(sample);
@@ -269,7 +283,9 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
                 lights: &lights,
                 changes: &[],
             })?;
-            let (stats, p95, pixels) = measure(
+            let before_control = control_renderer.performance();
+            let before_shadowed = candidate_renderer.performance();
+            let (mut stats, p95, pixels) = measure(
                 (label, mode, !cache_static),
                 &fixture,
                 scope,
@@ -294,6 +310,10 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
                 },
                 output,
             )?;
+            stats["renderer_performance"] = json!({
+                "control":{"before_series":before_control, "after_series":control_renderer.performance()},
+                "shadowed":{"before_series":before_shadowed, "after_series":candidate_renderer.performance()},
+            });
             if cache_static {
                 cached_pixels = pixels;
             } else if cached_pixels != pixels {
