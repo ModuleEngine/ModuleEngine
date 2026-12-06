@@ -334,7 +334,7 @@
     "crates/render-vulkan/src/meshlet_probe.rs": "4cb5739df95bb875563c9deae47c33ca23e04291f73a5ab72154f681fd7d334e",
     "crates/render-vulkan/src/presentation.rs": "1873a005742890e3c3ddb68ff49d3f13c419e77ad6928308af3d49a35ec97e0d",
     "crates/render-vulkan/src/profiling.rs": "3e74f3bc16400980d7c0af73e9ea5fa3a155049d79a4aa6a61d28ceabc9c8ae7",
-    "crates/render-vulkan/src/resident.rs": "88ad6d54c32a55627ac0fe8ead71a9fc5126a242dee8e7af2f0e7080aaa00ea8",
+    "crates/render-vulkan/src/resident.rs": "a193cff836383fb501a24fa44c6a34c73b3c6c29b0a25715d4e329c92b60099a",
     "crates/render-vulkan/src/retirement.rs": "cd17fce523a7bbc340de707a5cf95171467c8ebc82f546da735f014e36852b27",
     "crates/render-vulkan/src/shadow_projection.rs": "1b2828132b892b2b3f3b12a33bfde8693ff7bf372a9f7d122345c4441aa4ca1e",
     "crates/render-vulkan/src/shadows.rs": "4c802bc00bb3a4867b305cc1027fef7e777570cd6342c259c57c2c9cd25abba1",
