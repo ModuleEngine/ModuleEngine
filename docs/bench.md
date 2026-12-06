@@ -632,8 +632,10 @@ the scoped native tests and five matched rounds. Each round alternates which
 revision runs first. Both revisions build the same Release MSVC targets from
 their source snapshots and use the same pinned Sponza data and crystal model.
 The run retains `comparison.json`, the four executable hashes, raw reports
-and matched SHA-256 of 32 fixed S4 images plus the lighting and shadow
-captures. S4 window frames remain GPU-resident. The fixed S4 image sequence
+and matching SHA-256 of 32 fixed S4 images plus the scored lighting and shadow
+captures. It records both hashes for any change in the supplementary R5.3
+quality captures and verifies every exercised baseline SPIR-V file against
+the candidate. S4 window frames remain GPU-resident. The fixed S4 image sequence
 uses a separate offscreen readback. An unscored pass on each revision warms
 the shader caches, and each process warms its own frames. For timing means
 and p95 the queue uses the larger of 5% and twice the baseline run spread
