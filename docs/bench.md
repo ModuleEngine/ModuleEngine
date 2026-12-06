@@ -634,10 +634,11 @@ their source snapshots and use the same pinned Sponza data and crystal model.
 The run retains `comparison.json`, the four executable hashes, raw reports
 and matched SHA-256 of 32 fixed S4 images plus the lighting and shadow
 captures. S4 window frames remain GPU-resident. The fixed S4 image sequence
-uses a separate offscreen readback. Each process warms its own frames. The
-report records measured spread and per-metric tolerances. The author checks
-the timing result and its sensitivity to the first pair, since the candidate's
-native tests warm its shader cache before the measurements.
+uses a separate offscreen readback. An unscored pass on each revision warms
+the shader caches, and each process warms its own frames. For timing means
+and p95 the queue uses the larger of 5% and twice the baseline run spread
+(range divided by median) as the allowed increase. The comparison records
+timing and renderer counters with this workload.
 [Paired result](https://github.com/ModuleEngine/ModuleEngine/pull/114)
 
 <a id="r52-checks"></a>

@@ -70,6 +70,7 @@ def prepare_side(root, target, artifacts, fixtures):
 
 def benchmark(side, out):
     root, env, editor, gpu, _, _ = side
+    out.mkdir()
     for route, name in (("S4", "s4"), ("R52-lighting", "r52"), ("R53-shadows", "r53")):
         checked(editor, "--bench-scene", route, out / name, cwd=root, env=env)
     checked(gpu, out / "gpu-benchmark.json", cwd=root, env=env)
@@ -139,10 +140,12 @@ def compare(runs):
             baseline = [run[name][stat] for run in runs["baseline"]]
             candidate = [run[name][stat] for run in runs["candidate"]]
             spread = (max(baseline) - min(baseline)) / median(baseline) * 100
+            change = (median(candidate) / median(baseline) - 1) * 100
+            tolerance = max(5, spread * 2)
             result[name][stat] = {
                 "baseline": baseline, "candidate": candidate, "baseline_spread_percent": spread,
-                "change_percent": (median(candidate) / median(baseline) - 1) * 100,
-                "tolerance_percent": max(5, spread * 2),
+                "change_percent": change, "tolerance_percent": tolerance,
+                "verdict": "slower" if change > tolerance else "faster" if change < -tolerance else "within_tolerance",
             }
     return result
 
@@ -174,7 +177,10 @@ def main():
     require(sides["baseline"][4:] == sides["candidate"][4:], "The Sponza or crystal inputs differ")
     runs = {key: [] for key in sides}
     work = {key: [] for key in sides}
-    expected_signature = None
+    warm_signatures = [summarize_run(benchmark(side, out / name / "prewarm"))[0]
+                       for name, side in sides.items()]
+    expected_signature = warm_signatures[0]
+    require(warm_signatures[1] == expected_signature, "The two prewarm workloads differ")
     pixel_pairs = []
     for index in range(1, 6):
         order = tuple(sides) if index % 2 else tuple(reversed(sides))
@@ -182,8 +188,6 @@ def main():
         for name in order:
             path = out / name / f"run-{index}"
             signature, metrics, counters_by_case = summarize_run(benchmark(sides[name], path))
-            if expected_signature is None:
-                expected_signature = signature
             require(expected_signature == signature, f"The benchmark conditions changed during {name} run {index}")
             runs[name].append(metrics)
             work[name].append(counters_by_case)
@@ -202,6 +206,9 @@ def main():
             if name.startswith("r53/") or name.startswith("r52/") and name.endswith("/256_points"):
                 require(counts["record_pipeline_key_computations"] > 0 and counts["record_pipeline_key_cache_hits"] == 0,
                         f"{name} did not key its derived passes")
+    timing = compare(runs)
+    slower = [f"{stream}/{stat}" for stream, metrics in timing.items() for stat in ("mean", "p95")
+              if metrics[stat]["verdict"] == "slower"]
     write(out / "comparison.json", {
         "adapter": expected_signature["s4"]["adapter"], "conditions": expected_signature,
         "baseline": base, "baseline_archive_sha256": sha(archive), "head": head,
@@ -209,9 +216,11 @@ def main():
         "sponza_manifest_sha256": sides["baseline"][4], "crystal_sha256": sides["baseline"][5],
         "rustc": subprocess.check_output(["rustc", "-vV"], text=True),
         "power_plan": subprocess.check_output(["powercfg", "/getactivescheme"], text=True, errors="replace").strip(),
-        "comparison": compare(runs), "renderer_performance": work,
+        "comparison": timing, "timing_status": "over_tolerance" if slower else "passed", "over_tolerance": slower,
+        "independent_prewarm_runs_per_side": 1, "renderer_performance": work,
         "s4_floor_pixels": s4_pixels["baseline"], "r52_r53_pixels_per_pair": pixel_pairs,
     })
+    require(not slower, f"Timing means or p95 above measured tolerance: {', '.join(slower)}")
 
 
 if __name__ == "__main__":
