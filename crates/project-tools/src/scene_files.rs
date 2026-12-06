@@ -1307,3 +1307,16 @@ mod tests {
         assert_eq!(fs::read(f.project()).unwrap(), old_json);
     }
 }
+#[test]
+fn legacy_checked_in_project_loads_without_changing_its_document_or_scenes() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/modular-animation/p0");
+    let files = [
+        folder.join("project.json"),
+        folder.join("scenes/New-project-bfee5d873310/Scene.scene.json"),
+    ];
+    let before = files.each_ref().map(|path| std::fs::read(path).unwrap());
+    let loaded = super::read_project_source(&files[0]).unwrap();
+    assert_eq!(loaded.document.game.as_ref().unwrap().scenes.len(), 1);
+    assert_eq!(files.map(|path| std::fs::read(path).unwrap()), before);
+}

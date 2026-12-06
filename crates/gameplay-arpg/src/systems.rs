@@ -166,6 +166,7 @@ pub(crate) fn register_arpg_systems(registry: &mut SystemRegistry) {
         let writes: &'static [&'static str] = match role {
             manifest::MOVEMENT | manifest::COLLISION => &[ECS_TRANSFORM],
             manifest::COMBAT => &["health"],
+            manifest::HEALTH => &[ECS_OBJECT_DATA],
             _ => &[],
         };
         registry
@@ -819,8 +820,8 @@ fn portal_system(
 
 struct AudioSystem;
 impl ExecutableSystem for AudioSystem {
-    fn accesses_module_data(&self) -> bool {
-        false
+    fn tick_data_contribution(&self) -> Option<&str> {
+        Some(manifest::MANIFEST.contribution)
     }
 
     fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
@@ -856,6 +857,66 @@ mod regressions;
 mod tests {
     use super::*;
     use crate::ArpgEvent as GameEvent;
+
+    #[cfg(feature = "system-access-checks")]
+    #[test]
+    fn registered_movement_and_the_same_system_with_empty_writes() {
+        let mut registry = crate::registry();
+        registry.enable_system_access_checks();
+        let mut player = actor(51, "player", [0., 0., 0.], 3.);
+        player
+            .components
+            .insert(manifest::PLAYER_COMPONENT.into(), json!({}));
+        let initial = native_state(vec![player]);
+        let input = ArpgInput {
+            movement: [1., 0.],
+            ..Default::default()
+        }
+        .into_input();
+        let graph = GameProject::demo().execution;
+        let mut allowed = SystemExecutor::new(&graph, &registry).unwrap();
+        let mut moved = initial.clone();
+        allowed
+            .step(&mut moved, &input, 1. / 60., &mut vec![])
+            .unwrap();
+        assert!(moved.world.transform(51).unwrap().translation[0] > 0.);
+        assert!(allowed.system_access_warnings().is_empty());
+
+        let mut graph = graph;
+        let mut descriptor = registry
+            .descriptor(manifest::MOVEMENT.module)
+            .unwrap()
+            .clone();
+        descriptor.id = "fixture.movement-without-writes".into();
+        registry
+            .register_with_access(
+                descriptor.clone(),
+                EcsAccess {
+                    reads: &[ECS_TRANSFORM, "actor"],
+                    writes: &[],
+                },
+                |_| Ok(Box::new(NativeSystem(movement_system))),
+            )
+            .unwrap();
+        let node = graph
+            .stages
+            .iter_mut()
+            .flat_map(|stage| &mut stage.nodes)
+            .find(|node| node.module == manifest::MOVEMENT.module)
+            .unwrap();
+        node.module = descriptor.id;
+        let id = node.id.clone();
+        let mut denied = SystemExecutor::new(&graph, &registry).unwrap();
+        let mut before = initial.clone();
+        let error = denied
+            .step(&mut before, &input, 1. / 60., &mut vec![])
+            .unwrap_err();
+        assert!(
+            error.contains(&id) && error.contains(ECS_TRANSFORM),
+            "{error}"
+        );
+        assert_eq!(before, initial);
+    }
 
     fn arpg_events(session: &GameSession) -> Vec<GameEvent> {
         session

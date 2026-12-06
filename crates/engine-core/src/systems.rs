@@ -49,6 +49,8 @@ pub struct EcsAccess {
 
 /// Stable name for the native ECS transform column.
 pub const ECS_TRANSFORM: &str = "Transform";
+/// Native ECS object record for membership, parent, color and references.
+pub const ECS_OBJECT_DATA: &str = "ObjectData";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SystemPort {
@@ -136,6 +138,8 @@ pub struct SystemContext<'a> {
     tick_data: Option<&'a mut World>,
     #[cfg(feature = "system-access-checks")]
     audit_ports: &'a [SystemPort],
+    #[cfg(feature = "system-access-checks")]
+    authored_bindings: &'a BTreeMap<String, String>,
 }
 
 impl<'a> SystemContext<'a> {
@@ -151,9 +155,18 @@ impl<'a> SystemContext<'a> {
     ) -> Self {
         #[cfg(feature = "system-access-checks")]
         let (game, resources, events) = (
-            ContextField::new(game, "game state"),
-            ContextField::new(resources, "resource store"),
-            ContextField::new(events, "events"),
+            ContextField::new(game, |_| "game state".into()),
+            ContextField::new(resources, |store| {
+                format!(
+                    "resource store [{}]",
+                    store
+                        .keys()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            }),
+            ContextField::new(events, |_| "events".into()),
         );
         Self {
             game,
@@ -167,6 +180,8 @@ impl<'a> SystemContext<'a> {
             tick_data: None,
             #[cfg(feature = "system-access-checks")]
             audit_ports: &[],
+            #[cfg(feature = "system-access-checks")]
+            authored_bindings: bindings,
         }
     }
 
@@ -200,16 +215,27 @@ impl<'a> SystemContext<'a> {
 
     #[cfg(feature = "system-access-checks")]
     fn check_write_port(&self, port: &str) -> Result<(), String> {
-        if let Some(audit) = &self.resources.audit
-            && !self
+        if let Some(audit) = &self.resources.audit {
+            let target = self.bindings.get(port).map_or(port, String::as_str);
+            let message = if self.bindings.get(port) != self.authored_bindings.get(port) {
+                Some(format!(
+                    "port '{port}' is not authored to write resource '{target}'"
+                ))
+            } else if !self
                 .audit_ports
                 .iter()
                 .any(|p| p.name == port && p.access != ResourceAccess::Read)
-        {
-            let target = self.bindings.get(port).map_or(port, String::as_str);
-            let error = format!("port '{port}' has no write access to resource '{target}'");
-            audit.reject(|| error.clone());
-            return Err(error);
+            {
+                Some(format!(
+                    "port '{port}' has no write access to resource '{target}'"
+                ))
+            } else {
+                None
+            };
+            if let Some(error) = message {
+                audit.reject(|| error.clone());
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -226,7 +252,8 @@ impl<'a> SystemContext<'a> {
             && !self.audit_ports.iter().any(|port| {
                 port.data_type == "GameWorld"
                     && port.access != ResourceAccess::Read
-                    && self.bindings.contains_key(&port.name)
+                    && self.authored_bindings.contains_key(&port.name)
+                    && self.bindings.get(&port.name) == self.authored_bindings.get(&port.name)
             })
         {
             let error = "native tick data requires a bound GameWorld write port";

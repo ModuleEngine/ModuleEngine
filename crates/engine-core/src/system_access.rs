@@ -51,12 +51,12 @@ impl AccessAudit {
 /// field are treated as writes. Use the bound port methods for staged edits.
 pub struct CheckedContextField<'a, T> {
     value: &'a mut T,
-    target: &'static str,
+    target: fn(&T) -> String,
     pub(crate) audit: Option<AccessAudit>,
 }
 
 impl<'a, T> CheckedContextField<'a, T> {
-    pub(crate) fn new(value: &'a mut T, target: &'static str) -> Self {
+    pub(crate) fn new(value: &'a mut T, target: fn(&T) -> String) -> Self {
         Self {
             value,
             target,
@@ -80,32 +80,32 @@ impl<T> Deref for CheckedContextField<'_, T> {
 impl<T> DerefMut for CheckedContextField<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
         if let Some(audit) = &self.audit {
-            audit.reject(|| format!("write to {} outside bound port", self.target));
+            audit.reject(|| format!("write to {} outside bound port", (self.target)(self.value)));
         }
         self.value
     }
 }
 
 impl CheckedContextField<'_, ResourceStore> {
-    pub fn get_mut(&mut self, name: &str) -> Option<&mut ResourceValue> {
-        let value = self.value.get_mut(name)?;
-        if let Some(audit) = &self.audit {
+    fn observe_resource(audit: Option<&AccessAudit>, name: &str) {
+        if let Some(audit) = audit {
             audit.reject(|| format!("write to resource '{name}' outside bound port"));
         }
+    }
+
+    pub fn get_mut(&mut self, name: &str) -> Option<&mut ResourceValue> {
+        let value = self.value.get_mut(name)?;
+        Self::observe_resource(self.audit.as_ref(), name);
         Some(value)
     }
 
     pub fn insert(&mut self, name: String, value: ResourceValue) -> Option<ResourceValue> {
-        if let Some(audit) = &self.audit {
-            audit.reject(|| format!("write to resource '{name}' outside bound port"));
-        }
+        Self::observe_resource(self.audit.as_ref(), &name);
         self.value.insert(name, value)
     }
 
     pub fn remove(&mut self, name: &str) -> Option<ResourceValue> {
-        if let Some(audit) = &self.audit {
-            audit.reject(|| format!("write to resource '{name}' outside bound port"));
-        }
+        Self::observe_resource(self.audit.as_ref(), name);
         self.value.remove(name)
     }
 
@@ -113,10 +113,23 @@ impl CheckedContextField<'_, ResourceStore> {
         &mut self,
         name: String,
     ) -> std::collections::btree_map::Entry<'_, String, ResourceValue> {
-        if let Some(audit) = &self.audit {
-            audit.reject(|| format!("write to resource '{name}' outside bound port"));
-        }
+        Self::observe_resource(self.audit.as_ref(), &name);
         self.value.entry(name)
+    }
+
+    pub fn iter_mut(
+        &mut self,
+    ) -> impl ExactSizeIterator<Item = (&String, &mut ResourceValue)> + DoubleEndedIterator {
+        let audit = self.audit.as_ref();
+        self.value
+            .iter_mut()
+            .inspect(move |(name, _)| Self::observe_resource(audit, name))
+    }
+
+    pub fn values_mut(
+        &mut self,
+    ) -> impl ExactSizeIterator<Item = &mut ResourceValue> + DoubleEndedIterator {
+        self.iter_mut().map(|(_, value)| value)
     }
 }
 
@@ -307,6 +320,17 @@ mod tests {
             ),
             (
                 (|ctx: &mut SystemContext<'_>| {
+                    ctx.resources
+                        .values_mut()
+                        .find(|value| value.data_type == "Scalar")
+                        .unwrap()
+                        .value = json!(999);
+                    Ok(())
+                }) as Step,
+                "resource 'counter'",
+            ),
+            (
+                (|ctx: &mut SystemContext<'_>| {
                     let _ = ctx.set_resource("value", json!(999));
                     Ok(())
                 }) as Step,
@@ -341,6 +365,67 @@ mod tests {
             assert_eq!(executor.resources()["counter"].value, json!(4));
             assert_eq!(game, before);
             assert!(events.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_legacy_context_cannot_rebind_a_writable_port() {
+        let (mut executor, mut game) = fixture(Some(&[]), ResourceAccess::Write, |ctx| {
+            static BINDINGS: std::sync::LazyLock<BTreeMap<String, String>> =
+                std::sync::LazyLock::new(|| {
+                    BTreeMap::from([("value".into(), "event-stream".into())])
+                });
+            ctx.bindings = &BINDINGS;
+            let _ = ctx.set_resource("value", json!([]));
+            Ok(())
+        });
+        let mut events = vec![GameEvent::new("fixture.event", Value::Null)];
+        let error = executor
+            .step(&mut game, &GameInput::default(), 0.01, &mut events)
+            .unwrap_err();
+        assert!(
+            error.contains("authored-node") && error.contains("event-stream"),
+            "{error}"
+        );
+        assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn empty_access_rejects_object_removal_through_each_world_route() {
+        for step in [
+            (|ctx: &mut SystemContext<'_>| {
+                ctx.world_mut("world")?.world.clear();
+                Ok(())
+            }) as Step,
+            (|ctx: &mut SystemContext<'_>| {
+                ctx.world_mut("world")?
+                    .apply_commands(&[WorldCommand::Remove { id: 1 }])
+            }) as Step,
+            (|ctx: &mut SystemContext<'_>| {
+                let mut replacement = ctx.game_state().clone();
+                replacement.world.clear();
+                ctx.set_resource("world", serde_json::to_value(replacement).unwrap())
+            }) as Step,
+        ] {
+            let (mut executor, mut game) = fixture(Some(&[]), ResourceAccess::Write, step);
+            game.apply_commands(&[WorldCommand::Spawn {
+                object: WorldObject {
+                    id: 2,
+                    parent: Some(1),
+                    transform: Transform::default(),
+                    color: [255; 4],
+                },
+            }])
+            .unwrap();
+            let before = game.clone();
+            let error = executor
+                .step(&mut game, &GameInput::default(), 0.01, &mut vec![])
+                .unwrap_err();
+            assert!(
+                error.contains("authored-node") && error.contains(ECS_OBJECT_DATA),
+                "{error}"
+            );
+            assert_eq!(game, before);
         }
     }
 

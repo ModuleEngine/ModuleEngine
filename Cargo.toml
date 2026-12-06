@@ -116,6 +116,7 @@ module-engine-core = [
     "src/tick_data.rs",
     "src/tick_data_tests.rs",
     "src/world.rs",
+    "tests/legacy_system.rs",
 ]
 
 module-engine-custom = [
