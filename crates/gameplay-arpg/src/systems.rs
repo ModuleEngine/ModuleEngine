@@ -860,6 +860,51 @@ mod tests {
 
     #[cfg(feature = "system-access-checks")]
     #[test]
+    fn audio_only_graph_prepares_the_arpg_frame_and_emits_bound_events() {
+        let mut registry = crate::registry();
+        registry.enable_system_access_checks();
+        let mut graph = GameProject::demo().execution;
+        for stage in &mut graph.stages {
+            stage
+                .nodes
+                .retain(|node| node.module == manifest::AUDIO.module);
+            for node in &mut stage.nodes {
+                node.after.clear();
+            }
+        }
+        let mut executor = SystemExecutor::new(&graph, &registry).unwrap();
+        let mut game = native_state(vec![]);
+        game.tick += 1;
+        let mut previous = game.arpg();
+        previous.intentions.insert(51, GameIntent::default());
+        game.set_arpg(previous).unwrap();
+        let attack = GameEvent::Attack { attacker: 51 };
+        let mut events = vec![attack.clone().into()];
+
+        executor
+            .step(&mut game, &GameInput::default(), 1. / 60., &mut events)
+            .unwrap();
+
+        assert!(game.arpg().intentions.is_empty());
+        assert!(executor.system_access_warnings().is_empty());
+        assert_eq!(
+            events
+                .iter()
+                .map(GameEvent::try_from)
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap(),
+            [
+                attack,
+                GameEvent::Sound {
+                    cue: "attack".into(),
+                    object: Some(51)
+                }
+            ]
+        );
+    }
+
+    #[cfg(feature = "system-access-checks")]
+    #[test]
     fn registered_movement_and_the_same_system_with_empty_writes() {
         let mut registry = crate::registry();
         registry.enable_system_access_checks();
