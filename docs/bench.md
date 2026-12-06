@@ -582,6 +582,67 @@ cached plan is cloned or pending frames retain pipeline references. Use direct
 source verification of those operations and a fresh matched comparison with
 the MF-5.9 candidate under the recorded conditions. [Comparison rule](#not-worse)
 
+<a id="mf59-vulkan-recording"></a>
+
+## MF-5.9 Vulkan frame recording
+
+Windows Pueue 317 measured probe commit `762fdf26ddeb0a4bdd9e52ebf80e89553927483c`
+on the accepted MF-0.6 base `3fcfb6349d90ec36a9ccdce083fcd7ce746f7c06`.
+The probe used the same pinned S4 fixture, Forward window, physical
+RTX 4080 SUPER, `Immediate` presentation, enabled frame profiling and
+30 warmup / 240 measured frames as the [MF-0.6 reference](#mf06-vulkan-baseline).
+Three fresh processes per mode rotated `off`, `tare` and `timed` through all
+three run positions. Tare measures the empty clock boundary at each site
+and executes the original operation outside that boundary. All three modes
+recorded CPU recording medians in 0.116–0.119 ms. CPU submission medians
+were 50.899–50.997, 51.075–51.589 and 50.817–51.025 ms respectively, within
+the 50.578–52.017 ms span of the accepted S4 reference.
+Window intervals differed between these sessions. The matched candidate
+comparison uses one session for both sides.
+
+| Site | Observed work per frame | Adjusted run median range (µs) |
+| --- | ---: | ---: |
+| Base pipeline key during command recording | 5 calculations | 16.9–17.3 |
+| Pipeline-map lookup during command recording | 5 lookups | 0.5–0.7 |
+| Base `Plan` copy | 1 copy | 17.05–17.55 |
+| Effective-plan transformation call | stock Forward surface check | 0.5 |
+| `prepare_for_render`, cache hit / refresh | 58–61 refreshes per 240 frames | 5.1–5.2 / 163.6–168.4 |
+| Graph pipeline retention in `ProducerFlight` | 7 retained, 5 distinct pipelines bound | 0.7–0.8 |
+| Release of the flight's graph pipeline vector | 7 references | 0.6–0.7 |
+
+The table subtracts each round's tare median from its timed median. The
+refresh timer includes dependency inspection and preparation. The copy
+timer isolates the deep base-plan clone; the transformation timer is
+separate. Retention includes creating the vector, and release includes
+dropping it after confirmed GPU completion, outside CPU submission.
+The probe covers the Expanded S4 path. The key timer measures the base key
+before any resident, culled, atlas or meshlet suffix. Standalone synchronous
+render/readback and S4 CPU submission have distinct timing boundaries.
+
+The five keys account for about 15% of command recording. The change reuses
+keys built with the prepared plan for an unchanged pass sequence. Scene-derived
+passes continue to use their effective shader identity. The base plan copy is
+about 0.04% of S4 frame preparation. Retaining and dropping all seven
+pipeline references cost about 1.4 µs in total, so the existing
+plan copy and GPU resource ownership are retained. The instrumentation commit
+is in the stage history. Shipped builds use the normal renderer path.
+
+Run `mf59-renderer-ab` through the [Windows queue](local-queue.md) to rerun
+the scoped native tests and five matched rounds. Each round alternates which
+revision runs first. Both revisions build the same Release MSVC targets from
+their source snapshots and use the same pinned Sponza data and crystal model.
+The run retains `comparison.json`, the four executable hashes, raw reports
+and matching SHA-256 of 32 fixed S4 images plus the scored lighting and shadow
+captures. It records both hashes for any change in the supplementary R5.3
+quality captures and verifies every exercised baseline SPIR-V file against
+the candidate. S4 window frames remain GPU-resident. The fixed S4 image sequence
+uses a separate offscreen readback. An unscored pass on each revision warms
+the shader caches, and each process warms its own frames. For timing means
+and p95 the queue uses the larger of 5% and twice the baseline run spread
+(range divided by median) as the allowed increase. The comparison records
+timing and renderer counters with this workload.
+[Paired result](https://github.com/ModuleEngine/ModuleEngine/pull/114)
+
 <a id="r52-checks"></a>
 
 ## R5.2 S4 lighting check
