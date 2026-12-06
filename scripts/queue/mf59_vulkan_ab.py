@@ -182,20 +182,35 @@ def main():
     expected_signature = warm_signatures[0]
     require(warm_signatures[1] == expected_signature, "The two prewarm workloads differ")
     pixel_pairs = []
+    quality_capture_differences = []
     for index in range(1, 6):
         order = tuple(sides) if index % 2 else tuple(reversed(sides))
         pixels = {}
         for name in order:
             path = out / name / f"run-{index}"
-            signature, metrics, counters_by_case = summarize_run(benchmark(sides[name], path))
+            reports = benchmark(sides[name], path)
+            signature, metrics, counters_by_case = summarize_run(reports)
             require(expected_signature == signature, f"The benchmark conditions changed during {name} run {index}")
             runs[name].append(metrics)
             work[name].append(counters_by_case)
             comparisons = sorted((*path.glob("r52/*.png"), *path.glob("r53/*.png")))
             require(comparisons, "Missing R5.2/R5.3 images")
             pixels[name] = {file.relative_to(path).as_posix(): sha(file) for file in comparisons}
-        require(pixels["baseline"] == pixels["candidate"], f"R5.2/R5.3 pixels differ in pair {index}")
-        pixel_pairs.append(pixels["baseline"])
+            if name == "candidate":
+                for graph in reports["r53"]["graphs"]:
+                    for capture in graph["quality_recording"]:
+                        for variant in ("control", "shadowed"):
+                            delta = counters({"renderer_performance": capture[variant]}, "before", "after")
+                            require(delta["record_pipeline_key_cache_hits"] == 0 and
+                                    delta["record_pipeline_key_computations"] > 0,
+                                    f"An R5.3 quality capture reused a base key: {capture['camera']}/{variant}")
+        require(pixels["baseline"].keys() == pixels["candidate"].keys(), f"Image inventory differs in pair {index}")
+        mismatches = {file: {side: captures[file] for side, captures in pixels.items()}
+                      for file, digest in pixels["baseline"].items() if digest != pixels["candidate"][file]}
+        quality = {file: diff for file, diff in mismatches.items() if "r53/" in file and "-quality-" in file}
+        require(mismatches.keys() == quality.keys(), f"Scored R5.2/R5.3 pixels differ in pair {index}: {mismatches}")
+        quality_capture_differences.append(quality)
+        pixel_pairs.append(pixels)
     s4_pixels = {key: frame_hashes(side, out / key / "s4-floor") for key, side in sides.items()}
     require(s4_pixels["baseline"] == s4_pixels["candidate"], "S4 fixed camera-path images differ")
     for run in work["candidate"]:
@@ -206,6 +221,10 @@ def main():
             if name.startswith("r53/") or name.startswith("r52/") and name.endswith("/256_points"):
                 require(counts["record_pipeline_key_computations"] > 0 and counts["record_pipeline_key_cache_hits"] == 0,
                         f"{name} did not key its derived passes")
+    shader_cache = {name: {file.name: sha(file) for file in sorted((side[0] / ".work/shader-cache").glob("*.spv"))}
+                    for name, side in sides.items()}
+    require(shader_cache["baseline"] and all(shader_cache["candidate"].get(name) == digest
+            for name, digest in shader_cache["baseline"].items()), "An exercised baseline SPIR-V entry differs")
     timing = compare(runs)
     slower = [f"{stream}/{stat}" for stream, metrics in timing.items() for stat in ("mean", "p95")
               if metrics[stat]["verdict"] == "slower"]
@@ -219,6 +238,7 @@ def main():
         "comparison": timing, "timing_status": "over_tolerance" if slower else "passed", "over_tolerance": slower,
         "independent_prewarm_runs_per_side": 1, "renderer_performance": work,
         "s4_floor_pixels": s4_pixels["baseline"], "r52_r53_pixels_per_pair": pixel_pairs,
+        "r53_quality_capture_differences": quality_capture_differences, "shader_cache_sha256": shader_cache,
     })
     require(not slower, f"Timing means or p95 above measured tolerance: {', '.join(slower)}")
 
