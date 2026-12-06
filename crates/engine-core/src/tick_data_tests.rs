@@ -416,9 +416,9 @@ mod module_boundary_bench {
 
     impl ExecutableSystem for JsonCounter {
         fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
-            let mut counters = read_counters(ctx.game)?;
+            let mut counters = read_counters(ctx.game_state())?;
             counters.advance();
-            write_counters(counters, ctx.game)
+            write_counters(counters, std::ops::DerefMut::deref_mut(&mut ctx.game))
         }
     }
 

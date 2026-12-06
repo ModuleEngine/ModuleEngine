@@ -485,6 +485,7 @@ impl ExecutableSystem for RustSystem {
             (world, render)
         };
         // Both targets validate before publishing the candidate script state.
+        let time = ctx.game.time;
         let world_commands = ctx.game.world.prepare_commands(&world)?;
         let mut overrides = self
             .overrides
@@ -500,7 +501,7 @@ impl ExecutableSystem for RustSystem {
         validate_script_ui(&tick.script_ui)?;
         let requested = old_settings.stage_request(
             &document,
-            ctx.game.time,
+            time,
             &candidate,
             &tick.setting_requests,
             |effective| {
@@ -527,7 +528,7 @@ impl ExecutableSystem for RustSystem {
             .menus
             .insert(self.instance.clone(), tick.script_ui.clone());
         if !render.is_empty() {
-            validate_candidate_controls(&self.modules, &document, &candidate, ctx.game.time)?;
+            validate_candidate_controls(&self.modules, &document, &candidate, time)?;
         }
         let checkpoint = script.state().map_err(|e| e.to_string())?;
         let events = tick
