@@ -223,6 +223,16 @@
       ["python", "-B", "scripts/queue/mf59_vulkan_ab.py", "3fcfb6349d90ec36a9ccdce083fcd7ce746f7c06", "{artifacts}", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea"]
     ]
   },
+  "s4-cost-controls": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "render": "window",
+    "interactive": true,
+    "artifacts": ["ModuleEngine.exe", "runs.json", "identity.json", "expanded-A1.png", "resident-B1.png", "stock-331-close/scene.json"],
+    "steps": [
+      ["python", "-B", "scripts/queue/s4_cost.py", "{artifacts}", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "{tools}/../../../../results/331/artifacts/candidate/ModuleEngine.exe"]
+    ]
+  },
   "mf51-renderer-ab": {
     "group": "gpu",
     "timeout_seconds": 7200,
