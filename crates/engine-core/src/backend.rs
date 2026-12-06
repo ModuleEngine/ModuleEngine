@@ -238,6 +238,12 @@ pub trait FrameRenderer: Send {
         crate::SceneSync::SnapshotOnly
     }
 
+    /// Classify CPU-posed object groups before synchronizing the scene. Returning
+    /// false requests the full posed snapshot for this presentation.
+    fn set_deformed_objects(&mut self, objects: &BTreeSet<u64>) -> bool {
+        objects.is_empty()
+    }
+
     fn update_scene(&mut self, _update: crate::SceneUpdate<'_>) -> Result<(), RendererError> {
         Err(RendererError::Unsupported(
             "Renderer does not support retained scene input",

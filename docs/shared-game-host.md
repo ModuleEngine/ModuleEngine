@@ -246,8 +246,12 @@ against the new accepted list and can reuse meshes already in the device pool.
 
 GameHost reprojects owners of playing glTF clips when presentation time
 changes, including joints on an object whose ECS transform is stationary.
-Scenes with those drawables use the expanded snapshot submission, which
-keeps CPU-deformed geometry out of the resident mesh pool. [glTF playback](content.md#gltf-animation).
+GameHost supplies the IDs of the posed groups to receivers that support retained
+deformation. Vulkan places them after the immutable mesh data, preserving the
+drawable order and updating bounds for culling and shadows. A pose change reuses
+this space. An unchanged index layout needs no new index upload. Receivers
+without this capability receive the full posed snapshot. Vulkan also retains
+its existing device, graph, material and storage-limit fallbacks. [glTF playback](content.md#gltf-animation).
 
 The software renderer, explicit `author_snapshot()` for picking/diagnostics,
 and compatibility world providers retain the snapshot path. A contribution can
