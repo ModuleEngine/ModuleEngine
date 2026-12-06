@@ -103,6 +103,76 @@ impl SceneInput<'_> {
 static NEXT_TRACE_ID: AtomicU64 = AtomicU64::new(1);
 
 const INCLUDE_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
+
+#[cfg(feature = "bench")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum HotPathProbeMode {
+    #[default]
+    Off,
+    Tare,
+    Timed,
+}
+
+#[cfg(feature = "bench")]
+impl HotPathProbeMode {
+    fn from_env() -> Self {
+        match std::env::var("MODULE_ENGINE_BENCH_VULKAN_HOT_PATH").as_deref() {
+            Ok("tare") => Self::Tare,
+            Ok("timed") => Self::Timed,
+            _ => Self::Off,
+        }
+    }
+
+    #[inline]
+    fn measure<T>(self, elapsed: &mut u64, operation: impl FnOnce() -> T) -> T {
+        match self {
+            Self::Off => operation(),
+            Self::Tare => {
+                let started = Instant::now();
+                *elapsed += started.elapsed().as_nanos() as u64;
+                operation()
+            }
+            Self::Timed => {
+                let started = Instant::now();
+                let value = operation();
+                *elapsed += started.elapsed().as_nanos() as u64;
+                value
+            }
+        }
+    }
+}
+
+macro_rules! probe_hot_path {
+    ($mode:expr, $elapsed:expr, $operation:expr) => {{
+        #[cfg(feature = "bench")]
+        {
+            $mode.measure(&mut $elapsed, || $operation)
+        }
+        #[cfg(not(feature = "bench"))]
+        {
+            $operation
+        }
+    }};
+}
+
+#[cfg(feature = "bench")]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+struct HotPathProbe {
+    mode: HotPathProbeMode,
+    key_calls: usize,
+    key_ns: u64,
+    lookup_ns: u64,
+    prepare_for_render_ns: u64,
+    base_plan_rebuilds: u64,
+    base_plan_clones: usize,
+    plan_clone_ns: u64,
+    variant_ns: u64,
+    retained_pipelines: usize,
+    used_pipelines: usize,
+    retain_ns: u64,
+    release_ns: u64,
+}
 #[cfg(test)]
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum AllocationFault {
@@ -536,6 +606,9 @@ impl Drop for Pipeline {
 /// Work recorded by the most recent successful Vulkan queue submission.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct FrameWork {
+    #[cfg(feature = "bench")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hot_path: Option<HotPathProbe>,
     pub draw_calls: usize,
     /// Recorded color/G-buffer/normal-depth scene draw commands, excluding the Hi-Z seed.
     pub scene_draw_calls: usize,
@@ -743,6 +816,8 @@ pub struct VulkanRenderer {
     rejected_inputs: Option<RejectedPreparation>,
     performance: RendererPerformance,
     last_frame_work: Option<FrameWork>,
+    #[cfg(feature = "bench")]
+    hot_path_probe: HotPathProbeMode,
     #[cfg(test)]
     allocation_fault: Option<AllocationFault>,
     #[cfg(test)]
@@ -1146,6 +1221,8 @@ impl VulkanRenderer {
                 rejected_inputs: None,
                 performance: RendererPerformance::default(),
                 last_frame_work: None,
+                #[cfg(feature = "bench")]
+                hot_path_probe: HotPathProbeMode::from_env(),
                 #[cfg(test)]
                 allocation_fault: None,
                 #[cfg(test)]
@@ -2741,6 +2818,14 @@ impl VulkanRenderer {
                     .map(|timings| Box::new(timings.completed())),
             })
         };
+        #[cfg(feature = "bench")]
+        if let Some(probe) = &mut flight.work.hot_path {
+            // Completion already confirmed all graphics/compute references.
+            let pipelines = std::mem::take(&mut flight._pipelines);
+            probe
+                .mode
+                .measure(&mut probe.release_ns, || drop(pipelines));
+        }
         self.last_frame_work = Some(flight.work);
         slot.resources = Some(flight.resources);
         slot.atlas = flight.atlas;
@@ -2802,7 +2887,24 @@ impl VulkanRenderer {
         }
         let prepare_started = Instant::now();
         self.performance.render_calls += 1;
-        self.prepare_for_render(graph, sources)?;
+        #[cfg(feature = "bench")]
+        let probe_mode = self.hot_path_probe;
+        #[cfg(feature = "bench")]
+        let mut probe = HotPathProbe {
+            mode: probe_mode,
+            ..Default::default()
+        };
+        #[cfg(feature = "bench")]
+        let builds_before = self.performance.plan_builds;
+        probe_hot_path!(
+            probe_mode,
+            probe.prepare_for_render_ns,
+            self.prepare_for_render(graph, sources)
+        )?;
+        #[cfg(feature = "bench")]
+        {
+            probe.base_plan_rebuilds = self.performance.plan_builds - builds_before;
+        }
         let shadow_scene_key = match &input {
             SceneInput::Retained(source) => Some(source.shadow_key()),
             _ => None,
@@ -2830,15 +2932,31 @@ impl VulkanRenderer {
         let has_lights = accepts_lighting && !scene.lights.is_empty();
         let has_environment = accepts_lighting && scene.environment.is_some();
         let material_plan = (has_surfaces || has_lights || has_environment)
-            .then(|| prepared.with_surface_payload())
+            .then(|| {
+                probe_hot_path!(
+                    probe_mode,
+                    probe.variant_ns,
+                    prepared.with_surface_payload()
+                )
+            })
             .flatten();
-        let mut plan = material_plan.unwrap_or_else(|| prepared.clone());
+        let mut plan = material_plan.unwrap_or_else(|| {
+            #[cfg(feature = "bench")]
+            {
+                probe.base_plan_clones += 1;
+            }
+            probe_hot_path!(probe_mode, probe.plan_clone_ns, prepared.clone())
+        });
         let temporal_enabled = plan
             .passes
             .iter()
             .any(|pass| pass.module == crate::graph::TEMPORAL_AA && pass_enabled(pass, overrides));
         if has_blend {
-            plan = plan.with_transparency(&self.resource_root)?;
+            plan = probe_hot_path!(
+                probe_mode,
+                probe.variant_ns,
+                plan.with_transparency(&self.resource_root)
+            )?;
             if temporal_enabled {
                 for pass in plan.passes.iter_mut().filter(|pass| pass.transparency()) {
                     pass.reactive_alpha = true;
@@ -2846,11 +2964,19 @@ impl VulkanRenderer {
             }
         }
         let want_shadows = has_lights && scene.lights.iter().any(|light| light.shadows.is_some());
-        let clustered =
-            (has_lights || has_environment) && plan.enable_clustered_lights(want_shadows);
+        let clustered = (has_lights || has_environment)
+            && probe_hot_path!(
+                probe_mode,
+                probe.variant_ns,
+                plan.enable_clustered_lights(want_shadows)
+            );
         let environment_active = clustered && has_environment;
         if environment_active {
-            plan = plan.with_environment(&self.resource_root)?;
+            plan = probe_hot_path!(
+                probe_mode,
+                probe.variant_ns,
+                plan.with_environment(&self.resource_root)
+            )?;
         }
         let indexed_lights = if environment_active {
             self.capabilities.environment_indexed_materials
@@ -3496,6 +3622,8 @@ impl VulkanRenderer {
             synchronization2,
             compute_queue: false,
         };
+        #[cfg(feature = "bench")]
+        let mut used_pipelines = [vk::Pipeline::null(); 64];
         for (pass_index, pass) in plan.passes.iter().enumerate() {
             if compute_start == Some(pass_index) {
                 if let Some(staging) = staging {
@@ -3515,7 +3643,7 @@ impl VulkanRenderer {
                 timestamps.begin(command, pass_index as u32 + 1 + extra_scopes);
             }
             let enabled = pass_enabled(pass, overrides);
-            let key = pipeline_key(pass);
+            let key = probe_hot_path!(probe_mode, probe.key_ns, pipeline_key(pass));
             let key = if resident.is_some() && enabled && pass.resident_geometry() {
                 if scene_culling.is_some() {
                     culled_pipeline_key(&key)
@@ -3533,7 +3661,15 @@ impl VulkanRenderer {
             } else {
                 key
             };
-            let pipeline = &self.pipelines[&key];
+            let pipeline = probe_hot_path!(probe_mode, probe.lookup_ns, &self.pipelines[&key]);
+            #[cfg(feature = "bench")]
+            if probe_mode != HotPathProbeMode::Off {
+                probe.key_calls += 1;
+                if enabled && !used_pipelines[..probe.used_pipelines].contains(&pipeline.pipeline) {
+                    used_pipelines[probe.used_pipelines] = pipeline.pipeline;
+                    probe.used_pipelines += 1;
+                }
+            }
             let compute = pipeline.compute;
             let stage = if compute {
                 vk::PipelineStageFlags::COMPUTE_SHADER
@@ -4239,6 +4375,16 @@ impl VulkanRenderer {
             .and_then(|upload| upload.ring_range.clone());
         let transfer_command =
             transfer.map(|_| self.slots[index].pools.transfer.as_ref().unwrap().command);
+        let pipelines: Vec<_> = probe_hot_path!(
+            probe_mode,
+            probe.retain_ns,
+            self.pipelines.values().cloned().collect()
+        );
+        #[cfg(feature = "bench")]
+        if probe_mode != HotPathProbeMode::Off {
+            probe.retained_pipelines = pipelines.len();
+            frame_work.hot_path = Some(probe);
+        }
         // Install ownership BEFORE submission. Any submit/completion failure
         // leaves this entire bundle pinned, including pools and upload buffers.
         self.slots[index].pending = Some(ProducerFlight {
@@ -4263,7 +4409,7 @@ impl VulkanRenderer {
             _graphics_timeline: self.timeline.clone(),
             compute_timeline: compute_timeline.clone(),
             needs_graphics_visibility: asynchronous_compute && direct,
-            _pipelines: self.pipelines.values().cloned().collect(),
+            _pipelines: pipelines,
             _culling_pipelines: self.culling_pipelines.clone(),
             _light_pipeline: self.light_pipeline.clone(),
             _shadow_pipelines: self.shadow_pipelines.clone(),
