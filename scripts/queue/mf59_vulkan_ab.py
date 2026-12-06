@@ -188,31 +188,29 @@ def audit_r53_quality(sides, out, pixel_pairs, differences, signature):
     # Keep the accepted #114 control. A new diagnostic difference needs both
     # exact EXEs to reproduce all observed states. Scored frames stay exact,
     # including during the extra diagnostic runs.
-    needed = {}
-    for pair in differences:
-        for file, hashes in pair.items():
-            states = set(hashes.values())
-            if file == R53_VARIANT and states == R53_KNOWN_HASHES:
-                continue
-            needed.setdefault(file, set()).update(states)
+    files = sorted({file for pair in differences for file in pair})
     seen = {side: {} for side in sides}
     for name in sides:
-        for file in needed:
+        for file in files:
             seen[name][file] = {"prewarm": sha(out / name / "prewarm" / file)}
             seen[name][file].update({f"run-{i}": pair[name][file] for i, pair in enumerate(pixel_pairs, 1)})
 
     def missing():
-        return {name: {file: sorted(needed[file] - set(captures.values()))
-                       for file, captures in files.items()
-                       if not needed[file].issubset(captures.values())}
-                for name, files in seen.items()}
+        needed = {file: {digest for captures in seen.values() for digest in captures[file].values()}
+                  for file in files}
+        if needed.get(R53_VARIANT) == R53_KNOWN_HASHES:
+            del needed[R53_VARIANT]
+        return {name: {file: sorted(states - set(captures[file].values()))
+                       for file, states in needed.items()
+                       if not states.issubset(captures[file].values())}
+                for name, captures in seen.items()}
 
     for i in range(1, 5):
         remaining = missing()
         if not any(remaining.values()):
             break
-        for name, files in remaining.items():
-            if not files:
+        for name, missing_files in remaining.items():
+            if not missing_files:
                 continue
             root, env, editor, *_ = sides[name]
             phase = f"quality-repeat-{i}"
