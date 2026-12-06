@@ -212,6 +212,17 @@
       ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r52-lighting.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "-RendererBaseline"]
     ]
   },
+  "mf59-hot-path-probe": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "render": "window",
+    "interactive": true,
+    "artifacts": ["ModuleEngine.exe", "renderer-hot-path.json", "lighting-binary.json", "run-1-off/scene.json", "run-1-tare/scene.json", "run-1-timed/scene.json", "run-2-off/scene.json", "run-2-tare/scene.json", "run-2-timed/scene.json", "run-3-off/scene.json", "run-3-tare/scene.json", "run-3-timed/scene.json"],
+    "steps": [
+      ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "bench"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r52-lighting.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "-HotPathProbe"]
+    ]
+  },
   "r54-environment": {
     "group": "gpu",
     "timeout_seconds": 7200,
