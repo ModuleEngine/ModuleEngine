@@ -200,6 +200,18 @@
       ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r52-lighting.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "-Benchmark", "R53-shadows"]
     ]
   },
+  "mf06-renderer-baseline": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "render": "window",
+    "interactive": true,
+    "artifacts": ["ModuleEngine.exe", "gpu_benchmark.exe", "renderer-baseline.json", "lighting-binary.json", "run-1/s4/scene.json", "run-1/r52/lighting-report.json", "run-1/r53/shadows-report.json", "run-1/gpu-benchmark.json", "run-2/s4/scene.json", "run-2/r52/lighting-report.json", "run-2/r53/shadows-report.json", "run-2/gpu-benchmark.json", "run-3/s4/scene.json", "run-3/r52/lighting-report.json", "run-3/r53/shadows-report.json", "run-3/gpu-benchmark.json"],
+    "steps": [
+      ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "bench"],
+      ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-vulkan", "--features", "bench", "--example", "gpu_benchmark"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r52-lighting.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "-RendererBaseline"]
+    ]
+  },
   "r54-environment": {
     "group": "gpu",
     "timeout_seconds": 7200,

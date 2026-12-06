@@ -15,7 +15,7 @@ use eframe::egui;
 use fixtures::Fixture;
 use module_engine_core::{
     CompositionContext, FrameTimings, Graph, GraphDocument, RenderOverrides, RenderSubmission,
-    SceneChange, SceneChangeKind, SceneUpdate,
+    RendererPerformance, SceneChange, SceneChangeKind, SceneUpdate,
 };
 use module_engine_host::{GameHost, HostOptions, RenderMode};
 use module_engine_player::{
@@ -448,6 +448,7 @@ fn scene(id: &str, root: &Path, folder: &Path) -> Result<(), String> {
             {
                 let mut report = report.lock().unwrap();
                 report["gui_graphics"] = json!(graphics);
+                report["adapter"] = json!(renderer.device_name());
                 if let Some(probe) = probe {
                     report["legacy_vertex_allocation"] = json!(probe);
                 }
@@ -486,6 +487,7 @@ fn scene(id: &str, root: &Path, folder: &Path) -> Result<(), String> {
                 last_painted: None,
                 samples: Vec::new(),
                 initial_work: None,
+                performance_after_warmup_submissions: None,
                 finished: false,
             }))
         },
@@ -567,6 +569,7 @@ struct SceneApp {
     last_ui: Option<u64>,
     samples: Vec<Sample>,
     initial_work: Option<FrameWork>,
+    performance_after_warmup_submissions: Option<RendererPerformance>,
     report: Arc<Mutex<Value>>,
     finished: bool,
 }
@@ -587,6 +590,10 @@ impl SceneApp {
         report["presentation"] = json!(self.texture.counters());
         report["first_completed_frame_work"] = json!(self.initial_work);
         report["samples"] = json!(self.samples);
+        report["renderer_performance"] = json!({
+            "after_warmup_submissions": self.performance_after_warmup_submissions,
+            "after_completion": counters,
+        });
         report["producer_frame_slots"] = json!(self.renderer.frame_capacity());
         report["producer_max_pending"] = json!(self.max_pending);
         report["producer_allocator"] = json!(self.renderer.allocator_stats().map(
@@ -754,6 +761,10 @@ impl SceneApp {
                         tick,
                     });
                     self.submitted += 1;
+                    if self.submitted == self.warmup {
+                        self.performance_after_warmup_submissions =
+                            Some(self.renderer.performance());
+                    }
                     self.max_pending = self.max_pending.max(self.in_flight.len());
                 }
                 RenderSubmission::Busy => {
