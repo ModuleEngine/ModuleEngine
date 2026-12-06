@@ -195,7 +195,7 @@
     "crates/game-host/examples/r110_arpg.rs": "ee551e9e1867c2368f6492765c50e2e735e929e53d2f5fead4e3399d53c63ee7",
     "crates/game-host/src/activity.rs": "229136561233b3a0ea302e8bc54462cca1a955d9394f7edc3c186e0eb4f27d71",
     "crates/game-host/src/compat_tests.rs": "e4d1b29327c1951bf718080be302c97f633566fa120dd241e28ed83192a4e578",
-    "crates/game-host/src/game_host.rs": "9e6a880259d66afeff0e5d60bd823232459bdefe77488e478357a1291a6e3d27",
+    "crates/game-host/src/game_host.rs": "7c2df428e72ea4020022f6ae325684a3b90d17db64afe383865257a47677fb78",
     "crates/game-host/src/game_wait.rs": "f0ae83d6821e1148fd316e1e0bf79e74f7bb1eee1dd80ac1667ab82028c6bed9",
     "crates/game-host/src/game_worker.rs": "6564e510833e3cde92e6138a3a9cd1e36a61661cebec1149918f13fad741e73d",
     "crates/game-host/src/lib.rs": "64153926ef53dce5de24c92535f0224af2939d4bb1335c092372ee332773c9be",
