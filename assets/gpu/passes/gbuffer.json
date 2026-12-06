@@ -1,0 +1,21 @@
+{
+  "descriptor": {
+    "label": "Vulkan G-buffer",
+    "description": "Rasterize scene material, normal and depth data for deferred lighting."
+  },
+  "editable": true,
+  "manifest": {
+    "stage": "raster",
+    "raster_mode": "scene",
+    "scene_materials": true,
+    "bindless_materials": true,
+    "inputs": [
+      {"name": "scene", "format": "scene", "semantic": "scene3d", "access": "vertex_read"}
+    ],
+    "outputs": [
+      {"name": "albedo", "format": "rgba32float", "semantic": "albedo_linear", "access": "color_write"},
+      {"name": "normals", "format": "rgba32float", "semantic": "world_normals", "access": "color_write"},
+      {"name": "depth", "format": "r32float", "semantic": "camera_linear_depth", "access": "color_write"}
+    ]
+  }
+}

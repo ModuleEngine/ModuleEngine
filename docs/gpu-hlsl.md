@@ -82,6 +82,13 @@ path remains available in frames without TAA.
 
 Select GPU Forward or GPU Deferred, then double-click to open the renderer's nested graph. Select a pass: the inspector shows its parameters and resource contracts. Replace with editable Custom HLSL copies the shipped shader text and manifest into the project, preserving the pass ID and external connections.
 
+The Engine source tree declares its stock Vulkan passes in `assets/gpu/passes/*.json`.
+Registration and plan preparation use the same manifests. They describe resources,
+ordered shader parameters and their scalar limits, and the catalog metadata
+for passes available to authors. The renderer also uses manifests for its
+internal sky and blend passes. Editor and Player embed the manifests at build time.
+Full and Team deliveries include the source files in their integrity inventories.
+
 Edit the text in the HLSL tab and press Apply HLSL. An invalid candidate remains in the project with diagnostics; the previous working configuration is preserved. Changes to resources, bindings and entry points must agree with the manifest.
 
 Standalone templates are in assets/gpu/custom_compute.hlsl, custom_raster.hlsl and custom_fullscreen.hlsl. They are available as ordinary sources.

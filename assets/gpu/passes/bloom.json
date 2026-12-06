@@ -1,0 +1,44 @@
+{
+  "descriptor": {
+    "label": "HDR bloom",
+    "description": "Spread bright highlights over nearby pixels before tone mapping."
+  },
+  "editable": true,
+  "manifest": {
+    "stage": "compute",
+    "inputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "hdr_linear", "access": "sampled_read"}
+    ],
+    "outputs": [
+      {"name": "color", "format": "rgba32float", "semantic": "hdr_linear", "access": "storage_write"}
+    ],
+    "parameters": [
+      "threshold",
+      "knee",
+      "intensity",
+      "radius_pixels"
+    ]
+  },
+  "scalars": {
+    "threshold": {
+      "default": 1,
+      "min": 0,
+      "max": 10000
+    },
+    "knee": {
+      "default": 0.5,
+      "min": 0,
+      "max": 10000
+    },
+    "intensity": {
+      "default": 0.12,
+      "min": 0,
+      "max": 4
+    },
+    "radius_pixels": {
+      "default": 3,
+      "min": 1,
+      "max": 32
+    }
+  }
+}
