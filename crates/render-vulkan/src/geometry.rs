@@ -266,9 +266,7 @@ pub(crate) fn legacy_vertices(
                     tangent[2],
                     tangent_sign,
                 ];
-                for v in values {
-                    bytes.extend_from_slice(&v.to_ne_bytes());
-                }
+                bytes.extend_from_slice(values.map(f32::to_ne_bytes).as_flattened());
             }
         }
         if sorted && triangle != first {
