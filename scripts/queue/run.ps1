@@ -229,6 +229,7 @@ try {
         $s4Reports = @{
             'mf06-renderer-baseline' = 'renderer-baseline.json'
             'mf59-renderer-ab' = 'comparison.json'
+            's4-cost-controls' = 'expanded-A1/scene.json'
             'mf51-renderer-ab' = 'comparison.json'
             'r52-lighting' = 'r52/lighting-report.json'
             'r53-shadows' = 'r53/shadows-report.json'

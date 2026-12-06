@@ -22,7 +22,8 @@ OUT, FIXTURE, SAVED = [Path(arg).resolve() for arg in sys.argv[1:]]
 SRC = ROOT / "work/s4-cost-source"
 EXE = OUT / "ModuleEngine.exe"
 FLAGS = {"resident": "S4_RETAINED", "local": "S4_LOCAL", "reuse": "S4_REUSE",
-         "scissor": "S4_SCISSOR", "zero": "S4_ZERO", "two": "S4_TWO"}
+         "scissor": "S4_SCISSOR", "zero": "S4_ZERO", "two": "S4_TWO",
+         "pack": "S4_PACK", "stage": "S4_STAGE", "preload": "S4_PRELOAD"}
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith("S4_") and k != "EFRAME_SCREENSHOT_TO"}
 ENV.update(MODULE_ENGINE_RESOURCE_ROOT=str(SRC), MODULE_ENGINE_GUI_VSYNC="off")
@@ -71,12 +72,18 @@ def execute(label, flags=(), profil=True, binary=EXE, capture=False):
         if profil:
             gpu = sample["timings"]["gpu"]
             assert gpu["status"] == "available" and math.isfinite(gpu["graph_ms"]) and gpu["graph_ms"] > 0
-            assert [p["id"] for p in gpu["passes"]] == ["geometry", "ao", "tonemap", "aa", "encode"]
+            expected = ["geometry", "ao", "tonemap", "aa", "encode"]
+            if "stage" in flags and "preload" not in flags:
+                expected.append("s4-transfer")
+            assert [p["id"] for p in gpu["passes"]] == expected
             assert all(not p["bypassed"] and math.isfinite(p["ms"]) and p["ms"] >= 0 for p in gpu["passes"])
         else:
             assert sample["timings"] is None
         if binary == EXE:
             assert work["s4_fallback"] == ("none" if "resident" in flags else "snapshot input")
+            assert work["s4_device_copy_bytes"] == (69421704 if "stage" in flags and "preload" not in flags else 0)
+    if "stage" in flags:
+        assert report["first_completed_frame_work"]["s4_device_copy_bytes"] == 69421704
     signature = {k: report[k] for k in
         ("camera","fixture","render_pixels","window_pixels_at_close","adapter","gui_graphics",
          "effective_present_mode","monitor","requested_culling")}
@@ -94,6 +101,8 @@ with tarfile.open(archive) as source:
     source.extractall(SRC, filter="data")
 patch = ROOT / "scripts/queue/s4_cost.patch"
 checked("git", "apply", "--directory=work/s4-cost-source", str(patch), cwd=ROOT)
+packing_patch = ROOT / "scripts/queue/s4_packing.patch"
+checked("git", "apply", "--directory=work/s4-cost-source", str(packing_patch), cwd=ROOT)
 cache = SRC / ".tools/bench-assets/sponza"
 cache.mkdir(parents=True)
 manifest = SRC / "examples/bench/sponza/manifest.json"
@@ -108,7 +117,7 @@ shutil.copy2(built, EXE)
 assert sha(EXE) == sha(built)
 assert sha(SAVED) == "48cebcd4106c0c142e311f43856515ec279c33800ec9cf6a8e89b32cb05c2a5c"
 write(OUT / "identity.json", dict(base=BASE, built=str(built), probe_sha256=sha(EXE),
-      archive_sha256=sha(archive), patch_sha256=sha(patch), stock_exe=str(SAVED),
+      archive_sha256=sha(archive), patch_sha256=sha(patch), packing_patch_sha256=sha(packing_patch), stock_exe=str(SAVED),
       stock_sha256=sha(SAVED), fixture_manifest_sha256=sha(manifest)))
 runs = []
 telemetry = shutil.which("nvidia-smi")
@@ -131,15 +140,21 @@ with (OUT / "gpu.csv").open("wb") as gpu:
         execute("reuse", ["reuse"], capture=True)
         execute("scissor", ["scissor"])
         execute("zero", ["zero"])
-        # Not every Vulkan device exposes CPU-mappable device-local memory.
-        try:
-            execute("local", ["local"], capture=True)
-        except subprocess.CalledProcessError as err:
-            if "memory type" not in (OUT / "local.log").read_text(errors="replace").lower():
-                raise
-            print("Host-visible device-local control unavailable", err, flush=True)
-        execute("expanded-A3")
+        # Job 334 could not allocate the full Expanded stream directly in a
+        # CPU-mappable local heap. Copy to ordinary device memory instead.
+        execute("stage", ["stage"], capture=True)
+        execute("preload", ["stage","preload"], capture=True)
+        execute("scissor-stage", ["stage","scissor"])
+        execute("expanded-A3", capture=True)
+        execute("packed-P1", ["pack"], capture=True)
+        execute("packed-P2", ["pack"])
+        execute("expanded-A4")
+        execute("packed-reuse", ["pack","reuse"], capture=True)
         execute("stock-331-close", binary=SAVED)
+        # The same native PNG writer and static final frame make a file match
+        # sufficient for bit-exact pixels. Retained is assessed separately.
+        for name in ["reuse", "stage", "preload", "expanded-A3", "packed-P1", "packed-reuse"]:
+            assert sha(OUT / (name + ".png")) == sha(OUT / "expanded-A1.png"), name
     finally:
         if watcher:
             watcher.terminate()
