@@ -7,7 +7,7 @@ use module_engine_core::hot_path_probe::{Site, sample};
 type TickFn = fn(&mut SystemContext<'_>, &mut ArpgFrame, &mut Value) -> Result<(), String>;
 type BuiltinConfiguration = (
     GameplaySystemRole,
-    TickFn,
+    Option<TickFn>,
     Vec<(&'static str, &'static str, ResourceAccess)>,
     Vec<&'static str>,
 );
@@ -22,10 +22,10 @@ impl ExecutableSystem for NativeSystem {
         {
             return result;
         }
-        let mut frame = read_frame(ctx.game)?;
-        frame.ensure_tick(ctx.game);
+        let mut frame = read_frame(ctx.game_state())?;
+        frame.ensure_tick(ctx.game_state());
         (self.0)(ctx, &mut frame, state)?;
-        ctx.game.set_arpg(frame)
+        ctx.world_mut("world")?.set_arpg(frame)
     }
 }
 
@@ -34,7 +34,7 @@ pub(crate) fn register_arpg_systems(registry: &mut SystemRegistry) {
     let configs: [BuiltinConfiguration; 8] = [
         (
             manifest::INPUT,
-            input_system,
+            Some(input_system),
             vec![
                 ("world", "GameWorld", ReadWrite),
                 ("input", "GameInput", Read),
@@ -43,13 +43,13 @@ pub(crate) fn register_arpg_systems(registry: &mut SystemRegistry) {
         ),
         (
             manifest::AI,
-            ai_system,
+            Some(ai_system),
             vec![("world", "GameWorld", ReadWrite)],
             vec![],
         ),
         (
             manifest::MOVEMENT,
-            movement_system,
+            Some(movement_system),
             vec![
                 ("world", "GameWorld", ReadWrite),
                 ("previous", "Positions", Write),
@@ -58,7 +58,7 @@ pub(crate) fn register_arpg_systems(registry: &mut SystemRegistry) {
         ),
         (
             manifest::COLLISION,
-            collision_system,
+            Some(collision_system),
             vec![
                 ("world", "GameWorld", ReadWrite),
                 ("previous", "Positions", Read),
@@ -67,7 +67,7 @@ pub(crate) fn register_arpg_systems(registry: &mut SystemRegistry) {
         ),
         (
             manifest::COMBAT,
-            combat_system,
+            Some(combat_system),
             vec![
                 ("world", "GameWorld", ReadWrite),
                 ("events", "GameEvents", ReadWrite),
@@ -76,7 +76,7 @@ pub(crate) fn register_arpg_systems(registry: &mut SystemRegistry) {
         ),
         (
             manifest::HEALTH,
-            health_system,
+            Some(health_system),
             vec![
                 ("world", "GameWorld", ReadWrite),
                 ("events", "GameEvents", ReadWrite),
@@ -85,7 +85,7 @@ pub(crate) fn register_arpg_systems(registry: &mut SystemRegistry) {
         ),
         (
             manifest::PORTALS,
-            portal_system,
+            Some(portal_system),
             vec![
                 ("world", "GameWorld", ReadWrite),
                 ("events", "GameEvents", ReadWrite),
@@ -94,7 +94,7 @@ pub(crate) fn register_arpg_systems(registry: &mut SystemRegistry) {
         ),
         (
             manifest::AUDIO,
-            audio_system,
+            None,
             vec![("events", "GameEvents", ReadWrite)],
             vec![],
         ),
@@ -133,10 +133,52 @@ pub(crate) fn register_arpg_systems(registry: &mut SystemRegistry) {
                 .collect(),
             requires: requires.into_iter().map(Into::into).collect(),
         };
-        registry.register(descriptor,move|params|{
-            if !params.is_null()&&params.as_object().is_none_or(|o|!o.is_empty()){return Err("Built-in system configuration belongs to object components; params must be empty".into());}
-            Ok(Box::new(NativeSystem(step)))
-        }).expect("Unique built-in system module");
+        let reads: &'static [&'static str] = match role {
+            manifest::INPUT => &[manifest::PLAYER_COMPONENT],
+            manifest::AI => &[
+                ECS_TRANSFORM,
+                "actor",
+                "ai",
+                "health",
+                "melee",
+                manifest::PLAYER_COMPONENT,
+            ],
+            manifest::MOVEMENT => &[ECS_TRANSFORM, "actor"],
+            manifest::COLLISION => &[ECS_TRANSFORM, "actor", "obstacle"],
+            manifest::COMBAT => &[
+                ECS_TRANSFORM,
+                "actor",
+                "health",
+                "melee",
+                manifest::PLAYER_COMPONENT,
+            ],
+            manifest::HEALTH => &["health", manifest::PLAYER_COMPONENT, "boss"],
+            manifest::PORTALS => &[
+                ECS_TRANSFORM,
+                "portal",
+                "persistent",
+                manifest::PLAYER_COMPONENT,
+                "actor",
+                "health",
+            ],
+            _ => &[],
+        };
+        let writes: &'static [&'static str] = match role {
+            manifest::MOVEMENT | manifest::COLLISION => &[ECS_TRANSFORM],
+            manifest::COMBAT => &["health"],
+            _ => &[],
+        };
+        registry
+            .register_with_access(descriptor, EcsAccess { reads, writes }, move |params| {
+                if !params.is_null() && params.as_object().is_none_or(|o| !o.is_empty()) {
+                    return Err("Built-in system configuration belongs to object components; params must be empty".into());
+                }
+                match step {
+                    Some(step) => Ok(Box::new(NativeSystem(step))),
+                    None => Ok(Box::new(AudioSystem)),
+                }
+            })
+            .expect("Unique built-in system module");
     }
 }
 
@@ -251,18 +293,20 @@ fn movement_system(
     frame: &mut ArpgFrame,
     _: &mut Value,
 ) -> Result<(), String> {
+    let dt = ctx.dt;
+    let world = &mut ctx.world_mut("world")?.world;
     let mut previous = BTreeMap::new();
     for (id, intent) in &frame.intentions {
-        let Some(lifetime) = ctx.game.world.lifetime(*id) else {
+        let Some(lifetime) = world.lifetime(*id) else {
             continue;
         };
         if intent.lifetime.is_some_and(|previous| previous != lifetime) {
             continue;
         }
-        let Some(speed) = read_actor(&ctx.game.world, *id).map(|actor| actor.speed) else {
+        let Some(speed) = read_actor(world, *id).map(|actor| actor.speed) else {
             continue;
         };
-        let Some(transform) = ctx.game.world.transform_mut(*id) else {
+        let Some(transform) = world.transform_mut(*id) else {
             continue;
         };
         previous.insert(
@@ -272,8 +316,8 @@ fn movement_system(
                 lifetime,
             },
         );
-        transform.translation[0] += intent.movement[0] * speed * ctx.dt;
-        transform.translation[2] += intent.movement[1] * speed * ctx.dt;
+        transform.translation[0] += intent.movement[0] * speed * dt;
+        transform.translation[2] += intent.movement[1] * speed * dt;
     }
     ctx.set_resource(
         "previous",
@@ -386,7 +430,7 @@ fn collision_system(
                 p = next;
             }
         }
-        ctx.game
+        ctx.world_mut("world")?
             .world
             .transform_mut(id)
             .expect("Existing actor")
@@ -473,7 +517,8 @@ fn combat_system(
             swing.hit_lifetimes.clear();
             swing.active = true;
             swing.direction = attack_direction(pos, intent.aim);
-            ctx.events.push(ArpgEvent::Attack { attacker: id }.into());
+            ctx.events_resource_mut("events")?
+                .push(ArpgEvent::Attack { attacker: id }.into());
         }
         if !swing.active {
             continue;
@@ -530,7 +575,11 @@ fn combat_system(
                 continue;
             };
             hp.current = (hp.current - melee.damage).max(0.);
-            let Some(health) = ctx.game.world.component_mut(target, "health") else {
+            let Some(health) = ctx
+                .world_mut("world")?
+                .world
+                .component_mut(target, "health")
+            else {
                 continue;
             };
             *health = sample(Site::ArpgHealthWrite, || serde_json::to_value(hp))
@@ -549,7 +598,7 @@ fn combat_system(
                 started_at: ctx.game.time,
                 expires_at: ctx.game.time + 0.35,
             });
-            ctx.events.push(
+            ctx.events_resource_mut("events")?.push(
                 ArpgEvent::Hit {
                     attacker: id,
                     target,
@@ -689,18 +738,21 @@ fn health_system(
             continue;
         }
         emitted.insert(id, lifetime);
-        ctx.events.push(ArpgEvent::Death { object: id }.into());
+        ctx.events_resource_mut("events")?
+            .push(ArpgEvent::Death { object: id }.into());
         if player {
             frame.status = GameStatus::Defeat;
-            ctx.game.control.halted = true;
+            ctx.world_mut("world")?.control.halted = true;
         } else {
             if victory {
                 frame.status = GameStatus::Victory;
-                ctx.game.control.halted = true;
-                ctx.events.push(ArpgEvent::Victory.into());
+                ctx.world_mut("world")?.control.halted = true;
+                ctx.events_resource_mut("events")?
+                    .push(ArpgEvent::Victory.into());
             }
             if ctx.game.world.contains(id) {
-                ctx.game.apply_commands(&[WorldCommand::Remove { id }])?;
+                ctx.world_mut("world")?
+                    .apply_commands(&[WorldCommand::Remove { id }])?;
             }
         }
     }
@@ -749,7 +801,7 @@ fn portal_system(
         if distance(pos, target) <= portal.radius
             && (!portal.requires_clear || ctx.game.living_enemies() == 0)
         {
-            ctx.game.control.transition = Some(SceneTransition {
+            ctx.world_mut("world")?.control.transition = Some(SceneTransition {
                 destination: portal.scene,
                 carry: ctx
                     .game
@@ -765,32 +817,35 @@ fn portal_system(
     Ok(())
 }
 
-fn audio_system(
-    ctx: &mut SystemContext<'_>,
-    _frame: &mut ArpgFrame,
-    _: &mut Value,
-) -> Result<(), String> {
-    let sounds: Vec<_> = ctx
-        .events
-        .iter()
-        .filter_map(|event| match ArpgEvent::try_from(event).ok()? {
-            ArpgEvent::Attack { attacker } => Some(("attack", Some(attacker))),
-            ArpgEvent::Hit { target, .. } => Some(("hit", Some(target))),
-            ArpgEvent::Death { object } => Some(("death", Some(object))),
-            ArpgEvent::Victory => Some(("victory", None)),
-            _ => None,
-        })
-        .collect();
-    for (cue, object) in sounds {
-        ctx.events.push(
-            ArpgEvent::Sound {
-                cue: cue.into(),
-                object,
-            }
-            .into(),
-        );
+struct AudioSystem;
+impl ExecutableSystem for AudioSystem {
+    fn accesses_module_data(&self) -> bool {
+        false
     }
-    Ok(())
+
+    fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
+        let sounds: Vec<_> = ctx
+            .events
+            .iter()
+            .filter_map(|event| match ArpgEvent::try_from(event).ok()? {
+                ArpgEvent::Attack { attacker } => Some(("attack", Some(attacker))),
+                ArpgEvent::Hit { target, .. } => Some(("hit", Some(target))),
+                ArpgEvent::Death { object } => Some(("death", Some(object))),
+                ArpgEvent::Victory => Some(("victory", None)),
+                _ => None,
+            })
+            .collect();
+        for (cue, object) in sounds {
+            ctx.events_resource_mut("events")?.push(
+                ArpgEvent::Sound {
+                    cue: cue.into(),
+                    object,
+                }
+                .into(),
+            );
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -836,10 +891,28 @@ mod tests {
             .clone()
     }
 
+    fn native_test_ports() -> (ResourceStore, BTreeMap<String, String>) {
+        let ports = [("world", "GameWorld"), ("events", "GameEvents")];
+        let resources = ports
+            .map(|(name, kind)| {
+                (
+                    name.into(),
+                    ResourceValue {
+                        data_type: kind.into(),
+                        value: Value::Null,
+                    },
+                )
+            })
+            .into();
+        (
+            resources,
+            ports.map(|(name, _)| (name.into(), name.into())).into(),
+        )
+    }
+
     fn native_tick(game: &mut GameState, state: &mut Value, tick: TickFn) -> Vec<GameEvent> {
-        let mut resources = crate::ResourceStore::new();
+        let (mut resources, bindings) = native_test_ports();
         let mut events = vec![];
-        let bindings = BTreeMap::new();
         let input = GameInput::default();
         let mut context = SystemContext::new(
             game,
@@ -1215,14 +1288,15 @@ mod tests {
             .components
             .insert("obstacle".into(), json!({"half_extents":[0.25,0.25]}));
         let mut game = native_state(vec![player, obstacle]);
-        let mut resources = crate::ResourceStore::from([(
+        let (mut resources, mut bindings) = native_test_ports();
+        resources.insert(
             "positions".into(),
             crate::ResourceValue {
                 data_type: "Positions".into(),
                 value: json!({"1":[0.,0.,0.]}),
             },
-        )]);
-        let bindings = BTreeMap::from([("previous".into(), "positions".into())]);
+        );
+        bindings.insert("previous".into(), "positions".into());
         let input = GameInput::default();
         let mut events = vec![];
         let mut frame = game.arpg();

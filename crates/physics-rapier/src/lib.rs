@@ -80,7 +80,14 @@ fn install_with(
         ],
         requires: vec![],
     };
-    registry.register(descriptor, factory)?;
+    registry.register_with_access(
+        descriptor,
+        module_engine_core::EcsAccess {
+            reads: &[module_engine_core::ECS_TRANSFORM, BODY, COLLIDER, JOINT],
+            writes: &[module_engine_core::ECS_TRANSFORM],
+        },
+        factory,
+    )?;
     schema::install(registry.components_mut())?;
     registry.register_physics_provider(PROVIDER)?;
     registry.describe_module(

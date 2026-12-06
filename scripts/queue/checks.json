@@ -366,6 +366,13 @@
     "artifacts": ["window/compare.json"],
     "steps": [["python", "-B", "scripts/mf_arpg_frame_s2.py", "--baseline", "70bc0eeeb42a94070b9b194044aa6013b27231fd", "--candidate", "29810cb4815f5789f526a3c6e1caf7f5a8055923", "--scenes", "S2,S3", "--output", "{artifacts}/window"]]
   },
+  "mf16-system-access": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "steps": [
+      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-core", "-p", "module-engine-arpg", "-p", "module-engine-physics-rapier", "-p", "module-engine-project-puzzle", "--features", "module-engine-core/system-access-checks", "--lib", "--", "--test-threads=1"]
+    ]
+  },
   "mf-physics-probe": {
     "group": "gpu",
     "timeout_seconds": 4500,

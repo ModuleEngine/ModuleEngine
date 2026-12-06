@@ -1,5 +1,7 @@
 //! General source-installed executable systems. The graph chooses the schedule;
 //! factories choose behavior. Contracts are validated before any lifecycle hook.
+#[cfg(feature = "system-access-checks")]
+use crate::system_access::{AccessAudit, CheckedContextField as ContextField};
 use crate::tick_data::{NativeTickValue, TickData, TickDataContract};
 use crate::{
     GameEvent, GameInput, GameState, PHYSICS_QUERIES_CONTRACT, PHYSICS_STEP_CONTRACT,
@@ -36,6 +38,17 @@ pub enum ResourceAccess {
     Write,
     ReadWrite,
 }
+
+/// Named ECS components read and written by a registered system. Resource
+/// permissions are declared by the installed system's bound ports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EcsAccess {
+    pub reads: &'static [&'static str],
+    pub writes: &'static [&'static str],
+}
+
+/// Stable name for the native ECS transform column.
+pub const ECS_TRANSFORM: &str = "Transform";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SystemPort {
@@ -94,18 +107,35 @@ pub struct ResourceValue {
 }
 pub type ResourceStore = BTreeMap<String, ResourceValue>;
 
+#[cfg(not(feature = "system-access-checks"))]
+type ContextField<'a, T> = &'a mut T;
+
+#[inline]
+fn port_value<'a, T>(field: &'a mut ContextField<'_, T>) -> &'a mut T {
+    #[cfg(feature = "system-access-checks")]
+    {
+        field.port_value()
+    }
+    #[cfg(not(feature = "system-access-checks"))]
+    {
+        field
+    }
+}
+
 /// One fixed simulation tick; helpers resolve this instance's bound resource
 /// names. Native modules are trusted and metadata is a scheduling contract.
 pub struct SystemContext<'a> {
-    pub game: &'a mut GameState,
-    pub resources: &'a mut ResourceStore,
-    pub events: &'a mut Vec<GameEvent>,
+    pub game: ContextField<'a, GameState>,
+    pub resources: ContextField<'a, ResourceStore>,
+    pub events: ContextField<'a, Vec<GameEvent>>,
     pub dt: f32,
     pub input: &'a GameInput,
     pub bindings: &'a BTreeMap<String, String>,
     physics: Option<&'a mut Option<Arc<dyn PhysicsQueries>>>,
     physics_publisher: bool,
     tick_data: Option<&'a mut World>,
+    #[cfg(feature = "system-access-checks")]
+    audit_ports: &'a [SystemPort],
 }
 
 impl<'a> SystemContext<'a> {
@@ -119,6 +149,12 @@ impl<'a> SystemContext<'a> {
         input: &'a GameInput,
         bindings: &'a BTreeMap<String, String>,
     ) -> Self {
+        #[cfg(feature = "system-access-checks")]
+        let (game, resources, events) = (
+            ContextField::new(game, "game state"),
+            ContextField::new(resources, "resource store"),
+            ContextField::new(events, "events"),
+        );
         Self {
             game,
             resources,
@@ -129,7 +165,53 @@ impl<'a> SystemContext<'a> {
             physics: None,
             physics_publisher: false,
             tick_data: None,
+            #[cfg(feature = "system-access-checks")]
+            audit_ports: &[],
         }
+    }
+
+    #[cfg(feature = "system-access-checks")]
+    fn begin_access_check(
+        &mut self,
+        ports: &'a [SystemPort],
+        ecs: Option<EcsAccess>,
+    ) -> AccessAudit {
+        let audit = AccessAudit::new(ecs);
+        self.audit_ports = ports;
+        self.game.audit = Some(audit.clone());
+        self.resources.audit = Some(audit.clone());
+        self.events.audit = Some(audit.clone());
+        port_value(&mut self.game).world.access_audit = Some(audit.clone());
+        audit
+    }
+
+    #[cfg(feature = "system-access-checks")]
+    fn finish_access_check(&mut self, audit: AccessAudit) -> Result<(), String> {
+        if !port_value(&mut self.game)
+            .world
+            .access_audit
+            .take()
+            .is_some_and(|world_audit| audit.matches(&world_audit))
+        {
+            audit.reject(|| "direct replacement of the live ECS world".into());
+        }
+        audit.check()
+    }
+
+    #[cfg(feature = "system-access-checks")]
+    fn check_write_port(&self, port: &str) -> Result<(), String> {
+        if let Some(audit) = &self.resources.audit
+            && !self
+                .audit_ports
+                .iter()
+                .any(|p| p.name == port && p.access != ResourceAccess::Read)
+        {
+            let target = self.bindings.get(port).map_or(port, String::as_str);
+            let error = format!("port '{port}' has no write access to resource '{target}'");
+            audit.reject(|| error.clone());
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Borrow a package-owned native value within the current tick. Isolated
@@ -138,6 +220,19 @@ impl<'a> SystemContext<'a> {
         &mut self,
         action: impl FnOnce(&mut Self, &mut T) -> Result<R, String>,
     ) -> Option<Result<R, String>> {
+        #[cfg(feature = "system-access-checks")]
+        if self.tick_data.is_some()
+            && let Some(audit) = &self.game.audit
+            && !self.audit_ports.iter().any(|port| {
+                port.data_type == "GameWorld"
+                    && port.access != ResourceAccess::Read
+                    && self.bindings.contains_key(&port.name)
+            })
+        {
+            let error = "native tick data requires a bound GameWorld write port";
+            audit.reject(|| error.into());
+            return Some(Err(error.into()));
+        }
         let mut value = self
             .tick_data
             .as_mut()?
@@ -206,15 +301,27 @@ impl<'a> SystemContext<'a> {
         }
         Ok(&resource.value)
     }
+    pub fn game_state(&self) -> &GameState {
+        #[cfg(feature = "system-access-checks")]
+        {
+            &self.game
+        }
+        #[cfg(not(feature = "system-access-checks"))]
+        {
+            self.game
+        }
+    }
     /// Resolve an explicit GameWorld service binding, without serializing the
     /// whole scene. Platform service pins provide this shared portable interface.
     pub fn world(&self, port: &str) -> Result<&GameState, String> {
         self.check_service(port, "GameWorld")?;
-        Ok(self.game)
+        Ok(self.game_state())
     }
     pub fn world_mut(&mut self, port: &str) -> Result<&mut GameState, String> {
+        #[cfg(feature = "system-access-checks")]
+        self.check_write_port(port)?;
         self.check_service(port, "GameWorld")?;
-        Ok(self.game)
+        Ok(port_value(&mut self.game))
     }
     pub fn input_resource(&self, port: &str) -> Result<&GameInput, String> {
         self.check_service(port, "GameInput")?;
@@ -222,11 +329,13 @@ impl<'a> SystemContext<'a> {
     }
     pub fn events_resource(&self, port: &str) -> Result<&[GameEvent], String> {
         self.check_service(port, "GameEvents")?;
-        Ok(self.events)
+        Ok(self.events.as_slice())
     }
     pub fn events_resource_mut(&mut self, port: &str) -> Result<&mut Vec<GameEvent>, String> {
+        #[cfg(feature = "system-access-checks")]
+        self.check_write_port(port)?;
         self.check_service(port, "GameEvents")?;
-        Ok(self.events)
+        Ok(port_value(&mut self.events))
     }
     fn check_service(&self, port: &str, expected: &str) -> Result<(), String> {
         let id = self
@@ -244,12 +353,13 @@ impl<'a> SystemContext<'a> {
         }
     }
     pub fn set_resource(&mut self, port: &str, value: Value) -> Result<(), String> {
+        #[cfg(feature = "system-access-checks")]
+        self.check_write_port(port)?;
         let id = self
             .bindings
             .get(port)
             .ok_or_else(|| format!("Unbound resource port '{port}'"))?;
-        let resource = self
-            .resources
+        let resource = port_value(&mut self.resources)
             .get_mut(id)
             .ok_or_else(|| format!("Missing resource '{id}'"))?;
         // These platform resource types have typed canonical context access.
@@ -258,7 +368,7 @@ impl<'a> SystemContext<'a> {
             return Err("GameInput is read-only host input".into());
         }
         if resource.data_type == "GameEvents" {
-            *self.events = serde_json::from_value(value.clone())
+            *port_value(&mut self.events) = serde_json::from_value(value.clone())
                 .map_err(|e| format!("Invalid GameEvents: {e}"))?;
         }
         if resource.data_type == "GameWorld" {
@@ -266,7 +376,9 @@ impl<'a> SystemContext<'a> {
                 .map_err(|e| format!("Invalid GameWorld: {e}"))?;
             crate::validate_world_commands(&candidate.world.objects_snapshot(), &[])?;
             candidate.world.inherit_typed_codecs(&self.game.world);
-            *self.game = candidate;
+            #[cfg(feature = "system-access-checks")]
+            self.game.world.audit_replacement(&mut candidate.world);
+            *port_value(&mut self.game) = candidate;
         }
         resource.value = value;
         Ok(())
@@ -355,6 +467,9 @@ type ProjectPreparer = Arc<dyn Fn(&mut crate::GameProject) -> Result<(), String>
 #[derive(Clone, Default)]
 pub struct SystemRegistry {
     entries: BTreeMap<String, (SystemDescriptor, Factory)>,
+    ecs_access: BTreeMap<String, EcsAccess>,
+    #[cfg(feature = "system-access-checks")]
+    verify_access: bool,
     physics_providers: BTreeMap<&'static str, PhysicsProvider>,
     components: crate::ComponentRegistry,
     installed_versions: BTreeMap<String, String>,
@@ -703,6 +818,30 @@ impl SystemRegistry {
             .insert(descriptor.id.clone(), (descriptor, Arc::new(factory)));
         Ok(())
     }
+
+    pub fn register_with_access<F>(
+        &mut self,
+        descriptor: SystemDescriptor,
+        access: EcsAccess,
+        factory: F,
+    ) -> Result<(), String>
+    where
+        F: Fn(&Value) -> Result<Box<dyn ExecutableSystem>, String> + Send + Sync + 'static,
+    {
+        let id = descriptor.id.clone();
+        self.register(descriptor, factory)?;
+        self.ecs_access.insert(id, access);
+        Ok(())
+    }
+
+    pub fn ecs_access(&self, id: &str) -> Option<EcsAccess> {
+        self.ecs_access.get(id).copied()
+    }
+
+    #[cfg(feature = "system-access-checks")]
+    pub fn enable_system_access_checks(&mut self) {
+        self.verify_access = true;
+    }
     /// Bind a host implementation to an installed contract without replacing
     /// its ports, components, state schema or implementation version.
     pub fn bind_factory<F>(&mut self, id: &str, factory: F) -> Result<(), String>
@@ -875,6 +1014,8 @@ impl SystemRegistry {
 struct PreparedReplacement {
     descriptor: SystemDescriptor,
     implementation: Box<dyn ExecutableSystem>,
+    #[cfg(feature = "system-access-checks")]
+    ecs_access: Option<EcsAccess>,
     /// None uses initialize's defaults; Some retains explicitly portable state.
     state: Option<Value>,
 }
@@ -901,6 +1042,12 @@ struct LiveSystem {
     preserve_on_initialize: bool,
     physics_publisher: bool,
     pending: Option<PreparedReplacement>,
+    #[cfg(feature = "system-access-checks")]
+    verify_access: bool,
+    #[cfg(feature = "system-access-checks")]
+    ecs_access: Option<EcsAccess>,
+    #[cfg(feature = "system-access-checks")]
+    warned_access: bool,
 }
 
 struct ScheduledTick {
@@ -915,6 +1062,8 @@ struct ScheduledTick {
     states: Vec<(Value, bool)>,
     entered: usize,
     result: Result<(), String>,
+    #[cfg(feature = "system-access-checks")]
+    access_warnings: Vec<String>,
 }
 
 // ExecutableSystem is Send, and Bevy resources must also be Sync. The
@@ -935,6 +1084,21 @@ impl ScheduledTick {
     fn step_node(&mut self, index: usize) -> Result<(), String> {
         SystemExecutor::refresh_service_resources(&mut self.resources, &self.input, &self.events)?;
         let system = &mut self.systems[index];
+        #[cfg(feature = "system-access-checks")]
+        if system.verify_access
+            && system
+                .pending
+                .as_ref()
+                .map_or(system.ecs_access, |pending| pending.ecs_access)
+                .is_none()
+            && !system.warned_access
+        {
+            system.warned_access = true;
+            self.access_warnings.push(format!(
+                "System '{}': ECS access is not declared for '{}'",
+                system.node.id, system.node.module
+            ));
+        }
         // Replacements initialize against current portable state, even when
         // the old implementation belonged to a native contribution.
         if system.pending.is_some() {
@@ -957,35 +1121,45 @@ impl ScheduledTick {
             self.tick_data.boundary(participant, &mut self.game)?;
         }
         self.entered = index + 1;
-        let mut ctx = SystemContext {
-            game: &mut self.game,
-            resources: &mut self.resources,
-            events: &mut self.events,
-            dt: self.dt,
-            input: &self.input,
-            bindings: &system.node.bindings,
-            physics: Some(&mut self.physics),
-            physics_publisher: system.physics_publisher,
-            tick_data: if native_access {
-                self.tick_data.world.as_mut()
-            } else {
-                None
-            },
-        };
-        if !system.initialized {
-            let retained = system.preserve_on_initialize.then(|| system.state.clone());
-            system
-                .implementation
-                .initialize(&mut ctx, &mut system.state)?;
-            if let Some(state) = retained {
-                system.state = state;
-            }
-            system.initialized = true;
+        let mut ctx = SystemContext::new(
+            &mut self.game,
+            &mut self.resources,
+            &mut self.events,
+            self.dt,
+            &self.input,
+            &system.node.bindings,
+        );
+        ctx.physics = Some(&mut self.physics);
+        ctx.physics_publisher = system.physics_publisher;
+        if native_access {
+            ctx.tick_data = self.tick_data.world.as_mut();
         }
-        system
-            .implementation
-            .step(&mut ctx, &mut system.state)
-            .map_err(|e| format!("System '{}': {e}", system.node.id))
+        #[cfg(feature = "system-access-checks")]
+        let audit = system
+            .verify_access
+            .then(|| ctx.begin_access_check(&system.descriptor.ports, system.ecs_access));
+        let result = (|| {
+            if !system.initialized {
+                let retained = system.preserve_on_initialize.then(|| system.state.clone());
+                system
+                    .implementation
+                    .initialize(&mut ctx, &mut system.state)?;
+                #[cfg(feature = "system-access-checks")]
+                if let Some(audit) = &audit {
+                    audit.check()?;
+                }
+                if let Some(state) = retained {
+                    system.state = state;
+                }
+                system.initialized = true;
+            }
+            system.implementation.step(&mut ctx, &mut system.state)
+        })();
+        #[cfg(feature = "system-access-checks")]
+        let result = audit
+            .map_or(Ok(()), |audit| ctx.finish_access_check(audit))
+            .and(result);
+        result.map_err(|e| format!("System '{}': {e}", system.node.id))
     }
 }
 
@@ -999,6 +1173,8 @@ pub struct SystemExecutor {
     begin_tick_hooks: Vec<(String, crate::GameTickHook)>,
     state_validators: Vec<(String, crate::GameStateValidator)>,
     tick_data: BTreeMap<String, TickDataContract>,
+    #[cfg(feature = "system-access-checks")]
+    access_warnings: Vec<String>,
 }
 
 impl SystemExecutor {
@@ -1019,6 +1195,12 @@ impl SystemExecutor {
                     .get(node.module.as_str())
                     .is_some_and(|provider| provider.queries_contract.is_some()),
                 pending: None,
+                #[cfg(feature = "system-access-checks")]
+                verify_access: registry.verify_access,
+                #[cfg(feature = "system-access-checks")]
+                ecs_access: registry.ecs_access(&node.module),
+                #[cfg(feature = "system-access-checks")]
+                warned_access: false,
             });
         }
         let mut schedule = Schedule::default();
@@ -1088,7 +1270,14 @@ impl SystemExecutor {
             begin_tick_hooks,
             state_validators,
             tick_data,
+            #[cfg(feature = "system-access-checks")]
+            access_warnings: Vec::new(),
         })
+    }
+
+    #[cfg(feature = "system-access-checks")]
+    pub fn system_access_warnings(&self) -> &[String] {
+        &self.access_warnings
     }
     pub fn step(
         &mut self,
@@ -1165,6 +1354,8 @@ impl SystemExecutor {
             states,
             entered: 0,
             result,
+            #[cfg(feature = "system-access-checks")]
+            access_warnings: Vec::new(),
         };
         let unwind = if tick.result.is_ok() {
             *self.schedule_world.resource_mut::<TickSlot>().get_mut() = Some(tick);
@@ -1191,6 +1382,11 @@ impl SystemExecutor {
             Ok(BTreeSet::new())
         };
         self.systems = tick.systems;
+        #[cfg(feature = "system-access-checks")]
+        for warning in tick.access_warnings {
+            eprintln!("{warning}");
+            self.access_warnings.push(warning);
+        }
         self.resources = tick.resources;
         *events = tick.events;
         let original = std::mem::replace(game, tick.game);
@@ -1253,20 +1449,22 @@ impl SystemExecutor {
         let before_initialize = candidate.state.clone().unwrap_or(Value::Null);
         let mut candidate_state = before_initialize.clone();
         let initialization = {
-            let mut ctx = SystemContext {
-                game,
-                resources,
-                events,
-                dt,
-                input,
-                bindings: &system.node.bindings,
-                physics: Some(physics),
-                physics_publisher: system.physics_publisher,
-                tick_data: None,
-            };
-            candidate
+            let mut ctx =
+                SystemContext::new(game, resources, events, dt, input, &system.node.bindings);
+            ctx.physics = Some(physics);
+            ctx.physics_publisher = system.physics_publisher;
+            #[cfg(feature = "system-access-checks")]
+            let audit = system
+                .verify_access
+                .then(|| ctx.begin_access_check(&candidate.descriptor.ports, candidate.ecs_access));
+            let initialized = candidate
                 .implementation
-                .initialize(&mut ctx, &mut candidate_state)
+                .initialize(&mut ctx, &mut candidate_state);
+            #[cfg(feature = "system-access-checks")]
+            let initialized = audit
+                .map_or(Ok(()), |audit| ctx.finish_access_check(audit))
+                .and(initialized);
+            initialized
         };
         let mut teardown = SystemContext::new(
             &mut old_game,
@@ -1317,6 +1515,10 @@ impl SystemExecutor {
         *rollback_state = (before_initialize, false);
         system.preserve_on_initialize = candidate.state.is_some();
         system.descriptor = candidate.descriptor;
+        #[cfg(feature = "system-access-checks")]
+        {
+            system.ecs_access = candidate.ecs_access;
+        }
         system.implementation = candidate.implementation;
         system.state = candidate_state;
         system.initialized = true;
@@ -1478,6 +1680,8 @@ impl SystemExecutor {
             descriptor: d.clone(),
             implementation: replacement,
             state,
+            #[cfg(feature = "system-access-checks")]
+            ecs_access: registry.ecs_access(&live.node.module),
         });
         Ok(())
     }

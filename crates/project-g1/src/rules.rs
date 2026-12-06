@@ -711,10 +711,18 @@ impl ExecutableSystem for Rules {
         } else {
             default_profile(&self.catalog)?
         };
-        self.apply_position(ctx.game, &profile, true, ctx.events)?;
-        self.publish(ctx.game, &profile, &ui)?;
-        volumes(ctx.events, profile.settings);
-        cue(ctx.events, "music");
+        self.apply_position(
+            std::ops::DerefMut::deref_mut(&mut ctx.game),
+            &profile,
+            true,
+            std::ops::DerefMut::deref_mut(&mut ctx.events),
+        )?;
+        self.publish(std::ops::DerefMut::deref_mut(&mut ctx.game), &profile, &ui)?;
+        volumes(
+            std::ops::DerefMut::deref_mut(&mut ctx.events),
+            profile.settings,
+        );
+        cue(std::ops::DerefMut::deref_mut(&mut ctx.events), "music");
         Ok(())
     }
     fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
@@ -730,7 +738,7 @@ impl ExecutableSystem for Rules {
             return Ok(());
         }
         let input = ctx.input_resource("input")?.clone();
-        let mut profile = profile(ctx.game)?;
+        let mut profile = profile(ctx.game_state())?;
         let previous = profile.clone();
         let mut ui: UiState = serde_json::from_value(
             ctx.game
@@ -926,8 +934,13 @@ impl ExecutableSystem for Rules {
                 events.push(GameEvent::new("g1.save", json!({"data":profile})));
             }
         }
-        self.apply_position(ctx.game, &profile, reset, &mut events)?;
-        self.publish(ctx.game, &profile, &ui)?;
+        self.apply_position(
+            std::ops::DerefMut::deref_mut(&mut ctx.game),
+            &profile,
+            reset,
+            &mut events,
+        )?;
+        self.publish(std::ops::DerefMut::deref_mut(&mut ctx.game), &profile, &ui)?;
         ctx.events_resource_mut("events")?.extend(events);
         Ok(())
     }

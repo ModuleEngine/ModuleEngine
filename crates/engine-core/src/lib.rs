@@ -65,4 +65,8 @@ pub use scenes::*;
 pub use script_settings::*;
 pub use settings::*;
 pub use systems::*;
+#[cfg(feature = "system-access-checks")]
+mod system_access;
+#[cfg(feature = "system-access-checks")]
+pub use system_access::CheckedContextField;
 pub use world::*;

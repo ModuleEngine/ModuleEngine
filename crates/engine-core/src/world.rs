@@ -599,6 +599,8 @@ pub struct EcsWorld {
     staged: Option<StagedRows>,
     time: f32,
     malformed_component_reads: Arc<AtomicU64>,
+    #[cfg(feature = "system-access-checks")]
+    pub(crate) access_audit: Option<crate::system_access::AccessAudit>,
 }
 
 #[derive(Debug, Default)]
@@ -945,6 +947,8 @@ impl Clone for EcsWorld {
             staged: self.staged.clone(),
             time: self.time,
             malformed_component_reads: Arc::new(AtomicU64::new(self.malformed_component_reads())),
+            #[cfg(feature = "system-access-checks")]
+            access_audit: None,
         };
         copy.publish_staged();
         copy
@@ -980,6 +984,8 @@ impl EcsWorld {
             // The diagnostic belongs to the live world, even when an attempted
             // tick rolls back its authored/gameplay changes.
             malformed_component_reads: Arc::clone(&self.malformed_component_reads),
+            #[cfg(feature = "system-access-checks")]
+            access_audit: None,
         };
         self.staged = Some(StagedRows::new(validated_base, parent));
         original
@@ -1093,6 +1099,8 @@ impl EcsWorld {
             staged: None,
             time: 0.,
             malformed_component_reads: Arc::default(),
+            #[cfg(feature = "system-access-checks")]
+            access_audit: None,
         };
         for object in objects {
             world.spawn_object(object);
@@ -1351,6 +1359,14 @@ impl EcsWorld {
     }
 
     pub fn transform_mut(&mut self, id: u64) -> Option<&mut Transform> {
+        #[cfg(feature = "system-access-checks")]
+        if self.access_audit.is_some() && self.transform(id).is_some() {
+            self.record_component_write(crate::ECS_TRANSFORM);
+        }
+        self.transform_mut_inner(id)
+    }
+
+    fn transform_mut_inner(&mut self, id: u64) -> Option<&mut Transform> {
         if let Some(staged) = &mut self.staged {
             staged.unchecked_transforms.insert(id);
             self.stage_row(id).map(|row| &mut row.transform)
@@ -1434,6 +1450,10 @@ impl EcsWorld {
     }
 
     pub fn component_mut(&mut self, id: u64, name: &str) -> Option<&mut serde_json::Value> {
+        #[cfg(feature = "system-access-checks")]
+        if self.access_audit.is_some() && self.component(id, name).is_some() {
+            self.record_component_write(name);
+        }
         if self.staged.is_some() {
             self.component(id, name)?;
             let value_type = self.rows.typed_names.get(name).copied();
@@ -1469,6 +1489,11 @@ impl EcsWorld {
         name: &str,
         mut edit: impl FnMut(u64, &mut Transform, &mut serde_json::Value),
     ) -> usize {
+        #[cfg(feature = "system-access-checks")]
+        if self.access_audit.is_some() && ids.iter().any(|&id| self.component(id, name).is_some()) {
+            self.record_component_write(crate::ECS_TRANSFORM);
+            self.record_component_write(name);
+        }
         let mut count = 0;
         if self.staged.is_some() {
             let value_type = self.rows.typed_names.get(name).copied();
@@ -1556,6 +1581,8 @@ impl EcsWorld {
         if name.trim().is_empty() {
             return Err("Component ID must be nonempty".into());
         }
+        #[cfg(feature = "system-access-checks")]
+        self.record_component_write(&name);
         if self.staged.is_some() {
             let key = self.rows.typed_names.get(name.as_str()).copied();
             let row = self.stage_row(id).unwrap();
@@ -1579,6 +1606,8 @@ impl EcsWorld {
 
     pub fn remove_component(&mut self, id: u64, name: &str) -> Option<serde_json::Value> {
         self.component(id, name)?;
+        #[cfg(feature = "system-access-checks")]
+        self.record_component_write(name);
         if self.staged.is_some() {
             let value_type = self.rows.typed_names.get(name).copied();
             let row = self.stage_row(id)?;
@@ -1606,6 +1635,10 @@ impl EcsWorld {
     }
 
     pub fn references_mut(&mut self, id: u64) -> Option<&mut BTreeMap<String, u64>> {
+        #[cfg(feature = "system-access-checks")]
+        if self.access_audit.is_some() && self.contains(id) {
+            self.record_component_write("References");
+        }
         Some(&mut self.object_data_mut(id)?.references)
     }
 
@@ -1644,6 +1677,8 @@ impl EcsWorld {
             .collect();
         objects.insert(id, entity.object.clone());
         crate::control::edit_object_map(&mut objects, &[])?;
+        #[cfg(feature = "system-access-checks")]
+        self.audit_entity(&entity);
         let mut row = match self.object_data(id) {
             Some(data) => EntityRow {
                 data: data.clone(),
@@ -1763,6 +1798,74 @@ impl EcsWorld {
             }
         }
     }
+
+    #[cfg(feature = "system-access-checks")]
+    fn record_component_write(&self, name: &str) {
+        if let Some(audit) = &self.access_audit {
+            audit.component(name);
+        }
+    }
+
+    #[cfg(feature = "system-access-checks")]
+    fn audit_entity(&self, candidate: &crate::GameEntity) {
+        let Some(audit) = &self.access_audit else {
+            return;
+        };
+        let original = self.entity(candidate.object.id);
+        if original
+            .as_ref()
+            .is_none_or(|old| old.object.transform != candidate.object.transform)
+        {
+            audit.component(crate::ECS_TRANSFORM);
+        }
+        if original
+            .as_ref()
+            .is_none_or(|old| old.object.color != candidate.object.color)
+        {
+            audit.component("Color");
+        }
+        if original
+            .as_ref()
+            .map(|old| old.object.parent)
+            .unwrap_or(None)
+            != candidate.object.parent
+        {
+            audit.component("Parent");
+        }
+        if original
+            .as_ref()
+            .map(|old| &old.references)
+            .map_or(!candidate.references.is_empty(), |old| {
+                old != &candidate.references
+            })
+        {
+            audit.component("References");
+        }
+        if let Some(old) = &original {
+            for name in old
+                .components
+                .keys()
+                .filter(|name| !candidate.components.contains_key(*name))
+            {
+                audit.component(name);
+            }
+        }
+        for (name, value) in &candidate.components {
+            if original.as_ref().and_then(|old| old.components.get(name)) != Some(value) {
+                audit.component(name);
+            }
+        }
+    }
+
+    #[cfg(feature = "system-access-checks")]
+    pub(crate) fn audit_replacement(&self, candidate: &mut Self) {
+        if let Some(audit) = &self.access_audit {
+            for entity in candidate.entities_snapshot() {
+                self.audit_entity(&entity);
+            }
+            candidate.access_audit = Some(audit.clone());
+        }
+    }
     /// Build the built-in demo with its original motion.
     pub fn demo() -> Self {
         let mut world = Self::from_objects(vec![
@@ -1810,10 +1913,16 @@ pub struct PreparedWorldCommands<'a> {
     world: &'a mut EcsWorld,
     removed: Vec<u64>,
     objects: BTreeMap<u64, WorldObject>,
+    #[cfg(feature = "system-access-checks")]
+    writes: Vec<&'static str>,
 }
 
 impl PreparedWorldCommands<'_> {
     pub fn apply(self) {
+        #[cfg(feature = "system-access-checks")]
+        for name in self.writes {
+            self.world.record_component_write(name);
+        }
         if !self.removed.is_empty() {
             self.world.remove_rows(self.removed);
         }
@@ -1821,7 +1930,7 @@ impl PreparedWorldCommands<'_> {
             if let Some(data) = self.world.object_data_mut(id) {
                 data.parent = object.parent;
                 data.color = object.color;
-                *self.world.transform_mut(id).unwrap() = object.transform;
+                *self.world.transform_mut_inner(id).unwrap() = object.transform;
             } else {
                 self.world.spawn_object(object);
             }
@@ -1848,6 +1957,25 @@ impl EcsWorld {
         };
 
         check_world_packet_size(commands)?;
+        #[cfg(feature = "system-access-checks")]
+        let writes = if self.access_audit.is_some() {
+            commands
+                .iter()
+                .flat_map(|command| -> &[&str] {
+                    match command {
+                        WorldCommand::SetPosition { .. }
+                        | WorldCommand::Translate { .. }
+                        | WorldCommand::SetTransform { .. } => &[crate::ECS_TRANSFORM],
+                        WorldCommand::SetColor { .. } => &["Color"],
+                        WorldCommand::Spawn { .. } => &[crate::ECS_TRANSFORM, "Color", "Parent"],
+                        WorldCommand::Remove { .. } => &[],
+                    }
+                })
+                .copied()
+                .collect()
+        } else {
+            Vec::new()
+        };
         if let Some(staged) = &self.staged
             && staged.validated_base
             && commands
@@ -1882,6 +2010,8 @@ impl EcsWorld {
                 world: self,
                 removed: Vec::new(),
                 objects,
+                #[cfg(feature = "system-access-checks")]
+                writes,
             });
         }
 
@@ -1914,6 +2044,8 @@ impl EcsWorld {
             world: self,
             removed,
             objects,
+            #[cfg(feature = "system-access-checks")]
+            writes,
         })
     }
 }

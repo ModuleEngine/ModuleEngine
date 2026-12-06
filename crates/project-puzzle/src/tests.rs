@@ -554,7 +554,7 @@ impl ExecutableSystem for OverflowFrame {
     fn step(&mut self, ctx: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String> {
         *state = json!("uncommitted");
         store_frame(
-            ctx.game,
+            std::ops::DerefMut::deref_mut(&mut ctx.game),
             PuzzleFrame {
                 outcome: PuzzleOutcome::Playing,
                 turns: u64::MAX,

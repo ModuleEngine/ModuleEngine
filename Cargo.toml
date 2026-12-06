@@ -111,6 +111,7 @@ module-engine-core = [
     "src/scenes.rs",
     "src/script_settings.rs",
     "src/settings.rs",
+    "src/system_access.rs",
     "src/systems.rs",
     "src/tick_data.rs",
     "src/tick_data_tests.rs",
