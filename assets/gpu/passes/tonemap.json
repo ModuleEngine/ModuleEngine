@@ -1,4 +1,5 @@
 {
+  "role": "tone_mapping",
   "descriptor": {
     "label": "Tone mapping",
     "description": "Map high-dynamic-range lighting into the display range using the selected tone curve."

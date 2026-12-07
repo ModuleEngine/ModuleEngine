@@ -1,4 +1,5 @@
 {
+  "role": "forward_lighting",
   "descriptor": {
     "label": "Vulkan Forward",
     "description": "Rasterize scene geometry with lighting directly into a high-dynamic-range color image."

@@ -1,4 +1,5 @@
 {
+  "role": "tone_mapping",
   "descriptor": {
     "label": "Camera tone mapping",
     "description": "Expose HDR lighting using f-number, shutter and ISO, then map it with ACES or AgX."
