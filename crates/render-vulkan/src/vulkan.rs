@@ -577,6 +577,8 @@ pub struct FrameWork {
     pub clustered_local_lights: usize,
     pub shadow_views: usize,
     pub shadow_views_redrawn: usize,
+    /// Shadow vertex bytes copied to this slot, excluding alpha texture uploads.
+    pub shadow_vertex_write_bytes: u64,
     pub environment_lighting: bool,
     pub material_bc5_images: usize,
     pub material_uploaded_images: usize,
@@ -2816,8 +2818,8 @@ impl VulkanRenderer {
         let prepare_started = Instant::now();
         self.performance.render_calls += 1;
         self.prepare_for_render(graph, sources)?;
-        let shadow_scene_key = match &input {
-            SceneInput::Retained(source) => Some(source.shadow_key()),
+        let shadow_source = match &input {
+            SceneInput::Retained(source) => Some(&**source),
             _ => None,
         };
         let scene = input.snapshot()?;
@@ -2945,7 +2947,7 @@ impl VulkanRenderer {
                     light_camera,
                     camera,
                     scene,
-                    shadow_scene_key.map(|key| key.0),
+                    shadow_source.map(|source| source.shadow_key().0),
                 )
             })
             .transpose()?;
@@ -3168,7 +3170,7 @@ impl VulkanRenderer {
                     self,
                     reused.as_mut().and_then(|r| r.shadows.take()),
                     scene,
-                    shadow_scene_key,
+                    shadow_source,
                     plan,
                 )
             })
@@ -3330,6 +3332,7 @@ impl VulkanRenderer {
         if let Some(frame) = &frame_shadows {
             frame_work.shadow_views = frame.view_count();
             frame_work.shadow_views_redrawn = frame.redrawn_views();
+            frame_work.shadow_vertex_write_bytes = frame.vertex_write_bytes();
         }
         frame_work.environment_lighting = frame_environment.is_some();
         if let Some(frame) = &frame_lighting {
@@ -4945,15 +4948,100 @@ mod content_player_tests {
             let changed = render(&mut renderer, &mut resident);
             assert_ne!(changed, initial);
             assert_eq!(renderer.last_frame_work().unwrap().shadow_views_redrawn, 4);
+            assert_eq!(
+                renderer
+                    .last_frame_work()
+                    .unwrap()
+                    .shadow_vertex_write_bytes,
+                72
+            );
             scene.items[1] = posed;
             let mut fresh = ResidentScene::default();
             fresh
                 .apply(SceneUpdate::Reset {
                     revision: 1,
-                    snapshot: scene,
+                    snapshot: scene.clone(),
                 })
                 .unwrap();
             assert_eq!(changed, render(&mut renderer, &mut fresh));
+
+            // Two edits before this slot renders again: a moved static receiver and a
+            // new pose must both reach their original ranges.
+            for (i, item) in scene.items.iter_mut().enumerate() {
+                item.model[0][3] += 0.3;
+                fresh
+                    .apply(SceneUpdate::Delta {
+                        base: 1 + i as u64,
+                        revision: 2 + i as u64,
+                        time: 2.,
+                        environment: None,
+                        lights: &[shadowed],
+                        changes: &[module_engine_core::SceneChange {
+                            id: item.id,
+                            kind: module_engine_core::SceneChangeKind::Edited {
+                                moved: true,
+                                mesh_changed: false,
+                                material_changed: false,
+                            },
+                            items: std::slice::from_ref(item),
+                        }],
+                    })
+                    .unwrap();
+            }
+            let moved_both = render(&mut renderer, &mut fresh);
+            assert_ne!(moved_both, changed);
+            assert_eq!(
+                renderer
+                    .last_frame_work()
+                    .unwrap()
+                    .shadow_vertex_write_bytes,
+                144
+            );
+            let mut rebuilt = ResidentScene::default();
+            rebuilt
+                .apply(SceneUpdate::Reset {
+                    revision: 3,
+                    snapshot: scene.clone(),
+                })
+                .unwrap();
+            assert_eq!(moved_both, render(&mut renderer, &mut rebuilt));
+
+            // A topology change that shifts the following range requires repacking.
+            scene.items[0].mesh.triangles.pop();
+            rebuilt
+                .apply(SceneUpdate::Delta {
+                    base: 3,
+                    revision: 4,
+                    time: 3.,
+                    environment: None,
+                    lights: &[shadowed],
+                    changes: &[module_engine_core::SceneChange {
+                        id: scene.items[0].id,
+                        kind: module_engine_core::SceneChangeKind::Edited {
+                            moved: false,
+                            mesh_changed: true,
+                            material_changed: false,
+                        },
+                        items: &scene.items[..1],
+                    }],
+                })
+                .unwrap();
+            let resized = render(&mut renderer, &mut rebuilt);
+            assert_eq!(
+                renderer
+                    .last_frame_work()
+                    .unwrap()
+                    .shadow_vertex_write_bytes,
+                108
+            );
+            let mut reference = ResidentScene::default();
+            reference
+                .apply(SceneUpdate::Reset {
+                    revision: 4,
+                    snapshot: scene,
+                })
+                .unwrap();
+            assert_eq!(resized, render(&mut renderer, &mut reference));
 
             let mut resident = ResidentScene::default();
             let mut cutout = caster.clone();
@@ -5001,6 +5089,57 @@ mod content_player_tests {
                 .filter(|(lit, plain)| lit[0].saturating_add(5) < plain[0])
                 .count();
             assert_eq!(false_shadow, 0, "{route:?}");
+
+            // The new texture needs a fresh mask atlas, then a transform-only edit
+            // can patch just the masked stream after the receiver's opaque vertices.
+            let lights = [SceneLight {
+                shadows: Some(LightShadows { cache_static: true }),
+                ..light
+            }];
+            let mut mask = resident.snapshot().unwrap().items[1].clone();
+            Arc::make_mut(mask.material.base_color_texture.as_mut().unwrap()).rgba8[3] = 255;
+            for revision in [2, 3] {
+                if revision == 3 {
+                    mask.model[0][3] += 0.8;
+                }
+                resident
+                    .apply(SceneUpdate::Delta {
+                        base: revision - 1,
+                        revision,
+                        time: 0.,
+                        environment: None,
+                        lights: &lights,
+                        changes: &[module_engine_core::SceneChange {
+                            id: mask.id,
+                            kind: module_engine_core::SceneChangeKind::Edited {
+                                moved: revision == 3,
+                                mesh_changed: false,
+                                material_changed: revision == 2,
+                            },
+                            items: std::slice::from_ref(&mask),
+                        }],
+                    })
+                    .unwrap();
+                let image = render(&mut renderer, &mut resident);
+                assert_eq!(
+                    renderer
+                        .last_frame_work()
+                        .unwrap()
+                        .shadow_vertex_write_bytes,
+                    if revision == 2 { 336 } else { 264 }
+                );
+                assert_ne!(image, shadow);
+                if revision == 3 {
+                    let mut reference = ResidentScene::default();
+                    reference
+                        .apply(SceneUpdate::Reset {
+                            revision,
+                            snapshot: resident.snapshot().unwrap().clone(),
+                        })
+                        .unwrap();
+                    assert_eq!(image, render(&mut renderer, &mut reference));
+                }
+            }
         }
     }
 
