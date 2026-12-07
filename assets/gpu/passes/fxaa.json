@@ -1,4 +1,5 @@
 {
+  "role": "spatial_antialiasing",
   "descriptor": {
     "label": "Anti-aliasing (FXAA)",
     "description": "Smooth jagged image edges using only the current frame; no motion vectors or frame history."

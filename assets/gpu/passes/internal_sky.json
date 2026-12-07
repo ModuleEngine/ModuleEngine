@@ -1,4 +1,5 @@
 {
+  "role": "environment_background",
   "manifest": {
     "stage": "compute",
     "inputs": [
