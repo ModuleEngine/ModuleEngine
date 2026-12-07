@@ -6,6 +6,8 @@
 
 **29 November 2026.** The [Cargo workspace version](../Cargo.toml) is `0.4.0`. The owner closed milestone 0.4.2 on 17 November. The current priority is the [R engine rebuild](product-roadmap.md#rebuild). R1–R5 and the [recorded R6 scope](product-roadmap.md#r5-r6-acceptance) are accepted. No later roadmap task has started. The 0.5 technical checkpoint has passed. Implementing 0.5 still requires the owner's separate approval. The [roadmap](product-roadmap.md#map) tracks stage decisions separately from the version printed by Editor and Player.
 
+The Release Player provides an uncapped preset benchmark with Immediate window presentation and real-time fixed-step simulation. See the [Player command and measurement boundaries](../crates/player/README.md).
+
 Editor and Player use the shared Vulkan shell. The root and detached windows present Scene and Game graph images on the same device. On CPU Vulkan, the interactive shell lets the UI submit a completed image before more work from its producer. The [Player contract](player.md) describes the wait limit, image lifetime and diagnostic checks. The [Windows startup benchmark](bench.md#editor-first-frame) compares the first visible Editor frame with a rebuilt reference. The [paired S1/S2 result](evidence/r26-player/README.md) records the effect of native window pacing against R0.6.
 
 <a id="цели-и-границы"></a>
@@ -39,7 +41,7 @@ Editor and Player use the shared Vulkan shell. The root and detached windows pre
 - **Batch work.** Systems can submit independent work through [`jobs@1`](module-execution.md#jobs). The native composition binds the provider. The stock provider works sequentially and ARPG uses it for target selection.
 - **System access.** ARPG, Rapier and Puzzle declare their ECS access at registration. An opt-in verification build checks bound write ports and component writes inside each system node and rolls back a rejected tick. [Execution contract](module-execution.md#system-access).
 - **Post-effect packages.** A verified Full Editor can replace a compatible HDR color compute pass in place with an exact asset-folder version. The authored shader snapshot follows the Vulkan export path into Player. [Post-effect contract](gpu-hlsl.md#post-effect-packages).
-- **Stock Vulkan passes.** Build-time JSON manifests supply pass registration and plan preparation. Full and Team inventory the manifests, and Player embeds them. [Render contract](gpu-hlsl.md#редактирование-в-engine).
+- **Stock Vulkan passes.** Build-time JSON manifests supply pass registration, plan preparation and the runtime roles for renderer-owned shader conventions. Full and Team inventory the manifests, and Player embeds them. [Render contract](gpu-hlsl.md#редактирование-в-engine).
 - **Delivery.** Installed renderers declare the shader cache, baked textures and tools used in export. Host resolves the installed `script.runtime@1` provider for scheduled Custom, Player packages the selected workers, and the Windows Release Editor shipped in Team uses reproducible linking. Player uses built game logic and SPIR-V. Crate Garden has ten levels and a Windows acceptance record on the reference machine. Two Arenas is the technical ARPG example. See the [Crate Garden receipt](g1-verification-20261101.md), [game authoring](editor-game.md) and [Player](player.md). On Windows, Custom program reuse checks the default Cargo configuration under an absolute user profile. [Custom program store](custom-program-store.md)
 
 <a id="открыто-и-не-подтверждено"></a>

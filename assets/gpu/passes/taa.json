@@ -1,4 +1,5 @@
 {
+  "role": "temporal_resolve",
   "descriptor": {
     "label": "Anti-aliasing (TAA)",
     "description": "Reproject tone-mapped, linear-display history using camera and rigid-object motion."

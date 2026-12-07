@@ -7,7 +7,7 @@ mod sampled;
 pub use sampled::{FrameBridge, FrameTexture};
 mod shell;
 mod viewports;
-pub use shell::{NativeApp, run, run_with_meshlets};
+pub use shell::{NativeApp, WindowOptions, run, run_with_meshlets, run_with_options};
 pub use winit::window::Window;
 #[cfg(feature = "spike")]
 mod thin;

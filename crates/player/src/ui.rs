@@ -499,8 +499,27 @@ pub fn run_host(mut host: GameHost) -> Result<(), String> {
 
 /// Measure the shipping Player path including framework texture upload and
 /// presentation cadence. The UI closes itself after 30 + 120 completed frames.
-pub fn run_benchmark_host(mut host: GameHost, folder: &Path) -> Result<(), String> {
-    let frame_profiling = benchmark_profiling_enabled()?;
+pub fn run_benchmark_host(host: GameHost, folder: &Path) -> Result<(), String> {
+    run_benchmark_with_pacing(host, folder, false)
+}
+
+/// Measure the selected preset with genuine interpolated frames and Immediate presentation.
+pub fn run_benchmark_with_pacing(
+    mut host: GameHost,
+    folder: &Path,
+    uncapped: bool,
+) -> Result<(), String> {
+    if uncapped {
+        host.enable_uncapped_presentation();
+    }
+    // Detailed profiling can change the submission path. Preset measurements
+    // default to the shipping path and still honor an explicit profiling request.
+    let frame_profiling = if uncapped && env_option("MODULE_ENGINE_BENCHMARK_PROFILING")?.is_none()
+    {
+        false
+    } else {
+        benchmark_profiling_enabled()?
+    };
     host.set_frame_profiling(frame_profiling);
     let target_frames =
         benchmark_frame_count(env_option("MODULE_ENGINE_BENCHMARK_FRAMES")?.as_deref())?;
@@ -516,9 +535,13 @@ pub fn run_benchmark_host(mut host: GameHost, folder: &Path) -> Result<(), Strin
         .with_min_inner_size([640., 360.])
         .with_decorations(false)
         .with_position([0., 0.]);
-    module_engine_native_ui::run(
+    module_engine_native_ui::run_with_options(
         host.backend_root.clone(),
         viewport,
+        module_engine_native_ui::WindowOptions {
+            require_immediate: uncapped,
+            ..Default::default()
+        },
         move |ctx, window, bridge| {
             configure_style(ctx);
             let scale = window.scale_factor() as f32;
@@ -540,6 +563,7 @@ pub fn run_benchmark_host(mut host: GameHost, folder: &Path) -> Result<(), Strin
                 host,
                 ctx,
                 Some(NativeBenchmark {
+                    uncapped,
                     frame_profiling,
                     target_frames,
                     folder,
@@ -1188,6 +1212,7 @@ struct NativeFrameSample {
 }
 
 struct NativeBenchmark {
+    uncapped: bool,
     frame_profiling: bool,
     target_frames: usize,
     folder: PathBuf,
@@ -1272,13 +1297,25 @@ impl WindowPresentations {
         let summarize_intervals = |times: Vec<f64>| {
             timing_summary(times.windows(2).map(|pair| pair[1] - pair[0]).collect())
         };
+        let times: Vec<_> = self
+            .frames
+            .iter()
+            .filter(|frame| frame.new_game_frame)
+            .map(|frame| frame.since_start_ms)
+            .collect();
+        let distinct: Vec<_> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
         serde_json::json!({
+            "new_frame_budgets": {
+                "intervals": distinct.len(),
+                "over_144fps_budget": distinct.iter().filter(|ms| **ms * 144.0 > 1000.0).count(),
+                "over_60fps_budget": distinct.iter().filter(|ms| **ms * 60.0 > 1000.0).count(),
+            },
             "scope": "CPU observations after successful root queue_present calls. Presentation CPU time includes pre_present_notify. Software worker requests are counted separately.",
             "queue_presented_frames": self.frames.len(),
             "software_present_worker_requests": self.worker_requests,
-            "distinct_game_frames": self.frames.iter().filter(|frame| frame.new_game_frame).count(),
+            "distinct_game_frames": times.len(),
             "queue_present_interval_ms": summarize_intervals(self.frames.iter().map(|frame| frame.since_start_ms).collect()),
-            "distinct_game_frame_present_interval_ms": summarize_intervals(self.frames.iter().filter(|frame| frame.new_game_frame).map(|frame| frame.since_start_ms).collect()),
+            "distinct_game_frame_present_interval_ms": timing_summary(distinct),
             "paint_through_present_ms": timing_summary(self.frames.iter().map(|frame| frame.paint_through_present_ms).collect()),
             "present_cpu_ms": timing_summary(self.frames.iter().map(|frame| frame.present_cpu_ms).collect()),
             "samples": self.frames,
@@ -1668,6 +1705,14 @@ impl NativeBenchmark {
             "gl_vendor":self.gui_graphics.gl_vendor,"gl_renderer":self.gui_graphics.gl_renderer,"renderer_device":snapshot.map(|s|s.device.as_str()),"vulkan_device":snapshot.map(|s|s.device.as_str())
         }).as_object().unwrap().clone());
         let present_mode = benchmark_present_mode();
+        let preset_output_valid = present_mode.effective_present_mode == Some("Immediate")
+            && self
+                .window_presents
+                .frames
+                .iter()
+                .filter(|frame| frame.new_game_frame)
+                .count()
+                >= 2;
         report.as_object_mut().unwrap().extend(serde_json::json!({
             "cpu_identifier":std::env::var("PROCESSOR_IDENTIFIER").ok(),
             "effective_present_mode":present_mode.effective_present_mode,
@@ -1675,7 +1720,9 @@ impl NativeBenchmark {
             "observed_present_modes":present_mode.observed_present_modes,
             "window_swapchain":self.window_presents.report(),
             "frame_profiling":self.frame_profiling,
-            "native_vsync_requested":gui_vsync_requested().unwrap_or(true),"model_paths":self.model_paths,"world_kind":snapshot.map(|s|format!("{:?}",s.world_kind)),
+            "preset_output_valid":self.uncapped.then_some(preset_output_valid),
+            "presentation_pacing": if self.uncapped { "uncapped" } else { "scheduled" },
+            "native_vsync_requested":!self.uncapped && gui_vsync_requested().unwrap_or(true),"model_paths":self.model_paths,"world_kind":snapshot.map(|s|format!("{:?}",s.world_kind)),
             "enemy_count_min":self.samples.iter().map(|s|s.enemies).min(),"enemy_count_max":self.samples.iter().map(|s|s.enemies).max(),
             "game_status_final":diagnostics.and_then(|value|value.get("status")),"player_health_final":player_health,
             "game_diagnostics_final":diagnostics,
@@ -1696,7 +1743,9 @@ impl NativeBenchmark {
                     .map_err(|e| e.to_string())
             })
             .and_then(|()| {
-                if complete {
+                if self.uncapped && !preset_output_valid {
+                    Err("Preset benchmark requires Immediate and at least two distinct game frames presented to the window".into())
+                } else if complete {
                     Ok(())
                 } else {
                     Err(interrupted
@@ -1967,6 +2016,7 @@ mod timing_tests {
     fn benchmark() -> NativeBenchmark {
         NativeBenchmark {
             target_frames: BENCHMARK_FRAMES,
+            uncapped: false,
             frame_profiling: false,
             folder: PathBuf::new(),
             outcome: Arc::new(Mutex::new(None)),

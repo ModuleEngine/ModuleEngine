@@ -1,4 +1,5 @@
 {
+  "role": "ambient_occlusion",
   "descriptor": {
     "label": "Ambient occlusion (SSAO)",
     "description": "Use screen-space depth and normals to darken occluded areas of the color image."
