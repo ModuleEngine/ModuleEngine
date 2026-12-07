@@ -82,6 +82,8 @@ Windows permissions as its daemon.
 | perf-cpu-aa | gpu | Standard profile followed by an A/A control using one set of test executables. |
 | mf-3b-package-cpu | gpu | Paired perf-cpu comparison of accepted revisions after PRs #89 and #92. |
 | mf-3b-package-window | gpu | Standard paired S2/S3 benchmark of the same revisions on the Windows desktop, with test-only audio mute. |
+| mf16-system-access | gpu | Checked ECS/resource access, rollback and package tests, unchanged legacy system source on main and the candidate, and byte-preserving load of the older project. |
+| mf16-system-access-window | gpu | Paired normal Release benchmarks S1–S3 on Windows, with test-only audio mute. |
 | mf-physics-probe | gpu | MF-3b.3 Release CCD probe with body and collider read counts, checkpoint copies, calibrated timings and per-tick results. |
 | mf-rapier-acceptance | gpu | Ordinary Release physics tests, actual Custom Rust query and rollback acceptance, and the one-millisecond CCD gate. |
 | mf-authored-pose-probe | gpu | Offscreen S2 with a saved glTF clip and speed, pose controls, and separate read, pose and skinning timings. |

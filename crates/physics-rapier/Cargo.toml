@@ -7,6 +7,7 @@ publish = false
 
 [features]
 verification = []
+system-access-checks = ["module-engine-core/system-access-checks"]
 mf-hot-path-probe = ["module-engine-core/mf-hot-path-probe"]
 debug-draw = ["rapier3d/debug-render"]
 
