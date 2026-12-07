@@ -86,6 +86,16 @@ class RegistryTests(Fixture):
         registered = [s["filter"].rsplit("::", 1)[-1] for s in self.data["steps"] if s.get("ignored")]
         self.assertCountEqual(actual, registered, "Every real #[ignore] needs a purpose and profile/exclusion decision")
 
+    def test_contracts_exercise_checked_systems_and_external_registration(self):
+        steps = verify.plan(self.data, self.steps, "contracts")["steps"]
+        checked = [s for s in steps if "system-access-checks" in s.get("features", [])]
+        self.assertEqual({s["package"] for s in checked}, {
+            "module-engine-core", "module-engine-arpg",
+            "module-engine-physics-rapier", "module-engine-project-puzzle",
+        })
+        self.assertTrue(any(s.get("target_name") == "legacy_system" for s in checked))
+        self.assertTrue(all(s["kind"] == "tests" and s.get("filter") for s in checked))
+
     def test_profiles_are_explicit_and_native_never_leaks_into_quick_contracts(self):
         self.assertLessEqual({"quick", "contracts", "clippy", "native", "native-tools", "package", "render",
                               "perf-cpu", "perf-cpu-custom", "script-runtime", "module-parity",
@@ -404,8 +414,8 @@ class ExecutionTests(Fixture):
         self.assertIn("--exact", seen[1][0])
         self.assertEqual(os.environ.get("PATH"), original_path)
         cached = {"path": str(self.binary), "sha256": verify.digest(self.binary)}
-        runner.products[("p", "lib", False, ())] = cached
-        runner.products[("p", "lib", False, ("verification",))] = {**cached, "sha256": "stale"}
+        runner.products[("p", "lib", None, False, ())] = cached
+        runner.products[("p", "lib", None, False, ("verification",))] = {**cached, "sha256": "stale"}
         # Test feature selection and integrity on the actual cache path.
         del runner.artifact
         target = {"package": "p", "target_kind": "lib"}
