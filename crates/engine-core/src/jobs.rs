@@ -122,7 +122,7 @@ impl JobsSlot {
     fn stock() -> &'static Self {
         static STOCK: LazyLock<JobsSlot> = LazyLock::new(|| {
             let inline = Arc::new(Jobs(Arc::new(Inline)));
-            let mut slot = Self {
+            let mut slot = JobsSlot {
                 providers: BTreeMap::new(),
                 bound: inline.clone(),
             };

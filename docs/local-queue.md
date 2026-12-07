@@ -84,6 +84,8 @@ Windows permissions as its daemon.
 | mf-3b-package-window | gpu | Standard paired S2/S3 benchmark of the same revisions on the Windows desktop, with test-only audio mute. |
 | mf16-system-access | gpu | Checked ECS/resource access, rollback and package tests, unchanged legacy system source on main and the candidate, and byte-preserving load of the older project. |
 | mf16-system-access-window | gpu | Paired normal Release benchmarks S1–S3 on Windows, with test-only audio mute. |
+| mf17-jobs-window | gpu | Five paired S1–S3 rounds against main. Both temporary builds mute test audio and remove the playing presentation deadline. Vulkan Immediate, fixed 60 Hz simulation, per-frame CPU/GPU and new-frame interval samples. |
+| mf17-jobs-replay | gpu | Offscreen idle and combat S2 replays against main with matched assets and hashes of the serialized world, system state and event trace. |
 | mf-physics-probe | gpu | MF-3b.3 Release CCD probe with body and collider read counts, checkpoint copies, calibrated timings and per-tick results. |
 | mf-rapier-acceptance | gpu | Ordinary Release physics tests, actual Custom Rust query and rollback acceptance, and the one-millisecond CCD gate. |
 | mf-authored-pose-probe | gpu | Offscreen S2 with a saved glTF clip and speed, pose controls, and separate read, pose and skinning timings. |
