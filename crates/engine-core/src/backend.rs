@@ -305,6 +305,20 @@ pub trait FrameRenderer: Send {
         ))
     }
 
+    /// Give an outstanding ticket up to this long to become publishable.
+    /// Backends with a completion signal can return as soon as it fires.
+    fn poll_presented_for(
+        &mut self,
+        ticket: u64,
+        timeout: std::time::Duration,
+    ) -> Result<Option<Frame>, RendererError> {
+        let frame = self.poll_presented(ticket)?;
+        if frame.is_none() && !timeout.is_zero() {
+            std::thread::sleep(timeout);
+        }
+        Ok(frame)
+    }
+
     /// Abandon publication without waiting. Native resources remain owned by
     /// the backend until actual GPU completion; discard is never completion.
     fn discard_presented(&mut self, _ticket: u64) -> Result<(), RendererError> {
