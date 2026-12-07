@@ -1780,6 +1780,17 @@ fn installed_jobs_binding_reaches_arpg_through_the_host_and_preserves_replay_byt
             .contains("expects rust-static@1")
     );
     manifest.abi = RUST_STATIC_ABI.parse().unwrap();
+    manifest
+        .requires
+        .push("fixture.unavailable@1".parse().unwrap());
+    assert_eq!(
+        systems
+            .register_jobs_provider(&manifest, probe.clone())
+            .unwrap_err(),
+        "Jobs provider 'fixture.reverse-jobs': Input 'jobs@1' expects fixture.unavailable@1, provider offers no contract",
+    );
+    assert!(systems.bind_jobs(&manifest.id).is_err());
+    manifest.requires.clear();
     systems
         .register_jobs_provider(&manifest, probe.clone())
         .unwrap();
@@ -1817,6 +1828,25 @@ fn installed_jobs_binding_reaches_arpg_through_the_host_and_preserves_replay_byt
     };
     let mut inline = build(baseline);
     let mut reverse = build(bound);
+    {
+        let mut game = inline.session.state().clone();
+        let mut resources = ResourceStore::new();
+        let mut events = Vec::new();
+        let bindings = BTreeMap::new();
+        let input = GameInput::default();
+        let isolated = SystemContext::new(
+            &mut game,
+            &mut resources,
+            &mut events,
+            0.0,
+            &input,
+            &bindings,
+        );
+        assert_eq!(
+            isolated.jobs().err().as_deref(),
+            Some("jobs@1 requires an executing system")
+        );
+    }
     for frame in 0..12 {
         let input = module_engine_arpg::ArpgInput {
             movement: if frame < 8 { [1., 0.] } else { [0., 1.] },

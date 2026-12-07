@@ -38,10 +38,6 @@ pub trait JobsProvider: Send + Sync {
 pub struct Jobs(Arc<dyn JobsProvider>);
 
 impl Jobs {
-    pub(crate) fn inline() -> &'static Self {
-        JobsSlot::stock().bound.as_ref()
-    }
-
     pub fn run_batch(&self, count: usize, batch: &dyn JobBatch) {
         if count == 0 {
             return;
@@ -161,6 +157,9 @@ impl JobsSlot {
         };
         compatible(JOBS_CONTRACT, &manifest.provides)?;
         compatible(RUST_STATIC_ABI, std::slice::from_ref(&manifest.abi))?;
+        manifest
+            .check_requirements(JOBS_CONTRACT, &[])
+            .map_err(|error| format!("Jobs provider '{}': {error}", manifest.id))?;
         if self.providers.contains_key(&manifest.id) {
             return Err(format!(
                 "Duplicate {JOBS_CONTRACT} provider '{}'",

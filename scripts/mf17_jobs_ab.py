@@ -1,6 +1,5 @@
 """Paired Windows MF-1.7 checks using the existing S1-S3 and ARPG replay routes."""
 import argparse
-import itertools
 import json
 from pathlib import Path
 import statistics
@@ -61,21 +60,24 @@ def timing_record(path, scene):
     name = "native-frame-report.json" if scene in ("S1", "S2") else "scene.json"
     raw_path = path / name
     raw = json.loads(raw_path.read_bytes())
-    if raw["effective_present_mode"] != "Immediate" or not raw["frame_profiling"]:
+    vsync_key = "native_vsync_requested" if scene in ("S1", "S2") else "gui_vsync"
+    if (raw[vsync_key] is not False or raw["effective_present_mode"] != "Immediate"
+            or not raw["frame_profiling"]):
         raise ValueError(f"Expected Immediate presentation and frame timings in {raw_path}")
 
     if scene in ("S1", "S2"):
         start = raw["presentation_samples"][0]["observed_since_start_ms"]
         times = [sample["since_start_ms"] for sample in raw["window_swapchain"]["samples"]
                  if sample["new_game_frame"] and sample["since_start_ms"] >= start]
-        intervals = [right - left for left, right in itertools.pairwise(times)]
+        intervals = [right - left for left, right in zip(times, times[1:])]
         observations = raw["presentation_samples"]
         rate = raw["simulation_progress"]["game_seconds_per_wall_second"]
         if not 0.9 <= rate <= 1.1:
             raise ValueError(f"Unexpected simulation progression in {raw_path}: {rate}")
         fields = ("cpu_extract_ms", "cpu_record_ms", "cpu_submit_ms")
         profiles = [row["timings"] for row in observations if row.get("timings") is not None]
-        cpu = [sum(row[key] for key in fields if row.get(key) is not None) for row in profiles]
+        cpu = [sum(row[key] for key in fields) for row in profiles
+               if all(row.get(key) is not None for key in fields)]
         cpu_scope = "Game render CPU extraction, recording and submission, excluding the fixed tick"
         interval_scope = "CPU observations of successful queue_present with a new game frame"
     else:
@@ -110,14 +112,21 @@ def timing_record(path, scene):
 def window(output, baseline):
     result = run_compare(output, baseline, "HEAD", 5, WINDOW_SCENES,
                          vsync=False, profiling=True, prepare_build=prepare_window)
-    if result == 0:
-        raw = {str(pass_dir.relative_to(output)): {
-            scene: timing_record(pass_dir / scene, scene)
-            for scene in WINDOW_SCENES if (pass_dir / scene).is_dir()
-        } for pass_dir in sorted(output.glob("session-*/run-*"))}
-        if not raw:
-            raise ValueError("Paired window series did not produce scored runs")
-        write_json(output / "window-capacity.json", raw)
+    runs, missing = {}, {}
+    for pass_dir in sorted(output.glob("session-*/run-*")):
+        for scene in WINDOW_SCENES:
+            case = pass_dir / scene
+            if not case.is_dir():
+                continue
+            name = str(case.relative_to(output))
+            try:
+                runs[name] = timing_record(case, scene)
+            except (IndexError, KeyError, OSError, TypeError, ValueError) as error:
+                missing[name] = str(error)
+    write_json(output / "window-capacity.json", {"runs": runs, "missing": missing})
+    if not runs or missing:
+        print("Paired window series has missing capacity evidence; see window-capacity.json", flush=True)
+        return 1
     return result
 
 
@@ -129,11 +138,12 @@ def replay(output, baseline):
     git_output(ROOT, "worktree", "add", "--detach", str(checkout), resolve_commit(baseline))
     try:
         provision_worktree(checkout)
-        roots = dict(zip(SIDES, (checkout, ROOT), strict=True))
+        roots = {"baseline": checkout, "candidate": ROOT}
+        targets = {"baseline": work / "b", "candidate": work / "c"}
         source = {name: capture(root) for name, root in roots.items()}
         sides, hashes = {}, {}
-        for name, short in zip(SIDES, ("b", "c"), strict=True):
-            root, target = roots[name], work / short
+        for name in SIDES:
+            root, target = roots[name], targets[name]
             exe = build(root, output / name, target, host)
             sides[name] = (root, exe, target)
             hashes[name] = sha256(exe)

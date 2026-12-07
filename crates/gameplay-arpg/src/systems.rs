@@ -298,7 +298,7 @@ fn ai_system(
             })
         })
         .collect();
-    ctx.jobs().for_each_chunk(
+    ctx.jobs()?.for_each_chunk(
         decisions.len(),
         CHUNK_SIZE,
         &AiSearch {

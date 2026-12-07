@@ -182,7 +182,10 @@ The executable composition installs a provider with
 a native application can make that selection inside Player's
 `composition_with` hook. GameHost carries the selected registry into the
 executor. Unknown IDs are errors and preserve the previous selection.
-This is a native composition binding. Existing project and package
+The provider declares every required contract at registration. The
+current slot supplies no auxiliary contracts, so an unsatisfied
+requirement prevents installation. An independently constructed
+`SystemContext::new` has no jobs binding. This is a native composition binding. Existing project and package
 formats and exact authored pins keep their current meaning.
 
 At the native boundary, `JobsProvider`, `JobBatch` and `JobChunks` use
@@ -194,7 +197,9 @@ work object receives only data explicitly supplied by its system.
 
 Prepare snapshots and independent output buffers in the owning system.
 Apply results to the live world or tick resources after the batch returns,
-through the usual bound ports. Under `system-access-checks`, a job's
+through the usual bound ports. A typed buffer temporarily taken out of
+the tick cache by `with_tick_data` is system-owned until it is returned
+to the cache. Under `system-access-checks`, a job's
 attempt to write the live world rejects and rolls back the tick even if
 the system declares that component write. ARPG uses this contract to
 choose targets independently and publishes intentions in actor order.
