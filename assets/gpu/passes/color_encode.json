@@ -1,4 +1,5 @@
 {
+  "role": "display_encoding",
   "descriptor": {
     "label": "sRGB encoding",
     "description": "Encode linear color for display; this is separate from lighting and tone mapping."
