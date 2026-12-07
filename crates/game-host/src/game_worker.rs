@@ -1192,7 +1192,10 @@ impl Actor {
         self.presentation_phase.reset(
             self.epoch,
             self.host.session.state().tick,
-            self.playing && self.fault.is_none() && self.size.is_some(),
+            self.playing
+                && self.fault.is_none()
+                && self.size.is_some()
+                && !self.host.uncapped_presentation(),
         );
     }
 
@@ -1215,9 +1218,17 @@ impl Actor {
         );
     }
 
+    fn uncapped(&self) -> bool {
+        self.playing && self.fault.is_none() && self.host.uncapped_presentation()
+    }
+
     fn presentation_wait(&self) -> Option<Duration> {
         if self.host.has_pending_presentation() {
-            Some(GPU_COMPLETION_POLL_INTERVAL)
+            Some(if self.uncapped() {
+                Duration::ZERO
+            } else {
+                GPU_COMPLETION_POLL_INTERVAL
+            })
         } else if self.size.is_some() && self.host.has_renderer() {
             self.next_render
                 .map(|deadline| deadline.saturating_duration_since(Instant::now()))
@@ -1290,11 +1301,25 @@ impl Actor {
             self.pending_render_deadline = Some(render_deadline);
             self.pending_frame_settings = Some(settings.clone());
         }
-        self.next_render = Some(next_presentation_deadline(
-            self.next_render,
-            Instant::now(),
-            interval,
-        ));
+        self.next_render = if self.uncapped() {
+            match &result {
+                // A synchronous renderer can produce another real pose immediately.
+                Ok(InterpolatedPresentationAttempt::Ready(_)) => Some(Instant::now()),
+                // All slots are held by consumers. Back off until one may be free.
+                Ok(InterpolatedPresentationAttempt::Busy) => {
+                    Some(Instant::now() + GPU_COMPLETION_POLL_INTERVAL)
+                }
+                // Pending tickets have their own wake. Static samples and errors
+                // wait for new input or the next real simulation tick.
+                _ => None,
+            }
+        } else {
+            Some(next_presentation_deadline(
+                self.next_render,
+                Instant::now(),
+                interval,
+            ))
+        };
         match result {
             Ok(InterpolatedPresentationAttempt::Ready(rendered)) => {
                 if let Err(error) = self.accept_rendered(rendered, settings) {
@@ -1324,7 +1349,16 @@ impl Actor {
         {
             self.presentation_phase.pending = None;
         }
-        match self.host.poll_interpolated_presentation() {
+        let timeout = if self.uncapped() && pending.is_some() {
+            let until_tick = tick_wait(
+                self.host.session.pending_time(),
+                self.clock.elapsed().as_secs_f64(),
+            );
+            until_tick.min(GPU_COMPLETION_POLL_INTERVAL)
+        } else {
+            Duration::ZERO
+        };
+        match self.host.poll_interpolated_for(timeout) {
             Ok(Some(rendered)) => {
                 let deadline = self.pending_render_deadline.take().flatten();
                 let settings = self.pending_frame_settings.take();

@@ -31,7 +31,7 @@ fn run() -> Result<(), String> {
         Some("--help" | "-h") => {
             let executable = module_engine_player::package::PLAYER_EXECUTABLE;
             println!(
-                "ModuleEngine standalone Player\n  ./{executable} [--state-root <profile-folder>]\n  ./{executable} --verify-package <package-root> [output-folder]\n  ./{executable} --headless-check <package-root> [output-folder]\n  ./{executable} --benchmark <output-folder> [--state-root <profile-folder>]\n  ./{executable} --settings-check <absolute-output-folder> --state-root <profile-folder> [--choose <setting-id> <option-id>] [--deny-save]"
+                "ModuleEngine standalone Player\n  ./{executable} [--state-root <profile-folder>]\n  ./{executable} --verify-package <package-root> [output-folder]\n  ./{executable} --headless-check <package-root> [output-folder]\n  ./{executable} --benchmark <output-folder> [--state-root <profile-folder>]\n  ./{executable} --benchmark-preset <output-folder> [--state-root <profile-folder>]\n  ./{executable} --settings-check <absolute-output-folder> --state-root <profile-folder> [--choose <setting-id> <option-id>] [--deny-save]"
             );
             Ok(())
         }
@@ -52,10 +52,15 @@ fn run() -> Result<(), String> {
             );
             Ok(())
         }
-        Some("--benchmark") => {
+        Some(command @ ("--benchmark" | "--benchmark-preset")) => {
             let output = Path::new(args.get(1).ok_or("Provide a benchmark output folder")?);
             fs::create_dir_all(output).map_err(|error| error.to_string())?;
-            benchmark(&own_root()?, output, state_root.as_deref())
+            benchmark(
+                &own_root()?,
+                output,
+                state_root.as_deref(),
+                command == "--benchmark-preset",
+            )
         }
         Some("--settings-check") => settings_check(&own_root()?, &args[1..], state_root.as_deref()),
         None => play(&own_root()?, state_root.as_deref()),
@@ -131,16 +136,21 @@ fn play(_: &Path, _: Option<&Path>) -> Result<(), String> {
     Err("This Player was built without UI; use --headless-check or --verify-package".into())
 }
 #[cfg(feature = "ui")]
-fn benchmark(root: &Path, output: &Path, state_root: Option<&Path>) -> Result<(), String> {
+fn benchmark(
+    root: &Path,
+    output: &Path,
+    state_root: Option<&Path>,
+    preset: bool,
+) -> Result<(), String> {
     let host = module_engine_player::ui::prepare_host(|| {
         module_engine_player::package::build_package_host_with_state_root(
             root, false, true, state_root,
         )
     })?;
-    module_engine_player::run_benchmark_host(host, output)
+    module_engine_player::ui::run_benchmark_with_pacing(host, output, preset)
 }
 #[cfg(not(feature = "ui"))]
-fn benchmark(_: &Path, _: &Path, _: Option<&Path>) -> Result<(), String> {
+fn benchmark(_: &Path, _: &Path, _: Option<&Path>, _: bool) -> Result<(), String> {
     Err("Native window benchmark requires the ui feature".into())
 }
 

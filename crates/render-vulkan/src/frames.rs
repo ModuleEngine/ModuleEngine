@@ -322,6 +322,21 @@ impl Completion {
     }
 
     pub fn wait(&self) -> Result<(), vk::Result> {
+        self.wait_ns(COMPLETION_TIMEOUT_NS)
+    }
+
+    pub fn ready_within(&self, timeout: std::time::Duration) -> Result<bool, vk::Result> {
+        if timeout.is_zero() {
+            return self.ready();
+        }
+        match self.wait_ns(timeout.as_nanos().try_into().unwrap_or(u64::MAX)) {
+            Ok(()) => Ok(true),
+            Err(vk::Result::TIMEOUT) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn wait_ns(&self, timeout_ns: u64) -> Result<(), vk::Result> {
         // SAFETY: The chosen completion owns a live fence or timeline on its retained device. The
         // one-element wait arrays live through the call.
         unsafe {
@@ -330,12 +345,10 @@ impl Completion {
                     &vk::SemaphoreWaitInfo::default()
                         .semaphores(&[timeline.raw])
                         .values(&[*value]),
-                    COMPLETION_TIMEOUT_NS,
+                    timeout_ns,
                 ),
                 Self::Fence { context, fence } => {
-                    context
-                        .device
-                        .wait_for_fences(&[*fence], true, COMPLETION_TIMEOUT_NS)
+                    context.device.wait_for_fences(&[*fence], true, timeout_ns)
                 }
             }
         }
