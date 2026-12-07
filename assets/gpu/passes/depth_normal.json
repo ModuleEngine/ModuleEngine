@@ -1,4 +1,5 @@
 {
+  "role": "depth_normals",
   "descriptor": {
     "label": "Depth and normals",
     "description": "Rasterize depth and normals for image effects that need scene geometry information."

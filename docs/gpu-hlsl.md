@@ -89,6 +89,14 @@ for passes available to authors. The renderer also uses manifests for its
 internal sky and blend passes. Editor and Player embed the manifests at build time.
 Full and Team deliveries include the source files in their integrity inventories.
 
+The stock declaration's `role` tells Vulkan how to prepare and execute passes
+with renderer-owned conventions such as a G-buffer, transparency, projection
+jitter or exposure history. A module ID selects the declaration; a graph node ID
+identifies its resources, overrides and history. Renaming an implementation or
+node does not change the role. Existing module and node IDs are still valid.
+Role metadata stays outside the editable Custom manifest, whose declared
+resources and shader interface continue to determine its behavior.
+
 Edit the text in the HLSL tab and press Apply HLSL. An invalid candidate remains in the project with diagnostics; the previous working configuration is preserved. Changes to resources, bindings and entry points must agree with the manifest.
 
 Standalone templates are in assets/gpu/custom_compute.hlsl, custom_raster.hlsl and custom_fullscreen.hlsl. They are available as ordinary sources.

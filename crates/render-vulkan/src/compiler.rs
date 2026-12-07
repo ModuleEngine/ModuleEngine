@@ -1,4 +1,4 @@
-use crate::graph::Pass;
+use crate::graph::{Pass, PassRole};
 use crate::{ShaderError, VulkanError};
 use std::sync::Arc;
 use std::{
@@ -593,7 +593,7 @@ pub fn precompile_graph_at(
                 .flat_map(|plan| &plan.passes)
                 .filter(|pass| {
                     pass.reads_surface_materials()
-                        || pass.module == "gpu.gbuffer" && pass.surface_materials()
+                        || pass.has_role(PassRole::GeometryBuffer) && pass.surface_materials()
                 }),
         )
         .chain(
@@ -607,11 +607,12 @@ pub fn precompile_graph_at(
             let variants = [(false, false), (true, false), (false, true), (true, true)]
                 .into_iter()
                 .filter(move |_| receiver)
-                .map(move |(shadow_atlas, environment)| Pass {
-                    clustered_lights: true,
-                    shadow_atlas,
-                    environment,
-                    ..pass.clone()
+                .map(move |(shadow_atlas, environment)| {
+                    let mut variant = pass.clone();
+                    variant.clustered_lights = true;
+                    variant.shadow_atlas = shadow_atlas;
+                    variant.environment = environment;
+                    variant
                 });
             std::iter::once(pass.clone()).chain(variants)
         })
@@ -743,7 +744,7 @@ pub(crate) fn compatibility_source(pass: &Pass) -> std::borrow::Cow<'_, str> {
                 "#define MODULE_ENGINE_TRANSPARENT_SURFACE 1\n",
                 pass.source.as_str(),
             )
-        } else if pass.module == "gpu.gbuffer" {
+        } else if pass.has_role(PassRole::GeometryBuffer) {
             (
                 "#define MODULE_ENGINE_GBUFFER_SURFACE 1\n",
                 include_str!("../../../assets/gpu/forward.hlsl"),
@@ -1178,10 +1179,10 @@ pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<
         } else {
             0
         };
-    let temporal = !vertex && pass.module == crate::graph::TEMPORAL_AA;
+    let temporal = !vertex && pass.has_role(PassRole::TemporalResolve);
     let extra_buffer = if temporal {
         Some(crate::graph::TEMPORAL_RECORDS_BINDING)
-    } else if !vertex && pass.module == crate::graph::AUTO_EXPOSURE {
+    } else if !vertex && pass.has_role(PassRole::AutoExposure) {
         Some(crate::graph::EXPOSURE_HISTORY_BINDING)
     } else {
         None
