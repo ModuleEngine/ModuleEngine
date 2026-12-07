@@ -1,12 +1,12 @@
 use super::{
-    Buffer, DeviceLifetime, Image, OwnedShaderModule, VulkanError, VulkanRenderer,
+    Buffer, DeviceLifetime, Image, OwnedShaderModule, ResidentScene, VulkanError, VulkanRenderer,
     culling::Layout,
     geometry,
     shadow_projection::{ATLAS_SIZE, Plan, View},
     transition,
 };
 use ash::vk;
-use module_engine_core::{AlphaMode, SceneSnapshot, transform_point};
+use module_engine_core::{AlphaMode, RenderItem, SceneSnapshot, TextureImage, transform_point};
 use std::{ffi::CString, sync::Arc};
 
 const SOURCE: &str = include_str!("../../../assets/gpu/shadow_depth.hlsl");
@@ -156,30 +156,134 @@ fn depth_pipeline(
     })
 }
 
+fn alpha_mode(item: &RenderItem) -> AlphaMode {
+    item.material
+        .pbr
+        .as_ref()
+        .map_or(AlphaMode::Opaque, |pbr| pbr.alpha_mode)
+}
+
+#[derive(Default)]
+struct CasterVertices {
+    opaque: Vec<[f32; 3]>,
+    masked: Vec<[f32; 11]>,
+}
+
+impl CasterVertices {
+    fn bytes(&self, mode: AlphaMode) -> u64 {
+        match mode {
+            AlphaMode::Opaque => std::mem::size_of_val(self.opaque.as_slice()) as u64,
+            AlphaMode::Mask => std::mem::size_of_val(self.masked.as_slice()) as u64,
+            AlphaMode::Blend => 0,
+        }
+    }
+
+    fn append(&mut self, item: &RenderItem, mode: AlphaMode, rect: [f32; 4]) {
+        if mode == AlphaMode::Blend {
+            return;
+        }
+        let surface = item.material.pbr.as_ref();
+        let alpha = item.material.base_color[3] * (item.color[3] as f32 / 255.);
+        let cutoff = surface.map_or(0., |pbr| pbr.alpha_cutoff);
+        for triangle in &item.mesh.triangles {
+            let points = triangle.map(|index| {
+                item.mesh
+                    .vertices
+                    .get(index)
+                    .map(|point| transform_point(item.model, *point))
+            });
+            let [Some(a), Some(b), Some(c)] = points else {
+                continue;
+            };
+            if !a.into_iter().chain(b).chain(c).all(f32::is_finite) {
+                continue;
+            }
+            if mode == AlphaMode::Mask {
+                for (&index, [x, y, z]) in triangle.iter().zip([a, b, c]) {
+                    let [u, v] = item.mesh.texcoords.get(index).copied().unwrap_or([0.; 2]);
+                    let [rx, ry, rw, rh] = rect;
+                    self.masked
+                        .push([x, y, z, u, v, rx, ry, rw, rh, alpha, cutoff]);
+                }
+            } else {
+                self.opaque.extend([a, b, c]);
+            }
+        }
+    }
+
+    fn stage(
+        &self,
+        renderer: &VulkanRenderer,
+        pixels: &[u8],
+    ) -> Result<Option<Buffer>, VulkanError> {
+        let opaque = self.bytes(AlphaMode::Opaque) as usize;
+        let masked = self.bytes(AlphaMode::Mask) as usize;
+        let size = opaque + masked + pixels.len();
+        if size == 0 {
+            return Ok(None);
+        }
+        let staging = renderer.buffer(size as u64, vk::BufferUsageFlags::TRANSFER_SRC)?;
+        // SAFETY: The private staging allocation fits all three disjoint slices.
+        unsafe {
+            staging
+                .memory
+                .as_ref()
+                .unwrap()
+                .access(staging.size, |mapped| {
+                    std::ptr::copy_nonoverlapping(
+                        self.opaque.as_ptr().cast::<u8>(),
+                        mapped,
+                        opaque,
+                    );
+                    std::ptr::copy_nonoverlapping(
+                        self.masked.as_ptr().cast::<u8>(),
+                        mapped.add(opaque),
+                        masked,
+                    );
+                    std::ptr::copy_nonoverlapping(
+                        pixels.as_ptr(),
+                        mapped.add(opaque + masked),
+                        pixels.len(),
+                    );
+                })?;
+        }
+        Ok(Some(staging))
+    }
+}
+
+struct CasterRange {
+    id: u64,
+    revision: u64,
+    mode: AlphaMode,
+    offset: u64,
+    size: u64,
+    rect: [f32; 4],
+    mask_texture: Option<Arc<TextureImage>>,
+}
+
 struct Casters {
     geometry: Buffer,
     opaque: u32,
     masked: u32,
     mask_offset: u64,
-    vertex_bytes: u64,
     alpha: Option<(Image, vk::Extent3D)>,
+    alpha_upload_offset: Option<u64>,
+    ranges: Vec<CasterRange>,
     staging: Option<Buffer>,
+    copies: Vec<vk::BufferCopy>,
 }
 
 impl Casters {
-    fn new(renderer: &VulkanRenderer, scene: &SceneSnapshot) -> Result<Self, VulkanError> {
-        let mut opaque = Vec::new();
-        let mut masked = Vec::new();
-        let mode = |item: &module_engine_core::RenderItem| {
-            item.material
-                .pbr
-                .as_ref()
-                .map_or(AlphaMode::Opaque, |pbr| pbr.alpha_mode)
-        };
+    fn new(
+        renderer: &VulkanRenderer,
+        scene: &SceneSnapshot,
+        source: Option<&ResidentScene>,
+    ) -> Result<Self, VulkanError> {
+        let mut vertices = CasterVertices::default();
         let mask_items = scene
             .items
             .iter()
-            .filter(|item| mode(item) == AlphaMode::Mask);
+            .filter(|item| alpha_mode(item) == AlphaMode::Mask);
         let atlas = if mask_items.clone().next().is_some() {
             Some(geometry::pack_texture_atlas(mask_items.filter_map(
                 |item| item.material.base_color_texture.as_ref(),
@@ -187,52 +291,35 @@ impl Casters {
         } else {
             None
         };
+        let mut ranges = Vec::new();
         for item in &scene.items {
-            let mode = mode(item);
-            if mode == AlphaMode::Blend {
-                continue;
-            }
-            let surface = item.material.pbr.as_ref();
-            let alpha = item.material.base_color[3] * (item.color[3] as f32 / 255.);
-            let cutoff = surface.map_or(0., |pbr| pbr.alpha_cutoff);
+            let mode = alpha_mode(item);
+            let mask_texture = (mode == AlphaMode::Mask)
+                .then_some(item.material.base_color_texture.as_ref())
+                .flatten();
             let rect = if mode == AlphaMode::Mask {
-                let rects = &atlas.as_ref().unwrap().rects;
-                let key = item
-                    .material
-                    .base_color_texture
-                    .as_ref()
-                    .map_or(0, |t| Arc::as_ptr(t) as usize);
-                rects[&key]
+                let key = mask_texture.map_or(0, |t| Arc::as_ptr(t) as usize);
+                atlas.as_ref().unwrap().rects[&key]
             } else {
                 [0.; 4]
             };
-            for triangle in &item.mesh.triangles {
-                let points = triangle.map(|index| {
-                    item.mesh
-                        .vertices
-                        .get(index)
-                        .map(|point| transform_point(item.model, *point))
+            let offset = vertices.bytes(mode);
+            vertices.append(item, mode, rect);
+            if let Some(source) = source {
+                ranges.push(CasterRange {
+                    id: item.id,
+                    revision: source.caster_revision(item.id),
+                    mode,
+                    offset,
+                    size: vertices.bytes(mode) - offset,
+                    rect,
+                    mask_texture: mask_texture.cloned(),
                 });
-                let [Some(a), Some(b), Some(c)] = points else {
-                    continue;
-                };
-                if !a.into_iter().chain(b).chain(c).all(f32::is_finite) {
-                    continue;
-                }
-                if mode == AlphaMode::Mask {
-                    for (&index, [x, y, z]) in triangle.iter().zip([a, b, c]) {
-                        let [u, v] = item.mesh.texcoords.get(index).copied().unwrap_or([0.; 2]);
-                        let [rx, ry, rw, rh] = rect;
-                        masked.push([x, y, z, u, v, rx, ry, rw, rh, alpha, cutoff]);
-                    }
-                } else {
-                    opaque.extend([a, b, c]);
-                }
             }
         }
+        let mask_offset = vertices.bytes(AlphaMode::Opaque);
+        let vertex_bytes = mask_offset + vertices.bytes(AlphaMode::Mask);
         let count = |n| u32::try_from(n).map_err(|_| VulkanError::SceneBufferLimit);
-        let mask_offset = std::mem::size_of_val(opaque.as_slice());
-        let vertex_bytes = mask_offset + std::mem::size_of_val(masked.as_slice());
         let alpha = if let Some(atlas) = &atlas {
             let extent = vk::Extent3D {
                 width: atlas.width,
@@ -245,61 +332,94 @@ impl Casters {
         } else {
             None
         };
-        let staging = renderer.buffer(
-            (vertex_bytes + atlas.as_ref().map_or(0, |atlas| atlas.rgba.len())) as u64,
-            vk::BufferUsageFlags::TRANSFER_SRC,
-        )?;
-        // SAFETY: The private host buffer fits both vertex batches followed by the alpha texture.
-        unsafe {
-            staging
-                .memory
-                .as_ref()
-                .unwrap()
-                .access(staging.size, |mapped| {
-                    std::ptr::copy_nonoverlapping(
-                        opaque.as_ptr().cast::<u8>(),
-                        mapped,
-                        mask_offset,
-                    );
-                    std::ptr::copy_nonoverlapping(
-                        masked.as_ptr().cast::<u8>(),
-                        mapped.add(mask_offset),
-                        vertex_bytes - mask_offset,
-                    );
-                    if let Some(atlas) = &atlas {
-                        std::ptr::copy_nonoverlapping(
-                            atlas.rgba.as_ptr(),
-                            mapped.add(vertex_bytes),
-                            atlas.rgba.len(),
-                        );
-                    }
-                })?;
-        }
+        let staging =
+            vertices.stage(renderer, atlas.as_ref().map_or(&[], |a| a.rgba.as_slice()))?;
         Ok(Self {
-            geometry: renderer
-                .device_buffer(vertex_bytes as u64, vk::BufferUsageFlags::VERTEX_BUFFER)?,
-            opaque: count(opaque.len())?,
-            masked: count(masked.len())?,
-            mask_offset: mask_offset as u64,
-            vertex_bytes: vertex_bytes as u64,
+            geometry: renderer.device_buffer(vertex_bytes, vk::BufferUsageFlags::VERTEX_BUFFER)?,
+            opaque: count(vertices.opaque.len())?,
+            masked: count(vertices.masked.len())?,
+            mask_offset,
             alpha,
-            staging: Some(staging),
+            alpha_upload_offset: atlas.as_ref().map(|_| vertex_bytes),
+            ranges,
+            staging,
+            copies: if vertex_bytes == 0 {
+                Vec::new()
+            } else {
+                vec![vk::BufferCopy::default().size(vertex_bytes)]
+            },
         })
+    }
+
+    /// Patch compatible ranges only after the slot's previous GPU use has retired.
+    /// A change to ownership, packed lengths or mask layout requires fresh storage.
+    fn update_ranges(
+        &mut self,
+        renderer: &VulkanRenderer,
+        scene: &SceneSnapshot,
+        source: &ResidentScene,
+    ) -> Result<bool, VulkanError> {
+        if self.ranges.len() != scene.items.len() {
+            return Ok(false);
+        }
+        let mut vertices = CasterVertices::default();
+        let mut opaque_copies = Vec::new();
+        let mut masked_copies = Vec::new();
+        for (item, range) in scene.items.iter().zip(&self.ranges) {
+            if item.id != range.id {
+                return Ok(false);
+            }
+            if range.revision == source.caster_revision(item.id) {
+                continue;
+            }
+            let mode = alpha_mode(item);
+            if mode != range.mode
+                || mode == AlphaMode::Mask
+                    && range.mask_texture.as_ref().map(Arc::as_ptr)
+                        != item.material.base_color_texture.as_ref().map(Arc::as_ptr)
+            {
+                return Ok(false);
+            }
+            let start = vertices.bytes(mode);
+            vertices.append(item, mode, range.rect);
+            if vertices.bytes(mode) - start != range.size {
+                return Ok(false);
+            }
+            if range.size != 0 {
+                let region = vk::BufferCopy::default()
+                    .src_offset(start)
+                    .dst_offset(range.offset)
+                    .size(range.size);
+                if mode == AlphaMode::Mask {
+                    masked_copies.push(region);
+                } else {
+                    opaque_copies.push(region);
+                }
+            }
+        }
+        for region in &mut masked_copies {
+            region.src_offset += vertices.bytes(AlphaMode::Opaque);
+            region.dst_offset += self.mask_offset;
+        }
+        opaque_copies.extend(masked_copies);
+        self.staging = vertices.stage(renderer, &[])?;
+        self.copies = opaque_copies;
+        self.alpha_upload_offset = None;
+        for range in &mut self.ranges {
+            range.revision = source.caster_revision(range.id);
+        }
+        Ok(true)
     }
 
     fn upload(&mut self, device: &ash::Device, command: vk::CommandBuffer) {
         let Some(staging) = &self.staging else {
             return;
         };
-        if self.vertex_bytes != 0 {
-            // SAFETY: Both retained buffers fit the copy. The barrier makes writes visible to vertex fetch.
+        if !self.copies.is_empty() {
+            // SAFETY: Each source and destination range fits its slot-owned buffer.
+            // The barrier makes all updated ranges visible to subsequent vertex fetch.
             unsafe {
-                device.cmd_copy_buffer(
-                    command,
-                    staging.buffer,
-                    self.geometry.buffer,
-                    &[vk::BufferCopy::default().size(self.vertex_bytes)],
-                );
+                device.cmd_copy_buffer(command, staging.buffer, self.geometry.buffer, &self.copies);
                 device.cmd_pipeline_barrier(
                     command,
                     vk::PipelineStageFlags::TRANSFER,
@@ -308,7 +428,7 @@ impl Casters {
                     &[],
                     &[vk::BufferMemoryBarrier::default()
                         .buffer(self.geometry.buffer)
-                        .size(self.vertex_bytes)
+                        .size(self.geometry.size)
                         .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
                         .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
                         .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
@@ -317,7 +437,8 @@ impl Casters {
                 );
             }
         }
-        if let Some((image, extent)) = &mut self.alpha {
+
+        if let Some(((image, extent), offset)) = self.alpha.as_mut().zip(self.alpha_upload_offset) {
             transition(
                 device,
                 command,
@@ -327,7 +448,7 @@ impl Casters {
                 vk::AccessFlags::TRANSFER_WRITE,
             );
             let region = vk::BufferImageCopy::default()
-                .buffer_offset(self.vertex_bytes)
+                .buffer_offset(offset)
                 .image_subresource(
                     vk::ImageSubresourceLayers::default()
                         .aspect_mask(vk::ImageAspectFlags::COLOR)
@@ -369,16 +490,25 @@ impl Frame {
         renderer: &VulkanRenderer,
         reusable: Option<Self>,
         scene: &SceneSnapshot,
-        scene_key: Option<(u64, u64)>,
+        source: Option<&ResidentScene>,
         plan: Plan,
     ) -> Result<Self, VulkanError> {
+        let scene_key = source.map(ResidentScene::shadow_key);
         if let Some(mut frame) = reusable {
             let same_casters = scene_key.is_some() && scene_key == frame.scene_key;
             if same_casters {
                 // A reused slot has retired its previous upload.
                 frame.casters.staging = None;
             } else {
-                frame.casters = Casters::new(renderer, scene)?;
+                let patched = match (source, frame.scene_key, scene_key) {
+                    (Some(source), Some(old), Some(new)) if old.0 == new.0 => {
+                        frame.casters.update_ranges(renderer, scene, source)?
+                    }
+                    _ => false,
+                };
+                if !patched {
+                    frame.casters = Casters::new(renderer, scene, source)?;
+                }
             }
             frame.redraw = plan
                 .views
@@ -413,11 +543,19 @@ impl Frame {
         let redraw = vec![true; plan.views.len()];
         Ok(Self {
             atlas,
-            casters: Casters::new(renderer, scene)?,
+            casters: Casters::new(renderer, scene, source)?,
             scene_key,
             views: plan.views,
             redraw,
         })
+    }
+
+    pub fn vertex_write_bytes(&self) -> u64 {
+        if self.casters.staging.is_some() {
+            self.casters.copies.iter().map(|region| region.size).sum()
+        } else {
+            0
+        }
     }
 
     pub fn redrawn_views(&self) -> usize {

@@ -337,7 +337,11 @@ path. Sealed Player packages include the depth and receiver variants.
 
 Each retired frame slot can reuse an atlas tile when its projection and
 retained caster revision agree. Changes to casters invalidate that slot's
-tiles, and a light-only edit refreshes the affected projections. Directional
+tiles, and a light-only edit refreshes the affected projections. Each slot keeps
+its packed caster vertices. For an edited object's mesh, transform or material,
+it rewrites the affected vertex ranges when their layout still fits. A changed
+primitive layout, packed length or mask texture can require a full repack.
+Snapshot inputs rebuild their caster geometry. Directional
 cascades depend on the camera and redraw when camera motion changes their
 texel-snapped projection. `Shadow atlas` is the timestamp name for depth
 updates. The [S4 route](bench.md#r53-checks) also measures the extra work in
