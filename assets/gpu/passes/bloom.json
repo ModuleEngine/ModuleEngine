@@ -1,4 +1,5 @@
 {
+  "role": "bloom",
   "descriptor": {
     "label": "HDR bloom",
     "description": "Spread bright highlights over nearby pixels before tone mapping."

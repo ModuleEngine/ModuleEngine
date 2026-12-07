@@ -1,4 +1,5 @@
 {
+  "role": "transparency",
   "manifest": {
     "stage": "raster",
     "raster_mode": "scene",

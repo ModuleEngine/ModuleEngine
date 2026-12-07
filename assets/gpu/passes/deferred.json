@@ -1,4 +1,5 @@
 {
+  "role": "deferred_lighting",
   "descriptor": {
     "label": "Deferred lighting",
     "description": "Calculate lighting from the G-buffer produced by the geometry pass."
