@@ -99,6 +99,7 @@ module-engine-core = [
     "src/game_contributions.rs",
     "src/graph.rs",
     "src/hot_path_probe.rs",
+    "src/jobs.rs",
     "src/lib.rs",
     "src/lighting.rs",
     "src/material_asset.rs",

@@ -390,6 +390,21 @@
     "artifacts": ["window/compare.json"],
     "steps": [["python", "-B", "scripts/mf_arpg_frame_s2.py", "--baseline", "649d66a83fb0bfc65eb2596d656316cc3fd67999", "--scenes", "S1,S2,S3", "--output", "{artifacts}/window"]]
   },
+  "mf17-jobs-window": {
+    "group": "gpu",
+    "timeout_seconds": 6600,
+    "interactive": true,
+    "render": "window",
+    "artifacts": ["window/compare.json", "window/window-capacity.json"],
+    "steps": [["python", "-B", "scripts/mf17_jobs_ab.py", "window", "--baseline", "5ba4a8ec96603188a3e63551c3828cb2b77b7778", "--output", "{artifacts}/window"]]
+  },
+  "mf17-jobs-replay": {
+    "group": "gpu",
+    "timeout_seconds": 6600,
+    "render": "offscreen",
+    "artifacts": ["replay/comparison.json"],
+    "steps": [["python", "-B", "scripts/mf17_jobs_ab.py", "replay", "--baseline", "5ba4a8ec96603188a3e63551c3828cb2b77b7778", "--output", "{artifacts}/replay"]]
+  },
   "mf-physics-probe": {
     "group": "gpu",
     "timeout_seconds": 4500,

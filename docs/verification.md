@@ -201,6 +201,10 @@ and repeat reports do not establish hosted cache benefit or Editor cold-start.
 
 Each OS runs workspace, Release Editor, Clippy, contracts, minimal Player and feature subsets as separate jobs. Selected native and package jobs also run in parallel. The required check verifies each job result against the plan.
 
+The `mf17-jobs-access` contract runs with `system-access-checks`. It verifies
+that an otherwise permitted live ECS write rejects and rolls back the tick
+when the system passes the write into a job.
+
 [GitHub Actions and the required check](ci.md) run separate `contracts` and `clippy` plans/checks on Windows and
 Linux for source changes, including native/package routes. Documentation-only PRs use the link and roadmap checks. Before offline
 checks, CI explicitly restores pinned Rust with `rustfmt`/`clippy` and locked dependencies. Enforcing

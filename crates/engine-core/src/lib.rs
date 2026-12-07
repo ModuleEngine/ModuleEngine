@@ -19,6 +19,7 @@ mod game_contributions;
 mod graph;
 #[doc(hidden)]
 pub mod hot_path_probe;
+mod jobs;
 mod lighting;
 mod material_asset;
 mod module_manifest;
@@ -47,6 +48,7 @@ pub use engine_lock::*;
 pub use game::*;
 pub use game_contributions::*;
 pub use graph::*;
+pub use jobs::{JOBS_CONTRACT, JOBS_INLINE_ID, JobBatch, JobChunks, Jobs, JobsProvider};
 pub use lighting::*;
 mod environment;
 pub use environment::*;
