@@ -1728,7 +1728,7 @@ fn optional_profile_payload_and_active_sdk_identity_are_checked_before_device_cr
 }
 
 #[test]
-fn installed_jobs_binding_reaches_arpg_through_the_host_and_preserves_replay_bytes() {
+fn installed_jobs_binding_reaches_arpg_through_the_host_and_preserves_replay() {
     use std::num::NonZeroUsize;
 
     #[derive(Default)]
@@ -1759,7 +1759,14 @@ fn installed_jobs_binding_reaches_arpg_through_the_host_and_preserves_replay_byt
     document.engine.enabled_modules.insert("world.ecs".into());
     document.custom_sources.clear();
     // Twenty stock enemies exercise several chunks on the same authored document.
-    document.game = Some(module_engine_two_arenas::demo_project());
+    let game = module_engine_two_arenas::demo_project();
+    let combat = module_engine_arpg::manifest::COMBAT
+        .required_instance(&game.execution)
+        .unwrap()
+        .2
+        .id
+        .clone();
+    document.game = Some(game);
 
     let probe = Arc::new(ReverseJobs::default());
     let mut manifest =
@@ -1847,6 +1854,23 @@ fn installed_jobs_binding_reaches_arpg_through_the_host_and_preserves_replay_byt
             Some("jobs@1 requires an executing system")
         );
     }
+    let bytes = |host: &GameHost| {
+        let mut game = serde_json::to_value(host.session.state()).unwrap();
+        let mut systems = host.session.system_states();
+        let intentions = game["module_data"][module_engine_arpg::FRAME_KEY]["intentions"]
+            .as_object_mut()
+            .unwrap();
+        let swings = systems.get_mut(&combat).unwrap().as_object_mut().unwrap();
+        // Sessions assign fresh process-local lifetimes. Check each token
+        // against its live entity before substituting the stable object ID.
+        for (id, record) in intentions.iter_mut().chain(swings.iter_mut()) {
+            let id = id.parse::<u64>().unwrap();
+            let lifetime = host.session.state().world.lifetime(id).unwrap();
+            assert_eq!(record["lifetime"], json!(lifetime), "entity {id}");
+            record["lifetime"] = json!(id);
+        }
+        serde_json::to_vec(&(game, systems, host.session.events())).unwrap()
+    };
     for frame in 0..12 {
         let input = module_engine_arpg::ArpgInput {
             movement: if frame < 8 { [1., 0.] } else { [0., 1.] },
@@ -1856,17 +1880,8 @@ fn installed_jobs_binding_reaches_arpg_through_the_host_and_preserves_replay_byt
         assert_eq!(inline.step(DT, &input).unwrap(), 1);
         assert_eq!(probe.batches.load(Ordering::Relaxed), frame);
         assert_eq!(reverse.step(DT, &input).unwrap(), 1);
-        let bytes = |host: &GameHost| {
-            serde_json::to_vec(&(
-                host.session.state(),
-                host.session.system_states(),
-                host.session.events(),
-            ))
-            .unwrap()
-        };
-        assert_eq!(
-            bytes(&inline),
-            bytes(&reverse),
+        assert!(
+            bytes(&inline) == bytes(&reverse),
             "different output at tick {frame}"
         );
     }
