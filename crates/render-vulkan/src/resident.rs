@@ -4,7 +4,7 @@ use super::{
 use ash::vk;
 use module_engine_core::{Mesh, RenderItem, RenderScene, SceneSnapshot, SceneSync, SceneUpdate};
 use std::{
-    collections::{HashMap, HashSet, hash_map::DefaultHasher},
+    collections::{BTreeSet, HashMap, HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     mem::size_of,
     sync::{
@@ -27,6 +27,7 @@ pub struct ResidentScene {
     rebuild: bool,
     moved: Vec<usize>,
     changed_groups: HashSet<u64>,
+    deformed: BTreeSet<u64>,
     shadow_revision: u64,
 }
 
@@ -39,12 +40,20 @@ impl Default for ResidentScene {
             rebuild: true,
             moved: Vec::new(),
             changed_groups: HashSet::new(),
+            deformed: BTreeSet::new(),
             shadow_revision: 0,
         }
     }
 }
 
 impl ResidentScene {
+    pub(crate) fn set_deformed_objects(&mut self, objects: &BTreeSet<u64>) {
+        if self.deformed != *objects {
+            self.deformed.clone_from(objects);
+            self.require_reconciliation();
+        }
+    }
+
     pub fn sync(&self) -> SceneSync {
         self.scene.sync()
     }
@@ -139,15 +148,24 @@ struct MeshPool {
 }
 
 impl MeshPool {
-    fn commit(&mut self, upload: MeshUpload) {
-        self.vertex_count += upload.vertices.len();
-        self.index_count += upload.indices.len();
-        self.bounds_count += upload.bounds.len();
+    fn commit(&mut self, upload: MeshUpload, persistent: MeshPrefix) {
+        self.vertex_count += persistent.vertices;
+        self.index_count += persistent.indices;
+        self.bounds_count += persistent.bounds;
         self.corner_count += upload.corners.len();
         for (key, entries) in upload.meshes {
             self.meshes.entry(key).or_default().extend(entries);
         }
     }
+}
+
+/// Counts of immutable rows preceding the current pose in an upload. Corners
+/// are always persistent: one ascending sequence serves every triangle list.
+#[derive(Default)]
+struct MeshPrefix {
+    vertices: usize,
+    indices: usize,
+    bounds: usize,
 }
 
 /// Only a successful submission makes new mesh positions and indices part of
@@ -206,6 +224,21 @@ impl MeshUpload {
         {
             return Ok(*range);
         }
+        let range = self.pack(pool, mesh, limit, gpu_culling)?;
+        self.meshes
+            .entry(key)
+            .or_default()
+            .push((mesh.clone(), range));
+        Ok(range)
+    }
+
+    fn pack(
+        &mut self,
+        pool: &MeshPool,
+        mesh: &Mesh,
+        limit: u64,
+        gpu_culling: bool,
+    ) -> Result<MeshRange, VulkanError> {
         let valid = |index: usize| {
             mesh.vertices
                 .get(index)
@@ -284,10 +317,6 @@ impl MeshUpload {
                 .fold(0., f32::max),
             bounds,
         };
-        self.meshes
-            .entry(key)
-            .or_default()
-            .push((mesh.clone(), range));
         Ok(range)
     }
 }
@@ -480,11 +509,13 @@ pub(super) struct SceneUpload {
     pub(super) runs: Arc<[DrawRun]>,
     rows: RowsUpdate,
     meshes: MeshUpload,
+    persistent: MeshPrefix,
 }
 
 #[derive(Default)]
 pub(super) struct GpuScene {
     pool: MeshPool,
+    deformed_indices: Vec<[u32; 1]>,
     buffers: Option<Buffers>,
     rows: Rows,
     materials: Option<Arc<MaterialSet>>,
@@ -522,6 +553,7 @@ impl GpuScene {
                 triangles: self.rows.triangles,
                 runs: self.rows.runs.clone(),
                 meshes: MeshUpload::default(),
+                persistent: MeshPrefix::default(),
                 rows: if rows.is_empty() {
                     RowsUpdate::None
                 } else {
@@ -589,6 +621,37 @@ impl GpuScene {
         rows.images.resize(items + 1, [0]);
         rows.geometry.resize(items, GeometryRow::default());
         let mut meshes = MeshUpload::default();
+        // Only immutable meshes enter the content-addressed pool. Keep a
+        // bounded suffix for posed meshes, even when their topology changes.
+        // Buffer placement is independent of draw order and object/triangle IDs.
+        let mut ranges = vec![MeshRange::default(); scene.items.len()];
+        for (i, item) in scene
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| !source.deformed.contains(&item.id))
+        {
+            ranges[i] = match self.rows.slots.get(&keys[i]) {
+                Some(&slot) if incremental && !source.changed_groups.contains(&item.id) => {
+                    self.rows.geometry[slot].mesh
+                }
+                _ => meshes.get(&self.pool, &item.mesh, limit, gpu_culling)?,
+            };
+        }
+        let persistent = MeshPrefix {
+            vertices: meshes.vertices.len(),
+            indices: meshes.indices.len(),
+            bounds: meshes.bounds.len(),
+        };
+        for (i, item) in scene
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| source.deformed.contains(&item.id))
+        {
+            ranges[i] = meshes.pack(&self.pool, &item.mesh, limit, gpu_culling)?;
+        }
+
         let mut runs: Vec<DrawRun> = Vec::new();
         for (i, ((item, key), &slot)) in scene.items.iter().zip(keys).zip(&rows.order).enumerate() {
             let old = self
@@ -596,10 +659,7 @@ impl GpuScene {
                 .slots
                 .get(&key)
                 .map(|&slot| self.rows.geometry[slot]);
-            let mesh = match old {
-                Some(old) if incremental && !source.changed_groups.contains(&item.id) => old.mesh,
-                _ => meshes.get(&self.pool, &item.mesh, limit, gpu_culling)?,
-            };
+            let mesh = ranges[i];
             if !safe_model(item, mesh.extent) {
                 return Ok(None);
             }
@@ -718,6 +778,7 @@ impl GpuScene {
             runs: rows.runs.clone(),
             rows: RowsUpdate::Full(Box::new(rows)),
             meshes,
+            persistent,
         }))
     }
 
@@ -756,18 +817,31 @@ impl GpuScene {
         let after = &next.buffers;
         match &next.rows {
             RowsUpdate::Full(rows) => {
+                let (indices, posed) = next.meshes.indices.split_at(next.persistent.indices);
                 work.mesh_index_write_bytes = update.append(
                     before.map(|b| &*b.indices),
                     &after.indices,
-                    &next.meshes.indices,
+                    indices,
                     self.pool.index_count,
                 );
+                if !posed.is_empty()
+                    && (!indices.is_empty()
+                        || self.deformed_indices != posed
+                        || before.is_none_or(|b| b.indices.buffer != after.indices.buffer))
+                {
+                    work.deformed_index_write_bytes =
+                        update.write(&after.indices, self.pool.index_count + indices.len(), posed);
+                    work.mesh_index_write_bytes += work.deformed_index_write_bytes;
+                }
                 work.vertex_write_bytes = update.append(
                     before.map(|b| &*b.vertices),
                     &after.vertices,
                     &next.meshes.vertices,
                     self.pool.vertex_count,
                 );
+                work.deformed_vertex_write_bytes = (next.meshes.vertices.len()
+                    - next.persistent.vertices)
+                    * super::geometry::RESIDENT_VERTEX_BYTES;
                 work.instance_write_bytes = update.changed(
                     &after.instances,
                     before.map(|b| (&*b.instances, self.rows.instances.as_slice())),
@@ -831,7 +905,10 @@ impl GpuScene {
         match next.rows {
             RowsUpdate::Full(rows) => {
                 self.rows = *rows;
-                self.pool.commit(next.meshes);
+                self.deformed_indices.clear();
+                self.deformed_indices
+                    .extend_from_slice(&next.meshes.indices[next.persistent.indices..]);
+                self.pool.commit(next.meshes, next.persistent);
             }
             RowsUpdate::Moved(rows) => {
                 for (i, row) in rows {
@@ -1034,6 +1111,90 @@ mod tests {
         assert_eq!(work.scene_draw_calls, objects);
         assert_eq!(fallback.rgba, culled.rgba);
         assert_eq!(fallback.stats, culled.stats);
+    }
+
+    #[test]
+    fn posed_meshes_reuse_the_suffix_in_draw_order() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        let mut renderer = VulkanRenderer::new().unwrap();
+        if !renderer.capabilities().resident_scene {
+            return;
+        }
+        let mut snapshot = ObjectsWorld::demo().snapshot();
+        snapshot.items.truncate(2);
+        let mut posed = snapshot.items[0].clone();
+        let id = posed.id;
+        let mut source = ResidentScene::default();
+        source.set_deformed_objects(&[id].into());
+        source
+            .apply(SceneUpdate::Reset {
+                revision: 0,
+                snapshot,
+            })
+            .unwrap();
+        let graph = default_graph(RenderPath::Forward);
+        let render = |r: &mut VulkanRenderer, input: super::super::SceneInput<'_>| {
+            r.render_scene(
+                input,
+                Camera::default(),
+                96,
+                64,
+                &graph,
+                &BTreeMap::new(),
+                &RenderOverrides::default(),
+            )
+            .unwrap()
+        };
+        render(
+            &mut renderer,
+            super::super::SceneInput::Retained(&mut source),
+        );
+        let prefix = renderer.gpu_scene.pool.vertex_count;
+        assert!(prefix > 0);
+        for tick in 1..=12 {
+            posed.mesh.vertices[0][0] += 0.03125;
+            if tick == 6 {
+                posed.mesh.triangles.pop().unwrap();
+            }
+            source
+                .apply(SceneUpdate::Delta {
+                    base: tick - 1,
+                    revision: tick,
+                    time: tick as f32,
+                    lights: &[],
+                    environment: None,
+                    changes: &[SceneChange {
+                        id,
+                        kind: SceneChangeKind::Edited {
+                            moved: false,
+                            material_changed: false,
+                            mesh_changed: true,
+                        },
+                        items: std::slice::from_ref(&posed),
+                    }],
+                })
+                .unwrap();
+            let frame = render(
+                &mut renderer,
+                super::super::SceneInput::Retained(&mut source),
+            );
+            let work = renderer.last_frame_work().unwrap();
+            assert!(work.resident_scene);
+            assert_eq!(renderer.gpu_scene.pool.vertex_count, prefix);
+            assert_eq!(work.vertex_write_bytes, work.deformed_vertex_write_bytes);
+            assert_eq!(
+                work.deformed_vertex_write_bytes,
+                posed.mesh.vertices.len() * super::super::geometry::RESIDENT_VERTEX_BYTES
+            );
+            assert_eq!(work.mesh_index_write_bytes, work.deformed_index_write_bytes);
+            assert_eq!(work.deformed_index_write_bytes > 0, tick == 6);
+            let reference = render(
+                &mut renderer,
+                super::super::SceneInput::Snapshot(source.snapshot().unwrap()),
+            );
+            assert_eq!(frame.rgba, reference.rgba);
+            assert_eq!(frame.stats, reference.stats);
+        }
     }
 
     #[test]

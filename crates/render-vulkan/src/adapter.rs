@@ -322,6 +322,11 @@ impl FrameRenderer for VulkanFrameRenderer {
         self.scene.sync()
     }
 
+    fn set_deformed_objects(&mut self, objects: &std::collections::BTreeSet<u64>) -> bool {
+        self.scene.set_deformed_objects(objects);
+        true
+    }
+
     fn update_scene(&mut self, update: SceneUpdate<'_>) -> Result<(), RendererError> {
         self.scene.apply(update).map_err(RendererError::Scene)
     }

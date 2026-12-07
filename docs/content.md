@@ -26,7 +26,7 @@ The importer loads skins used by the default scene or the first scene if the ass
 
 Clips retain their source order, optional names, and duration. Translation, rotation, and scale tracks support `STEP`, `LINEAR`, and `CUBICSPLINE`. Linear rotations use shortest-path quaternion interpolation. A track holds its first or last key outside its own range. Sampling loops at the clip duration. `LoadedModel::animation_clips()` lists the clips and `LoadedModel::sample_clip(index, seconds)` evaluates one zero-based clip into neutral geometry. `LoadedModel::primitives` provides the rest pose for asset previews.
 
-Assign the model through the ordinary `mesh.path` reference. GameHost automatically plays the first clip with tracks in the selected scene at presentation time derived from the accepted game clock. Scene previews at time zero show the first sample. Pause holds the current time and Restart returns it to zero. Each pose uses CPU-deformed positions with Vulkan's expanded vertex stream. GPU skinning, blending, and animation graphs belong to later stages.
+Assign the model through the ordinary `mesh.path` reference. GameHost automatically plays the first clip with tracks in the selected scene at presentation time derived from the accepted game clock. Scene previews at time zero show the first sample. Pause holds the current time and Restart returns it to zero. Content computes the posed vertices on the CPU. On the stock retained Vulkan path, an animated object's primitives occupy reusable vertex and index ranges alongside the scene's persistent meshes. The compatibility path can draw the complete posed snapshot. GPU skinning, blending, and animation graphs belong to later stages.
 
 <a id="animation-pose-contract"></a>
 
