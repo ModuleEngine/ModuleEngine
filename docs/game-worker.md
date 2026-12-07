@@ -37,6 +37,8 @@ queue. Bounded owner turns still check commands/shutdown. Waiting uses the neare
 simulation, presentation or preparation deadline and the existing interruptible
 wake semantics. No global Windows timer setting or busy-wait loop is introduced.
 
+The explicit Player preset benchmark bypasses the playing presentation grid. A pending Vulkan ticket can wake its owner as soon as the fence or timeline signals. Each wait is bounded by the next simulation tick and one millisecond. Input, pause, restart and shutdown are checked between owner turns. A busy consumer retains its frame and the owner retries. See [Player measurement](../crates/player/README.md).
+
 Windows uses an owner-held high-resolution waitable timer and an auto-reset wake
 event for precise, interruptible deadlines. Input, commands, retirement and final
 drain signal the same wake path; a signal before waiting remains pending. Native

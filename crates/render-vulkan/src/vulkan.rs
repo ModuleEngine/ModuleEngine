@@ -2662,6 +2662,14 @@ impl VulkanRenderer {
     /// Poll this exact request without waiting. Async output may need a graphics-queue
     /// visibility handoff before it can be published.
     pub fn poll_presented(&mut self, ticket: u64) -> Result<Option<Frame>, VulkanError> {
+        self.poll_presented_for(ticket, std::time::Duration::ZERO)
+    }
+
+    pub(crate) fn poll_presented_for(
+        &mut self,
+        ticket: u64,
+        timeout: std::time::Duration,
+    ) -> Result<Option<Frame>, VulkanError> {
         if ticket == 0 || ticket > self.next_ticket {
             return Err(VulkanError::UnknownTicket(ticket));
         }
@@ -2677,7 +2685,7 @@ impl VulkanRenderer {
         };
         let flight = slot.pending.as_mut().unwrap();
         self.performance.gpu_completion_polls += 1;
-        match flight.completion.ready() {
+        match flight.completion.ready_within(timeout) {
             Ok(false) => return Ok(None),
             Err(error) => {
                 let error = VulkanError::ProducerUnconfirmed {

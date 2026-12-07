@@ -44,6 +44,32 @@ pub fn run_with_meshlets<
     meshlets: bool,
     create: F,
 ) -> Result<(), String> {
+    run_with_options(
+        root,
+        builder,
+        WindowOptions {
+            meshlets,
+            ..Default::default()
+        },
+        create,
+    )
+}
+
+#[derive(Default)]
+pub struct WindowOptions {
+    pub meshlets: bool,
+    pub require_immediate: bool,
+}
+
+pub fn run_with_options<
+    A: NativeApp,
+    F: FnOnce(&Context, &Arc<Window>, crate::FrameBridge) -> Result<Box<A>, String>,
+>(
+    root: PathBuf,
+    builder: ViewportBuilder,
+    options: WindowOptions,
+    create: F,
+) -> Result<(), String> {
     match std::env::var("MODULE_ENGINE_GUI_BACKEND").as_deref() {
         Ok("ash") | Err(std::env::VarError::NotPresent) => {}
         _ => {
@@ -75,7 +101,7 @@ pub fn run_with_meshlets<
         }
     });
     let mut host = Host {
-        meshlets,
+        options,
         root,
         builder,
         create: Some(Box::new(create)),
@@ -90,7 +116,7 @@ pub fn run_with_meshlets<
 }
 
 struct Host<A, F> {
-    meshlets: bool,
+    options: WindowOptions,
     root: PathBuf,
     builder: ViewportBuilder,
     create: Option<F>,
@@ -242,12 +268,16 @@ impl<A: NativeApp, F: FnOnce(&Context, &Arc<Window>, crate::FrameBridge) -> Resu
                 egui_winit::create_window(&self.context, event_loop, &self.builder)
                     .map_err(|e| e.to_string())?,
             );
-            let gpu = Gpu::new(
+            let gpu = Gpu::with_policy(
                 window.clone(),
                 &self.root,
                 PainterKind::Library,
-                false,
-                self.meshlets,
+                if self.options.require_immediate {
+                    crate::gpu::SurfacePolicy::Immediate
+                } else {
+                    crate::gpu::SurfacePolicy::Configured
+                },
+                self.options.meshlets,
             )?;
             let input = egui_winit::State::new(
                 self.context.clone(),
