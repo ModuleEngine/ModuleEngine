@@ -442,6 +442,14 @@ impl FrameRenderer for VulkanFrameRenderer {
     }
 
     fn poll_presented(&mut self, ticket: u64) -> Result<Option<Frame>, RendererError> {
+        self.poll_presented_for(ticket, std::time::Duration::ZERO)
+    }
+
+    fn poll_presented_for(
+        &mut self,
+        ticket: u64,
+        timeout: std::time::Duration,
+    ) -> Result<Option<Frame>, RendererError> {
         let Some((owned, _)) = &self.pending else {
             return Ok(None);
         };
@@ -456,7 +464,7 @@ impl FrameRenderer for VulkanFrameRenderer {
             Err(_) => return Err(RendererError::Unavailable("Vulkan device lock is poisoned")),
         };
         let completed = backend
-            .poll_presented(ticket)
+            .poll_presented_for(ticket, timeout)
             .map_err(RendererError::backend)?;
         if backend.cancellation(ticket).is_none() {
             self.pending = None;

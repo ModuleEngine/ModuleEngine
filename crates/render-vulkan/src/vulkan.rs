@@ -15,7 +15,7 @@ use crate::{
         verify_resident_vertex, verify_shader,
     },
     geometry,
-    graph::{Pass, Plan, build_metadata_plan, build_plan_at},
+    graph::{Pass, PassRole, Plan, build_metadata_plan, build_plan_at},
     profiling::{PendingTimings, TimestampCapture, TimestampPool},
 };
 use ash::vk;
@@ -341,7 +341,7 @@ fn frame_readback(plan: &Plan, width: usize, height: usize, detailed: bool) -> V
     if let Some(pass) = plan
         .passes
         .iter()
-        .find(|pass| pass.geometry() && pass.module != "gpu.custom")
+        .find(|pass| pass.geometry() && !pass.is_custom())
     {
         for (name, kind, bytes) in [("depth", 1, 4), ("normals", 2, 16)] {
             if let Some(spec) = pass.manifest.outputs.iter().find(|spec| spec.name == name) {
@@ -2078,7 +2078,7 @@ impl VulkanRenderer {
             } else if !geometry.meshlets() {
                 verify_shader(pass, &shader.words, false)?;
             }
-            if pass.module == "gpu.custom" && pass.has_bindless_variant() {
+            if pass.is_custom() && pass.has_bindless_variant() {
                 if bindless.is_some() {
                     let compatibility = compile_hlsl_at(
                         &self.resource_root,
@@ -2168,7 +2168,7 @@ impl VulkanRenderer {
                         })
                 })
                 .collect();
-            if pass.module == crate::graph::AUTO_EXPOSURE {
+            if pass.has_role(PassRole::AutoExposure) {
                 bindings.push(
                     vk::DescriptorSetLayoutBinding::default()
                         .binding(crate::graph::EXPOSURE_HISTORY_BINDING)
@@ -2177,7 +2177,7 @@ impl VulkanRenderer {
                         .stage_flags(vk::ShaderStageFlags::COMPUTE),
                 );
             }
-            if pass.module == crate::graph::TEMPORAL_AA {
+            if pass.has_role(PassRole::TemporalResolve) {
                 bindings.extend(temporal_bindings().map(|(binding, kind)| {
                     vk::DescriptorSetLayoutBinding::default()
                         .binding(binding)
@@ -2662,6 +2662,14 @@ impl VulkanRenderer {
     /// Poll this exact request without waiting. Async output may need a graphics-queue
     /// visibility handoff before it can be published.
     pub fn poll_presented(&mut self, ticket: u64) -> Result<Option<Frame>, VulkanError> {
+        self.poll_presented_for(ticket, std::time::Duration::ZERO)
+    }
+
+    pub(crate) fn poll_presented_for(
+        &mut self,
+        ticket: u64,
+        timeout: std::time::Duration,
+    ) -> Result<Option<Frame>, VulkanError> {
         if ticket == 0 || ticket > self.next_ticket {
             return Err(VulkanError::UnknownTicket(ticket));
         }
@@ -2677,7 +2685,7 @@ impl VulkanRenderer {
         };
         let flight = slot.pending.as_mut().unwrap();
         self.performance.gpu_completion_polls += 1;
-        match flight.completion.ready() {
+        match flight.completion.ready_within(timeout) {
             Ok(false) => return Ok(None),
             Err(error) => {
                 let error = VulkanError::ProducerUnconfirmed {
@@ -2856,7 +2864,7 @@ impl VulkanRenderer {
         let temporal_enabled = plan
             .passes
             .iter()
-            .any(|pass| pass.module == crate::graph::TEMPORAL_AA && pass_enabled(pass, overrides));
+            .any(|pass| pass.has_role(PassRole::TemporalResolve) && pass_enabled(pass, overrides));
         if has_blend {
             plan = plan.with_transparency(&self.resource_root)?;
             if temporal_enabled {
@@ -2903,7 +2911,7 @@ impl VulkanRenderer {
                 pass.clustered_lights
                     || pass.environment
                     || pass.reads_surface_materials()
-                    || pass.module == "gpu.gbuffer" && pass.surface_materials()
+                    || pass.has_role(PassRole::GeometryBuffer) && pass.surface_materials()
                     || pass.transparency()
             }) {
                 let key = pipeline_key(pass);
@@ -2938,7 +2946,7 @@ impl VulkanRenderer {
         let temporal_frame = plan
             .passes
             .iter()
-            .find(|pass| pass.module == crate::graph::TEMPORAL_AA && pass_enabled(pass, overrides))
+            .find(|pass| pass.has_role(PassRole::TemporalResolve) && pass_enabled(pass, overrides))
             .map(|pass| {
                 temporal::Frame::next(
                     self,
@@ -2956,9 +2964,11 @@ impl VulkanRenderer {
             .map_or([0.; 2], |state| state.jitter);
         let mut exposure_meters = BTreeMap::new();
         let meter_time = Instant::now();
-        for pass in plan.passes.iter().filter(|pass| {
-            pass.module == crate::graph::AUTO_EXPOSURE && pass_enabled(pass, overrides)
-        }) {
+        for pass in plan
+            .passes
+            .iter()
+            .filter(|pass| pass.has_role(PassRole::AutoExposure) && pass_enabled(pass, overrides))
+        {
             let meter = exposure::Meter::next(self, pass, [width, height], scene.time, meter_time)?;
             exposure_meters.insert(pass.id.clone(), meter);
         }
@@ -3006,7 +3016,9 @@ impl VulkanRenderer {
                 let mut passes = active_passes().filter(|pass| pass.geometry());
                 let pass = passes
                     .next()
-                    .filter(|pass| pass.module == "gpu.forward" && passes.next().is_none())
+                    .filter(|pass| {
+                        pass.has_role(PassRole::ForwardLighting) && passes.next().is_none()
+                    })
                     .ok_or_else(|| {
                         VulkanError::Resource("R8.1 uses one stock Forward scene pass".into())
                     })?;
@@ -3800,7 +3812,7 @@ impl VulkanRenderer {
                 }
                 let temporal = temporal_frame
                     .as_ref()
-                    .filter(|_| pass.module == crate::graph::TEMPORAL_AA);
+                    .filter(|_| pass.has_role(PassRole::TemporalResolve));
                 let temporal_descriptors = temporal.map(temporal::Frame::descriptors);
                 if let Some((images, records)) = &temporal_descriptors {
                     writes.extend(temporal_bindings().map(|(binding, kind)| {
@@ -3835,26 +3847,25 @@ impl VulkanRenderer {
                         .get(&pass.id)
                         .and_then(|p| p.get(name))
                         .or_else(|| pass.params.get(name));
-                    constants[16 + i] =
-                        if let Some(spec) = crate::builtin_scalar(&pass.module, name) {
-                            configured.and_then(|v| v.as_f64()).unwrap_or(spec.default) as f32
-                        } else if name == "mode" {
-                            match configured.and_then(|v| v.as_str()) {
-                                Some("aces") => 1.,
-                                Some("reinhard") => 0.,
-                                None => configured.and_then(|v| v.as_f64()).unwrap_or(1.) as f32,
-                                Some(other) => {
-                                    return Err(VulkanError::Overrides(format!(
-                                        "Unknown tone mapping mode {other}"
-                                    )));
-                                }
+                    constants[16 + i] = if let Some(spec) = pass.scalar(name) {
+                        configured.and_then(|v| v.as_f64()).unwrap_or(spec.default) as f32
+                    } else if name == "mode" {
+                        match configured.and_then(|v| v.as_str()) {
+                            Some("aces") => 1.,
+                            Some("reinhard") => 0.,
+                            None => configured.and_then(|v| v.as_f64()).unwrap_or(1.) as f32,
+                            Some(other) => {
+                                return Err(VulkanError::Overrides(format!(
+                                    "Unknown tone mapping mode {other}"
+                                )));
                             }
-                        } else {
-                            configured
-                                .and_then(|v| v.as_f64())
-                                .unwrap_or(if name == "shift" { 0. } else { 1. })
-                                as f32
-                        };
+                        }
+                    } else {
+                        configured
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(if name == "shift" { 0. } else { 1. })
+                            as f32
+                    };
                 }
                 if pipeline.bindless_materials {
                     constants[31] = f32::from_bits(materials::FIRST_MATERIAL_ROW);
@@ -3865,8 +3876,13 @@ impl VulkanRenderer {
                         f32::from(u8::from(meter.has_previous));
                 }
                 if matches!(
-                    pass.module.as_str(),
-                    "gpu.deferred" | "gpu.ssao" | "gpu.internal_sky" | crate::graph::TEMPORAL_AA
+                    pass.role(),
+                    Some(
+                        PassRole::DeferredLighting
+                            | PassRole::AmbientOcclusion
+                            | PassRole::EnvironmentBackground
+                            | PassRole::TemporalResolve
+                    )
                 ) {
                     constants[temporal::JITTER_X..temporal::JITTER_X + 2].copy_from_slice(&jitter);
                 }
@@ -4023,7 +4039,7 @@ impl VulkanRenderer {
                             rendering = rendering.depth_attachment(&depth_attachment);
                         }
                         self.device.cmd_begin_rendering(command, &rendering);
-                        let origin = if pass.geometry() && pass.module != "gpu.custom" {
+                        let origin = if pass.geometry() && !pass.is_custom() {
                             jitter
                         } else {
                             [0.; 2]
@@ -5839,7 +5855,9 @@ struct Config { float4 camera[4]; float4 values[4]; };
         let source = format!(
             "// unique fixture {}\n{}",
             package.file_name().unwrap().to_string_lossy(),
-            crate::graph::builtin_source("gpu.fxaa").replace("\r\n", "\n")
+            crate::builtin_hlsl_source("gpu.fxaa")
+                .unwrap()
+                .replace("\r\n", "\n")
         );
         let mut graph = default_graph(RenderPath::Forward);
         let fxaa = graph
@@ -6173,6 +6191,7 @@ fn temporal_bindings() -> impl Iterator<Item = (u32, vk::DescriptorType)> {
 
 fn pipeline_key(pass: &Pass) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    pass.role().hash(&mut h);
     pass.source.hash(&mut h);
     pass.dependency_hash.hash(&mut h);
     pass.clustered_lights.hash(&mut h);
@@ -6333,7 +6352,7 @@ fn schedule_overrides(
         for (name, value) in params {
             if !pass.manifest.parameters.contains(name)
                 || !value.as_f64().is_some_and(|v| {
-                    if let Some(spec) = crate::builtin_scalar(&pass.module, name) {
+                    if let Some(spec) = pass.scalar(name) {
                         spec.accepts(v)
                     } else {
                         v.is_finite()
@@ -7123,6 +7142,88 @@ mod conversion_tests {
     use super::*;
     use crate::{RenderPath, builtin_hlsl_source, builtin_manifest, default_graph};
     use module_engine_core::{ObjectsWorld, WorldProvider};
+
+    #[test]
+    fn alternate_pass_and_node_ids_keep_vulkan_frames_byte_identical() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        use module_engine_core::{
+            AlphaMode, EnvironmentSource, HdrPanorama, MetallicRoughness, RenderEnvironment,
+            make_edge, make_node,
+        };
+        let mut scene = ObjectsWorld::demo().snapshot();
+        scene.environment = Some(RenderEnvironment {
+            source: EnvironmentSource::Panorama(Arc::new(HdrPanorama {
+                width: 4,
+                height: 2,
+                pixels: [[0.7, 0.15, 0.1], [0.06, 0.3, 0.8]].repeat(4),
+            })),
+            intensity: 1.,
+            rotation_degrees: 0.,
+        });
+        scene.items[0].material.pbr = Some(MetallicRoughness {
+            emissive: [0.5, 0.1, 0.04],
+            ..Default::default()
+        });
+        scene.items[1].material.pbr = Some(MetallicRoughness {
+            alpha_mode: AlphaMode::Blend,
+            double_sided: true,
+            ..Default::default()
+        });
+        scene.items[1].material.base_color[3] = 0.6;
+
+        for path in [RenderPath::Forward, RenderPath::Deferred] {
+            let mut graph = crate::temporal_graph(path);
+            graph.nodes.push(make_node(
+                "meter",
+                crate::graph::AUTO_EXPOSURE,
+                "Exposure",
+                [0., 0.],
+                serde_json::json!({}),
+            ));
+            graph
+                .edges
+                .retain(|edge| edge.from_node != "ao" || edge.to_node != "tonemap");
+            graph.edges.extend([
+                make_edge("ao", "color", "meter", "color"),
+                make_edge("meter", "color", "tonemap", "color"),
+            ]);
+            let mut renamed = graph.clone();
+            crate::graph::use_fixture_pass_ids(&mut renamed);
+            let mut reference = VulkanRenderer::new().unwrap();
+            let mut candidate = VulkanRenderer::new().unwrap();
+            for index in 0..5 {
+                scene.time = index as f32 / 60.;
+                let camera = Camera {
+                    yaw: Camera::default().yaw + index as f32 * 0.018,
+                    ..Camera::default()
+                };
+                let render = |renderer: &mut VulkanRenderer, graph: &Graph| {
+                    let frame = renderer
+                        .render(
+                            &scene,
+                            camera,
+                            112,
+                            84,
+                            graph,
+                            &BTreeMap::new(),
+                            &RenderOverrides::default(),
+                        )
+                        .unwrap();
+                    assert!(renderer.last_frame_work().unwrap().environment_lighting);
+                    assert!(renderer.temporal_history.is_some());
+                    let meter = renderer.exposure_meters.values().next().unwrap();
+                    assert_eq!(meter.has_previous, index != 0);
+                    assert!(frame.stats.shaded_pixels > 100);
+                    frame.rgba
+                };
+                assert!(
+                    render(&mut reference, &graph) == render(&mut candidate, &renamed),
+                    "{path:?} frame {index} differs after changing module and graph node IDs"
+                );
+            }
+        }
+    }
+
     #[test]
     fn builtins_including_fxaa_and_color_encode_become_editable_custom_without_pixel_changes() {
         crate::requires_capabilities!(Vulkan, Dxc);

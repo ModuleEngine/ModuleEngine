@@ -46,12 +46,19 @@ pub struct Gpu {
     pub info: DeviceInfo,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SurfacePolicy {
+    Configured,
+    Immediate,
+    MatchedSeries,
+}
+
 struct WindowFrames {
     frames: Frames,
     readback: Option<HostBuffer>,
     surface: Option<module_engine_vulkan::WindowSurface>,
     window: Arc<Window>,
-    benchmark: bool,
+    policy: SurfacePolicy,
     recreate: bool,
     notify_ui_submission: bool,
     software_present: Option<SoftwarePresent>,
@@ -82,6 +89,22 @@ impl Gpu {
         benchmark: bool,
         meshlets: bool,
     ) -> Result<Self, String> {
+        let policy = if benchmark {
+            SurfacePolicy::MatchedSeries
+        } else {
+            SurfacePolicy::Configured
+        };
+        Self::with_policy(window, root, kind, policy, meshlets)
+    }
+
+    pub(crate) fn with_policy(
+        window: Arc<Window>,
+        root: &Path,
+        kind: PainterKind,
+        policy: SurfacePolicy,
+        meshlets: bool,
+    ) -> Result<Self, String> {
+        let benchmark = policy == SurfacePolicy::MatchedSeries;
         let handle = window.window_handle().map_err(|e| e.to_string())?;
         let display = window.display_handle().map_err(|e| e.to_string())?;
         // SAFETY: The application drops this GPU owner before its window, even on failure.
@@ -100,7 +123,7 @@ impl Gpu {
                 width: size.width,
                 height: size.height,
             },
-            benchmark,
+            policy,
             vk::SwapchainKHR::null(),
         )?;
         let painter = Painter::new(&handles, &frames, root, kind)?;
@@ -163,7 +186,7 @@ impl Gpu {
                 readback: None,
                 surface: None,
                 window: window.clone(),
-                benchmark,
+                policy,
                 recreate: false,
                 notify_ui_submission: software_present.is_some(),
                 software_present,
@@ -239,13 +262,18 @@ impl Gpu {
         let mut handles = self.owner.handles();
         handles.surface = surface.handle();
         let size = window.inner_size();
+        let policy = if self.root.policy == SurfacePolicy::Immediate {
+            SurfacePolicy::Immediate
+        } else {
+            SurfacePolicy::Configured
+        };
         let frames = Frames::new(
             &handles,
             vk::Extent2D {
                 width: size.width,
                 height: size.height,
             },
-            false,
+            policy,
             vk::SwapchainKHR::null(),
         )?;
         if frames.format != self.root.frames.format {
@@ -258,7 +286,7 @@ impl Gpu {
                 readback: None,
                 surface: Some(surface),
                 window,
-                benchmark: false,
+                policy,
                 recreate: false,
                 notify_ui_submission: self.root.notify_ui_submission,
                 software_present: None,
@@ -386,7 +414,7 @@ impl WindowFrames {
             || self.frames.state == FrameState::Acquired
             || self.frames.extent != extent
         {
-            if self.benchmark {
+            if self.policy == SurfacePolicy::MatchedSeries {
                 return Err("R3.1 presentation extent or surface changed".into());
             }
             let _queue = handles
@@ -398,7 +426,7 @@ impl WindowFrames {
             // An abandoned acquisition owns an image and an unconsumed binary
             // semaphore. Retire that entire slot instead of acquiring with it again.
             self.readback = None;
-            self.frames = Frames::new(handles, extent, false, self.frames.swapchain)?;
+            self.frames = Frames::new(handles, extent, self.policy, self.frames.swapchain)?;
             self.recreate = false;
         }
         if capture {
@@ -455,7 +483,7 @@ impl WindowFrames {
         if self.notify_ui_submission {
             painter.note_ui_submission(primitives);
         }
-        if self.recreate && self.benchmark {
+        if self.recreate && self.policy == SurfacePolicy::MatchedSeries {
             return Err("R3.1 presentation became suboptimal".into());
         }
         let pixels = if self.readback.is_some() {
@@ -670,7 +698,7 @@ impl Frames {
     fn new(
         handles: &EditorDeviceHandles<'_>,
         extent: vk::Extent2D,
-        benchmark: bool,
+        policy: SurfacePolicy,
         old: vk::SwapchainKHR,
     ) -> Result<Self, String> {
         let device = handles.device;
@@ -683,6 +711,7 @@ impl Frames {
             let caps = surface
                 .get_physical_device_surface_capabilities(physical, raw)
                 .at("surface capabilities")?;
+            let benchmark = policy == SurfacePolicy::MatchedSeries;
             let extent = if caps.current_extent.width != u32::MAX && !benchmark {
                 caps.current_extent
             } else {
@@ -731,12 +760,12 @@ impl Frames {
             let modes = surface
                 .get_physical_device_surface_present_modes(physical, raw)
                 .at("surface modes")?;
-            if benchmark && !modes.contains(&vk::PresentModeKHR::IMMEDIATE) {
-                return Err(
-                    "Surface lacks IMMEDIATE present mode required by the matched series".into(),
-                );
+            if policy != SurfacePolicy::Configured
+                && !modes.contains(&vk::PresentModeKHR::IMMEDIATE)
+            {
+                return Err("Surface lacks the requested IMMEDIATE present mode".into());
             }
-            let mode = if benchmark {
+            let mode = if policy != SurfacePolicy::Configured {
                 vk::PresentModeKHR::IMMEDIATE
             } else {
                 match std::env::var("MODULE_ENGINE_GUI_VSYNC").as_deref() {

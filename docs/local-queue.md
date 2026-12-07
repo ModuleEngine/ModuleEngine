@@ -65,6 +65,7 @@ Windows permissions as its daemon.
 | mf06-renderer-baseline | gpu | Three sequential rounds of native S4, R5.2, R5.3 and standalone `gpu_benchmark`. Requires an unlocked desktop and retains the two Release executables, raw samples and renderer counters. |
 | mf59-renderer-ab | gpu | Native Vulkan tests and five matched rounds of S4, R5.2, R5.3 and `gpu_benchmark` from the accepted MF-0.6 merge and the candidate. Requires an unlocked desktop. Retains both builds, raw samples, counters and paired image hashes. |
 | mf51-renderer-ab | gpu | Native Vulkan tests, exact comparison of stock plans from the MF-5.9 merge and the candidate, then five matched rounds of the same Vulkan workloads. Requires an unlocked desktop and retains both plan snapshots and the paired render evidence. |
+| mf52-pass-roles | gpu | Native Vulkan tests including alternate module and node IDs, then exact baseline/candidate frame comparisons from `gpu_selfcheck` and `image_quality_check`. Offscreen with CPU readback. Retains both builds and all captured frames. |
 | r54-environment | gpu | Paired Engine and Khronos Viewer captures of pinned helmets under the same HDR environment, plus physical sky images. |
 | r55-temporal | gpu | Moving S4 frames with TAA and FXAA, spatial reference and raw GPU timestamps. |
 | mf-typed-columns | gpu | MF-3b.2 native read, JSON fallback, rollback and exact example save checks. |

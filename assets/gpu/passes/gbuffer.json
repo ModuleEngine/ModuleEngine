@@ -1,4 +1,5 @@
 {
+  "role": "geometry_buffer",
   "descriptor": {
     "label": "Vulkan G-buffer",
     "description": "Rasterize scene material, normal and depth data for deferred lighting."

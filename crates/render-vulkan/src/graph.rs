@@ -66,10 +66,31 @@ fn fullscreen() -> String {
 fn groups() -> [u32; 3] {
     [8, 8, 1]
 }
+
+/// Renderer-owned shader and resource conventions declared by stock passes.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PassRole {
+    ForwardLighting,
+    GeometryBuffer,
+    DeferredLighting,
+    DepthNormals,
+    AmbientOcclusion,
+    ToneMapping,
+    Bloom,
+    AutoExposure,
+    TemporalResolve,
+    SpatialAntialiasing,
+    DisplayEncoding,
+    Transparency,
+    EnvironmentBackground,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Pass {
     pub id: String,
     pub module: String,
+    stock: Option<&'static StockPass>,
     pub manifest: PassManifest,
     pub inputs: Vec<(ResourceSpec, String)>,
     pub source: String,
@@ -81,6 +102,18 @@ pub(crate) struct Pass {
     pub reactive_alpha: bool,
 }
 impl Pass {
+    pub fn role(&self) -> Option<PassRole> {
+        self.stock.map(|stock| stock.role)
+    }
+    pub fn has_role(&self, role: PassRole) -> bool {
+        self.role() == Some(role)
+    }
+    pub fn is_custom(&self) -> bool {
+        self.stock.is_none()
+    }
+    pub fn scalar(&self, name: &str) -> Option<BuiltinScalar> {
+        self.stock?.scalars.get(name).copied()
+    }
     pub fn resource(&self, name: &str) -> String {
         format!("{}.{}", self.id, name)
     }
@@ -91,15 +124,15 @@ impl Pass {
         self.geometry() && !self.transparency()
     }
     pub fn transparency(&self) -> bool {
-        self.module == "gpu.internal_blend"
+        self.has_role(PassRole::Transparency)
     }
     pub fn sky(&self) -> bool {
-        self.module == "gpu.internal_sky"
+        self.has_role(PassRole::EnvironmentBackground)
     }
     pub fn resident_geometry(&self) -> bool {
         matches!(
-            self.module.as_str(),
-            "gpu.forward" | "gpu.gbuffer" | "gpu.depth_normal"
+            self.role(),
+            Some(PassRole::ForwardLighting | PassRole::GeometryBuffer | PassRole::DepthNormals)
         )
     }
 
@@ -108,9 +141,9 @@ impl Pass {
     }
 
     pub fn surface_materials(&self) -> bool {
-        self.module == "gpu.forward"
+        self.has_role(PassRole::ForwardLighting)
             || self.transparency()
-            || self.module == "gpu.gbuffer"
+            || self.has_role(PassRole::GeometryBuffer)
                 && self
                     .manifest
                     .outputs
@@ -119,11 +152,13 @@ impl Pass {
     }
 
     pub fn light_receiver(&self) -> bool {
-        self.module == "gpu.forward" || self.transparency() || self.reads_surface_materials()
+        self.has_role(PassRole::ForwardLighting)
+            || self.transparency()
+            || self.reads_surface_materials()
     }
 
     pub fn reads_surface_materials(&self) -> bool {
-        self.module == "gpu.deferred"
+        self.has_role(PassRole::DeferredLighting)
             && self
                 .manifest
                 .inputs
@@ -156,14 +191,14 @@ impl Plan {
             .passes
             .iter()
             .enumerate()
-            .filter(|(_, pass)| pass.module == "gpu.deferred")
+            .filter(|(_, pass)| pass.has_role(PassRole::DeferredLighting))
         {
             let Some(geometry) = pass.inputs[0].1.strip_suffix(".albedo") else {
                 continue;
             };
             if let Some(producer) = self.passes[..consumer].iter().position(|source| {
                 source.id == geometry
-                    && source.module == "gpu.gbuffer"
+                    && source.has_role(PassRole::GeometryBuffer)
                     && pass.inputs[1].1 == source.resource("normals")
                     && pass.inputs[2].1 == source.resource("depth")
             }) {
@@ -201,7 +236,8 @@ impl Plan {
     /// Insert a color-only pass for glTF blend primitives after the opaque
     /// lighting of each stock chain. Consumers still use the same HDR semantic.
     pub fn with_transparency(&self, root: &std::path::Path) -> Result<Self, VulkanError> {
-        let source = builtin_source("gpu.forward");
+        let stock = stock_pass("gpu.internal_blend").unwrap();
+        let source = stock.source;
         let dependency_hash = crate::compiler::dependency_fingerprint_at(root, source)?;
         let mut plan = Self {
             output: self.output.clone(),
@@ -210,14 +246,14 @@ impl Plan {
         let mut routed = BTreeMap::new();
         let mut used_ids: BTreeSet<_> = self.passes.iter().map(|pass| pass.id.clone()).collect();
         for mut pass in self.passes.iter().cloned() {
-            let depth = if pass.module == "gpu.forward" {
+            let depth = if pass.has_role(PassRole::ForwardLighting) {
                 Some(pass.resource("depth"))
             } else if pass.reads_surface_materials() {
                 Some(pass.inputs[2].1.clone())
             } else {
                 None
             };
-            let linked_scene = if pass.module == "gpu.forward" {
+            let linked_scene = if pass.has_role(PassRole::ForwardLighting) {
                 Some(pass.inputs[0].1.clone())
             } else if pass.reads_surface_materials() {
                 self.passes
@@ -240,7 +276,7 @@ impl Plan {
                 while !used_ids.insert(id.clone()) {
                     id.push('_');
                 }
-                let manifest = stock_pass("gpu.internal_blend").unwrap().manifest.clone();
+                let manifest = stock.manifest.clone();
                 let inputs = manifest
                     .inputs
                     .iter()
@@ -251,6 +287,7 @@ impl Plan {
                 plan.passes.push(Pass {
                     id,
                     module: "gpu.internal_blend".into(),
+                    stock: Some(stock),
                     manifest,
                     inputs,
                     source: source.into(),
@@ -278,7 +315,7 @@ impl Plan {
         let mut used: BTreeSet<_> = self.passes.iter().map(|pass| pass.id.clone()).collect();
         let mut routed = BTreeMap::new();
         for mut pass in self.passes.iter().cloned() {
-            let depth = if pass.module == "gpu.forward" {
+            let depth = if pass.has_role(PassRole::ForwardLighting) {
                 Some(pass.resource("depth"))
             } else if pass.reads_surface_materials() {
                 Some(pass.inputs[2].1.clone())
@@ -320,9 +357,10 @@ pub(crate) fn environment_sky_pass(
     color: String,
     depth: String,
 ) -> Result<Pass, VulkanError> {
-    let source = include_str!("../../../assets/gpu/environment_sky.hlsl");
+    let stock = stock_pass("gpu.internal_sky").unwrap();
+    let source = stock.source;
     let dependency_hash = crate::compiler::dependency_fingerprint_at(root, source)?;
-    let manifest = stock_pass("gpu.internal_sky").unwrap().manifest.clone();
+    let manifest = stock.manifest.clone();
     let inputs = manifest
         .inputs
         .iter()
@@ -332,6 +370,7 @@ pub(crate) fn environment_sky_pass(
     Ok(Pass {
         id,
         module: "gpu.internal_sky".into(),
+        stock: Some(stock),
         manifest,
         inputs,
         source: source.into(),
@@ -377,9 +416,12 @@ fn manifest(
         parameters: parameters.iter().map(|s| (*s).into()).collect(),
     }
 }
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StockPass {
+    role: PassRole,
+    #[serde(skip)]
+    source: &'static str,
     descriptor: Option<StockDescriptor>,
     #[serde(default)]
     editable: bool,
@@ -388,7 +430,7 @@ struct StockPass {
     scalars: BTreeMap<String, BuiltinScalar>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StockDescriptor {
     label: String,
@@ -398,17 +440,23 @@ struct StockDescriptor {
 // Built into Editor and Player just like the stock HLSL. A project's
 // versioned post-effect packages are resolved separately as gpu.custom.
 macro_rules! stock_passes {
-    ($($name:ident),+ $(,)?) => {
+    ($($name:ident => $shader:ident),+ $(,)?) => {
         fn stock_pass(module: &str) -> Option<&'static StockPass> {
+            // Exercise alternate module IDs through the ordinary plan builder
+            // and renderer without publishing extra stock modules.
+            #[cfg(test)]
+            let module = module.strip_prefix("fixture-role/").unwrap_or(module);
             match module {
                 $(concat!("gpu.", stringify!($name)) => {
                     static PASS: LazyLock<StockPass> = LazyLock::new(|| {
                         let json = include_str!(concat!(
                             "../../../assets/gpu/passes/", stringify!($name), ".json"
                         ));
-                        serde_json::from_str(json).unwrap_or_else(|error| {
+                        let mut pass: StockPass = serde_json::from_str(json).unwrap_or_else(|error| {
                             panic!("Invalid stock Vulkan manifest {}.json: {error}", stringify!($name))
-                        })
+                        });
+                        pass.source = include_str!(concat!("../../../assets/gpu/", stringify!($shader), ".hlsl"));
+                        pass
                     });
                     Some(&PASS)
                 })+
@@ -421,20 +469,20 @@ macro_rules! stock_passes {
 }
 
 stock_passes!(
-    forward,
-    gbuffer,
-    deferred,
-    depth_normal,
-    ssao,
-    tonemap,
-    camera_tonemap,
-    bloom,
-    auto_exposure,
-    taa,
-    fxaa,
-    color_encode,
-    internal_blend,
-    internal_sky,
+    forward => forward,
+    gbuffer => gbuffer,
+    deferred => deferred,
+    depth_normal => depth_normal,
+    ssao => ssao,
+    tonemap => tonemap,
+    camera_tonemap => camera_tonemap,
+    bloom => bloom,
+    auto_exposure => auto_exposure,
+    taa => taa,
+    fxaa => fxaa,
+    color_encode => color_encode,
+    internal_blend => forward,
+    internal_sky => environment_sky,
 );
 
 pub fn builtin_manifest(module: &str) -> Option<PassManifest> {
@@ -442,8 +490,11 @@ pub fn builtin_manifest(module: &str) -> Option<PassManifest> {
     stock.descriptor.as_ref()?;
     Some(stock.manifest.clone())
 }
+#[cfg(test)]
 pub(crate) const CAMERA_TONEMAP: &str = "gpu.camera_tonemap";
+#[cfg(test)]
 pub(crate) const BLOOM: &str = "gpu.bloom";
+#[cfg(test)]
 pub(crate) const AUTO_EXPOSURE: &str = "gpu.auto_exposure";
 pub(crate) const EXPOSURE_HISTORY_BINDING: u32 = 2;
 pub(crate) const TEMPORAL_AA: &str = "gpu.taa";
@@ -897,17 +948,27 @@ fn build_plan_impl(
             output = Some(format!("{}.{}", from.0, from.1));
             continue;
         }
-        let m = if node.module == "gpu.custom" {
+        let custom = node.module == "gpu.custom";
+        let stock = if custom {
+            None
+        } else {
+            Some(
+                stock_pass(&node.module)
+                    .filter(|stock| stock.descriptor.is_some())
+                    .ok_or_else(|| {
+                        VulkanError::Graph(format!("GPU module {} is not executable", node.module))
+                    })?,
+            )
+        };
+        let m = if let Some(stock) = stock {
+            stock.manifest.clone()
+        } else {
             serde_json::from_value::<PassManifest>(node.params.get("manifest").cloned().ok_or(
                 VulkanError::Graph("Custom HLSL needs params.manifest".into()),
             )?)
             .map_err(|source| VulkanError::Manifest {
                 pass: id.clone(),
                 source: std::sync::Arc::new(source),
-            })?
-        } else {
-            builtin_manifest(&node.module).ok_or_else(|| {
-                VulkanError::Graph(format!("GPU module {} is not executable", node.module))
             })?
         };
         validate_manifest(&m).map_err(|source| VulkanError::Pass {
@@ -923,7 +984,7 @@ fn build_plan_impl(
             for (key, value) in params {
                 // The project reader validates the version binding. Vulkan
                 // consumes the resolved inline source and manifest as usual.
-                let custom_metadata = node.module == "gpu.custom"
+                let custom_metadata = custom
                     && matches!(
                         key.as_str(),
                         "source_id" | "manifest" | "post_effect_package"
@@ -943,7 +1004,7 @@ fn build_plan_impl(
         }
         for name in &m.parameters {
             if let Some(value) = node.params.get(name) {
-                let valid = if let Some(spec) = builtin_scalar(&node.module, name) {
+                let valid = if let Some(spec) = stock.and_then(|stock| stock.scalars.get(name)) {
                     value.as_f64().is_some_and(|v| spec.accepts(v))
                 } else if name == "mode" {
                     value
@@ -993,15 +1054,15 @@ fn build_plan_impl(
             }
             bindings.push((spec.clone(), format!("{}.{}", from.0, from.1)));
         }
-        if node.module == TEMPORAL_AA {
+        if stock.is_some_and(|stock| stock.role == PassRole::TemporalResolve) {
             let normals = &incoming[&(id.clone(), "normals".into())];
             let depth = &incoming[&(id.clone(), "depth".into())];
             if normals.0 != depth.0
                 || normals.1 != "normals"
                 || depth.1 != "depth"
                 || !matches!(
-                    nodes[&normals.0].module.as_str(),
-                    "gpu.forward" | "gpu.gbuffer"
+                    stock_pass(&nodes[&normals.0].module).map(|stock| stock.role),
+                    Some(PassRole::ForwardLighting | PassRole::GeometryBuffer)
                 )
             {
                 return Err(VulkanError::Graph(format!(
@@ -1019,7 +1080,9 @@ fn build_plan_impl(
         for spec in &m.outputs {
             resources.insert((id.clone(), spec.name.clone()), spec.clone());
         }
-        let source = if node.module == "gpu.custom" {
+        let source = if let Some(stock) = stock {
+            stock.source.into()
+        } else {
             let key = node
                 .params
                 .get("source_id")
@@ -1029,8 +1092,6 @@ fn build_plan_impl(
                 .get(key)
                 .cloned()
                 .ok_or_else(|| VulkanError::Graph(format!("HLSL source {key} missing")))?
-        } else {
-            builtin_source(&node.module).into()
         };
         let dependency_hash = match resource_root {
             Some(root) => crate::compiler::dependency_fingerprint_at(root, &source)?,
@@ -1039,6 +1100,7 @@ fn build_plan_impl(
         passes.push(Pass {
             id,
             module: node.module.clone(),
+            stock,
             manifest: m,
             inputs: bindings,
             source,
@@ -1072,7 +1134,7 @@ fn build_plan_impl(
     }
     if passes
         .iter()
-        .filter(|pass| pass.module == TEMPORAL_AA)
+        .filter(|pass| pass.has_role(PassRole::TemporalResolve))
         .count()
         > 1
     {
@@ -1178,23 +1240,6 @@ fn validate_manifest(m: &PassManifest) -> Result<(), VulkanError> {
     }
     Ok(())
 }
-pub(crate) fn builtin_source(module: &str) -> &'static str {
-    match module {
-        "gpu.forward" => include_str!("../../../assets/gpu/forward.hlsl"),
-        "gpu.gbuffer" => include_str!("../../../assets/gpu/gbuffer.hlsl"),
-        "gpu.depth_normal" => include_str!("../../../assets/gpu/depth_normal.hlsl"),
-        "gpu.deferred" => include_str!("../../../assets/gpu/deferred.hlsl"),
-        "gpu.ssao" => include_str!("../../../assets/gpu/ssao.hlsl"),
-        "gpu.tonemap" => include_str!("../../../assets/gpu/tonemap.hlsl"),
-        CAMERA_TONEMAP => include_str!("../../../assets/gpu/camera_tonemap.hlsl"),
-        BLOOM => include_str!("../../../assets/gpu/bloom.hlsl"),
-        AUTO_EXPOSURE => include_str!("../../../assets/gpu/auto_exposure.hlsl"),
-        TEMPORAL_AA => include_str!("../../../assets/gpu/taa.hlsl"),
-        "gpu.fxaa" => include_str!("../../../assets/gpu/fxaa.hlsl"),
-        "gpu.color_encode" => include_str!("../../../assets/gpu/color_encode.hlsl"),
-        _ => "",
-    }
-}
 pub fn demo_custom_compute_source() -> String {
     include_str!("../../../assets/gpu/custom_compute.hlsl").into()
 }
@@ -1217,12 +1262,90 @@ pub fn demo_custom_fullscreen_source() -> String {
 pub fn builtin_hlsl_source(module: &str) -> Option<&'static str> {
     let stock = stock_pass(module)?;
     stock.descriptor.as_ref()?;
-    stock.editable.then(|| builtin_source(module))
+    stock.editable.then_some(stock.source)
 }
 
 #[cfg(test)]
 #[path = "stock_plan_tests.rs"]
 mod stock_plan_tests;
+
+#[cfg(test)]
+pub(crate) fn use_fixture_pass_ids(graph: &mut Graph) {
+    for node in &mut graph.nodes {
+        node.id = format!("renamed-{}", node.id);
+        if stock_pass(&node.module).is_some() {
+            node.module = format!("fixture-role/{}", node.module);
+        }
+    }
+    for edge in &mut graph.edges {
+        edge.from_node = format!("renamed-{}", edge.from_node);
+        edge.to_node = format!("renamed-{}", edge.to_node);
+    }
+}
+
+#[cfg(test)]
+mod role_tests {
+    use super::*;
+
+    #[test]
+    fn alternate_module_ids_use_the_same_geometry_contracts() {
+        let mut graph = temporal_graph(RenderPath::Deferred);
+        use_fixture_pass_ids(&mut graph);
+        let plan = build_metadata_plan(&graph).unwrap();
+        let surface = plan.with_surface_payload().unwrap();
+        let producer = &surface.passes[0];
+        assert_eq!(producer.module, "fixture-role/gpu.gbuffer");
+        assert!(producer.resident_geometry() && producer.surface_materials());
+        let consumer = surface
+            .passes
+            .iter()
+            .find(|pass| pass.reads_surface_materials())
+            .unwrap();
+        assert_eq!(consumer.module, "fixture-role/gpu.deferred");
+        assert_eq!(
+            consumer.inputs.last().unwrap().1,
+            producer.resource(SURFACE_PAYLOAD)
+        );
+
+        for edge in &mut graph.edges {
+            if edge.to_node == "renamed-taa" && edge.to_port == "color" {
+                edge.to_node = "before-taa".into();
+            }
+        }
+        graph.nodes.push(make_node(
+            "before-taa",
+            TEMPORAL_AA,
+            "Second temporal pass",
+            [0., 0.],
+            json!({}),
+        ));
+        graph.edges.extend([
+            make_edge("renamed-geometry", "normals", "before-taa", "normals"),
+            make_edge("renamed-geometry", "depth", "before-taa", "depth"),
+            make_edge("before-taa", "color", "renamed-taa", "color"),
+        ]);
+        let error = build_metadata_plan(&graph).unwrap_err();
+        assert!(
+            error.to_string().contains("supports one TAA pass"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn custom_manifest_cannot_claim_a_stock_role() {
+        let mut graph = default_graph(RenderPath::Forward);
+        let node = graph.nodes.iter_mut().find(|node| node.id == "aa").unwrap();
+        let mut manifest = serde_json::to_value(builtin_manifest(&node.module).unwrap()).unwrap();
+        manifest["role"] = json!("temporal_resolve");
+        node.module = "gpu.custom".into();
+        node.params = json!({"source_id": "custom", "manifest": manifest});
+        let error = build_metadata_plan(&graph).unwrap_err();
+        assert!(
+            error.to_string().contains("unknown field `role`"),
+            "{error}"
+        );
+    }
+}
 
 #[cfg(test)]
 mod removal_tests {

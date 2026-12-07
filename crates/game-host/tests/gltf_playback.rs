@@ -280,6 +280,29 @@ fn khronos_glb_import_and_play() {
                 .unwrap()
                 .is_none()
         );
+        host.enable_uncapped_presentation();
+        assert_eq!(host.step(1. / 60., &GameInput::default()).unwrap(), 1);
+        let early = host
+            .try_render_interpolated(WIDTH, HEIGHT, 0.25)
+            .unwrap()
+            .unwrap();
+        let late = host.try_render_interpolated(WIDTH, HEIGHT, 0.75).unwrap();
+        if label == "Fox" {
+            let late = late.expect("Deformed vertices must qualify a new Fox pose inside the tick");
+            assert_eq!(early.provenance.current_tick, late.provenance.current_tick);
+            assert!(early.provenance.visual_time < late.provenance.visual_time);
+            assert_ne!(early.frame.rgba, late.frame.rgba);
+        } else if clips.is_empty() {
+            assert!(
+                late.is_none(),
+                "An unchanged static pose must not invent another frame"
+            );
+        }
+        assert!(
+            host.try_render_interpolated(WIDTH, HEIGHT, 0.75)
+                .unwrap()
+                .is_none()
+        );
         host.restart().unwrap();
         assert_eq!(host.author_snapshot().unwrap(), base_scene);
         let restarted = host
