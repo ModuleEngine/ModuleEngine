@@ -1,6 +1,29 @@
 use crate::{EcsAccess, ResourceStore, ResourceValue};
+use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
+
+thread_local! {
+    static JOB_ACTIVE: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) struct JobScope(bool);
+
+impl JobScope {
+    pub(crate) fn enter() -> Self {
+        Self(JOB_ACTIVE.replace(true))
+    }
+
+    fn active() -> bool {
+        JOB_ACTIVE.get()
+    }
+}
+
+impl Drop for JobScope {
+    fn drop(&mut self) {
+        JOB_ACTIVE.set(self.0);
+    }
+}
 
 /// Evidence belongs to the active node, even if it catches an error or
 /// restores an earlier value before returning.
@@ -29,7 +52,26 @@ impl AccessAudit {
             .get_or_insert_with(describe);
     }
 
+    pub(crate) fn reject_job_write(&self, target: impl FnOnce() -> String) -> Option<String> {
+        if JobScope::active() {
+            let error = format!(
+                "{} job attempted to write {}",
+                crate::JOBS_CONTRACT,
+                target()
+            );
+            self.reject(|| error.clone());
+            return Some(error);
+        }
+        None
+    }
+
     pub(crate) fn component(&self, name: &str) {
+        if self
+            .reject_job_write(|| format!("live ECS component '{name}'"))
+            .is_some()
+        {
+            return;
+        }
         if self.0.ecs.is_some_and(|ecs| !ecs.writes.contains(&name)) {
             self.reject(|| format!("undeclared ECS component write '{name}'"));
         }

@@ -163,6 +163,48 @@ the error, even if the system catches the error or restores the value.
 The existing transaction rolls back staged world, resources, events and
 system state. The ordinary Release build compiles out the verifier.
 
+<a id="jobs"></a>
+
+## Batch work with jobs@1
+
+Systems call `ctx.jobs()` to run an indexed batch, divide a slice into
+consecutive, disjoint ranges with `for_each_chunk`, or query worker count.
+An empty batch returns without invoking work. Every index runs once on
+successful return, and results are available before the call returns.
+`jobs.inline` is the default. It reports one worker, runs in index order
+on the calling thread and allocates no memory to dispatch a batch. A
+caller can allocate its own input and output buffers.
+
+The executable composition installs a provider with
+`SystemRegistry::register_jobs_provider`. Its manifest must offer
+`jobs@1` and `rust-static@1`. The composition selects it by ID via
+`SystemRegistry::bind_jobs` before constructing the session. For example,
+a native application can make that selection inside Player's
+`composition_with` hook. GameHost carries the selected registry into the
+executor. Unknown IDs are errors and preserve the previous selection.
+This is a native composition binding. Existing project and package
+formats and exact authored pins keep their current meaning.
+
+At the native boundary, `JobsProvider`, `JobBatch` and `JobChunks` use
+concrete indices and borrowed trait objects. The borrow lasts through the
+synchronous call. A consumer may use typed borrows, iterators or closures
+inside its own crate to prepare or process data. Core's slice adapter is
+also private. The provider receives the work object and indices, and the
+work object receives only data explicitly supplied by its system.
+
+Prepare snapshots and independent output buffers in the owning system.
+Apply results to the live world or tick resources after the batch returns,
+through the usual bound ports. Under `system-access-checks`, a job's
+attempt to write the live world rejects and rolls back the tick even if
+the system declares that component write. ARPG uses this contract to
+choose targets independently and publishes intentions in actor order.
+
+Modules obtain parallel execution through `jobs@1`. They may neither
+create a private task pool nor activate their own Rayon. Work outside the
+tick, such as waiting for a Custom process or retiring a GPU resource,
+may run in the background with no access to the live world. Rapier's
+`parallel` feature is disabled. The simulation schedule remains sequential.
+
 ## Lifecycle, state and errors
 
 `initialize` runs before an instance's first tick. `step` receives the fixed tick,

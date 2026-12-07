@@ -1728,6 +1728,127 @@ fn optional_profile_payload_and_active_sdk_identity_are_checked_before_device_cr
 }
 
 #[test]
+fn installed_jobs_binding_reaches_arpg_through_the_host_and_preserves_replay_bytes() {
+    use std::num::NonZeroUsize;
+
+    #[derive(Default)]
+    struct ReverseJobs {
+        batches: AtomicUsize,
+        largest_batch: AtomicUsize,
+    }
+    impl JobsProvider for ReverseJobs {
+        fn run_batch(&self, count: usize, batch: &dyn JobBatch) {
+            self.batches.fetch_add(1, Ordering::Relaxed);
+            self.largest_batch.fetch_max(count, Ordering::Relaxed);
+            for index in (0..count).rev() {
+                batch.run(index);
+            }
+        }
+
+        fn worker_count(&self) -> NonZeroUsize {
+            NonZeroUsize::MIN
+        }
+    }
+
+    let fixture = Fixture::new(false);
+    let mut systems = SystemRegistry::builtin();
+    module_engine_arpg::install(&mut systems).unwrap();
+    let mut document = module_engine_core::demo_document(WorldKind::Ecs);
+    document.root.nodes.retain(|node| node.id == "world");
+    document.root.edges.clear();
+    document.engine.enabled_modules.insert("world.ecs".into());
+    document.custom_sources.clear();
+    // Twenty stock enemies exercise several chunks on the same authored document.
+    document.game = Some(module_engine_two_arenas::demo_project());
+
+    let probe = Arc::new(ReverseJobs::default());
+    let mut manifest =
+        ModuleManifest::native("fixture.reverse-jobs", "1.0.0", CapabilityOwner::Engine);
+    manifest.provides.push("jobs@2".parse().unwrap());
+    assert!(
+        systems
+            .register_jobs_provider(&manifest, probe.clone())
+            .unwrap_err()
+            .contains("expects jobs@1")
+    );
+    manifest.provides = vec![JOBS_CONTRACT.parse().unwrap()];
+    manifest.abi = "rust-static@2".parse().unwrap();
+    assert!(
+        systems
+            .register_jobs_provider(&manifest, probe.clone())
+            .unwrap_err()
+            .contains("expects rust-static@1")
+    );
+    manifest.abi = RUST_STATIC_ABI.parse().unwrap();
+    systems
+        .register_jobs_provider(&manifest, probe.clone())
+        .unwrap();
+
+    let baseline = CompositionContext::new(ModuleRegistry::builtin(), systems.clone()).unwrap();
+    baseline
+        .capture_lock(
+            &document,
+            ProfileIdentity::from_payload("fixture.jobs", "1", &json!({"test":"jobs"})).unwrap(),
+            Some(SdkIdentity::current()),
+        )
+        .unwrap()
+        .apply_to(&mut document);
+
+    systems.bind_jobs(&manifest.id).unwrap();
+    assert_eq!(
+        systems.bind_jobs("fixture.missing").unwrap_err(),
+        "Unknown jobs@1 provider 'fixture.missing'",
+    );
+    let bound = CompositionContext::new(ModuleRegistry::builtin(), systems).unwrap();
+    let build = |composition| {
+        GameHost::build(
+            document.clone(),
+            composition,
+            fixture.options(
+                RenderMode::Headless {
+                    world_node: "world".into(),
+                },
+                HostServiceRegistry::new(),
+                false,
+            ),
+            None,
+        )
+        .unwrap()
+    };
+    let mut inline = build(baseline);
+    let mut reverse = build(bound);
+    for frame in 0..12 {
+        let input = module_engine_arpg::ArpgInput {
+            movement: if frame < 8 { [1., 0.] } else { [0., 1.] },
+            ..Default::default()
+        }
+        .into();
+        assert_eq!(inline.step(DT, &input).unwrap(), 1);
+        assert_eq!(probe.batches.load(Ordering::Relaxed), frame);
+        assert_eq!(reverse.step(DT, &input).unwrap(), 1);
+        let bytes = |host: &GameHost| {
+            serde_json::to_vec(&(
+                host.session.state(),
+                host.session.system_states(),
+                host.session.events(),
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            bytes(&inline),
+            bytes(&reverse),
+            "different output at tick {frame}"
+        );
+    }
+    assert_eq!(probe.batches.load(Ordering::Relaxed), 12);
+    assert!(probe.largest_batch.load(Ordering::Relaxed) >= 3);
+    assert_eq!(
+        serde_json::to_vec(inline.accepted_document()).unwrap(),
+        serde_json::to_vec(reverse.accepted_document()).unwrap()
+    );
+}
+
+#[test]
 fn headless_selection_requires_world_activity_and_explicit_pin_without_creating_backends() {
     let fixture = Fixture::new(false);
     let mut document = fixture.document.clone();

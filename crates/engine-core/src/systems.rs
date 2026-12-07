@@ -1,11 +1,13 @@
 //! General source-installed executable systems. The graph chooses the schedule;
 //! factories choose behavior. Contracts are validated before any lifecycle hook.
+use crate::jobs::JobsSlot;
 #[cfg(feature = "system-access-checks")]
 use crate::system_access::{AccessAudit, CheckedContextField as ContextField};
 use crate::tick_data::{NativeTickValue, TickData, TickDataContract};
 use crate::{
-    GameEvent, GameInput, GameState, PHYSICS_QUERIES_CONTRACT, PHYSICS_STEP_CONTRACT,
-    PhysicsProvider, PhysicsQueries, PhysicsQuery, PhysicsQueryError, PhysicsQueryResponse,
+    GameEvent, GameInput, GameState, Jobs, JobsProvider, ModuleManifest, PHYSICS_QUERIES_CONTRACT,
+    PHYSICS_STEP_CONTRACT, PhysicsProvider, PhysicsQueries, PhysicsQuery, PhysicsQueryError,
+    PhysicsQueryResponse,
 };
 use bevy_ecs::{
     resource::Resource,
@@ -133,6 +135,7 @@ pub struct SystemContext<'a> {
     pub dt: f32,
     pub input: &'a GameInput,
     pub bindings: &'a BTreeMap<String, String>,
+    jobs: &'a Jobs,
     physics: Option<&'a mut Option<Arc<dyn PhysicsQueries>>>,
     physics_publisher: bool,
     tick_data: Option<&'a mut World>,
@@ -175,6 +178,7 @@ impl<'a> SystemContext<'a> {
             dt,
             input,
             bindings,
+            jobs: Jobs::inline(),
             physics: None,
             physics_publisher: false,
             tick_data: None,
@@ -183,6 +187,11 @@ impl<'a> SystemContext<'a> {
             #[cfg(feature = "system-access-checks")]
             authored_bindings: bindings,
         }
+    }
+
+    /// Synchronous batch work for data explicitly supplied by this system.
+    pub fn jobs(&self) -> &Jobs {
+        self.jobs
     }
 
     #[cfg(feature = "system-access-checks")]
@@ -217,6 +226,9 @@ impl<'a> SystemContext<'a> {
     fn check_write_port(&self, port: &str) -> Result<(), String> {
         if let Some(audit) = &self.resources.audit {
             let target = self.bindings.get(port).map_or(port, String::as_str);
+            if let Some(error) = audit.reject_job_write(|| format!("live resource '{target}'")) {
+                return Err(error);
+            }
             let message = if self.bindings.get(port) != self.authored_bindings.get(port) {
                 Some(format!(
                     "port '{port}' is not authored to write resource '{target}'"
@@ -249,16 +261,20 @@ impl<'a> SystemContext<'a> {
         #[cfg(feature = "system-access-checks")]
         if self.tick_data.is_some()
             && let Some(audit) = &self.game.audit
-            && !self.audit_ports.iter().any(|port| {
+        {
+            if let Some(error) = audit.reject_job_write(|| "live native tick data".into()) {
+                return Some(Err(error));
+            }
+            if !self.audit_ports.iter().any(|port| {
                 port.data_type == "GameWorld"
                     && port.access != ResourceAccess::Read
                     && self.authored_bindings.contains_key(&port.name)
                     && self.bindings.get(&port.name) == self.authored_bindings.get(&port.name)
-            })
-        {
-            let error = "native tick data requires a bound GameWorld write port";
-            audit.reject(|| error.into());
-            return Some(Err(error.into()));
+            }) {
+                let error = "native tick data requires a bound GameWorld write port";
+                audit.reject(|| error.into());
+                return Some(Err(error.into()));
+            }
         }
         let mut value = self
             .tick_data
@@ -295,6 +311,12 @@ impl<'a> SystemContext<'a> {
         &mut self,
         queries: Arc<dyn PhysicsQueries>,
     ) -> Result<(), String> {
+        #[cfg(feature = "system-access-checks")]
+        if let Some(audit) = &self.game.audit
+            && let Some(error) = audit.reject_job_write(|| "live physics queries".into())
+        {
+            return Err(error);
+        }
         let physics = self
             .physics
             .as_deref_mut()
@@ -498,6 +520,7 @@ pub struct SystemRegistry {
     #[cfg(feature = "system-access-checks")]
     verify_access: bool,
     physics_providers: BTreeMap<&'static str, PhysicsProvider>,
+    jobs: JobsSlot,
     components: crate::ComponentRegistry,
     installed_versions: BTreeMap<String, String>,
     module_dependencies: BTreeMap<String, BTreeSet<String>>,
@@ -511,6 +534,20 @@ pub struct SystemRegistry {
 }
 
 impl SystemRegistry {
+    /// Install a native provider. Installation alone does not change the binding.
+    pub fn register_jobs_provider(
+        &mut self,
+        manifest: &ModuleManifest,
+        provider: Arc<dyn JobsProvider>,
+    ) -> Result<(), String> {
+        self.jobs.register(manifest, provider)
+    }
+
+    /// Bind the jobs@1 slot of this native composition before building a session.
+    pub fn bind_jobs(&mut self, provider_id: &str) -> Result<(), String> {
+        self.jobs.bind(provider_id)
+    }
+
     pub fn register_physics_provider(&mut self, provider: PhysicsProvider) -> Result<(), String> {
         let descriptor = self.descriptor(provider.module).ok_or_else(|| {
             format!(
@@ -1068,6 +1105,7 @@ struct LiveSystem {
     initialized: bool,
     preserve_on_initialize: bool,
     physics_publisher: bool,
+    jobs: Arc<Jobs>,
     pending: Option<PreparedReplacement>,
     #[cfg(feature = "system-access-checks")]
     verify_access: bool,
@@ -1156,6 +1194,7 @@ impl ScheduledTick {
             &self.input,
             &system.node.bindings,
         );
+        ctx.jobs = &system.jobs;
         ctx.physics = Some(&mut self.physics);
         ctx.physics_publisher = system.physics_publisher;
         if native_access {
@@ -1221,6 +1260,7 @@ impl SystemExecutor {
                     .physics_providers
                     .get(node.module.as_str())
                     .is_some_and(|provider| provider.queries_contract.is_some()),
+                jobs: registry.jobs.bound(),
                 pending: None,
                 #[cfg(feature = "system-access-checks")]
                 verify_access: registry.verify_access,
@@ -1478,6 +1518,7 @@ impl SystemExecutor {
         let initialization = {
             let mut ctx =
                 SystemContext::new(game, resources, events, dt, input, &system.node.bindings);
+            ctx.jobs = &system.jobs;
             ctx.physics = Some(physics);
             ctx.physics_publisher = system.physics_publisher;
             #[cfg(feature = "system-access-checks")]
@@ -1501,6 +1542,7 @@ impl SystemExecutor {
             input,
             &system.node.bindings,
         );
+        teardown.jobs = &system.jobs;
         if let Err(error) = initialization {
             let cleanup = candidate.cleanup(&mut teardown, &mut candidate_state);
             let detail = if cleanup.is_empty() {
@@ -1630,6 +1672,7 @@ impl SystemExecutor {
                     &input,
                     &system.node.bindings,
                 );
+                ctx.jobs = &system.jobs;
                 if let Err(error) = system.implementation.stop(&mut ctx, &mut system.state) {
                     errors.push(format!("System '{}': {error}", system.node.id));
                 }
@@ -1718,6 +1761,96 @@ impl SystemExecutor {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[cfg(feature = "system-access-checks")]
+    #[test]
+    fn jobs_cannot_write_a_declared_live_component() {
+        use crate::{EcsWorld, JobBatch, WorldKind};
+
+        struct LiveWrite<'a>(Mutex<&'a mut EcsWorld>);
+        impl JobBatch for LiveWrite<'_> {
+            fn run(&self, _: usize) {
+                // Deliberately pass a live world handle, as a faulty native system might.
+                self.0.lock().unwrap().transform_mut(1).unwrap().translation[0] = 5.;
+            }
+        }
+
+        struct System {
+            through_job: bool,
+        }
+        impl ExecutableSystem for System {
+            fn step(
+                &mut self,
+                ctx: &mut SystemContext<'_>,
+                state: &mut Value,
+            ) -> Result<(), String> {
+                ctx.set_resource("value", json!(9))?;
+                *state = json!(9);
+                let jobs = ctx.jobs;
+                let world = &mut ctx.world_mut("world")?.world;
+                if self.through_job {
+                    jobs.run_batch(1, &LiveWrite(Mutex::new(world)));
+                } else {
+                    world.transform_mut(1).unwrap().translation[0] = 5.;
+                }
+                Ok(())
+            }
+        }
+
+        let mut graph = lifecycle_graph();
+        graph.resources.push(SystemResource {
+            name: "level".into(),
+            data_type: "GameWorld".into(),
+            external: true,
+            initial: Value::Null,
+        });
+        let node = &mut graph.stages[0].nodes[0];
+        node.bindings.insert("world".into(), "level".into());
+        let mut descriptor = lifecycle_descriptor("1");
+        descriptor.ports.push(SystemPort {
+            name: "world".into(),
+            data_type: "GameWorld".into(),
+            access: ResourceAccess::ReadWrite,
+        });
+        let initial_game = GameState {
+            world: EcsWorld::demo(),
+            ..crate::GameSession::new(empty_project(), WorldKind::Ecs)
+                .unwrap()
+                .state()
+                .clone()
+        };
+        for through_job in [false, true] {
+            let mut registry = SystemRegistry::default();
+            registry.enable_system_access_checks();
+            registry
+                .register_with_access(
+                    descriptor.clone(),
+                    EcsAccess {
+                        reads: &[],
+                        writes: &[ECS_TRANSFORM],
+                    },
+                    move |_| Ok(Box::new(System { through_job })),
+                )
+                .unwrap();
+            let mut executor = SystemExecutor::new(&graph, &registry).unwrap();
+            let mut game = initial_game.clone();
+            let result = executor.step(&mut game, &GameInput::default(), 0.01, &mut vec![]);
+            if through_job {
+                assert_eq!(
+                    result.unwrap_err(),
+                    "System 'probe': jobs@1 job attempted to write live ECS component 'Transform'",
+                );
+                assert_eq!(game, initial_game);
+                assert_eq!(executor.resources()["counter"].value, json!(0));
+                assert_eq!(executor.states()["probe"], Value::Null);
+            } else {
+                result.unwrap();
+                assert_eq!(game.world.transform(1).unwrap().translation[0], 5.);
+                assert_eq!(executor.resources()["counter"].value, json!(9));
+                assert_eq!(executor.states()["probe"], json!(9));
+            }
+        }
+    }
 
     #[test]
     fn the_schedule_selects_one_compatible_physics_provider() {
