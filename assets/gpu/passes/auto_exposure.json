@@ -1,4 +1,5 @@
 {
+  "role": "auto_exposure",
   "descriptor": {
     "label": "Automatic exposure",
     "description": "Meter HDR scene luminance and adapt the exposure before tone mapping."
