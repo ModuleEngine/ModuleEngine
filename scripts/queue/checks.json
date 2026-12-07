@@ -394,6 +394,7 @@
   "mf17-jobs-replay": {
     "group": "gpu",
     "timeout_seconds": 6600,
+    "render": "offscreen",
     "artifacts": ["replay/comparison.json"],
     "steps": [["python", "-B", "scripts/mf17_jobs_ab.py", "replay", "--baseline", "5ba4a8ec96603188a3e63551c3828cb2b77b7778", "--output", "{artifacts}/replay"]]
   },

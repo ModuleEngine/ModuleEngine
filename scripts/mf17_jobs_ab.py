@@ -92,7 +92,11 @@ def timing_record(path, scene):
     return {
         "cpu_ms": describe(cpu),
         "cpu_scope": cpu_scope,
+        "fixed_tick_cpu_ms": describe([row["timings"]["cpu_tick_ms"] for row in observations
+                                       if row.get("timings") and row["timings"].get("cpu_tick_ms") is not None]),
         "gpu_graph_ms": describe(gpu),
+        "adapter": raw.get("renderer_device") or raw.get("adapter"),
+        "effective_present_mode": raw["effective_present_mode"],
         "new_frame_interval_ms": describe(intervals),
         "new_frame_interval_scope": interval_scope,
         "exceeded_frame_budget_fraction": {
