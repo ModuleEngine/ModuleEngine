@@ -29,6 +29,8 @@ pub struct ResidentScene {
     changed_groups: HashSet<u64>,
     deformed: BTreeSet<u64>,
     shadow_revision: u64,
+    shadow_reset_revision: u64,
+    shadow_groups: HashMap<u64, u64>,
 }
 
 impl Default for ResidentScene {
@@ -42,6 +44,8 @@ impl Default for ResidentScene {
             changed_groups: HashSet::new(),
             deformed: BTreeSet::new(),
             shadow_revision: 0,
+            shadow_reset_revision: 0,
+            shadow_groups: HashMap::new(),
         }
     }
 }
@@ -89,6 +93,19 @@ impl ResidentScene {
         })?;
         if changes.is_none_or(|changes| !changes.is_empty()) {
             self.shadow_revision = self.shadow_revision.wrapping_add(1);
+            // Each retired frame slot may have missed several accepted deltas.
+            if let Some(changes) = changes {
+                for change in changes {
+                    if change.items.is_empty() {
+                        self.shadow_groups.remove(&change.id);
+                    } else {
+                        self.shadow_groups.insert(change.id, self.shadow_revision);
+                    }
+                }
+            } else {
+                self.shadow_groups.clear();
+                self.shadow_reset_revision = self.shadow_revision;
+            }
         }
         if let Some(changes) = changes {
             if !self.rebuild && !incremental_model {
@@ -119,6 +136,13 @@ impl ResidentScene {
 
     pub(super) fn shadow_key(&self) -> (u64, u64) {
         (self.id, self.shadow_revision)
+    }
+
+    pub(super) fn caster_revision(&self, id: u64) -> u64 {
+        self.shadow_groups
+            .get(&id)
+            .copied()
+            .unwrap_or(self.shadow_reset_revision)
     }
 
     fn accepted(&mut self) {
