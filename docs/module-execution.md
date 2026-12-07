@@ -134,6 +134,35 @@ module; the canvas shows these ports and validates their connections. The node's
 `params.source_id` selects code from `custom_sources`, and optional
 `params.components` declares extra component names that this code consumes.
 
+<a id="system-access"></a>
+
+## System access verification
+
+Native packages can register an `EcsAccess` declaration with
+`SystemRegistry::register_with_access`. `reads` and `writes` name ECS
+components. The native `Transform` column and the `ObjectData` record
+have stable names. `ObjectData` owns entity membership, hierarchy, color
+and references. Clearing or removing an entity also writes its membership.
+Removing a single authored component requires that component's ID.
+The existing `SystemDescriptor` and `register` remain available.
+
+Build Core with `system-access-checks` and call
+`enable_system_access_checks` on the registry before creating a session or
+executor. An omitted ECS declaration gives one warning per system instance.
+An explicit empty `writes` permits no ECS writes. A bound `Write` or
+`ReadWrite` port separately permits a resource write, including access
+through the typed GameWorld and GameEvents helpers. A mutable borrow of
+a legacy context field is a direct write. In the verification build,
+the legacy fields have checked views, while ordinary builds keep their
+original reference types.
+
+The verifier records the first attempted violation during initialization
+or stepping, including nested component edits and writes through a
+reassigned port binding. It rejects the tick with the node and target in
+the error, even if the system catches the error or restores the value.
+The existing transaction rolls back staged world, resources, events and
+system state. The ordinary Release build compiles out the verifier.
+
 ## Lifecycle, state and errors
 
 `initialize` runs before an instance's first tick. `step` receives the fixed tick,

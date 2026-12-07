@@ -34,7 +34,7 @@ fn descriptor(
     }
 }
 pub(crate) fn install(registry: &mut SystemRegistry) -> Result<(), String> {
-    registry.register(
+    registry.register_with_access(
         descriptor(
             crate::TURN.module,
             vec![
@@ -45,12 +45,16 @@ pub(crate) fn install(registry: &mut SystemRegistry) -> Result<(), String> {
             ],
             vec![],
         ),
+        EcsAccess {
+            reads: &[components::BOARD, CELL],
+            writes: &[CELL, ECS_TRANSFORM],
+        },
         |params| {
             empty_params(params)?;
             Ok(Box::new(TurnSystem))
         },
     )?;
-    registry.register(
+    registry.register_with_access(
         descriptor(
             crate::RESULT.module,
             vec![
@@ -60,6 +64,10 @@ pub(crate) fn install(registry: &mut SystemRegistry) -> Result<(), String> {
             ],
             vec![crate::TURN.module.into()],
         ),
+        EcsAccess {
+            reads: &[components::BOARD, CELL],
+            writes: &[],
+        },
         |params| {
             empty_params(params)?;
             Ok(Box::new(ResultSystem))
@@ -79,22 +87,22 @@ impl ExecutableSystem for TurnSystem {
     fn initialize(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
         let layout = components::world_layout(&ctx.world("world")?.world)?;
         for (id, cell) in &layout.cells {
-            *ctx.game
+            *ctx.world_mut("world")?
                 .world
                 .component_mut(*id, CELL)
                 .ok_or("Missing puzzle cell")? = serde_json::to_value(cell).unwrap();
-            ctx.game
+            ctx.world_mut("world")?
                 .world
                 .transform_mut(*id)
                 .ok_or("Missing puzzle transform")?
                 .translation = layout.translation(cell);
         }
-        let initial = frame(ctx.game)?;
-        store_frame(ctx.game, initial)
+        let initial = frame(ctx.game_state())?;
+        store_frame(ctx.world_mut("world")?, initial)
     }
     fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
         let layout = components::world_layout(&ctx.world("world")?.world)?;
-        let mut current = frame(ctx.game)?;
+        let mut current = frame(ctx.game_state())?;
         let input = ctx.input_resource("input")?;
         let selected: Vec<_> = [
             Direction::North,
@@ -140,11 +148,11 @@ impl ExecutableSystem for TurnSystem {
             let mut moved = pawn.clone();
             moved.x = destination.0;
             moved.z = destination.1;
-            *ctx.game
+            *ctx.world_mut("world")?
                 .world
                 .component_mut(layout.pawn, CELL)
                 .ok_or("Missing pawn cell")? = serde_json::to_value(&moved).unwrap();
-            ctx.game
+            ctx.world_mut("world")?
                 .world
                 .transform_mut(layout.pawn)
                 .ok_or("Missing pawn transform")?
@@ -153,11 +161,11 @@ impl ExecutableSystem for TurnSystem {
                 let mut moved = crate_cell.clone();
                 moved.x = crate_destination.0;
                 moved.z = crate_destination.1;
-                *ctx.game
+                *ctx.world_mut("world")?
                     .world
                     .component_mut(layout.crate_id, CELL)
                     .ok_or("Missing crate cell")? = serde_json::to_value(&moved).unwrap();
-                ctx.game
+                ctx.world_mut("world")?
                     .world
                     .transform_mut(layout.crate_id)
                     .ok_or("Missing crate transform")?
@@ -167,7 +175,7 @@ impl ExecutableSystem for TurnSystem {
             turn.turns = current.turns;
             turn.moved = true;
             turn.pushed = push;
-            store_frame(ctx.game, current)?;
+            store_frame(ctx.world_mut("world")?, current)?;
             ctx.events_resource_mut("events")?.push(GameEvent::new(
                 "puzzle.moved",
                 json!({"direction":direction,"turns":turn.turns,"pushed":push}),
@@ -182,7 +190,7 @@ impl ExecutableSystem for ResultSystem {
         let turn: Turn = serde_json::from_value(ctx.resource("turn")?.clone())
             .map_err(|error| error.to_string())?;
         let layout = components::world_layout(&ctx.world("world")?.world)?;
-        let mut current = frame(ctx.game)?;
+        let mut current = frame(ctx.game_state())?;
         if turn.turns != current.turns {
             return Err("Puzzle turn resource disagrees with frame".into());
         }
@@ -200,10 +208,10 @@ impl ExecutableSystem for ResultSystem {
             None
         };
         if let Some(name) = event {
-            ctx.game.control.halted = true;
+            ctx.world_mut("world")?.control.halted = true;
             ctx.events_resource_mut("events")?
                 .push(GameEvent::new(name, json!({"turns":current.turns})));
-            store_frame(ctx.game, current)?;
+            store_frame(ctx.world_mut("world")?, current)?;
         }
         Ok(())
     }

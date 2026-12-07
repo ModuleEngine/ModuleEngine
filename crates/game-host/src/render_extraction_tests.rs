@@ -14,7 +14,8 @@ struct Motion;
 impl ExecutableSystem for Motion {
     fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
         if ctx.input.pressed("motion") {
-            s3::tick(&mut ctx.game.world, ctx.game.tick as usize, None);
+            let tick = ctx.game.tick as usize;
+            s3::tick(&mut ctx.game.world, tick, None);
         }
         if ctx.input.pressed("schema") {
             ctx.game
