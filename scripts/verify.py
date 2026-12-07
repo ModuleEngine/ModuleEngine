@@ -69,8 +69,13 @@ def load_registry(path):
         if step["kind"] == "command":
             if not step.get("argv") or not all(isinstance(v, str) for v in step["argv"]):
                 raise VerificationError("Command argv must be a string array")
-        elif step.get("target_kind") not in ("lib", "bin") or not step.get("package"):
+        elif step.get("target_kind") not in ("lib", "bin", "test") or not step.get("package"):
             raise VerificationError("Invalid Rust test target")
+        if step.get("target_kind") == "test":
+            if not isinstance(step.get("target_name"), str) or not step["target_name"]:
+                raise VerificationError("Integration tests require a Cargo target name")
+        elif "target_name" in step:
+            raise VerificationError("Only integration tests declare a Cargo target name")
         features = step.get("features", [])
         if (not isinstance(features, list) or not all(isinstance(v, str) and v for v in features)
                 or (features and step["kind"] != "tests")):
@@ -351,19 +356,22 @@ class Runner:
 
     def artifact(self, step):
         features = tuple(step.get("features", ()))
-        key = (step["package"], step["target_kind"], step.get("release", False), features)
+        target_name = step.get("target_name")
+        key = (step["package"], step["target_kind"], target_name, step.get("release", False), features)
         if key not in self.products:
             packages = [p for p in self.metadata["packages"] if p["name"] == step["package"] and p["id"] in self.metadata["workspace_members"] and Path(p["manifest_path"]).resolve().is_relative_to(self.root)]
             if len(packages) != 1:
                 raise VerificationError("Metadata did not select one workspace package")
             package = packages[0]
             targets = [t for t in package["targets"] if step["target_kind"] in t["kind"] and t.get("test", True)]
+            if target_name is not None:
+                targets = [t for t in targets if t["name"] == target_name]
             if len(targets) != 1:
                 raise VerificationError("Metadata did not select one test target")
             target = targets[0]
             selector = {"package_id": package["id"], "manifest": Path(package["manifest_path"]).resolve(), "name": target["name"], "kind": step["target_kind"], "test": True}
             argv = ["cargo", "test", "--offline", "--locked", "--no-run", "--message-format=json", "--target", self.host, "-p", step["package"]]
-            argv += ["--lib"] if step["target_kind"] == "lib" else ["--bin", target["name"]]
+            argv += ["--lib"] if step["target_kind"] == "lib" else ["--" + step["target_kind"], target["name"]]
             if features:
                 argv.extend(["--features", ",".join(features)])
             if step.get("release"):
