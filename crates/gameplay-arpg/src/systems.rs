@@ -3,6 +3,7 @@ use crate::components::{Ai, Health, Melee, Obstacle, Portal};
 use crate::queries::{attack_direction, distance, normalized, read_actor, world_component};
 use crate::state::read_frame;
 use module_engine_core::hot_path_probe::{Site, sample};
+use std::{borrow::Cow, num::NonZeroUsize, sync::OnceLock};
 
 type TickFn = fn(&mut SystemContext<'_>, &mut ArpgFrame, &mut Value) -> Result<(), String>;
 type BuiltinConfiguration = (
@@ -214,62 +215,120 @@ fn current_health(world: &EcsWorld, id: u64) -> f32 {
     world_component::<Health>(world, id, "health").map_or(1., |health| health.current)
 }
 
+struct AiTarget<'a> {
+    position: [f32; 3],
+    team: Cow<'a, str>,
+    health: f32,
+}
+
+struct AiDecision<'a> {
+    id: u64,
+    position: [f32; 3],
+    team: Cow<'a, str>,
+    aggro_radius: f32,
+    target: OnceLock<([f32; 3], f32)>,
+}
+
+struct AiSearch<'a> {
+    targets: &'a [AiTarget<'a>],
+    decisions: &'a [AiDecision<'a>],
+}
+
+impl JobChunks for AiSearch<'_> {
+    fn run_chunk(&self, start: usize, end: usize) {
+        for decision in &self.decisions[start..end] {
+            let target = self
+                .targets
+                .iter()
+                .filter(|target| target.team != decision.team && target.health > 0.)
+                .min_by(|a, b| {
+                    distance(decision.position, a.position)
+                        .total_cmp(&distance(decision.position, b.position))
+                });
+            let Some(target) = target else { continue };
+            let d = distance(decision.position, target.position);
+            if d > decision.aggro_radius {
+                continue;
+            }
+            decision
+                .target
+                .set((target.position, d))
+                .expect("one job per decision");
+        }
+    }
+}
+
+fn actor_team(actor: Cow<'_, crate::components::Actor>) -> Cow<'_, str> {
+    match actor {
+        Cow::Borrowed(actor) => Cow::Borrowed(actor.team.as_str()),
+        Cow::Owned(actor) => Cow::Owned(actor.team),
+    }
+}
+
 fn ai_system(
     ctx: &mut SystemContext<'_>,
     frame: &mut ArpgFrame,
     _: &mut Value,
 ) -> Result<(), String> {
-    let actors: Vec<_> = ctx
-        .game
-        .world
+    const CHUNK_SIZE: NonZeroUsize = NonZeroUsize::new(8).unwrap();
+    let world = &ctx.game_state().world;
+    let targets: Vec<_> = world
         .entities_with(&["actor"])
         .into_iter()
         .filter_map(|id| {
-            Some((
-                id,
-                ctx.game.world.object(id)?.transform.translation,
-                read_actor(&ctx.game.world, id)?,
-                current_health(&ctx.game.world, id),
-            ))
+            Some(AiTarget {
+                position: world.object(id)?.transform.translation,
+                team: actor_team(read_actor(world, id)?),
+                health: current_health(world, id),
+            })
         })
         .collect();
-    for id in ctx.game.world.entities_with(&["ai", "actor"]) {
-        let (Some(ai), Some(actor)) = (
-            world_component::<Ai>(&ctx.game.world, id, "ai"),
-            read_actor(&ctx.game.world, id),
-        ) else {
+    let decisions: Vec<_> = world
+        .entities_with(&["ai", "actor"])
+        .into_iter()
+        .filter_map(|id| {
+            let ai = world_component::<Ai>(world, id, "ai");
+            let actor = read_actor(world, id);
+            Some(AiDecision {
+                id,
+                position: world.object(id)?.transform.translation,
+                team: actor_team(actor?),
+                aggro_radius: ai?.aggro_radius,
+                target: OnceLock::new(),
+            })
+        })
+        .collect();
+    ctx.jobs()?.for_each_chunk(
+        decisions.len(),
+        CHUNK_SIZE,
+        &AiSearch {
+            targets: &targets,
+            decisions: &decisions,
+        },
+    );
+    // Publish in actor order after all jobs have finished.
+    for decision in decisions {
+        let Some((target, d)) = decision.target.into_inner() else {
             continue;
         };
-        let Some(object) = ctx.game.world.object(id) else {
-            continue;
-        };
-        let pos = object.transform.translation;
-        let target = actors
-            .iter()
-            .filter(|(_, _, a, h)| a.team != actor.team && *h > 0.)
-            .min_by(|a, b| distance(pos, a.1).total_cmp(&distance(pos, b.1)));
-        let Some((_, target, _, _)) = target else {
-            continue;
-        };
-        let d = distance(pos, *target);
-        if d > ai.aggro_radius {
-            continue;
-        }
-        let melee = world_component::<Melee>(&ctx.game.world, id, "melee");
+        let melee = world_component::<Melee>(world, decision.id, "melee");
         let attack = melee.as_ref().is_some_and(|m| d < m.range * 0.85);
         let movement = if attack {
             [0., 0.]
         } else {
-            normalized([target[0] - pos[0], target[2] - pos[2]])
+            normalized([
+                target[0] - decision.position[0],
+                target[2] - decision.position[2],
+            ])
         };
-        let Some(lifetime) = ctx.game.world.lifetime(id) else {
+        let Some(lifetime) = world.lifetime(decision.id) else {
             continue;
         };
         frame.intentions.insert(
-            id,
+            decision.id,
             GameIntent {
                 movement,
-                aim: *target,
+                aim: target,
                 attack,
                 lifetime: Some(lifetime),
             },
