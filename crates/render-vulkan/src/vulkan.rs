@@ -5089,6 +5089,57 @@ mod content_player_tests {
                 .filter(|(lit, plain)| lit[0].saturating_add(5) < plain[0])
                 .count();
             assert_eq!(false_shadow, 0, "{route:?}");
+
+            // The new texture needs a fresh mask atlas, then a transform-only edit
+            // can patch just the masked stream after the receiver's opaque vertices.
+            let lights = [SceneLight {
+                shadows: Some(LightShadows { cache_static: true }),
+                ..light
+            }];
+            let mut mask = resident.snapshot().unwrap().items[1].clone();
+            Arc::make_mut(mask.material.base_color_texture.as_mut().unwrap()).rgba8[3] = 255;
+            for revision in [2, 3] {
+                if revision == 3 {
+                    mask.model[0][3] += 0.8;
+                }
+                resident
+                    .apply(SceneUpdate::Delta {
+                        base: revision - 1,
+                        revision,
+                        time: 0.,
+                        environment: None,
+                        lights: &lights,
+                        changes: &[module_engine_core::SceneChange {
+                            id: mask.id,
+                            kind: module_engine_core::SceneChangeKind::Edited {
+                                moved: revision == 3,
+                                mesh_changed: false,
+                                material_changed: revision == 2,
+                            },
+                            items: std::slice::from_ref(&mask),
+                        }],
+                    })
+                    .unwrap();
+                let image = render(&mut renderer, &mut resident);
+                assert_eq!(
+                    renderer
+                        .last_frame_work()
+                        .unwrap()
+                        .shadow_vertex_write_bytes,
+                    if revision == 2 { 336 } else { 264 }
+                );
+                assert_ne!(image, shadow);
+                if revision == 3 {
+                    let mut reference = ResidentScene::default();
+                    reference
+                        .apply(SceneUpdate::Reset {
+                            revision,
+                            snapshot: resident.snapshot().unwrap().clone(),
+                        })
+                        .unwrap();
+                    assert_eq!(image, render(&mut renderer, &mut reference));
+                }
+            }
         }
     }
 
