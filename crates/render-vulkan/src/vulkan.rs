@@ -555,6 +555,9 @@ pub struct FrameWork {
     pub vertex_write_bytes: usize,
     /// CPU-to-GPU writes to persistent mesh indices, excluding GPU-local growth copies.
     pub mesh_index_write_bytes: usize,
+    /// Subset of vertex/index writes targeting the reusable CPU-pose suffix.
+    pub deformed_vertex_write_bytes: usize,
+    pub deformed_index_write_bytes: usize,
     pub instance_write_bytes: usize,
     pub material_row_write_bytes: usize,
     pub draw_write_bytes: usize,
@@ -4898,6 +4901,60 @@ mod content_player_tests {
                     views
                 );
             }
+            let mut resident = ResidentScene::default();
+            resident.set_deformed_objects(&[caster.id].into());
+            let shadowed = SceneLight {
+                shadows: Some(LightShadows { cache_static: true }),
+                ..light
+            };
+            let mut posed = caster.clone();
+            let mut scene = SceneSnapshot {
+                items: vec![receiver.clone(), posed.clone()],
+                environment: None,
+                lights: vec![shadowed],
+                time: 0.,
+            };
+            resident
+                .apply(SceneUpdate::Reset {
+                    revision: 0,
+                    snapshot: scene.clone(),
+                })
+                .unwrap();
+            let initial = render(&mut renderer, &mut resident);
+            for point in &mut posed.mesh.vertices {
+                point[0] += 0.8;
+            }
+            resident
+                .apply(SceneUpdate::Delta {
+                    base: 0,
+                    revision: 1,
+                    time: 1.,
+                    environment: None,
+                    lights: &[shadowed],
+                    changes: &[module_engine_core::SceneChange {
+                        id: posed.id,
+                        kind: module_engine_core::SceneChangeKind::Edited {
+                            moved: false,
+                            material_changed: false,
+                            mesh_changed: true,
+                        },
+                        items: std::slice::from_ref(&posed),
+                    }],
+                })
+                .unwrap();
+            let changed = render(&mut renderer, &mut resident);
+            assert_ne!(changed, initial);
+            assert_eq!(renderer.last_frame_work().unwrap().shadow_views_redrawn, 4);
+            scene.items[1] = posed;
+            let mut fresh = ResidentScene::default();
+            fresh
+                .apply(SceneUpdate::Reset {
+                    revision: 1,
+                    snapshot: scene,
+                })
+                .unwrap();
+            assert_eq!(changed, render(&mut renderer, &mut fresh));
+
             let mut resident = ResidentScene::default();
             let mut cutout = caster.clone();
             cutout.material.pbr = Some(MetallicRoughness {

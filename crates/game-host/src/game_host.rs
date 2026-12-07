@@ -1985,7 +1985,7 @@ impl GameHost {
                 true,
             ),
             AuthoredSceneKey::Retained { time, .. } => {
-                if let Some(snapshot) = self.retained.expanded_snapshot(time) {
+                if let Some(snapshot) = self.retained.expanded_snapshot(renderer.as_mut(), time) {
                     (
                         renderer.render(&snapshot, self.camera, width, height, &overrides),
                         true,
@@ -2373,7 +2373,7 @@ impl GameHost {
                 renderer.render_presented(snapshot, self.camera, width, height, &overrides)
             }
             AuthoredSceneKey::Retained { time, .. } => {
-                if let Some(snapshot) = self.retained.expanded_snapshot(*time) {
+                if let Some(snapshot) = self.retained.expanded_snapshot(renderer.as_mut(), *time) {
                     renderer.render_presented(&snapshot, self.camera, width, height, &overrides)
                 } else {
                     self.retained.sync(renderer.as_mut(), *time)?;
@@ -2568,7 +2568,8 @@ impl GameHost {
             }
             InterpolatedInput::Retained(models) => {
                 self.project_retained(&models, visual_time as f32)?;
-                self.retained.expanded_snapshot(visual_time as f32)
+                self.retained
+                    .expanded_snapshot(self.renderer.as_deref_mut().unwrap(), visual_time as f32)
             }
         };
         let extraction_ms = extraction_started.and_then(|started| self.extraction_ms(started));
