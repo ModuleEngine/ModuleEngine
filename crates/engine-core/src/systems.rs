@@ -135,7 +135,7 @@ pub struct SystemContext<'a> {
     pub dt: f32,
     pub input: &'a GameInput,
     pub bindings: &'a BTreeMap<String, String>,
-    jobs: &'a Jobs,
+    jobs: Option<&'a Jobs>,
     physics: Option<&'a mut Option<Arc<dyn PhysicsQueries>>>,
     physics_publisher: bool,
     tick_data: Option<&'a mut World>,
@@ -178,7 +178,7 @@ impl<'a> SystemContext<'a> {
             dt,
             input,
             bindings,
-            jobs: Jobs::inline(),
+            jobs: None,
             physics: None,
             physics_publisher: false,
             tick_data: None,
@@ -190,8 +190,10 @@ impl<'a> SystemContext<'a> {
     }
 
     /// Synchronous batch work for data explicitly supplied by this system.
-    pub fn jobs(&self) -> &Jobs {
+    /// Isolated contexts have no installed jobs binding.
+    pub fn jobs(&self) -> Result<&Jobs, String> {
         self.jobs
+            .ok_or_else(|| format!("{} requires an executing system", crate::JOBS_CONTRACT))
     }
 
     #[cfg(feature = "system-access-checks")]
@@ -1194,7 +1196,7 @@ impl ScheduledTick {
             &self.input,
             &system.node.bindings,
         );
-        ctx.jobs = &system.jobs;
+        ctx.jobs = Some(&system.jobs);
         ctx.physics = Some(&mut self.physics);
         ctx.physics_publisher = system.physics_publisher;
         if native_access {
@@ -1518,7 +1520,7 @@ impl SystemExecutor {
         let initialization = {
             let mut ctx =
                 SystemContext::new(game, resources, events, dt, input, &system.node.bindings);
-            ctx.jobs = &system.jobs;
+            ctx.jobs = Some(&system.jobs);
             ctx.physics = Some(physics);
             ctx.physics_publisher = system.physics_publisher;
             #[cfg(feature = "system-access-checks")]
@@ -1542,7 +1544,7 @@ impl SystemExecutor {
             input,
             &system.node.bindings,
         );
-        teardown.jobs = &system.jobs;
+        teardown.jobs = Some(&system.jobs);
         if let Err(error) = initialization {
             let cleanup = candidate.cleanup(&mut teardown, &mut candidate_state);
             let detail = if cleanup.is_empty() {
@@ -1672,7 +1674,7 @@ impl SystemExecutor {
                     &input,
                     &system.node.bindings,
                 );
-                ctx.jobs = &system.jobs;
+                ctx.jobs = Some(&system.jobs);
                 if let Err(error) = system.implementation.stop(&mut ctx, &mut system.state) {
                     errors.push(format!("System '{}': {error}", system.node.id));
                 }
@@ -1786,8 +1788,26 @@ mod tests {
             ) -> Result<(), String> {
                 ctx.set_resource("value", json!(9))?;
                 *state = json!(9);
-                let jobs = ctx.jobs;
+                let jobs = ctx.jobs.expect("executor supplied the jobs binding");
+                let mut scratch = ctx.game_state().clone();
+                let mut resources = ResourceStore::new();
+                let mut events = Vec::new();
+                let bindings = BTreeMap::new();
+                let isolated = SystemContext::new(
+                    &mut scratch,
+                    &mut resources,
+                    &mut events,
+                    ctx.dt,
+                    ctx.input,
+                    &bindings,
+                );
                 let world = &mut ctx.world_mut("world")?.world;
+                // A manually constructed context cannot supply jobs while this
+                // system holds a mutable borrow of the actual live world.
+                assert_eq!(
+                    isolated.jobs().err().as_deref(),
+                    Some("jobs@1 requires an executing system"),
+                );
                 if self.through_job {
                     jobs.run_batch(1, &LiveWrite(Mutex::new(world)));
                 } else {
