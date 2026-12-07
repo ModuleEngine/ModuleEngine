@@ -783,7 +783,14 @@ impl PresentationSample {
         })
     }
 }
+#[derive(PartialEq)]
+enum SampledGeometry {
+    Retained(u64),
+    Snapshot(Vec<(u64, [[f32; 4]; 4], Mesh)>),
+}
+
 struct PresentationEvaluation {
+    sampled_geometry: Option<SampledGeometry>,
     generation: u64,
     tick: u64,
     revision: u64,
@@ -911,6 +918,7 @@ pub struct GameHost {
     pub last_step_ms: f64,
     pub last_render_ms: f64,
     frame_profiling: bool,
+    uncapped_presentation: bool,
     pub device: String,
     pub root: PathBuf,
     pub backend_root: PathBuf,
@@ -1376,6 +1384,7 @@ impl GameHost {
             last_step_ms: 0.,
             last_render_ms: 0.,
             frame_profiling: false,
+            uncapped_presentation: false,
             device,
             root,
             backend_root,
@@ -1891,11 +1900,12 @@ impl GameHost {
             }
         };
         self.enrich_presentation(snapshot)
+            .map(|(snapshot, _)| snapshot)
     }
     fn enrich_presentation(
         &mut self,
         mut snapshot: SceneSnapshot,
-    ) -> Result<SceneSnapshot, String> {
+    ) -> Result<(SceneSnapshot, BTreeSet<u64>), String> {
         snapshot.environment =
             Self::project_environment(&mut self.content, &self.session.state().world)?;
         Self::enrich_items(
@@ -1905,7 +1915,6 @@ impl GameHost {
             &self.composition.animation,
             snapshot,
         )
-        .map(|(snapshot, _)| snapshot)
     }
 
     fn project_environment(
@@ -2025,6 +2034,15 @@ impl GameHost {
         } else {
             self.author_snapshot().map(AuthoredSceneKey::Snapshot)
         }
+    }
+
+    /// Select the preset measurement cadence before starting the owner.
+    pub fn enable_uncapped_presentation(&mut self) {
+        self.uncapped_presentation = true;
+    }
+
+    pub(crate) fn uncapped_presentation(&self) -> bool {
+        self.uncapped_presentation
     }
 
     pub fn set_frame_profiling(&mut self, enabled: bool) {
@@ -2153,7 +2171,10 @@ impl GameHost {
         }
     }
 
-    fn poll_pending_presentation(&mut self) -> Result<Option<CompletedPresentation>, String> {
+    fn poll_pending_presentation(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<Option<CompletedPresentation>, String> {
         let Some(pending) = self.pending_presentation.take() else {
             return Ok(None);
         };
@@ -2161,7 +2182,7 @@ impl GameHost {
             .renderer
             .as_mut()
             .ok_or("Headless host has no renderer")?
-            .poll_presented(pending.ticket);
+            .poll_presented_for(pending.ticket, timeout);
         let mut frame = match result {
             Ok(Some(frame)) => frame,
             Ok(None) => {
@@ -2216,6 +2237,13 @@ impl GameHost {
     pub fn poll_interpolated_presentation(
         &mut self,
     ) -> Result<Option<RenderedPresentation>, String> {
+        self.poll_interpolated_for(Duration::ZERO)
+    }
+
+    pub(crate) fn poll_interpolated_for(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<Option<RenderedPresentation>, String> {
         if !matches!(
             self.pending_presentation
                 .as_ref()
@@ -2224,7 +2252,7 @@ impl GameHost {
         ) {
             return Ok(None);
         }
-        match self.poll_pending_presentation()? {
+        match self.poll_pending_presentation(timeout)? {
             Some(CompletedPresentation::Interpolated(rendered)) => Ok(Some(rendered)),
             _ => Ok(None),
         }
@@ -2243,7 +2271,7 @@ impl GameHost {
             return Ok(());
         }
         if let Some(CompletedPresentation::Authored(owner, frame, camera, revision, settings)) =
-            self.poll_pending_presentation()?
+            self.poll_pending_presentation(Duration::ZERO)?
         {
             self.ready_authored_presentations
                 .insert(owner, (frame, camera, revision, settings));
@@ -2522,6 +2550,36 @@ impl GameHost {
         let mut persistent = self.effective_controls(&controls)?;
         let actual_controls = persistent.clone();
         persistent.resource_commands.clear();
+        // A different clock sample alone does not justify a new frame. Compare
+        // against the last accepted evaluation so a busy submission can retry.
+        let started = Instant::now();
+        let (input, sampled_geometry) = if self.uncapped_presentation {
+            match input {
+                InterpolatedInput::Retained(ref transforms) => {
+                    self.project_retained(transforms, visual_time as f32)?;
+                    (
+                        input,
+                        Some(SampledGeometry::Retained(self.retained.revision())),
+                    )
+                }
+                InterpolatedInput::Snapshot(mut raw) => {
+                    raw.time = visual_time as f32;
+                    let (snapshot, animated) = self.enrich_presentation(raw)?;
+                    let geometry = snapshot
+                        .items
+                        .iter()
+                        .filter(|item| animated.contains(&item.id))
+                        .map(|item| (item.id, item.model, item.mesh.clone()))
+                        .collect();
+                    (
+                        InterpolatedInput::Snapshot(snapshot),
+                        Some(SampledGeometry::Snapshot(geometry)),
+                    )
+                }
+            }
+        } else {
+            (input, None)
+        };
         let origin = match &self.presentation_evaluation {
             None => PresentationOrigin::Invalidated,
             Some(old)
@@ -2535,7 +2593,11 @@ impl GameHost {
             }
             Some(old) if old.tick != current.0 => PresentationOrigin::CommittedState,
             Some(_) if batch_len > 0 => PresentationOrigin::Invalidated,
-            Some(old) if old.models != models || old.camera != camera => {
+            Some(old)
+                if old.models != models
+                    || old.camera != camera
+                    || old.sampled_geometry != sampled_geometry =>
+            {
                 PresentationOrigin::InterpolatedPose
             }
             Some(_) => return Ok(InterpolatedPresentationAttempt::NoFrame),
@@ -2551,6 +2613,7 @@ impl GameHost {
             origin,
         };
         let evaluation = PresentationEvaluation {
+            sampled_geometry,
             generation: self.presentation_generation,
             tick: current.0,
             revision: self.presentation_revision,
@@ -2560,14 +2623,16 @@ impl GameHost {
             models,
             controls: persistent,
         };
-        let started = Instant::now();
         let snapshot = match input {
+            InterpolatedInput::Snapshot(raw) if self.uncapped_presentation => Some(raw),
             InterpolatedInput::Snapshot(mut raw) => {
                 raw.time = visual_time as f32;
-                Some(self.enrich_presentation(raw)?)
+                Some(self.enrich_presentation(raw)?.0)
             }
             InterpolatedInput::Retained(models) => {
-                self.project_retained(&models, visual_time as f32)?;
+                if !self.uncapped_presentation {
+                    self.project_retained(&models, visual_time as f32)?;
+                }
                 self.retained
                     .expanded_snapshot(self.renderer.as_deref_mut().unwrap(), visual_time as f32)
             }
