@@ -127,6 +127,7 @@ For a packaged Windows Editor, run `ModuleEngine.exe` from its directory. Choose
 
 ## Contributors and agents
 
+- [Build a change and open a PR](CONTRIBUTING.md)
 - [Repository working rules](../AGENTS.md)
 - [Pick a verification profile](verification.md)
 - [Understand which CI checks run](ci.md)
