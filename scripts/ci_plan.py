@@ -93,10 +93,12 @@ def changed_files(base, head="HEAD"):
     regular = True
     for i in range(0, len(fields), 2):
         old_mode, new_mode, old_blob, new_blob, status = fields[i][1:].split()
-        regular = regular and all(mode in {b"000000", b"100644"} for mode in (old_mode, new_mode))
+        normal = (status in (b"A", b"D", b"M")
+                  and all(mode in {b"000000", b"100644"} for mode in (old_mode, new_mode)))
+        regular = regular and normal
         path = fields[i + 1].decode("utf-8", errors="surrogateescape")
-        changes[path] = ((old_blob.decode("ascii"), new_blob.decode("ascii"))
-                         if old_mode == new_mode == b"100644" and status == b"M" and old_blob != new_blob else None)
+        changes[path] = ((old_blob.decode("ascii") if old_mode == b"100644" else None,
+                          new_blob.decode("ascii") if new_mode == b"100644" else None) if normal else None)
     return changes, regular
 
 
@@ -139,10 +141,20 @@ def read_package_manifest(oid):
     return manifest
 
 
-def derived_pins(changes, policy_paths):
+def packaged_markdown(path, rules):
+    """Markdown on the docs route sealed by the Full backend inventory."""
+    parts = path.split("/")
+    if classify(path, rules) != "docs" or not path.endswith((".md", ".markdown")):
+        return False
+    if path in {"README.md", "README.ru.md", "AGENTS.md"}:
+        return True
+    return parts[0] in {"docs", "examples"} and not {".work", "target", ".git", ".user", ".tools"}.intersection(parts)
+
+
+def derived_pins(changes, policy_paths, document_path_changes):
     """Check the narrow package exception with raw Git blobs from the event diff."""
     manifest_blobs = changes[PACKAGE_MANIFEST]
-    if not manifest_blobs:
+    if not manifest_blobs or None in manifest_blobs:
         return False
     paths = changes.keys() - {PACKAGE_MANIFEST}
     try:
@@ -153,19 +165,26 @@ def derived_pins(changes, policy_paths):
         if paths.intersection(before["files"]) or (
                 "backend_files" not in pin_fields and paths.intersection(before["backend_files"])):
             return False
+        if document_path_changes and before["profile"] != "full":
+            return False
         updated = set()
         for field in pin_fields:
             old_pins, new_pins = before[field], after[field]
-            if old_pins.keys() != new_pins.keys():
+            allowed_keys = document_path_changes if field == "backend_files" else set()
+            if old_pins.keys() ^ new_pins.keys() != allowed_keys:
                 return False
-            changed_pins = {path for path in old_pins if old_pins[path] != new_pins[path]}
-            if changed_pins != paths.intersection(old_pins):
+            keys = old_pins.keys() | new_pins.keys()
+            changed_pins = {path for path in keys if old_pins.get(path) != new_pins.get(path)}
+            if changed_pins != paths.intersection(keys):
                 return False
             for path in changed_pins:
-                blobs = changes[path]
-                # A changed regular blob is required on both sides. The new pin must
-                # match HEAD even if the base pin was stale and needed repair.
-                if not blobs or hashlib.sha256(git_blob(blobs[1])).hexdigest() != new_pins[path]:
+                old_blob, new_blob = changes[path]
+                if (old_blob is None) != (path not in old_pins) or (new_blob is None) != (path not in new_pins):
+                    return False
+                # Verify the committed side of an addition or deletion. For an edit,
+                # a valid new pin may repair a stale pin in the base.
+                blob, pin = (new_blob, new_pins[path]) if new_blob else (old_blob, old_pins[path])
+                if hashlib.sha256(git_blob(blob)).hexdigest() != pin:
                     return False
             updated.update(changed_pins)
         return bool(updated) and policy_paths <= updated
@@ -178,15 +197,21 @@ def plan(base, head="HEAD"):
     base SHA, so a merge group or a push is the union of every change it carries: any code means the full matrix."""
     changes, regular = changed_files(base, head)
     rules = load_rules()
+    document_path_changes = {path for path, blobs in changes.items()
+                      if blobs and None in blobs and packaged_markdown(path, rules)}
     if regular and changes.get(PACKAGE_MANIFEST):
         other_paths = changes.keys() - {PACKAGE_MANIFEST}
         policy_paths = other_paths & POLICY_PATHS
         selected = select(other_paths, regular, rules, policy=bool(policy_paths))
-        if selected["light"] and derived_pins(changes, policy_paths):
+        if selected["light"] and derived_pins(changes, policy_paths, document_path_changes):
             selected["paths"] = sorted(changes)
             selected["reason"] += " with verified package hash updates"
             return selected
-    return select(changes, regular, rules)
+    selected = select(changes, regular, rules)
+    if selected["light"] and document_path_changes and PACKAGE_MANIFEST not in changes:
+        selected.update(route="full", native=True, package=True, light=False, triggers=sorted(document_path_changes),
+                        reason="packaged Markdown added or deleted without its inventory update")
+    return selected
 
 
 def summary(selected, limit=40):
