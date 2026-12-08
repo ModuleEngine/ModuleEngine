@@ -85,9 +85,15 @@ def seal_once(editor_build, player_a, head, out):
     require(sha(editor) == sha(editor_build) and sha(shipped) == sha(player_a), "Changed native artifacts")
     dxc = Path(os.environ["MODULE_ENGINE_DXC"])
     tool_dir = full / "tools/dxc"
-    tool_dir.mkdir(parents=True)
+    # The source archive already carries the DXC notices in this directory.
+    tool_dir.mkdir(parents=True, exist_ok=True)
+    dxc_files = {}
     for name in ("dxc.exe", "dxcompiler.dll", "dxil.dll"):
-        shutil.copy2(dxc.parent / name, tool_dir / name)
+        dependency = dxc.parent / name
+        copied = tool_dir / name
+        shutil.copy2(dependency, copied)
+        dxc_files[name] = sha(copied)
+        require(dxc_files[name] == sha(dependency), f"Different DXC input: {name}")
     for relative, contents in HEADERS.items():
         header = full / relative
         header.parent.mkdir(parents=True, exist_ok=True)
@@ -109,7 +115,7 @@ def seal_once(editor_build, player_a, head, out):
     package = out / "package-a"
     checked(editor, "--export-game", project, package, cwd=full)
     require(sha(package / "Player.exe") == sha(player_a), "Export replaced the compiler A Player")
-    return package, sha(editor), sha(dxc), authored / "post-effect-game.png"
+    return package, sha(editor), dxc_files, authored / "post-effect-game.png"
 
 
 def package_hashes(root, pattern):
@@ -154,7 +160,7 @@ def main():
     second_player = out / "Player-rustc-b.exe"
     shutil.copy2(player_b, second_player)
     require(sha(second_player) == sha(player_b), "The relocated Player B differs from the Cargo output")
-    package, editor_sha256, dxc_sha256, unmodified_game_frame = seal_once(editor, player_a, head, out)
+    package, editor_sha256, dxc_files, unmodified_game_frame = seal_once(editor, player_a, head, out)
     current_pattern = r"\.spirv/v1-[0-9a-f]{64}\.spv"
     sealed_before = package_hashes(package, current_pattern)
     for relative, contents in HEADERS.items():
@@ -190,7 +196,7 @@ def main():
     require(package_hashes(old, old_pattern) == legacy_before, "Legacy package changed")
     require(not unavailable_dxc.exists(), "The DXC denial path stopped being absent")
     write(out / "comparison.json", {
-        "source_sha": head, "target": TARGET, "features": FEATURES, "dxc_sha256_for_export": dxc_sha256,
+        "source_sha": head, "target": TARGET, "features": FEATURES, "dxc_files_for_export": dxc_files,
         "editor_a_sha256": editor_sha256, "tools": read(out / "toolchains.json"),
         "package_a": sealed_before, "legacy_package": legacy_before, "control_a": same_a, "cross_b": cross_b,
         "legacy_control": legacy_control, "legacy_rejection": legacy_rejection,
