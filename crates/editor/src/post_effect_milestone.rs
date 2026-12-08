@@ -54,6 +54,12 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
 
     let author = output.join("verification-project");
     fs::create_dir(&author).map_err(|error| error.to_string())?;
+    let delivery = Delivery {
+        author: &author,
+        backend,
+        compiler: &compiler,
+        output: &output,
+    };
     let author_path = author.join("project.json");
     project::save(&author_path, &editor.document)?;
     install(&fixtures, &author, &a)?;
@@ -80,24 +86,13 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     drop(editor);
     let editor = open(&author_path, &personal)?;
     check_graph(&original, &editor.document, &b1)?;
-    let player = game_package::export(
+    let player_proof = delivery.verify(
         &editor.document,
-        &author,
-        backend,
-        &compiler,
-        &output.join("player-b-v1"),
+        &b1,
+        "player-b-v1",
+        "player-evidence",
+        "b-v1.png",
     )?;
-    let player_proof = verify_player(&player, &output.join("player-evidence"))?;
-    let prebuilt = backend
-        .join("players/ui-vulkan")
-        .join(module_engine_player::package::PLAYER_EXECUTABLE);
-    if player_proof["png_sha256"] != b1_frame || player_proof["exe_sha256"] != hash_file(&prebuilt)?
-    {
-        return Err(
-            "Standalone Player must use the inventoried binary and match the B v1 Game frame"
-                .into(),
-        );
-    }
 
     install(&fixtures, &author, &b2)?;
     drop(editor);
@@ -118,6 +113,10 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     }
     editor.replace_post_effect_package(EFFECT, &b2)?;
     check_graph(&original, &editor.document, &b2)?;
+    save(&mut editor)?;
+    drop(editor);
+    let mut editor = open(&author_path, &personal)?;
+    check_graph(&original, &editor.document, &b2)?;
     let b2_frame = capture(
         &editor.document,
         &author,
@@ -128,6 +127,13 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     if b2_frame == b1_frame || b2_frame == a_frame {
         return Err("B v2 must produce a distinct frame".into());
     }
+    let player_b2 = delivery.verify(
+        &editor.document,
+        &b2,
+        "player-b-v2",
+        "player-b-v2-evidence",
+        "b-v2.png",
+    )?;
     editor.replace_post_effect_package(EFFECT, &b1)?;
     check_graph(&original, &editor.document, &b1)?;
     if capture(
@@ -202,6 +208,17 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     if after != b1_frame {
         return Err("Refusal or reopen changed the accepted B v1 frame".into());
     }
+    let catalog = discover(&author)?;
+    if !catalog.contains(&b1) || !catalog.contains(&b2) {
+        return Err("Both versions must still be installed for the restored export".into());
+    }
+    let player_restored = delivery.verify(
+        &reopened,
+        &b1,
+        "player-b-v1-restored",
+        "player-b-v1-restored-evidence",
+        "b-v1-after-refusal.png",
+    )?;
     fs::write(output.join("project-before-refusal.json"), bytes_before)
         .map_err(|error| error.to_string())?;
     fs::copy(&author_path, output.join("project-after-refusal.json"))
@@ -212,12 +229,93 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
         serde_json::to_vec_pretty(&json!({
             "legacy_reopened_sha256":round_trip,"a_sha256":a_frame,"b_v1_sha256":b1_frame,
             "b_v2_sha256":b2_frame,"player":player_proof,"invalid_input":rejection,
+            "player_b_v2":player_b2,"player_b_v1_restored":player_restored,
             "invalid_abi":abi_rejection,"invalid_shader":shader_rejection,"saved_project_sha256":hash_file(&author_path)?,
             "demo_project_sha256":hash_file(&demo_path)?
         }))
         .map_err(|error| error.to_string())?,
     )
     .map_err(|error| error.to_string())
+}
+
+struct Delivery<'a> {
+    author: &'a Path,
+    backend: &'a Path,
+    compiler: &'a Path,
+    output: &'a Path,
+}
+
+impl Delivery<'_> {
+    fn verify(
+        &self,
+        document: &GraphDocument,
+        selected: &PackageId,
+        package_dir: &str,
+        evidence_dir: &str,
+        game_frame: &str,
+    ) -> Result<serde_json::Value, String> {
+        let package = game_package::export(
+            document,
+            self.author,
+            self.backend,
+            self.compiler,
+            &self.output.join(package_dir),
+        )?;
+        let sealed = game_package::validate_package(&package)?;
+        let sealed_graph = graph(&sealed)?;
+        if graph(document)? != sealed_graph {
+            return Err(format!(
+                "{selected}: export changed the active Vulkan graph"
+            ));
+        }
+        let effect = sealed_graph
+            .nodes
+            .iter()
+            .find(|node| node.id == EFFECT)
+            .ok_or("The packaged effect was removed")?;
+        if binding(effect).as_ref() != Some(selected) {
+            return Err(format!(
+                "{selected}: export changed the selected package version"
+            ));
+        }
+        let source_id = effect.params["source_id"]
+            .as_str()
+            .ok_or("The packaged effect has no HLSL source ID")?;
+        let shader_path = self
+            .author
+            .join(PACKAGES)
+            .join(&selected.id)
+            .join(&selected.version)
+            .join("effect.hlsl");
+        let expected_source =
+            fs::read_to_string(&shader_path).map_err(|error| error.to_string())?;
+        if sealed.shader_sources.len() != 1
+            || sealed.shader_sources.get(source_id) != Some(&expected_source)
+        {
+            return Err(format!(
+                "{selected}: the fixture must ship only the selected HLSL"
+            ));
+        }
+
+        let evidence = self.output.join(evidence_dir);
+        let mut proof = verify_player(&package, &evidence)?;
+        let prebuilt = self
+            .backend
+            .join("players/ui-vulkan")
+            .join(module_engine_player::package::PLAYER_EXECUTABLE);
+        if proof["exe_sha256"] != hash_file(&prebuilt)?
+            || fs::read(evidence.join("player-frame.png")).map_err(|error| error.to_string())?
+                != fs::read(self.output.join(game_frame)).map_err(|error| error.to_string())?
+        {
+            return Err(format!(
+                "{selected}: standalone Player must use the inventoried binary and match the Game frame"
+            ));
+        }
+        proof["package"] = json!({"id": selected.id, "version": selected.version});
+        proof["shader_sha256"] = json!(hash_file(&shader_path)?);
+        proof["sealed_project_sha256"] = json!(hash_file(&package.join("project.json"))?);
+        Ok(proof)
+    }
 }
 
 fn install_fixture(author: &Path, key: &PackageId, abi: &str, source: &str) -> Result<(), String> {
