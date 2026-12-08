@@ -1,13 +1,15 @@
 # 0.4.2 — physical image resolution and native pane movement
 
-[English](release-042-verification.md) | [Русский](ru/release-042-verification.md) | [Scope](release-042-plan.md) | [Owner checks](product-roadmap-checks.md)
+[English](release-042-verification.md) | [Русский](../ru/archive/release-042-verification.md) | [Scope](release-042-plan.md) | [Owner checks](../product-roadmap-checks.md)
+
+> **Historical report.** [Current engine status](../current-status.md).
 
 <a id="owner-acceptance-20261117"></a>
 
 ## Owner acceptance — 17 November 2026
 
 Manual acceptance found the tested behavior and appearance satisfactory. An earlier manual check found that visible jitter had disappeared. **Product milestone 0.4.2 is
-accepted and closed.** The next planned milestone is [0.5](product-roadmap.md#compose),
+accepted and closed.** The next planned milestone is [0.5](../product-roadmap.md#compose),
 with a separate brief before implementation. Implementation of 0.5 has not started.
 
 Accepted delivery: final03 Full (`outputs/ui-density-042/final03/launch-full.cmd`, local artifact, unavailable in the repository) and Team (`outputs/ui-density-042/final03/launch-team.cmd`, local artifact, unavailable in the repository).

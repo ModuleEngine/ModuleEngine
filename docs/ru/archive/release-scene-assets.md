@@ -1,10 +1,12 @@
 # Scene, Assets и отзывчивое редактирование
 
-[English](../release-scene-assets.md) | [Русский](release-scene-assets.md) | [Документация](README.md)
+[English](../../archive/release-scene-assets.md) | [Русский](release-scene-assets.md) | [Документация](../README.md)
+
+> **Архивный отчёт.** [Текущее состояние движка](../current-status.md).
 
 Этап добавляет общий авторский контекст **Scene / Hierarchy / Inspector / Assets**. **Game** использует отдельную копию проекта для Play. Прежний демонстрационный runtime остаётся в Engine.
 
-![Проверенное нативное окно Scene и Assets](../media/editor-scene-assets.png)
+![Проверенное нативное окно Scene и Assets](../../media/editor-scene-assets.png)
 
 ## Поведение
 
@@ -16,7 +18,7 @@
 - Старые личные раскладки мигрируют; расположение окон и камеры сохраняются отдельно от игры.
 - Открытый заранее Game получает актуальную авторскую сцену перед Play. Pause сохраняет игровую копию; Stop возвращает авторское состояние.
 
-Назначение файлов, правила API и действия пользователя описаны в [Scene и Assets](scene-assets.md), [контракте ресурсов](asset-workspace-api.md) и [истории](history-assets.md).
+Назначение файлов, правила API и действия пользователя описаны в [Scene и Assets](../scene-assets.md), [контракте ресурсов](../asset-workspace-api.md) и [истории](../history-assets.md).
 
 ## Исправление задержки
 
@@ -43,7 +45,7 @@
 
 В каждом случае подтверждены сохранённые кеш модели и compiled Custom slot, 122 применённых обновления Transform (включая начало/завершение), одна запись Undo и рабочий Undo/Redo. Замер не включает остальные окна редактора и вывод на монитор; он не равен измеренной частоте кадров всего приложения.
 
-Все 230 unit-тестов прошли. `cargo clippy --workspace --all-targets -- -D warnings` и проверка rustdoc прошли. CLI-проверка подтвердила доступ к Engine в Full, отсутствие этого доступа в Team и реальный рендер ID-модели в Player из готовых workers/SPIR-V без вызова компилятора. Отдельный тест проверяет правки сцены при уже открытом Game, Play/Pause/Stop и явное обновление кеша ресурсов. Исходный `game-project.json` остался побайтово прежним. Полные численные результаты: [scene-assets-report.json](../media/scene-assets-report.json).
+Все 230 unit-тестов прошли. `cargo clippy --workspace --all-targets -- -D warnings` и проверка rustdoc прошли. CLI-проверка подтвердила доступ к Engine в Full, отсутствие этого доступа в Team и реальный рендер ID-модели в Player из готовых workers/SPIR-V без вызова компилятора. Отдельный тест проверяет правки сцены при уже открытом Game, Play/Pause/Stop и явное обновление кеша ресурсов. Исходный `game-project.json` остался побайтово прежним. Полные численные результаты: [scene-assets-report.json](../../media/scene-assets-report.json).
 
 ## Границы этапа
 

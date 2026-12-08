@@ -1,6 +1,8 @@
 # Engine assessment from G1
 
-[English](g1-engine-assessment.md) | [Русский](ru/g1-engine-assessment.md) | [Documentation](README.md)
+[English](g1-engine-assessment.md) | [Русский](../ru/archive/g1-engine-assessment.md) | [Documentation](../README.md)
+
+> **Historical report.** [Current engine status](../current-status.md).
 
 G1 demonstrates a useful source-built modular boundary: a separate game package
 supplies rules, content, UI, tools and service requests through shared contracts.
@@ -141,4 +143,4 @@ budgets. Static registration/rebuilding, coarse camera/presentation ownership,
 full-document tool edits and limited geometry contracts above remain practical
 friction; G1 did not remove them by becoming playable. No universal scheduler,
 networking, mobile port or binary-plugin subsystem starts implicitly. See the
-[roadmap](portfolio-roadmap.md).
+[roadmap](../portfolio-roadmap.md).

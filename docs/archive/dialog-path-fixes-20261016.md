@@ -2,7 +2,9 @@
 
 # System dialog paths and the Save As transaction
 
-[English](dialog-path-fixes-20261016.md) | [Русский](ru/dialog-path-fixes-20261016.md) | [Documentation](README.md)
+[English](dialog-path-fixes-20261016.md) | [Русский](../ru/archive/dialog-path-fixes-20261016.md) | [Documentation](../README.md)
+
+> **Historical snapshot dated 2026-10-16.** [Current engine status](../current-status.md).
 
 Work began from `f9cff695229e78382e1e0b16177c310c6df0478f` on branch `codex/dialog-path-hints`. User changes to `game-project-v4.json` are excluded from the fix. Working data, layouts and the three previous EXEs are checked against the original SHA-256 hashes in `outputs/dialog-path-fixes-f9cff69/stage0-baseline.json`.
 

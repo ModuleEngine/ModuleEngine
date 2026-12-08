@@ -1,6 +1,8 @@
 # Area host parity verification
 
-[English](release-042-area-hosts-verification.md) | [Русский](ru/release-042-area-hosts-verification.md) | [Documentation](README.md)
+[English](release-042-area-hosts-verification.md) | [Русский](../ru/archive/release-042-area-hosts-verification.md) | [Documentation](../README.md)
+
+> **Historical report.** [Current engine status](../current-status.md).
 
 Implemented scope: a floating native host contains its own Area tree. The same
 menu, recursive renderer and leaf operations serve main and floating hosts.

@@ -1,6 +1,8 @@
 # 0.4.2 follow-up — SSAO self-occlusion, fringe and stepped shading
 
-[English](release-042-ssao-verification.md) | [Русский](ru/release-042-ssao-verification.md) | [GPU contract](gpu-hlsl.md) | [Previous candidate](release-042-verification.md)
+[English](release-042-ssao-verification.md) | [Русский](../ru/archive/release-042-ssao-verification.md) | [GPU contract](../gpu-hlsl.md) | [Previous candidate](release-042-verification.md)
+
+> **Historical report.** [Current engine status](../current-status.md).
 
 The owner's close-up showed a fringe along the white bars and broad horizontal brightness steps on the ground. These static artifacts reproduce with FXAA disabled. Their demonstrated cause is the built-in SSAO pass; this is separate from the unconfirmed temporal-trail report.
 
@@ -12,7 +14,7 @@ The corrected pass reconstructs camera-relative world positions using the existi
 
 ## Regression and evidence
 
-The new [`ssao_check` example](../crates/render-vulkan/examples/ssao_check.rs) compares actual GPU frames with AO enabled versus bypass, on identical scenes/cameras, with FXAA disabled. An isolated flat plane must be pixel-identical to bypass; a distant floating cube must not cast screen-space contact shading on it; a touching cube must still darken the contact. These expectations do not duplicate the AO algorithm.
+The new [`ssao_check` example](../../crates/render-vulkan/examples/ssao_check.rs) compares actual GPU frames with AO enabled versus bypass, on identical scenes/cameras, with FXAA disabled. An isolated flat plane must be pixel-identical to bypass; a distant floating cube must not cast screen-space contact shading on it; a touching cube must still darken the contact. These expectations do not duplicate the AO algorithm.
 
 | Case, each in Forward and Deferred | Original shader | Corrected shader |
 | --- | --- | --- |

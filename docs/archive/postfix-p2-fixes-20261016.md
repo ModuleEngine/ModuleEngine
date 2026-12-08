@@ -2,7 +2,9 @@
 
 # Four additional P2 findings after review 17fb340
 
-[English](postfix-p2-fixes-20261016.md) | [Русский](ru/postfix-p2-fixes-20261016.md) | [Documentation](README.md)
+[English](postfix-p2-fixes-20261016.md) | [Русский](../ru/archive/postfix-p2-fixes-20261016.md) | [Documentation](../README.md)
+
+> **Historical snapshot dated 2026-10-16.** [Current engine status](../current-status.md).
 
 Work is performed on branch `codex/postfix-p2-review-fixes` from `17fb340f29be6cf96563948b5a6c2a57c4e4efaf`. The tracked tree was clean before changes. The original report and its reproductions are preserved in `outputs/independent-audit/postfix-review-17fb340/`; new results are stored separately in `outputs/postfix-p2-fixes-17fb340/`.
 

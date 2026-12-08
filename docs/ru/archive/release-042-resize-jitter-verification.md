@@ -1,6 +1,8 @@
 # Проверка обратной связи размеров нативных окон
 
-[English](../release-042-resize-jitter-verification.md) | [Русский](release-042-resize-jitter-verification.md) | [Документация](README.md)
+[English](../../archive/release-042-resize-jitter-verification.md) | [Русский](release-042-resize-jitter-verification.md) | [Документация](../README.md)
+
+> **Архивный отчёт.** [Текущее состояние движка](../current-status.md).
 
 Владелец записал чередование ширины803/805 физических пикселей в текущем Full
 с исходным значком: неизменные начало(797,156) и высота803px. Двенадцать

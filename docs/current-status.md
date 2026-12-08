@@ -42,7 +42,7 @@ Editor and Player use the shared Vulkan shell. The root and detached windows pre
 - **System access.** ARPG, Rapier and Puzzle declare their ECS access at registration. An opt-in verification build checks bound write ports and component writes inside each system node and rolls back a rejected tick. [Execution contract](module-execution.md#system-access).
 - **Post-effect packages.** A verified Full Editor can replace a compatible HDR color compute pass in place with an exact asset-folder version. The authored shader snapshot follows the Vulkan export path into Player. [Post-effect contract](gpu-hlsl.md#post-effect-packages).
 - **Stock Vulkan passes.** Build-time JSON manifests supply pass registration, plan preparation and the runtime roles for renderer-owned shader conventions. Full and Team inventory the manifests, and Player embeds them. [Render contract](gpu-hlsl.md#редактирование-в-engine).
-- **Delivery.** Installed renderers declare the shader cache, baked textures and tools used in export. Host resolves the installed `script.runtime@1` provider for scheduled Custom, Player packages the selected workers, and the Windows Release Editor shipped in Team uses reproducible linking. Player uses built game logic and SPIR-V. Crate Garden has ten levels and a Windows acceptance record on the reference machine. Two Arenas is the technical ARPG example. See the [Crate Garden receipt](g1-verification-20261101.md), [game authoring](editor-game.md) and [Player](player.md). On Windows, Custom program reuse checks the default Cargo configuration under an absolute user profile. [Custom program store](custom-program-store.md)
+- **Delivery.** Installed renderers declare the shader cache, baked textures and tools used in export. Host resolves the installed `script.runtime@1` provider for scheduled Custom, Player packages the selected workers, and the Windows Release Editor shipped in Team uses reproducible linking. Player uses built game logic and SPIR-V. Crate Garden has ten levels and a Windows acceptance record on the reference machine. Two Arenas is the technical ARPG example. See the [Crate Garden receipt](archive/g1-verification-20261101.md), [game authoring](editor-game.md) and [Player](player.md). On Windows, Custom program reuse checks the default Cargo configuration under an absolute user profile. [Custom program store](custom-program-store.md)
 
 <a id="открыто-и-не-подтверждено"></a>
 
@@ -54,7 +54,7 @@ The rebuild roadmap records planned renderer, editor, physics/audio and animatio
 
 ## Choosing evidence
 
-Use the source SHA, artifact hashes, target, features and limits in each receipt. The [status archive](status-archive.md) preserves the dated historical reports and original paths of local evidence.
+Use the source SHA, artifact hashes, target, features and limits in each receipt. The [status archive](archive/status-archive.md) preserves the dated historical reports and original paths of local evidence.
 
 <a id="маршруты-проверок"></a>
 

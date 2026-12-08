@@ -2,7 +2,9 @@
 
 # UI stage: menus and project workflow
 
-[English](release-ui.md) | [Русский](ru/release-ui.md) | [Documentation](README.md)
+[English](release-ui.md) | [Русский](../ru/archive/release-ui.md) | [Documentation](../README.md)
+
+> **Historical report.** [Current engine status](../current-status.md).
 
 This stage combines existing engine capabilities into an editor workflow: create a game, open a file, import an asset, save a copy, and build Player. Engine architecture and the authored game remain separate.
 
@@ -17,7 +19,7 @@ From `E:\ModuleEngine`:
 .\outputs\ModuleEngine.exe game-project.json
 ~~~
 
-The guide describing commands and the sequence of actions is [editor-workflow.md](editor-workflow.md). Working with objects and prefabs is covered in [editor-game.md](editor-game.md).
+The guide describing commands and the sequence of actions is [editor-workflow.md](../editor-workflow.md). Working with objects and prefabs is covered in [editor-game.md](../editor-game.md).
 
 <a id="что-реализовано"></a>
 
@@ -34,11 +36,11 @@ The guide describing commands and the sequence of actions is [editor-workflow.md
 
 File in the native editor:
 
-![Open File menu in ModuleEngine](media/editor-file-menu.png)
+![Open File menu in ModuleEngine](../media/editor-file-menu.png)
 
 Windows in the native editor:
 
-![Open Windows menu in ModuleEngine](media/editor-windows-menu.png)
+![Open Windows menu in ModuleEngine](../media/editor-windows-menu.png)
 
 Save As transfers authored data, prefabs, disabled fields, and the entire `assets/` library with declared dependencies. Confirmed JSON replacement retains exact metadata backups; conflicting assets are not overwritten. The new JSON receives its own binding to the installed Engine.
 

@@ -2,11 +2,13 @@
 
 # Desktop stalls when launching ModuleEngine — 15.10.2026
 
-[English](desktop-stalls-20261015.md) | [Русский](ru/desktop-stalls-20261015.md) | [Documentation](README.md)
+[English](desktop-stalls-20261015.md) | [Русский](../ru/archive/desktop-stalls-20261015.md) | [Documentation](../README.md)
+
+> **Historical snapshot dated 2026-10-15.** [Current engine status](../current-status.md).
 
 The cause was localized to the OpenGL/Glow window presentation path: the Windows DWM composition thread spends almost an entire core searching for a DX BLT event inside `OpenDxBltEvent`. Switching the GUI to WGPU/DX12 eliminates reproduction of multi-second stalls in primary desktop updates in a controlled comparison. Gameplay ECS, Host, and Vulkan were unchanged.
 
-Branch: `codex/fix-dwm-desktop-stalls`; original HEAD: `4cee54d40469afd9d59bb101d67af0a2176e5ece`. Implementation commit: `c714e9e7521d3203c86dd2b9c7e0574099cfa2bf`; the report and source inventory were saved in the following commit. Compact numerical evidence: [desktop-stalls-20261015.json](evidence/desktop-stalls-20261015.json).
+Branch: `codex/fix-dwm-desktop-stalls`; original HEAD: `4cee54d40469afd9d59bb101d67af0a2176e5ece`. Implementation commit: `c714e9e7521d3203c86dd2b9c7e0574099cfa2bf`; the report and source inventory were saved in the following commit. Compact numerical evidence: [desktop-stalls-20261015.json](../evidence/desktop-stalls-20261015.json).
 
 <a id="причина-и-границы-установленного"></a>
 
@@ -36,7 +38,7 @@ An empty eframe window without a project, GameHost, or Vulkan reproduced the pro
 
 `E:\ModuleEngine\crates\player\src\ui.rs` set the shared Editor/Player policy in the October snapshot: Windows GUI defaults to WGPU, explicitly selecting DX12. `MODULE_ENGINE_GUI_BACKEND=glow` remains available for diagnostics. The initialized adapter is recorded separately from the requested backend. Editor integration: `E:\ModuleEngine\crates\editor\src\main.rs`; reference empty window: `E:\ModuleEngine\crates\editor\examples\desktop_presentation_probe.rs`. Dependencies were updated in `Cargo.toml`/`Cargo.lock`.
 
-Editor supports native screenshots through `MODULE_ENGINE_UI_SCREENSHOT_TO` (`crates/editor/src/ui_capture.rs`), retaining WGPU. In this report's 15 October 2026 source snapshot, the legacy `EFRAME_SCREENSHOT_TO` selected Glow when no backend was specified and rejected explicitly selected WGPU. That automatic selection is historical: the current Windows/Linux GUI retains WGPU unless `MODULE_ENGINE_GUI_BACKEND=glow` is explicitly requested; otherwise legacy capture returns an error. See the [current GUI and capture policy](linux-support.md). Remove both screenshot variables for ordinary launch.
+Editor supports native screenshots through `MODULE_ENGINE_UI_SCREENSHOT_TO` (`crates/editor/src/ui_capture.rs`), retaining WGPU. In this report's 15 October 2026 source snapshot, the legacy `EFRAME_SCREENSHOT_TO` selected Glow when no backend was specified and rejected explicitly selected WGPU. That automatic selection is historical: the current Windows/Linux GUI retains WGPU unless `MODULE_ENGINE_GUI_BACKEND=glow` is explicitly requested; otherwise legacy capture returns an error. See the [current GUI and capture policy](../linux-support.md). Remove both screenshot variables for ordinary launch.
 
 A/B ran sequentially with one Release EXE, using the same project, layout, observer settings, and RTX 4080 SUPER primary monitor at 3440×1440. Open intervals were defined by QPC from resume to the close request. Desktop Duplication retained metadata only, without the observer application reading/copying pixels.
 

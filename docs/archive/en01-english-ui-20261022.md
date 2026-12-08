@@ -1,6 +1,8 @@
 # EN-01: English engine-owned interface and messages
 
-[English](en01-english-ui-20261022.md) | [Русский](ru/en01-english-ui-20261022.md) | [Documentation](README.md)
+[English](en01-english-ui-20261022.md) | [Русский](../ru/archive/en01-english-ui-20261022.md) | [Documentation](../README.md)
+
+> **Historical snapshot dated 2026-10-22.** [Current engine status](../current-status.md).
 
 Status, 22 October 2026: the engine-owned Editor/Host/renderer messages are English, with public English documentation and complete Russian counterparts. Implementation and applicable checks pass within the scope below, including the source05 correction of the Custom toolbar overlap found during native image review. Source-bound final acceptance is governed by the external review. Historical P0 results retain their original sources and artifacts.
 

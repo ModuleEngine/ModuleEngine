@@ -1,6 +1,8 @@
 # Editor window icon verification
 
-[English](release-042-window-icon-verification.md) | [Русский](ru/release-042-window-icon-verification.md) | [Documentation](README.md)
+[English](release-042-window-icon-verification.md) | [Русский](../ru/archive/release-042-window-icon-verification.md) | [Documentation](../README.md)
+
+> **Historical report.** [Current engine status](../current-status.md).
 
 The [area-host delivery](release-042-area-hosts-verification.md) left the running Editor without its expected window and taskbar icon. A temporary cube design was removed.
 The original installed ICO is copied byte-for-byte to

@@ -1,10 +1,12 @@
 # Зависания рабочего стола при запуске ModuleEngine — 15.10.2026
 
-[English](../desktop-stalls-20261015.md) | [Русский](desktop-stalls-20261015.md) | [Документация](README.md)
+[English](../../archive/desktop-stalls-20261015.md) | [Русский](desktop-stalls-20261015.md) | [Документация](../README.md)
+
+> **Архивный снимок от 2026-10-15.** [Текущее состояние движка](../current-status.md).
 
 Причина локализована в пути показа окна OpenGL/Glow: поток композиции Windows DWM тратит почти целое ядро на поиск события DX BLT внутри `OpenDxBltEvent`. Изменение GUI на WGPU/DX12 устраняет воспроизведение секундных остановок обновления основного рабочего стола в контролируемом сравнении. Игровые ECS, Host и Vulkan не менялись.
 
-Ветка: `codex/fix-dwm-desktop-stalls`; исходный HEAD: `4cee54d40469afd9d59bb101d67af0a2176e5ece`. Commit реализации: `c714e9e7521d3203c86dd2b9c7e0574099cfa2bf`; отчёт и source inventory сохранены следующим commit. Компактные числовые доказательства: [desktop-stalls-20261015.json](../evidence/desktop-stalls-20261015.json).
+Ветка: `codex/fix-dwm-desktop-stalls`; исходный HEAD: `4cee54d40469afd9d59bb101d67af0a2176e5ece`. Commit реализации: `c714e9e7521d3203c86dd2b9c7e0574099cfa2bf`; отчёт и source inventory сохранены следующим commit. Компактные числовые доказательства: [desktop-stalls-20261015.json](../../evidence/desktop-stalls-20261015.json).
 
 ## Причина и границы установленного
 
@@ -30,7 +32,7 @@ NtQueryDirectoryObject → OpenDxBltEvent
 
 `E:\ModuleEngine\crates\player\src\ui.rs` в исследованной версии задавал общую политику Editor/Player: Windows GUI по умолчанию использует WGPU, с явным выбором DX12. `MODULE_ENGINE_GUI_BACKEND=glow` оставлен для диагностики. Инициализированный адаптер записывается отдельно от запрошенного backend. Подключение Editor: `E:\ModuleEngine\crates\editor\src\main.rs`; контрольное пустое окно: `E:\ModuleEngine\crates\editor\examples\desktop_presentation_probe.rs`. Зависимости обновлены в `Cargo.toml`/`Cargo.lock`.
 
-Нативные снимки Editor поддерживает через `MODULE_ENGINE_UI_SCREENSHOT_TO` (`crates/editor/src/ui_capture.rs`), сохраняя WGPU. В исходном снимке этого отчёта от 15 октября 2026 года старый `EFRAME_SCREENSHOT_TO` выбирал Glow при неуказанном backend и отклонял явно выбранный WGPU. Такой автоматический выбор относится к истории: текущий GUI Windows/Linux сохраняет WGPU, если явно не запрошен `MODULE_ENGINE_GUI_BACKEND=glow`; иначе старый захват возвращает ошибку. См. [текущую политику GUI и захвата](linux-support.md). Для обычного запуска обе переменные захвата должны отсутствовать.
+Нативные снимки Editor поддерживает через `MODULE_ENGINE_UI_SCREENSHOT_TO` (`crates/editor/src/ui_capture.rs`), сохраняя WGPU. В исходном снимке этого отчёта от 15 октября 2026 года старый `EFRAME_SCREENSHOT_TO` выбирал Glow при неуказанном backend и отклонял явно выбранный WGPU. Такой автоматический выбор относится к истории: текущий GUI Windows/Linux сохраняет WGPU, если явно не запрошен `MODULE_ENGINE_GUI_BACKEND=glow`; иначе старый захват возвращает ошибку. См. [текущую политику GUI и захвата](../linux-support.md). Для обычного запуска обе переменные захвата должны отсутствовать.
 
 A/B выполнялся последовательно одним Release EXE, с одинаковыми проектом, layout, настройками observer и основным монитором RTX 4080 SUPER, 3440×1440. Границы открытия определены QPC от resume до запроса закрытия. Desktop Duplication сохранял только метаданные, без чтения/копирования пикселей приложением observer.
 

@@ -1,6 +1,8 @@
 # P0 stabilization — 17 October 2026
 
-[English](p0-stabilization-20261017.md) | [Русский](ru/p0-stabilization-20261017.md)
+[English](p0-stabilization-20261017.md) | [Русский](../ru/archive/p0-stabilization-20261017.md)
+
+> **Historical snapshot dated 2026-10-17.** [Current engine status](../current-status.md).
 
 **P0 is accepted within the documented scope.** The unchanged Windows ARPG native and target-cold gates pass on the Scene-corrected runtime. Applicable Windows/Linux functional, native/package and targeted regression evidence is recorded below. Foreground Move/Rotate/Scale are observed and saved; unexercised input and platform limits remain explicit.
 

@@ -1,6 +1,8 @@
 # Проверка значка окон Editor
 
-[English](../release-042-window-icon-verification.md) | [Русский](release-042-window-icon-verification.md) | [Документация](README.md)
+[English](../../archive/release-042-window-icon-verification.md) | [Русский](release-042-window-icon-verification.md) | [Документация](../README.md)
+
+> **Архивный отчёт.** [Текущее состояние движка](../current-status.md).
 
 После [поставки хостов областей](release-042-area-hosts-verification.md) у запущенного Editor отсутствовал штатный значок окна и панели задач. Временный значок в виде куба удалён. Исходный установленный ICO побайтно скопирован в
 `crates/editor/assets/editor.ico`; SHA-256

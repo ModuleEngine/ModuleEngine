@@ -6,7 +6,7 @@ ModuleEngine is a modular Rust engine with a native editor and a standalone Play
 
 See [Modularity today](docs/modularity.md) to find which implementations you can install from a folder or select in an existing build.
 
-The [Cargo build version](Cargo.toml) is `0.4.0`. The owner closed milestone 0.4.2 and made the [R engine rebuild](docs/product-roadmap.md#rebuild) the current priority. R1.8 completed the Bevy ECS storage change and R2.4 established the stock GPU culling path. See [current status](docs/current-status.md) for the implemented scope and verification limits, and the [archive](docs/status-archive.md) for earlier reports.
+The [Cargo build version](Cargo.toml) is `0.4.0`. The owner closed milestone 0.4.2 and made the [R engine rebuild](docs/product-roadmap.md#rebuild) the current priority. R1.8 completed the Bevy ECS storage change and R2.4 established the stock GPU culling path. See [current status](docs/current-status.md) for the implemented scope and verification limits, and the [archive](docs/archive/status-archive.md) for earlier reports.
 
 ![Scene, Hierarchy, Inspector, and Assets in the editor](docs/media/editor-scene-assets.png)
 

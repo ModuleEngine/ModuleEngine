@@ -1,9 +1,11 @@
 # Native editor UI rollout — stage 2A
 
-[English](editor-ui-rollout.md) | [Русский](ru/editor-ui-rollout.md) | [Documentation](README.md)
+[English](editor-ui-rollout.md) | [Русский](../ru/archive/editor-ui-rollout.md) | [Documentation](../README.md)
+
+> **Historical report.** [Current engine status](../current-status.md).
 
 The native UI implementation requested on 15 November 2026 is delivered. The
-18 tasks of [stage 2A](editor-clarity-plan.md#stage-2a) have working routes and
+18 tasks of [stage 2A](../editor-clarity-plan.md#stage-2a) have working routes and
 bounded Windows/WSLg verification. **This is not full physical DPI, foreground
 input or new Player performance certification.** Those limits are explicit below.
 Stages 3/5/6 retain their rendering/configuration/map semantics; G2 is not started.
@@ -160,13 +162,13 @@ keyboard/mouse-to-display QA remain unverified. Logical scaling and pure focus/
 Cancel/input contracts have separate checks and are not substituted for them.
 Linux native audio/file pickers and hardware Linux retain their existing limits.
 The early authored-project Scene capture records preparation, not ready geometry.
-The [72-row matrix](editor-ui-coverage.json) records 68 implemented current
+The [72-row matrix](../editor-ui-coverage.json) records 68 implemented current
 surfaces, three explicitly deferred V02/V10/D11 routes and P22's registration
 contract. It does not claim 72 bespoke windows or every native state certified.
 
 ## Scene storage and Hierarchy follow-up
 
-The subsequent [scene-file implementation](scene-files.md) replaces the old
+The subsequent [scene-file implementation](../scene-files.md) replaces the old
 Hierarchy button stack, introduces mutable scene sources and adds D13/D14.
 The original stage2A matrix had 72 entries; the current catalogue has 74.
 Its verification remains bound to its original snapshot, while the follow-up

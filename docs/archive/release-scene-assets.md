@@ -2,11 +2,13 @@
 
 # Scene, Assets, and responsive editing
 
-[English](release-scene-assets.md) | [Русский](ru/release-scene-assets.md) | [Documentation](README.md)
+[English](release-scene-assets.md) | [Русский](../ru/archive/release-scene-assets.md) | [Documentation](../README.md)
+
+> **Historical report.** [Current engine status](../current-status.md).
 
 This stage adds a shared authoring context for **Scene / Hierarchy / Inspector / Assets**. **Game** uses a separate project copy for Play. The previous demonstration runtime remains in Engine.
 
-![Verified native Scene and Assets window](media/editor-scene-assets.png)
+![Verified native Scene and Assets window](../media/editor-scene-assets.png)
 
 <a id="поведение"></a>
 
@@ -20,7 +22,7 @@ This stage adds a shared authoring context for **Scene / Hierarchy / Inspector /
 - Old personal layouts migrate; window placement and cameras are saved separately from the game.
 - A Game window opened earlier receives the current authored scene before Play. Pause preserves the game copy; Stop restores authored state.
 
-File purposes, API rules, and user actions are described in [Scene and Assets](scene-assets.md), the [asset contract](asset-workspace-api.md), and [history](history-assets.md).
+File purposes, API rules, and user actions are described in [Scene and Assets](../scene-assets.md), the [asset contract](../asset-workspace-api.md), and [history](../history-assets.md).
 
 <a id="исправление-задержки"></a>
 
@@ -51,7 +53,7 @@ Verified on this PC, Vulkan / NVIDIA GeForce RTX 4080 SUPER, authoring viewport 
 
 Each case confirmed a retained model cache and compiled Custom slot, 122 applied Transform updates (including start/end), one Undo entry, and working Undo/Redo. The measurement excludes other editor windows and monitor output; it is not a measured frame rate for the whole application.
 
-All 230 unit tests passed. `cargo clippy --workspace --all-targets -- -D warnings` and the rustdoc check passed. The CLI check confirmed Engine access in Full, no such access in Team, and actual rendering of an ID-referenced model in Player from ready-made workers/SPIR-V without invoking a compiler. A separate test checks scene edits with Game already open, Play/Pause/Stop, and explicit asset-cache refresh. The source `game-project.json` remained byte-for-byte unchanged. Full numerical results: [scene-assets-report.json](media/scene-assets-report.json).
+All 230 unit tests passed. `cargo clippy --workspace --all-targets -- -D warnings` and the rustdoc check passed. The CLI check confirmed Engine access in Full, no such access in Team, and actual rendering of an ID-referenced model in Player from ready-made workers/SPIR-V without invoking a compiler. A separate test checks scene edits with Game already open, Play/Pause/Stop, and explicit asset-cache refresh. The source `game-project.json` remained byte-for-byte unchanged. Full numerical results: [scene-assets-report.json](../media/scene-assets-report.json).
 
 <a id="границы-этапа"></a>
 

@@ -1,6 +1,8 @@
 # 0.4.1 follow-up — compact settings and the game menu
 
-[English](release-041-menu-verification.md) | [Русский](ru/release-041-menu-verification.md) | [Brief](release-041-plan.md#player-settings) | [Settings contract](settings.md#player-menu-preferences)
+[English](release-041-menu-verification.md) | [Русский](../ru/archive/release-041-menu-verification.md) | [Brief](release-041-plan.md#player-settings) | [Settings contract](../settings.md#player-menu-preferences)
+
+> **Historical report.** [Current engine status](../current-status.md).
 
 Engineering record, 16 November 2026: the scoped implementation and checks below pass. The source-bound independent conclusion is recorded separately; human usability acceptance remains open. The preceding [rendering-control delivery](release-041-verification.md) is preserved separately.
 
@@ -8,7 +10,7 @@ Engineering record, 16 November 2026: the scoped implementation and checks below
 
 Project Settings has section navigation, label/value rows, help on request and collapsed conditions. Wide panes put sections on the left; narrow panes retain keyboard access. Idle explanatory paragraphs have been removed. Unsaved changes, preparation and actionable errors retain concise feedback; the existing immediate commit has no additional Apply step.
 
-Custom Rust can read a permitted setting by stable ID, enumerate option IDs and labels, inspect the effective selection and request another option. The game emits its own panel and Choice descriptions; the same native adapter draws them in Player and the Editor Game viewport. The sample binds `antialiasing` through `custom_sources["settings-menu"]`. Its script contains no renderer pass ID or duplicate list of FXAA/Off commands. See the [API and complete example](custom-rust.md#script-settings-menu).
+Custom Rust can read a permitted setting by stable ID, enumerate option IDs and labels, inspect the effective selection and request another option. The game emits its own panel and Choice descriptions; the same native adapter draws them in Player and the Editor Game viewport. The sample binds `antialiasing` through `custom_sources["settings-menu"]`. Its script contains no renderer pass ID or duplicate list of FXAA/Off commands. See the [API and complete example](../custom-rust.md#script-settings-menu).
 
 The optional `game.player_preferences.namespace` supplies a stable game identity. A valid local choice overrides raw runtime controls and Project conditions/defaults for that group. Untouched groups retain existing behavior. Only unambiguous, complete, exclusive parameter/enabled presets are bindable; removed or unsupported settings hide their controls. Ambiguous effective controls are reported as Runtime controlled.
 

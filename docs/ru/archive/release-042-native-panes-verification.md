@@ -1,6 +1,8 @@
 # 0.4.2 — заголовки отдельных панелей и закрытие экземпляра
 
-[English](../release-042-native-panes-verification.md) | [Русский](release-042-native-panes-verification.md) | [Документация](README.md)
+[English](../../archive/release-042-native-panes-verification.md) | [Русский](release-042-native-panes-verification.md) | [Документация](../README.md)
+
+> **Архивный отчёт.** [Текущее состояние движка](../current-status.md).
 
 Дополнение сохраняет общий документ, историю и Play-сессию и объединяет заголовки
 основных и отделённых областей. Рендеринг, FXAA, SSAO, форматы проекта и права
