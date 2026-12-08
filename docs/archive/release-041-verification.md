@@ -1,6 +1,8 @@
 # 0.4.1 engineering verification — rendering controls
 
-[English](release-041-verification.md) | [Русский](ru/release-041-verification.md) | [Milestone brief](release-041-plan.md) | [Settings contract](settings.md#rendering-controls-041)
+[English](release-041-verification.md) | [Русский](../ru/archive/release-041-verification.md) | [Milestone brief](release-041-plan.md) | [Settings contract](../settings.md#rendering-controls-041)
+
+> **Historical report.** [Current engine status](../current-status.md).
 
 **Engineering record, 15 November 2026: scoped checks, actual Full/Team UI routes and relocated Full/Team Player evidence pass.** Source/artifact bindings and the separate independent conclusion are linked below. This records work against editor clarity tasks 3.1–3.6. It does not mark an unqualified release or human usability acceptance.
 

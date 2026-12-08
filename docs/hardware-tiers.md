@@ -259,7 +259,7 @@ captures are in the local `outputs/r04-hardware/` directory.
   8.396–8.407 ms for S1 and 8.656–8.727 ms for S2. S1 peaked at about
   260 MiB of process working set. S5 completed the 20-million-triangle stress
   fixture at a 2.73–2.75 s mean frame interval. See the
-  [accepted R0.2 series](bench-r02-20261121.md).
+  [accepted R0.2 series](archive/bench-r02-20261121.md).
 - **R0.3.** The single diagnostic pass at commit `c716b19595b6` on the same
   GPU, driver and Windows build completed S1–S5. S1/S2 both reported WGPU/DX12,
   GPU-only presentation and 240 profiled frames each. Mean GPU graph times

@@ -1,6 +1,8 @@
 # Проверка уплотнения нативной оболочки
 
-[English](../release-042-ui-density-verification.md) | [Русский](release-042-ui-density-verification.md) | [Документация](README.md)
+[English](../../archive/release-042-ui-density-verification.md) | [Русский](release-042-ui-density-verification.md) | [Документация](../README.md)
+
+> **Архивный отчёт.** [Текущее состояние движка](../current-status.md).
 
 <a id="owner-acceptance-20261117"></a>
 
@@ -8,7 +10,7 @@
 
 Владелец сообщил: «Я проверил, всё работает и выглядит нормально пока. Давай закроем 0.4.2.» Ранее он лично
 подтвердил исчезновение дрожания. **Продуктовый рубеж 0.4.2 принят и закрыт**;
-следующий запланированный этап — [0.5](product-roadmap.md#compose), отдельная
+следующий запланированный этап — [0.5](../product-roadmap.md#compose), отдельная
 постановка перед реализацией. Реализация 0.5 ещё не начата.
 
 Принятая поставка: final03 Full (`outputs/ui-density-042/final03/launch-full.cmd`, локальный артефакт, в репозитории не хранится) и Team (`outputs/ui-density-042/final03/launch-team.cmd`, локальный артефакт, в репозитории не хранится).

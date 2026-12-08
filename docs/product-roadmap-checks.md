@@ -14,7 +14,7 @@ For every card mark: **□ independently · □ with a hint · □ unsuccessful 
 
 ## 0.4.1 — game author · Team
 
-[Work steps: 0.4.1](product-roadmap.md#render) · [Planning detail](release-041-plan.md#player-settings)
+[Work steps: 0.4.1](product-roadmap.md#render) · [Planning detail](archive/release-041-plan.md#player-settings)
 
 **Do:** Find antialiasing in compact Project Settings, turn it off, save and reopen the project. Use help on request and check essential statuses. Bind your game menu through a script to the permitted setting by stable ID, with choices from the current configuration. Export Player with FXAA as the project default.
 
@@ -26,7 +26,7 @@ Result: □ independently · □ with a hint · □ unsuccessful · □ not chec
 
 ## 0.4.1 — player · delivered game
 
-[Player settings plan](release-041-plan.md#player-settings)
+[Player settings plan](archive/release-041-plan.md#player-settings)
 
 **Do:** In the author's game menu, change FXAA → Off, fully exit Player and launch it again. Separately launch with a clean player profile.
 
@@ -38,11 +38,11 @@ Result: □ independently · □ with a hint · □ unsuccessful · □ not chec
 
 ## 0.4.2 — owner · Player and editor
 
-**Owner acceptance — 17 November 2026:** “I checked it; everything works and looks fine for now. Let’s close 0.4.2.” The owner had also personally confirmed that jitter disappeared. This decision closes 0.4.2 and permits planning the 0.5 brief. See the [accepted final03, SHA-256 and limits](release-042-ui-density-verification.md#owner-acceptance-20261117).
+**Owner acceptance — 17 November 2026:** “I checked it; everything works and looks fine for now. Let’s close 0.4.2.” The owner had also personally confirmed that jitter disappeared. This decision closes 0.4.2 and permits planning the 0.5 brief. See the [accepted final03, SHA-256 and limits](archive/release-042-ui-density-verification.md#owner-acceptance-20261117).
 
 No detailed per-scenario owner transcript was recorded. The original card below is retained without filling its individual lines retrospectively. Mixed-DPI/Linux, final automated captures and other unperformed automated scenarios are not marked passed.
 
-[Work steps: image and docking](product-roadmap.md#image-and-docking) · [Planning detail](release-042-plan.md)
+[Work steps: image and docking](product-roadmap.md#image-and-docking) · [Planning detail](archive/release-042-plan.md)
 
 **Do:** In the delivered Player, widen the window and check that the test circle stays round. Use the supplied frame and game-area dimensions to check one-to-one presentation. Switch between Off and FXAA and watch one diagonal when stationary, moving and just after stopping. Fully exit and restart the game. In the editor, open `Edit > Project Settings`. Drag its header outside, move back into the editor with the same button held and release over a highlighted destination. Repeat with Escape, then reopen the editor.
 

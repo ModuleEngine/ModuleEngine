@@ -90,7 +90,7 @@ previously set `field_key = None` after component Apply; the next pass reconstru
 whole `component_drafts` map from resolved component values. A selection mismatch
 also took that reconstruction path. Other components' authored values were
 preserved, but their unsaved field drafts were not protected by those guards.
-The mockup shows only one pending Actor draft. [Stage 2A's implementation](editor-ui-rollout.md)
+The mockup shows only one pending Actor draft. [Stage 2A's implementation](archive/editor-ui-rollout.md)
 now introduces object-scoped draft retention, explicit conflict/discard handling
 and guarded transitions; pointer-driven regressions cover component Apply and
 selection. The full stage's native/error/DPI acceptance remains separate.

@@ -1,8 +1,10 @@
 # 0.4.1 — from the anti-aliasing control to the image in Player
 
-[English](release-041-plan.md) | [Русский](ru/release-041-plan.md) | [Product roadmap](product-roadmap.md#render) | [Owner check](product-roadmap-checks.md) | [Documentation](README.md)
+[English](release-041-plan.md) | [Русский](../ru/archive/release-041-plan.md) | [Product roadmap](../product-roadmap.md#render) | [Owner check](../product-roadmap-checks.md) | [Documentation](../README.md)
 
-**Status: implementation and scoped engineering evidence are recorded; human usability acceptance is pending.** See the [engineering report](release-041-verification.md). This remains the implementation and acceptance brief, not an unqualified release report. Its product scope is [editor stage 3, tasks 3.1–3.6](editor-clarity-plan.md#stage-3). Anti-aliasing already exists. The job is to let an author find it unaided, see its effect, restore the previous state and ship the same choice in a standalone game.
+> **Historical report.** [Current engine status](../current-status.md).
+
+**Status: implementation and scoped engineering evidence are recorded; human usability acceptance is pending.** See the [engineering report](release-041-verification.md). This remains the implementation and acceptance brief, not an unqualified release report. Its product scope is [editor stage 3, tasks 3.1–3.6](../editor-clarity-plan.md#stage-3). Anti-aliasing already exists. The job is to let an author find it unaided, see its effect, restore the previous state and ship the same choice in a standalone game.
 
 The [current 0.4.1 assignment](#player-settings-handoff) follows the original six steps and incorporates the owner's feedback.
 
@@ -25,7 +27,7 @@ Out of scope: a new AA algorithm, redesigning all graphs/windows, switching GPU 
 | 5. Failure, readiness and persistence (3.5) | In a copy reject an incompatible connection or invalid HLSL candidate. Distinguish changed/applying/ready/failed from saved to disk; disclose Stop/build requirements where real. Check cancellation of supported operations, a hidden draft and a no-op. | A specific rejection reason, recovery route and last working version are available. Rejection preserves authored data. At export the user can distinguish the saved version from unfinished edits. |
 | 6. Delivery (3.6) | Save the choice, close and reopen; export comparable Players for on/off. Launch the relocated package; repeat the relevant route from a Team delivery. Check affected Full/Team paths, Undo/Redo, keyboard focus and a narrow pane. Deliver the verified sample through the ordinary launch path. | Real packages complete the route. Supply a short owner card, two comparable frame pairs (Editor and Player), rejection/restoration results, composition/hashes and a scoped independent conclusion. |
 
-**Starting points:** [settings](settings.md), [Overview](engine-overview.md), [Save/export rules](editor-workflow.md), [GPU passes](gpu-hlsl.md). Existing code includes [variant selection](../crates/editor/src/properties.rs), [pass removal and Undo/Redo coverage](../crates/editor/src/app.rs), an [existing GPU settings check](../crates/editor/src/settings_verification.rs) and [Host compatibility checks](../crates/game-host/src/compat_tests.rs). The low-level Runtime demonstration is useful but cannot establish the ordinary Team game → Player route.
+**Starting points:** [settings](../settings.md), [Overview](../engine-overview.md), [Save/export rules](../editor-workflow.md), [GPU passes](../gpu-hlsl.md). Existing code includes [variant selection](../../crates/editor/src/properties.rs), [pass removal and Undo/Redo coverage](../../crates/editor/src/app.rs), an [existing GPU settings check](../../crates/editor/src/settings_verification.rs) and [Host compatibility checks](../../crates/game-host/src/compat_tests.rs). The low-level Runtime demonstration is useful but cannot establish the ordinary Team game → Player route.
 
 ## Accepting the result
 
@@ -33,7 +35,7 @@ Out of scope: a new AA algorithm, redesigning all graphs/windows, switching GPU 
 
 **Usability:** the owner and an independent author in an appropriate role. Supplied help is allowed; a hint from an observer means “with help.” Record time finding the control, active editing time and build waits separately. Planning targets are five minutes to find the control and ten active minutes for the edit and return; these are not measurements or substitutes for correct behavior. If a participant is unavailable, mark it unverified; automation and the implementer cannot stand in for that participant.
 
-**Engineering:** use the existing checkout and fixtures separate from authored data. Establish the initial diff; inspect the relevant verification plans, then run native/GPU measurements sequentially. When runtime changes, retain the existing budgets of the affected scenarios. Bind reports and artifacts to HEAD and a source digest including uncommitted files. Separate author runs, independent checks, human observations and unverified conditions. Do not replace historical packages or a user's running editor to prepare checks. See [verification](verification.md) and [independent review](review.md).
+**Engineering:** use the existing checkout and fixtures separate from authored data. Establish the initial diff; inspect the relevant verification plans, then run native/GPU measurements sequentially. When runtime changes, retain the existing budgets of the affected scenarios. Bind reports and artifacts to HEAD and a source digest including uncommitted files. Separate author runs, independent checks, human observations and unverified conditions. Do not replace historical packages or a user's running editor to prepare checks. See [verification](../verification.md) and [independent review](../review.md).
 
 <a id="handoff"></a>
 

@@ -1,23 +1,25 @@
 # ModuleEngine Status Archive
 
-[English](status-archive.md) | [Русский](ru/status-archive.md) | [Documentation](README.md)
+[English](status-archive.md) | [Русский](../ru/archive/status-archive.md) | [Documentation](../README.md)
 
-This archive preserves the earlier status log through 24 November 2026. Dates and receipts refer to their recorded snapshots. Checkout-local evidence is named by its original path. See the [current status](current-status.md) for the maintained summary.
+> **Historical report.** [Current engine status](../current-status.md).
+
+This archive preserves the earlier status log through 24 November 2026. Dates and receipts refer to their recorded snapshots. Checkout-local evidence is named by its original path. See the [current status](../current-status.md) for the maintained summary.
 
 **24 November 2026 — R2.4 evidence, the S4 baseline and the ARPG tick trial are available.**
-The [R2.4 receipt](evidence/r24/README.md) records the Windows and combined
-review. [CI](ci.md#что-выполняется) checks new documentation links for local
-paths. The [published S4 reference](evidence/r25-s4/README.md) gives both
+The [R2.4 receipt](../evidence/r24/README.md) records the Windows and combined
+review. [CI](../ci.md#что-выполняется) checks new documentation links for local
+paths. The [published S4 reference](../evidence/r25-s4/README.md) gives both
 stock graphs' images and per-slot transient memory for R2.5. The [ARPG
-trial](evidence/rv-c-arpg/README.md) measures 20 living enemies, checkpoints,
+trial](../evidence/rv-c-arpg/README.md) measures 20 living enemies, checkpoints,
 serialization and late-rejected tick retry. See the [R6 access and Bevy
-decision](decisions.md#rv-c-arpg-tick).
+decision](../decisions.md#rv-c-arpg-tick).
 
 **24 November 2026 — Scene, Play and Inspector history follow their source contracts.**
-Scene and Play use the connected [world provider](shared-game-host.md#world-and-renderer-selection).
-Undo, Redo and Restore keep opaque author data and still check [required files](asset-workspace-api.md#history-resource-check).
-[Linked template drafts](editor-game.md#linked-template-drafts) survive
-selection changes. Objects and ECS share the [nonzero ID rule](ecs-world.md#saved-compatibility).
+Scene and Play use the connected [world provider](../shared-game-host.md#world-and-renderer-selection).
+Undo, Redo and Restore keep opaque author data and still check [required files](../asset-workspace-api.md#history-resource-check).
+[Linked template drafts](../editor-game.md#linked-template-drafts) survive
+selection changes. Objects and ECS share the [nonzero ID rule](../ecs-world.md#saved-compatibility).
 Ordinary workspace tests cover the four cases through Editor and Core.
 
 **24 November 2026 — the full CI route exercises the whole workspace.**
@@ -25,42 +27,42 @@ Windows and Linux run workspace tests and a separate minimal Player build and
 test. Linux requires the migration, Vulkan rollback, initial Scene preparation
 and hidden Game Rust recovery and Apply tests, with an extra DXC absence check.
 Bootstrap and verification preflight the Python interpreter.
-See [CI](ci.md) and [verification](verification.md).
+See [CI](../ci.md) and [verification](../verification.md).
 
 **23 November 2026 — R2.4 compacts stock scene draws on the GPU.**
 On qualifying Vulkan devices the retained renderer performs frustum
 culling and submits one indexed indirect count command per scene raster pass.
 With a sampled D32 attachment it also uses a current-frame Hi-Z depth seed
 to reject occluded candidates. See the
-[device and compatibility contract](hardware-tiers.md#r24-culling) and the
-[reference and native S3-100k checks](bench.md#r24-culling-checks).
+[device and compatibility contract](../hardware-tiers.md#r24-culling) and the
+[reference and native S3-100k checks](../bench.md#r24-culling-checks).
 
 **22 November 2026 — R2.3 keeps the accepted ECS scene in Vulkan buffers.**
 On eligible devices stock geometry shares a GPU mesh pool and updates the
 instance and material rows from GameHost's retained scene. The internal
 vertex shader applies transforms. Custom scene shaders retain their
-published vertex interface. See the [device and lifetime contract](hardware-tiers.md#r23-scene)
-and [S3 measurements and boundaries](bench.md#r23-scene-checks).
+published vertex interface. See the [device and lifetime contract](../hardware-tiers.md#r23-scene)
+and [S3 measurements and boundaries](../bench.md#r23-scene-checks).
 
 **22 November 2026 — R1.7 routes live gameplay reads through Core ECS.**
 Crate Garden, Puzzle and ARPG read selected values by stable ID. GameHost
 projects the current tick's world into the existing Rust IPC packet. The
 Object provider remains a compatibility adapter.
-See the [consumer contract and verification routes](ecs-world.md#r17-consumers).
+See the [consumer contract and verification routes](../ecs-world.md#r17-consumers).
 
 **22 November 2026 — R1.6 streams changes in the accepted ECS scene to Vulkan.**
 Game, Scene and the Player use the retained CPU scene through GameHost.
 Bevy change tracking supplies candidates, and Host sends drawable edits after
 hierarchy resolution, interpolation and material projection. A receiver
 with a missing base revision gets a fresh snapshot. See the
-[scene update contract and S3 check](shared-game-host.md#r16-scene-updates).
+[scene update contract and S3 check](../shared-game-host.md#r16-scene-updates).
 
 **22 November 2026 — R2.2 adds indexed Vulkan materials.** Forward and G-buffer
 sample separate sRGB images with mipmaps and anisotropy on qualifying hardware.
 S4 loads its original base-color images on that path. Older `scene_materials`
 passes retain the atlas ABI, and new Built-in → Custom conversions carry
-both variants. See the [device contract](hardware-tiers.md#r22-materials) and
-[1,000-texture and S4 checks](bench.md#r22-material-checks).
+both variants. See the [device contract](../hardware-tiers.md#r22-materials) and
+[1,000-texture and S4 checks](../bench.md#r22-material-checks).
 
 **22 November 2026 — R1.5 completed. Saved game nodes run in a Bevy schedule at 60 Hz.**
 Core and ARPG use the same single-threaded schedule in saved stage and node
@@ -68,15 +70,15 @@ order. Two Windows runs match the pre-change event log for all ten Crate Garden
 levels and the Small monsters encounter from the checked-in ARPG project.
 The Crate Garden run uses a composition without ARPG, and the `GameHost`
 late-rejection test confirms whole-tick rollback and retry.
-See [R1.5 verification](module-execution.md#r15-verification).
+See [R1.5 verification](../module-execution.md#r15-verification).
 
 **22 November 2026 — R2.1 adds a Vulkan device layer.** Tier A adapters
 with timeline support get two frame slots, gpu-allocator, a staging ring
 and the dedicated transfer route when available. Existing compatible devices
 can use the single-slot fence path. The S3 prototype measured a lower
 window-observed frame interval and higher peak working set with two slots.
-See the [measured decision](decisions.md#r21-device-prototype) and the
-[device contract and native S1–S3 check](hardware-tiers.md#r21-device).
+See the [measured decision](../decisions.md#r21-device-prototype) and the
+[device contract and native S1–S3 check](../hardware-tiers.md#r21-device).
 
 **22 November 2026 — R1.4 stages fixed-tick writes without cloning `GameState`.**
 Systems see earlier writes in schedule order. Late rejection discards the ECS
@@ -84,20 +86,20 @@ journal and retains the accepted state for retry. On the 2,000-entity S3 CPU
 fixture, the empty fixed tick averaged 17.25 ms before and 3.88 µs after, while
 the surrounding `GameHost::step` averaged 22.16 ms and 2.63 ms respectively.
 That measurement includes the pre-R1.6 full-snapshot extraction.
-See [R1.4 verification](ecs-world.md#r14-verification).
+See [R1.4 verification](../ecs-world.md#r14-verification).
 
 **22 November 2026 — R1.3 connects component codecs to Inspector, save,
 validation and gameplay Rust IPC.** Core's registry provides the reflected
 native Transform codec and the source-owned schema contracts. The Windows
 round-trip covers the 12 legacy example graphs, all ten Crate Garden levels
 and both Two Arenas scenes, including the migrated checked-in ARPG project.
-The completed G2 campaign is pending. See [R1.3 verification](ecs-world.md#r13-verification).
+The completed G2 campaign is pending. See [R1.3 verification](../ecs-world.md#r13-verification).
 
 **22 November 2026 — R1.2 integrated stable IDs into the gameplay ECS.** The
 Windows integration case preserved the object ID `9007199254740993`, its
 prefab instance and both links through scene files, repeated saves, Player
 export and compiled Rust IPC. The checked-in game passed the byte comparison
-on a migrated copy. See [R1.2 verification](ecs-world.md#r12-verification).
+on a migrated copy. See [R1.2 verification](../ecs-world.md#r12-verification).
 
 The R1.2 memory fix advances Bevy's removal message buffers after a batch
 despawns entities in `EcsWorld`. The Core regression covers successive
@@ -108,7 +110,7 @@ matched Release runs on the CPU, the S3 tick averaged 0.5363 ms in Core,
 0.1168 ms in Bevy with dynamic JSON, and 0.0154 ms in hybrid Bevy. The
 hybrid achieves 34.82× speedup and passed the spike's stable-ID, JSON,
 deterministic save and rejected-candidate cases.
-See the [storage decision and reproduction](ecs-storage-decision.md#r11).
+See the [storage decision and reproduction](../ecs-storage-decision.md#r11).
 
 **22 November 2026 — R0.6 baseline recorded.** Three scored native S1–S5
 passes on the RTX 4080 SUPER after R0.5 passed repeatability (maximum
@@ -118,25 +120,25 @@ See the [baseline report](bench-r06-20261122.md) for per-run mean, p95 and
 memory, the comparison with R0.2, and the raw evidence location.
 
 **21 November 2026 — engine rebuild track started; 0.5 paused.** The owner made the
-[engine rebuild track](product-roadmap.md#rebuild) the current priority and paused the
+[engine rebuild track](../product-roadmap.md#rebuild) the current priority and paused the
 0.5 brief and new UI work until its phases R1, R3 and R4 are accepted.
-R0.2 is done: the [native benchmarks S1–S5](bench.md) run from the source checkout,
+R0.2 is done: the [native benchmarks S1–S5](../bench.md) run from the source checkout,
 and the [accepted series](bench-r02-20261121.md) of three runs differs by at most 4.75 %.
-R0.3 adds [frame timings](bench.md#frame-timings) in Game and benchmark JSON.
-R0.4 records [hardware tiers and Windows device evidence](hardware-tiers.md).
+R0.3 adds [frame timings](../bench.md#frame-timings) in Game and benchmark JSON.
+R0.4 records [hardware tiers and Windows device evidence](../hardware-tiers.md).
 The GTX 1660 SUPER is a candidate for minimum Windows tier A hardware.
 The RTX 4080 SUPER configuration is the only one verified in R0.4.
-R0.5 adds [capability skips in verification](verification.md#vulkan-dxc-capabilities),
-[debug Vulkan diagnostics](bench.md#vulkan-validation), and typed renderer and
+R0.5 adds [capability skips in verification](../verification.md#vulkan-dxc-capabilities),
+[debug Vulkan diagnostics](../bench.md#vulkan-validation), and typed renderer and
 shader errors. The Windows debug S1 run reached Playing at 1920×1080 with zero
 validation errors, including producer retirement.
 See the
-[dated decision](decisions.md#engine-rebuild-20261121).
+[dated decision](../decisions.md#engine-rebuild-20261121).
 
 **17 November 2026 — 0.4.2 accepted and closed by the owner.** The owner checked
 the delivery and asked to close the milestone, having previously personally
 confirmed that the jitter had disappeared. This completes manual product
-acceptance. The next planned milestone is [0.5: composition and dependencies](product-roadmap.md#compose);
+acceptance. The next planned milestone is [0.5: composition and dependencies](../product-roadmap.md#compose);
 implementation has not started and will be separate work after its brief is defined.
 
 Accepted final03 delivery: Full (`outputs/ui-density-042/final03/launch-full.cmd`) and Team (`outputs/ui-density-042/final03/launch-team.cmd`).
@@ -163,7 +165,7 @@ jitter had disappeared; physical DPI is not certified. Previous icon, Area, SSAO
 and 100% Scene behavior are preserved.
 
 
-The [versioned product roadmap](product-roadmap.md#map) is the planning baseline.
+The [versioned product roadmap](../product-roadmap.md#map) is the planning baseline.
 The closed [0.4.2: image clarity and editor docking](release-042-verification.md)
 implements the following: ordinary Player, Scene and a single Game pane request
 100% physical resolution; editor image edges align with the pixel grid.
@@ -204,7 +206,7 @@ to editor clarity stage 3 (3.1–3.6).
 The [0.4.1 engineering report](release-041-verification.md) now records the
 implemented rendering explanations/controls, matched FXAA/off frames, native
 Full/Team workflows and actual relocated Players, including export from Team.
-The [owner checks](product-roadmap-checks.md) define how to exercise each delivery.
+The [owner checks](../product-roadmap-checks.md) define how to exercise each delivery.
 The owner now reports that 0.4.1 settings work and are clear, following the earlier
 quick discovery of Project Settings and comment on excessive permanent explanatory
 text. This is an owner observation; full independent human acceptance
@@ -215,7 +217,7 @@ and per-game local preferences. Actual separate Player processes retain Off afte
 exit, while a separate clean profile starts at FXAA; package and authored files
 remain unchanged. The report records the scoped checks and remaining human acceptance.
 
-The [separate-scene / Hierarchy follow-up](scene-files.md) now provides versioned
+The [separate-scene / Hierarchy follow-up](../scene-files.md) now provides versioned
 mutable scene sources, stable bindings and combined file history, with a compact
 searchable object tree and explicit names/F2. Old inline projects require explicit
 conversion. Windows Core (115), ProjectTools (75) and Editor (303) checks, actual Full/Team/Player
@@ -224,7 +226,7 @@ compilation pass. Physical DPI, hardware Linux, crash-atomic multi-file storage
 and new FPS certification are not established by this follow-up. Its final
 independent review and source/artifact bindings are separate from stage2A history.
 
-The [Scene controls](scene-assets.md) follow-up separates orientation, snapping
+The [Scene controls](../scene-assets.md) follow-up separates orientation, snapping
 and framing: World/Local is one switching globe/cube icon, alongside a per-area
 Speed field, and snap increments have their own settings. Held RMB + WASD,
 Q down/E up, mouse look and RMB-wheel speed adjustment navigate the personal Scene
@@ -233,7 +235,7 @@ checks and native captures are scoped follow-up evidence, not a new storage,
 hardware-DPI or game-performance certification.
 
 
-On 13 November the user accepted the [engine composition and editor direction](engine-composition-direction.md):
+On 13 November the user accepted the [engine composition and editor direction](../engine-composition-direction.md):
 clarify technical engine/gameplay ownership first, make the Engine overview the
 main entry point, retain an additional architecture map and focused subsystem
 graphs, and make Engine/Project identity explicit. The user then narrowed the
@@ -243,18 +245,18 @@ are deferred, not prerequisites for UI work. The agreement itself did not
 establish UI/runtime acceptance; subsequent implementation is recorded below.
 Historical evidence retains its original scope.
 
-Stage 1 (tasks 1.1–1.5) of the [editor clarity plan](editor-clarity-plan.md) now
-provides [source-owned descriptions and a read-only capability inventory](engine-capabilities.md).
+Stage 1 (tasks 1.1–1.5) of the [editor clarity plan](../editor-clarity-plan.md) now
+provides [source-owned descriptions and a read-only capability inventory](../engine-capabilities.md).
 Engine/gameplay/project ownership, actual registry participation, optional
 services/libraries and unknown evidence are separate. Windows scoped CPU/Editor
 and smaller-feature checks, strict Clippy, two actual 44-record fixture reports
-and WSL CPU metadata checks pass; [stage-1 evidence and limits](engine-capabilities.md#stage1-verification)
+and WSL CPU metadata checks pass; [stage-1 evidence and limits](../engine-capabilities.md#stage1-verification)
 record the bounded verification and independent review. Stage 2's
-[Engine Overview](engine-overview.md#stage2-verification) is implemented with
+[Engine Overview](../engine-overview.md#stage2-verification) is implemented with
 bounded Windows UI/regression checks, Linux compilation and source-bound
 independent review. It identifies the current project/configuration/rights,
 separates source-owned groups and opens real tools without altering authored data.
-[Stage 2A — native editor UI rollout](editor-clarity-plan.md#stage-2a) is now
+[Stage 2A — native editor UI rollout](../editor-clarity-plan.md#stage-2a) is now
 implemented and delivered. The [rollout record](editor-ui-rollout.md) documents
 named workspaces/real OS areas, graph/Scene input, hierarchy, shared commands and
 hidden-draft safety. Windows passes 295 ordinary Editor tests plus five explicit
@@ -268,13 +270,13 @@ explicit boundaries. Stage 3 has its separate report above; stages 4–6 are not
 this evidence when that stage is reconciled.
 
 On 14 November the user's queued UI requests were consolidated into an
-[editor design with primary-source research](editor-ui-design.md), a
-[technical geometry/icon/input baseline](editor-ui-spec.md) and
-[design/review skills](editor-ui-skills.md). The design includes named layouts,
+[editor design with primary-source research](../editor-ui-design.md), a
+[technical geometry/icon/input baseline](../editor-ui-spec.md) and
+[design/review skills](../editor-ui-skills.md). The design includes named layouts,
 area-border actions/native windows, graph gestures, readable Assets, Scene
 overlays and standard icon controls with hover/focus help. These are documented
 requirements/proposals, not implemented UI changes or a new stage-3–6 acceptance.
-The follow-up [complete UI catalogue](editor-ui-catalog.md) maps 72 design
+The follow-up [complete UI catalogue](../editor-ui-catalog.md) maps 72 design
 surfaces to current source registrations/purposes and explicit proposed routes,
 with per-surface requirements, eight state categories, primary mockups and state
 sheets. It covers all 19 builtin area types, both current module panels, all
@@ -282,14 +284,14 @@ seven app-modal purposes and seven native picker purposes plus OS overwrite.
 Previously open interaction details now have concrete proposed choices for
 review; this remains documentation-only, not implementation acceptance.
 
-The subsequent [focused hierarchy refinement](editor-ui-hierarchy.md) revises
+The subsequent [focused hierarchy refinement](../editor-ui-hierarchy.md) revises
 the Overview, Inspector and Assets mockups, with clearer selection, grouped
 fields/facts, contextual primary actions and three 480-point compact-area
 variants. The catalogue stays at 72 surfaces; other layouts retain their
 earlier composition. This is a design revision, not native editor integration
 or proof of usability/DPI/performance acceptance.
 
-A [catalogue-wide command audit](editor-ui-spec.md#command-ownership) removes
+A [catalogue-wide command audit](../editor-ui-spec.md#command-ownership) removes
 duplicate local Game-session controls and Project File Save in the mockups.
 Legacy preview Start/Pause is also removed because it shares the shell flag;
 its Reset/configuration remains scoped; component specimens omit
@@ -322,7 +324,7 @@ Earlier October G1 reports and broad test counts retain their original sources;
 they are not a new full workspace run. The EN-01/P0 material below retains its
 own historical source, artifact and acceptance bindings.
 
-Summary as of 22 October 2026: EN-01 is implemented and verified within the [reported scope](en01-english-ui-20261022.md), before portfolio-game development. Engine-owned UI and diagnostics use English; authored content, opaque external OS/compiler diagnostics and OS-owned native dialog controls retain their original text or language. Documentation remains available in full English and Russian versions. See the [UI language contract](editor-workflow.md#ui-language).
+Summary as of 22 October 2026: EN-01 is implemented and verified within the [reported scope](en01-english-ui-20261022.md), before portfolio-game development. Engine-owned UI and diagnostics use English; authored content, opaque external OS/compiler diagnostics and OS-owned native dialog controls retain their original text or language. Documentation remains available in full English and Russian versions. See the [UI language contract](../editor-workflow.md#ui-language).
 
 The current normal Windows Editor `cf14c08d…`, scoped source05 Editor/Player checks and strict Clippy pass; the five CLI routes retain their separate source04 binding. Current Linux Editor compilation and five CPU Activity tests pass without new Linux GUI, timing or P0 certification. The source05 Scene capture records preparation, not ready geometry. These check results do not themselves constitute the independent final decision; the report keeps that decision separate from verification evidence.
 
@@ -334,11 +336,11 @@ The [P0 finalization](p0-finalization-20261018.md) records complete Windows and 
 
 The PR preparation also closes a Full-source completeness gap: `crates/render-vulkan/src/retirement.rs` is now mandatory in the source inventory. Omitting it rejects Engine authoring; the source-omission regression covers this additional packaging guard separately from the historical async runtime measurements.
 
-Workflow and personal-layout tests now use [isolated, normally validated source installations](verification.md#isolated-source-fixtures), so a stale checkout manifest cannot stop their CI scenarios before the intended assertions. This changes test setup; runtime acceptance remains bound to the reports below.
+Workflow and personal-layout tests now use [isolated, normally validated source installations](../verification.md#isolated-source-fixtures), so a stale checkout manifest cannot stop their CI scenarios before the intended assertions. This changes test setup; runtime acceptance remains bound to the reports below.
 
 Shared modules and typed contracts must work independently of genre and specific examples. Authored data is separate from Play; rejecting a change preserves the working version and the user's work. Engine owns the architecture; Project changes what is permitted. Player is a separate native distribution with explicitly selected features, without Editor, Rust/Cargo/DXC on the player's machine.
 
-The accepted long-term goal is a [portfolio of 5–10 distinct finished games](portfolio-roadmap.md)
+The accepted long-term goal is a [portfolio of 5–10 distinct finished games](../portfolio-roadmap.md)
 covering 2D/2.5D/spatial 3D, pixel/polygonal/realistic/mobile-style graphics and
 different mechanics. Mobile-style currently means a PC game; mobile ports are
 future work, with specific platform targets still open. The roadmap proposes coverage, capability phases and acceptance
@@ -352,7 +354,7 @@ required checks, and pass the unchanged ARPG and cold Custom preparation criteri
 Future missing subsystems remain separate work. This is an accepted plan change;
 recording it does not itself close the evidence gates.
 
-[Decisions](decisions.md) retain the accepted scope and assumptions; [open questions](questions.md) list future options. Historical statements such as “remains the next stage” in older reports do not reopen work already completed. Skeletal animation, full PBR, navmesh, networking, and other large subsystems require a separate task and criteria.
+[Decisions](../decisions.md) retain the accepted scope and assumptions; [open questions](../questions.md) list future options. Historical statements such as “remains the next stage” in older reports do not reopen work already completed. Skeletal animation, full PBR, navmesh, networking, and other large subsystems require a separate task and criteria.
 
 <a id="реализовано"></a>
 
@@ -360,18 +362,18 @@ recording it does not itself close the evidence gates.
 
 | Area | Current contract | Evidence and description |
 | --- | --- | --- |
-| Shared Host and ECS | Shared GameHost outside Editor; Core is neutral to ARPG, and the mutable world belongs to ECS. | [Completed stages 2–8](modular-runtime-progress.md), [Host](shared-game-host.md), [ECS](ecs-world.md). |
-| Game packages and Player | ARPG is optional; Two Arenas and the independent Puzzle are separate projects. Player has a separate executable and explicitly selected native features. | [Package boundaries](optional-gameplay.md), [Player crate](../crates/player/README.md), stages 5–7 in the [log](modular-runtime-progress.md). |
-| Custom after Stop | With an unchanged supported compile context, ready code is reused; the freshness proof may invoke Cargo without a new root compilation. Instance state and worker PIDs are independent. | [Compiled-program store](custom-program-store.md), [subsequent Windows/Linux verification](remaining-authoring-fixes-20261016.md). |
+| Shared Host and ECS | Shared GameHost outside Editor; Core is neutral to ARPG, and the mutable world belongs to ECS. | [Completed stages 2–8](modular-runtime-progress.md), [Host](../shared-game-host.md), [ECS](../ecs-world.md). |
+| Game packages and Player | ARPG is optional; Two Arenas and the independent Puzzle are separate projects. Player has a separate executable and explicitly selected native features. | [Package boundaries](../optional-gameplay.md), [Player crate](../../crates/player/README.md), stages 5–7 in the [log](modular-runtime-progress.md). |
+| Custom after Stop | With an unchanged supported compile context, ready code is reused; the freshness proof may invoke Cargo without a new root compilation. Instance state and worker PIDs are independent. | [Compiled-program store](../custom-program-store.md), [subsequent Windows/Linux verification](remaining-authoring-fixes-20261016.md). |
 | Defaults and Inspector | PropertySchema asset defaults account for actual live IDs; exact JSON keys are preserved; Apply without changes preserves prefab inheritance. | [Fixes and regressions](remaining-authoring-fixes-20261016.md), code snapshot `fb63b3ddae7cad52532761932855b755c61fb2c7`. |
 | Windows dialogs and Save As | The initial folder is a validated optional hint. Save As publishes the candidate before accepting it in Editor; Cancel/error preserves the original work. A recovery file is permitted when writing the current file fails. | [Dialog and transaction verification](dialog-path-fixes-20261016.md), code snapshot `0fbfb9ca74a139253b4e9d611b2b8877cfb4166d`. |
-| Linux | Native Editor, Player, and Full/Team exports were verified in the existing Ubuntu/WSL2 environment; X11/Wayland windows use WSLg/llvmpipe. This is limited functional support. | [Launch requirements](linux-support.md), [authoring acceptance](remaining-authoring-fixes-20261016.md), [latest dialog stage](dialog-path-fixes-20261016.md). |
+| Linux | Native Editor, Player, and Full/Team exports were verified in the existing Ubuntu/WSL2 environment; X11/Wayland windows use WSLg/llvmpipe. This is limited functional support. | [Launch requirements](../linux-support.md), [authoring acceptance](remaining-authoring-fixes-20261016.md), [latest dialog stage](dialog-path-fixes-20261016.md). |
 
 <a id="открыто-и-не-подтверждено"></a>
 
 ## Open and Unconfirmed
 
-- **Native Linux WAV and File/Folder dialogs are absent.** A verification project without audio and CLI operations do not confirm these services; production data must not silently lose sound. See [Linux services](linux-support.md#optional-services).
+- **Native Linux WAV and File/Folder dialogs are absent.** A verification project without audio and CLI operations do not confirm these services; production data must not silently lose sound. See [Linux services](../linux-support.md#optional-services).
 - **Hardware Linux, portability across arbitrary ABIs/drivers, and manual foreground input-to-display QA are not certified.** WSLg software Vulkan and offscreen package verification cover a different scope.
 - The Custom worker manages process lifetimes, but **is not a sandbox for untrusted Rust**. Explicit diagnostic GPU readback, bounded background GPU-retirement waiting, the limited visual Rust subset, and other functional boundaries remain documented in their respective contracts.
 
@@ -431,19 +433,19 @@ The finished `outputs/ModuleEngine.exe`, `ModuleEngine-review-fixed.exe`, `Modul
 
 ## Verification Routes
 
-- Windows: root [verify.ps1](../verify.ps1); the optional `-NativeBenchmarks` branch requires a desktop and an isolated measurement.
-- Linux: root [verify.sh](../verify.sh); native toolchain/DXC/Vulkan requirements are in the [Linux guide](linux-support.md). The script includes offscreen checks and does not complete desktop/export acceptance.
-- The [registry and stdlib launcher](verification.md) add explicit `quick`, `contracts`, `clippy`, `native`, `native-tools`, `package` profiles; `--plan`/`--list` read configuration without Cargo. Native tests run directly from the CargoJSON-selected executable with the normal loader environment. Windows-only checks are marked `skipped` on Linux. `package` checks minimal Cargo product/snapshot fixtures, not a full Full/Team/Player export.
-- The scope of legacy invocations without arguments is preserved. Windows `-NativeBenchmarks` selects the normal Editor from CargoJSON. See the [current Python requirement](verification.md#запуск-и-окружение). Performance remains a separate opt-in legacy/targeted route with its previous limitations.
+- Windows: root [verify.ps1](../../verify.ps1); the optional `-NativeBenchmarks` branch requires a desktop and an isolated measurement.
+- Linux: root [verify.sh](../../verify.sh); native toolchain/DXC/Vulkan requirements are in the [Linux guide](../linux-support.md). The script includes offscreen checks and does not complete desktop/export acceptance.
+- The [registry and stdlib launcher](../verification.md) add explicit `quick`, `contracts`, `clippy`, `native`, `native-tools`, `package` profiles; `--plan`/`--list` read configuration without Cargo. Native tests run directly from the CargoJSON-selected executable with the normal loader environment. Windows-only checks are marked `skipped` on Linux. `package` checks minimal Cargo product/snapshot fixtures, not a full Full/Team/Player export.
+- The scope of legacy invocations without arguments is preserved. Windows `-NativeBenchmarks` selects the normal Editor from CargoJSON. See the [current Python requirement](../verification.md#запуск-и-окружение). Performance remains a separate opt-in legacy/targeted route with its previous limitations.
 
-The launcher and its unit fixtures are implemented separately from Rust. Unit checks and planning are not a new engine/native/package acceptance; real profiles require their own reports on the current snapshot. Work and data-preservation rules: [AGENTS.md](../AGENTS.md).
+The launcher and its unit fixtures are implemented separately from Rust. Unit checks and planning are not a new engine/native/package acceptance; real profiles require their own reports on the current snapshot. Work and data-preservation rules: [AGENTS.md](../../AGENTS.md).
 
-Three [Inspector property checks](verification.md#inspector-property-checks) add 99 finite scenarios through real Apply/save/reopen: exact keys and null, opaque local payload, future prefab/default inheritance, and intentional local edits. This strengthens tests of existing behavior; no new dependencies or product changes were required. The sensitivity check actually detected a temporarily reintroduced bug that parsed `literal.key` as a dot path; the correct implementation was then restored byte for byte.
+Three [Inspector property checks](../verification.md#inspector-property-checks) add 99 finite scenarios through real Apply/save/reopen: exact keys and null, opaque local payload, future prefab/default inheritance, and intentional local edits. This strengthens tests of existing behavior; no new dependencies or product changes were required. The sensitivity check actually detected a temporarily reintroduced bug that parsed `literal.key` as a dot path; the correct implementation was then restored byte for byte.
 
-At this stage, `contracts` passed on Windows and Ubuntu/WSL (178 tests each; platform-specific sets differ); Windows `native`/`package` were verified separately during the routing stage. The [rollout results and boundaries](verification.md#rollout-verification-on-16-october-2026) do not replace full engine acceptance or acceptance of published EXEs.
+At this stage, `contracts` passed on Windows and Ubuntu/WSL (178 tests each; platform-specific sets differ); Windows `native`/`package` were verified separately during the routing stage. The [rollout results and boundaries](../verification.md#rollout-verification-on-16-october-2026) do not replace full engine acceptance or acceptance of published EXEs.
 
 On 17 October, `contracts` gained four existing Save As tests and three
-[workflow preservation checks](verification.md#save-as-and-file-history-preservation)
+[workflow preservation checks](../verification.md#save-as-and-file-history-preservation)
 with 28 finite scenarios. Windows and Ubuntu/WSL each passed 185 Rust tests on source
 `editor_workflow.rs` SHA-256 `88e8f1d12cc01ce369d5e016e2107fdeb42b5706ab93078047b56b4a8a4aa1cf`.
 Temporarily disabling rollback caused a real failure due to changed files;
@@ -451,7 +453,7 @@ the source was restored byte for byte, and the targeted test then passed. This s
 without changing production behavior or Cargo dependencies; previous performance
 and delivery limitations remain.
 
-[GitHub CI](ci.md) runs separate Windows/Linux `contracts` and `clippy` checks, including
+[GitHub CI](../ci.md) runs separate Windows/Linux `contracts` and `clippy` checks, including
 documentation PRs, and selected native/package
 routes; public `ModuleEngine/ModuleEngine` requires `CI required` for `main`,
 including administrators. New versions are assessed by the actual CI for their SHA,
@@ -469,7 +471,7 @@ These are not cold measurements or hardware acceptance. The
 passed Windows/Linux Clippy, contracts, selected native/package routes and the aggregate;
 previous acceptance boundaries remain.
 
-The [Editor diagnostics route](editor-diagnostics.md) uses a supplied normal executable,
+The [Editor diagnostics route](../editor-diagnostics.md) uses a supplied normal executable,
 generated fixtures and isolated Recent/layout. Its
 Windows both run (`outputs/ci-editor-builds-20261017/diagnostics/20261017T020938Z-e9e189aad466/result.json`)
 passed workflow and native WGPU/Dx12 capture; unsupported window-system and timeout
@@ -482,22 +484,22 @@ Linux native capture remains unconfirmed; the stage-1/2 hosted run passed the
 listed CI routes. These results do not establish Scene readiness, cold-start,
 compositor responsiveness or full delivery.
 
-[Build/verification measurements and cache policy](build-verification-performance.md)
+[Build/verification measurements and cache policy](../build-verification-performance.md)
 separate target-cold compilation from repeat tests: both local `contracts` cycles
 passed 187 tests with unchanged source/protected data. Whole-cycle time was
 182.375/89.906 s; this does not establish hosted benefit or Editor cold-start.
 The conservative CI Cargo cache preserves every verification step; actual hosted
 baseline/miss/hit outcomes belong with their reports, including transfer/save costs.
 
-[Independent review](review.md) is required for substantial changes under AGENTS.
+[Independent review](../review.md) is required for substantial changes under AGENTS.
 Another agent/person examines the diff, goal, actual paths, and evidence. The stdlib
 `review_snapshot.py` binds the conclusion to HEAD and tracked/untracked source bytes;
-a successful comparison is not itself approval. The [template](review-template.md)
+a successful comparison is not itself approval. The [template](../review-template.md)
 records findings, fixes, rechecks, and unverified boundaries.
 
 ## Assistant workflow
 
-[Communication and context guidance](assistant-workflow.md), a repository debugging
+[Communication and context guidance](../assistant-workflow.md), a repository debugging
 skill and adaptive subagent settings were added on 17 October. New subagents default
 to `gpt-6.1-sol` / `medium`; explicit launches select supported effort by task.
 This does not change an active parent turn or the user's global `ultra` setting.

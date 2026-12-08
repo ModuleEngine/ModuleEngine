@@ -51,7 +51,7 @@ spurious or stale-token wake against one monotonic elapsed-time budget.
 Snapshots expose `deadline_wait_strategy` and `deadline_wait_error`; Player reports
 the strategies/errors actually observed. Platform-specific verification and
 native performance evidence, with their limits, are recorded in the
-[P0 report](p0-stabilization-20261017.md).
+[P0 report](archive/p0-stabilization-20261017.md).
 
 The coarse Windows wait timeout is a failure watchdog, not the presentation
 deadline. Each wait arms the native timer once and keeps one monotonic watchdog
@@ -84,7 +84,7 @@ publications, not frames. Success alone advances identity and samples
 `frame_completed_at`; `None`/failure preserves the whole old tuple even when
 snapshot state/epoch advances. `camera` uses the completed frame's camera for input
 projection. Player reports provenance and simulation progression separately;
-counter changes cannot establish cadence. For the 17 October 2026 P0 snapshot, the source-bound Windows measurements passed the unchanged native ARPG and target-cold gates; Linux extras in that same historical scope passed their applicable native/package and functional Puzzle/Team/relocated-Player checks on WSLg/X11 software Vulkan. The Linux result is not ARPG FPS, cold, hardware or Wayland acceptance. The corrected Scene-input contract has targeted Windows/Linux green evidence; the three Scene manipulators are independently observed in a foreground session. See the [P0 report](p0-stabilization-20261017.md) for exact snapshots, artifacts, failed runs, evidence limits and the final independent decision status.
+counter changes cannot establish cadence. For the 17 October 2026 P0 snapshot, the source-bound Windows measurements passed the unchanged native ARPG and target-cold gates; Linux extras in that same historical scope passed their applicable native/package and functional Puzzle/Team/relocated-Player checks on WSLg/X11 software Vulkan. The Linux result is not ARPG FPS, cold, hardware or Wayland acceptance. The corrected Scene-input contract has targeted Windows/Linux green evidence; the three Scene manipulators are independently observed in a foreground session. See the [P0 report](archive/p0-stabilization-20261017.md) for exact snapshots, artifacts, failed runs, evidence limits and the final independent decision status.
 
 ## GPU leases and backpressure
 
@@ -92,7 +92,7 @@ Normal native snapshots may carry `Frame.gpu` with empty `rgba`. The renderer ad
 
 The owner polls pending completion before simulation and independently of presentation deadlines, including paused/static/hidden views. A ready result is published to the latest snapshot immediately before a potentially slow next step. After every actual step attempt, including success or rollback, completion is polled again and published before admitting a successor render; a completed image is not held behind another tick or poll wait. An actual pending ticket adds a bounded 1 ms wake deadline; a buffered ready frame alone does not run that poll loop. Completion polling itself neither submits a successor nor advances the submission grid; admission retains the existing absolute-deadline/skip-missed-slots schedule. Completion uses the submitted camera, source revision, tick and provenance, rather than newer mutable state. Restart, Play/pause history reset and invalidating scene/document/content/target changes discard obsolete pending publication; UI detachment/Stop never waits for a producer fence. Shared Scene panes route ready frames by owner and prune hidden/closed owners as described in the [Host contract](shared-game-host.md#native-frame-ownership). The GUI bridge separately owns actual consumer completion; explicit diagnostics retain synchronous readback.
 
-New async sources require separately bound checks and an independent conclusion in the [async report](gpu-async-20261018.md); passing individual current gates does not establish no regression or final acceptance. The [historical GPU report](gpu-presentation-20261018.md) retains Windows source15/Linux source11 results and earlier failures, including the cold gate open at that time. The [18 October continuation](p0-continuation-20261018.md) separately records the later normal cold PASS 40.906/39.9128549 s, Windows22/16 and WSL Linux23/16 and scoped native/package/lifecycle checks for its own sources. These snapshots do not verify the new async implementation or certify hardware Linux, real device loss or physical scanout.
+New async sources require separately bound checks and an independent conclusion in the [async report](archive/gpu-async-20261018.md); passing individual current gates does not establish no regression or final acceptance. The [historical GPU report](archive/gpu-presentation-20261018.md) retains Windows source15/Linux source11 results and earlier failures, including the cold gate open at that time. The [18 October continuation](archive/p0-continuation-20261018.md) separately records the later normal cold PASS 40.906/39.9128549 s, Windows22/16 and WSL Linux23/16 and scoped native/package/lifecycle checks for its own sources. These snapshots do not verify the new async implementation or certify hardware Linux, real device loss or physical scanout.
 
 `PresentationPhase` retains the existing one-shot correction for an observed successful advancing simulation step that reaches/crosses its render deadline; ordinary noncolliding steps retain the absolute presentation grid. A synchronous successful publication still requires matching epoch/current tick and finite nonnegative phase below the existing 8.333333 ms interval.
 
@@ -123,4 +123,4 @@ Ordinary Apply preserves compatible state. An incompatible candidate stays with 
 .\verify.ps1 -NativeBenchmarks
 ```
 
-Worker acceptance uses real compiled Rust Custom and checks mailboxes while it runs, delivery of presses, session control and stale candidates. Native benchmarks measure the UI and completion of new game frames separately. Displaying the previous `Frame` again does not count as a new game frame. Overall audit results and limitations are in [stability-audit.md](stability-audit.md).
+Worker acceptance uses real compiled Rust Custom and checks mailboxes while it runs, delivery of presses, session control and stale candidates. Native benchmarks measure the UI and completion of new game frames separately. Displaying the previous `Frame` again does not count as a new game frame. Overall audit results and limitations are in [stability-audit.md](archive/stability-audit.md).

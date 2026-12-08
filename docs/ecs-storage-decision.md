@@ -53,7 +53,7 @@ whole batch of 2,000 entities.
 The speedup divides the pooled Core mean by the pooled candidate mean, using
 unrounded samples. The fresh Core mean gives a fivefold target of **0.1073 ms**.
 R0.6's native-window 0.756 ms mean and approximate 0.151 ms target are
-[historical reference points](bench-r06-20261122.md). This series runs on
+[historical reference points](archive/bench-r06-20261122.md). This series runs on
 the CPU without a renderer. The native `bench.py --compare` protocol answers
 the separate [not-worse question](bench.md#not-worse).
 
@@ -131,7 +131,7 @@ prewarm data, binary, source snapshot, source comparison and test/build logs.
 
 The S3 fixture and tick sources still match the measured spike snapshot.
 The native comparison used separate Release binaries for the
-[R0.6 source revision](bench-r06-20261122.md) and the current Editor.
+[R0.6 source revision](archive/bench-r06-20261122.md) and the current Editor.
 The first isolated three-round series matched the workload and passed its
 timing gates. It rejected peak working set (305.6 → 330.8 MiB, +8.27 %).
 A diagnostic reproduced both low and high peaks with the same candidate

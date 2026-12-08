@@ -17,7 +17,7 @@ editor preview cap is removed. The Vulkan safety bound is 8192 per axis and
 lowering resolution. A control to reduce render scale is deferred. During a
 Player resize, the retained last-good frame keeps its proportions until the
 new size completes. This does not change FXAA or establish the cause of a reported
-motion trail; see the [0.4.2 plan](release-042-plan.md).
+motion trail; see the [0.4.2 plan](archive/release-042-plan.md).
 
 Where the Engine author exposes them, Project Settings changes exposure and selects ACES/Reinhard or FXAA/off. These are real GPU variants. Time/parameter conditions select a ready variant; the first matching rule in a group takes priority, otherwise selection/default is used. A new request for a missing variant is rejected; loading an obsolete local player preference has the separate fallback described below.
 
@@ -35,7 +35,7 @@ Selecting a variant commits the authored setting immediately; no separate Apply 
 
 Saved, dirty, draft and prepared are separate states. **Save Project (Ctrl+S)** stores the choice for reopening and delivery; resolve pending drafts through their existing Apply/discard or file-operation guards. Successful preparation does not save the project, and an in-memory choice does not prove an exported Player contains it. On a rejected settings commit or incompatible wire, the previous authored version remains. A failed renderer candidate retains the previous working renderer when available; the rejected authored edit can remain for correction or Undo. Error details identify the failure. Removing a pass cleans its associated controls and conditions in the same history edit; Undo restores that edit as a whole. Fresh placement creates a new pass with defaults rather than recovering all earlier custom values.
 
-The [0.4.1 verification record](release-041-verification.md) defines the evidence and remaining limits separately from these implemented UI rules; this section does not claim human usability or native/package acceptance.
+The [0.4.1 verification record](archive/release-041-verification.md) defines the evidence and remaining limits separately from these implemented UI rules; this section does not claim human usability or native/package acceptance.
 
 <a id="player-menu-preferences"></a>
 

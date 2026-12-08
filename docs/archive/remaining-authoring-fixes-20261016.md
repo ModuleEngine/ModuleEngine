@@ -2,7 +2,9 @@
 
 # PropertySchema assets and Inspector preservation after review 5e3f064
 
-[English](remaining-authoring-fixes-20261016.md) | [Русский](ru/remaining-authoring-fixes-20261016.md) | [Documentation](README.md)
+[English](remaining-authoring-fixes-20261016.md) | [Русский](../ru/archive/remaining-authoring-fixes-20261016.md) | [Documentation](../README.md)
+
+> **Historical snapshot dated 2026-10-16.** [Current engine status](../current-status.md).
 
 Work began from `5e3f0649d0b67bf41ddae330700385daa164f26c` on branch `codex/property-defaults-inspector-keys`. Independent reproductions: `outputs/independent-audit/four-p2-5e3f064/`; new logs and results: `outputs/remaining-authoring-fixes-5e3f064/`. This continues an audit of three specific defects, not a new acceptance of the entire engine.
 
@@ -102,4 +104,4 @@ cargo test --offline --locked --release --workspace --doc
 cargo build --offline --locked --release -p module-engine-editor -p module-engine-player
 ```
 
-Native scenarios need real Rust/Cargo/DXC, Vulkan and the selected window system. Exact executables, commands, hashes and normal-loader environment are saved in the current evidence. API documentation: [AssetWorkspace](asset-workspace-api.md).
+Native scenarios need real Rust/Cargo/DXC, Vulkan and the selected window system. Exact executables, commands, hashes and normal-loader environment are saved in the current evidence. API documentation: [AssetWorkspace](../asset-workspace-api.md).

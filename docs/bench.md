@@ -489,7 +489,7 @@ S1/S2 associate `timings` with observed `presentation_samples`; S3–S5 store it
 in `samples`. Per-scene summaries expose sample counts and timings under
 `metrics.profiling`, including `gpu_graph_ms`, `gpu_pass_ms` and unavailable
 reasons. The R0.2 gate still uses the metrics declared above. The
-[accepted R0.2 series](bench-r02-20261121.md) predates this instrumentation.
+[accepted R0.2 series](archive/bench-r02-20261121.md) predates this instrumentation.
 Use `--no-profiling` for the R0.6 baseline when comparing against R0.2, and
 record the profiling setting and effective present modes in the R0.6 report.
 
@@ -500,7 +500,7 @@ record the profiling setting and effective present modes in the R0.6 report.
 | Accepted record | Reuse |
 | --- | --- |
 | [Short P0, PR #87](https://github.com/ModuleEngine/ModuleEngine/pull/87), queue 124 at `ae12a8d71c4ac315c751e0c76738dc337bcc70dd` | The held-tick cube and Wave / Right arm at tick 3 (0.05 s) supply the 960×540 Game/Player pixel references. Both PNG pairs had equal SHA-256. The receipt stores the original projects, pinned assets, camera, tolerance and three series of 30 wall-clock samples per scene. The run medians were 5.700–5.707 ms and 5.767–5.877 ms. |
-| [R0.6 S1–S5](bench-r06-20261122.md), `731661c47e181847450e00480e60c0645abd4753` | Preserve the five fixture definitions and the 15-run reference (largest declared spread 2.39%). [R2.5](evidence/r25-s4/README.md) adds S4 Forward/Deferred pixel and allocation references. [R8.1](r81-s5-meshlets.md#r81-result) adds a separate S5 meshlet comparison. Those graphics paths and measurement conditions have their own recorded baselines. |
+| [R0.6 S1–S5](archive/bench-r06-20261122.md), `731661c47e181847450e00480e60c0645abd4753` | Preserve the five fixture definitions and the 15-run reference (largest declared spread 2.39%). [R2.5](evidence/r25-s4/README.md) adds S4 Forward/Deferred pixel and allocation references. [R8.1](r81-s5-meshlets.md#r81-result) adds a separate S5 meshlet comparison. Those graphics paths and measurement conditions have their own recorded baselines. |
 | [MF-0.3 animated S2](https://github.com/ModuleEngine/ModuleEngine/pull/88) | Queue 143 used the same twenty pinned Fox rigs, one 60 Hz tick per 960×540 offscreen frame and 150 warmup / 240 measured frames. Frame medians were 9.494 → 9.291 ms with 3.98% → 1.89% run spread. [MF-3b](evidence/mf-3b.5/README.md) adds the matched S2/S3 window and CPU results on its own revisions. |
 | [MF-0.2 boundary](verification.md#mf-02-baseline), queue 311 | JSON and typed native counter runs execute equivalent work at 8, 64 and 512 nodes. They quantify executor data transfer at the measured revision. |
 

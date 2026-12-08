@@ -1,6 +1,8 @@
 # Стабилизация P0 — 17 октября 2026 года
 
-[English](../p0-stabilization-20261017.md) | [Русский](p0-stabilization-20261017.md)
+[English](../../archive/p0-stabilization-20261017.md) | [Русский](p0-stabilization-20261017.md)
+
+> **Архивный снимок от 2026-10-17.** [Текущее состояние движка](../current-status.md).
 
 **Этап P0 принят в описанных границах.** Неизменённые Windows native ARPG и target-cold критерии проходят на runtime с исправленным Scene. Ниже записаны применимые Windows/Linux functional, native/package и адресные regression-доказательства. Foreground Move/Rotate/Scale наблюдались и сохранены; непроверенные виды ввода и ограничения платформ указаны явно.
 

@@ -1,6 +1,8 @@
 # Modular runtime migration
 
-[English](modular-runtime-progress.md) | [Русский](ru/modular-runtime-progress.md) | [Documentation](README.md)
+[English](modular-runtime-progress.md) | [Русский](../ru/archive/modular-runtime-progress.md) | [Documentation](../README.md)
+
+> **Historical report.** [Current engine status](../current-status.md).
 
 This is an implementation record, not a claim that the planned architecture is
 already available. Baseline: `b6194b385687692058542c9cc3131e806cd60d13`.
@@ -364,7 +366,7 @@ Cargo products, retain active/last-good owners and at most16 completed failures.
 Test guards and tracked jobs retain source directories until all owners exit.
 The maintenance script defaults to dry run, requires native inventory, rejects
 reparse points and uses a fixed allowlist. Twenty-one isolated safety checks
-passed. See [maintenance policy](artifact-maintenance.md), `cleanup-applied.json`
+passed. See [maintenance policy](../artifact-maintenance.md), `cleanup-applied.json`
 and `cleanup-after.json`. The first slow read-only scan was interrupted; no
 mutation ran in that scan.
 

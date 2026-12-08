@@ -1,6 +1,8 @@
 # P0 continuation: GPU presentation evidence — 18 October 2026
 
-[English](p0-continuation-20261018.md) | [Русский](ru/p0-continuation-20261018.md) | [Documentation](README.md)
+[English](p0-continuation-20261018.md) | [Русский](../ru/archive/p0-continuation-20261018.md) | [Documentation](../README.md)
+
+> **Historical snapshot dated 2026-10-18.** [Current engine status](../current-status.md).
 
 **The first eligible restored-normal Windows cold attempt and the current scoped Windows ARPG, Windows/Linux offscreen and Windows authoring routes pass. The clean Linux plain-window close and synthetic release-failure pair also pass within the scope below; earlier failed fixture receipts remain preserved. This is not full P0 acceptance.** This continuation updates the evidence after the [original GPU report](gpu-presentation-20261018.md); its failed runs and the historical [17 October P0 report](p0-stabilization-20261017.md) retain their original status.
 

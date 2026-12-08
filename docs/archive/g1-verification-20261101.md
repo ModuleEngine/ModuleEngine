@@ -1,12 +1,14 @@
 # Crate Garden: foreground verification and audio repair
 
-[English](g1-verification-20261101.md) | [Русский](ru/g1-verification-20261101.md) | [Game guide](g1-game.md) | [Engine assessment](g1-engine-assessment.md)
+[English](g1-verification-20261101.md) | [Русский](../ru/archive/g1-verification-20261101.md) | [Game guide](../g1-game.md) | [Engine assessment](g1-engine-assessment.md)
+
+> **Historical snapshot dated 2026-11-01.** [Current engine status](../current-status.md).
 
 The remaining Windows G1 routes have now been exercised with real OS input,
 including Editor authoring, standalone play, recovery and the agreed 1080p
 workload. The independent final review (`outputs/reviews/g1-game-20261101/final-review.md`, local artifact, unavailable in the repository)
 governs Goal2 acceptance. Goal1 retains its historical independent acceptance;
-the [two-goal agreement](g1-modular-plan.md) is unchanged. This continuation
+the [two-goal agreement](../g1-modular-plan.md) is unchanged. This continuation
 supersedes the open foreground gates in the [October report](g1-delivery-20261027.md),
 without changing that report's historical results or starting G2.
 

@@ -1,6 +1,8 @@
 # Проверка одинаковых операций хостов областей
 
-[English](../release-042-area-hosts-verification.md) | [Русский](release-042-area-hosts-verification.md) | [Документация](README.md)
+[English](../../archive/release-042-area-hosts-verification.md) | [Русский](release-042-area-hosts-verification.md) | [Документация](../README.md)
+
+> **Архивный отчёт.** [Текущее состояние движка](../current-status.md).
 
 Реализованный объём: у отдельного нативного хоста собственное дерево Area.
 Основной и плавающий хосты используют одни меню, рекурсивную отрисовку и операции

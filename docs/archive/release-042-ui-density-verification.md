@@ -1,6 +1,8 @@
 # Compact native chrome verification
 
-[English](release-042-ui-density-verification.md) | [Русский](ru/release-042-ui-density-verification.md) | [Documentation](README.md)
+[English](release-042-ui-density-verification.md) | [Русский](../ru/archive/release-042-ui-density-verification.md) | [Documentation](../README.md)
+
+> **Historical report.** [Current engine status](../current-status.md).
 
 <a id="owner-acceptance-20261117"></a>
 
@@ -8,7 +10,7 @@
 
 The owner reported: “I checked it; everything works and looks fine for now. Let’s close 0.4.2.” The owner had also
 personally confirmed that jitter disappeared. **Product milestone 0.4.2 is
-accepted and closed.** The next planned milestone is [0.5](product-roadmap.md#compose),
+accepted and closed.** The next planned milestone is [0.5](../product-roadmap.md#compose),
 with a separate brief before implementation. Implementation of 0.5 has not started.
 
 Accepted delivery: final03 Full (`outputs/ui-density-042/final03/launch-full.cmd`, local artifact, unavailable in the repository) and Team (`outputs/ui-density-042/final03/launch-team.cmd`, local artifact, unavailable in the repository).

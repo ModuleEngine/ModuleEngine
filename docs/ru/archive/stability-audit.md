@@ -1,6 +1,8 @@
 # Функциональность и стабильность 0.4 — 15 октября 2026
 
-[English](../stability-audit.md) | [Русский](stability-audit.md) | [Документация](README.md)
+[English](../../archive/stability-audit.md) | [Русский](stability-audit.md) | [Документация](../README.md)
+
+> **Архивный отчёт.** [Текущее состояние движка](../current-status.md).
 
 Проверяется существующий Windows-движок: Editor Full/Team, Vulkan, авторские сцены и ресурсы, Custom Rust/HLSL и самостоятельный Player. По результатам замера медленного Custom пользователь дополнительно согласовал перенос симуляции из UI и повторную проверку жизненного цикла. Успешные unit-тесты не считаются доказательством работоспособности каждого окна: дополнительно проверяются файловые операции, фактический GPU-вывод, упаковка и нативные оконные циклы.
 
@@ -23,7 +25,7 @@
 | Неудачный экспорт Player оставлял частичный пакет и блокировал повтор в ту же папку. | Сборка, проверка пакета и пробный GPU-кадр выполняются в staging. Windows-публикация не заменяет возникшее конкурирующее назначение. Внутренний staging не попадает в индекс Assets. |
 | Старые штатные примеры путали ACES/Reinhard. | Исправлены три файла в `examples`: ACES=1, Reinhard=0. Сохранённые авторские варианты и пользовательский `game-project.json` автоматически не переписываются. |
 
-Точные реализации и ограничения описаны в [GameWorker](game-worker.md), [workflow](editor-workflow.md), [Custom state](custom-state.md), [Assets API](asset-workspace-api.md), [Vulkan](gpu-hlsl.md) и [Player](player.md).
+Точные реализации и ограничения описаны в [GameWorker](../game-worker.md), [workflow](../editor-workflow.md), [Custom state](../custom-state.md), [Assets API](../asset-workspace-api.md), [Vulkan](../gpu-hlsl.md) и [Player](../player.md).
 
 ## Покрытие
 

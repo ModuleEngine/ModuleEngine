@@ -2,7 +2,9 @@
 
 # Review fixes and Custom repreparation — 16.10.2026
 
-[English](review-fixes-20261016.md) | [Русский](ru/review-fixes-20261016.md) | [Documentation](README.md)
+[English](review-fixes-20261016.md) | [Русский](../ru/archive/review-fixes-20261016.md) | [Documentation](../README.md)
+
+> **Historical snapshot dated 2026-10-16.** [Current engine status](../current-status.md).
 
 Four review defects and recompilation of unchanged Rust Custom after Stop are fixed and checked on Windows/Linux. The final code checkpoint is `3233497c45f2e00ce4c853980c9a01ec53122005`, the base is `b4f099b51a2cb37bc007a678b355d775c34935e3`, and the branch is `codex/review-fixes-and-custom-reuse`. The ready `outputs/ModuleEngine.exe` is updated. Functional checks of the fixes are complete; the strict Player 60 FPS target remains unmet on both tested configurations.
 
@@ -16,7 +18,7 @@ Four review defects and recompilation of unchanged Rust Custom after Stop are fi
 - Player and Team compute one working graph before selecting features and sources. An unconnected alternative Vulkan renderer does not add Vulkan to a software-only package.
 - Game, Scene and live Rust application use a shared bounded store of immutable programs. Stop releases the game host; the next launch creates a separate worker with initial state, using verified ready code. Users need to enable no new setting.
 
-Reuse does not mean skipping input checks: changes to source, SDK, dependencies, compiler context or build products are checked. An unsupported context is safely compiled separately. A cold build, new context or corrupt cache can still require compilation. Limits and miss reasons are described in [custom-program-store.md](custom-program-store.md).
+Reuse does not mean skipping input checks: changes to source, SDK, dependencies, compiler context or build products are checked. An unsupported context is safely compiled separately. A cold build, new context or corrupt cache can still require compilation. Limits and miss reasons are described in [custom-program-store.md](../custom-program-store.md).
 
 <a id="финальная-приёмка-implementation-checkpoint"></a>
 

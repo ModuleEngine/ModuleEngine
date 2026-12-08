@@ -77,7 +77,7 @@ authored/state data discrete, requires explicit lifetime/discontinuity boundarie
 and adds about one tick of visual delay. Extra renders never execute gameplay or
 Custom. Static sub-tick samples are suppressed. Frame provenance and the actual
 camera stay attached to completed pixels. Native evidence is source- and
-scope-bound; a render target is not measured FPS. See [current GPU results](gpu-presentation-20261018.md). See [Host](shared-game-host.md)
+scope-bound; a render target is not measured FPS. See [current GPU results](archive/gpu-presentation-20261018.md). See [Host](shared-game-host.md)
 and [worker](game-worker.md#interpolated-presentation).
 
 <a id="мир-и-контент"></a>

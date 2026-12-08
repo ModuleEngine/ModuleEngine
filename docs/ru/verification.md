@@ -134,7 +134,7 @@ Test binary запускается **напрямую в normal loader environme
 `cargo test` или `cargo run`. Для exact tests сначала требуется единственный
 результат `--list --ignored --exact <name>`; ноль тестов никогда не считается
 успехом. После выполнения сверяется libtest summary с найденным набором. Это
-сохраняет важное условие Stop/reuse из [предыдущей проверки loader](postfix-p2-fixes-20261016.md).
+сохраняет важное условие Stop/reuse из [предыдущей проверки loader](archive/postfix-p2-fixes-20261016.md).
 
 <a id="vulkan-dxc-capabilities"></a>
 
@@ -304,8 +304,8 @@ picker error, same-path publication failure, copy и invalid JSON.
   свидетельств. [Процедура проверки R7.1](content.md#gltf-animation).
 
 Эти шесть проверок G1 сохраняют отдельные результаты выполнения и границы в
-[отчёте о поставке G1](g1-delivery-20261027.md) и
-[продолжении проверки](g1-verification-20261101.md).
+[отчёте о поставке G1](archive/g1-delivery-20261027.md) и
+[продолжении проверки](archive/g1-verification-20261101.md).
 Текущий способ запуска указан в реестре для каждой проверки.
 
 - [Две проверки R6.1](physics-rapier.md#verify) компилируют воркеры Custom и

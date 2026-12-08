@@ -1,6 +1,8 @@
 # Этап UI: меню и работа с проектом
 
-[English](../release-ui.md) | [Русский](release-ui.md) | [Документация](README.md)
+[English](../../archive/release-ui.md) | [Русский](release-ui.md) | [Документация](../README.md)
+
+> **Архивный отчёт.** [Текущее состояние движка](../current-status.md).
 
 Этап объединяет существующие возможности движка в рабочий процесс редактора: создать игру, открыть файл, импортировать ресурс, сохранить копию и собрать Player. Архитектура Engine и авторская игра по-прежнему разделены.
 
@@ -13,7 +15,7 @@
 .\outputs\ModuleEngine.exe game-project.json
 ~~~
 
-Руководство с назначением команд и последовательностью действий — [editor-workflow.md](editor-workflow.md). Работа с объектами и шаблонами — [editor-game.md](editor-game.md).
+Руководство с назначением команд и последовательностью действий — [editor-workflow.md](../editor-workflow.md). Работа с объектами и шаблонами — [editor-game.md](../editor-game.md).
 
 ## Что реализовано
 
@@ -28,11 +30,11 @@
 
 File в нативном редакторе:
 
-![Открытое меню File в ModuleEngine](../media/editor-file-menu.png)
+![Открытое меню File в ModuleEngine](../../media/editor-file-menu.png)
 
 Windows в нативном редакторе:
 
-![Открытое меню Windows в ModuleEngine](../media/editor-windows-menu.png)
+![Открытое меню Windows в ModuleEngine](../../media/editor-windows-menu.png)
 
 Save As переносит авторские данные, шаблоны, отключённые поля и всю библиотеку `assets/` с объявленными зависимостями. Подтверждённая замена JSON сохраняет точные резервные копии метаданных; конфликтующие ресурсы не перезаписываются. Новый JSON получает собственную привязку к установленному Engine.
 

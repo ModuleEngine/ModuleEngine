@@ -1,6 +1,8 @@
 # Четыре дополнительных P2 после ревью 17fb340
 
-[English](../postfix-p2-fixes-20261016.md) | [Русский](postfix-p2-fixes-20261016.md) | [Документация](README.md)
+[English](../../archive/postfix-p2-fixes-20261016.md) | [Русский](postfix-p2-fixes-20261016.md) | [Документация](../README.md)
+
+> **Архивный снимок от 2026-10-16.** [Текущее состояние движка](../current-status.md).
 
 Работа выполняется в ветке `codex/postfix-p2-review-fixes` от `17fb340f29be6cf96563948b5a6c2a57c4e4efaf`. Перед изменениями tracked tree было чистым. Исходный отчёт и его воспроизведения сохранены в `outputs/independent-audit/postfix-review-17fb340/`; новые результаты находятся отдельно в `outputs/postfix-p2-fixes-17fb340/`.
 

@@ -168,7 +168,7 @@ transactional tick rollback, state-schema replacement, short-frame action/contex
 retention and generic restart/transition controls. ARPG owns Object/ECS combat
 parity, obstacle blocking, once-per-swing group hits, health carry, boss warnings
 with evasion and the projected-feedback regressions. Stage 4 execution results
-are pending; [migration progress](modular-runtime-progress.md) distinguishes them
+are pending; [migration progress](archive/modular-runtime-progress.md) distinguishes them
 from checks passed before this package extraction.
 
 60 FPS at 1920×1080 with up to 20 active enemies is the agreed acceptance target

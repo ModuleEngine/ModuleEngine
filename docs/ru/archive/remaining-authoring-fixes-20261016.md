@@ -1,6 +1,8 @@
 # PropertySchema assets и сохранность Inspector после ревью 5e3f064
 
-[English](../remaining-authoring-fixes-20261016.md) | [Русский](remaining-authoring-fixes-20261016.md) | [Документация](README.md)
+[English](../../archive/remaining-authoring-fixes-20261016.md) | [Русский](remaining-authoring-fixes-20261016.md) | [Документация](../README.md)
+
+> **Архивный снимок от 2026-10-16.** [Текущее состояние движка](../current-status.md).
 
 Работа начата от `5e3f0649d0b67bf41ddae330700385daa164f26c` в ветке `codex/property-defaults-inspector-keys`. Независимые воспроизведения: `outputs/independent-audit/four-p2-5e3f064/`; новые журналы и результаты: `outputs/remaining-authoring-fixes-5e3f064/`. Это продолжение аудита трёх конкретных ошибок, а не новая приёмка всего движка.
 
@@ -88,4 +90,4 @@ cargo test --offline --locked --release --workspace --doc
 cargo build --offline --locked --release -p module-engine-editor -p module-engine-player
 ```
 
-Для native сценариев нужны реальные Rust/Cargo/DXC, Vulkan и выбранная оконная система. Точные executable, команды, hashes и normal-loader environment сохранены в текущих evidence. Документация API: [AssetWorkspace](asset-workspace-api.md).
+Для native сценариев нужны реальные Rust/Cargo/DXC, Vulkan и выбранная оконная система. Точные executable, команды, hashes и normal-loader environment сохранены в текущих evidence. Документация API: [AssetWorkspace](../asset-workspace-api.md).

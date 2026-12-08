@@ -1,6 +1,8 @@
 # Проверка значка окон Editor
 
-[English](../release-042-window-icon-verification.md) | [Русский](release-042-window-icon-verification.md) | [Документация](README.md)
+[English](../../archive/release-042-window-icon-verification.md) | [Русский](release-042-window-icon-verification.md) | [Документация](../README.md)
+
+> **Архивный отчёт.** [Текущее состояние движка](../current-status.md).
 
 После [поставки хостов областей](release-042-area-hosts-verification.md) владелец
 сообщил об отсутствии значка работающего Editor в окне/панели задач и указал

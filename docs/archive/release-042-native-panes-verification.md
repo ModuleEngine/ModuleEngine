@@ -1,6 +1,8 @@
 # 0.4.2 — native pane headers and instance close
 
-[English](release-042-native-panes-verification.md) | [Русский](ru/release-042-native-panes-verification.md) | [Documentation](README.md)
+[English](release-042-native-panes-verification.md) | [Русский](../ru/archive/release-042-native-panes-verification.md) | [Documentation](../README.md)
+
+> **Historical report.** [Current engine status](../current-status.md).
 
 The follow-up keeps one document, history and Play session while unifying docked
 and detached area headers. It does not change rendering, FXAA, SSAO, project

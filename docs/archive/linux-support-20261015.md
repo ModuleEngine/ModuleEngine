@@ -2,7 +2,9 @@
 
 # Linux preparation: verification on 15.10.2026
 
-[English](linux-support-20261015.md) | [Русский](ru/linux-support-20261015.md) | [Documentation](README.md)
+[English](linux-support-20261015.md) | [Русский](../ru/archive/linux-support-20261015.md) | [Documentation](../README.md)
+
+> **Historical snapshot dated 2026-10-15.** [Current engine status](../current-status.md).
 
 Branch: `codex/linux-native-preparation`. Original commit: `d9eb584f8ee94d152a5a4c0d23a1a4391e32668e`; the initial tree was clean. This is the implementer's report; independent review will be a separate stage.
 
@@ -41,7 +43,7 @@ Child WSLg processes used `XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir`: the original 
 
 ## Linux checks
 
-All logs mentioned here are in `outputs/linux-support-20261015/`. Reproduction commands: [linux-support.md](linux-support.md).
+All logs mentioned here are in `outputs/linux-support-20261015/`. Reproduction commands: [linux-support.md](../linux-support.md).
 
 Cargo suite totals across all 13 crates after fixes and targeted reruns: **535 unique tests passed, 0 failed cases in this summary, 1 ignored**. The ignored test is a separate manual Host catch-up diagnostic; the previously ignored GameUI acceptance ran explicitly and passed. This is a union of results by test name, not a successful single initial run. The separate native Editor benchmark is described below and remains failed. The machine-readable summary retains attempt history: `linux-unit-verification.json`.
 

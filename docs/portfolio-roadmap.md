@@ -38,11 +38,11 @@ SystemRegistry execution, a canonical ECS, a neutral shared Host, Rust/HLSL
 candidates, optional gameplay packages and a separate feature-selected Player.
 Two Arenas and the independent Crate Puzzle provide working technical baselines.
 These examples provide starting material for portfolio games. The criteria for counting games appear below.
-Crate Garden (G1) also has a [delivery check on the Windows reference machine](g1-verification-20261101.md).
+Crate Garden (G1) also has a [delivery check on the Windows reference machine](archive/g1-verification-20261101.md).
 See [current status](current-status.md), [architecture](architecture.md),
 [Puzzle](puzzle-project.md) and [game-stage scope](next-stage.md).
 
-The [historical P0 report](p0-stabilization-20261017.md), [pre-async continuation](p0-continuation-20261018.md) and [async report](gpu-async-20261018.md) retain separate artifact-bound results. [P0 finalization report](p0-finalization-20261018.md) records complete Windows/applicable Linux ordinary, native/package, functional delivery and GPU checks, unchanged Windows ARPG/cold gates and scoped foreground observations. Earlier failures and platform/content limits remain explicit. Current P0 closure follows the external final decision (`outputs/reviews/p0-finalization-20261018/final-review.md`, local artifact, unavailable in the repository), not this roadmap or historical acceptance.
+The [historical P0 report](archive/p0-stabilization-20261017.md), [pre-async continuation](archive/p0-continuation-20261018.md) and [async report](archive/gpu-async-20261018.md) retain separate artifact-bound results. [P0 finalization report](archive/p0-finalization-20261018.md) records complete Windows/applicable Linux ordinary, native/package, functional delivery and GPU checks, unchanged Windows ARPG/cold gates and scoped foreground observations. Earlier failures and platform/content limits remain explicit. Current P0 closure follows the external final decision (`outputs/reviews/p0-finalization-20261018/final-review.md`, local artifact, unavailable in the repository), not this roadmap or historical acceptance.
 
 ## Proposed minimum five games
 
@@ -80,8 +80,8 @@ five games. A chosen game that genuinely needs one creates its own scoped task.
 
 | Area | Existing boundary | Planned work and first consumer |
 | --- | --- | --- |
-| Runtime and presentation | Native Vulkan uses asynchronous production/polling with bounded GPU leases/platform interop; simulation is 60 Hz and eligible presentation targets 120 Hz. [P0 finalization report](p0-finalization-20261018.md) records Windows/applicable Linux correctness and delivery, unchanged Windows ARPG/cold gates and scoped foreground observations. | Preserve the unchanged source/artifact-bound gates and recheck them in G2. P0 closure is controlled by its external final review before P1. Linux software-GPU functionality does not establish hardware/FPS parity, Linux ARPG/cold or scanout. |
-| Game services | G1's independently reviewed foundation provides reusable actions, grid/history/campaign utilities, game UI/tools, owned multi-voice Windows WAV mixing and versioned progress storage; see the [foundation evidence](g1-foundation-20261027.md). | Verify their real game use and delivery in G1, then reuse them under G2's real-time load. Keep game progress separate from authored scenes and Play copies; Linux supports the [optional audio service](linux-support.md). |
+| Runtime and presentation | Native Vulkan uses asynchronous production/polling with bounded GPU leases/platform interop; simulation is 60 Hz and eligible presentation targets 120 Hz. [P0 finalization report](archive/p0-finalization-20261018.md) records Windows/applicable Linux correctness and delivery, unchanged Windows ARPG/cold gates and scoped foreground observations. | Preserve the unchanged source/artifact-bound gates and recheck them in G2. P0 closure is controlled by its external final review before P1. Linux software-GPU functionality does not establish hardware/FPS parity, Linux ARPG/cold or scanout. |
+| Game services | G1's independently reviewed foundation provides reusable actions, grid/history/campaign utilities, game UI/tools, owned multi-voice Windows WAV mixing and versioned progress storage; see the [foundation evidence](archive/g1-foundation-20261027.md). | Verify their real game use and delivery in G1, then reuse them under G2's real-time load. Keep game progress separate from authored scenes and Play copies; Linux supports the [optional audio service](linux-support.md). |
 | Animation and content | [glTF skeletal animation](content.md#gltf-animation) supports native pose providers and CPU deformation. [Vulkan materials](content.md#surface-materials) support metallic/roughness maps and factors. The indexed path supports mip filtering. | Verify character animation in G2; independent sprite animation for G3; material/lighting/filtering work for G5. Define content/reference quality and resource budgets before implementation. |
 | 2D | Existing board rules and 3D snapshots do not establish a general sprite/2D authoring pipeline | Optional sprite, atlas, camera/layer, alpha blending/masks, tile/level and collision contracts for G3. Low-level GPU infrastructure may be shared without exposing unused 3D settings. |
 | Spatial gameplay | Optional [Rapier](physics-rapier.md) supplies `physics.step@1` and 3D bodies and colliders. Two Arenas without this module uses planar obstacle checks. | Genuine three-axis movement, camera and obstacle contacts for G4/G5; add dynamic bodies or navigation only when the chosen mechanics require them. |
@@ -104,7 +104,7 @@ Detailed current boundaries: [content](content.md), [GPU/HLSL](gpu-hlsl.md),
 | P4 — realistic profile | G5, required material/lighting/content improvements and agreed visual references | The playable game meets its approved visual and frame/memory budgets on declared hardware, with actual imported content and a standalone package. A still image or renderer-only benchmark is insufficient. |
 | P5 — portfolio acceptance and optional expansion | Reuse/configuration matrix for five games; select G6–G10 only for uncovered capabilities | All mandatory coverage is present and every counted game passes on one declared common engine release. Extra games follow the same gates rather than resetting compatibility. |
 
-The [17 October P0 acceptance](p0-stabilization-20261017.md) remains historical. [P0 finalization report](p0-finalization-20261018.md) records the completed existing-feature matrix and limits; the external final review (`outputs/reviews/p0-finalization-20261018/final-review.md`, local artifact, unavailable in the repository) determines current source-bound acceptance. The phase criteria above are unchanged.
+The [17 October P0 acceptance](archive/p0-stabilization-20261017.md) remains historical. [P0 finalization report](archive/p0-finalization-20261018.md) records the completed existing-feature matrix and limits; the external final review (`outputs/reviews/p0-finalization-20261018/final-review.md`, local artifact, unavailable in the repository) determines current source-bound acceptance. The phase criteria above are unchanged.
 
 Performance, authoring, documentation and migration are continuous work across
 these phases. P0 is a prerequisite for P1 implementation and new game-driven
@@ -192,12 +192,12 @@ covered and no required per-game gate left open.
 
 The changed candidate09 normal EXE has a separate actual build identity. Current-artifact CLI/cold/ARPG revalidation is PASS: CLI 6/6 (`outputs/verification/p0-finalization-20261018/windows-cli-final-09/result.json`, local artifact, unavailable in the repository), fresh cold (`outputs/verification/p0-finalization-20261018/cold-final-09/launch.json`, local artifact, unavailable in the repository), current ARPG pair (`outputs/verification/p0-finalization-20261018/arpg-final-09/result.json`, local artifact, unavailable in the repository); source08 matrix/foreground evidence retains its scope. Final source10 build/delivery/data records and the external verdict control closure; unchanged inputs alone do not prove binary equivalence.
 
-Use the [current P0 evidence](p0-finalization-20261018.md) and its external final decision to determine closure before P1. Retain the complete matrix, unchanged Windows ARPG/cold gates, scoped Linux/foreground coverage, preservation and all failed attempts; future changes need renewed applicable evidence.
+Use the [current P0 evidence](archive/p0-finalization-20261018.md) and its external final decision to determine closure before P1. Retain the complete matrix, unchanged Windows ARPG/cold gates, scoped Linux/foreground coverage, preservation and all failed attempts; future changes need renewed applicable evidence.
 
-EN-01 delivers an English engine-owned interface and diagnostics, with full English/Russian documentation, before portfolio-game implementation. Implementation and verification are complete within the [EN-01 report's scope](en01-english-ui-20261022.md); independent final acceptance remains a separate decision, and the P0 verdict does not certify these later edits. Its [language contract](editor-workflow.md#ui-language) preserves authored content and opaque external text.
+EN-01 delivers an English engine-owned interface and diagnostics, with full English/Russian documentation, before portfolio-game implementation. Implementation and verification are complete within the [EN-01 report's scope](archive/en01-english-ui-20261022.md); independent final acceptance remains a separate decision, and the P0 verdict does not certify these later edits. Its [language contract](editor-workflow.md#ui-language) preserves authored content and opaque external text.
 
 The [two-goal G1 plan](g1-modular-plan.md) has historically accepted Goal1 modules.
-The [1 November continuation](g1-verification-20261101.md) now records actual
+The [1 November continuation](archive/g1-verification-20261101.md) now records actual
 Editor authoring, standalone controls/continuation/recovery, native audio repair
 and the demanding 1080p Playing budget on the bound Windows artifacts. The linked
 independent final decision governs Goal2/portfolio acceptance. Earlier failed
@@ -206,7 +206,7 @@ test is relabeled as physical hardware evidence. User data and original packages
 were preserved. Agree a separate G2 brief after that decision; no G2
 implementation starts here.
 
-Asynchronous GPU-resident presentation is implemented within the [documented scope](gpu-async-20261018.md); further producer/interop changes require full frame-path evidence. CPU readback remains an explicit diagnostic/capture facility.
+Asynchronous GPU-resident presentation is implemented within the [documented scope](archive/gpu-async-20261018.md); further producer/interop changes require full frame-path evidence. CPU readback remains an explicit diagnostic/capture facility.
 
 Before each new game, confirm its brief and newly required modules. Still open:
 the exact game designs/lengths/assets, which optional entries are worthwhile,

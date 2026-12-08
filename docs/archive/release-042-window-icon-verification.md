@@ -1,6 +1,8 @@
 # Editor window icon verification
 
-[English](release-042-window-icon-verification.md) | [Русский](ru/release-042-window-icon-verification.md) | [Documentation](README.md)
+[English](release-042-window-icon-verification.md) | [Русский](../ru/archive/release-042-window-icon-verification.md) | [Documentation](../README.md)
+
+> **Historical report.** [Current engine status](../current-status.md).
 
 After the [area-host delivery](release-042-area-hosts-verification.md), the user
 reported a missing running Editor taskbar/window icon and identified the existing

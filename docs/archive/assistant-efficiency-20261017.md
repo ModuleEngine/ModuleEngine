@@ -1,6 +1,8 @@
 # Assistant workflow rollout and Serena pilot — 17 October 2026
 
-[English](assistant-efficiency-20261017.md) | [Русский](ru/assistant-efficiency-20261017.md) | [Documentation](README.md)
+[English](assistant-efficiency-20261017.md) | [Русский](../ru/archive/assistant-efficiency-20261017.md) | [Documentation](../README.md)
+
+> **Historical snapshot dated 2026-10-17.** [Current engine status](../current-status.md).
 
 The communication, context-handling and debugging changes are implemented in three separate commits. Serena also completed a read-only navigation pilot. Symbol navigation worked after workspace-loading configuration was corrected; overall development speed, token savings and account cost were not measured. No permanent Serena MCP registration was added to Codex.
 
@@ -12,25 +14,25 @@ This rollout changes assistant instructions, a report-reading helper, a project 
 
 ## Stage 1: understandable communication
 
-Commit `de0b55c` adds the [communication guide](assistant-workflow.md) and concise EN/RU root instructions. Progress explains a new finding and its next useful action. A question supplies the actual product choice or permission needed, a recommended option and consequences; routine implementation decisions stay with the assistant. Completion states changed behavior, checks and material limits.
+Commit `de0b55c` adds the [communication guide](../assistant-workflow.md) and concise EN/RU root instructions. Progress explains a new finding and its next useful action. A question supplies the actual product choice or permission needed, a recommended option and consequences; routine implementation decisions stay with the assistant. Completion states changed behavior, checks and material limits.
 
 An independent agent tested response behavior on a trivial edit, a genuinely unresolved export preference, and an interrupted native check. The check exposed an ambiguity about unnecessary edits to an already correct translation; both guides were clarified. Relative links, EN/RU heading structure and preservation checks passed. This tests examples of behavior, not a guarantee about every future answer.
 
 ## Stage 2: bounded context and diagnostic evidence
 
-Commit `14b865b` adds [summarize_verification.py](../scripts/summarize_verification.py) and its tests. It summarizes an existing version-1 verification report without running its commands. Default output is bounded to 6000 characters; failure excerpts are optional and bounded. Original evidence remains available. Empty, all-skipped and commandless reports cannot become a successful summary; malformed input returns an input error. See [the full contract and limits](assistant-workflow.md#context-and-diagnostic-budget).
+Commit `14b865b` adds [summarize_verification.py](../../scripts/summarize_verification.py) and its tests. It summarizes an existing version-1 verification report without running its commands. Default output is bounded to 6000 characters; failure excerpts are optional and bounded. Original evidence remains available. Empty, all-skipped and commandless reports cannot become a successful summary; malformed input returns an input error. See [the full contract and limits](../assistant-workflow.md#context-and-diagnostic-budget).
 
 One historical report of 12,163 input bytes produced 737 output characters in approximately 0.12 seconds. This demonstrates useful compression of that report, not a measured token/billing saving or acceptance of current sources. Independent review found empty-report and oversized-timeout cases; both were corrected and rechecked. The stage's 16 tests ran with 15 passes and one Windows symlink-permission skip.
 
 ## Stage 3: debugging and adaptive task settings
 
-Commit `9ad4393` adds the repository [moduleengine-debug skill](../.agents/skills/moduleengine-debug/SKILL.md), its [complete Russian manual copy](ru/debugging-skill.md), and [project subagent defaults](../.codex/config.toml). Debugging follows an observed failure, a distinguishing hypothesis/probe, the smallest demonstrated correction, regression checks and an honest statement of remaining uncertainty. General feature design does not trigger the skill.
+Commit `9ad4393` adds the repository [moduleengine-debug skill](../../.agents/skills/moduleengine-debug/SKILL.md), its [complete Russian manual copy](../ru/debugging-skill.md), and [project subagent defaults](../../.codex/config.toml). Debugging follows an observed failure, a distinguishing hypothesis/probe, the smallest demonstrated correction, regression checks and an honest statement of remaining uncertainty. General feature design does not trigger the skill.
 
 The skill validator passed. A separate agent investigated deliberately incomplete report fixtures using the real summarizer: independent changes distinguished missing steps, missing command evidence, actual nonzero process exit and invalid schema. It retained the failing input and checked successful and negative controls without patching production code. The skill's scope was clarified to include project verification tools and independently rechecked. This exercise does not establish performance on difficult engine bugs or automatic skill selection in every conversation.
 
 Installed `codex-cli 0.163.0-alpha.10.2` was checked with an isolated app-server: strict `config/read` attributed `gpt-6.1-sol` / `medium` to this repository's `.codex/config.toml`; `skills/list` discovered `moduleengine-debug` with repo scope, enabled, without scan errors. No model turns were started by these probes. App-server startup attempted its own featured-plugin cache request, which failed in the sandbox; the probes were not completely offline.
 
-The assistant is authorized to choose supported settings for delegated work. The [routing policy](assistant-workflow.md#adaptive-task-configuration) uses low effort for narrow lookups, medium for bounded ordinary work, high for independent review or difficult/data-sensitive work, and higher supported levels when justified. This rollout actually used explicit low, medium and high launches. The running parent turn cannot change its assigned settings through that spawn operation. The user's global `ultra` setting was preserved; project defaults are not an automatic switch for every desktop response.
+The assistant is authorized to choose supported settings for delegated work. The [routing policy](../assistant-workflow.md#adaptive-task-configuration) uses low effort for narrow lookups, medium for bounded ordinary work, high for independent review or difficult/data-sensitive work, and higher supported levels when justified. This rollout actually used explicit low, medium and high launches. The running parent turn cannot change its assigned settings through that spawn operation. The user's global `ultra` setting was preserved; project defaults are not an automatic switch for every desktop response.
 
 ## Serena setup and successful checks
 

@@ -1,6 +1,8 @@
 # Подготовка Linux: проверка 15.10.2026
 
-[English](../linux-support-20261015.md) | [Русский](linux-support-20261015.md) | [Документация](README.md)
+[English](../../archive/linux-support-20261015.md) | [Русский](linux-support-20261015.md) | [Документация](../README.md)
+
+> **Архивный снимок от 2026-10-15.** [Текущее состояние движка](../current-status.md).
 
 Ветка: `codex/linux-native-preparation`. Исходный commit: `d9eb584f8ee94d152a5a4c0d23a1a4391e32668e`; начальное дерево чистое. Это отчёт исполнителя; независимое ревью будет отдельным этапом.
 
@@ -33,7 +35,7 @@ Ubuntu 24.04.1 LTS, WSL2, kernel `5.15.153.1-microsoft-standard-WSL2`, x86_64. �
 
 ## Проверки Linux
 
-Все упомянутые логи: `outputs/linux-support-20261015/`. Команды повторения: [linux-support.md](linux-support.md).
+Все упомянутые логи: `outputs/linux-support-20261015/`. Команды повторения: [linux-support.md](../linux-support.md).
 
 Итог Cargo suites по всем 13 crates после исправлений и точечных повторов: **535 уникальных тестов прошли, 0 failed cases в этой сводке, 1 ignored**. Ignored — отдельный ручной Host catch-up diagnostic; ранее ignored GameUI acceptance выполнен явно и прошёл. Это объединение результатов по именам тестов, не успешный единый первоначальный запуск. Отдельный native Editor benchmark описан ниже и остаётся непройденным. Машинная сводка сохраняет историю попыток: `linux-unit-verification.json`.
 

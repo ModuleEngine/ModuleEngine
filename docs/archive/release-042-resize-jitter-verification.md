@@ -1,6 +1,8 @@
 # Native resize feedback verification
 
-[English](release-042-resize-jitter-verification.md) | [Русский](ru/release-042-resize-jitter-verification.md) | [Documentation](README.md)
+[English](release-042-resize-jitter-verification.md) | [Русский](../ru/archive/release-042-resize-jitter-verification.md) | [Documentation](../README.md)
+
+> **Historical report.** [Current engine status](../current-status.md).
 
 The owner captured the current original-icon Full window alternating between
 803 and 805 physical pixels at the same (797,156) origin and 803px height. Twelve

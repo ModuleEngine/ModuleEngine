@@ -1,6 +1,8 @@
 # Native GPU presentation: normal criteria pass; cold-start gate open
 
-[English](gpu-presentation-20261018.md) | [Русский](ru/gpu-presentation-20261018.md)
+[English](gpu-presentation-20261018.md) | [Русский](../ru/archive/gpu-presentation-20261018.md)
+
+> **Historical snapshot dated 2026-10-18.** [Current engine status](../current-status.md).
 
 Historical GPU-stage snapshot: the original source15 normal and cold conclusions below retain their scope. The later [P0 continuation](p0-continuation-20261018.md) records the first eligible restored-normal cold PASS, current Windows/Linux cases, scoped window/authoring and synthetic fault evidence. Earlier failures remain failed; the cause of the old cold timeouts remains unknown.
 

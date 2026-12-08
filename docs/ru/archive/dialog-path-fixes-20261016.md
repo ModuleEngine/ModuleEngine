@@ -1,6 +1,8 @@
 # Пути системных диалогов и транзакция Save As
 
-[English](../dialog-path-fixes-20261016.md) | [Русский](dialog-path-fixes-20261016.md) | [Документация](README.md)
+[English](../../archive/dialog-path-fixes-20261016.md) | [Русский](dialog-path-fixes-20261016.md) | [Документация](../README.md)
+
+> **Архивный снимок от 2026-10-16.** [Текущее состояние движка](../current-status.md).
 
 Работа начата от `f9cff695229e78382e1e0b16177c310c6df0478f` в ветке `codex/dialog-path-hints`. Пользовательские изменения `game-project-v4.json` исключены из исправления. Рабочие данные, раскладки и три прежних EXE проверяются по исходным SHA-256 из `outputs/dialog-path-fixes-f9cff69/stage0-baseline.json`.
 

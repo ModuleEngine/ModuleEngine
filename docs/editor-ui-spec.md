@@ -7,7 +7,7 @@
 ## Status, units and source of values
 
 **Design baseline, 14 November 2026; native adoption is in progress in stage 2A.**
-See [actual adoption and evidence](editor-ui-rollout.md); this specification alone
+See [actual adoption and evidence](archive/editor-ui-rollout.md); this specification alone
 does not establish acceptance of all controls. The [design](editor-ui-design.md)
 defines why and scope. [editor-ui-tokens.json](editor-ui-tokens.json) is the
 machine-readable source of the proposed numeric/color baseline; this document
@@ -95,7 +95,7 @@ a stable location; saving is a separate group. Statusbar: concise operation stat
 and an expandable diagnostics entry. Do not repeat version/demo slogans in the
 primary task area. Product/version can live in About or diagnostics.
 
-The native [compact chrome follow-up](release-042-ui-density-verification.md)
+The native [compact chrome follow-up](archive/release-042-ui-density-verification.md)
 supersedes the earlier 8-point Project padding in the implemented shell. Shared
 local chrome uses 1-point padding and 2-point gaps at 100% UI zoom: Project
 buttons remain 32 high with equal 1-point top/bottom padding, Area headers are
@@ -180,7 +180,7 @@ with all seven frames (16/24/32/48/64/128/256). Native creation
 receives the same icon data; Windows additionally assigns small and large icons
 to the exact owned HWND when it is created or rebound. Never use the foreground
 window as the identity of a floating host. This does not embed EXE resources or
-change Player branding. [Icon evidence and visual limits](release-042-window-icon-verification.md).
+change Player branding. [Icon evidence and visual limits](archive/release-042-window-icon-verification.md).
 
 <a id="icons"></a>
 
@@ -425,4 +425,4 @@ headless or small fixture check.
 Native window resizing records the actual size for the next session. Reading a
 size or position from the OS does not issue a new size/position command. Explicit
 layout moves, host creation/recreation and monitor/scale changes retain their
-placement route. [Resize feedback evidence and limits](release-042-resize-jitter-verification.md).
+placement route. [Resize feedback evidence and limits](archive/release-042-resize-jitter-verification.md).
