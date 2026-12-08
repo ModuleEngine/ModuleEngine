@@ -65,6 +65,8 @@ Start with the [verification profile plan](docs/verification.md#profiles). The d
 - [Add a module](docs/README.md#module-authors)
 - [Create a game and content](docs/README.md#game-authors)
 
+[Contributing guide](docs/CONTRIBUTING.md).
+
 <a id="лицензия"></a>
 
 ## License
