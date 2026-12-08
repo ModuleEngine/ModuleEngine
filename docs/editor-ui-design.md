@@ -13,7 +13,7 @@ and [tokens](editor-ui-tokens.json) describe proposed measurements, not the
 currently shipped editor. The [clarity plan](editor-clarity-plan.md) remains the
 implementation order: stages 1–2 are implemented within their evidence;
 [stage 2A](editor-clarity-plan.md#stage-2a) is now being implemented under the
-15 November request; [actual adoption and evidence](editor-ui-rollout.md) are
+15 November request; [actual adoption and evidence](archive/editor-ui-rollout.md) are
 recorded separately. Stages 3–6 remain pending. The design itself is not native
 UI acceptance.
 
