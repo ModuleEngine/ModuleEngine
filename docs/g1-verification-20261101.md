@@ -4,7 +4,7 @@
 
 The remaining Windows G1 routes have now been exercised with real OS input,
 including Editor authoring, standalone play, recovery and the agreed 1080p
-workload. The [independent final review](../outputs/reviews/g1-game-20261101/final-review.md)
+workload. The independent final review (`outputs/reviews/g1-game-20261101/final-review.md`, local artifact, unavailable in the repository)
 governs Goal2 acceptance. Goal1 retains its historical independent acceptance;
 the [two-goal agreement](g1-modular-plan.md) is unchanged. This continuation
 supersedes the open foreground gates in the [October report](g1-delivery-20261027.md),
@@ -12,7 +12,7 @@ without changing that report's historical results or starting G2.
 
 ## Sources and deliveries
 
-The measured implementation is [Source16](../outputs/reviews/g1-game-20261101/candidate16.json),
+The measured implementation is Source16 (`outputs/reviews/g1-game-20261101/candidate16.json`, local artifact, unavailable in the repository),
 digest `26526ab52b5516ca3dc576f0776af15965c47064de6a01be79888c3eb8c062b1`,
 at HEAD `f056a30e29b8ce3d73b40bbd40366e3dcbba6682`, with local uncommitted work.
 The normal Editor SHA-256 is
@@ -20,22 +20,22 @@ The normal Editor SHA-256 is
 the selected Player and checked-prebuilt Team Player SHA-256 is
 `61d583b291179a79316c96b22dfbc10afd50a6323f505a67b22fd9cddeae80ec`.
 
-[Native16](../outputs/verification/g1-20261027/native-stage16/result.json) verifies
+Native16 (`outputs/verification/g1-20261027/native-stage16/result.json`, local artifact, unavailable in the repository) verifies
 the normal Full/New G1/ten-level functional route, 184 native inputs and 430
-exported source files. [Package08](../outputs/verification/g1-20261027/package-stage08/result.json)
+exported source files. Package08 (`outputs/verification/g1-20261027/package-stage08/result.json`, local artifact, unavailable in the repository)
 passes all 11 actual export/rendered/headless/relocation/Team commands. Run the
-retained [Player08](../outputs/verification/g1-20261027/g1-player-relocated08/Player.exe):
+retained Player08 (`outputs/verification/g1-20261027/g1-player-relocated08/Player.exe`, local artifact, unavailable in the repository):
 24 sealed files, 26,192,550 bytes, features `audio,g1,persistence,ui,vulkan`,
 14 selected assets and six precompiled SPIR-V shaders. ARPG, Editor and compilers
 are absent from this selected game package. Same-host tools-off relocation is
 not a clean-machine installation check.
 
 The final documentation-only Full delivery is recorded separately by
-[Native17](../outputs/verification/g1-20261027/native-stage17/result.json).
-Use its [Full13 Editor](../outputs/verification/g1-20261027/source-full13/ModuleEngine.exe)
-and associated [editable project](../outputs/verification/g1-20261027/g1-authored13/project.json).
+Native17 (`outputs/verification/g1-20261027/native-stage17/result.json`, local artifact, unavailable in the repository).
+Use its Full13 Editor (`outputs/verification/g1-20261027/source-full13/ModuleEngine.exe`, local artifact, unavailable in the repository)
+and associated editable project (`outputs/verification/g1-20261027/g1-authored13/project.json`, local artifact, unavailable in the repository).
 Its unchanged native code, assets and retained normal binary do not create a new
-UI or timing measurement; [Source17](../outputs/reviews/g1-game-20261101/candidate17.json)
+UI or timing measurement; Source17 (`outputs/reviews/g1-game-20261101/candidate17.json`, local artifact, unavailable in the repository)
 and the final review bind the documentation separately. Keep the project's assets
 and Engine binding together. The old published checkout EXE was not replaced.
 
@@ -54,7 +54,7 @@ and Engine binding together. The old published checkout EXE was not replaced.
   The bounded queue now holds 40 ms of generated audio. Sample rates, system
   settings and ownership/retirement rules were preserved.
 
-The [audio review](../outputs/reviews/g1-game-20261101/audio-cadence-review.md)
+The audio review (`outputs/reviews/g1-game-20261101/audio-cadence-review.md`, local artifact, unavailable in the repository)
 distinguishes the production mixer's source-clock measurement from device pitch,
 physical latency or universal scheduling guarantees. Nonzero completion counters
 had missed the slowdown. The user confirmed normal native sound after the fix;
@@ -73,7 +73,7 @@ ignores**, with all **four native audio cases separately executed and passed**.
 Format and affected strict Clippy checks pass. These scoped checks are not a new
 full workspace run; October's broader suites retain their original bindings.
 
-Actual [Editor03](../outputs/verification/g1-20261101/foreground-editor03/result.json)
+Actual Editor03 (`outputs/verification/g1-20261101/foreground-editor03/result.json`, local artifact, unavailable in the repository)
 on Source15 covers Windows→palette, painting one wall, Save's pending-draft guard,
 Apply, Undo/Redo, Save, Recent-project reopen, Play/victory and Stop. Its 23 retained
 PNGs and saved JSON prove exactly one added wall at cell `(1,1)`; other authored
@@ -84,15 +84,15 @@ is retained as Source15 evidence, not relabeled as a new run.
 
 Player02/03 verify all four onscreen directions, goal tint, Undo, saved continuation
 and Undo after relaunch, Restart and independent persisted volumes. Their 13 PNGs
-retain Source11 binding. [Recovery05](../outputs/verification/g1-20261101/foreground-recovery05/result.json)
+retain Source11 binding. Recovery05 (`outputs/verification/g1-20261101/foreground-recovery05/result.json`, local artifact, unavailable in the repository)
 uses the current Source16 Player and an owned corrupt profile: readable warning,
 Settings, separate confirmation, authorized Reset, cleared warning and newly
 saved victory. The recovery copy is byte-identical to the 50-byte corrupt fixture;
 the new valid slot records unlocked level 2 and a one-move level01 best. Original
-seed/user profiles remain unchanged. [Author observations and data proofs](../outputs/verification/g1-20261101/final-resume-evidence.json)
+seed/user profiles remain unchanged. Author observations and data proofs (`outputs/verification/g1-20261101/final-resume-evidence.json`, local artifact, unavailable in the repository)
 bind these routes; the reviewer separately inspects the artifacts.
 
-[Perf10](../outputs/verification/g1-20261027/perf-playing10/result.json) measures
+Perf10 (`outputs/verification/g1-20261027/perf-playing10/result.json`, local artifact, unavailable in the repository) measures
 the actual Source16 Player at 1920×1080 on Garden Master. Continue→F9→onscreen
 push→keyboard Undo stays in Playing throughout, with music, effects, UI and saves.
 All 11 recorded gates pass; 2,400 genuine distinct frames and 2,928 UI callbacks
@@ -108,7 +108,7 @@ Both mean and p95 meet 16.67 ms. Maximum UI-distinct interval is 31.148 ms;
 the criterion does not say every frame is below budget. Peak working set is
 338,776,064 bytes (323.08 MiB), below the chosen 1 GiB budget. Normal presentation
 has zero measured CPU pixel readback/upload and no measured render/service errors.
-The current [hardware observation](../outputs/verification/g1-20261101/hardware02.json)
+The current hardware observation (`outputs/verification/g1-20261101/hardware02.json`, local artifact, unavailable in the repository)
 records RTX 4080 SUPER, driver `32.0.16.1742`, desktop 3440×1440 at 144 Hz;
 the benchmark's physical render resolution is separately 1920×1080.
 Process-to-GUI-initialized log is 0.922 seconds, not cold startup, first scanout
