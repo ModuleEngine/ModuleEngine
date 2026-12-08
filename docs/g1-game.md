@@ -25,7 +25,7 @@ Garden Level Palette** to paint/apply a level, then use normal **Save**.
 The template copies resources through the ordinary project/asset-manifest route.
 
 For standalone play, run the retained selected package's `Player.exe`; the
-[delivery report](g1-delivery-20261027.md) distinguishes the exact current package
+[delivery report](archive/g1-delivery-20261027.md) distinguishes the exact current package
 from historical exports. To edit a retained verification project, keep its
 `project.json`, resources and binding and use its associated Full Editor, rather
 than an old published EXE from another installation. Creation changes no
@@ -161,7 +161,7 @@ physical human keyboard or input-to-display latency test.
 The current 1920×1080 Player route includes movement, keyboard Undo, onscreen
 controls, audio, UI and saves on Garden Master. Mean and p95 distinct-frame
 intervals pass 16.67 ms; all source/artifact/measurement boundaries are in the
-[1 November report](g1-verification-20261101.md). The [October report](g1-delivery-20261027.md)
+[1 November report](archive/g1-verification-20261101.md). The [October report](archive/g1-delivery-20261027.md)
 retains historical scopes and failures; the linked independent final decision
 governs acceptance. Windows evidence does not certify a clean machine, hardware
 Linux, native Linux audio or phones.

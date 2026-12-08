@@ -4,7 +4,9 @@
 
 ModuleEngine is a modular Rust engine with a native editor and a standalone Player. Engine defines the available modules and authoring rules. Project sets up a game within those rules. Core owns ECS and the shared contracts. Gameplay packages supply specific rules, and the game renderer uses Vulkan.
 
-The [Cargo build version](Cargo.toml) is `0.4.0`. The owner closed milestone 0.4.2 and made the [R engine rebuild](docs/product-roadmap.md#rebuild) the current priority. R1.8 completed the Bevy ECS storage change and R2.4 established the stock GPU culling path. See [current status](docs/current-status.md) for the implemented scope and verification limits, and the [archive](docs/status-archive.md) for earlier reports.
+See [Modularity today](docs/modularity.md) to find which implementations you can install from a folder or select in an existing build.
+
+The [Cargo build version](Cargo.toml) is `0.4.0`. The owner closed milestone 0.4.2 and made the [R engine rebuild](docs/product-roadmap.md#rebuild) the current priority. R1.8 completed the Bevy ECS storage change and R2.4 established the stock GPU culling path. See [current status](docs/current-status.md) for the implemented scope and verification limits, and the [archive](docs/archive/status-archive.md) for earlier reports.
 
 ![Scene, Hierarchy, Inspector, and Assets in the editor](docs/media/editor-scene-assets.png)
 
@@ -59,9 +61,11 @@ Start with the [verification profile plan](docs/verification.md#profiles). The d
 
 ## Documentation
 
-- [Architecture and Core contracts](docs/architecture.md) · [ECS](docs/ecs-world.md) · [GameHost](docs/shared-game-host.md)
-- [Executable modules](docs/module-execution.md) · [Component schemas](docs/component-schemas.md) · [Custom Rust](docs/custom-rust.md) · [Custom state](docs/custom-state.md)
-- [Product roadmap](docs/product-roadmap.md) · [Working on ModuleEngine](AGENTS.md) · [Documentation index](docs/README.md)
+- [Run the engine](docs/README.md#quick-start)
+- [Add a module](docs/README.md#module-authors)
+- [Create a game and content](docs/README.md#game-authors)
+
+[Contributing guide](docs/CONTRIBUTING.md).
 
 <a id="лицензия"></a>
 

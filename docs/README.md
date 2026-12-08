@@ -1,116 +1,145 @@
 # ModuleEngine documentation
 
-[English](README.md) | [Русский](ru/README.md)
+[English](README.md) | [Русский](ru/README.md) | [ModuleEngine](../README.md)
 
-English is the primary documentation language. Every document below has a complete Russian counterpart, available through its language links. Start with the current status; historical reports establish only the snapshots and checks they name.
+<a id="overview"></a>
 
-## Start here
+## What is ModuleEngine?
 
-- [Working with the ModuleEngine assistant](assistant-workflow.md)
-- [Debug ModuleEngine behavior](../.agents/skills/moduleengine-debug/SKILL.md)
-- [Assistant workflow rollout and Serena pilot](assistant-efficiency-20261017.md)
+ModuleEngine is a Rust engine with a native editor and a standalone Player. Engine defines the modules and authoring rules, and Project configures a game within them. [Modularity today](modularity.md) shows which implementations you can select or replace.
 
-- [ModuleEngine](../README.md)
-- [Working on ModuleEngine](../AGENTS.md)
-- [Current ModuleEngine Status](current-status.md) · [Status Archive](status-archive.md)
-- [Run native benchmarks S1–S5](bench.md) · [R0.2 accepted series, 21 November 2026](bench-r02-20261121.md)
-- [Product roadmap by version: stable configurations, independent authors and five games](product-roadmap.md#map)
-- [Modular framework plan and owner walkthroughs for post-effects and animation](modular-framework-plan.md)
-- [Visual roadmap built automatically from task statuses](roadmap-map.md)
-- [0.4.2 plan: Player image and editor docking](release-042-plan.md) · [Roadmap scope](product-roadmap.md#image-and-docking)
-- [0.4.1 implementation brief and handoff: anti-aliasing from Editor to Player](release-041-plan.md) · [Owner checks by version](product-roadmap-checks.md)
-- [0.4.1 implementation, Editor/Player frames and scoped engineering verification](release-041-verification.md)
-- [Engine/game responsibility, composition and editor direction](engine-composition-direction.md)
-- [Editor clarity: implementation plan](editor-clarity-plan.md)
-- [Stage 2A: native editor UI rollout](editor-clarity-plan.md#stage-2a)
-- [Stage 2A implementation status, checks and limits](editor-ui-rollout.md)
-- [Source capability inventory, ownership and state evidence](engine-capabilities.md)
-- [Engine Overview: composition, identity, evidence and tool navigation](engine-overview.md)
-- [P0 current-version stabilization: evidence and decision status](p0-stabilization-20261017.md)
-- [Current P0 finalization: completed checks, source binding and decision](p0-finalization-20261018.md)
-- [Historical GPU presentation snapshot: normal criteria pass; cold gate open at that stage](gpu-presentation-20261018.md)
-- [Async GPU: current scoped Windows/Linux checks and performance limits](gpu-async-20261018.md)
-- [Historical pre-async P0 continuation: cold, GPU transport, window and authoring](p0-continuation-20261018.md)
-- [Multi-game portfolio: goal and development roadmap](portfolio-roadmap.md)
-- [G1 agreement, reusable module boundaries and delivery gates](g1-modular-plan.md)
-- [G1 foundation modules and verification](g1-foundation-20261027.md)
-- [Crate Garden: playing and authoring](g1-game.md)
-- [Crate Garden delivery evidence and open acceptance gates](g1-delivery-20261027.md)
-- [Crate Garden: foreground acceptance, audio repair and current delivery](g1-verification-20261101.md)
-- [Engine assessment from G1](g1-engine-assessment.md)
-- [Game UI actions and registered editor tools](game-ui-tools.md)
-- [Architecture 0.4](architecture.md)
-- [Decisions and Working Assumptions](decisions.md)
-- [Open Questions After 0.4](questions.md)
-- [Game stage: from authored scene to Player](next-stage.md)
+<a id="start-here"></a>
+<a id="с-чего-начать"></a>
 
-## Editor and authoring
+## Quick start
 
-- [Complete editor UI catalogue: every window, dialog, state and mockup](editor-ui-catalog.md)
-- [Focused visual hierarchy: Engine Overview, Inspector and Assets](editor-ui-hierarchy.md)
-- [Editor UI/UX design: research, task routes and open choices](editor-ui-design.md)
-- [Editor UI technical baseline: geometry, icons, input and tokens](editor-ui-spec.md)
-- [UI design and review skills: invocation and maintenance](editor-ui-skills.md)
-- [Editor Menus and Project Workflow](editor-workflow.md)
-- [Authored scenes and the gameplay system graph](editor-game.md)
-- [Scene and Assets](scene-assets.md)
-- [Separate scene files and Hierarchy](scene-files.md)
-- [Authored scenes, templates and Play copies](scenes.md)
+On Windows, use PowerShell, compatible Python, MSVC with the Windows SDK, and a Vulkan driver. Check the tools from the repository root as shown below. Follow the [setup guide](toolchain.md) to restore missing tools. On Linux, see the [host requirements](linux-support.md).
+
+~~~powershell
+.\scripts\bootstrap.ps1 -Json
+cargo run --locked -p module-engine-editor
+~~~
+
+For a packaged Windows Editor, run `ModuleEngine.exe` from its directory. Choose **File → New Project → Empty scene** and an empty folder. Save and reopen its `project.json`. In Full, `ModuleEngine.exe --new empty <path-to-project.json>` creates the same template from the CLI. [First project and launch routes](editor-workflow.md#первый-рабочий-маршрут)
+
+<a id="runtime-modules-and-rendering"></a>
+<a id="runtime-модули-и-рендеринг"></a>
+
+## Module authors
+
+- [Choose an extension route](modularity.md)
+- [Register a native implementation](extending.md)
+- [Register systems and declare their access](module-execution.md)
+- [Define authored data and fields](component-schemas.md)
+- [Package an HLSL post effect](gpu-hlsl.md#post-effect-packages)
+
+<a id="game-authors"></a>
+<a id="editor-and-authoring"></a>
+<a id="редактор-и-авторские-данные"></a>
+
+## Game and content authors
+
+- [Place objects and manage assets](scene-assets.md)
+- [Compose a game and its schedule](editor-game.md)
+- [Import models, textures and animation](content.md)
+- [Choose Full, Team or standalone delivery](distribution.md)
+- [Build and run Player](player.md)
+
+<a id="contracts"></a>
+
+## Contract reference
+
+### Composition and runtime
+
+- [Architecture and package boundaries](architecture.md)
+- [Native module installation and Editor extensions](editor-extensions.md)
+- [Engine and game responsibilities](engine-composition-direction.md)
+- [How Editor classifies installed capabilities](engine-capabilities.md)
+- [Inspect and select implementations](engine-overview.md)
+- [World storage and commands](ecs-world.md)
+- [Why Core uses Bevy ECS](ecs-storage-decision.md)
+- [Shared tick and presentation](shared-game-host.md)
+- [Optional physics step and queries](physics-rapier.md)
+- [Game execution outside the UI](game-worker.md)
+- [Root and nested graph format](graph-format.md)
+
+### Authoring data
+
+- [Scene files and hierarchy](scene-files.md)
+- [Templates, authored scenes and Play copies](scenes.md)
 - [Engine and Project settings](settings.md)
-- [History, merging and assets](history-assets.md)
-- [Assets: Identity, References, and File Operations](asset-workspace-api.md)
-- [Source component schemas and composition](component-schemas.md)
-- [Melee combat visual feedback](combat-feedback.md)
+- [History and merge behavior](history-assets.md)
+- [Asset identity and file operations](asset-workspace-api.md)
 
-## Runtime, modules, and rendering
+### Rendering and scripting
 
-- [Gameplay ECS storage](ecs-world.md)
-- [Optional Rapier physics](physics-rapier.md)
-- [Gameplay storage decision](ecs-storage-decision.md)
-- [Executable systems and the authored schedule](module-execution.md)
-- [Project Format 0.4](graph-format.md)
-- [Reusable gameplay modules and the acceptance game](gameplay.md)
-- [Optional gameplay packages](optional-gameplay.md)
-- [Crate puzzle project](puzzle-project.md)
-- [Shared authored-game host](shared-game-host.md)
-- [Running Game outside the UI](game-worker.md)
-- [Custom Rust 0.4](custom-rust.md)
-- [Rust Custom State and Standalone Workers](custom-state.md)
-- [Reusing Custom Rust](custom-program-store.md)
-- [Models, Animation, Textures, and Materials](content.md)
-- [Vulkan and Custom HLSL](gpu-hlsl.md)
-- [Vulkan hardware tiers and the minimum Player hardware candidate](hardware-tiers.md)
-- [Adding a module](extending.md)
+- [Vulkan paths and device coverage](hardware-tiers.md)
+- [Programmable gameplay and render commands](custom-rust.md)
+- [Custom state and Player workers](custom-state.md)
+- [Reuse compiled Custom programs](custom-program-store.md)
 
-## Build, delivery, and verification
+### Game packages
 
-- [Pinned Windows tools](toolchain.md)
-- [ModuleEngine CI](ci.md)
-- [Licensing and attribution](licensing.md)
-- [Verification Routes](verification.md)
-- [Local verification queue on Windows](local-queue.md)
-- [Editor diagnostics](editor-diagnostics.md)
-- [Independent Change Review](review.md)
-- [Review: <task>](review-template.md)
-- [End-to-end game acceptance and timing evidence](game-verification.md)
-- [Engine profiles, compatibility and a standalone Player](engine-profiles.md)
-- [Full, Team and a separate Player](distribution.md)
-- [Standalone Game and Verification](player.md)
-- [Linux setup and verification boundaries](linux-support.md)
-- [Reproducible artifact maintenance](artifact-maintenance.md)
-- [Optional host services](../crates/host-services/README.md)
-- [Standalone Player](../crates/player/README.md)
+- [Reusable gameplay contracts](gameplay.md)
+- [Build and select optional game packages](optional-gameplay.md)
+- [The independent puzzle example](puzzle-project.md)
+- [Crate Garden authoring and play](g1-game.md)
+- [Game-provided actions and editor tools](game-ui-tools.md)
+- [Visual feedback for melee combat](combat-feedback.md)
+- [Audio and persistence services](../crates/host-services/README.md)
 
-## Stage reports and historical evidence
+### Editor interface
 
-- [Results of the 0.4 Game Stage](release-v04.md)
-- [UI stage: menus and project workflow](release-ui.md)
-- [Scene, Assets, and responsive editing](release-scene-assets.md)
-- [Functionality and stability 0.4 — October 15, 2026](stability-audit.md)
-- [Modular runtime migration](modular-runtime-progress.md)
-- [Linux preparation: verification on 15.10.2026](linux-support-20261015.md)
-- [Desktop stalls when launching ModuleEngine — 15.10.2026](desktop-stalls-20261015.md)
-- [Review fixes and Custom repreparation — 16.10.2026](review-fixes-20261016.md)
-- [Four additional P2 findings after review 17fb340](postfix-p2-fixes-20261016.md)
-- [PropertySchema assets and Inspector preservation after review 5e3f064](remaining-authoring-fixes-20261016.md)
-- [System dialog paths and the Save As transaction](dialog-path-fixes-20261016.md)
+- [Reference for windows and dialogs](editor-ui-catalog.md)
+- [Layouts for composition, Inspector and Assets](editor-ui-hierarchy.md)
+- [Design research and open interface choices](editor-ui-design.md)
+- [Geometry, input and design tokens](editor-ui-spec.md)
+- [UI design and review workflows](editor-ui-skills.md)
+- [Plan for clearer editor workflows](editor-clarity-plan.md)
+
+### Build, delivery and benchmarks
+
+- [Linux dependencies and verification scope](linux-support.md)
+- [Profiles and project compatibility](engine-profiles.md)
+- [Player build and feature options](../crates/player/README.md)
+- [Licenses and attribution for packages](licensing.md)
+- [Game acceptance scenarios](game-verification.md)
+- [Benchmark scenes and comparison procedure](bench.md)
+- [Diagnostics for normal Editor builds](editor-diagnostics.md)
+- [Preserve and compare verification artifacts](artifact-maintenance.md)
+
+### Status and plans
+
+- [Implemented features and open checks](current-status.md)
+- [Version and rebuild stages](product-roadmap.md#map)
+- [Owner acceptance by stage](product-roadmap-checks.md)
+- [Interactive roadmap and its source](roadmap-map.md)
+- [Plan for native module contracts](modular-framework-plan.md)
+- [Scope and gates for the game portfolio](portfolio-roadmap.md)
+- [Agreed scope and gates for Crate Garden](g1-modular-plan.md)
+- [Authoring and delivery goals for games](next-stage.md)
+- [Accepted decisions and assumptions](decisions.md)
+- [Open design choices](questions.md)
+
+<a id="contributors"></a>
+<a id="build-delivery-and-verification"></a>
+<a id="сборка-поставки-и-проверки"></a>
+
+## Contributors and agents
+
+- [Build a change and open a PR](CONTRIBUTING.md)
+- [Repository working rules](../AGENTS.md)
+- [Pick a verification profile](verification.md)
+- [Understand which CI checks run](ci.md)
+- [Independent review and evidence](review.md)
+- [Record the review and results](review-template.md)
+- [Run checks on the shared Windows stand](local-queue.md)
+- [Work with the ModuleEngine assistant](assistant-workflow.md)
+- [Reproduce and diagnose an engine defect](../.agents/skills/moduleengine-debug/SKILL.md)
+
+<a id="stage-reports-and-historical-evidence"></a>
+<a id="отчёты-этапов-и-исторические-свидетельства"></a>
+
+## Archive
+
+- [Milestone snapshots and earlier checks](archive/README.md)

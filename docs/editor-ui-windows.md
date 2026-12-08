@@ -1250,7 +1250,7 @@ Widget kind describes presentation, not a new serialization type. Example values
 
 ## S02 — Secondary native editor window
 
-**Implemented surface; acceptance evidence is scoped in [area-host verification](release-042-area-hosts-verification.md).**
+**Implemented surface; acceptance evidence is scoped in [area-host verification](archive/release-042-area-hosts-verification.md).**
 
 **Purpose:** Move an editor area to another OS window while sharing one document/history.
 

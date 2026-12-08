@@ -4,7 +4,9 @@
 
 ModuleEngine — модульный движок на Rust с нативным редактором и отдельным Player. Engine определяет доступные модули и правила редактирования. Project настраивает игру в этих границах. Core владеет ECS и общими контрактами. Игровые пакеты определяют конкретные правила, а игровой рендерер работает на Vulkan.
 
-[Версия сборки в Cargo](Cargo.toml) — `0.4.0`. Владелец закрыл этап 0.4.2 и назначил [перестройку движка R](docs/ru/product-roadmap.md#rebuild) текущим приоритетом. R1.8 завершил переход хранилища на ECS с Bevy, а R2.4 добавил штатное отсечение на GPU. Реализованный объём и границы проверок описаны в [текущем состоянии](docs/ru/current-status.md), предыдущие отчёты находятся в [архиве](docs/ru/status-archive.md).
+Что можно подключить из папки или выбрать в установленной сборке, описано в [Модульность сегодня](docs/ru/modularity.md).
+
+[Версия сборки в Cargo](Cargo.toml) — `0.4.0`. Владелец закрыл этап 0.4.2 и назначил [перестройку движка R](docs/ru/product-roadmap.md#rebuild) текущим приоритетом. R1.8 завершил переход хранилища на ECS с Bevy, а R2.4 добавил штатное отсечение на GPU. Реализованный объём и границы проверок описаны в [текущем состоянии](docs/ru/current-status.md), предыдущие отчёты находятся в [архиве](docs/ru/archive/status-archive.md).
 
 ![Scene, Hierarchy, Inspector и Assets в редакторе](docs/media/editor-scene-assets.png)
 
@@ -57,9 +59,11 @@ cargo run --locked -p module-engine-editor
 
 ## Документация
 
-- [Архитектура и контракты Core](docs/ru/architecture.md) · [ECS](docs/ru/ecs-world.md) · [GameHost](docs/ru/shared-game-host.md)
-- [Исполняемые модули](docs/ru/module-execution.md) · [Схемы компонентов](docs/ru/component-schemas.md) · [Custom Rust](docs/ru/custom-rust.md) · [Состояние Custom](docs/ru/custom-state.md)
-- [Дорожная карта](docs/ru/product-roadmap.md) · [Работа над ModuleEngine](docs/ru/agent-guide.md) · [Оглавление документации](docs/ru/README.md)
+- [Запустить движок](docs/ru/README.md#quick-start)
+- [Добавить модуль](docs/ru/README.md#module-authors)
+- [Создать игру и контент](docs/ru/README.md#game-authors)
+
+[Как внести вклад](docs/ru/CONTRIBUTING.md).
 
 <a id="лицензия"></a>
 

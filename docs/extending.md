@@ -16,7 +16,7 @@ Native modules compile into the application. Post-effect packages and HLSL/Rust 
 | World | [World provider](#третий-мир) |
 | Renderer | [Factory registration](#другой-renderer) |
 | Service | [Service registration](../crates/player/src/install.rs) |
-| UI tool | [Editor extension installation](architecture.md#r41-editor-extensions) |
+| UI tool | [Editor extension installation](editor-extensions.md#r41-editor-extensions) |
 
 <a id="общая-исполняемая-подсистема"></a>
 

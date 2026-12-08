@@ -9,7 +9,7 @@ feature-selected Player without ARPG have passed their recorded acceptance.
 The Editor installs its authoring packages; this does not require every exported
 Player to install them.
 
-See the completed stages 4–8 in the [migration record](modular-runtime-progress.md)
+See the completed stages 4–8 in the [migration record](archive/modular-runtime-progress.md)
 and the [Player package](../crates/player/README.md). Those results belong to the
 snapshots stated in their reports. The [current status](current-status.md) tracks
 remaining performance, Linux service and hardware-validation limits; this page
@@ -201,5 +201,5 @@ regressions, including entity-ID reuse and the seven projected visual tests;
 their example-driven cases use the explicit test fixture. The example package
 also checks its own content round trip and compatibility with ARPG contracts.
 Stage 4 workspace and scoped execution results are recorded in
-[migration progress](modular-runtime-progress.md). Headless host and independent
+[migration progress](archive/modular-runtime-progress.md). Headless host and independent
 Player builds remain later acceptance stages.
