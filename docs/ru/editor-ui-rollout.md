@@ -107,7 +107,7 @@ PrintWindow собственного окна подтверждает геом�
 `633cce1213baf1826de054a79539132e9ca07a99e4b35f75cbc3cad3939748e6`;
 HEAD `120910656383e2579c87de1fd2d7119ee1c91ba5`.
 Финальная привязка документации/исходников записана в `source-final.json` и
-[независимом заключении](../../outputs/reviews/editor-ui-stage2a-20261115/independent-review-final.md).
+независимом заключении (`outputs/reviews/editor-ui-stage2a-20261115/independent-review-final.md`, локальный артефакт, в репозитории не хранится).
 Доказательства, первоначальные сбои, команды и квитанции пакетов находятся в
 `outputs/reviews/editor-ui-stage2a-20261115/`.
 

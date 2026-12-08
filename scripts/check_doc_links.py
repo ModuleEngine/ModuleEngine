@@ -1,9 +1,8 @@
-"""Reject newly introduced documentation links to checkout-local artifacts."""
+"""Check relative documentation paths against the committed Git tree."""
 
-import argparse
-from collections import Counter
 import html
 from html.parser import HTMLParser
+from io import BytesIO
 import posixpath
 import re
 import subprocess
@@ -113,67 +112,68 @@ def link_targets(document, markdown=True):
         yield document.count("\n", 0, link.start()) + 1, link[1]
 
 
-def forbidden_target(doc, target):
+def forbidden_target(doc, target, tree):
     target = html.unescape(target).strip()
     path = unquote(re.split(r"[#?]", target, maxsplit=1)[0]).replace("\\", "/")
     if re.match(r"^(?:file:|[a-z]:|/|~/)", path, re.I):
-        return "absolute local path", path
-    if re.match(r"^[a-z][a-z0-9+.-]*:", path, re.I):
+        return "absolute local path"
+    if not path or re.match(r"^[a-z][a-z0-9+.-]*:", path, re.I):
         return None
     destination = posixpath.normpath(posixpath.join(posixpath.dirname(doc), path))
     if destination.split("/", 1)[0].lower() in {"work", "outputs"}:
-        return "checkout-local artifacts", destination
+        return "checkout-local artifacts"
+    if destination not in tree:
+        return "path missing from Git tree"
     return None
 
 
-def violations(doc, contents):
+def violations(doc, contents, tree):
     markdown = doc.lower().endswith((".md", ".markdown"))
     for line, target in sorted(link_targets(contents, markdown)):
-        key = forbidden_target(doc, target)
-        if key:
-            yield key, line, target
+        reason = forbidden_target(doc, target, tree)
+        if reason:
+            yield line, target, reason
 
 
-def new_violations(doc, before, after):
-    inherited = Counter(key for key, _, _ in violations(doc, before))
-    for key, line, target in violations(doc, after):
-        if inherited[key]:
-            inherited[key] -= 1
-        else:
-            yield line, target, key[0]
-
-
-def git(*args):
-    return subprocess.check_output(["git", *args]).decode("utf-8")
+def committed_documents():
+    """Read trees and blobs directly so local files cannot satisfy links."""
+    listing = subprocess.check_output(["git", "ls-tree", "-r", "-t", "-z", "HEAD"])
+    paths = {"."}
+    docs = []
+    for entry in listing.rstrip(b"\0").split(b"\0"):
+        metadata, raw_path = entry.split(b"\t", 1)
+        path = raw_path.decode("utf-8")
+        mode, kind, oid = metadata.split()
+        paths.add(path)
+        if kind == b"blob" and mode in (b"100644", b"100755") and (path.lower().endswith(DOC_TYPES[:2]) or (
+            path.startswith("docs/") and path.lower().endswith(DOC_TYPES[2:]))):
+            docs.append((path, oid))
+    batch = BytesIO(subprocess.check_output(
+        ["git", "cat-file", "--batch"], input=b"".join(oid + b"\n" for _, oid in docs)
+    ))
+    for path, expected_oid in docs:
+        oid, kind, size = batch.readline().split()
+        if oid != expected_oid or kind != b"blob":
+            raise ValueError(f"Unexpected Git object for {path}")
+        contents = batch.read(int(size)).decode("utf-8")
+        if batch.read(1) != b"\n":
+            raise ValueError(f"Unexpected Git blob boundary for {path}")
+        yield path, contents, paths
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", default="", help="Base SHA from the CI event")
-    args = parser.parse_args()
+    failed = False
     try:
-        base = args.base if args.base.strip("0") else "HEAD^"
-        base = git("rev-parse", "--verify", f"{base}^{{commit}}").strip()
-        changed = git("diff", "--name-status", "--no-renames", "-z", base, "HEAD", "--", "docs/",
-                      "AGENTS.md", "README.md", "README.ru.md",
-                      ":(glob)crates/*/README.md", ":(glob)crates/*/README.ru.md",
-                      ":(glob)examples/*/README.md", ":(glob)examples/*/README.ru.md")
-        fields = changed.rstrip("\0").split("\0")
-        failed = False
-        for status, doc in zip(fields[::2], fields[1::2]):
-            if status == "D" or not doc.lower().endswith(DOC_TYPES):
-                continue
-            before = "" if status == "A" else git("show", f"{base}:{doc}")
-            after = git("show", f"HEAD:{doc}")
-            for line, target, reason in new_violations(doc, before, after):
+        for doc, contents, paths in committed_documents():
+            for line, target, reason in violations(doc, contents, paths):
                 print(f"{doc}:{line}: {reason}: {target}", file=sys.stderr)
                 failed = True
-        if not failed:
-            print("No new documentation links to checkout-local paths.")
-        return int(failed)
-    except (subprocess.CalledProcessError, UnicodeError) as error:
+    except (subprocess.CalledProcessError, ValueError) as error:
         print(f"Cannot check documentation links: {error}", file=sys.stderr)
         return 2
+    if not failed:
+        print("Documentation paths resolve in the committed Git tree.")
+    return int(failed)
 
 
 if __name__ == "__main__":
