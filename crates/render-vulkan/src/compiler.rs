@@ -6,6 +6,7 @@ use crate::shader_library::{
 use crate::{ShaderError, VulkanError};
 use std::sync::Arc;
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
@@ -568,6 +569,88 @@ fn artifact(bytes: Vec<u8>, diagnostics: String) -> Result<ShaderArtifact, Shade
     }
     Ok(ShaderArtifact { words, diagnostics })
 }
+
+pub(crate) struct ShaderInput<'a> {
+    pub source: Cow<'a, str>,
+    pub entry: &'a str,
+    pub profile: &'static str,
+}
+
+impl<'a> From<Shader<'a>> for ShaderInput<'a> {
+    fn from(shader: Shader<'a>) -> Self {
+        Self {
+            source: shader.source.into(),
+            entry: shader.entry,
+            profile: shader.profile,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum PassShader {
+    Compatibility,
+    Indexed,
+    Culled,
+    Vertex,
+}
+
+impl PassShader {
+    fn export_variants(pass: &Pass) -> impl Iterator<Item = Self> {
+        let indexed = pass.has_bindless_variant();
+        [
+            Some(Self::Compatibility),
+            indexed.then_some(Self::Indexed),
+            (indexed && pass.resident_geometry()).then_some(Self::Culled),
+            (pass.manifest.stage != "compute").then_some(Self::Vertex),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    pub(crate) fn input(self, pass: &Pass) -> ShaderInput<'_> {
+        let source = match self {
+            Self::Compatibility => compatibility_source(pass),
+            Self::Indexed => bindless_source(pass).into(),
+            Self::Culled => culled_fragment_source(pass).into(),
+            Self::Vertex => return pass.vertex_shader().into(),
+        };
+        ShaderInput {
+            source,
+            entry: &pass.manifest.entry,
+            profile: if pass.manifest.stage == "compute" {
+                "cs_6_0"
+            } else {
+                "ps_6_0"
+            },
+        }
+    }
+
+    pub(crate) fn verify(self, pass: &Pass, words: &[u32]) -> Result<(), ShaderError> {
+        match self {
+            Self::Compatibility => verify_shader(pass, words, false),
+            Self::Indexed | Self::Culled => verify_bindless_shader(pass, words),
+            Self::Vertex => verify_shader(pass, words, true),
+        }
+    }
+}
+
+enum ExportValidation<'a> {
+    Pass(PassShader, &'a Pass),
+    LightGrid,
+    ResidentVertex { culled: bool },
+    None,
+}
+
+impl ExportValidation<'_> {
+    fn verify(self, words: &[u32]) -> Result<(), ShaderError> {
+        match self {
+            Self::Pass(variant, pass) => variant.verify(pass, words),
+            Self::LightGrid => verify_light_grid(words),
+            Self::ResidentVertex { culled } => verify_resident_vertex(words, culled),
+            Self::None => Ok(()),
+        }
+    }
+}
 /// Compile every selected graph shader during export. A package with `.spirv`
 /// uses only these files: it never starts DXC or falls back to author tools.
 pub fn precompile_graph_at(
@@ -577,145 +660,15 @@ pub fn precompile_graph_at(
     destination: &Path,
 ) -> Result<usize, VulkanError> {
     let plan = crate::graph::build_plan_at(graph, sources, root)?;
-    let surface_plan = plan.with_surface_payload();
-    let blend_plan = match surface_plan
-        .as_ref()
-        .unwrap_or(&plan)
-        .with_transparency(root)
-    {
-        Ok(plan) => Some(plan),
-        Err(VulkanError::PassLimit) => None,
-        Err(other) => return Err(other),
-    };
     let mut jobs = BTreeMap::new();
-    for pass in plan
-        .passes
-        .iter()
-        .chain(
-            surface_plan
-                .iter()
-                .flat_map(|plan| &plan.passes)
-                .filter(|pass| {
-                    pass.reads_surface_materials()
-                        || pass.has_role(PassRole::GeometryBuffer) && pass.surface_materials()
-                }),
-        )
-        .chain(
-            blend_plan
-                .iter()
-                .flat_map(|plan| &plan.passes)
-                .filter(|pass| pass.transparency()),
-        )
-        .flat_map(|pass| {
-            let receiver = pass.light_receiver();
-            let variants = [(false, false), (true, false), (false, true), (true, true)]
-                .into_iter()
-                .filter(move |_| receiver)
-                .map(move |(shadow_atlas, environment)| {
-                    let mut variant = pass.clone();
-                    variant.clustered_lights = true;
-                    variant.shadow_atlas = shadow_atlas;
-                    variant.environment = environment;
-                    variant
-                });
-            std::iter::once(pass.clone()).chain(variants)
-        })
-    {
-        let pass = &pass;
-        let profile = if pass.manifest.stage == "compute" {
-            "cs_6_0"
-        } else {
-            "ps_6_0"
-        };
-        let compatibility = compatibility_source(pass);
-        let shader = compile_hlsl_at(root, &compatibility, &pass.manifest.entry, profile)?;
-        verify_shader(pass, &shader.words, false)?;
-        jobs.insert(
-            shader_key(root, &compatibility, &pass.manifest.entry, profile)?,
-            shader.words,
-        );
-        if pass.has_bindless_variant() {
-            let source = bindless_source(pass);
-            let shader = compile_hlsl_at(root, &source, &pass.manifest.entry, profile)?;
-            verify_bindless_shader(pass, &shader.words)?;
-            jobs.insert(
-                shader_key(root, &source, &pass.manifest.entry, profile)?,
-                shader.words,
-            );
-            if pass.resident_geometry() {
-                let source = culled_fragment_source(pass);
-                let shader = compile_hlsl_at(root, &source, &pass.manifest.entry, profile)?;
-                verify_bindless_shader(pass, &shader.words)?;
-                jobs.insert(
-                    shader_key(root, &source, &pass.manifest.entry, profile)?,
-                    shader.words,
-                );
-            }
-        }
-        if pass.manifest.stage != "compute" {
-            let Shader {
-                source,
-                entry,
-                profile,
-            } = pass.vertex_shader();
-            let shader = compile_hlsl_at(root, source, entry, profile)?;
-            verify_shader(pass, &shader.words, true)?;
-            jobs.insert(shader_key(root, source, entry, profile)?, shader.words);
-        }
-    }
-    if plan.passes.iter().any(Pass::light_receiver)
-        || surface_plan
-            .as_ref()
-            .is_some_and(|plan| plan.passes.iter().any(Pass::light_receiver))
-    {
-        let Shader {
-            source,
-            entry,
-            profile,
-        } = LIGHT_GRID;
-        let shader = compile_hlsl_at(root, source, entry, profile)?;
-        verify_light_grid(&shader.words)?;
-        jobs.insert(shader_key(root, source, entry, profile)?, shader.words);
-        for Shader {
-            source,
-            entry,
-            profile,
-        } in SHADOW_OPAQUE.into_iter().chain(SHADOW_MASKED)
-        {
-            let shader = compile_hlsl_at(root, source, entry, profile)?;
-            jobs.insert(shader_key(root, source, entry, profile)?, shader.words);
-        }
-        let sky =
-            crate::graph::environment_sky_pass(root, "sky".into(), "color".into(), "depth".into())?;
-        let source = compatibility_source(&sky);
-        let shader = compile_hlsl_at(root, &source, "main", "cs_6_0")?;
-        verify_shader(&sky, &shader.words, false)?;
-        jobs.insert(shader_key(root, &source, "main", "cs_6_0")?, shader.words);
-    }
-    if plan.passes.iter().any(Pass::resident_geometry) {
-        for (
-            Shader {
-                source,
-                entry,
-                profile,
-            },
-            culling,
-        ) in [(RESIDENT_VERTEX, false), (CULLED_VERTEX, true)]
-        {
-            let shader = compile_hlsl_at(root, source, entry, profile)?;
-            verify_resident_vertex(&shader.words, culling)?;
-            jobs.insert(shader_key(root, source, entry, profile)?, shader.words);
-        }
-        for Shader {
-            source,
-            entry,
-            profile,
-        } in CULLING
-        {
-            let shader = compile_hlsl_at(root, source, entry, profile)?;
-            jobs.insert(shader_key(root, source, entry, profile)?, shader.words);
-        }
-    }
+    visit_export_shaders(&plan, root, |input, validation| {
+        let shader = compile_hlsl_at(root, &input.source, input.entry, input.profile)?;
+        validation.verify(&shader.words)?;
+        let key = shader_key(root, &input.source, input.entry, input.profile)?;
+        jobs.insert(key, shader.words);
+        Ok(())
+    })?;
+
     let output = destination.join(".spirv");
     std::fs::create_dir_all(&output)
         .map_err(|source| ShaderError::io("Create Player shader directory", &output, source))?;
@@ -731,7 +684,78 @@ pub fn precompile_graph_at(
     Ok(jobs.len())
 }
 
-pub(crate) fn compatibility_source(pass: &Pass) -> std::borrow::Cow<'_, str> {
+fn visit_export_shaders(
+    plan: &crate::graph::Plan,
+    root: &Path,
+    mut visit: impl FnMut(ShaderInput<'_>, ExportValidation<'_>) -> Result<(), ShaderError>,
+) -> Result<(), VulkanError> {
+    let surface_plan = plan.with_surface_payload();
+    let blend_plan = match surface_plan
+        .as_ref()
+        .unwrap_or(plan)
+        .with_transparency(root)
+    {
+        Ok(plan) => Some(plan),
+        Err(VulkanError::PassLimit) => None,
+        Err(other) => return Err(other),
+    };
+    let surfaces = surface_plan
+        .iter()
+        .flat_map(|plan| &plan.passes)
+        .filter(|pass| {
+            pass.reads_surface_materials()
+                || pass.has_role(PassRole::GeometryBuffer) && pass.surface_materials()
+        });
+    let blends = blend_plan
+        .iter()
+        .flat_map(|plan| &plan.passes)
+        .filter(|pass| pass.transparency());
+    let mut visit_pass = |pass: &Pass| {
+        for variant in PassShader::export_variants(pass) {
+            visit(variant.input(pass), ExportValidation::Pass(variant, pass))?;
+        }
+        Ok::<_, ShaderError>(())
+    };
+    for pass in plan.passes.iter().chain(surfaces).chain(blends) {
+        visit_pass(pass)?;
+        if pass.light_receiver() {
+            let mut variant = pass.clone();
+            variant.clustered_lights = true;
+            for environment in [false, true] {
+                variant.environment = environment;
+                for shadow_atlas in [false, true] {
+                    variant.shadow_atlas = shadow_atlas;
+                    visit_pass(&variant)?;
+                }
+            }
+        }
+    }
+    if plan.passes.iter().any(Pass::light_receiver)
+        || surface_plan
+            .as_ref()
+            .is_some_and(|plan| plan.passes.iter().any(Pass::light_receiver))
+    {
+        visit(LIGHT_GRID.into(), ExportValidation::LightGrid)?;
+        for shader in SHADOW_OPAQUE.into_iter().chain(SHADOW_MASKED) {
+            visit(shader.into(), ExportValidation::None)?;
+        }
+        let sky =
+            crate::graph::environment_sky_pass(root, "sky".into(), "color".into(), "depth".into())?;
+        let variant = PassShader::Compatibility;
+        visit(variant.input(&sky), ExportValidation::Pass(variant, &sky))?;
+    }
+    if plan.passes.iter().any(Pass::resident_geometry) {
+        for (shader, culled) in [(RESIDENT_VERTEX, false), (CULLED_VERTEX, true)] {
+            visit(shader.into(), ExportValidation::ResidentVertex { culled })?;
+        }
+        for shader in CULLING {
+            visit(shader.into(), ExportValidation::None)?;
+        }
+    }
+    Ok(())
+}
+
+fn compatibility_source(pass: &Pass) -> Cow<'_, str> {
     let environment = if pass.environment {
         ENVIRONMENT_PREAMBLE
     } else {
@@ -777,14 +801,14 @@ pub(crate) fn compatibility_source(pass: &Pass) -> std::borrow::Cow<'_, str> {
     }
 }
 
-pub(crate) fn bindless_source(pass: &Pass) -> String {
+fn bindless_source(pass: &Pass) -> String {
     format!(
         "#define MODULE_ENGINE_BINDLESS_MATERIALS 1\n{}",
         compatibility_source(pass)
     )
 }
 
-pub(crate) fn culled_fragment_source(pass: &Pass) -> String {
+fn culled_fragment_source(pass: &Pass) -> String {
     format!(
         "#define MODULE_ENGINE_GPU_CULLING 1\n{}",
         bindless_source(pass)
@@ -804,7 +828,7 @@ enum SceneDescriptors {
     Culled,
 }
 
-pub(crate) fn verify_bindless_shader(pass: &Pass, words: &[u32]) -> Result<(), ShaderError> {
+fn verify_bindless_shader(pass: &Pass, words: &[u32]) -> Result<(), ShaderError> {
     let descriptors = if pass.transparency() {
         SceneDescriptors::IndexedBlend
     } else if pass.surface_materials() {

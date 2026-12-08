@@ -201,6 +201,8 @@ Ready ACES/Reinhard and FXAA/off can be exposed to the Project author as allowed
 
 `precompile_graph_at(graph, sources, source_root, destination)` compiles and validates every stage of the selected graph, including vertex, and writes `destination/.spirv`. When `.spirv` is present, the renderer uses only these artifacts: DXC is not launched and there is no fallback to authoring tools. A missing/corrupt shader produces diagnostics and requires re-export. Include files remain in the package because their contents are checked against the same fingerprint. For other allowed graphs, the exporter calls precompile separately into the same directory.
 
+The exporter derives shader inputs from the prepared plan, the linked Deferred surface payload and optional transparency passes. It seals the compatibility, indexed and culled stages supported by each pass, the corresponding vertex stages, and the lighting, shadow, sky and culling shaders that those passes can require. The renderer chooses among these inputs from the effective plan and device capabilities and uses the same shader source, entry and profile rules. The artifact key still includes the resolved HLSL dependencies. [Paired Windows verification](local-queue.md)
+
 Vulkan's built-in shader library supplies the stock sources and fixed entry
 points to both runtime pipeline preparation and export. This includes the
 default vertex stages, clustered lighting, resident culling and shadow depth.
