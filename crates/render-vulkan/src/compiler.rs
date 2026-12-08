@@ -4,11 +4,13 @@ use crate::shader_library::{
     SHADOW_MASKED, SHADOW_OPAQUE, SHADOW_PREAMBLE, SURFACE_LIBRARY, Shader, Source,
 };
 use crate::{ShaderError, VulkanError};
+use sha2::{Digest, Sha256, digest::Output};
 use std::sync::Arc;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
-    hash::{Hash, Hasher},
+    ffi::OsStr,
+    fmt,
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicU64, Ordering},
@@ -49,12 +51,13 @@ pub fn shader_dependency_revision_at(
     root: &Path,
 ) -> Result<u64, VulkanError> {
     let plan = crate::graph::build_plan_at(graph, sources, root)?;
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    let mut hash = Sha256::new();
+    hash.update(b"module-engine/vulkan/graph-shader-revision/v1\0");
     for pass in plan.passes {
-        pass.id.hash(&mut hash);
-        pass.dependency_hash.hash(&mut hash);
+        hash_field(&mut hash, pass.id.as_bytes());
+        hash.update(pass.dependency_hash.to_le_bytes());
     }
-    Ok(hash.finish())
+    Ok(short_fingerprint(&hash.finalize()))
 }
 struct TemporaryShaderFiles {
     input: PathBuf,
@@ -289,13 +292,18 @@ fn dxc_command(path: &Path) -> Result<Command, ShaderError> {
 /// so editing a nested include invalidates cached SPIR-V/pipelines without DXC
 /// work on every unchanged frame. Macro names have no complete dependency set.
 pub(crate) fn dependency_fingerprint_at(root: &Path, source: &str) -> Result<u64, ShaderError> {
+    Ok(short_fingerprint(&dependency_digest_at(root, source)?))
+}
+
+fn dependency_digest_at(root: &Path, source: &str) -> Result<Output<Sha256>, ShaderError> {
     DEPENDENCY_WALKS.fetch_add(1, Ordering::Relaxed);
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    shader_root_text(source).as_ref().hash(&mut hash);
+    let mut hash = Sha256::new();
+    hash.update(b"module-engine/vulkan/shader-dependencies/v1\0");
+    hash_field(&mut hash, shader_root_text(source).as_bytes());
     // Builtins and most inline shaders have no includes. Their source is the
     // entire dependency set, so even explicit prepare needs no filesystem IO.
     if literal_includes(source)?.is_empty() {
-        return Ok(hash.finish());
+        return Ok(hash.finalize());
     }
     ROOT_RESOLUTIONS.fetch_add(1, Ordering::Relaxed);
     let root = root
@@ -333,8 +341,8 @@ pub(crate) fn dependency_fingerprint_at(root: &Path, source: &str) -> Result<u64
                 std::fs::read(&file).map_err(|e| ShaderError::io("HLSL include", &file, e))?;
             INCLUDE_READS.fetch_add(1, Ordering::Relaxed);
             INCLUDE_BYTES.fetch_add(bytes.len() as u64, Ordering::Relaxed);
-            file.strip_prefix(&root).unwrap().hash(&mut hash);
-            bytes.hash(&mut hash);
+            hash_include_path(&mut hash, file.strip_prefix(&root).unwrap());
+            hash_field(&mut hash, &bytes);
             let text = String::from_utf8(bytes).map_err(|e| ShaderError::IncludeEncoding {
                 path: file.clone(),
                 source: Arc::new(e),
@@ -342,7 +350,54 @@ pub(crate) fn dependency_fingerprint_at(root: &Path, source: &str) -> Result<u64
             pending.push((file.parent().map(Path::to_path_buf), text));
         }
     }
-    Ok(hash.finish())
+    Ok(hash.finalize())
+}
+
+fn hash_field(hash: &mut Sha256, bytes: &[u8]) {
+    hash.update((bytes.len() as u64).to_le_bytes());
+    hash.update(bytes);
+}
+
+fn short_fingerprint(digest: &Output<Sha256>) -> u64 {
+    u64::from_le_bytes(digest[..8].try_into().unwrap())
+}
+
+fn hash_include_path(hash: &mut Sha256, relative: &Path) {
+    // Encoding components independently gives portable UTF-8 names the same
+    // identity regardless of the host's path separators or absolute root.
+    hash.update((relative.components().count() as u64).to_le_bytes());
+    for component in relative.components() {
+        let name = component.as_os_str();
+        if let Some(unicode) = name.to_str() {
+            hash.update([0]);
+            hash_field(hash, unicode.as_bytes());
+        } else {
+            hash_native_component(hash, name);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn hash_native_component(hash: &mut Sha256, name: &OsStr) {
+    use std::os::windows::ffi::OsStrExt;
+    hash.update([1]);
+    hash.update((name.encode_wide().count() as u64).to_le_bytes());
+    for word in name.encode_wide() {
+        hash.update(word.to_le_bytes());
+    }
+}
+
+#[cfg(unix)]
+fn hash_native_component(hash: &mut Sha256, name: &OsStr) {
+    use std::os::unix::ffi::OsStrExt;
+    hash.update([2]);
+    hash_field(hash, name.as_bytes());
+}
+
+#[cfg(not(any(windows, unix)))]
+fn hash_native_component(hash: &mut Sha256, name: &OsStr) {
+    hash.update([3]);
+    hash_field(hash, name.as_encoded_bytes());
 }
 fn literal_includes(source: &str) -> Result<Vec<(String, bool)>, ShaderError> {
     let text = without_comments(source.trim_start_matches('\u{feff}'));
@@ -439,9 +494,85 @@ pub fn compile_hlsl_at(
     entry: &str,
     profile: &str,
 ) -> Result<ShaderArtifact, ShaderError> {
+    compile_cached_at(&DxcShaderCompiler, root, source, entry, profile)
+}
+
+/// Compiles one uncached HLSL input into the supplied temporary SPIR-V file.
+/// The caller owns sealed lookup, validation and atomic cache publication.
+pub(crate) trait ShaderCompiler {
+    fn compile_file(
+        &self,
+        root: &Path,
+        input: &Path,
+        output: &Path,
+        entry: &str,
+        profile: &str,
+    ) -> Result<String, ShaderError>;
+}
+
+struct DxcShaderCompiler;
+
+impl ShaderCompiler for DxcShaderCompiler {
+    fn compile_file(
+        &self,
+        root: &Path,
+        input: &Path,
+        output: &Path,
+        entry: &str,
+        profile: &str,
+    ) -> Result<String, ShaderError> {
+        let dxc = configured_dxc(root)?;
+        DXC_INVOCATIONS.fetch_add(1, Ordering::Relaxed);
+        let result = dxc_command(&dxc)?
+            .args([
+                "-spirv",
+                "-fspv-target-env=vulkan1.3",
+                "-HV",
+                "2021",
+                "-T",
+                profile,
+                "-E",
+                entry,
+                "-Fo",
+            ])
+            .arg(output)
+            .arg("-I")
+            .arg(root.join("assets/gpu"))
+            .arg("-I")
+            .arg(root)
+            .arg(input)
+            .output()
+            .map_err(|source| ShaderError::DxcLaunch {
+                path: dxc,
+                source: Arc::new(source),
+            })?;
+        let diagnostics = format!(
+            "{}{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        if !result.status.success() {
+            return Err(ShaderError::Compile {
+                profile: profile.into(),
+                entry: entry.into(),
+                diagnostics,
+                status: result.status,
+            });
+        }
+        Ok(diagnostics)
+    }
+}
+
+fn compile_cached_at(
+    compiler: &impl ShaderCompiler,
+    root: &Path,
+    source: &str,
+    entry: &str,
+    profile: &str,
+) -> Result<ShaderArtifact, ShaderError> {
     let key = shader_key(root, source, entry, profile)?;
     let sealed = root.join(".spirv");
-    let sealed_file = sealed.join(format!("{key:016x}.spv"));
+    let sealed_file = sealed.join(format!("{key}.spv"));
     if sealed.is_dir() {
         let bytes = std::fs::read(&sealed_file).map_err(|source| ShaderError::SealedArtifact {
             path: sealed_file.clone(),
@@ -453,7 +584,7 @@ pub fn compile_hlsl_at(
     let cache = root.join(".work/shader-cache");
     std::fs::create_dir_all(&cache)
         .map_err(|e| ShaderError::io("Create shader cache", &cache, e))?;
-    let stable = cache.join(format!("{key:016x}.spv"));
+    let stable = cache.join(format!("{key}.spv"));
     if let Ok(bytes) = std::fs::read(&stable)
         && let Ok(shader) = artifact(bytes, "Cached SPIR-V".into())
     {
@@ -462,7 +593,7 @@ pub fn compile_hlsl_at(
     }
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let name = format!(
-        "{key:016x}_{}_{}",
+        "{key}_{}_{}",
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     );
@@ -474,44 +605,7 @@ pub fn compile_hlsl_at(
     };
     std::fs::write(&input, source)
         .map_err(|source| ShaderError::io("Write HLSL input", &input, source))?;
-    let dxc = configured_dxc(root)?;
-    DXC_INVOCATIONS.fetch_add(1, Ordering::Relaxed);
-    let result = dxc_command(&dxc)?
-        .args([
-            "-spirv",
-            "-fspv-target-env=vulkan1.3",
-            "-HV",
-            "2021",
-            "-T",
-            profile,
-            "-E",
-            entry,
-            "-Fo",
-        ])
-        .arg(&output)
-        .arg("-I")
-        .arg(root.join("assets/gpu"))
-        .arg("-I")
-        .arg(root)
-        .arg(&input)
-        .output()
-        .map_err(|source| ShaderError::DxcLaunch {
-            path: dxc,
-            source: Arc::new(source),
-        })?;
-    let diagnostics = format!(
-        "{}{}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
-    if !result.status.success() {
-        return Err(ShaderError::Compile {
-            profile: profile.into(),
-            entry: entry.into(),
-            diagnostics,
-            status: result.status,
-        });
-    }
+    let diagnostics = compiler.compile_file(root, &input, &output, entry, profile)?;
     let bytes = std::fs::read(&output)
         .map_err(|source| ShaderError::io("Read DXC output", &output, source))?;
     let result = artifact(bytes.clone(), diagnostics)?;
@@ -541,18 +635,29 @@ fn shader_root_text(source: &str) -> std::borrow::Cow<'_, str> {
         std::borrow::Cow::Borrowed(source)
     }
 }
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct ShaderKey(Output<Sha256>);
+
+impl fmt::Display for ShaderKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "v1-{:x}", self.0)
+    }
+}
+
 pub(crate) fn shader_key(
     root: &Path,
     source: &str,
     entry: &str,
     profile: &str,
-) -> Result<u64, ShaderError> {
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    shader_root_text(source).as_ref().hash(&mut hash);
-    dependency_fingerprint_at(root, source)?.hash(&mut hash);
-    entry.hash(&mut hash);
-    profile.hash(&mut hash);
-    Ok(hash.finish())
+) -> Result<ShaderKey, ShaderError> {
+    let mut hash = Sha256::new();
+    // Version the DXC SPIR-V target and options together with the key encoding.
+    // Sealed lookups must compute this identity without finding DXC.
+    hash.update(b"module-engine/vulkan/dxc-spirv-key/v1\0");
+    hash.update(dependency_digest_at(root, source)?);
+    hash_field(&mut hash, entry.as_bytes());
+    hash_field(&mut hash, profile.as_bytes());
+    Ok(ShaderKey(hash.finalize()))
 }
 fn artifact(bytes: Vec<u8>, diagnostics: String) -> Result<ShaderArtifact, ShaderError> {
     if !bytes.len().is_multiple_of(4) {
@@ -677,7 +782,7 @@ pub fn precompile_graph_at(
             .iter()
             .flat_map(|w| w.to_le_bytes())
             .collect::<Vec<_>>();
-        let path = output.join(format!("{key:016x}.spv"));
+        let path = output.join(format!("{key}.spv"));
         std::fs::write(&path, bytes)
             .map_err(|source| ShaderError::io("Write Player shader", &path, source))?;
     }
@@ -1393,6 +1498,12 @@ mod dependency_tests {
         let lf = "// root\n#include \"shared.hlsli\"\n";
         let first = dependency_fingerprint_at(&root, lf).unwrap();
         let key = shader_key(&root, lf, "main", "cs_6_0").unwrap();
+        // Fixed v1 filename, computed independently from the framed root,
+        // resolved include paths and bytes, entry point and target profile.
+        assert_eq!(
+            key.to_string(),
+            "v1-b3d8f2c3169154c6c689f5388112693beb11cb0ab4c7436363912fd0b8c56e18"
+        );
         assert_eq!(
             dependency_fingerprint_at(&root, &lf.replace('\n', "\r\n")).unwrap(),
             first
@@ -1429,6 +1540,57 @@ mod dependency_tests {
     }
 
     #[test]
+    fn cached_and_sealed_lookups_do_not_call_the_shader_compiler() {
+        struct FixtureCompiler(std::cell::Cell<usize>);
+
+        impl ShaderCompiler for FixtureCompiler {
+            fn compile_file(
+                &self,
+                _root: &Path,
+                input: &Path,
+                output: &Path,
+                entry: &str,
+                profile: &str,
+            ) -> Result<String, ShaderError> {
+                assert_eq!(std::fs::read_to_string(input).unwrap(), "// authored\r\n");
+                assert_eq!((entry, profile), ("main", "cs_6_0"));
+                self.0.set(self.0.get() + 1);
+                let bytes: Vec<_> = [0x0723_0203_u32, 0, 0, 1, 0]
+                    .into_iter()
+                    .flat_map(u32::to_le_bytes)
+                    .collect();
+                std::fs::write(output, bytes).unwrap();
+                Ok("Fixture compiler".into())
+            }
+        }
+
+        let root = eol_fixture("compiler-cache");
+        let compiler = FixtureCompiler(std::cell::Cell::new(0));
+        let source = "// authored\r\n";
+        let key = shader_key(&root, source, "main", "cs_6_0").unwrap();
+        let compile = || compile_cached_at(&compiler, &root, source, "main", "cs_6_0");
+        let first = compile().unwrap();
+        assert_eq!(first.diagnostics, "Fixture compiler");
+        assert_eq!(compile().unwrap().diagnostics, "Cached SPIR-V");
+
+        let sealed = root.join(".spirv");
+        std::fs::create_dir(&sealed).unwrap();
+        assert!(matches!(compile(), Err(ShaderError::SealedArtifact { .. })));
+        let name = format!("{key}.spv");
+        std::fs::copy(
+            root.join(".work/shader-cache").join(&name),
+            sealed.join(name),
+        )
+        .unwrap();
+        let packaged = compile().unwrap();
+        assert_eq!(packaged.words, first.words);
+        assert_eq!(packaged.diagnostics, "Precompiled Player SPIR-V");
+        assert_eq!(compiler.0.get(), 1);
+        assert_eq!(root.canonicalize().unwrap(), root);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn genuine_dxc_shader_sealed_lookup_accepts_root_eol_only_without_fallback() {
         crate::requires_capabilities!(Dxc);
         let package = eol_fixture("sealed");
@@ -1443,7 +1605,7 @@ mod dependency_tests {
         let key = shader_key(&package, &source, "main", "cs_6_0").unwrap();
         let sealed = package.join(".spirv");
         std::fs::create_dir(&sealed).unwrap();
-        let artifact = sealed.join(format!("{key:016x}.spv"));
+        let artifact = sealed.join(format!("{key}.spv"));
         let bytes: Vec<_> = compiled
             .words
             .iter()

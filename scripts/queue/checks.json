@@ -261,6 +261,13 @@
       ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/verify-post-effect.ps1", "-Target", "x86_64-pc-windows-msvc", "-Output", "{artifacts}/delivery"]
     ]
   },
+  "mf55-shader-compilers": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "render": "offscreen",
+    "artifacts": ["comparison.json", "toolchains.json", "full/ModuleEngine.exe", "package-a/Player.exe", "Player-rustc-b.exe", "control-a/player-frame.png", "cross-b/player-frame.png", "legacy-control/player-frame.png", "legacy-v1-rejected/stderr.txt"],
+    "steps": [["python", "-B", "scripts/queue/mf55_shader_compilers.py", "{artifacts}", "{tools}/../../../../fixtures/mf55-compiler-pair", "{tools}/../../../../fixtures/mf55-legacy/61b536e1b50e28a79a854b1866c7fe7fdfe945836b1654cb5cc6370173bdb661"]]
+  },
   "r54-environment": {
     "group": "gpu",
     "timeout_seconds": 7200,
