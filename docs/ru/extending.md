@@ -14,7 +14,7 @@
 | Мир | [Провайдер мира](#третий-мир) |
 | Рендерер | [Регистрация фабрики](#другой-renderer) |
 | Сервис | [Регистрация сервиса](../../crates/player/src/install.rs) |
-| UI-инструмент | [Установка расширения Editor](architecture.md#r41-editor-extensions) |
+| UI-инструмент | [Установка расширения Editor](editor-extensions.md#r41-editor-extensions) |
 
 <a id="общая-исполняемая-подсистема"></a>
 
