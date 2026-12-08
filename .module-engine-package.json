@@ -15473,7 +15473,7 @@
     "scripts/queue/mf21-editor-no-physics.ps1": "3a3eae2d48f2250b20a105a226d39a85f06b2f088eaf8be56dd1a066b5326500",
     "scripts/queue/mf22-host-services.ps1": "593ca7c3193652e2af8cf9e40e455728a41cff9cf2815946edc9c8f6333239e7",
     "scripts/queue/mf52_pass_roles.py": "638ccacda1f475ebff986a9d4f1cd631b88a1e142b81b6ea1ab9c213ee6a4c13",
-    "scripts/queue/mf55_shader_compilers.py": "77c448dd838b6185d722a24646ef97f12490f3c95d47973d0a02f8d8ecc3c2bb",
+    "scripts/queue/mf55_shader_compilers.py": "81cbedf18656d0a8a336b68f15edea25be428746cca769d6f5ef12b9844e5af3",
     "scripts/queue/mf59_vulkan_ab.py": "95d34260c0a1fe75ffd87614642749e362c32ee47d14eb159750ad4fe89d6df6",
     "scripts/queue/native-dialogs-wslg.ps1": "6bf0380d204b9a0f1b38c07ecaee1dba26fdaeb8a3e131f008ad64fb95700e2f",
     "scripts/queue/native-dialogs-wslg.sh": "026b91db6dfda579bca478c455edcc846ce63b8b830e5d9062d8b984ecb37277",
