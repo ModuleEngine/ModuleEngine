@@ -90,12 +90,18 @@ internal sky and blend passes. Editor and Player embed the manifests at build ti
 Full and Team deliveries include the source files in their integrity inventories.
 
 The stock declaration's `role` tells Vulkan how to prepare and execute passes
-with renderer-owned conventions such as a G-buffer, transparency, projection
-jitter or exposure history. A module ID selects the declaration; a graph node ID
-identifies its resources, overrides and history. Renaming an implementation or
-node does not change the role. Existing module and node IDs are still valid.
-Role metadata stays outside the editable Custom manifest, whose declared
-resources and shader interface continue to determine its behavior.
+with renderer-owned conventions such as a G-buffer or transparency. A module ID
+selects the declaration, and a graph node ID identifies its resources and overrides.
+Renaming an implementation or node does not change the role.
+
+The optional stock `state` declaration selects the history implementation and
+its private Vulkan bindings. `temporal_resolve` declares the read and write
+history images and motion-record buffer. `exposure` declares its storage
+buffer. The renderer owns these resources per graph node and commits history
+after a successful submission. Rejecting a candidate graph preserves the last
+submitted history. Passes without `state` have no private history. The stock
+metadata stays outside saved graphs and editable Custom manifests, so existing
+projects and their sealed shader keys keep their format.
 
 Edit the text in the HLSL tab and press Apply HLSL. An invalid candidate remains in the project with diagnostics; the previous working configuration is preserved. Changes to resources, bindings and entry points must agree with the manifest.
 
