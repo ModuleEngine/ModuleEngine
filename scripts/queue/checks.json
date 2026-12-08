@@ -251,6 +251,16 @@
       ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/verify-post-effect.ps1", "-Target", "x86_64-pc-windows-msvc", "-Output", "{artifacts}/delivery"]
     ]
   },
+  "mf54-derived-variants": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "render": "offscreen",
+    "artifacts": ["comparison.json", "baseline.exe", "candidate.exe", "delivery/binaries.json", "delivery/milestone/milestone.json", "delivery/milestone/player-b-v1/Player.exe", "delivery/milestone/player-evidence/player-frame.png"],
+    "steps": [
+      ["python", "-B", "scripts/queue/mf53_shader_library.py", "91f8c2a7d0773fae3b0b14c39b1e55606e0e70de", "{artifacts}", "--derived-variants"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/verify-post-effect.ps1", "-Target", "x86_64-pc-windows-msvc", "-Output", "{artifacts}/delivery"]
+    ]
+  },
   "r54-environment": {
     "group": "gpu",
     "timeout_seconds": 7200,

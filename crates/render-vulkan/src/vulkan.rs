@@ -10,10 +10,7 @@ use crate::{VulkanError, instance::InstanceLifetime};
 #[cfg(test)]
 use crate::{compiler::compile_hlsl, graph::build_plan};
 use crate::{
-    compiler::{
-        bindless_source, compile_hlsl_at, culled_fragment_source, verify_bindless_shader,
-        verify_resident_vertex, verify_shader,
-    },
+    compiler::{PassShader, compile_hlsl_at, verify_resident_vertex, verify_shader},
     geometry,
     graph::{Pass, PassRole, Plan, build_metadata_plan, build_plan_at},
     profiling::{PendingTimings, TimestampCapture, TimestampPool},
@@ -2048,55 +2045,41 @@ impl VulkanRenderer {
         // created on this device and unpublished handles are cleaned up locally.
         unsafe {
             let compute = pass.manifest.stage == "compute";
-            let profile = if compute { "cs_6_0" } else { "ps_6_0" };
             let bindless = self
                 .material_layout
                 .as_ref()
                 .filter(|_| allow_indexed && pass.has_bindless_variant());
-            let variant = bindless.map(|_| {
-                if geometry == Geometry::Culled {
-                    culled_fragment_source(pass)
-                } else {
-                    bindless_source(pass)
-                }
-            });
-            let compatibility = crate::compiler::compatibility_source(pass);
-            let source = variant.as_deref().unwrap_or(&compatibility);
+            let variant = match (bindless.is_some(), geometry) {
+                (true, Geometry::Culled) => PassShader::Culled,
+                (true, _) => PassShader::Indexed,
+                (false, _) => PassShader::Compatibility,
+            };
+            let input = variant.input(pass);
+            let (source, profile) = (input.source.as_ref(), input.profile);
             #[cfg(feature = "bench")]
             let (source, profile) = if geometry.meshlets() {
                 (meshlet_probe::SOURCE, "ps_6_5")
             } else {
                 (source, profile)
             };
-            let shader =
-                compile_hlsl_at(&self.resource_root, source, &pass.manifest.entry, profile)?;
+            let shader = compile_hlsl_at(&self.resource_root, source, input.entry, profile)?;
             #[cfg(feature = "bench")]
             if geometry.meshlets() {
                 crate::compiler::verify_meshlet_fragment(pass, &shader.words)?;
             }
-            if bindless.is_some() && !geometry.meshlets() {
-                verify_bindless_shader(pass, &shader.words)?;
-            } else if !geometry.meshlets() {
-                verify_shader(pass, &shader.words, false)?;
+            if !geometry.meshlets() {
+                variant.verify(pass, &shader.words)?;
             }
             if pass.is_custom() && pass.has_bindless_variant() {
-                if bindless.is_some() {
-                    let compatibility = compile_hlsl_at(
-                        &self.resource_root,
-                        &pass.source,
-                        &pass.manifest.entry,
-                        profile,
-                    )?;
-                    verify_shader(pass, &compatibility.words, false)?;
+                let other = if bindless.is_some() {
+                    PassShader::Compatibility
                 } else {
-                    let indexed = compile_hlsl_at(
-                        &self.resource_root,
-                        &bindless_source(pass),
-                        &pass.manifest.entry,
-                        profile,
-                    )?;
-                    verify_bindless_shader(pass, &indexed.words)?;
-                }
+                    PassShader::Indexed
+                };
+                let input = other.input(pass);
+                let artifact =
+                    compile_hlsl_at(&self.resource_root, &input.source, input.entry, profile)?;
+                other.verify(pass, &artifact.words)?;
             }
             // Compile geometry stages before allocating Vulkan handles.
             let mut geometry_artifacts = Vec::with_capacity(2);
@@ -6138,12 +6121,13 @@ struct Config { float4 camera[4]; float4 values[4]; };
             .iter()
             .find(|p| p.module == "gpu.forward")
             .unwrap();
-        let fragment = if indexed {
-            bindless_source(pass)
+        let variant = if indexed {
+            PassShader::Indexed
         } else {
-            pass.source.clone()
+            PassShader::Compatibility
         };
-        let key = crate::compiler::shader_key(&package, &fragment, &pass.manifest.entry, "ps_6_0")
+        let input = variant.input(pass);
+        let key = crate::compiler::shader_key(&package, &input.source, input.entry, input.profile)
             .unwrap();
         std::fs::remove_file(package.join(format!(".spirv/{key:016x}.spv"))).unwrap();
         assert!(
