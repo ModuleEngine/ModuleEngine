@@ -12,7 +12,7 @@ use crate::{compiler::compile_hlsl, graph::build_plan};
 use crate::{
     compiler::{PassShader, compile_hlsl_at, verify_resident_vertex, verify_shader},
     geometry,
-    graph::{Pass, PassRole, Plan, build_metadata_plan, build_plan_at},
+    graph::{Pass, PassRole, PassState, Plan, StateResource, build_metadata_plan, build_plan_at},
     profiling::{PendingTimings, TimestampCapture, TimestampPool},
     shader_library::{CULLED_VERTEX, RESIDENT_VERTEX, Shader},
 };
@@ -2147,20 +2147,11 @@ impl VulkanRenderer {
                         })
                 })
                 .collect();
-            if pass.has_role(PassRole::AutoExposure) {
-                bindings.push(
-                    vk::DescriptorSetLayoutBinding::default()
-                        .binding(crate::graph::EXPOSURE_HISTORY_BINDING)
-                        .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
-                        .descriptor_count(1)
-                        .stage_flags(vk::ShaderStageFlags::COMPUTE),
-                );
-            }
-            if pass.has_role(PassRole::TemporalResolve) {
-                bindings.extend(temporal_bindings().map(|(binding, kind)| {
+            if let Some(state) = pass.state() {
+                bindings.extend(state.bindings().map(|(binding, resource)| {
                     vk::DescriptorSetLayoutBinding::default()
                         .binding(binding)
-                        .descriptor_type(kind)
+                        .descriptor_type(resource.descriptor_type())
                         .descriptor_count(1)
                         .stage_flags(vk::ShaderStageFlags::COMPUTE)
                 }));
@@ -2843,7 +2834,7 @@ impl VulkanRenderer {
         let temporal_enabled = plan
             .passes
             .iter()
-            .any(|pass| pass.has_role(PassRole::TemporalResolve) && pass_enabled(pass, overrides));
+            .any(|pass| pass.uses_temporal_history() && pass_enabled(pass, overrides));
         if has_blend {
             plan = plan.with_transparency(&self.resource_root)?;
             if temporal_enabled {
@@ -2925,7 +2916,7 @@ impl VulkanRenderer {
         let temporal_frame = plan
             .passes
             .iter()
-            .find(|pass| pass.has_role(PassRole::TemporalResolve) && pass_enabled(pass, overrides))
+            .find(|pass| pass.uses_temporal_history() && pass_enabled(pass, overrides))
             .map(|pass| {
                 temporal::Frame::next(
                     self,
@@ -2943,11 +2934,10 @@ impl VulkanRenderer {
             .map_or([0.; 2], |state| state.jitter);
         let mut exposure_meters = BTreeMap::new();
         let meter_time = Instant::now();
-        for pass in plan
-            .passes
-            .iter()
-            .filter(|pass| pass.has_role(PassRole::AutoExposure) && pass_enabled(pass, overrides))
-        {
+        for pass in plan.passes.iter().filter(|pass| {
+            matches!(pass.state(), Some(PassState::Exposure { .. }))
+                && pass_enabled(pass, overrides)
+        }) {
             let meter = exposure::Meter::next(self, pass, [width, height], scene.time, meter_time)?;
             exposure_meters.insert(pass.id.clone(), meter);
         }
@@ -3791,30 +3781,44 @@ impl VulkanRenderer {
                 }
                 let temporal = temporal_frame
                     .as_ref()
-                    .filter(|_| pass.has_role(PassRole::TemporalResolve));
+                    .filter(|_| pass.uses_temporal_history());
                 let temporal_descriptors = temporal.map(temporal::Frame::descriptors);
-                if let Some((images, records)) = &temporal_descriptors {
-                    writes.extend(temporal_bindings().map(|(binding, kind)| {
-                        let write = vk::WriteDescriptorSet::default()
+                if let (
+                    Some(([read, write], records)),
+                    Some(PassState::TemporalResolve {
+                        history_read,
+                        history_write,
+                        motion_records,
+                    }),
+                ) = (&temporal_descriptors, pass.state())
+                {
+                    writes.extend([
+                        vk::WriteDescriptorSet::default()
                             .dst_set(set)
-                            .dst_binding(binding)
-                            .descriptor_type(kind);
-                        if binding == crate::graph::TEMPORAL_RECORDS_BINDING {
-                            write.buffer_info(std::slice::from_ref(records))
-                        } else {
-                            write.image_info(std::slice::from_ref(
-                                &images[(binding - crate::graph::TEMPORAL_READ_BINDING) as usize],
-                            ))
-                        }
-                    }));
+                            .dst_binding(history_read)
+                            .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                            .image_info(std::slice::from_ref(read)),
+                        vk::WriteDescriptorSet::default()
+                            .dst_set(set)
+                            .dst_binding(history_write)
+                            .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                            .image_info(std::slice::from_ref(write)),
+                        vk::WriteDescriptorSet::default()
+                            .dst_set(set)
+                            .dst_binding(motion_records)
+                            .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                            .buffer_info(std::slice::from_ref(records)),
+                    ]);
                 }
                 let meter = exposure_meters.get(&pass.id);
                 let exposure_descriptor = meter.map(exposure::Meter::descriptor);
-                if let Some(info) = &exposure_descriptor {
+                if let (Some(info), Some(PassState::Exposure { history })) =
+                    (&exposure_descriptor, pass.state())
+                {
                     writes.push(
                         vk::WriteDescriptorSet::default()
                             .dst_set(set)
-                            .dst_binding(crate::graph::EXPOSURE_HISTORY_BINDING)
+                            .dst_binding(history)
                             .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
                             .buffer_info(std::slice::from_ref(info)),
                     );
@@ -3854,15 +3858,16 @@ impl VulkanRenderer {
                     constants[exposure::HISTORY_VALID_WORD] =
                         f32::from(u8::from(meter.has_previous));
                 }
-                if matches!(
-                    pass.role(),
-                    Some(
-                        PassRole::DeferredLighting
-                            | PassRole::AmbientOcclusion
-                            | PassRole::EnvironmentBackground
-                            | PassRole::TemporalResolve
+                if temporal.is_some()
+                    || matches!(
+                        pass.role(),
+                        Some(
+                            PassRole::DeferredLighting
+                                | PassRole::AmbientOcclusion
+                                | PassRole::EnvironmentBackground
+                        )
                     )
-                ) {
+                {
                     constants[temporal::JITTER_X..temporal::JITTER_X + 2].copy_from_slice(&jitter);
                 }
                 if let Some(temporal) = temporal {
@@ -6151,27 +6156,22 @@ fn environment_bindings(sky: bool) -> impl Iterator<Item = (u32, vk::DescriptorT
     .filter(move |(binding, _)| !sky || *binding != LUT)
 }
 
-fn temporal_bindings() -> impl Iterator<Item = (u32, vk::DescriptorType)> {
-    [
-        (
-            crate::graph::TEMPORAL_READ_BINDING,
-            vk::DescriptorType::SAMPLED_IMAGE,
-        ),
-        (
-            crate::graph::TEMPORAL_WRITE_BINDING,
-            vk::DescriptorType::STORAGE_IMAGE,
-        ),
-        (
-            crate::graph::TEMPORAL_RECORDS_BINDING,
-            vk::DescriptorType::STORAGE_BUFFER,
-        ),
-    ]
-    .into_iter()
+impl StateResource {
+    fn descriptor_type(self) -> vk::DescriptorType {
+        match self {
+            Self::SampledImage => vk::DescriptorType::SAMPLED_IMAGE,
+            Self::StorageImage => vk::DescriptorType::STORAGE_IMAGE,
+            Self::StorageBuffer => vk::DescriptorType::STORAGE_BUFFER,
+        }
+    }
 }
 
 fn pipeline_key(pass: &Pass) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     pass.role().hash(&mut h);
+    if let Some(state) = pass.state() {
+        state.hash(&mut h);
+    }
     pass.source.hash(&mut h);
     pass.dependency_hash.hash(&mut h);
     pass.clustered_lights.hash(&mut h);

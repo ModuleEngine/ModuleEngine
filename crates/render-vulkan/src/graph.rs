@@ -87,6 +87,47 @@ pub(crate) enum PassRole {
     EnvironmentBackground,
 }
 
+/// Private GPU resources and lifecycle understood by the stock renderer.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Hash)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum PassState {
+    Exposure {
+        history: u32,
+    },
+    TemporalResolve {
+        history_read: u32,
+        history_write: u32,
+        motion_records: u32,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StateResource {
+    SampledImage,
+    StorageImage,
+    StorageBuffer,
+}
+
+impl PassState {
+    pub fn bindings(self) -> impl Iterator<Item = (u32, StateResource)> {
+        use StateResource::*;
+        match self {
+            Self::Exposure { history } => [Some((history, StorageBuffer)), None, None],
+            Self::TemporalResolve {
+                history_read,
+                history_write,
+                motion_records,
+            } => [
+                Some((history_read, SampledImage)),
+                Some((history_write, StorageImage)),
+                Some((motion_records, StorageBuffer)),
+            ],
+        }
+        .into_iter()
+        .flatten()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Pass {
     pub id: String,
@@ -108,6 +149,12 @@ impl Pass {
     }
     pub fn has_role(&self, role: PassRole) -> bool {
         self.role() == Some(role)
+    }
+    pub fn state(&self) -> Option<PassState> {
+        self.stock.and_then(|stock| stock.state)
+    }
+    pub fn uses_temporal_history(&self) -> bool {
+        matches!(self.state(), Some(PassState::TemporalResolve { .. }))
     }
     pub fn is_custom(&self) -> bool {
         self.stock.is_none()
@@ -428,6 +475,7 @@ fn manifest(
 #[serde(deny_unknown_fields)]
 struct StockPass {
     role: PassRole,
+    state: Option<PassState>,
     #[serde(skip)]
     source: &'static str,
     descriptor: Option<StockDescriptor>,
@@ -504,11 +552,7 @@ pub(crate) const CAMERA_TONEMAP: &str = "gpu.camera_tonemap";
 pub(crate) const BLOOM: &str = "gpu.bloom";
 #[cfg(test)]
 pub(crate) const AUTO_EXPOSURE: &str = "gpu.auto_exposure";
-pub(crate) const EXPOSURE_HISTORY_BINDING: u32 = 2;
 pub(crate) const TEMPORAL_AA: &str = "gpu.taa";
-pub(crate) const TEMPORAL_READ_BINDING: u32 = 4;
-pub(crate) const TEMPORAL_WRITE_BINDING: u32 = 5;
-pub(crate) const TEMPORAL_RECORDS_BINDING: u32 = 6;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -983,6 +1027,13 @@ fn build_plan_impl(
             pass: id.clone(),
             source: std::sync::Arc::new(source),
         })?;
+        let state = stock.and_then(|stock| stock.state);
+        if let Some(state) = state {
+            validate_state(&m, state).map_err(|source| VulkanError::Pass {
+                pass: id.clone(),
+                source: std::sync::Arc::new(source),
+            })?;
+        }
         if !node.params.is_null() && !node.params.is_object() {
             return Err(VulkanError::Graph(format!(
                 "GPU pass {id}: params must be an object"
@@ -1062,7 +1113,7 @@ fn build_plan_impl(
             }
             bindings.push((spec.clone(), format!("{}.{}", from.0, from.1)));
         }
-        if stock.is_some_and(|stock| stock.role == PassRole::TemporalResolve) {
+        if matches!(state, Some(PassState::TemporalResolve { .. })) {
             let normals = &incoming[&(id.clone(), "normals".into())];
             let depth = &incoming[&(id.clone(), "depth".into())];
             if normals.0 != depth.0
@@ -1142,7 +1193,7 @@ fn build_plan_impl(
     }
     if passes
         .iter()
-        .filter(|pass| pass.has_role(PassRole::TemporalResolve))
+        .filter(|pass| pass.uses_temporal_history())
         .count()
         > 1
     {
@@ -1152,6 +1203,37 @@ fn build_plan_impl(
     }
     Ok(Plan { passes, output })
 }
+
+fn validate_state(manifest: &PassManifest, state: PassState) -> Result<(), VulkanError> {
+    let inputs: &[_] = match state {
+        PassState::Exposure { .. } => &["color"],
+        PassState::TemporalResolve { .. } => &["color", "normals", "depth"],
+    };
+    if manifest.stage != "compute"
+        || !manifest
+            .inputs
+            .iter()
+            .map(|input| input.name.as_str())
+            .eq(inputs.iter().copied())
+        || manifest.outputs.len() != 1
+        || manifest.outputs[0].name != "color"
+    {
+        return Err(VulkanError::Graph(format!(
+            "GPU pass state {state:?} requires a compute pass with inputs {inputs:?} and one color output"
+        )));
+    }
+    let first_private = (manifest.inputs.len() + manifest.outputs.len()) as u32;
+    let mut slots = BTreeSet::new();
+    for (binding, _) in state.bindings() {
+        if binding < first_private || !slots.insert(binding) {
+            return Err(VulkanError::Graph(format!(
+                "GPU pass state binding {binding} overlaps another declared resource"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn validate_manifest(m: &PassManifest) -> Result<(), VulkanError> {
     if !["compute", "raster"].contains(&m.stage.as_str()) {
         return Err(VulkanError::Graph("stage must be compute or raster".into()));
@@ -1350,6 +1432,43 @@ mod role_tests {
         let error = build_metadata_plan(&graph).unwrap_err();
         assert!(
             error.to_string().contains("unknown field `role`"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn state_bindings_must_be_private_and_custom_manifests_cannot_request_them() {
+        let mut manifest = builtin_manifest(TEMPORAL_AA).unwrap();
+        let state = stock_pass(TEMPORAL_AA).unwrap().state.unwrap();
+        validate_state(&manifest, state).unwrap();
+        for (history_write, diagnostic) in [(1, "binding 1"), (4, "binding 4")] {
+            let conflict = PassState::TemporalResolve {
+                history_read: 4,
+                history_write,
+                motion_records: 6,
+            };
+            assert!(
+                validate_state(&manifest, conflict)
+                    .unwrap_err()
+                    .to_string()
+                    .contains(diagnostic)
+            );
+        }
+        manifest.inputs.swap(1, 2);
+        assert!(validate_state(&manifest, state).is_err());
+
+        let plan = build_metadata_plan(&default_graph(RenderPath::Forward)).unwrap();
+        assert!(plan.passes.iter().all(|pass| pass.state().is_none()));
+
+        let mut graph = default_graph(RenderPath::Forward);
+        let node = graph.nodes.iter_mut().find(|node| node.id == "aa").unwrap();
+        let mut manifest = serde_json::to_value(builtin_manifest(&node.module).unwrap()).unwrap();
+        manifest["state"] = json!({"kind": "exposure", "history": 2});
+        node.module = "gpu.custom".into();
+        node.params = json!({"source_id": "custom", "manifest": manifest});
+        let error = build_metadata_plan(&graph).unwrap_err();
+        assert!(
+            error.to_string().contains("unknown field `state`"),
             "{error}"
         );
     }
