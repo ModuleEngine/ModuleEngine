@@ -2,7 +2,7 @@
 
 [English](g1-foundation-20261027.md) | [Русский](ru/g1-foundation-20261027.md) | [Documentation](README.md)
 
-This is the first goal of the [approved G1 plan](g1-modular-plan.md), not a finished G1 or portfolio-game acceptance. The independent final decision and final source binding belong to the [external review](../outputs/reviews/g1-foundation-20261026/final-review.md). The second goal builds the ten-level game on these contracts; its gameplay, presentation, shipping package and performance need their own evidence.
+This is the first goal of the [approved G1 plan](g1-modular-plan.md), not a finished G1 or portfolio-game acceptance. The independent final decision and final source binding belong to the external review (`outputs/reviews/g1-foundation-20261026/final-review.md`, local artifact, unavailable in the repository). The second goal builds the ten-level game on these contracts; its gameplay, presentation, shipping package and performance need their own evidence.
 
 ## Module boundaries implemented
 
@@ -20,16 +20,16 @@ Base HEAD is `f056a30e29b8ce3d73b40bbd40366e3dcbba6682`; work is uncommitted on 
 
 | Check | Actual scope/result |
 | --- | --- |
-| Pure modules | [12 ordinary tests and five smaller feature builds](../outputs/verification/g1-20261026/game-kit/feature-checks.json); independent tactical/drawing/racing/flight cases, not a single native game. |
-| External registered consumer | [2 tests](../outputs/verification/g1-20261026/external-consumer01.log): both worlds, named/physical input, world changes, Undo/campaign/resume, rollback and omitted source rejection. |
-| Current Host | [82 ordinary passed, 1 historical diagnostic ignored](../outputs/verification/g1-20261026/host-lib03.log), including the real registered persistence path. |
-| Current services | [20 ordinary passed and strict scoped Clippy](../outputs/verification/g1-20261026/services/float03-result.json); two native cases executed separately. |
-| Current Windows audio | [2 actual native cases](../outputs/verification/g1-20261026/services/native-audio03-binding.json), exact test artifact SHA `abaadfc1563caf0737631ee082a3cf4bcf8349a038f023e97e5c39deb6e0143a`; retained [test executable](../outputs/verification/g1-20261026/native-services03.exe). |
-| Player compositions | [39 all-feature tests](../outputs/verification/g1-20261026/player-all03.log) and [13 no-default-feature tests](../outputs/verification/g1-20261026/player-minimal03.log), including positive and absent-renderer mapping. |
-| Editor tools | [2 candidate/publication cases](../outputs/verification/g1-20261026/editor-tools01.log), [scheduled owner](../outputs/verification/g1-20261026/editor-scheduled01.log), [Engine versus Project/Team](../outputs/verification/g1-20261026/editor-engine-tool01.log). UI code did not change after these cases; later changes were audio, exporter metadata and documentation. |
-| Export planning | [10 passed, 2 explicit native-builder cases ignored](../outputs/verification/g1-20261026/editor-package03.log). This is not a new finished-game export or a clean-machine check. |
-| Selected contracts | [16 steps / 37 commands passed](../outputs/verification/g1-20261026/contracts01/20261026T233215Z-61f81f9c/result.json): Core, Project, compiler-product selection, Inspector and file/history preservation. This run is candidate02; subsequent native changes are only the mixer precision/goldens covered by current service/native checks. No new full-workspace test invocation is claimed. |
-| Strict workspace Clippy | [All targets/features passed](../outputs/verification/g1-20261026/clippy03/20261026T234103Z-7c62aea6/result.json) on pinned native Rust. |
+| Pure modules | 12 ordinary tests and five smaller feature builds (`outputs/verification/g1-20261026/game-kit/feature-checks.json`, local artifact, unavailable in the repository); independent tactical/drawing/racing/flight cases, not a single native game. |
+| External registered consumer | 2 tests (`outputs/verification/g1-20261026/external-consumer01.log`, local artifact, unavailable in the repository): both worlds, named/physical input, world changes, Undo/campaign/resume, rollback and omitted source rejection. |
+| Current Host | 82 ordinary passed, 1 historical diagnostic ignored (`outputs/verification/g1-20261026/host-lib03.log`, local artifact, unavailable in the repository), including the real registered persistence path. |
+| Current services | 20 ordinary passed and strict scoped Clippy (`outputs/verification/g1-20261026/services/float03-result.json`, local artifact, unavailable in the repository); two native cases executed separately. |
+| Current Windows audio | 2 actual native cases (`outputs/verification/g1-20261026/services/native-audio03-binding.json`, local artifact, unavailable in the repository), exact test artifact SHA `abaadfc1563caf0737631ee082a3cf4bcf8349a038f023e97e5c39deb6e0143a`; retained test executable (`outputs/verification/g1-20261026/native-services03.exe`, local artifact, unavailable in the repository). |
+| Player compositions | 39 all-feature tests (`outputs/verification/g1-20261026/player-all03.log`, local artifact, unavailable in the repository) and 13 no-default-feature tests (`outputs/verification/g1-20261026/player-minimal03.log`, local artifact, unavailable in the repository), including positive and absent-renderer mapping. |
+| Editor tools | 2 candidate/publication cases (`outputs/verification/g1-20261026/editor-tools01.log`, local artifact, unavailable in the repository), scheduled owner (`outputs/verification/g1-20261026/editor-scheduled01.log`, local artifact, unavailable in the repository), Engine versus Project/Team (`outputs/verification/g1-20261026/editor-engine-tool01.log`, local artifact, unavailable in the repository). UI code did not change after these cases; later changes were audio, exporter metadata and documentation. |
+| Export planning | 10 passed, 2 explicit native-builder cases ignored (`outputs/verification/g1-20261026/editor-package03.log`, local artifact, unavailable in the repository). This is not a new finished-game export or a clean-machine check. |
+| Selected contracts | 16 steps / 37 commands passed (`outputs/verification/g1-20261026/contracts01/20261026T233215Z-61f81f9c/result.json`, local artifact, unavailable in the repository): Core, Project, compiler-product selection, Inspector and file/history preservation. This run is candidate02; subsequent native changes are only the mixer precision/goldens covered by current service/native checks. No new full-workspace test invocation is claimed. |
+| Strict workspace Clippy | All targets/features passed (`outputs/verification/g1-20261026/clippy03/20261026T234103Z-7c62aea6/result.json`, local artifact, unavailable in the repository) on pinned native Rust. |
 
 These sets overlap and must not be summed into a unique total. Source snapshots include new untracked sources; the generic verification launcher's tracked dirty digest alone does not. The external final review checks that mapping and the preservation proof.
 

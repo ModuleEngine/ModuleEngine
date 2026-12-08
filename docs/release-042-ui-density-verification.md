@@ -11,7 +11,7 @@ personally confirmed that jitter disappeared. **Product milestone 0.4.2 is
 accepted and closed.** The next planned milestone is [0.5](product-roadmap.md#compose),
 with a separate brief before implementation. Implementation of 0.5 has not started.
 
-Accepted delivery: final03 [Full](../outputs/ui-density-042/final03/launch-full.cmd) and [Team](../outputs/ui-density-042/final03/launch-team.cmd).
+Accepted delivery: final03 Full (`outputs/ui-density-042/final03/launch-full.cmd`, local artifact, unavailable in the repository) and Team (`outputs/ui-density-042/final03/launch-team.cmd`, local artifact, unavailable in the repository).
 Editor SHA-256: `a6667310134e3d90b9562f2fe5309556d0d5bdcbc160eba034809ed2305296e4`.
 
 This is general manual acceptance; no detailed per-scenario owner transcript was
@@ -70,13 +70,13 @@ details restore ordinary theme spacing and retain progress/errors/actions.
 
 ## Evidence and limits
 
-The [comparison](../outputs/ui-density-042/comparison.html) displays original
+The comparison (`outputs/ui-density-042/comparison.html`, local artifact, unavailable in the repository) displays original
 native JPEG bytes from the baseline and an explicitly labelled intermediate
 candidate with 787×795 Scene. Both are 1582×972 including the OS frame, with the
 same client/layout/cameras; no screenshot pixels are resized or recompressed
 in the evidence files. CSS can fit them on screen or display 1:1. The final
 803-height measurement is from native render telemetry, not that intermediate
-image. [Measurements](../outputs/ui-density-042/measurements.json) preserve
+image. Measurements (`outputs/ui-density-042/measurements.json`, local artifact, unavailable in the repository) preserve
 dimensions, identities, original hashes, stop sequence and remaining gaps.
 Initial automatic PNGs show Preparing Scene and are excluded from acceptance.
 The CUA JPEGs originally had.png filenames; exact-byte.jpg copies correct the
@@ -111,12 +111,12 @@ Final03 differs from the telemetry-bearing final02 only by the current-enabled
 input guard and its regression test; geometry does not change. Final03 native
 automated visual checks are not claimed; owner manual acceptance is recorded above.
 The normal Full/Team delivery launchers are
-[Full](../outputs/ui-density-042/final03/launch-full.cmd) and
-[Team](../outputs/ui-density-042/final03/launch-team.cmd).
+Full (`outputs/ui-density-042/final03/launch-full.cmd`, local artifact, unavailable in the repository) and
+Team (`outputs/ui-density-042/final03/launch-team.cmd`, local artifact, unavailable in the repository).
 Final03 Editor SHA-256: `a6667310134e3d90b9562f2fe5309556d0d5bdcbc160eba034809ed2305296e4`.
 The source snapshot, task-only patch, original dirty baseline witnesses,
 package inventories and independent conclusion are under
-[the review packet](../outputs/reviews/ui-density-042/review.md).
+the review packet (`outputs/reviews/ui-density-042/review.md`, local artifact, unavailable in the repository).
 
 The initial dirty checkout is preserved; authored project/scene data, root SDK
 metadata, source rights, original ICO, SSAO, FXAA and native geometry feedback

@@ -11,7 +11,7 @@ personally confirmed that jitter disappeared. **Product milestone 0.4.2 is
 accepted and closed.** The next planned milestone is [0.5](product-roadmap.md#compose),
 with a separate brief before implementation. Implementation of 0.5 has not started.
 
-Accepted delivery: final03 [Full](../outputs/ui-density-042/final03/launch-full.cmd) and [Team](../outputs/ui-density-042/final03/launch-team.cmd).
+Accepted delivery: final03 Full (`outputs/ui-density-042/final03/launch-full.cmd`, local artifact, unavailable in the repository) and Team (`outputs/ui-density-042/final03/launch-team.cmd`, local artifact, unavailable in the repository).
 Editor SHA-256: `a6667310134e3d90b9562f2fe5309556d0d5bdcbc160eba034809ed2305296e4`.
 
 This is general manual acceptance; no detailed per-scenario owner transcript was
@@ -34,19 +34,19 @@ The primary Project Settings command is under Edit, with the Windows → Authori
 
 ## Image evidence and filter decision
 
-The final native Scene capture is [`scene-100-percent-final.png`](../outputs/release-042/scene-100-percent-final.png): 900×1200 application image, 876×975 Scene request and displayed GPU frame, DPI 1, preparation complete. `work/release-042/scene-native05.*` binds the observation to Code09. Earlier Preparing captures and the wrong-Cargo-cache error capture are retained as unsuccessful attempts, not passes.
+The final native Scene capture is `scene-100-percent-final.png` (`outputs/release-042/scene-100-percent-final.png`, local artifact, unavailable in the repository): 900×1200 application image, 876×975 Scene request and displayed GPU frame, DPI 1, preparation complete. `work/release-042/scene-native05.*` binds the observation to Code09. Earlier Preparing captures and the wrong-Cargo-cache error capture are retained as unsuccessful attempts, not passes.
 
-Ordinary native Player traces [`player-normal01.jsonl`](../outputs/release-042/player-normal01.jsonl) and [`player-normal03.jsonl`](../outputs/release-042/player-normal03.jsonl) establish settled GPU-resident 1280×720, ultrawide 3440×1417 and final 1920×1080 output matching the physical area. Square/circle proportions were observed in the UI. The second run logged 18 suspended samples over 5,584 ms with renderer calls fixed at 2,976, then resumed. The earlier trace reached its bounded row limit before the final 1080p size; only the later trace establishes that rendered size. Opt-in tracing now writes a final observation after its bounded intermediate rows.
+Ordinary native Player traces `player-normal01.jsonl` (`outputs/release-042/player-normal01.jsonl`, local artifact, unavailable in the repository) and `player-normal03.jsonl` (`outputs/release-042/player-normal03.jsonl`, local artifact, unavailable in the repository) establish settled GPU-resident 1280×720, ultrawide 3440×1417 and final 1920×1080 output matching the physical area. Square/circle proportions were observed in the UI. The second run logged 18 suspended samples over 5,584 ms with renderer calls fixed at 2,976, then resumed. The earlier trace reached its bounded row limit before the final 1080p size; only the later trace establishes that rendered size. Opt-in tracing now writes a final observation after its bounded intermediate rows.
 
 Actual FXAA → Off and a full exit/restart retaining Off were observed with the earlier delivery. The final Player also saved Off successfully using explicit `--state-root`. An initial final-Player attempt omitted that argument, hit Access denied in the default profile and correctly displayed Not saved; that is a test launch failure, not persistence acceptance. Full/Team launchers select the prepared Cargo cache when unset; the default cache on this machine lacks `sha2`. Player needs no Rust compilation. Clean-machine toolchain portability is not established.
 
-[`image-diagnostic-02/comparison.html`](../outputs/release-042/image-diagnostic-02/comparison.html) provides original-size Off/current FXAA/sRGB-control frames at 960×540, 1280×720, 1920×1080, 900×900 and 3840×2160. The matched 60-frame camera movement and 12 stopped frames are reconstructed renderer output, not a desktop Player recording. Stopped frames are byte-equal in all three modes. This does not prove absence of a trail during native presentation or physical scanout.
+`image-diagnostic-02/comparison.html` (`outputs/release-042/image-diagnostic-02/comparison.html`, local artifact, unavailable in the repository) provides original-size Off/current FXAA/sRGB-control frames at 960×540, 1280×720, 1920×1080, 900×900 and 3840×2160. The matched 60-frame camera movement and 12 stopped frames are reconstructed renderer output, not a desktop Player recording. Stopped frames are byte-equal in all three modes. This does not prove absence of a trail during native presentation or physical scanout.
 
 The shipped FXAA shader remains unchanged. The diagnostic sRGB control reduces measured positive edge lightening around bright lines but changes more pixels and has a cost; there is no perceptual reference establishing it as universally better. The analysis reports 12 warmed wall-clock samples per size/mode, including CPU/readback, on RTX 4080 SUPER. These are not GPU timestamps, cold-start, ARPG 60 FPS or native Player performance certification.
 
 ## Checks and delivery
 
-Logs are retained under `work/release-042`; generated evidence and packages under [`outputs/release-042`](../outputs/release-042). The build target is Windows x86_64 MSVC, pinned Rust 1.99.0, release, locked/offline with the prepared workspace Cargo cache. No publication was performed; binary/SDK version pins are unchanged.
+Logs are retained under `work/release-042`; generated evidence and packages under `outputs/release-042` (local artifact, unavailable in the repository). The build target is Windows x86_64 MSVC, pinned Rust 1.99.0, release, locked/offline with the prepared workspace Cargo cache. No publication was performed; binary/SDK version pins are unchanged.
 
 | Check | Result |
 | --- | --- |
@@ -60,7 +60,7 @@ Logs are retained under `work/release-042`; generated evidence and packages unde
 
 Launch `launch-full.cmd`, `launch-team.cmd` or `launch-player.cmd` in the output directory. The paired owner cards explain the isolated profiles, Off/FXAA comparison and remaining gesture checks. Team has Engine authoring disabled. The saved choice belongs to the game profile, not the authored package.
 
-The task preserves the initial dirty checkout and old 0.4.1 delivery. The independent review record under [`outputs/reviews/release-042`](../outputs/reviews/release-042) binds HEAD, complete source inventory, task diff and artifact hashes. A snapshot comparison is not reviewer approval; consult the reviewer's conclusion there.
+The task preserves the initial dirty checkout and old 0.4.1 delivery. The independent review record under `outputs/reviews/release-042` (local artifact, unavailable in the repository) binds HEAD, complete source inventory, task diff and artifact hashes. A snapshot comparison is not reviewer approval; consult the reviewer's conclusion there.
 
 ## Remaining acceptance
 

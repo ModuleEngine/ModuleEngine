@@ -8,7 +8,7 @@ hosted CI. Объём тестов, выбор features/targets и провер�
 
 ## Метод замера и локальные доказательства
 
-[Парный отчёт](../../outputs/ci-editor-builds-20261017/measurements/20261017T022121Z-8eb11023/result.json)
+Парный отчёт (`outputs/ci-editor-builds-20261017/measurements/20261017T022121Z-8eb11023/result.json`, локальный артефакт, в репозитории не хранится)
 и его доказательства в `cold/`, `repeat/`, архиве `instrumentation/` описывают Windows
 `contracts` на HEAD `0d3eb5285bc9674b2edb50e7830c8a69f7053d23`, source digest
 `fad4e5438f83cbcc5cf0847b66cabb41d25f681532702ac0a16b2840d145c06a`.
@@ -59,7 +59,7 @@ assertions и overflow checks; release-профиль и версии завис
 свежести, поэтому изменение инвалидирует прежнее доказательство SDK.
 Сгенерированные workspace Custom имеют независимые профили.
 
-[Доказательства P0](../../outputs/p0-stabilization-20261017/debug-baseline-results.json)
+Доказательства P0 (`outputs/p0-stabilization-20261017/debug-baseline-results.json`, локальный артефакт, в репозитории не хранится)
 фиксируют отказ неизменённого теста подготовки Scene по прежнему лимиту 30 секунд
 до изменения (30,29 с исполнения теста, 35,391 с общего времени) и успех после
 (22,50 с исполнения теста, 28,235 с общего времени). CargoJSON подтверждает

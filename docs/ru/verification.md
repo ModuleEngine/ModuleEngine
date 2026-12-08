@@ -520,7 +520,7 @@ rejection, normal environment, lock, отчёт отказа и сохранно
 
 Команды, фактические test executable/SHA и логи лежат в отдельных
 `outputs/verification/<run-id>/result.json`; индексы прогонов и контрольные суммы
-собраны в [результатах внедрения](../../outputs/development-rollout-20261016/acceptance.json).
+собраны в результатах внедрения (`outputs/development-rollout-20261016/acceptance.json`, локальный артефакт, в репозитории не хранится).
 Rust diff этого этапа добавляет только тесты; Cargo dependencies не менялись.
 
 Первый ручной Windows baseline без настройки TEMP получил отказы доступа;

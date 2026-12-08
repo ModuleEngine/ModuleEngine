@@ -102,7 +102,7 @@ Code snapshot: `source-f23.json`, digest
 `633cce1213baf1826de054a79539132e9ca07a99e4b35f75cbc3cad3939748e6`;
 HEAD `120910656383e2579c87de1fd2d7119ee1c91ba5`.
 Final documentation/source binding is recorded in `source-final.json` and the
-[independent conclusion](../outputs/reviews/editor-ui-stage2a-20261115/independent-review-final.md).
+independent conclusion (`outputs/reviews/editor-ui-stage2a-20261115/independent-review-final.md`, local artifact, unavailable in the repository).
 Evidence, original failures, commands and package receipts are under
 `outputs/reviews/editor-ui-stage2a-20261115/`.
 
