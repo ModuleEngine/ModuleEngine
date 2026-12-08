@@ -67,6 +67,7 @@ Windows permissions as its daemon.
 | mf51-renderer-ab | gpu | Native Vulkan tests, exact comparison of stock plans from the MF-5.9 merge and the candidate, then five matched rounds of the same Vulkan workloads. Requires an unlocked desktop and retains both plan snapshots and the paired render evidence. |
 | mf52-pass-roles | gpu | Native Vulkan tests including alternate module and node IDs, then exact baseline/candidate frame comparisons from `gpu_selfcheck` and `image_quality_check`. Offscreen with CPU readback. Retains both builds and all captured frames. |
 | mf53-shader-library | gpu | Compare cold and warm DXC counts and all sealed SPIR-V across four export graphs. Export and launch a standalone Player with the post-effect delivery fixture and verify its frame without DXC. |
+| mf54-derived-variants | gpu | Compare full export key inventories and SPIR-V bytes for seven graphs, including split Deferred inputs, nested Custom includes and a full 64-pass plan. Compare the keys Vulkan requests for preparation and rendering, and offscreen pixels from cold and sealed rendering. Run the Vulkan library tests and export and launch a standalone Player. |
 | r54-environment | gpu | Paired Engine and Khronos Viewer captures of pinned helmets under the same HDR environment, plus physical sky images. |
 | r55-temporal | gpu | Moving S4 frames with TAA and FXAA, spatial reference and raw GPU timestamps. |
 | mf-typed-columns | gpu | MF-3b.2 native read, JSON fallback, rollback and exact example save checks. |
