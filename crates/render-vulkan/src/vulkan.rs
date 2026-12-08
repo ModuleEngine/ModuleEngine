@@ -17,6 +17,7 @@ use crate::{
     geometry,
     graph::{Pass, PassRole, Plan, build_metadata_plan, build_plan_at},
     profiling::{PendingTimings, TimestampCapture, TimestampPool},
+    shader_library::{CULLED_VERTEX, RESIDENT_VERTEX, Shader},
 };
 use ash::vk;
 use gpu_allocator::vulkan::AllocationScheme;
@@ -2100,28 +2101,23 @@ impl VulkanRenderer {
             // Compile geometry stages before allocating Vulkan handles.
             let mut geometry_artifacts = Vec::with_capacity(2);
             if !compute && !geometry.meshlets() {
-                let culled_source;
-                let vertex_source = if geometry == Geometry::Culled {
-                    culled_source = resident::culled_vertex_source();
-                    &culled_source
-                } else if geometry == Geometry::Resident {
-                    resident::VERTEX_SHADER
-                } else if pass.manifest.vertex_entry.is_some() {
-                    pass.source.as_str()
-                } else if pass.geometry() {
-                    include_str!("../../../assets/gpu/forward.hlsl")
-                } else {
-                    include_str!("../../../assets/gpu/fullscreen.hlsl")
-                };
-                let entry = pass.manifest.vertex_entry.as_deref().unwrap_or("mainVS");
-                let artifact =
-                    compile_hlsl_at(&self.resource_root, vertex_source, entry, "vs_6_0")?;
+                let Shader {
+                    mut source,
+                    entry,
+                    profile,
+                } = pass.vertex_shader();
+                match geometry {
+                    Geometry::Culled => source = CULLED_VERTEX.source,
+                    Geometry::Resident => source = RESIDENT_VERTEX.source,
+                    _ => {}
+                }
+                let artifact = compile_hlsl_at(&self.resource_root, source, entry, profile)?;
                 if geometry != Geometry::Expanded {
                     verify_resident_vertex(&artifact.words, geometry == Geometry::Culled)?;
                 } else {
                     verify_shader(pass, &artifact.words, true)?;
                 }
-                geometry_artifacts.push((vk::ShaderStageFlags::VERTEX, entry, "vs_6_0", artifact));
+                geometry_artifacts.push((vk::ShaderStageFlags::VERTEX, entry, profile, artifact));
             }
             #[cfg(feature = "bench")]
             if geometry.meshlets() {
