@@ -31,9 +31,12 @@ and a path with no rule runs the full matrix. Routes:
 
 These light routes accept a companion `.module-engine-package.json` update only for SHA-256 pins
 in `sdk_files` or Full's `backend_files`. Every updated pin must refer to a regular file changed in
-the same light diff and match the new Git blob byte for byte. Inventory keys and all other fields
-must stay the same. The diff must include both the old and new file blobs. An updated pin may
-correct a stale base pin. Manifest-only, unrelated, malformed and mixed changes run the full matrix.
+the same light diff. Edits use the SHA-256 of the new Git blob and can repair a stale base pin.
+Full's `backend_files` also accepts added or deleted paths for packaged Markdown on the docs route.
+The added pin must match the new blob. The removed pin must match the old blob. A move verifies both
+paths, including moves with edits. An omitted inventory change, an unrelated key, a change in SDK
+membership or other package metadata, or an executable or symlink selects the full matrix.
+Manifest-only and mixed engine changes also run the full matrix.
 
 A PR, a merge group and a push to `main` use the same rule on the diff against the event's base, so a
 merge group or a push is the union of its changes: one code file anywhere selects the full matrix. An empty
