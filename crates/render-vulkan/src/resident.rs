@@ -13,12 +13,6 @@ use std::{
     },
 };
 
-pub(crate) const VERTEX_SHADER: &str = include_str!("../../../assets/gpu/resident_scene.hlsl");
-
-pub(crate) fn culled_vertex_source() -> String {
-    format!("#define MODULE_ENGINE_GPU_CULLING 1\n{VERTEX_SHADER}")
-}
-
 /// The R1.6 receiver remains authoritative for order, contents and revisions.
 /// A busy or failed submission leaves its pending edits available for retry.
 pub struct ResidentScene {

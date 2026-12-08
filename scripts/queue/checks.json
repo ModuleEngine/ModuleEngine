@@ -241,6 +241,16 @@
     "artifacts": ["comparison.json", "baseline/bin/gpu_selfcheck.exe", "baseline/bin/image_quality_check.exe", "candidate/bin/gpu_selfcheck.exe", "candidate/bin/image_quality_check.exe"],
     "steps": [["python", "-B", "scripts/queue/mf52_pass_roles.py", "5ba4a8ec96603188a3e63551c3828cb2b77b7778", "{artifacts}"]]
   },
+  "mf53-shader-library": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "render": "offscreen",
+    "artifacts": ["comparison.json", "baseline.exe", "candidate.exe", "delivery/binaries.json", "delivery/milestone/milestone.json", "delivery/milestone/player-b-v1/Player.exe", "delivery/milestone/player-evidence/player-frame.png"],
+    "steps": [
+      ["python", "-B", "scripts/queue/mf53_shader_library.py", "589fd992a235d4dde5099947ffd4ab65f1c4ead7", "{artifacts}"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/verify-post-effect.ps1", "-Target", "x86_64-pc-windows-msvc", "-Output", "{artifacts}/delivery"]
+    ]
+  },
   "r54-environment": {
     "group": "gpu",
     "timeout_seconds": 7200,

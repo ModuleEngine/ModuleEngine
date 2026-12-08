@@ -1,18 +1,8 @@
 use super::{Buffer, DeviceLifetime, VulkanError, VulkanRenderer, culling::Layout};
+use crate::shader_library::LIGHT_GRID;
 use ash::vk;
 use module_engine_core::{LightKind, SceneLight};
 use std::sync::Arc;
-
-pub(crate) const SHADER: (&str, &str, &str) = (
-    concat!(
-        "#define MODULE_ENGINE_BUILD_LIGHT_GRID 1\n",
-        include_str!("../../../assets/gpu/cluster_lights.hlsli"),
-        "\n",
-        include_str!("../../../assets/gpu/cluster_lights.hlsl")
-    ),
-    "clusterLights",
-    "cs_6_0",
-);
 
 pub(super) const BINDINGS: [u32; 2] = [8, 9];
 pub(super) const MAX_LIGHTS: usize = 1024;
@@ -28,7 +18,12 @@ pub(super) struct Pipeline {
 
 impl Pipeline {
     pub(super) fn new(renderer: &VulkanRenderer) -> Result<Self, VulkanError> {
-        let shader = crate::compile_hlsl_at(&renderer.resource_root, SHADER.0, SHADER.1, SHADER.2)?;
+        let shader = crate::compile_hlsl_at(
+            &renderer.resource_root,
+            LIGHT_GRID.source,
+            LIGHT_GRID.entry,
+            LIGHT_GRID.profile,
+        )?;
         crate::compiler::verify_light_grid(&shader.words)?;
         let mut layout = Layout::new(
             &renderer.device,
@@ -36,7 +31,7 @@ impl Pipeline {
             vk::ShaderStageFlags::COMPUTE,
             128,
         )?;
-        let pipeline = layout.compute_artifact(SHADER.1, &shader.words)?;
+        let pipeline = layout.compute_artifact(LIGHT_GRID.entry, &shader.words)?;
         renderer
             .context
             .name(pipeline, || "Cluster punctual lights".into());

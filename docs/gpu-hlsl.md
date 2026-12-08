@@ -201,6 +201,13 @@ Ready ACES/Reinhard and FXAA/off can be exposed to the Project author as allowed
 
 `precompile_graph_at(graph, sources, source_root, destination)` compiles and validates every stage of the selected graph, including vertex, and writes `destination/.spirv`. When `.spirv` is present, the renderer uses only these artifacts: DXC is not launched and there is no fallback to authoring tools. A missing/corrupt shader produces diagnostics and requires re-export. Include files remain in the package because their contents are checked against the same fingerprint. For other allowed graphs, the exporter calls precompile separately into the same directory.
 
+Vulkan's built-in shader library supplies the stock sources and fixed entry
+points to both runtime pipeline preparation and export. This includes the
+default vertex stages, clustered lighting, resident culling and shadow depth.
+Pass manifests still select their entries, and Custom passes can supply their
+own vertex source. Sealed artifact identity uses shader content, resolved
+includes, entry and target profile, independent of the library's internal names.
+
 In the editor, the persistent `.work/shader-cache` reuses SPIR-V by source, entry/profile and include-closure contents. A complete artifact is published by renaming a temporary file; an unfinished result must not be read by a concurrent compiler.
 
 Root HLSL text uses the same shader identity with LF, CRLF or mixed LF/CRLF line endings. Both the direct source key and the root-text part of its dependency fingerprint canonicalize CRLF to LF; LF text keeps its previous key. Compilation and authored files retain their original bytes. Lone CR, other source changes, entry/profile and the resolved include paths still affect identity; included files contribute their exact bytes, including their line endings. This prevents an exporter and a separately compiled Player from disagreeing solely because their embedded root text has different Windows line endings. The hash is an internal cache key, not a stable external ABI.

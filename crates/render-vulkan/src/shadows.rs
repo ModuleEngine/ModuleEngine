@@ -5,16 +5,11 @@ use super::{
     shadow_projection::{ATLAS_SIZE, Plan, View},
     transition,
 };
+use crate::shader_library::{SHADOW_MASKED, SHADOW_OPAQUE, Shader};
 use ash::vk;
 use module_engine_core::{AlphaMode, RenderItem, SceneSnapshot, TextureImage, transform_point};
 use std::{ffi::CString, sync::Arc};
 
-const SOURCE: &str = include_str!("../../../assets/gpu/shadow_depth.hlsl");
-pub(crate) const SHADERS: [(&str, &str, &str); 3] = [
-    (SOURCE, "depthVS", "vs_6_0"),
-    (SOURCE, "maskVS", "vs_6_0"),
-    (SOURCE, "maskPS", "ps_6_0"),
-];
 pub(crate) const SHADOW_BINDING: u32 = 10;
 const FORMAT: vk::Format = vk::Format::D32_SFLOAT;
 const VERTEX: vk::ShaderStageFlags = vk::ShaderStageFlags::VERTEX;
@@ -38,8 +33,8 @@ impl Pipelines {
             VERTEX | FRAGMENT,
             64,
         )?;
-        let opaque = depth_pipeline(renderer, &mut depth, &SHADERS[..1], 12)?;
-        let masked = depth_pipeline(renderer, &mut mask, &SHADERS[1..], 44)?;
+        let opaque = depth_pipeline(renderer, &mut depth, &SHADOW_OPAQUE, 12)?;
+        let masked = depth_pipeline(renderer, &mut mask, &SHADOW_MASKED, 44)?;
         Ok(Self {
             depth,
             mask,
@@ -53,28 +48,35 @@ impl Pipelines {
 fn depth_pipeline(
     renderer: &VulkanRenderer,
     layout: &mut Layout,
-    shaders: &[(&str, &str, &str)],
+    shaders: &[Shader<'_>],
     stride: u32,
 ) -> Result<vk::Pipeline, VulkanError> {
     let device = &renderer.device;
     let modules = shaders
         .iter()
-        .map(|&(source, entry, profile)| {
-            let shader = crate::compile_hlsl_at(&renderer.resource_root, source, entry, profile)?;
-            // SAFETY: The shader code lives through creation and the wrapper destroys its module.
-            let module = unsafe {
-                device.create_shader_module(
-                    &vk::ShaderModuleCreateInfo::default().code(&shader.words),
-                    None,
-                )
-            }
-            .map_err(VulkanError::api("create shadow shader module"))?;
-            Ok::<_, VulkanError>((
-                OwnedShaderModule(device, module),
-                CString::new(entry).unwrap(),
-                profile,
-            ))
-        })
+        .map(
+            |&Shader {
+                 source,
+                 entry,
+                 profile,
+             }| {
+                let shader =
+                    crate::compile_hlsl_at(&renderer.resource_root, source, entry, profile)?;
+                // SAFETY: The shader code lives through creation and the wrapper destroys its module.
+                let module = unsafe {
+                    device.create_shader_module(
+                        &vk::ShaderModuleCreateInfo::default().code(&shader.words),
+                        None,
+                    )
+                }
+                .map_err(VulkanError::api("create shadow shader module"))?;
+                Ok::<_, VulkanError>((
+                    OwnedShaderModule(device, module),
+                    CString::new(entry).unwrap(),
+                    profile,
+                ))
+            },
+        )
         .collect::<Result<Vec<_>, _>>()?;
     let stages: Vec<_> = modules
         .iter()
