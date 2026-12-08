@@ -103,12 +103,12 @@ for initial setup/argument validation failure.
 
 ## Windows evidence on 17 October 2026
 
-The [build report](../outputs/ci-editor-builds-20261017/stage2-editor-build/result.json)
+The build report (`outputs/ci-editor-builds-20261017/stage2-editor-build/result.json`, local artifact, unavailable in the repository)
 identifies the normal Editor selected from CargoJSON, executable SHA-256
 `5ccefd946b718ca523f732ff54d8c6cbe793ecb6afc06f19208dd1877da8c388`.
-The [input comparison](../outputs/ci-editor-builds-20261017/stage2-executable-input-check.json)
+The input comparison (`outputs/ci-editor-builds-20261017/stage2-executable-input-check.json`, local artifact, unavailable in the repository)
 confirms that all 143 Rust/Cargo source inputs still match that build. The first
-[Puzzle capture](../outputs/ci-editor-builds-20261017/diagnostics/20261017T020736Z-ae5f9d5f527c/result.json)
+Puzzle capture (`outputs/ci-editor-builds-20261017/diagnostics/20261017T020736Z-ae5f9d5f527c/result.json`, local artifact, unavailable in the repository)
 passed with File open and a rendered Puzzle board at 1580×940 on WGPU/Dx12, NVIDIA RTX 4080 SUPER.
 
 A workflow initially completed inside the Editor but was falsely rejected by the
@@ -116,18 +116,18 @@ Python wrapper's handling of Windows `\\?\` canonical paths. A minimal probe con
 the same parent directory. The containment check now falls back to same-file
 ancestor comparison; its regression failed before the fix and passed after it,
 while outside paths remain rejected. The fresh complete
-[both run](../outputs/ci-editor-builds-20261017/diagnostics/20261017T020938Z-e9e189aad466/result.json)
+both run (`outputs/ci-editor-builds-20261017/diagnostics/20261017T020938Z-e9e189aad466/result.json`, local artifact, unavailable in the repository)
 passed three commands and three captures, including menus, Save As, import, export,
 30,719 changed model pixels in the separate workflow model PNGs and a native
 Scene-pane capture during Scene/Rust Custom preparation. A valid screenshot and
 initialized backend do not prove that this Scene finished preparation or rendered.
 
 Negative runs rejected an
-[unsupported Windows Wayland request](../outputs/ci-editor-builds-20261017/diagnostics/20261017T020954Z-1c2e019218a1/result.json)
+unsupported Windows Wayland request (`outputs/ci-editor-builds-20261017/diagnostics/20261017T020954Z-1c2e019218a1/result.json`, local artifact, unavailable in the repository)
 and recorded explicit timeouts for
-[fixture creation at 0.01 s](../outputs/ci-editor-builds-20261017/diagnostics/20261017T020955Z-f624acdcac14/result.json)
+fixture creation at 0.01 s (`outputs/ci-editor-builds-20261017/diagnostics/20261017T020955Z-f624acdcac14/result.json`, local artifact, unavailable in the repository)
 (one command) and
-[native capture at 0.2 s](../outputs/ci-editor-builds-20261017/diagnostics/20261017T021008Z-e53a1235b6ac/result.json)
+native capture at 0.2 s (`outputs/ci-editor-builds-20261017/diagnostics/20261017T021008Z-e53a1235b6ac/result.json`, local artifact, unavailable in the repository)
 (two commands), with owned-process cleanup recorded. The native-capture timeout
 has `cleanup_exit_code=0`. The 0.01 s fixture timeout raced a normal child exit;
 its cleanup reported exit 128/error, and the run correctly remained `timed_out`.
@@ -138,11 +138,11 @@ each run, not across subsequent documentation edits.
 
 The two actual Rust regressions and 11 Python launcher tests passed, including the
 Windows canonical-path regression. Final Windows
-[`contracts`](../outputs/ci-editor-builds-20261017/verification/20261017T021011Z-9d643200/result.json)
+`contracts` (`outputs/ci-editor-builds-20261017/verification/20261017T021011Z-9d643200/result.json`, local artifact, unavailable in the repository)
 passed 187 Rust tests across 16 steps, and
-[`clippy`](../outputs/ci-editor-builds-20261017/verification/20261017T021244Z-aad65aea/result.json)
+`clippy` (`outputs/ci-editor-builds-20261017/verification/20261017T021244Z-aad65aea/result.json`, local artifact, unavailable in the repository)
 passed. The final full
-[Python suite](../outputs/ci-editor-builds-20261017/stage2-final-python-tests.json)
+Python suite (`outputs/ci-editor-builds-20261017/stage2-final-python-tests.json`, local artifact, unavailable in the repository)
 passed with 66 tests and two explicit platform skips; its logs are linked from the
 report. The subsequent stage-1/2 hosted CI run linked above passed its Windows/Linux
 verification routes. Linux native diagnostic capture remains unverified, and CI does

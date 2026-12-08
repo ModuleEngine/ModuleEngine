@@ -4,25 +4,25 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_doc_links import forbidden_target, new_violations
+from check_doc_links import forbidden_target, violations
 
 
 class DocumentationLinkTests(unittest.TestCase):
     def test_local_path_resolution(self):
         doc = "docs/evidence/r24/README.md"
+        tree = {"docs/hardware-tiers.md", "docs/evidence/work/example", "docs/evidence/r24/outputs/example"}
         for target in ["../../../outputs/report.json", "../../../%77ork/example",
                        "../../../work/../outputs/report", r"D:\local\scene.png",
                        "/home/user/log.txt", "file:///E:/GPU%20bench", r"\\server\share\image.png"]:
             with self.subTest(target=target):
-                self.assertIsNotNone(forbidden_target(doc, target))
+                self.assertIsNotNone(forbidden_target(doc, target, tree))
         for target in ["../../hardware-tiers.md#r24-culling", "../work/example",
                        "./outputs/example", "https://example.com/work/report", "#local-anchor"]:
             with self.subTest(target=target):
-                self.assertIsNone(forbidden_target(doc, target))
+                self.assertIsNone(forbidden_target(doc, target, tree))
 
     def test_link_forms_and_occurrences(self):
-        before = "[old](../work/kept)\n"
-        after = before + r'''[duplicate](../work/kept)
+        after = r'''[duplicate](../work/kept)
 ![graph](<../outputs/capture with space.png>)
 [benchmark]:
   ../work/new-run.json "Optional title"
@@ -34,17 +34,17 @@ class DocumentationLinkTests(unittest.TestCase):
 [an example](../work/fenced)
 ```
 '''
-        problems = list(new_violations("docs/report.md", before, after))
-        self.assertEqual([line for line, _, _ in problems], [2, 3, 5, 6, 7, 8])
+        problems = list(violations("docs/report.md", after, set()))
+        self.assertEqual([line for line, _, _ in problems], [1, 2, 4, 5, 6, 7])
 
     def test_quoted_fence_does_not_check_example_or_hide_a_later_link(self):
         contents = '> ```md\n> [code](../work/example)\n\n[outside](../work/result)\n'
-        problems = list(new_violations("docs/report.md", "", contents))
+        problems = list(violations("docs/report.md", contents, set()))
         self.assertEqual([line for line, _, _ in problems], [4])
 
     def test_list_fence_does_not_check_example_or_hide_a_later_link(self):
         contents = '- ```md\n  [code](../work/example)\n  ```\n\n[outside](../work/result)\n'
-        problems = list(new_violations("docs/report.md", "", contents))
+        problems = list(violations("docs/report.md", contents, set()))
         self.assertEqual([line for line, _, _ in problems], [5])
 
     def test_committed_positive_and_negative_checks(self):
@@ -61,30 +61,31 @@ class DocumentationLinkTests(unittest.TestCase):
                 run_git("add", "docs/report.md")
                 run_git("commit", "-qm", "Fixture update")
 
-            def run_check(base):
-                return subprocess.run([sys.executable, str(checker), "--base", base],
+            def run_check():
+                return subprocess.run([sys.executable, str(checker)],
                                       cwd=root, capture_output=True, text=True, check=False)
 
             run_git("init", "-q")
             doc = root / "docs/report.md"
             doc.parent.mkdir()
-            legacy = "[legacy](../work/old)\n"
-            commit(legacy)
-            base = run_git("rev-parse", "HEAD")
-            good = legacy + "[evidence](report.md#result)\n"
+            good = "[evidence](report.md#result) and [docs](./)\n"
             commit(good)
-            self.assertEqual(run_check(base).returncode, 0)
+            self.assertEqual(run_check().returncode, 0)
+            (root / "outputs").mkdir()
+            (root / "outputs/new").touch()
+            (root / "docs/untracked.txt").touch()
             commit(good + "[new](../outputs/new)\n[drive](<E:/my files/capture.png>)\n"
                    '<a title="x > y" href="../work/html">HTML link</a>\n\n'
                    '> [Reference][ref]\n>\n> [ref]: ../work/quoted\n\n'
-                   '- [item]: ../outputs/list\n  [Reference][item]\n')
-            negative = run_check(base)
+                   '- [item]: ../outputs/list\n  [Reference][item]\n[local](untracked.txt)\n')
+            negative = run_check()
             self.assertEqual(negative.returncode, 1, negative.stderr)
-            self.assertIn("docs/report.md:3: checkout-local artifacts", negative.stderr)
-            self.assertIn("docs/report.md:4: absolute local path", negative.stderr)
-            self.assertIn("docs/report.md:5: checkout-local artifacts: ../work/html", negative.stderr)
-            self.assertIn("docs/report.md:9: checkout-local artifacts: ../work/quoted", negative.stderr)
-            self.assertIn("docs/report.md:11: checkout-local artifacts: ../outputs/list", negative.stderr)
+            self.assertIn("docs/report.md:2: checkout-local artifacts", negative.stderr)
+            self.assertIn("docs/report.md:3: absolute local path", negative.stderr)
+            self.assertIn("docs/report.md:4: checkout-local artifacts: ../work/html", negative.stderr)
+            self.assertIn("docs/report.md:8: checkout-local artifacts: ../work/quoted", negative.stderr)
+            self.assertIn("docs/report.md:10: checkout-local artifacts: ../outputs/list", negative.stderr)
+            self.assertIn("docs/report.md:12: path missing from Git tree: untracked.txt", negative.stderr)
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@ Crate Garden (G1) also has a [delivery check on the Windows reference machine](g
 See [current status](current-status.md), [architecture](architecture.md),
 [Puzzle](puzzle-project.md) and [game-stage scope](next-stage.md).
 
-The [historical P0 report](p0-stabilization-20261017.md), [pre-async continuation](p0-continuation-20261018.md) and [async report](gpu-async-20261018.md) retain separate artifact-bound results. [P0 finalization report](p0-finalization-20261018.md) records complete Windows/applicable Linux ordinary, native/package, functional delivery and GPU checks, unchanged Windows ARPG/cold gates and scoped foreground observations. Earlier failures and platform/content limits remain explicit. Current P0 closure follows the [external final decision](../outputs/reviews/p0-finalization-20261018/final-review.md), not this roadmap or historical acceptance.
+The [historical P0 report](p0-stabilization-20261017.md), [pre-async continuation](p0-continuation-20261018.md) and [async report](gpu-async-20261018.md) retain separate artifact-bound results. [P0 finalization report](p0-finalization-20261018.md) records complete Windows/applicable Linux ordinary, native/package, functional delivery and GPU checks, unchanged Windows ARPG/cold gates and scoped foreground observations. Earlier failures and platform/content limits remain explicit. Current P0 closure follows the external final decision (`outputs/reviews/p0-finalization-20261018/final-review.md`, local artifact, unavailable in the repository), not this roadmap or historical acceptance.
 
 ## Proposed minimum five games
 
@@ -104,7 +104,7 @@ Detailed current boundaries: [content](content.md), [GPU/HLSL](gpu-hlsl.md),
 | P4 — realistic profile | G5, required material/lighting/content improvements and agreed visual references | The playable game meets its approved visual and frame/memory budgets on declared hardware, with actual imported content and a standalone package. A still image or renderer-only benchmark is insufficient. |
 | P5 — portfolio acceptance and optional expansion | Reuse/configuration matrix for five games; select G6–G10 only for uncovered capabilities | All mandatory coverage is present and every counted game passes on one declared common engine release. Extra games follow the same gates rather than resetting compatibility. |
 
-The [17 October P0 acceptance](p0-stabilization-20261017.md) remains historical. [P0 finalization report](p0-finalization-20261018.md) records the completed existing-feature matrix and limits; the [external final review](../outputs/reviews/p0-finalization-20261018/final-review.md) determines current source-bound acceptance. The phase criteria above are unchanged.
+The [17 October P0 acceptance](p0-stabilization-20261017.md) remains historical. [P0 finalization report](p0-finalization-20261018.md) records the completed existing-feature matrix and limits; the external final review (`outputs/reviews/p0-finalization-20261018/final-review.md`, local artifact, unavailable in the repository) determines current source-bound acceptance. The phase criteria above are unchanged.
 
 Performance, authoring, documentation and migration are continuous work across
 these phases. P0 is a prerequisite for P1 implementation and new game-driven
@@ -190,7 +190,7 @@ covered and no required per-game gate left open.
 
 ## Immediate next increment and later decisions
 
-The changed candidate09 normal EXE has a separate actual build identity. Current-artifact CLI/cold/ARPG revalidation is PASS: [CLI 6/6](../outputs/verification/p0-finalization-20261018/windows-cli-final-09/result.json), [fresh cold](../outputs/verification/p0-finalization-20261018/cold-final-09/launch.json), [current ARPG pair](../outputs/verification/p0-finalization-20261018/arpg-final-09/result.json); source08 matrix/foreground evidence retains its scope. Final source10 build/delivery/data records and the external verdict control closure; unchanged inputs alone do not prove binary equivalence.
+The changed candidate09 normal EXE has a separate actual build identity. Current-artifact CLI/cold/ARPG revalidation is PASS: CLI 6/6 (`outputs/verification/p0-finalization-20261018/windows-cli-final-09/result.json`, local artifact, unavailable in the repository), fresh cold (`outputs/verification/p0-finalization-20261018/cold-final-09/launch.json`, local artifact, unavailable in the repository), current ARPG pair (`outputs/verification/p0-finalization-20261018/arpg-final-09/result.json`, local artifact, unavailable in the repository); source08 matrix/foreground evidence retains its scope. Final source10 build/delivery/data records and the external verdict control closure; unchanged inputs alone do not prove binary equivalence.
 
 Use the [current P0 evidence](p0-finalization-20261018.md) and its external final decision to determine closure before P1. Retain the complete matrix, unchanged Windows ARPG/cold gates, scoped Linux/foreground coverage, preservation and all failed attempts; future changes need renewed applicable evidence.
 

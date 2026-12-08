@@ -5,7 +5,7 @@
 G1 demonstrates a useful source-built modular boundary: a separate game package
 supplies rules, content, UI, tools and service requests through shared contracts.
 Goal1's [foundation](g1-foundation-20261027.md) is historically accepted. The
-[Source9 architecture review](../outputs/reviews/g1-game-20261027/architecture-final-source09.md)
+Source9 architecture review (`outputs/reviews/g1-game-20261027/architecture-final-source09.md`, local artifact, unavailable in the repository)
 retains its scoped decision. The [1 November continuation](g1-verification-20261101.md)
 adds actual foreground authoring/play/recovery, corrected native audio and the
 completed 1080p Playing budget. Its final independent decision governs Goal2.
@@ -86,7 +86,7 @@ compatible but cannot report private drafts. No authored schema or mutable Edito
 capability is exposed. Stopped-preview reads remain; guards prevent gameplay
 ticks/effects, not every preview IO. This is not crash recovery.
 
-[Independent Source9 lifecycle review](../outputs/reviews/g1-game-20261027/source9-lifecycle-review.md)
+Independent Source9 lifecycle review (`outputs/reviews/g1-game-20261027/source9-lifecycle-review.md`, local artifact, unavailable in the repository)
 closes G1-DRAFT01 and G1-STATE-ROOT01 in their scoped tests. Automatic save roots
 now reject nonabsolute environment candidates, without changing explicit paths
 or claiming filesystem writability. The real Team-input CPU case preserves
