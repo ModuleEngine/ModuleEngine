@@ -13,13 +13,13 @@ engine/game responsibility, the overview-first route and deferred multi-engine w
 Stages 1 and 2 are complete within their recorded verification/review scopes.
 On 14 November the user requested implementation planning for the new UI.
 The new [stage 2A](#stage-2a) precedes rendering work; on 15 November the user
-authorized its implementation, now tracked in the [rollout record](editor-ui-rollout.md).
+authorized its implementation, now tracked in the [rollout record](archive/editor-ui-rollout.md).
 Existing stage numbers and anchors 1–6 remain unchanged. Execution order is
 **1 → 2 → 2A → 3 → remaining stage-4 checks → 5 → 6**. The first complete
 rendering route remains **Engine → understand composition → Rendering →
 FXAA/off → apply → save/reopen**, now using the new UI foundation.
 The subsequent 0.4.1 request authorizes stage 3, tasks 3.1–3.6; its
-[implementation and scoped engineering evidence](release-041-verification.md)
+[implementation and scoped engineering evidence](archive/release-041-verification.md)
 are recorded separately, with human usability still unverified. Stages 4–6
 remain planned work. Preserve authored data,
 stable IDs, exact pins, personal layouts, existing sources and Full/Team rights.
@@ -83,7 +83,7 @@ source-bound conclusion. This does not start the rendering-control work of stage
 ## 2A. Implement the new native editor UI
 
 **Status: implementation delivered; bounded verification passed.** The user
-requested stage 2A on 15 November. The [rollout record](editor-ui-rollout.md)
+requested stage 2A on 15 November. The [rollout record](archive/editor-ui-rollout.md)
 contains actual Windows/WSLg checks, matching delivery and independent review;
 physical DPI/foreground/native-picker limits remain explicit. Stage 2's Overview
 remains the behavioral baseline. This does not reopen capability work or start
@@ -212,11 +212,11 @@ catalogue/spec defaults and this stage govern the implementation proposal.
 ## 3. Complete rendering configuration route
 
 This is the first milestone in the [product roadmap](product-roadmap.md#render).
-Use the [0.4.1 brief](release-041-plan.md) for the two author roles, ordinary launch,
+Use the [0.4.1 brief](archive/release-041-plan.md) for the two author roles, ordinary launch,
 standalone Player evidence and implementation handoff.
 
 Implementation and bounded engineering checks are recorded in the
-[0.4.1 report](release-041-verification.md). Owner and independent-author
+[0.4.1 report](archive/release-041-verification.md). Owner and independent-author
 usability acceptance remains open; these checks do not start stages 4–6.
 
 | Task | Work and completion condition |

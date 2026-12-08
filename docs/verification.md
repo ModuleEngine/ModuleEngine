@@ -137,7 +137,7 @@ The test binary runs **directly in the normal loader environment**, not through
 `cargo test` or `cargo run`. Exact tests first require a unique
 `--list --ignored --exact <name>` result; zero tests never counts as
 success. After execution, the libtest summary is checked against the discovered set. This
-preserves the important Stop/reuse condition from the [previous loader check](postfix-p2-fixes-20261016.md).
+preserves the important Stop/reuse condition from the [previous loader check](archive/postfix-p2-fixes-20261016.md).
 
 <a id="vulkan-dxc-capabilities"></a>
 
@@ -313,7 +313,7 @@ manual execution instructions. [Verification registry](../scripts/verification.j
   [R7.1 playback procedure](content.md#gltf-animation).
 
 These six G1 checks retain their separately recorded execution and scope in the
-[G1 delivery](g1-delivery-20261027.md) and [continuation](g1-verification-20261101.md).
+[G1 delivery](archive/g1-delivery-20261027.md) and [continuation](archive/g1-verification-20261101.md).
 See the individual profile or manual instructions in the registry for current execution.
 
 - The [two R6.1 checks](physics-rapier.md#verify) compile Custom workers and

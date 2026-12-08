@@ -49,7 +49,7 @@ There are **two finish lines**. 1.0 answers “can a team work independently in 
 
 **Still to prove.** Independent work by an unfamiliar author, restoration of the full environment on a clean machine, coexistence of old and new native implementations, and a common release for five games. Old reports do not establish hardware Linux, physical DPI/input or new FPS results. Mobile-style means a PC game, not a phone port.
 
-Basis: [current status](current-status.md), [G1 evidence and acceptance boundaries](g1-verification-20261101.md), [editor clarity plan](editor-clarity-plan.md), [composition direction](engine-composition-direction.md).
+Basis: [current status](current-status.md), [G1 evidence and acceptance boundaries](archive/g1-verification-20261101.md), [editor clarity plan](editor-clarity-plan.md), [composition direction](engine-composition-direction.md).
 
 <a id="start"></a>
 
@@ -78,19 +78,19 @@ Anti-aliasing already exists. If an author cannot understand this route, ten mor
 4. **Show progress and the way back.** Distinguish draft, Apply, readiness and Save to disk. Explain before the operation whether Stop or rebuild is required. Introduce an incompatible link or HLSL error in a tutorial copy; show its cause, preserve the last accepted frame/version and retain access to a correction route.
 5. **Reach the delivered game.** Check Undo/Redo, save, close, reopen and export. Compare the same view in Editor and Player. Check keyboard interaction and a narrow panel without relying on hover help.
 
-**Settings follow-up.** The owner gave positive feedback on settings, quickly found Project Settings and noted excessive permanent text; full human acceptance remains open. Compact sections/fields, help on request and concise statuses are implemented. The author binds their game menu through Custom Rust to a permitted setting by stable ID; choices come from the current configuration. Actual separate Player processes verify FXAA → Off → full exit/restart with Off retained, FXAA in a separate clean profile and unchanged authored/package files. The player's preference is stored separately for that game. The author and player need not know a rendering-pass ID. See the [brief](release-041-plan.md#player-settings) and [scoped engineering evidence](release-041-menu-verification.md); this is not unqualified release acceptance.
+**Settings follow-up.** The owner gave positive feedback on settings, quickly found Project Settings and noted excessive permanent text; full human acceptance remains open. Compact sections/fields, help on request and concise statuses are implemented. The author binds their game menu through Custom Rust to a permitted setting by stable ID; choices come from the current configuration. Actual separate Player processes verify FXAA → Off → full exit/restart with Off retained, FXAA in a separate clean profile and unchanged authored/package files. The player's preference is stored separately for that game. The author and player need not know a rendering-pass ID. See the [brief](archive/release-041-plan.md#player-settings) and [scoped engineering evidence](archive/release-041-menu-verification.md); this is not unqualified release acceptance.
 
 **Owner check.** Start with Full and Team copies of “High-contrast edges,” the ordinary shortcut and a verified package. In Team, disable anti-aliasing, compare edges, then enable it again. Save the choice, reopen and launch Player. In Full, remove the pass and restore it with Undo. The change is visible; the choice survives reopening and reaches the game. You can explain disabling versus removal. An error leaves the previous image working.
 
 **Team evidence.** Two comparable actual frames; Full/Team rights; AA/AO removal and restoration; error and reopening. A screenshot of a menu does not close the milestone.
 
-Basis: [editor stages 1–6](editor-clarity-plan.md), [Engine Overview](engine-overview.md), [settings and valid variants](settings.md). Historical scope: [0.4.1 plan](release-041-plan.md).
+Basis: [editor stages 1–6](editor-clarity-plan.md), [Engine Overview](engine-overview.md), [settings and valid variants](settings.md). Historical scope: [0.4.1 plan](archive/release-041-plan.md).
 
 <a id="image-and-docking"></a>
 
 ## 0.4.2 — I trust the image and move panels in one gesture
 
-**Owner decision — 17 November 2026:** “I checked it; everything works and looks fine for now. Let’s close 0.4.2.” The owner had also personally confirmed that jitter disappeared. This is general manual milestone acceptance and grounds to plan 0.5. See the [decision, accepted final03 and automation limits](release-042-ui-density-verification.md#owner-acceptance-20261117). No detailed per-scenario transcript was recorded; mixed-DPI/Linux and final automated captures are not declared completed.
+**Owner decision — 17 November 2026:** “I checked it; everything works and looks fine for now. Let’s close 0.4.2.” The owner had also personally confirmed that jitter disappeared. This is general manual milestone acceptance and grounds to plan 0.5. See the [decision, accepted final03 and automation limits](archive/release-042-ui-density-verification.md#owner-acceptance-20261117). No detailed per-scenario transcript was recorded; mixed-DPI/Linux and final automated captures are not declared completed.
 
 **Original scope and protocol (historical).** Build on 0.4.1 without reopening its history. One milestone has two independently accepted results: image quality and editor gestures. Existing native egui APIs and the narrow Text/Choice script binding are adequate for this scope. A general UI toolkit is a future demand, outside 0.4.2.
 
@@ -100,7 +100,7 @@ Basis: [editor stages 1–6](editor-clarity-plan.md), [Engine Overview](engine-o
 
 **Owner check.** Open the reference scene at the declared display scaling, compare FXAA/off while stationary and moving, then open settings through Edit. Without releasing the mouse between steps, pull a panel out by its free tab/header area, move it as a native window and return it to the visible docking preview; release to dock. Repeat with Escape. The image uses the intended physical pixels, the AA comparison is understandable, and the panel returns without losing working state. Record image and gesture acceptance separately.
 
-Original detailed brief: [0.4.2 plan](release-042-plan.md). The protocol above is not a completed per-scenario transcript; the owner’s general acceptance above closes the product milestone.
+Original detailed brief: [0.4.2 plan](archive/release-042-plan.md). The protocol above is not a completed per-scenario transcript; the owner’s general acceptance above closes the product milestone.
 
 <a id="compose"></a>
 
@@ -192,7 +192,7 @@ The owner needs control beyond a catalogue of existing buttons. An external auth
 
 **Team evidence.** Artifacts with/without the extension, sample sources, exact SDK pin, updated registration-point inventory and no game-specific branches in Core/shared Host. These extensions are trusted; this is not a plugin marketplace.
 
-Basis: [source extensions](extending.md), [GPU graph and HLSL](gpu-hlsl.md), [profiles/pins](engine-profiles.md), [G1 engine assessment](g1-engine-assessment.md).
+Basis: [source extensions](extending.md), [GPU graph and HLSL](gpu-hlsl.md), [profiles/pins](engine-profiles.md), [G1 engine assessment](archive/g1-engine-assessment.md).
 
 <a id="restore"></a>
 
@@ -253,7 +253,7 @@ Otherwise the editor could be polished for months before discovering that a real
 
 **Team evidence.** Real skeleton import/frame, executable graphs/text, package/save, second consumer, original G2 load and G1 regressions. A new shared module has a consumer, not merely a description.
 
-Basis: [portfolio/game gates](portfolio-roadmap.md), [G1 assessment](g1-engine-assessment.md), the preserved G2 decisions above.
+Basis: [portfolio/game gates](portfolio-roadmap.md), [G1 assessment](archive/g1-engine-assessment.md), the preserved G2 decisions above.
 
 <a id="campaign"></a>
 
@@ -491,11 +491,11 @@ Snapshot of `main` at `b6f54c9` before the rebuild. See [current status](current
 | # | Task | Acceptance | Effort |
 | --- | --- | --- | --- |
 | R0.1 | Done 21 November 2026: the owner paused the 0.5 brief and new UI work; recorded in [current status](current-status.md) and [decisions](decisions.md). Bug fixes to accepted 0.4.2 remain allowed. | Dated decision in both languages. | Done |
-| R0.2 | Done 21 November 2026: S3–S5 are reproducible fixtures (S4 on pinned Khronos Sponza) and `scripts/bench.py` writes JSON results to `outputs/bench/<date>/`; see [running benchmarks](bench.md) and the [accepted series](bench-r02-20261121.md) (maximum spread 4.75 %). | Three consecutive runs differ by ≤5 % on mean values. | Done |
+| R0.2 | Done 21 November 2026: S3–S5 are reproducible fixtures (S4 on pinned Khronos Sponza) and `scripts/bench.py` writes JSON results to `outputs/bench/<date>/`; see [running benchmarks](bench.md) and the [accepted series](archive/bench-r02-20261121.md) (maximum spread 4.75 %). | Three consecutive runs differ by ≤5 % on mean values. | Done |
 | R0.3 | Added GPU timestamp queries per render-graph pass and CPU spans for tick, extraction, recording and submission. | [Frame timings](bench.md#frame-timings) are available in Editor Game and benchmark JSON. | Done |
 | R0.4 | [Hardware tiers and device evidence](hardware-tiers.md). RTX 4080 SUPER is the development reference. GTX 1660 SUPER 6 GB is the candidate for minimum Windows tier A hardware. | Tier table and full Vulkan dump recorded in `docs/`. Physical qualification is on the [pre-release checklist](hardware-tiers.md#minimum-gpu). | Done |
 | R0.5 | Hygiene prerequisites: GPU and DXC tests skip with a clear message when unavailable; Vulkan validation layers and debug names in debug builds; typed errors with `thiserror` in `render-vulkan` instead of `String`. | `verify` passes on a machine without DXC/GPU with explicit skips; a debug run shows no validation errors on S1. | Done |
-| R0.6 | [S1–S5 baseline report](bench-r06-20261122.md) on post-R0.5 `main` (22 November 2026). All 15 runs completed with a maximum declared spread of 2.39 %. | The report is the reference for later "not worse" comparisons of these metrics. | Done |
+| R0.6 | [S1–S5 baseline report](archive/bench-r06-20261122.md) on post-R0.5 `main` (22 November 2026). All 15 runs completed with a maximum declared spread of 2.39 %. | The report is the reference for later "not worse" comparisons of these metrics. | Done |
 
 <a id="rebuild-r1"></a>
 
@@ -849,7 +849,7 @@ Each card step ends in a visible result or explicit refusal. The developer owns 
 
 **Stop conditions and limits.** Data destruction, an unrequested change to A, a rights bypass or a failed mandatory scenario returns the candidate for correction while preserving the previous set. If the problem is comprehension, establish what the person expected before expanding functionality. Add a subsystem only with a named consumer (such as G2's skeleton or G3's sprite), a usefulness criterion and a disabling rule. A public marketplace, stable binary ABI, networking, another graphics API, arbitrary interchangeability of every part and a catalogue of independent Engines are not hidden requirements of 1.0.
 
-Basis: [verification](verification.md), [independent review](review.md), [UI rules](editor-ui-spec.md), [G1 evidence boundaries](g1-verification-20261101.md).
+Basis: [verification](verification.md), [independent review](review.md), [UI rules](editor-ui-spec.md), [G1 evidence boundaries](archive/g1-verification-20261101.md).
 
 <a id="g2-agreement"></a>
 

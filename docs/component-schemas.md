@@ -131,4 +131,4 @@ Inspector's internal JSON paths retain exact object keys separately from array
 indices. Literal dotted keys can coexist with nested fields without being renamed
 by Apply. Unchanged inherited fields do not create local prefab aggregates;
 changed opaque fields retain their complete top-level aggregate and siblings.
-See the [authoring fixes and verification](remaining-authoring-fixes-20261016.md).
+See the [authoring fixes and verification](archive/remaining-authoring-fixes-20261016.md).

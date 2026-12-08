@@ -234,13 +234,13 @@ or 240 high, the active area and switcher provide the compact route. Legacy
 personal layouts without a floating `tree` load as the same singleton with its
 ID, editor, position and size. New layouts store the optional host tree; opening
 these with an older binary is not supported. No authored project migration or
-layout reset is required. See [host parity evidence](release-042-area-hosts-verification.md).
+layout reset is required. See [host parity evidence](archive/release-042-area-hosts-verification.md).
 
 Main and floating Editor windows share the original ModuleEngine icon, cached from
 the unchanged seven-size ICO asset; no replacement artwork is drawn.
 On Windows both titlebar and taskbar icon sizes are assigned to each owned host.
 This is a running-window icon; EXE file resources and Player branding are
-unchanged. See the [icon verification scope](release-042-window-icon-verification.md).
+unchanged. See the [icon verification scope](archive/release-042-window-icon-verification.md).
 
 The top Engine/Project tabs are protected layout presets, not different engines
 or permission levels. **+** copies the current arrangement under a personal name;
@@ -400,4 +400,4 @@ contract](scene-files.md) explains source IDs, Undo/Save As, conflicts and packa
 Native window resizing records the actual size for the next session. Reading a
 size or position from the OS does not issue a new size/position command. Explicit
 layout moves, host creation/recreation and monitor/scale changes retain their
-placement route. [Resize feedback evidence and limits](release-042-resize-jitter-verification.md).
+placement route. [Resize feedback evidence and limits](archive/release-042-resize-jitter-verification.md).

@@ -183,7 +183,7 @@ direction into bounded tasks. Stage 1's [capability metadata contract](engine-ca
 defines its read-only evidence sources; actual completion is tracked in current status.
 The new [stage 2A](editor-clarity-plan.md#stage-2a) adopts the native UI after
 the completed Overview, before the rendering route. Implementation was authorized
-on 15 November; [actual progress and limits](editor-ui-rollout.md) are recorded separately.
+on 15 November; [actual progress and limits](archive/editor-ui-rollout.md) are recorded separately.
 
 Before implementing the new UI, clarify responsibility, overview metadata and
 the configuration being edited within the current project. A useful first
