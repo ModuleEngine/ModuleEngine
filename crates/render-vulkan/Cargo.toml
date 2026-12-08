@@ -25,6 +25,7 @@ meshopt = { version = "0.6.2", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 png.workspace = true
+sha2 = "0.10.9"
 
 [dev-dependencies]
 module-engine-content = { path = "../engine-content" }
