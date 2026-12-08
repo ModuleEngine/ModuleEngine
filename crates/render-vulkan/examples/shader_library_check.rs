@@ -236,8 +236,16 @@ fn render_inputs(
                 revision: 0,
                 snapshot: scene.clone(),
             })?;
-            let work = render(&mut renderer, "culled", SceneInput::Retained(&mut retained))?;
-            assert!(work.culling_mode.is_some());
+            let work = render(
+                &mut renderer,
+                "retained",
+                SceneInput::Retained(&mut retained),
+            )?;
+            assert!(work.resident_scene);
+            // Temporal jitter is supported on resident geometry while Hi-Z
+            // culling needs integer-aligned samples.
+            let temporal = graph.nodes.iter().any(|node| node.module == "gpu.taa");
+            assert_eq!(work.culling_mode.is_some(), !temporal);
         }
         add_lighting_inputs(&mut scene);
         let work = render(
