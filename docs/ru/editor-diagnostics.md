@@ -108,12 +108,12 @@ offscreen рендеринг model/Player, а не взаимодействие 
 
 ## Доказательства Windows от 17 октября 2026
 
-[Build report](../../outputs/ci-editor-builds-20261017/stage2-editor-build/result.json)
+Build report (`outputs/ci-editor-builds-20261017/stage2-editor-build/result.json`, локальный артефакт, в репозитории не хранится)
 указывает обычный Editor, выбранный из CargoJSON, с SHA-256 executable
 `5ccefd946b718ca523f732ff54d8c6cbe793ecb6afc06f19208dd1877da8c388`.
-[Сверка inputs](../../outputs/ci-editor-builds-20261017/stage2-executable-input-check.json)
+Сверка inputs (`outputs/ci-editor-builds-20261017/stage2-executable-input-check.json`, локальный артефакт, в репозитории не хранится)
 подтверждает совпадение всех 143 Rust/Cargo source inputs с этой сборкой. Первый
-[Puzzle capture](../../outputs/ci-editor-builds-20261017/diagnostics/20261017T020736Z-ae5f9d5f527c/result.json)
+Puzzle capture (`outputs/ci-editor-builds-20261017/diagnostics/20261017T020736Z-ae5f9d5f527c/result.json`, локальный артефакт, в репозитории не хранится)
 прошёл с открытым File и отрисованным полем Puzzle при 1580×940 на WGPU/Dx12, NVIDIA RTX 4080 SUPER.
 
 Сначала workflow завершился внутри Editor, но Python wrapper ошибочно отклонил его
@@ -121,18 +121,18 @@ offscreen рендеринг model/Player, а не взаимодействие 
 один и тот же parent directory. Теперь containment check использует fallback через
 сравнение same-file ancestors; regression отказал до исправления и прошёл после,
 при этом внешние пути по-прежнему отклоняются. Новый полный
-[прогон both](../../outputs/ci-editor-builds-20261017/diagnostics/20261017T020938Z-e9e189aad466/result.json)
+прогон both (`outputs/ci-editor-builds-20261017/diagnostics/20261017T020938Z-e9e189aad466/result.json`, локальный артефакт, в репозитории не хранится)
 прошёл три команды и три captures, включая menus, Save As, import, export,
 30 719 изменённых model pixels в отдельных workflow model PNG и native capture
 панели Scene во время подготовки Scene/Rust Custom. Корректный screenshot и
 инициализированный backend не доказывают завершение подготовки или отрисовку этой Scene.
 
 Негативные прогоны отклонили
-[неподдерживаемый запрос Wayland на Windows](../../outputs/ci-editor-builds-20261017/diagnostics/20261017T020954Z-1c2e019218a1/result.json)
+неподдерживаемый запрос Wayland на Windows (`outputs/ci-editor-builds-20261017/diagnostics/20261017T020954Z-1c2e019218a1/result.json`, локальный артефакт, в репозитории не хранится)
 и записали явные timeout для
-[создания fixture с пределом 0.01 с](../../outputs/ci-editor-builds-20261017/diagnostics/20261017T020955Z-f624acdcac14/result.json)
+создания fixture с пределом 0.01 с (`outputs/ci-editor-builds-20261017/diagnostics/20261017T020955Z-f624acdcac14/result.json`, локальный артефакт, в репозитории не хранится)
 (одна команда) и
-[native capture с пределом 0.2 с](../../outputs/ci-editor-builds-20261017/diagnostics/20261017T021008Z-e53a1235b6ac/result.json)
+native capture с пределом 0.2 с (`outputs/ci-editor-builds-20261017/diagnostics/20261017T021008Z-e53a1235b6ac/result.json`, локальный артефакт, в репозитории не хранится)
 (две команды), с записью owned-process cleanup. У native-capture timeout
 `cleanup_exit_code=0`. При fixture timeout 0.01 с возникла гонка с нормальным выходом
 child; cleanup записал exit 128/error, а прогон правильно остался `timed_out`.
@@ -143,11 +143,11 @@ executable и созданный fixture сохранили SHA. Сравнен�
 
 Прошли два реальных Rust regression tests и 11 Python launcher tests, включая
 Windows canonical-path regression. Финальный Windows
-[`contracts`](../../outputs/ci-editor-builds-20261017/verification/20261017T021011Z-9d643200/result.json)
+`contracts` (`outputs/ci-editor-builds-20261017/verification/20261017T021011Z-9d643200/result.json`, локальный артефакт, в репозитории не хранится)
 прошёл 187 Rust tests в 16 шагах; также прошёл
-[`clippy`](../../outputs/ci-editor-builds-20261017/verification/20261017T021244Z-aad65aea/result.json).
+`clippy` (`outputs/ci-editor-builds-20261017/verification/20261017T021244Z-aad65aea/result.json`, локальный артефакт, в репозитории не хранится).
 Финальный полный
-[Python suite](../../outputs/ci-editor-builds-20261017/stage2-final-python-tests.json)
+Python suite (`outputs/ci-editor-builds-20261017/stage2-final-python-tests.json`, локальный артефакт, в репозитории не хранится)
 прошёл с 66 тестами и двумя явными platform skips; ссылки на logs находятся в
 отчёте. Последующий hosted CI этапов 1/2 по ссылке выше прошёл свои Windows/Linux-
 маршруты проверок. Linux native diagnostic capture ещё не проверен; CI не доказывает

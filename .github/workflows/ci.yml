@@ -41,8 +41,8 @@ jobs:
           python-version: '3.12'
       - id: routes
         run: python scripts/ci_plan.py --base "$CI_BASE"
-      - name: Reject new documentation links to local files
-        run: python scripts/check_doc_links.py --base "$CI_BASE"
+      - name: Check documentation links against Git
+        run: python scripts/check_doc_links.py
 
   workspace:
     name: workspace (${{ matrix.os }})
