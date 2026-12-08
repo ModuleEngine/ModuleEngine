@@ -54,6 +54,7 @@ cargo run --locked -p module-engine-editor
 ### Композиция и исполнение
 
 - [Архитектура и границы пакетов](architecture.md)
+- [Установка модулей и расширения Editor](editor-extensions.md)
 - [Ответственность движка и игры](engine-composition-direction.md)
 - [Как Editor классифицирует установленные возможности](engine-capabilities.md)
 - [Просмотр и выбор реализаций](engine-overview.md)
