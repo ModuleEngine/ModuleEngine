@@ -5905,7 +5905,7 @@ struct Config { float4 camera[4]; float4 values[4]; };
             "{error}"
         );
         let key = crate::compiler::shader_key(&package, &source, "main", "cs_6_0").unwrap();
-        std::fs::remove_file(package.join(format!(".spirv/{key:016x}.spv"))).unwrap();
+        std::fs::remove_file(package.join(format!(".spirv/{key}.spv"))).unwrap();
         let error = VulkanRenderer::new_at(package.clone())
             .unwrap()
             .prepare(&graph, &sources)
@@ -6129,7 +6129,7 @@ struct Config { float4 camera[4]; float4 values[4]; };
         let input = variant.input(pass);
         let key = crate::compiler::shader_key(&package, &input.source, input.entry, input.profile)
             .unwrap();
-        std::fs::remove_file(package.join(format!(".spirv/{key:016x}.spv"))).unwrap();
+        std::fs::remove_file(package.join(format!(".spirv/{key}.spv"))).unwrap();
         assert!(
             VulkanRenderer::new_at(package.clone())
                 .unwrap()
