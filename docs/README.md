@@ -52,6 +52,7 @@ For a packaged Windows Editor, run `ModuleEngine.exe` from its directory. Choose
 ### Composition and runtime
 
 - [Architecture and package boundaries](architecture.md)
+- [Native module installation and Editor extensions](editor-extensions.md)
 - [Engine and game responsibilities](engine-composition-direction.md)
 - [How Editor classifies installed capabilities](engine-capabilities.md)
 - [Inspect and select implementations](engine-overview.md)
