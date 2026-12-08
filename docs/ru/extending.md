@@ -2,7 +2,21 @@
 
 [English](../extending.md) | [Русский](extending.md) | [Документация](README.md)
 
-Native расширения 0.4 компилируются вместе с исходным проектом. Для старого world/render графа используйте ModuleRegistry и его фабрики; для общих игровых подсистем — SystemRegistry с настоящими ExecutableSystem factories. Один descriptor обычного Graph позволяет показать узел, но не создаёт его поведение. Программируемые HLSL/Rust кандидаты имеют отдельный hot apply без native rebuild.
+Нативные модули компилируются вместе с приложением. Пакеты постэффектов и кандидаты HLSL/Rust можно применять в Editor отдельно от нативной сборки.
+
+## С чего начать
+
+| Что добавить | Контракт или пример |
+| --- | --- |
+| Решатель позы | [`animation.pose@1`](content.md#animation-pose-contract) |
+| Постэффект | [Пакет HLSL + `pass.json`](gpu-hlsl.md#post-effect-packages) |
+| Система или решатель физики | [Исполняемая система](#общая-исполняемая-подсистема), [Rapier](physics-rapier.md) |
+| Мир | [Провайдер мира](#третий-мир) |
+| Рендерер | [Регистрация фабрики](#другой-renderer) |
+| Сервис | [Регистрация сервиса](../../crates/player/src/install.rs) |
+| UI-инструмент | [Установка расширения Editor](architecture.md#r41-editor-extensions) |
+
+<a id="общая-исполняемая-подсистема"></a>
 
 ## Общая исполняемая подсистема
 
@@ -10,13 +24,19 @@ Native расширения 0.4 компилируются вместе с ис�
 
 Состояние экземпляра находится в переданном JSON, а доступ к world/input/events проверяется соответствующими helpers SystemContext. Другие данные используют typed именованные ResourceStore envelopes. Подключайте registry к GameSession::new_with_registry; Player/редактор получают свои native регистрации через composition root. Для третьего самостоятельного хранилища авторской игры предусмотрен GameSession::new_with_world_factory. Компилируемый пример, lifecycle и границы транзакции — [module-execution.md](module-execution.md); формат сцены — [scenes.md](scenes.md).
 
+[Объявите доступ системы к ECS](module-execution.md#system-access). Передавайте независимую работу в [`jobs@1`](module-execution.md#jobs). Штатный провайдер выполняет такие задания последовательно, а порядок систем задаёт авторский граф.
+
+<a id="третий-мир"></a>
+
 ## Третий мир
 
-Готовый самостоятельный пример — examples/third_world.rs:
+Готовый самостоятельный пример — [`examples/third_world.rs`](../../examples/third_world.rs):
 
 ~~~powershell
 cargo run --locked -p module-engine-core --example third_world
 ~~~
+
+Команда указана по цели Cargo; её выполнение в проверку этого руководства не входило.
 
 Пример регистрирует world.pyramid и заменяет module узла мира в legacy demo_document. Renderer получает тот же SceneSnapshot: новая модель хранения не требует правки программного рендерера. Для сохраняемой игры нужен редактируемый world store с портативными WorldObject/commands; один read-only demo snapshot ещё не является авторской GameSession.
 
@@ -30,13 +50,17 @@ cargo run --locked -p module-engine-core --example third_world
 
 Стандартная граница: optional speed:Scalar/commands:WorldCommands → world:World. ID объектов должны быть устойчивыми; их локальные Transform и parent сохраняют общий смысл для обеих моделей мира.
 
+<a id="другой-renderer"></a>
+
 ## Другой renderer
 
 FrameRenderer::render принимает SceneSnapshot, Camera, размеры и RenderOverrides, возвращает Frame. backend_name описывает активный backend; validate_overrides проверяет поддержанные команды. Frame — RGBA8 изображение с измеренными RenderStats.
 
 ModuleRegistry::register_renderer(descriptor, factory) принимает фабрику Fn(&Node, &GraphDocument) → Result<Box<dyn FrameRenderer>, String>. Descriptor обязан иметь обязательный scene:Scene3D и единственный frame:Frame3D output. Optional commands:RenderCommands можно объявить для управления. Фабрика получает вложенный graph и исходники целого документа.
 
-Editor composition root находится в crates/editor/src/host.rs. Зарегистрируйте там renderer и descriptors внутренних проходов через register_module. CLI, UI и exporter должны получать один и тот же реестр. Обновите пример проекта и проверки; несовместимый старый module_versions pin нельзя молча менять.
+Editor и Player используют [общий каталог](../../crates/player/src/composition.rs). Штатный [`install_vulkan`](../../crates/player/src/install.rs) устанавливает фабрику, адаптер и дескрипторы проходов. В собственном нативном приложении зарегистрируйте фабрику через `composition_with` до синхронизации метаданных. Для штатной сборки установите рендерер в общем каталоге. Нативные фичи и адаптеры описывает [`scripts/native-packages.json`](../../scripts/native-packages.json). [`editor-composition`](../../crates/editor-composition) устанавливает редакторские расширения. Проверьте согласованный выбор рендерера и соблюдение `module_versions` в CLI, UI и при экспорте.
+
+<a id="новый-gpu-проход"></a>
 
 ## Новый GPU-проход
 
@@ -59,7 +83,7 @@ Editor composition root находится в crates/editor/src/host.rs. Зар�
 
 ## Вклад typed настроек модуля
 
-ModuleDescriptor.properties содержит PropertySchema. Реальный legacy пример motion_property_module в core/settings.rs предоставляет game.motion.speed: Number 0..=8, default 1, scope Component {component:"game.motion"}. Его читает compiled controller прежнего project.json. В новой авторской игре компоненты хранятся отдельно в game.scenes/templates, а активное участие объявляют descriptors игровых систем. Оба примера исполняют данные; это разные границы хранения/редактирования.
+ModuleDescriptor.properties содержит PropertySchema. Реальный legacy пример motion_property_module в [`engine-core/src/settings.rs`](../../crates/engine-core/src/settings.rs) предоставляет game.motion.speed: Number 0..=8, default 1, scope Component {component:"game.motion"}. Его читает compiled controller прежнего project.json. В авторской игре компоненты с [`ComponentSchema`](component-schemas.md) хранятся отдельно в game.scenes/templates, а активное участие объявляют descriptors игровых систем. Оба примера исполняют данные; это разные границы хранения/редактирования.
 
 Для своего вклада:
 
