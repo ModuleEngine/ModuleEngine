@@ -8,7 +8,7 @@ Tests, feature/target selection and artifact validation retain their existing sc
 
 ## Measurement method and local evidence
 
-The [paired report](../outputs/ci-editor-builds-20261017/measurements/20261017T022121Z-8eb11023/result.json)
+The paired report (`outputs/ci-editor-builds-20261017/measurements/20261017T022121Z-8eb11023/result.json`, local artifact, unavailable in the repository)
 and its `cold/`, `repeat/` and archived `instrumentation/` evidence describe Windows
 `contracts` on HEAD `0d3eb5285bc9674b2edb50e7830c8a69f7053d23`, source digest
 `fad4e5438f83cbcc5cf0847b66cabb41d25f681532702ac0a16b2840d145c06a`.
@@ -59,7 +59,7 @@ This does not skip integrity checks, remove proof inputs or broaden cache admiss
 The exact root `Cargo.toml` is itself a freshness input, so this change invalidates
 the previous SDK proof. Generated Custom workspaces have independent profiles.
 
-The [P0 evidence](../outputs/p0-stabilization-20261017/debug-baseline-results.json)
+The P0 evidence (`outputs/p0-stabilization-20261017/debug-baseline-results.json`, local artifact, unavailable in the repository)
 records the unchanged Scene-preparation test failing its 30-second deadline before
 the change (30.29 s test time, 35.391 s wall time) and passing afterwards
 (22.50 s test time, 28.235 s wall time). CargoJSON confirms optimized `sha2` with

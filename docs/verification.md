@@ -536,7 +536,7 @@ existing user changes. Stages were checked sequentially:
 
 Commands, actual test executable/SHA, and logs are in separate
 `outputs/verification/<run-id>/result.json`; run indexes and checksums
-are collected in the [rollout results](../outputs/development-rollout-20261016/acceptance.json).
+are collected in the rollout results (`outputs/development-rollout-20261016/acceptance.json`, local artifact, unavailable in the repository).
 The Rust diff of this stage adds tests only; Cargo dependencies did not change.
 
 The first manual Windows baseline without TEMP setup received access failures;
