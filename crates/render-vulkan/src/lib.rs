@@ -10,6 +10,7 @@ mod memory;
 pub mod presentation;
 mod profiling;
 mod retirement;
+mod shader_library;
 mod staging;
 mod transfer;
 mod vulkan;
