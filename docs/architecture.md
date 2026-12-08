@@ -6,6 +6,8 @@
 
 The project stores its architecture, authored scenes, and source code in editable JSON. `ModuleRegistry` describes root world/render modules; `SystemRegistry` installs executable gameplay subsystems. Neutral snapshots and scene updates separate world storage from rendering. Owned commands and state separate Rust Custom from specific storage implementations and Vulkan.
 
+[Modularity today](modularity.md) describes the available installation and replacement routes.
+
 Technical engine capability, reusable gameplay and concrete game rules have
 different owners. Combat, health, equipment and victory remain gameplay even
 when reusable or registered through shared infrastructure. The accepted
