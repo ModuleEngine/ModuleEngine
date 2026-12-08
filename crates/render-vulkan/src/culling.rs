@@ -2,28 +2,11 @@ use super::{
     Buffer, Image, OwnedShaderModule, VulkanError, VulkanRenderer, compile_hlsl_at, resident,
     transition,
 };
+use crate::shader_library::{
+    CLASSIFY, COMPACT, OCCLUSION, REDUCE_DEPTH, REDUCE_MIP, SCAN, SEED_DEPTH, Shader,
+};
 use ash::vk;
 use std::{ffi::CString, path::Path, sync::Arc};
-
-const CULL: &str = include_str!("../../../assets/gpu/scene_culling.hlsl");
-const HIZ: &str = include_str!("../../../assets/gpu/hiz.hlsl");
-type Shader = (&'static str, &'static str, &'static str);
-const CLASSIFY: Shader = (CULL, "classify", "cs_6_0");
-const SCAN: Shader = (CULL, "scanGroups", "cs_6_0");
-const COMPACT: Shader = (CULL, "compact", "cs_6_0");
-const OCCLUSION: Shader = (CULL, "classifyOcclusion", "cs_6_0");
-const REDUCE_DEPTH: Shader = (HIZ, "reduceDepth", "cs_6_0");
-const REDUCE_MIP: Shader = (HIZ, "reduceMip", "cs_6_0");
-const SEED_DEPTH: Shader = (resident::VERTEX_SHADER, "depthVS", "vs_6_0");
-pub(crate) const SHADERS: [Shader; 7] = [
-    CLASSIFY,
-    SCAN,
-    COMPACT,
-    OCCLUSION,
-    REDUCE_DEPTH,
-    REDUCE_MIP,
-    SEED_DEPTH,
-];
 
 const GROUP: u32 = 128;
 const COUNT_BYTES: u64 = 12;
@@ -105,9 +88,17 @@ impl Layout {
         }
     }
 
-    fn compute(&mut self, root: &Path, shader: Shader) -> Result<vk::Pipeline, VulkanError> {
-        let artifact = compile_hlsl_at(root, shader.0, shader.1, shader.2)?;
-        self.compute_artifact(shader.1, &artifact.words)
+    fn compute(
+        &mut self,
+        root: &Path,
+        Shader {
+            source,
+            entry,
+            profile,
+        }: Shader<'_>,
+    ) -> Result<vk::Pipeline, VulkanError> {
+        let artifact = compile_hlsl_at(root, source, entry, profile)?;
+        self.compute_artifact(entry, &artifact.words)
     }
 
     pub(super) fn compute_artifact(
@@ -229,7 +220,11 @@ impl Drop for Layout {
 fn shader_module<'a>(
     device: &'a ash::Device,
     root: &Path,
-    (source, entry, profile): Shader,
+    Shader {
+        source,
+        entry,
+        profile,
+    }: Shader<'_>,
 ) -> Result<(OwnedShaderModule<'a>, CString), VulkanError> {
     let artifact = compile_hlsl_at(root, source, entry, profile)?;
     // SAFETY: DXC produced SPIR-V for the selected shader and target. The

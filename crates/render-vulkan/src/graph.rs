@@ -1,4 +1,5 @@
 use crate::VulkanError;
+use crate::shader_library::{FORWARD_VERTEX, FULLSCREEN_VERTEX, Shader, Source};
 use module_engine_core::{Graph, ModuleDescriptor, PortDescriptor, make_edge, make_node};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -119,6 +120,13 @@ impl Pass {
     }
     pub fn geometry(&self) -> bool {
         self.manifest.stage == "raster" && self.manifest.raster_mode == "scene"
+    }
+    pub fn vertex_shader(&self) -> Shader<'_> {
+        match self.manifest.vertex_entry.as_deref() {
+            Some(entry) => Shader::vertex(&self.source, entry),
+            None if self.geometry() => FORWARD_VERTEX,
+            None => FULLSCREEN_VERTEX,
+        }
     }
     pub fn hardware_depth(&self) -> bool {
         self.geometry() && !self.transparency()
@@ -455,7 +463,7 @@ macro_rules! stock_passes {
                         let mut pass: StockPass = serde_json::from_str(json).unwrap_or_else(|error| {
                             panic!("Invalid stock Vulkan manifest {}.json: {error}", stringify!($name))
                         });
-                        pass.source = include_str!(concat!("../../../assets/gpu/", stringify!($shader), ".hlsl"));
+                        pass.source = Source::$shader.text();
                         pass
                     });
                     Some(&PASS)
@@ -469,20 +477,20 @@ macro_rules! stock_passes {
 }
 
 stock_passes!(
-    forward => forward,
-    gbuffer => gbuffer,
-    deferred => deferred,
-    depth_normal => depth_normal,
-    ssao => ssao,
-    tonemap => tonemap,
-    camera_tonemap => camera_tonemap,
-    bloom => bloom,
-    auto_exposure => auto_exposure,
-    taa => taa,
-    fxaa => fxaa,
-    color_encode => color_encode,
-    internal_blend => forward,
-    internal_sky => environment_sky,
+    forward => Forward,
+    gbuffer => GBuffer,
+    deferred => Deferred,
+    depth_normal => DepthNormal,
+    ssao => Ssao,
+    tonemap => Tonemap,
+    camera_tonemap => CameraTonemap,
+    bloom => Bloom,
+    auto_exposure => AutoExposure,
+    taa => Taa,
+    fxaa => Fxaa,
+    color_encode => ColorEncode,
+    internal_blend => Forward,
+    internal_sky => EnvironmentSky,
 );
 
 pub fn builtin_manifest(module: &str) -> Option<PassManifest> {
@@ -1241,10 +1249,10 @@ fn validate_manifest(m: &PassManifest) -> Result<(), VulkanError> {
     Ok(())
 }
 pub fn demo_custom_compute_source() -> String {
-    include_str!("../../../assets/gpu/custom_compute.hlsl").into()
+    Source::CustomCompute.text().into()
 }
 pub fn demo_custom_raster_source() -> String {
-    include_str!("../../../assets/gpu/custom_raster.hlsl").into()
+    Source::CustomRaster.text().into()
 }
 
 pub fn custom_fullscreen_manifest() -> PassManifest {
@@ -1255,7 +1263,7 @@ pub fn custom_fullscreen_manifest() -> PassManifest {
     manifest
 }
 pub fn demo_custom_fullscreen_source() -> String {
-    include_str!("../../../assets/gpu/custom_fullscreen.hlsl").into()
+    Source::CustomFullscreen.text().into()
 }
 /// Return the exact shipped HLSL so an installed pass can be converted into an
 /// editable Custom instance without changing its resource contract or graph ID.

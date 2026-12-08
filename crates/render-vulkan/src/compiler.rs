@@ -1,4 +1,8 @@
 use crate::graph::{Pass, PassRole};
+use crate::shader_library::{
+    CULLED_VERTEX, CULLING, ENVIRONMENT_PREAMBLE, LIGHT_GRID, LIGHTING_PREAMBLE, RESIDENT_VERTEX,
+    SHADOW_MASKED, SHADOW_OPAQUE, SHADOW_PREAMBLE, SURFACE_LIBRARY, Shader, Source,
+};
 use crate::{ShaderError, VulkanError};
 use std::sync::Arc;
 use std::{
@@ -649,17 +653,14 @@ pub fn precompile_graph_at(
             }
         }
         if pass.manifest.stage != "compute" {
-            let source = if pass.manifest.vertex_entry.is_some() {
-                pass.source.as_str()
-            } else if pass.geometry() {
-                include_str!("../../../assets/gpu/forward.hlsl")
-            } else {
-                include_str!("../../../assets/gpu/fullscreen.hlsl")
-            };
-            let entry = pass.manifest.vertex_entry.as_deref().unwrap_or("mainVS");
-            let shader = compile_hlsl_at(root, source, entry, "vs_6_0")?;
+            let Shader {
+                source,
+                entry,
+                profile,
+            } = pass.vertex_shader();
+            let shader = compile_hlsl_at(root, source, entry, profile)?;
             verify_shader(pass, &shader.words, true)?;
-            jobs.insert(shader_key(root, source, entry, "vs_6_0")?, shader.words);
+            jobs.insert(shader_key(root, source, entry, profile)?, shader.words);
         }
     }
     if plan.passes.iter().any(Pass::light_receiver)
@@ -667,11 +668,20 @@ pub fn precompile_graph_at(
             .as_ref()
             .is_some_and(|plan| plan.passes.iter().any(Pass::light_receiver))
     {
-        let (source, entry, profile) = crate::vulkan::lighting::SHADER;
+        let Shader {
+            source,
+            entry,
+            profile,
+        } = LIGHT_GRID;
         let shader = compile_hlsl_at(root, source, entry, profile)?;
         verify_light_grid(&shader.words)?;
         jobs.insert(shader_key(root, source, entry, profile)?, shader.words);
-        for (source, entry, profile) in crate::vulkan::shadows::SHADERS {
+        for Shader {
+            source,
+            entry,
+            profile,
+        } in SHADOW_OPAQUE.into_iter().chain(SHADOW_MASKED)
+        {
             let shader = compile_hlsl_at(root, source, entry, profile)?;
             jobs.insert(shader_key(root, source, entry, profile)?, shader.words);
         }
@@ -683,14 +693,25 @@ pub fn precompile_graph_at(
         jobs.insert(shader_key(root, &source, "main", "cs_6_0")?, shader.words);
     }
     if plan.passes.iter().any(Pass::resident_geometry) {
-        let resident = crate::vulkan::resident::VERTEX_SHADER;
-        let culled = crate::vulkan::resident::culled_vertex_source();
-        for (source, culling) in [(resident, false), (culled.as_str(), true)] {
-            let shader = compile_hlsl_at(root, source, "mainVS", "vs_6_0")?;
+        for (
+            Shader {
+                source,
+                entry,
+                profile,
+            },
+            culling,
+        ) in [(RESIDENT_VERTEX, false), (CULLED_VERTEX, true)]
+        {
+            let shader = compile_hlsl_at(root, source, entry, profile)?;
             verify_resident_vertex(&shader.words, culling)?;
-            jobs.insert(shader_key(root, source, "mainVS", "vs_6_0")?, shader.words);
+            jobs.insert(shader_key(root, source, entry, profile)?, shader.words);
         }
-        for (source, entry, profile) in crate::vulkan::culling::SHADERS {
+        for Shader {
+            source,
+            entry,
+            profile,
+        } in CULLING
+        {
             let shader = compile_hlsl_at(root, source, entry, profile)?;
             jobs.insert(shader_key(root, source, entry, profile)?, shader.words);
         }
@@ -712,10 +733,7 @@ pub fn precompile_graph_at(
 
 pub(crate) fn compatibility_source(pass: &Pass) -> std::borrow::Cow<'_, str> {
     let environment = if pass.environment {
-        concat!(
-            "#define MODULE_ENGINE_ENVIRONMENT 1\n",
-            include_str!("../../../assets/gpu/environment.hlsli")
-        )
+        ENVIRONMENT_PREAMBLE
     } else {
         ""
     };
@@ -723,18 +741,12 @@ pub(crate) fn compatibility_source(pass: &Pass) -> std::borrow::Cow<'_, str> {
         return format!("{environment}\n{}", pass.source).into();
     }
     let lighting = if pass.clustered_lights {
-        concat!(
-            "#define MODULE_ENGINE_CLUSTERED_LIGHTS 1\n",
-            include_str!("../../../assets/gpu/cluster_lights.hlsli")
-        )
+        LIGHTING_PREAMBLE
     } else {
         ""
     };
     let shadows = if pass.shadow_atlas {
-        concat!(
-            "#define MODULE_ENGINE_SHADOW_ATLAS 1\n",
-            include_str!("../../../assets/gpu/shadow_surface.hlsli")
-        )
+        SHADOW_PREAMBLE
     } else {
         ""
     };
@@ -747,20 +759,16 @@ pub(crate) fn compatibility_source(pass: &Pass) -> std::borrow::Cow<'_, str> {
         } else if pass.has_role(PassRole::GeometryBuffer) {
             (
                 "#define MODULE_ENGINE_GBUFFER_SURFACE 1\n",
-                include_str!("../../../assets/gpu/forward.hlsl"),
+                Source::Forward.text(),
             )
         } else {
             ("", pass.source.as_str())
         };
-        format!(
-            "{lighting}\n{shadows}\n{environment}\n#define MODULE_ENGINE_SURFACE_MATERIALS 1\n{define}{}\n{source}",
-            include_str!("../../../assets/gpu/surface_material.hlsli"),
-        )
+        format!("{lighting}\n{shadows}\n{environment}\n#define MODULE_ENGINE_SURFACE_MATERIALS 1\n{define}{SURFACE_LIBRARY}\n{source}")
         .into()
     } else if pass.reads_surface_materials() {
         format!(
-            "{lighting}\n{shadows}\n{environment}\n#define MODULE_ENGINE_DEFERRED_SURFACE 1\n{}\n{}",
-            include_str!("../../../assets/gpu/surface_material.hlsli"),
+            "{lighting}\n{shadows}\n{environment}\n#define MODULE_ENGINE_DEFERRED_SURFACE 1\n{SURFACE_LIBRARY}\n{}",
             pass.source,
         )
         .into()

@@ -355,6 +355,7 @@ module-engine-vulkan = [
     "src/meshlet_probe.rs",
     "src/presentation.rs",
     "src/retirement.rs",
+    "src/shader_library.rs",
     "src/shadow_projection.rs",
     "src/shadows.rs",
     "src/stock_plan_tests.rs",
