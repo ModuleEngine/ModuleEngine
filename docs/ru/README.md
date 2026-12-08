@@ -129,6 +129,7 @@ cargo run --locked -p module-engine-editor
 
 ## Участникам и агентам
 
+- [Как собрать изменение и отправить PR](CONTRIBUTING.md)
 - [Правила работы в репозитории](agent-guide.md)
 - [Выбор профиля проверки](verification.md)
 - [Выбор проверок в CI](ci.md)

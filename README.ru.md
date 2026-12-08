@@ -63,6 +63,8 @@ cargo run --locked -p module-engine-editor
 - [Добавить модуль](docs/ru/README.md#module-authors)
 - [Создать игру и контент](docs/ru/README.md#game-authors)
 
+[Как внести вклад](docs/ru/CONTRIBUTING.md).
+
 <a id="лицензия"></a>
 
 ## Лицензия
