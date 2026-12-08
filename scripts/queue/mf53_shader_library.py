@@ -59,7 +59,7 @@ def render_evidence(baseline, candidate, sealed):
         )
         require(frames.keys() == {f"{frame}.rgba" for frame in report["frames"]}, f"Incomplete frames: {case}")
         if case in {"forward", "deferred", "temporal"}:
-            require({"base", "culled", "clustered-blend", "shadows", "environment-shadows", "environment"}
+            require({"base", "retained", "clustered-blend", "shadows", "environment-shadows", "environment"}
                     <= report["frames"].keys(), f"Required Vulkan coverage including culling is missing: {case}")
         evidence[case] = {"adapter": report["adapter"], "work": report["frames"], "keys": keys, "frames": frames}
     return evidence
