@@ -4,7 +4,19 @@
 
 [English](extending.md) | [Русский](ru/extending.md) | [Documentation](README.md)
 
-Native extensions in 0.4 are compiled with the source project. For the old world/render graph, use ModuleRegistry and its factories; for shared game subsystems, use SystemRegistry with real ExecutableSystem factories. A descriptor for an ordinary Graph can display a node but does not create its behavior. Programmable HLSL/Rust candidates have a separate hot apply without a native rebuild.
+Native modules compile into the application. Post-effect packages and HLSL/Rust candidates can be applied separately in Editor without a native build.
+
+## Where to start
+
+| To add | Contract or example |
+| --- | --- |
+| Pose solver | [`animation.pose@1`](content.md#animation-pose-contract) |
+| Post effect | [HLSL and `pass.json` package](gpu-hlsl.md#post-effect-packages) |
+| System or physics solver | [Executable system](#общая-исполняемая-подсистема), [Rapier](physics-rapier.md) |
+| World | [World provider](#третий-мир) |
+| Renderer | [Factory registration](#другой-renderer) |
+| Service | [Service registration](../crates/player/src/install.rs) |
+| UI tool | [Editor extension installation](architecture.md#r41-editor-extensions) |
 
 <a id="общая-исполняемая-подсистема"></a>
 
@@ -14,15 +26,19 @@ Implement ExecutableSystem::step and, when needed, initialize/stop/validate_tick
 
 Instance state resides in the supplied JSON, and access to world/input/events is checked by the corresponding SystemContext helpers. Other data uses typed named ResourceStore envelopes. Connect the registry to GameSession::new_with_registry; Player/editor receive their native registrations through the composition root. GameSession::new_with_world_factory is provided for a third independent authored-game store. Compilable example, lifecycle and transaction boundaries: [module-execution.md](module-execution.md); scene format: [scenes.md](scenes.md).
 
+[Declare the system's ECS access](module-execution.md#system-access). Submit independent work through [`jobs@1`](module-execution.md#jobs). The stock provider runs jobs sequentially, and the authored graph determines system order.
+
 <a id="третий-мир"></a>
 
 ## A third world
 
-A ready standalone example is examples/third_world.rs:
+A ready standalone example is [`examples/third_world.rs`](../examples/third_world.rs):
 
 ~~~powershell
 cargo run --locked -p module-engine-core --example third_world
 ~~~
+
+The command matches the target declared in Cargo. Verification of this guide did not include running it.
 
 The example registers world.pyramid and replaces the world node's module in the legacy demo_document. The renderer receives the same SceneSnapshot: a new storage model does not require changing the software renderer. A saved game needs an editable world store with portable WorldObject/commands; a read-only demo snapshot alone is not yet an authored GameSession.
 
@@ -44,7 +60,7 @@ FrameRenderer::render takes SceneSnapshot, Camera, dimensions and RenderOverride
 
 ModuleRegistry::register_renderer(descriptor, factory) takes a factory Fn(&Node, &GraphDocument) → Result<Box<dyn FrameRenderer>, String>. The descriptor must have a required scene:Scene3D and a single frame:Frame3D output. Optional commands:RenderCommands can be declared for control. The factory receives the nested graph and the sources of the entire document.
 
-The Editor composition root is in crates/editor/src/host.rs. Register the renderer there, along with internal-pass descriptors through register_module. CLI, UI and exporter must receive the same registry. Update the example project and checks; an incompatible old module_versions pin must not be changed silently.
+Editor and Player use the [same catalog](../crates/player/src/composition.rs). The stock [`install_vulkan`](../crates/player/src/install.rs) installs a factory, adapter and pass descriptors. In a custom native application, register the factory with `composition_with` before metadata synchronization. For a stock build, wire the renderer into the shared catalog. [`scripts/native-packages.json`](../scripts/native-packages.json) defines native features and adapters. [`editor-composition`](../crates/editor-composition) installs editor extensions. Check consistent renderer selection and `module_versions` enforcement in CLI, UI and export.
 
 <a id="новый-gpu-проход"></a>
 
@@ -73,7 +89,7 @@ Useful extension checks: effects on real snapshots/pixels, rejection of an inval
 
 ## Contributing typed module settings
 
-ModuleDescriptor.properties contains PropertySchema. The real legacy example motion_property_module in core/settings.rs provides game.motion.speed: Number 0..=8, default 1, scope Component {component:"game.motion"}. The compiled controller of the previous project.json reads it. In the new authored game, components are stored separately in game.scenes/templates, and game-system descriptors declare active participation. Both examples execute data; these are different storage/editing boundaries.
+ModuleDescriptor.properties contains PropertySchema. The real legacy example motion_property_module in [`engine-core/src/settings.rs`](../crates/engine-core/src/settings.rs) provides game.motion.speed: Number 0..=8, default 1, scope Component {component:"game.motion"}. The compiled controller of the previous project.json reads it. In an authored game, components using [`ComponentSchema`](component-schemas.md) are stored separately in game.scenes/templates, and game-system descriptors declare active participation. Both examples execute data; these are different storage/editing boundaries.
 
 For your own contribution:
 
