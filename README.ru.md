@@ -59,9 +59,9 @@ cargo run --locked -p module-engine-editor
 
 ## Документация
 
-- [Архитектура и контракты Core](docs/ru/architecture.md) · [ECS](docs/ru/ecs-world.md) · [GameHost](docs/ru/shared-game-host.md)
-- [Исполняемые модули](docs/ru/module-execution.md) · [Схемы компонентов](docs/ru/component-schemas.md) · [Custom Rust](docs/ru/custom-rust.md) · [Состояние Custom](docs/ru/custom-state.md)
-- [Дорожная карта](docs/ru/product-roadmap.md) · [Работа над ModuleEngine](docs/ru/agent-guide.md) · [Оглавление документации](docs/ru/README.md)
+- [Запустить движок](docs/ru/README.md#quick-start)
+- [Добавить модуль](docs/ru/README.md#module-authors)
+- [Создать игру и контент](docs/ru/README.md#game-authors)
 
 <a id="лицензия"></a>
 

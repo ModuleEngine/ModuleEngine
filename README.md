@@ -61,9 +61,9 @@ Start with the [verification profile plan](docs/verification.md#profiles). The d
 
 ## Documentation
 
-- [Architecture and Core contracts](docs/architecture.md) · [ECS](docs/ecs-world.md) · [GameHost](docs/shared-game-host.md)
-- [Executable modules](docs/module-execution.md) · [Component schemas](docs/component-schemas.md) · [Custom Rust](docs/custom-rust.md) · [Custom state](docs/custom-state.md)
-- [Product roadmap](docs/product-roadmap.md) · [Working on ModuleEngine](AGENTS.md) · [Documentation index](docs/README.md)
+- [Run the engine](docs/README.md#quick-start)
+- [Add a module](docs/README.md#module-authors)
+- [Create a game and content](docs/README.md#game-authors)
 
 <a id="лицензия"></a>
 
