@@ -108,7 +108,7 @@ class PolicyTests(unittest.TestCase):
 
     def test_diff_uses_nul_separation_no_rename_and_no_shell(self):
         with patch("ci_plan.subprocess.run", return_value=subprocess.CompletedProcess([], 0, b":000000 100644 0 a A\0docs/a.md\0:100755 000000 b 0 D\0crates/space name.rs\0")) as process:
-            self.assertEqual(ci_plan.changed_files("a" * 40), ({"crates/space name.rs": None, "docs/a.md": None}, False))
+            self.assertEqual(ci_plan.changed_files("a" * 40), ({"crates/space name.rs": None, "docs/a.md": (None, "a")}, False))
             argv = process.call_args.args[0]
             self.assertIn("-z", argv)
             self.assertIn("--no-renames", argv)
@@ -276,7 +276,7 @@ class PackagePinRouteTests(unittest.TestCase):
     code = "scripts/verify.py"
 
     def route(self, writes, edit_manifest, field="backend_files", profile="full", executable=None,
-              extra_pins=(), stale_base_pin=None):
+              extra_pins=(), stale_base_pin=None, deletes=()):
         def git(*args):
             return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout.strip()
 
@@ -311,9 +311,14 @@ class PackagePinRouteTests(unittest.TestCase):
             manifest_path = Path(ci_plan.PACKAGE_MANIFEST)
             manifest_path.write_bytes(json.dumps(manifest).encode())
             base = commit()
+            for path in deletes:
+                Path(path).unlink()
             for path in writes:
+                Path(path).parent.mkdir(parents=True, exist_ok=True)
                 Path(path).write_bytes(b"new\r\n")
             if edit_manifest is not None:
+                for path in deletes:
+                    del manifest[field][path]
                 update_pins(manifest, writes)
                 payload = edit_manifest(manifest, manifest[field])
                 manifest_path.write_bytes((payload if payload is not None else json.dumps(manifest)).encode())
@@ -332,6 +337,30 @@ class PackagePinRouteTests(unittest.TestCase):
         text_paths = ("README.md", "AGENTS.md", "examples/crate-garden/README.ru.md")
         self.assertEqual(self.route(text_paths, lambda *_: None, extra_pins=text_paths), "docs")
         self.assertEqual(self.route((self.doc,), lambda *_: None, stale_base_pin=self.doc), "docs")
+
+    def test_full_document_inventory_add_delete_and_rename(self):
+        added = "docs/ru/new page.markdown"
+        for writes, deletes in [((added,), ()), ((), (self.doc,)), ((added,), (self.doc,))]:
+            with self.subTest(writes=writes, deletes=deletes):
+                self.assertEqual(self.route(writes, lambda *_: None, deletes=deletes), "docs")
+                self.assertEqual(self.route(writes, None, deletes=deletes), "full")
+
+    def test_inventory_membership_requires_matching_regular_blobs_in_full_backend(self):
+        added = "docs/new.md"
+        keep = lambda *_: None
+        self.assertEqual(self.route((added,), keep, executable=added), "full")
+        self.assertEqual(self.route((added,), keep, field="sdk_files"), "full")
+        self.assertEqual(self.route((added,), keep, field="sdk_files", profile="team"), "full")
+        self.assertEqual(self.route((added, self.code), keep), "full")
+        self.assertEqual(self.route((added,), lambda _, pins: pins.update({added: "0" * 64})), "full")
+        def omit_added_pin(_, pins):
+            del pins[added]
+
+        self.assertEqual(self.route((added, self.doc), omit_added_pin), "full")
+        self.assertEqual(self.route((), keep, deletes=(self.doc,), stale_base_pin=self.doc), "full")
+        for path in ("site/new.html", "scripts/new.py", "docs/target/excluded.md"):
+            with self.subTest(path=path):
+                self.assertEqual(self.route((path,), keep), "full")
 
     def test_other_changes_and_unverified_pins_are_full(self):
         no_op = lambda *_: None
