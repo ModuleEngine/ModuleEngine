@@ -1,5 +1,11 @@
 {
   "role": "temporal_resolve",
+  "state": {
+    "kind": "temporal_resolve",
+    "history_read": 4,
+    "history_write": 5,
+    "motion_records": 6
+  },
   "descriptor": {
     "label": "Anti-aliasing (TAA)",
     "description": "Reproject tone-mapped, linear-display history using camera and rigid-object motion."
