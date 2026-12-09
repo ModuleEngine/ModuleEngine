@@ -1,4 +1,4 @@
-use crate::VulkanError;
+use crate::{VulkanError, graph::ShadowPolicy};
 use module_engine_core::{LightKind, SceneLight};
 use std::collections::BTreeMap;
 
@@ -8,6 +8,7 @@ const SUN_TILE: u32 = 1024;
 const LOCAL_TILE: u32 = 512;
 const LOCAL_TILES: usize = 48;
 const SUN_DISTANCE: f32 = 80.;
+const SHORT_SUN_DISTANCE: f32 = 24.;
 const POINT_DIRECTIONS: [[f32; 3]; 6] = [
     [1., 0., 0.],
     [-1., 0., 0.],
@@ -38,7 +39,15 @@ pub(super) struct Plan {
 }
 
 impl Plan {
-    pub fn new(lights: &[SceneLight], camera: &[f32; 32]) -> Result<Self, VulkanError> {
+    pub fn new(
+        lights: &[SceneLight],
+        camera: &[f32; 32],
+        policy: ShadowPolicy,
+    ) -> Result<Self, VulkanError> {
+        let sun_distance = match policy {
+            ShadowPolicy::Standard => SUN_DISTANCE,
+            ShadowPolicy::ShortRange => SHORT_SUN_DISTANCE,
+        };
         let mut plan = Self {
             views: Vec::new(),
             light_views: BTreeMap::new(),
@@ -55,7 +64,7 @@ impl Plan {
                         ));
                     }
                     sun = true;
-                    plan.views.extend(sun_views(light, camera));
+                    plan.views.extend(sun_views(light, camera, sun_distance));
                 }
                 LightKind::Point | LightKind::Spot => {
                     let directions: &[[f32; 3]] = if light.kind == LightKind::Point {
@@ -79,13 +88,13 @@ impl Plan {
     }
 }
 
-fn sun_views(light: &SceneLight, camera: &[f32; 32]) -> [View; CASCADES] {
+fn sun_views(light: &SceneLight, camera: &[f32; 32], distance: f32) -> [View; CASCADES] {
     let [eye_x, eye_y, eye_z, near] = camera[0..4].try_into().unwrap();
     let eye = [eye_x, eye_y, eye_z];
     let direction = camera[12..15].try_into().unwrap();
     let aspect = camera[7];
     let focal = camera[15];
-    let far = camera[11].min(SUN_DISTANCE);
+    let far = camera[11].min(distance);
     let [right, up, forward] = view_axes(light.direction);
     let mut first = near;
     std::array::from_fn(|index| {

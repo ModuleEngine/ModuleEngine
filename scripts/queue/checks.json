@@ -291,6 +291,16 @@
     "artifacts": ["comparison.json", "old-exe/pass_state_check.exe", "new-exe/pass_state_check.exe", "old/report.json", "new/report.json", "sealed/report.json"],
     "steps": [["python", "-B", "scripts/queue/mf57_pass_state.py", "4ad03bc5c7f3dc7e7493a30792cf5ef0b26e6685", "{artifacts}"]]
   },
+  "mf58-lighting-policy": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "render": "offscreen",
+    "artifacts": ["comparison.json", "old-exe/lighting_policy_check.exe", "new-exe/lighting_policy_check.exe", "old/report.json", "new/report.json", "sealed-old/report.json", "sealed-new/report.json"],
+    "steps": [
+      ["python", "-B", "scripts/queue/mf58_lighting_policy.py", "9973b254837c42d12981bef6273092a82602ce97", "{artifacts}"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--bin", "module-engine-editor", "--", "app::tests::lighting_choices_are_validated_before_editor_save", "--exact", "--nocapture"]
+    ]
+  },
   "r54-environment": {
     "group": "gpu",
     "timeout_seconds": 7200,

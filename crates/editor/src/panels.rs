@@ -4,6 +4,58 @@ impl Editor {
     pub(super) fn gpu_pass_controls(&mut self, ui: &mut egui::Ui, node: &module_engine_core::Node) {
         let mut params = node.params.clone();
         let mut changed = false;
+        let lighting = module_engine_vulkan::has_lighting_controls(&node.module);
+        if lighting {
+            if !params.is_null() && !params.is_object() {
+                ui.label("Restore object parameters to edit the lighting choices.");
+                return;
+            }
+            for (key, label, options) in [
+                (
+                    "lighting_model",
+                    "Direct lighting",
+                    &[("ggx", "GGX"), ("lambert", "Lambert")][..],
+                ),
+                (
+                    "shadow_policy",
+                    "Directional shadow range",
+                    &[
+                        ("inherit", "Follow graph"),
+                        ("standard", "Standard (80 units)"),
+                        ("short_range", "Short range (24 units)"),
+                    ][..],
+                ),
+            ] {
+                let default = options[0].0;
+                let old = params
+                    .get(key)
+                    .map(|value| value.as_str().unwrap_or(""))
+                    .unwrap_or(default)
+                    .to_owned();
+                let mut choice = old.clone();
+                let name = options
+                    .iter()
+                    .find(|(value, _)| *value == choice)
+                    .map_or("Invalid selection", |(_, name)| *name);
+                egui::ComboBox::from_label(label)
+                    .selected_text(name)
+                    .show_ui(ui, |ui| {
+                        for &(value, title) in options {
+                            ui.selectable_value(&mut choice, value.into(), title);
+                        }
+                    });
+                if choice != old {
+                    if choice == default {
+                        if let Some(params) = params.as_object_mut() {
+                            params.remove(key);
+                        }
+                    } else {
+                        params[key] = serde_json::json!(choice);
+                    }
+                    changed = true;
+                }
+            }
+        }
         if node.module == "gpu.tonemap" {
             let mut mode = params
                 .get("mode")
@@ -104,10 +156,16 @@ impl Editor {
             });
         }
         if changed {
-            if let Some(target) = self.graph_mut().nodes.iter_mut().find(|n| n.id == node.id) {
-                target.params = params;
+            if lighting {
+                if let Err(error) = self.apply_lighting_parameters(&node.id, params) {
+                    self.status = error;
+                }
+            } else {
+                if let Some(target) = self.graph_mut().nodes.iter_mut().find(|n| n.id == node.id) {
+                    target.params = params;
+                }
+                self.changed(true);
             }
-            self.changed(true);
         }
         if node.module == "gpu.custom" {
             self.post_effect_package_controls(ui, node);
@@ -157,6 +215,12 @@ impl Editor {
                     }
                 }
                 target.module = "gpu.custom".into();
+                if module_engine_vulkan::has_lighting_controls(&node.module)
+                    && let Some(params) = target.params.as_object_mut()
+                {
+                    params.remove("lighting_model");
+                    params.remove("shadow_policy");
+                }
                 target.params["source_id"] = serde_json::json!(key);
                 target.params["manifest"] = serde_json::to_value(manifest).unwrap();
             }
@@ -164,6 +228,28 @@ impl Editor {
             self.tab = Tab::Shader;
             self.changed(true);
         }
+    }
+
+    pub(super) fn apply_lighting_parameters(
+        &mut self,
+        id: &str,
+        params: serde_json::Value,
+    ) -> Result<(), String> {
+        if !self.can_author_engine() {
+            return Err("Lighting choices require complete matching Engine sources.".into());
+        }
+        let graph = self.graph();
+        let index = graph
+            .nodes
+            .iter()
+            .position(|node| {
+                node.id == id && module_engine_vulkan::has_lighting_controls(&node.module)
+            })
+            .ok_or("The stock lighting pass is no longer available.")?;
+        validate_lighting_parameters(graph, index, &params)?;
+        self.graph_mut().nodes[index].params = params;
+        self.changed(true);
+        Ok(())
     }
 
     fn set_custom_shader_template(&mut self, id: &str, raster: bool) {
