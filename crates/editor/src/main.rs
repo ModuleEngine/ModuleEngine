@@ -533,7 +533,7 @@ fn run() -> Result<(), String> {
         Some("--animation-load") => {
             let output = Path::new(args.get(1).ok_or("Provide a new evidence folder")?);
             let count = args.get(2).ok_or("Provide an animated enemy count")?;
-            let mode = args.get(3).ok_or("Provide offscreen or window")?;
+            let mode = args.get(3).ok_or("Provide offscreen, window or micro")?;
             return animation_bench::run_load(output, count, mode);
         }
         #[cfg(feature = "verification")]
