@@ -129,8 +129,100 @@ pub(crate) fn run_load(output: &Path, count: &str, mode: &str) -> Result<(), Str
             let host = module_engine_player::ui::prepare_host(|| new_host(&fixture, true))?;
             module_engine_player::ui::run_benchmark_with_pacing(host, &fixture.output, true)
         }
-        _ => Err("Provide offscreen or window".into()),
+        "micro" => pose_microbenchmark(output, count),
+        _ => Err("Provide offscreen, window or micro".into()),
     }
+}
+
+#[cfg(feature = "mf-hot-path-probe")]
+fn pose_microbenchmark(output: &Path, count: usize) -> Result<(), String> {
+    use module_engine_content::ContentLibrary;
+    use module_engine_core::{Material, Mesh, RenderItem, SceneSnapshot, identity_matrix};
+    use std::hint::black_box;
+
+    let fixture = prepare_with_count(output, count)?;
+    let composition = crate::host::composition_at(&fixture.backend)?;
+    let mut content = ContentLibrary::new(&fixture.output)?;
+    let model = content.load_model(MODEL)?;
+    let clip = model
+        .animation_clips()
+        .iter()
+        .position(|clip| clip.applicable())
+        .ok_or("The pinned Fox has no applicable clip")?;
+    let mut samples = Vec::new();
+    for index in 0..180 {
+        let time = index as f32 / 60.;
+        let mut scene = SceneSnapshot {
+            items: fixture
+                .enemies
+                .iter()
+                .map(|&id| RenderItem {
+                    id,
+                    mesh: Mesh::cube(),
+                    model: identity_matrix(),
+                    color: [255; 4],
+                    material: Material::default(),
+                })
+                .collect(),
+            time,
+            lights: Vec::new(),
+            environment: None,
+        };
+        let reference = || {
+            let started = Instant::now();
+            let mut items = Vec::with_capacity(count);
+            for &id in &fixture.enemies {
+                for primitive in model.sample_clip(clip, time)? {
+                    items.push(RenderItem {
+                        id,
+                        mesh: primitive.mesh,
+                        model: primitive.transform,
+                        color: [255; 4],
+                        material: primitive.material,
+                    });
+                }
+            }
+            Ok::<_, String>((started.elapsed().as_nanos(), items))
+        };
+        let mut batch = || {
+            let started = Instant::now();
+            let animated =
+                content.enrich_animated_items(&mut scene, &composition.animation, |_| {
+                    Some((MODEL, None))
+                })?;
+            let elapsed = started.elapsed().as_nanos();
+            if animated.len() != count {
+                return Err("Pose microbenchmark did not animate all objects".into());
+            }
+            Ok::<_, String>(elapsed)
+        };
+        let (separate_ns, items, batch_ns) = if index % 2 == 0 {
+            let (elapsed, items) = reference()?;
+            (elapsed, items, batch()?)
+        } else {
+            let updated = batch()?;
+            let (elapsed, items) = reference()?;
+            (elapsed, items, updated)
+        };
+        if scene.items != items {
+            return Err(format!("Pose microbenchmark differs at sample {index}"));
+        }
+        black_box(&scene.items);
+        if index >= 30 {
+            samples.push(json!({"separate_ns": separate_ns, "batch_ns": batch_ns}));
+        }
+    }
+    fs::write(
+        fixture.output.join("micro.json"),
+        serde_json::to_vec_pretty(&json!({
+            "enemies": count,
+            "model_sha256": MODEL_SHA256,
+            "warmup": 30,
+            "samples": samples,
+        }))
+        .map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())
 }
 
 fn new_host(fixture: &Fixture, mute_audio: bool) -> Result<module_engine_host::GameHost, String> {

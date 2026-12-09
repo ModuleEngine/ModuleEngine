@@ -52,3 +52,6 @@ foreach ($round in 1..3) {
         }
     }
 }
+foreach ($count in @(20, 50)) {
+    & $editor --animation-load "$Artifacts/micro-$count" $count micro
+}
