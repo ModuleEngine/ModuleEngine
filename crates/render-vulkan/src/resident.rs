@@ -1464,6 +1464,130 @@ mod tests {
     }
 
     #[test]
+    fn posed_layout_reconciles_prefix_order_and_fallback_after_speculation() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        let mut renderer = VulkanRenderer::new().unwrap();
+        if !renderer.capabilities().resident_scene {
+            return;
+        }
+        let graph = default_graph(RenderPath::Forward);
+        let draw = |renderer: &mut VulkanRenderer, source: &mut ResidentScene| {
+            let render = |renderer: &mut VulkanRenderer, input: super::super::SceneInput<'_>| {
+                renderer
+                    .render_scene(
+                        input,
+                        Camera::default(),
+                        96,
+                        64,
+                        &graph,
+                        &BTreeMap::new(),
+                        &RenderOverrides::default(),
+                    )
+                    .unwrap()
+            };
+            let frame = render(renderer, super::super::SceneInput::Retained(&mut *source));
+            let work = renderer.last_frame_work().unwrap();
+            let reference = render(
+                renderer,
+                super::super::SceneInput::Snapshot(source.snapshot().unwrap()),
+            );
+            assert_eq!(frame.rgba, reference.rgba);
+            assert_eq!(frame.stats, reference.stats);
+            work
+        };
+        let mut snapshot = ObjectsWorld::demo().snapshot();
+        snapshot.items.truncate(2);
+        let mut a = snapshot.items[0].clone();
+        let id = a.id;
+        let mut b = a.clone();
+        b.mesh.triangles.pop().unwrap();
+        b.model[0][3] += 0.75;
+        snapshot.items.insert(1, b.clone());
+        let mut source = ResidentScene::default();
+        source.set_deformed_objects(&[id].into());
+        let reset = |source: &mut ResidentScene, revision, snapshot| {
+            source
+                .apply(SceneUpdate::Reset { revision, snapshot })
+                .unwrap();
+        };
+        reset(&mut source, 0, snapshot.clone());
+        assert!(draw(&mut renderer, &mut source).resident_scene);
+        let layout_first =
+            |renderer: &VulkanRenderer| renderer.gpu_scene.posed_layouts.as_ref().unwrap()[0].first;
+        let first = layout_first(&renderer);
+        let mut added = snapshot.items[2].clone();
+        added.id = snapshot.items.iter().map(|item| item.id).max().unwrap() + 1;
+        added.mesh.vertices[0][0] += 0.125;
+        source
+            .apply(SceneUpdate::Delta {
+                base: 0,
+                revision: 1,
+                time: 0.,
+                lights: &[],
+                environment: None,
+                changes: &[SceneChange {
+                    id: added.id,
+                    kind: SceneChangeKind::Spawned,
+                    items: std::slice::from_ref(&added),
+                }],
+            })
+            .unwrap();
+        let speculative = renderer
+            .gpu_scene
+            .prepare(&renderer, &source)
+            .unwrap()
+            .unwrap();
+        assert!(!speculative.reused_pose_layout);
+        assert!(speculative.posed_layouts.as_ref().unwrap()[0].first > first);
+        drop(speculative);
+        assert_eq!(layout_first(&renderer), first);
+        let work = draw(&mut renderer, &mut source);
+        assert!(work.resident_scene && work.deformed_index_pack_rows > 0);
+        assert!(layout_first(&renderer) > first);
+        let edit = |source: &mut ResidentScene, revision, items| {
+            source
+                .apply(SceneUpdate::Delta {
+                    base: revision - 1,
+                    revision,
+                    time: 0.,
+                    lights: &[],
+                    environment: None,
+                    changes: &[SceneChange {
+                        id,
+                        kind: SceneChangeKind::Edited {
+                            moved: true,
+                            material_changed: false,
+                            mesh_changed: true,
+                        },
+                        items,
+                    }],
+                })
+                .unwrap();
+        };
+        a.mesh.vertices[0][1] += 0.25;
+        edit(&mut source, 2, &[a.clone(), b.clone()]);
+        assert_eq!(draw(&mut renderer, &mut source).deformed_index_pack_rows, 0);
+
+        let mut replacement = source.snapshot().unwrap().clone();
+        replacement.items.swap(0, 1);
+        reset(&mut source, 3, replacement);
+        let work = draw(&mut renderer, &mut source);
+        assert!(work.resident_scene && work.deformed_index_pack_rows > 0);
+        assert_eq!(
+            renderer.gpu_scene.posed_layouts.as_ref().unwrap()[0].count as usize,
+            b.mesh.triangles.len() * 3
+        );
+
+        let mut unsafe_model = a.clone();
+        unsafe_model.model[0][3] = f32::MAX;
+        edit(&mut source, 4, &[b.clone(), unsafe_model]);
+        assert!(!draw(&mut renderer, &mut source).resident_scene);
+        edit(&mut source, 5, &[b, a]);
+        let work = draw(&mut renderer, &mut source);
+        assert!(work.resident_scene && work.deformed_index_pack_rows > 0);
+    }
+
+    #[test]
     fn ordered_edits_keep_unrelated_gpu_rows_and_images() {
         crate::requires_capabilities!(Vulkan, Dxc);
         let mut renderer = VulkanRenderer::new().unwrap();
