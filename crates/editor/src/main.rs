@@ -132,6 +132,7 @@ fn main() {
     let validation = if std::env::args().any(|arg| {
         (cfg!(feature = "bench") && arg == "--bench-scene")
             || (cfg!(feature = "verification") && arg == "--legacy-verify-check")
+            || (cfg!(feature = "mf-hot-path-probe") && arg == "--animation-load")
     }) {
         let errors = module_engine_vulkan::validation_error_count();
         if errors == 0 {
@@ -196,6 +197,12 @@ fn run() -> Result<(), String> {
         return Err(format!(
             "{command} requires an Editor built with --features verification"
         ));
+    }
+    #[cfg(not(feature = "mf-hot-path-probe"))]
+    if args.first().is_some_and(|arg| arg == "--animation-load") {
+        return Err(
+            "--animation-load requires an Editor built with --features mf-hot-path-probe".into(),
+        );
     }
     #[cfg(feature = "verification")]
     let mut args = args;
@@ -521,6 +528,13 @@ fn run() -> Result<(), String> {
             let workload = args.get(2).ok_or("Provide a workload")?;
             let mode = args.get(3).ok_or("Provide a probe mode")?;
             return hot_path_bench::run(output, workload, mode);
+        }
+        #[cfg(feature = "mf-hot-path-probe")]
+        Some("--animation-load") => {
+            let output = Path::new(args.get(1).ok_or("Provide a new evidence folder")?);
+            let count = args.get(2).ok_or("Provide an animated enemy count")?;
+            let mode = args.get(3).ok_or("Provide offscreen or window")?;
+            return animation_bench::run_load(output, count, mode);
         }
         #[cfg(feature = "verification")]
         Some("--animation-contract-check") => {
