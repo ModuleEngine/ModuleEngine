@@ -68,7 +68,7 @@
     "crates/editor/build.rs": "ea53136d9643fa9392ab8691069fbf94b85ee899c7cdd816b0b3553f12fe5a6f",
     "crates/editor/examples/desktop_presentation_probe.rs": "7a09c2f31ef94ef91d029dfb941ccbe9311f167f737d76c29bb0a2d9a76c21e3",
     "crates/editor/src/activity.rs": "2ffdc2c035623dbc21ee91206be37adaf2895990e0322b9d8f7783a204808ab3",
-    "crates/editor/src/animation_bench.rs": "34e8f1b5bd5a169ea579294774547f61da0fcfc3bc53c47d652e2f7944c96686",
+    "crates/editor/src/animation_bench.rs": "d6118927eae97d130a260850855fcd560102ad509cb5244abde8f34547108d0b",
     "crates/editor/src/animation_verification.rs": "d959137206c398b7d753498f0e23102bded88ffb7aeb0f1fece876f8dffe3ab2",
     "crates/editor/src/app.rs": "30a4cf34acf3efb677649e33e54cfa0e3b4a31d1d1677341de65699fcb1aca77",
     "crates/editor/src/app_icon.rs": "214fa9373f27c33ab68072b43dca5f06d40815b6494bfd3d0148641e1b0dd406",

@@ -126,7 +126,7 @@ pub(crate) fn run_load(output: &Path, count: &str, mode: &str) -> Result<(), Str
             let fixture = prepare_with_count(output, count)?;
             let bytes = serde_json::to_vec_pretty(&fixture.document).map_err(|e| e.to_string())?;
             fs::write(fixture.output.join("fixture.json"), bytes).map_err(|e| e.to_string())?;
-            let host = new_host(&fixture, true)?;
+            let host = module_engine_player::ui::prepare_host(|| new_host(&fixture, true))?;
             module_engine_player::ui::run_benchmark_with_pacing(host, &fixture.output, true)
         }
         _ => Err("Provide offscreen or window".into()),
