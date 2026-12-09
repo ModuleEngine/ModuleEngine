@@ -1089,6 +1089,12 @@ fn update(ctx: &mut ScriptContext) {
 }
 "#
     .replace("PLAYER", &player.to_string());
+    let combat = module_engine_arpg::manifest::COMBAT
+        .required_instance(&game.execution)
+        .unwrap()
+        .2
+        .id
+        .clone();
     document
         .custom_sources
         .insert("game-controller".into(), source.clone());
@@ -1107,12 +1113,38 @@ fn update(ctx: &mut ScriptContext) {
                 .unwrap(),
         )
     };
+    let comparable_snapshot = |host: &GameHost| {
+        let (mut game, mut systems, events, script) = snapshot(host);
+        // Independently created worlds have different process-local lifetimes.
+        // Compare the stable ID each token belongs to, validating that binding first.
+        let normalize = |rows: &mut Value| {
+            for (id, row) in rows.as_object_mut().unwrap() {
+                if let Some(token) = row["lifetime"].as_u64() {
+                    let id = id.parse::<u64>().unwrap();
+                    assert_eq!(host.session.state().world.lifetime(id), Some(token));
+                    row["lifetime"] = json!(id);
+                }
+            }
+        };
+        normalize(&mut game["module_data"][module_engine_arpg::FRAME_KEY]["intentions"]);
+        normalize(systems.get_mut(&combat).unwrap());
+        (game, systems, events, script)
+    };
     for host in [&mut full, &mut compact] {
         host.services.set_enabled(false);
         assert_eq!(step(host, 1. / 60.).unwrap(), 1);
     }
-    let selective_source =
-        format!("// module-engine-inputs: {{\"components\":[\"health\"]}}\n{source}");
+    let selective_source = format!(
+        "// module-engine-inputs: {{\"components\":[\"health\"]}}\n{}",
+        source.replace(
+            "fn update(ctx: &mut ScriptContext) {",
+            &format!(
+                "fn update(ctx: &mut ScriptContext) {{
+    assert!(!ctx.world_queries_available && ctx.objects.is_empty() && ctx.references.is_empty());
+    assert!(ctx.component_property({player}, \"actor\", \"team\").is_none());"
+            ),
+        ),
+    );
     let compiler = ScriptCompiler::new(root.clone(), root.join(".work/game-scripts"));
     let candidate = compiler.compile(&selective_source).unwrap();
     assert!(
@@ -1125,7 +1157,7 @@ fn update(ctx: &mut ScriptContext) {
     compact
         .apply_candidate("game-controller", candidate, false)
         .unwrap();
-    assert_eq!(snapshot(&full), snapshot(&compact));
+    assert_eq!(comparable_snapshot(&full), comparable_snapshot(&compact));
 
     for host in [&mut full, &mut compact] {
         assert_eq!(step(host, 1. / 60.).unwrap(), 1);
@@ -1137,7 +1169,7 @@ fn update(ctx: &mut ScriptContext) {
         );
         assert!(snapshot(host).3["health"].as_f64().unwrap() > 0.);
     }
-    assert_eq!(snapshot(&full), snapshot(&compact));
+    assert_eq!(comparable_snapshot(&full), comparable_snapshot(&compact));
 
     for host in [&mut full, &mut compact] {
         let slot = host.slots["game-controller"].clone();
@@ -1156,5 +1188,5 @@ fn update(ctx: &mut ScriptContext) {
         slot.lock().unwrap().migrate_state(state).unwrap();
         assert_eq!(step(host, 0.).unwrap(), 1);
     }
-    assert_eq!(snapshot(&full), snapshot(&compact));
+    assert_eq!(comparable_snapshot(&full), comparable_snapshot(&compact));
 }
