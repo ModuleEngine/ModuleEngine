@@ -1,7 +1,7 @@
 //! Compiled Rust Custom workers exchanging owned, serialized command packets.
 //! Worker processes isolate failure from the editor; they are not a security sandbox.
 
-use module_engine_core::{ControlCommand, ScriptContext, SdkIdentity};
+use module_engine_core::{ControlCommand, ScriptContext, ScriptWorldInputs, SdkIdentity};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -342,6 +342,7 @@ impl ScriptCompiler {
             return Err(ScriptError::Compile("source exceeds 1 MiB".into()));
         }
         let state_declaration = StateDeclaration::from_source(source)?;
+        let world_inputs = persistent::script_world_inputs(source)?;
         let root = self.project_root.canonicalize().map_err(|e| {
             ScriptError::Setup(format!(
                 "Cannot resolve script SDK root {}: {e}",
@@ -710,6 +711,7 @@ impl ScriptCompiler {
                 worker_lock,
                 dependency_versions,
                 state_declaration: state_declaration.clone(),
+                world_inputs,
                 instance: persistent::new_instance(&state_declaration),
                 sdk_identity: linked_sdk,
                 _artifacts: Some(artifacts.clone()),
@@ -985,6 +987,7 @@ pub struct CompiledScript {
     worker_lock: PathBuf,
     dependency_versions: Vec<(String, String)>,
     state_declaration: StateDeclaration,
+    world_inputs: Option<ScriptWorldInputs>,
     instance: std::sync::Arc<std::sync::Mutex<persistent::ScriptInstance>>,
     sdk_identity: SdkIdentity,
     // Struct fields drop in declaration order: the instance (and its child)
@@ -2090,6 +2093,7 @@ mod tests {
             worker_lock: PathBuf::new(),
             dependency_versions: vec![],
             state_declaration: declaration.clone(),
+            world_inputs: persistent::script_world_inputs(source).unwrap(),
             instance: persistent::new_instance(&declaration),
             sdk_identity,
             _artifacts: None,
@@ -2434,8 +2438,17 @@ fn update(ctx: &mut ScriptContext) {
         assert_eq!(active.state().unwrap()["count"], 2);
         assert_eq!(active.sdk_identity(), &SdkIdentity::current());
 
-        let edited = source.replace("unwrap() + 1", "unwrap() + 2");
+        let edited = format!(
+            "// module-engine-inputs: {{\"objects\":true}}\n{}",
+            source.replace("unwrap() + 1", "unwrap() + 2")
+        );
         let candidate = compiler.compile(&edited).unwrap();
+        assert!(active.world_inputs().is_none());
+        assert!(candidate.world_inputs().unwrap().objects);
+        assert_eq!(
+            candidate.fork_instance().world_inputs(),
+            candidate.world_inputs()
+        );
         candidate.inherit_state_from(&active).unwrap();
         assert_eq!(candidate.state().unwrap()["count"], 2);
         let tick = candidate.tick(&context, Duration::from_secs(2)).unwrap();
@@ -2530,6 +2543,7 @@ fn update(ctx: &mut ScriptContext) {
         let loaded =
             CompiledScript::load_precompiled(&destination.join("script.json"), &relocated).unwrap();
         assert!(loaded.worker_lock().as_os_str().is_empty());
+        assert_eq!(loaded.world_inputs(), candidate.world_inputs());
         assert_eq!(loaded.state().unwrap()["count"], 0);
         let standalone = loaded.tick(&context, Duration::from_secs(2)).unwrap();
         assert_eq!(standalone.state["count"], 2);

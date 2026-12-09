@@ -1056,3 +1056,105 @@ fn update(ctx: &mut ScriptContext) {
     assert!(assets.starts_with(allowed));
     std::fs::remove_dir_all(assets).unwrap();
 }
+
+#[test]
+fn declared_custom_inputs_keep_ecs_reads_commands_and_rollback_equivalent() {
+    module_engine_script::requires_offline_sdk!();
+    module_engine_vulkan::requires_capabilities!(Vulkan, Dxc);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let mut document = demo_document();
+    let game = document.game.as_ref().unwrap();
+    let player = game.scenes[&game.entry_scene]
+        .objects
+        .iter()
+        .find(|entity| entity.components.contains_key("player"))
+        .unwrap()
+        .object
+        .id;
+    let source = r#"// module-engine-state: {"schema":"inputs.v1","initial":{"ticks":0,"mode":"ok","health":0.0}}
+fn update(ctx: &mut ScriptContext) {
+    let health = ctx.component_property(PLAYER, "health", "current").unwrap().as_f64().unwrap();
+    ctx.state["ticks"] = serde_json::json!(ctx.state["ticks"].as_u64().unwrap() + 1);
+    ctx.state["health"] = serde_json::json!(health);
+    ctx.emit_event(serde_json::json!({"input-parity":health}));
+    ctx.set_color(PLAYER, [250, 180, 75, 255]);
+    match ctx.state["mode"].as_str().unwrap() {
+        "missing" => ctx.set_position(u64::MAX, [0.0, 0.0, 0.0]),
+        "forbidden" => ctx.set_render_parameter("unexposed", "secret", 0.0),
+        _ => {}
+    }
+}
+"#
+    .replace("PLAYER", &player.to_string());
+    document
+        .custom_sources
+        .insert("game-controller".into(), source.clone());
+    let mut full = new_host(document.clone(), &root, Some(&root), WorldKind::Ecs).unwrap();
+    let mut compact = new_host(document, &root, Some(&root), WorldKind::Ecs).unwrap();
+    let step = |host: &mut GameHost, dt| host.step_budget(dt, &GameInput::default(), 1);
+    let snapshot = |host: &GameHost| {
+        (
+            serde_json::to_value(host.session.state()).unwrap(),
+            host.session.system_states(),
+            host.session.events().to_vec(),
+            host.slots["game-controller"]
+                .lock()
+                .unwrap()
+                .state()
+                .unwrap(),
+        )
+    };
+    for host in [&mut full, &mut compact] {
+        host.services.set_enabled(false);
+        assert_eq!(step(host, 1. / 60.).unwrap(), 1);
+    }
+    let selective_source =
+        format!("// module-engine-inputs: {{\"components\":[\"health\"]}}\n{source}");
+    let compiler = ScriptCompiler::new(root.clone(), root.join(".work/game-scripts"));
+    let candidate = compiler.compile(&selective_source).unwrap();
+    assert!(
+        compiler
+            .compile(
+                "// module-engine-inputs: {\"typo\":true}\nfn update(_: &mut ScriptContext) {}"
+            )
+            .is_err()
+    );
+    compact
+        .apply_candidate("game-controller", candidate, false)
+        .unwrap();
+    assert_eq!(snapshot(&full), snapshot(&compact));
+
+    for host in [&mut full, &mut compact] {
+        assert_eq!(step(host, 1. / 60.).unwrap(), 1);
+        assert!(
+            host.session
+                .events()
+                .iter()
+                .any(|event| event.name == "input-parity")
+        );
+        assert!(snapshot(host).3["health"].as_f64().unwrap() > 0.);
+    }
+    assert_eq!(snapshot(&full), snapshot(&compact));
+
+    for host in [&mut full, &mut compact] {
+        let slot = host.slots["game-controller"].clone();
+        for mode in ["missing", "forbidden"] {
+            let mut state = slot.lock().unwrap().state().unwrap();
+            state["mode"] = json!(mode);
+            slot.lock().unwrap().migrate_state(state).unwrap();
+            let before = snapshot(host);
+            let dt = if mode == "missing" { 1. / 60. } else { 0. };
+            assert!(step(host, dt).is_err(), "accepted {mode} command");
+            assert_eq!(snapshot(host), before);
+            assert!(slot.lock().unwrap().worker_process_id().unwrap().is_none());
+        }
+        let mut state = slot.lock().unwrap().state().unwrap();
+        state["mode"] = json!("ok");
+        slot.lock().unwrap().migrate_state(state).unwrap();
+        assert_eq!(step(host, 0.).unwrap(), 1);
+    }
+    assert_eq!(snapshot(&full), snapshot(&compact));
+}
