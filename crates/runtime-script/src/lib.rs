@@ -199,6 +199,10 @@ enum WorkerBuild {
     Export,
 }
 
+// Keep the development profile's assertions and overflow checks while
+// optimizing the worker and its runtime dependencies.
+const WORKER_DEV_PROFILE: &str = "\n[profile.dev]\nopt-level = 1\n";
+
 impl ScriptCompiler {
     pub fn new(project_root: PathBuf, work_dir: PathBuf) -> Self {
         let explicit_cargo = std::env::var_os("CARGO").map(PathBuf::from);
@@ -447,7 +451,7 @@ impl ScriptCompiler {
                 }
             };
             let manifest = format!(
-                "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n{workspace_exclusions}\n[dependencies]\nmodule-engine-core = {{ path = {core_path} }}\nserde_json = \"={json_version}\"\n"
+                "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n{workspace_exclusions}\n[dependencies]\nmodule-engine-core = {{ path = {core_path} }}\nserde_json = \"={json_version}\"\n{WORKER_DEV_PROFILE}"
             );
             fs::write(&manifest_path, manifest).map_err(|e| ScriptError::Setup(e.to_string()))?;
             let worker_lock = directory.join("Cargo.lock");
@@ -2355,6 +2359,8 @@ fn update(ctx: &mut ScriptContext) {
         let work = artifacts.path().to_path_buf();
         let compiler = ScriptCompiler::new(root.clone(), work.clone());
         let source = r#"// module-engine-state: {"schema":"counter.v1","initial":{"count":0,"asset":""}}
+#[cfg(not(debug_assertions))]
+compile_error!("The stock Custom worker preserves development assertions");
 fn update(ctx: &mut ScriptContext) {
     let count = ctx.state["count"].as_u64().unwrap() + 1;
     ctx.state["count"] = serde_json::json!(count);
