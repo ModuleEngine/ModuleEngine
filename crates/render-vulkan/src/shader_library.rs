@@ -1,5 +1,8 @@
 //! Built-in shader sources and entry points shared by Vulkan and Player export.
 
+use crate::graph::LightingModel;
+use std::sync::LazyLock;
+
 macro_rules! asset {
     ($file:literal) => {
         include_str!(concat!("../../../assets/gpu/", $file))
@@ -54,7 +57,26 @@ pub(crate) const SHADOW_PREAMBLE: &str = concat!(
     "#define MODULE_ENGINE_SHADOW_ATLAS 1\n",
     asset!("shadow_surface.hlsli")
 );
-pub(crate) const SURFACE_LIBRARY: &str = asset!("surface_material.hlsli");
+pub(crate) fn surface_library(model: LightingModel) -> &'static str {
+    const STOCK: &str = asset!("surface_material.hlsli");
+    // Older sealed packages and authored includes both use the original header
+    // bytes. Assemble the opt-in alternative without mutating that asset.
+    static LAMBERT: LazyLock<String> = LazyLock::new(|| {
+        const FOLLOWING_FUNCTION: &str = "\nfloat3 ambientSurface(";
+        let (material, brdf_and_lighting) = STOCK
+            .split_once("\nfloat3 punctualBrdf(")
+            .expect("Missing stock punctual BRDF");
+        let (_, lighting) = brdf_and_lighting
+            .split_once(FOLLOWING_FUNCTION)
+            .expect("Missing stock ambient surface");
+        let brdf = asset!("surface_brdf_lambert.hlsli");
+        format!("{material}{brdf}{FOLLOWING_FUNCTION}{lighting}")
+    });
+    match model {
+        LightingModel::Ggx => STOCK,
+        LightingModel::Lambert => &LAMBERT,
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Shader<'a> {

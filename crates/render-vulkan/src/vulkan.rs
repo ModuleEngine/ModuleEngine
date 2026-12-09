@@ -2866,7 +2866,11 @@ impl VulkanRenderer {
         };
         let light_camera = geometry::camera_constants(camera, width, height);
         let shadow_plan = if clustered && want_shadows {
-            Some(shadow_projection::Plan::new(&scene.lights, &light_camera)?)
+            Some(shadow_projection::Plan::new(
+                &scene.lights,
+                &light_camera,
+                plan.shadow_policy,
+            )?)
         } else {
             None
         };
@@ -6169,6 +6173,7 @@ impl StateResource {
 fn pipeline_key(pass: &Pass) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     pass.role().hash(&mut h);
+    pass.lighting_model.hash(&mut h);
     if let Some(state) = pass.state() {
         state.hash(&mut h);
     }

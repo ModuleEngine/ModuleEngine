@@ -317,9 +317,18 @@ snapshot and the exported Player consume the same committed light records.
 Direct ECS snapshots skip invalid light records and use the legacy geometry
 presentation when none of their light records are valid.
 
-Stock Forward, the paired G-buffer and Deferred route, and the stock transparent
-pass use one GGX BRDF and punctual attenuation. With no `light` attachments,
-existing scenes keep their default lighting. Cluster compute assigns local
+Stock Forward, the paired G-buffer and Deferred route, and their transparent
+passes default to GGX for direct surface lighting. In the lighting pass
+inspector, the Engine author can set `lighting_model` to `lambert` to use
+the material's diffuse Lambert term for direct light. Deferred needs all three
+G-buffer inputs from the same stock producer for Lambert. The generated
+transparent pass inherits the model. Ambient/environment lighting, punctual
+attenuation and the legacy unlit-material fallback keep their existing behavior.
+The selection is saved in the Engine graph and used to choose shader variants
+on render and export. Existing graphs with no selection keep their original
+shader keys, including already sealed Player shaders.
+
+Cluster compute assigns local
 lights to 64×64 pixel tiles and 16 logarithmic camera-depth slices using
 conservative sphere intersections. Directional lights are global. Each
 cluster uses a bitset over the complete local light list. The current stock
@@ -350,7 +359,15 @@ light, with overlap blending and 3×3 percentage-closer filtering. The
 4096×4096 D32 atlas reserves 48 local 512×512 tiles. A point light occupies six
 tiles, and a spot occupies one. An oversubscribed atlas or second shadowed
 directional light returns an explicit error. The directional shadow distance
-is 80 world units, with a fade at the far end.
+is 80 world units, with a fade at the far end. The Engine author can choose
+`shadow_policy: "short_range"` in a stock lighting pass inspector for a range
+of 24 world units. This changes directional projections and their fade.
+Point and spot shadow maps keep their existing behavior. The graph shares
+one atlas policy, so omitted values follow an explicit selection on another
+lighting pass, and contradictory explicit selections are rejected. With no
+explicit selection, or with `shadow_policy: "standard"`, the standard range
+is used. The policy operates on the CPU and uses the existing sealed shadow
+shaders. Individual lights still opt into shadows through `light_shadows`.
 
 Opaque and alpha-masked cast geometry write the atlas. Alpha-blended surfaces
 receive shadows through the same lighting function as stock Forward and

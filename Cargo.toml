@@ -42,6 +42,7 @@ shared = [
     "assets/gpu/shadow_depth.hlsl",
     "assets/gpu/shadow_surface.hlsli",
     "assets/gpu/ssao.hlsl",
+    "assets/gpu/surface_brdf_lambert.hlsli",
     "assets/gpu/surface_material.hlsli",
     "assets/gpu/tonemap.hlsl",
     "engine-sdk.json",
