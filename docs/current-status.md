@@ -45,9 +45,9 @@ Editor and Player use the shared Vulkan shell. The root and detached windows pre
 - **Vulkan shaders.** Runtime pipeline preparation and Player export use the same stock sources and fixed entry points. Export derives shader variants from prepared passes. The versioned SPIR-V key is stable across compatible Rust builds. [Shader cache and sealed Player](gpu-hlsl.md#заранее-скомпилированный-player-и-кеши).
 - **Delivery.** Installed renderers declare the shader cache, baked textures and tools used in export. Host resolves the installed `script.runtime@1` provider for scheduled Custom, Player packages the selected workers, and the Windows Release Editor shipped in Team uses reproducible linking. Player uses built game logic and SPIR-V. Crate Garden has ten levels and a Windows acceptance record on the reference machine. Two Arenas is the technical ARPG example. See the [Crate Garden receipt](archive/g1-verification-20261101.md), [game authoring](editor-game.md) and [Player](player.md). New interactive and exported Custom workers use Cargo dev with `opt-level = 1` by default. On Windows, Custom program reuse checks the default Cargo configuration under an absolute user profile. [Custom program store](custom-program-store.md)
 
-<a id="открыто-и-не-подтверждено"></a>
-
 A [scheduled Custom Rust Update](custom-rust.md#ecs-inputs-for-scheduled-rust-update) can declare the ECS inputs it reads. Existing sources without a declaration receive the full ECS view.
+
+<a id="открыто-и-не-подтверждено"></a>
 
 ## Open and unconfirmed
 
