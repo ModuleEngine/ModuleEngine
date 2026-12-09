@@ -89,8 +89,6 @@ Parameters and enabled remain in RenderOverrides; clear/copy apply to one frame.
 
 In Team, only the preauthorized gameplay Update source is editable; scalar speed and shaders belong to the frozen Engine. Text may be erroneous and saved for repair, but the key set and bindings do not change.
 
-<a id="script-settings-menu"></a>
-
 ### ECS inputs for scheduled Rust Update
 
 An existing source without an input declaration receives the full ECS view of local objects, named references, and active registered components. A source can request a subset with one leading line comment before Rust code or attributes.
@@ -102,6 +100,8 @@ An existing source without an input declaration receives the full ECS view of lo
 The declaration is a JSON object. Omitted booleans are false and an omitted component list is empty. Use `{}` for a scheduled script that does not read ECS data. Component IDs are exact and only active registered schemas are included. An omitted `objects` field gives `objects=[]` and `world_queries_available=false`. References and component properties are independent and can still be read by stable object ID when requested.
 
 GameHost uses the declaration from the accepted program, including after Apply Rust and in an exported Player. Invalid metadata rejects the candidate. The legacy render-only Update and Speed paths keep their existing input behavior. Time, actions, events, state, asset paths, parameters, settings and available physics queries keep their existing behavior. Commands still go through the host's existing permission and transaction checks against the authoritative world.
+
+<a id="script-settings-menu"></a>
 
 ## Settings and author-owned game menus
 
