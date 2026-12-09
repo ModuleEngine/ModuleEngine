@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 #[derive(Resource)]
-pub(crate) struct NativeTickValue<T: Send + Sync + 'static>(pub T);
+pub(crate) struct NativeTickValue<T: Send + Sync + 'static>(pub(crate) T);
 
 type Conversion = Arc<dyn Fn(&mut GameState, &mut World) -> Result<(), String> + Send + Sync>;
 type NativeValidation = Arc<dyn Fn(&World) -> Result<(), String> + Send + Sync>;
