@@ -68,6 +68,24 @@ The MF-3b.1 probe reuses this fixture and separates fixed-tick JSON access
 from presentation. Its receipt records the timing calibration and the case
 with deterministic combat input. [MF-3b.1 measurements](evidence/mf-3b.1/README.md)
 
+### MF-3.5 paired animation load
+
+Submit `mf35-animation-load` through the Windows queue from the measurement
+commit and the candidate. The Release route uses the same pinned Fox scenes
+with 20 and 50 live enemies. It retains the original offscreen schedule and
+measures three native Player-window runs per size separately. The native runs
+require Immediate, uncapped presentation and new game frames drawn to the
+window while simulation advances. The test audio service runs with zero master
+gain. Both sides use the same profiling settings.
+
+Keep `build.json`, `load.json`, `native-frame-report.json` and the fixed-time
+offscreen PNGs. Compare frame intervals only within the same route. Report CPU
+extraction, recording and submission separately from the GPU graph and from
+the interval between distinct game frames at `queue_present`. The CPU
+microbenchmark compares the batched content path with separately sampling the
+same clip for each object and checks the resulting drawables. It excludes
+rendering and simulation.
+
 <a id="r22-material-checks"></a>
 
 ## R2.2 material checks

@@ -502,8 +502,12 @@
     "timeout_seconds": 7200,
     "interactive": true,
     "render": "window",
-    "artifacts": ["build.json", "ModuleEngine.exe", "offscreen-20/load.json", "offscreen-50/load.json", "window-20-3/native-frame-report.json", "window-50-3/native-frame-report.json"],
-    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf35-animation-load.ps1", "-Artifacts", "{artifacts}"]]
+    "artifacts": ["build.json", "ModuleEngine.exe", "offscreen-20/load.json", "offscreen-50/load.json", "window-20-3/native-frame-report.json", "window-50-3/native-frame-report.json", "micro-20/micro.json", "micro-50/micro.json"],
+    "steps": [
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf35-animation-load.ps1", "-Artifacts", "{artifacts}"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-content", "--lib", "shared_pose_preserves_per_owner_transforms_and_distinct_settings"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-host", "--lib", "render_extraction_tests::", "--", "--nocapture", "--test-threads=1"]
+    ]
   },
   "mf-animation-window": {
     "group": "gpu",
