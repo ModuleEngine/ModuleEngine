@@ -3156,32 +3156,32 @@ impl Editor {
         Some(key)
     }
     fn apply_node_parameters(&mut self, key: &[String]) -> Result<bool, String> {
-        fn find<'a>(
-            graph: &'a mut Graph,
-            key: &[String],
-        ) -> Option<&'a mut module_engine_core::Node> {
+        fn find<'a>(graph: &'a mut Graph, key: &[String]) -> Option<(&'a mut Graph, usize)> {
             let (first, rest) = key.split_first()?;
-            let node = graph.nodes.iter_mut().find(|n| &n.id == first)?;
+            let index = graph.nodes.iter().position(|node| &node.id == first)?;
             if rest.is_empty() {
-                Some(node)
+                Some((graph, index))
             } else {
-                find(node.subgraph.as_deref_mut()?, rest)
+                find(graph.nodes[index].subgraph.as_deref_mut()?, rest)
             }
         }
         if !self.can_author_engine() {
             return Err("Engine authoring requires complete matching sources.".into());
         }
-        let node = find(&mut self.document.root, key).ok_or(
+        let (graph, index) = find(&mut self.document.root, key).ok_or(
             "The draft's module instance is no longer available. Discard the draft explicitly.",
         )?;
+        let node = &graph.nodes[index];
         let Some(candidate) = self
             .node_drafts
             .candidate(key, &node.module, &node.params)?
         else {
             return Ok(false);
         };
+        validate_lighting_parameters(graph, index, &candidate)?;
         self.flush_history();
-        find(&mut self.document.root, key).unwrap().params = candidate;
+        let (graph, index) = find(&mut self.document.root, key).unwrap();
+        graph.nodes[index].params = candidate;
         self.node_drafts.discard(key);
         self.changed(true);
         self.flush_history();
@@ -3381,6 +3381,30 @@ fn active_vulkan_node(document: &GraphDocument) -> Option<&module_engine_core::N
     active_renderer_node(document).filter(|node| node.module == "render.vulkan")
 }
 
+fn validate_lighting_parameters(
+    graph: &Graph,
+    index: usize,
+    params: &serde_json::Value,
+) -> Result<(), String> {
+    let node = &graph.nodes[index];
+    if !module_engine_vulkan::has_lighting_controls(&node.module) {
+        return Ok(());
+    }
+    if !params.is_null() && !params.is_object() {
+        return Err(format!("GPU pass {}: params must be an object", node.id));
+    }
+    if ["lighting_model", "shadow_policy"]
+        .iter()
+        .any(|name| params.get(*name) != node.params.get(*name))
+    {
+        let mut candidate = graph.clone();
+        candidate.nodes[index].params = params.clone();
+        module_engine_vulkan::RenderGraphValidator::new(&candidate)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 fn registered_vulkan_renderer<'a>(
     document: &'a GraphDocument,
     registry: &ModuleRegistry,
@@ -3526,6 +3550,98 @@ mod tests {
             sources.path()
         );
         (sources, editor)
+    }
+
+    #[test]
+    fn lighting_choices_are_validated_before_editor_save() {
+        let mut document = native_test_document();
+        let index = document
+            .root
+            .nodes
+            .iter()
+            .position(|node| node.module == "render.vulkan")
+            .unwrap();
+        let mut graph =
+            module_engine_vulkan::default_graph(module_engine_vulkan::RenderPath::Forward);
+        let first = graph
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == "geometry")
+            .unwrap();
+        first.params["shadow_policy"] = serde_json::json!("standard");
+        let mut second = first.clone();
+        second.id = "second-lighting".into();
+        second.params = serde_json::json!({});
+        graph.nodes.push(second);
+        graph.edges.push(module_engine_core::make_edge(
+            "scene",
+            "value",
+            "second-lighting",
+            "scene",
+        ));
+        for edge in &mut graph.edges {
+            if edge.from_node == "geometry"
+                && matches!(edge.from_port.as_str(), "normals" | "depth")
+            {
+                edge.from_node = "second-lighting".into();
+            }
+        }
+        document.root.nodes[index].subgraph = Some(Box::new(graph));
+        let (fixture, mut editor) = isolated_editor(document);
+        editor.authoring_intent = true;
+        editor.graph_path = vec![index];
+        assert!(editor.save(), "{}", editor.status);
+        let path = fixture.path().join("unused.json");
+        let saved = std::fs::read(&path).unwrap();
+        let accepted = editor.document.clone();
+
+        let error = editor
+            .apply_lighting_parameters(
+                "second-lighting",
+                serde_json::json!({"shadow_policy": "short_range"}),
+            )
+            .unwrap_err();
+        assert!(error.contains("shadow_policy conflicts"), "{error}");
+        let key = editor.node_draft_key("second-lighting").unwrap();
+        for (draft, diagnostic) in [
+            (
+                r#"{"shadow_policy":"short_range"}"#,
+                "shadow_policy conflicts",
+            ),
+            ("[]", "params must be an object"),
+        ] {
+            editor.node_drafts.update(
+                key.clone(),
+                "gpu.forward",
+                &serde_json::json!({}),
+                draft.into(),
+            );
+            let error = editor.apply_node_parameters(&key).unwrap_err();
+            assert!(error.contains(diagnostic), "{error}");
+            assert!(editor.node_drafts.has_pending());
+        }
+        editor.node_drafts.discard(&key);
+        assert_eq!(editor.document, accepted);
+        assert!(editor.save(), "{}", editor.status);
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+
+        editor
+            .apply_lighting_parameters(
+                "second-lighting",
+                serde_json::json!({"lighting_model": "lambert"}),
+            )
+            .unwrap();
+        assert!(editor.save(), "{}", editor.status);
+        let reopened = project::read(&path).unwrap();
+        let selected = reopened.root.nodes[index]
+            .subgraph
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|node| node.id == "second-lighting")
+            .unwrap();
+        assert_eq!(selected.params["lighting_model"], "lambert");
     }
 
     #[test]

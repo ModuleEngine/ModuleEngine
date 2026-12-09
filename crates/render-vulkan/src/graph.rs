@@ -1,7 +1,7 @@
 use crate::VulkanError;
 use crate::shader_library::{FORWARD_VERTEX, FULLSCREEN_VERTEX, Shader, Source};
-use module_engine_core::{Graph, ModuleDescriptor, PortDescriptor, make_edge, make_node};
-use serde::{Deserialize, Serialize};
+use module_engine_core::{Graph, ModuleDescriptor, Node, PortDescriptor, make_edge, make_node};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -87,6 +87,28 @@ pub(crate) enum PassRole {
     EnvironmentBackground,
 }
 
+impl PassRole {
+    fn authored_lighting(self) -> bool {
+        matches!(self, Self::ForwardLighting | Self::DeferredLighting)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LightingModel {
+    #[default]
+    Ggx,
+    Lambert,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ShadowPolicy {
+    #[default]
+    Standard,
+    ShortRange,
+}
+
 /// Private GPU resources and lifecycle understood by the stock renderer.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Hash)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -138,6 +160,7 @@ pub(crate) struct Pass {
     pub source: String,
     pub dependency_hash: u64,
     pub params: serde_json::Value,
+    pub lighting_model: LightingModel,
     pub clustered_lights: bool,
     pub shadow_atlas: bool,
     pub environment: bool,
@@ -225,8 +248,19 @@ impl Pass {
 pub(crate) struct Plan {
     pub passes: Vec<Pass>,
     pub output: String,
+    pub shadow_policy: ShadowPolicy,
 }
 const SURFACE_PAYLOAD: &str = "__surface";
+
+fn linked_deferred_geometry(passes: &[Pass], consumer: &Pass) -> Option<usize> {
+    let geometry = consumer.inputs[0].1.strip_suffix(".albedo")?;
+    passes.iter().position(|source| {
+        source.id == geometry
+            && source.has_role(PassRole::GeometryBuffer)
+            && consumer.inputs[1].1 == source.resource("normals")
+            && consumer.inputs[2].1 == source.resource("depth")
+    })
+}
 
 impl Plan {
     pub fn enable_clustered_lights(&mut self, shadow_atlas: bool) -> bool {
@@ -248,15 +282,7 @@ impl Plan {
             .enumerate()
             .filter(|(_, pass)| pass.has_role(PassRole::DeferredLighting))
         {
-            let Some(geometry) = pass.inputs[0].1.strip_suffix(".albedo") else {
-                continue;
-            };
-            if let Some(producer) = self.passes[..consumer].iter().position(|source| {
-                source.id == geometry
-                    && source.has_role(PassRole::GeometryBuffer)
-                    && pass.inputs[1].1 == source.resource("normals")
-                    && pass.inputs[2].1 == source.resource("depth")
-            }) {
+            if let Some(producer) = linked_deferred_geometry(&self.passes[..consumer], pass) {
                 links.push((producer, consumer));
             }
         }
@@ -297,6 +323,7 @@ impl Plan {
         let mut plan = Self {
             output: self.output.clone(),
             passes: Vec::new(),
+            shadow_policy: self.shadow_policy,
         };
         let mut routed = BTreeMap::new();
         let mut used_ids: BTreeSet<_> = self.passes.iter().map(|pass| pass.id.clone()).collect();
@@ -325,6 +352,7 @@ impl Plan {
             }
             let color = pass.resource("color");
             let pass_id = pass.id.clone();
+            let lighting_model = pass.lighting_model;
             plan.passes.push(pass);
             if let (Some(scene), Some(depth)) = (linked_scene, depth) {
                 let mut id = format!("{pass_id}.blend");
@@ -348,6 +376,7 @@ impl Plan {
                     source: source.into(),
                     dependency_hash,
                     params: serde_json::Value::Null,
+                    lighting_model,
                     clustered_lights: false,
                     shadow_atlas: false,
                     environment: false,
@@ -366,6 +395,7 @@ impl Plan {
         let mut plan = Self {
             output: self.output.clone(),
             passes: Vec::new(),
+            shadow_policy: self.shadow_policy,
         };
         let mut used: BTreeSet<_> = self.passes.iter().map(|pass| pass.id.clone()).collect();
         let mut routed = BTreeMap::new();
@@ -431,6 +461,7 @@ pub(crate) fn environment_sky_pass(
         source: source.into(),
         dependency_hash,
         params: serde_json::Value::Null,
+        lighting_model: LightingModel::default(),
         clustered_lights: false,
         shadow_atlas: false,
         environment: true,
@@ -545,6 +576,11 @@ pub fn builtin_manifest(module: &str) -> Option<PassManifest> {
     let stock = stock_pass(module)?;
     stock.descriptor.as_ref()?;
     Some(stock.manifest.clone())
+}
+
+/// Stock lighting passes with an author-selectable direct-light model and atlas policy.
+pub fn has_lighting_controls(module: &str) -> bool {
+    stock_pass(module).is_some_and(|stock| stock.role.authored_lighting())
 }
 #[cfg(test)]
 pub(crate) const CAMERA_TONEMAP: &str = "gpu.camera_tonemap";
@@ -958,6 +994,7 @@ fn build_plan_impl(
     }
     let mut resources = BTreeMap::<(String, String), ResourceSpec>::new();
     let mut passes = vec![];
+    let mut shadow_choice: Option<(String, ShadowPolicy)> = None;
     let mut output = None;
     for id in order {
         let node = nodes[&id];
@@ -1023,6 +1060,7 @@ fn build_plan_impl(
                 source: std::sync::Arc::new(source),
             })?
         };
+        let lighting_controls = stock.is_some_and(|stock| stock.role.authored_lighting());
         validate_manifest(&m).map_err(|source| VulkanError::Pass {
             pass: id.clone(),
             source: std::sync::Arc::new(source),
@@ -1048,16 +1086,33 @@ fn build_plan_impl(
                         key.as_str(),
                         "source_id" | "manifest" | "post_effect_package"
                     );
+                let lighting_metadata =
+                    lighting_controls && matches!(key.as_str(), "lighting_model" | "shadow_policy");
                 if key == "enabled" {
                     if !value.is_boolean() {
                         return Err(VulkanError::Graph(format!(
                             "GPU pass {id}: enabled must be boolean"
                         )));
                     }
-                } else if !custom_metadata && !m.parameters.contains(key) {
+                } else if !custom_metadata && !lighting_metadata && !m.parameters.contains(key) {
                     return Err(VulkanError::Graph(format!(
                         "GPU pass {id}: unknown parameter {key}"
                     )));
+                }
+            }
+        }
+        let mut lighting_model = LightingModel::default();
+        if lighting_controls {
+            lighting_model = pass_choice(node, "lighting_model")?.unwrap_or_default();
+            if let Some(policy) = pass_choice(node, "shadow_policy")? {
+                if let Some((owner, previous)) = &shadow_choice {
+                    if *previous != policy {
+                        return Err(VulkanError::Graph(format!(
+                            "GPU pass {id}: shadow_policy conflicts with {owner}; the graph shares one shadow atlas"
+                        )));
+                    }
+                } else {
+                    shadow_choice = Some((id.clone(), policy));
                 }
             }
         }
@@ -1156,7 +1211,7 @@ fn build_plan_impl(
             Some(root) => crate::compiler::dependency_fingerprint_at(root, &source)?,
             None => 0,
         };
-        passes.push(Pass {
+        let pass = Pass {
             id,
             module: node.module.clone(),
             stock,
@@ -1165,11 +1220,22 @@ fn build_plan_impl(
             source,
             dependency_hash,
             params: node.params.clone(),
+            lighting_model,
             clustered_lights: false,
             shadow_atlas: false,
             environment: false,
             reactive_alpha: false,
-        });
+        };
+        if lighting_model == LightingModel::Lambert
+            && pass.has_role(PassRole::DeferredLighting)
+            && linked_deferred_geometry(&passes, &pass).is_none()
+        {
+            return Err(VulkanError::Graph(format!(
+                "GPU pass {}: lighting_model lambert needs albedo, normals and depth from the same stock G-buffer",
+                pass.id
+            )));
+        }
+        passes.push(pass);
     }
     let output = output.ok_or(VulkanError::Graph("GPU frame output missing".into()))?;
     let mut reachable = BTreeSet::new();
@@ -1201,7 +1267,22 @@ fn build_plan_impl(
             "A Vulkan render graph supports one TAA pass".into(),
         ));
     }
-    Ok(Plan { passes, output })
+    Ok(Plan {
+        passes,
+        output,
+        shadow_policy: shadow_choice.map(|(_, choice)| choice).unwrap_or_default(),
+    })
+}
+
+fn pass_choice<T: DeserializeOwned>(node: &Node, key: &str) -> Result<Option<T>, VulkanError> {
+    node.params
+        .get(key)
+        .map(|value| {
+            serde_json::from_value(value.clone()).map_err(|error| {
+                VulkanError::Graph(format!("GPU pass {}: invalid {key}: {error}", node.id))
+            })
+        })
+        .transpose()
 }
 
 fn validate_state(manifest: &PassManifest, state: PassState) -> Result<(), VulkanError> {
@@ -1376,6 +1457,80 @@ pub(crate) fn use_fixture_pass_ids(graph: &mut Graph) {
 #[cfg(test)]
 mod role_tests {
     use super::*;
+
+    #[test]
+    fn authored_lighting_defaults_and_choices_follow_the_stock_passes() {
+        let mut graph = temporal_graph(RenderPath::Deferred);
+        let defaults = build_metadata_plan(&graph).unwrap();
+        assert_eq!(defaults.shadow_policy, ShadowPolicy::Standard);
+        assert!(
+            defaults
+                .passes
+                .iter()
+                .all(|pass| pass.lighting_model == LightingModel::Ggx)
+        );
+        use_fixture_pass_ids(&mut graph);
+        let index = graph
+            .nodes
+            .iter()
+            .position(|node| node.id == "renamed-lighting")
+            .unwrap();
+        graph.nodes[index].params =
+            json!({"lighting_model": "lambert", "shadow_policy": "short_range"});
+        let plan = build_metadata_plan(&graph)
+            .unwrap()
+            .with_surface_payload()
+            .unwrap();
+        assert_eq!(plan.shadow_policy, ShadowPolicy::ShortRange);
+        let blend = plan
+            .with_transparency(&crate::compiler::resource_root())
+            .unwrap();
+        assert_eq!(
+            blend
+                .passes
+                .iter()
+                .find(|pass| pass.transparency())
+                .unwrap()
+                .lighting_model,
+            LightingModel::Lambert
+        );
+        graph.nodes[index].params["shadow_policy"] = json!("unknown");
+        let error = build_metadata_plan(&graph).unwrap_err().to_string();
+        assert!(
+            error.contains("renamed-lighting: invalid shadow_policy"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn conflicting_directional_shadow_policies_are_rejected() {
+        let mut graph = default_graph(RenderPath::Forward);
+        let primary = graph
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == "geometry")
+            .unwrap();
+        primary.params["shadow_policy"] = json!("standard");
+        let mut other = primary.clone();
+        other.id = "second-lighting".into();
+        other.params["shadow_policy"] = json!("short_range");
+        graph.nodes.push(other);
+        graph
+            .edges
+            .push(make_edge("scene", "value", "second-lighting", "scene"));
+        for edge in &mut graph.edges {
+            if edge.from_node == "geometry"
+                && matches!(edge.from_port.as_str(), "normals" | "depth")
+            {
+                edge.from_node = "second-lighting".into();
+            }
+        }
+        let error = build_metadata_plan(&graph).unwrap_err().to_string();
+        assert!(
+            error.contains("shadow_policy conflicts") && error.contains("one shadow atlas"),
+            "{error}"
+        );
+    }
 
     #[test]
     fn alternate_module_ids_use_the_same_geometry_contracts() {
