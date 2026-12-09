@@ -556,6 +556,10 @@ pub struct FrameWork {
     /// Subset of vertex/index writes targeting the reusable CPU-pose suffix.
     pub deformed_vertex_write_bytes: usize,
     pub deformed_index_write_bytes: usize,
+    /// Indices rebuilt on the CPU for the posed suffix, before upload deduplication.
+    pub deformed_index_pack_rows: usize,
+    /// Per-vertex UV rows encoded anew for the posed suffix.
+    pub deformed_uv_pack_rows: usize,
     pub instance_write_bytes: usize,
     pub material_row_write_bytes: usize,
     pub draw_write_bytes: usize,
