@@ -148,7 +148,7 @@
     "crates/editor/src/workspaces.rs": "4293130406822c82f7bc3274eb0683025f710bd89b78bd5f84dc88dcd87ad298",
     "crates/editor/tests/verification_cli.rs": "1159aba512ac4ca01d2fb191a3abb6b7aac60f51a42385d3de03df3411b603c3",
     "crates/engine-content/Cargo.toml": "8f8272cde6ad7d138b5627cef2dcc290e324949e513cd074ebcb54499e34cabc",
-    "crates/engine-content/src/animation.rs": "414ca9796bb647e05b282f429162e08b9b6f0b3e2bef4c0d125ff647e791c36a",
+    "crates/engine-content/src/animation.rs": "07c816bcf3ac30bd7f1dad1c38c3a0d1fd91bffb5b7228e9e38f896ba520ead0",
     "crates/engine-content/src/gltf_clips.rs": "37a2cb115f9b542727cc61b3e3422bbb2f7491076467a95911ae26eee05baa96",
     "crates/engine-content/src/lib.rs": "faf6857b43e26a9706d66d077f332046639011a7b8454bacb45f3cc409a68d71",
     "crates/engine-content/src/material.rs": "4c0a87eba1dba44e5a1b51e7ee49e55319b00af87019a1fe6063236089c961c8",
