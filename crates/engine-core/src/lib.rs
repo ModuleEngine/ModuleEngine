@@ -14,6 +14,7 @@ mod component_schema;
 mod composition;
 mod control;
 mod engine_lock;
+mod environment;
 mod game;
 mod game_contributions;
 mod graph;
@@ -32,43 +33,124 @@ mod runtime;
 mod scenes;
 mod script_settings;
 mod settings;
+#[cfg(feature = "system-access-checks")]
+mod system_access;
 mod systems;
 mod tick_data;
 #[cfg(test)]
 mod tick_data_tests;
 mod world;
 
-pub use animation_pose::*;
-pub use backend::*;
-pub use capabilities::*;
-pub use component_schema::*;
-pub use composition::*;
-pub use control::*;
-pub use engine_lock::*;
-pub use game::*;
-pub use game_contributions::*;
-pub use graph::*;
+// Define the external Core API here so new implementation details stay internal.
+pub use animation_pose::{
+    ANIMATION_POSE_CONTRACT, BoneMatrix, BoneTrs, KeyInterpolation, MESH_ANIMATION_KEY,
+    NATIVE_POSE_ABI, PoseClip, PoseModel, PoseNode, PoseParameter, PoseParameterKind, PoseRegistry,
+    PoseSolution, PoseSolver, PoseTrack, PoseTrackValues, pose_parameters,
+};
+pub use backend::{
+    DefaultRendererAdapter, FrameRenderer, RenderControlTargets, RenderSubmission, RendererAdapter,
+    RendererDelivery, RendererError, RendererPerformance, SoftwareRenderer, TeamDeliveryTool,
+    renderer_node_configuration,
+};
+pub use capabilities::{
+    CapabilityConfiguration, CapabilityDependency, CapabilityDependencyKind, CapabilityFact,
+    CapabilityInventory, CapabilityKind, CapabilityMetadata, CapabilityOwner, CapabilityRecord,
+};
+pub use component_schema::{
+    ComponentRegistry, ComponentSchema, ComponentValidationContext, TransformCodec,
+    component_field, component_field_mut, merge_component_defaults,
+    register_builtin_component_schemas, same_component_json, same_component_payloads,
+    set_component_field, validate_component_asset_reference, validate_component_schema,
+};
+pub use composition::{CompositionActivity, CompositionContext, component_asset_paths};
+pub use control::{
+    ControlCommand, RenderCommand, RenderOverrides, RenderResourceCommand, ScriptContext,
+    WorldCommand, WorldObject, validate_world_commands,
+};
+pub use engine_lock::{
+    ContractLockSnapshot, ENGINE_LOCK_DOCUMENT_VERSION, EngineLock, ProfileIdentity,
+    RequiredContracts, SDK_DATA_API_FINGERPRINT, SchemaPin, SdkIdentity, canonical_contract_hash,
+};
+pub use environment::{
+    ENVIRONMENT_COMPONENT, EnvironmentKind, EnvironmentSettings, EnvironmentSource, HdrPanorama,
+    RenderEnvironment, SkyParameters,
+};
+pub use game::{
+    GameEvent, GameInput, GameSession, GameState, SceneTransition, SessionControl,
+    world_command_diff,
+};
+pub use game_contributions::{
+    AUDIO_CUE_EXTENSIONS, GameContribution, GameEventValidator, GamePoseProjection,
+    GamePresentationScope, GameStateValidator, GameTickHook, GameUiResponse, GameUiStatus,
+    GameplayManifest, GameplaySystemRole, HostServiceRequest, HostServiceRequests,
+    ModuleToolContext, ModuleToolResponse,
+};
+pub use graph::{
+    Diagnostic, Edge, Graph, GraphDocument, Node, SCHEMA_VERSION, Severity, demo_document,
+    make_edge, make_node, node_ports, root_script_binding_errors, software3d_graph, validate_graph,
+};
 pub use jobs::{JOBS_CONTRACT, JOBS_INLINE_ID, JobBatch, JobChunks, Jobs, JobsProvider};
-pub use lighting::*;
-mod environment;
-pub use environment::*;
-pub use material_asset::*;
+pub use lighting::{LIGHT_COMPONENT, LIGHT_SHADOWS_COMPONENT, LightKind, LightShadows, SceneLight};
+pub use material_asset::{
+    MATERIAL_ASSET_COMPONENT, MATERIAL_ASSET_EXTENSION, MaterialAsset, PACKAGE_TEXTURE_DIR,
+};
 pub use module_manifest::{
     ContractId, ContractRef, ModuleCost, ModuleEditor, ModuleExport, ModuleImplementation,
     ModuleManifest, RUST_STATIC_ABI,
 };
-pub use physics::*;
-pub use presentation::*;
-pub use registry::*;
-pub use render::*;
-pub use render_scene_update::*;
-pub use runtime::*;
-pub use scenes::*;
-pub use script_settings::*;
-pub use settings::*;
-pub use systems::*;
-#[cfg(feature = "system-access-checks")]
-mod system_access;
+pub use physics::{
+    DebugLine, DebugLineKind, MAX_PHYSICS_OVERLAPS, PHYSICS_QUERIES_CONTRACT,
+    PHYSICS_STEP_CONTRACT, PhysicsDebugDraw, PhysicsHit, PhysicsPose, PhysicsProvider,
+    PhysicsQueries, PhysicsQuery, PhysicsQueryError, PhysicsQueryFilter, PhysicsQueryResponse,
+    PhysicsQueryResult, PhysicsShape, with_script_physics_queries,
+};
+pub use presentation::{
+    PRESENTATION_RESET_EVENT, PresentationIdentity, interpolate_model, interpolate_scene_models,
+};
+pub use registry::{
+    DeliverySourceKind, GameWorldPolicy, ModuleDescriptor, ModuleRegistry, ModuleRole,
+    PortDescriptor, ScriptMode, WorldMetadata, world_descriptor,
+};
+pub use render::{
+    Camera, Frame, FrameTimings, GpuFrame, GpuPassTiming, GpuTimings, PresentationTarget,
+    RenderStats, render_scene,
+};
+pub use render_scene_update::{RenderScene, SceneChange, SceneChangeKind, SceneSync, SceneUpdate};
+pub use runtime::{CommandSource, RenderRoute, Runtime, RuntimeError};
+pub use scenes::{
+    AuthoredName, AuthoredObject, AuthoredScene, GameEntity, GameProject, Prefab,
+    SceneAssetBinding, component_override_owner,
+};
+pub use script_settings::{
+    PLAYER_SETTINGS_DATA_KEY, PLAYER_SETTINGS_WRITE_EVENT, PlayerPreferencesConfig,
+    ScriptSettingOption, ScriptSettingPersistence, ScriptSettingRequest, ScriptSettingSnapshot,
+    ScriptSettingsSnapshot, ScriptUiItem, ScriptUiPanel, ScriptUiSnapshot, resolve_script_settings,
+    script_ui_action_key, script_ui_actions, validate_script_setting_request, validate_script_ui,
+};
+pub use settings::{
+    Comparison, ComponentValues, EngineConfiguration, EngineExposure, ExposedParameter,
+    ProjectConfiguration, PropertyData, PropertySchema, PropertyScope, PropertyStore, PropertyType,
+    PropertyValues, ReadyVariant, RenderParameterTarget, RenderSettingsCleanupReport,
+    RuleCondition, VariantGroup, VariantRule, applicable_properties, attach_component,
+    cleanup_removed_render_settings, connected_modules, connected_modules_with_registry,
+    default_renderer_exposure, detach_component, effective_modules,
+    effective_modules_with_registry, motion_property_module, prepare_team_document,
+    project_commands, reconcile_properties, resolved_parameters, resolved_properties,
+    set_project_parameter, set_project_variant, validate_asset_reference_syntax,
+    validate_project_controls, validate_project_edit, validate_property_schema, validate_settings,
+    visible_property_schemas,
+};
 #[cfg(feature = "system-access-checks")]
 pub use system_access::CheckedContextField;
-pub use world::*;
+pub use systems::{
+    ECS_OBJECT_DATA, ECS_TRANSFORM, EcsAccess, ExecutableSystem, ExecutionGraph, ResourceAccess,
+    ResourceStore, ResourceValue, SystemContext, SystemDescriptor, SystemExecutor, SystemNode,
+    SystemPort, SystemRegistry, SystemResource, SystemStage, TickTransaction,
+};
+pub use world::{
+    AlphaMode, EcsWorld, Material, Mesh, MetallicRoughness, ObjectsWorld, PreparedWorldCommands,
+    RenderChangeCursor, RenderItem, SceneSnapshot, TextureBlockChain, TextureEncoding,
+    TextureImage, Transform, WORLD_STORE_CONTRACT, WorldError, WorldKind, WorldProvider,
+    WorldRenderChanges, identity_matrix, matrix_from_rows, matrix_to_rows, multiply_matrices,
+    texture_block_mip_bytes, texture_mip_extents, transform_point,
+};

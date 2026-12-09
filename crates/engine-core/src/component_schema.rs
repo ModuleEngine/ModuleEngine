@@ -68,8 +68,8 @@ pub(crate) type NativeComponentValue = Arc<dyn Any + Send + Sync>;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RegisteredComponentCodec {
-    pub value_type: TypeId,
-    pub decode: fn(&Value) -> Option<NativeComponentValue>,
+    pub(crate) value_type: TypeId,
+    pub(crate) decode: fn(&Value) -> Option<NativeComponentValue>,
 }
 
 #[derive(Clone, Default)]
