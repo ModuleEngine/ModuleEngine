@@ -1173,14 +1173,20 @@ fn update(ctx: &mut ScriptContext) {
 
     for host in [&mut full, &mut compact] {
         let slot = host.slots["game-controller"].clone();
-        for mode in ["missing", "forbidden"] {
+        let missing = format!("Object {} does not exist", u64::MAX);
+        for (mode, dt, reason) in [
+            ("missing", 1. / 60., missing.as_str()),
+            ("forbidden", 0., "Project renderer command is not exposed"),
+        ] {
             let mut state = slot.lock().unwrap().state().unwrap();
             state["mode"] = json!(mode);
             slot.lock().unwrap().migrate_state(state).unwrap();
-            let before = snapshot(host);
-            let dt = if mode == "missing" { 1. / 60. } else { 0. };
-            assert!(step(host, dt).is_err(), "accepted {mode} command");
-            assert_eq!(snapshot(host), before);
+            let mut expected = snapshot(host);
+            // Events describe this step_budget call. A rejected tick publishes none.
+            expected.2.clear();
+            let error = step(host, dt).unwrap_err();
+            assert!(error.contains(reason), "{mode}: {error}");
+            assert_eq!(snapshot(host), expected);
             assert!(slot.lock().unwrap().worker_process_id().unwrap().is_none());
         }
         let mut state = slot.lock().unwrap().state().unwrap();
