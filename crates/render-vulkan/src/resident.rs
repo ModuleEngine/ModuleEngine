@@ -1544,7 +1544,7 @@ mod tests {
         let work = draw(&mut renderer, &mut source);
         assert!(work.resident_scene && work.deformed_index_pack_rows > 0);
         assert!(layout_first(&renderer) > first);
-        let edit = |source: &mut ResidentScene, revision, items| {
+        fn edit(source: &mut ResidentScene, id: u64, revision: u64, items: &[RenderItem]) {
             source
                 .apply(SceneUpdate::Delta {
                     base: revision - 1,
@@ -1563,9 +1563,9 @@ mod tests {
                     }],
                 })
                 .unwrap();
-        };
+        }
         a.mesh.vertices[0][1] += 0.25;
-        edit(&mut source, 2, &[a.clone(), b.clone()]);
+        edit(&mut source, id, 2, &[a.clone(), b.clone()]);
         assert_eq!(draw(&mut renderer, &mut source).deformed_index_pack_rows, 0);
 
         let mut replacement = source.snapshot().unwrap().clone();
@@ -1580,9 +1580,9 @@ mod tests {
 
         let mut unsafe_model = a.clone();
         unsafe_model.model[0][3] = f32::MAX;
-        edit(&mut source, 4, &[b.clone(), unsafe_model]);
+        edit(&mut source, id, 4, &[b.clone(), unsafe_model]);
         assert!(!draw(&mut renderer, &mut source).resident_scene);
-        edit(&mut source, 5, &[b, a]);
+        edit(&mut source, id, 5, &[b, a]);
         let work = draw(&mut renderer, &mut source);
         assert!(work.resident_scene && work.deformed_index_pack_rows > 0);
     }
