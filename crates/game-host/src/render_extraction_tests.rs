@@ -513,6 +513,75 @@ fn s3_retained_scene(native: bool) {
 }
 
 #[test]
+fn retained_texture_updates_follow_image_values() {
+    use module_engine_core::{TextureBlockChain, TextureEncoding, TextureImage};
+
+    let object = s3::object(0);
+    let id = object.id;
+    let (mut host, trace, _temp) = fixture(false, vec![AuthoredObject::new(object)]);
+    host.retained
+        .observe(&mut host.session, None, &[], false)
+        .unwrap();
+
+    let original = Arc::new(TextureImage {
+        width: 4,
+        height: 8,
+        rgba8: vec![255; 128],
+        blocks: Some(TextureBlockChain {
+            encoding: TextureEncoding::Srgb,
+            bytes: vec![0; 80],
+        }),
+    });
+    let mut project = |time, image: Arc<TextureImage>| {
+        host.retained
+            .project(&BTreeMap::new(), time, vec![], None, |mut snapshot| {
+                snapshot.items[0].material.base_color_texture = Some(image);
+                Ok((snapshot, BTreeSet::from([id])))
+            })
+            .unwrap();
+        host.retained
+            .sync(host.renderer.as_mut().unwrap().as_mut(), time)
+            .unwrap();
+        let update = packet(&trace);
+        let stored = trace.lock().unwrap().snapshot.as_ref().unwrap().items[0]
+            .material
+            .base_color_texture
+            .clone()
+            .unwrap();
+        (update, stored)
+    };
+
+    let (update, stored) = project(0., original.clone());
+    assert_eq!(update, Packet::Reset(1));
+    assert!(Arc::ptr_eq(&stored, &original));
+
+    let equal_image = Arc::new((*original).clone());
+    assert!(!Arc::ptr_eq(&original, &equal_image));
+    for (time, image) in [(1., original.clone()), (2., equal_image)] {
+        let (update, stored) = project(time, image);
+        assert_eq!(update, Packet::Delta(vec![]));
+        assert!(Arc::ptr_eq(&stored, &original));
+    }
+
+    // Change one property per projection, keeping the remaining texture data equal.
+    let mut rgba = (*original).clone();
+    rgba.rgba8[0] = 0;
+    let mut dimensions = rgba.clone();
+    dimensions.width = 8;
+    dimensions.height = 4;
+    let mut blocks = dimensions.clone();
+    blocks.blocks.as_mut().unwrap().bytes[0] = 1;
+    let mut encoding = blocks.clone();
+    encoding.blocks.as_mut().unwrap().encoding = TextureEncoding::Linear;
+    for (time, image) in [(3., rgba), (4., dimensions), (5., blocks), (6., encoding)] {
+        let replacement = Arc::new(image);
+        let (update, stored) = project(time, replacement.clone());
+        assert_eq!(update, Packet::Delta(vec![(id, edit(false, true))]));
+        assert!(Arc::ptr_eq(&stored, &replacement));
+    }
+}
+
+#[test]
 fn retained_s3_cpu() {
     s3_retained_scene(false);
 }
