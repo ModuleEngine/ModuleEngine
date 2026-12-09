@@ -497,6 +497,14 @@
     "artifacts": ["protocol.json", "pair1-base/load.json", "pair1-candidate/load.json", "pair1-comparison.json"],
     "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-animation-ab.ps1", "-Artifacts", "{artifacts}", "-QueueRoot", "{tools}/../../../.."]]
   },
+  "mf35-animation-load": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "interactive": true,
+    "render": "window",
+    "artifacts": ["build.json", "ModuleEngine.exe", "offscreen-20/load.json", "offscreen-50/load.json", "window-20-3/native-frame-report.json", "window-50-3/native-frame-report.json"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf35-animation-load.ps1", "-Artifacts", "{artifacts}"]]
+  },
   "mf-animation-window": {
     "group": "gpu",
     "timeout_seconds": 1200,
