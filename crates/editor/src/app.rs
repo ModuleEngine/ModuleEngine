@@ -6553,7 +6553,8 @@ mod tests {
         editor.poll_candidates();
         assert!(editor.scripts.pending("a") && editor.scripts.pending("b"));
         assert!(!editor.scripts.pending("speed"));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+        // Allow cold worker compilation and Cargo package-cache lock waits.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
         while editor.scripts.pending("a") || editor.scripts.pending("b") {
             assert!(
                 std::time::Instant::now() < deadline,
