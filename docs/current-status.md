@@ -47,6 +47,8 @@ Editor and Player use the shared Vulkan shell. The root and detached windows pre
 
 <a id="открыто-и-не-подтверждено"></a>
 
+A [scheduled Custom Rust Update](custom-rust.md#ecs-inputs-for-scheduled-rust-update) can declare the ECS inputs it reads. Existing sources without a declaration receive the full ECS view.
+
 ## Open and unconfirmed
 
 The rebuild roadmap records planned renderer, editor, physics/audio and animation work. A clean-machine G1 delivery and independent author handoff remain open. Linux CI uses software Vulkan. Hardware Linux, physical input/scanout, new cold-start measurements and the ARPG frame-rate target each need their own evidence. See [Linux support](linux-support.md) and the [owner check cards](product-roadmap-checks.md).

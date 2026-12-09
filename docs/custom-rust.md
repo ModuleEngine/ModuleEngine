@@ -91,6 +91,18 @@ In Team, only the preauthorized gameplay Update source is editable; scalar speed
 
 <a id="script-settings-menu"></a>
 
+### ECS inputs for scheduled Rust Update
+
+An existing source without an input declaration receives the full ECS view of local objects, named references, and active registered components. A source can request a subset with one leading line comment before Rust code or attributes.
+
+```rust
+// module-engine-inputs: {"objects":true,"references":true,"components":["actor"]}
+```
+
+The declaration is a JSON object. Omitted booleans are false and an omitted component list is empty. Use `{}` for a scheduled script that does not read ECS data. Component IDs are exact and only active registered schemas are included. An omitted `objects` field gives `objects=[]` and `world_queries_available=false`. References and component properties are independent and can still be read by stable object ID when requested.
+
+GameHost uses the declaration from the accepted program, including after Apply Rust and in an exported Player. Invalid metadata rejects the candidate. The legacy render-only Update and Speed paths keep their existing input behavior. Time, actions, events, state, asset paths, parameters, settings and available physics queries keep their existing behavior. Commands still go through the host's existing permission and transaction checks against the authoritative world.
+
 ## Settings and author-owned game menus
 
 In the GameHost `game.execution` Update route, `ctx.setting(setting_id)` returns an optional `ScriptSettingSnapshot`. The stable setting ID is an exposed variant-group ID, not a render-pass ID. `options` contains current `ScriptSettingOption { id, label }` entries; enumerate it to build a custom option list. `selected: Option<String>` is the effective option, with `None` for ambiguous runtime controls. `source` is `local`, `project`, `runtime` or `mixed`; `project` includes defaults and conditions. `persistence.enabled/saved/error` and `rejection` distinguish durability from a refused request. The legacy root Runtime does not fabricate these GameHost capabilities.
