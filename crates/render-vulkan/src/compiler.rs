@@ -1,7 +1,7 @@
 use crate::graph::{Pass, PassRole, StateResource};
 use crate::shader_library::{
     CULLED_VERTEX, CULLING, ENVIRONMENT_PREAMBLE, LIGHT_GRID, LIGHTING_PREAMBLE, RESIDENT_VERTEX,
-    SHADOW_MASKED, SHADOW_OPAQUE, SHADOW_PREAMBLE, SURFACE_LIBRARY, Shader, Source,
+    SHADOW_MASKED, SHADOW_OPAQUE, SHADOW_PREAMBLE, Shader, Source, surface_library,
 };
 use crate::{ShaderError, VulkanError};
 use sha2::{Digest, Sha256, digest::Output};
@@ -893,11 +893,13 @@ fn compatibility_source(pass: &Pass) -> Cow<'_, str> {
         } else {
             ("", pass.source.as_str())
         };
-        format!("{lighting}\n{shadows}\n{environment}\n#define MODULE_ENGINE_SURFACE_MATERIALS 1\n{define}{SURFACE_LIBRARY}\n{source}")
+        let surface = surface_library(pass.lighting_model);
+        format!("{lighting}\n{shadows}\n{environment}\n#define MODULE_ENGINE_SURFACE_MATERIALS 1\n{define}{surface}\n{source}")
         .into()
     } else if pass.reads_surface_materials() {
+        let surface = surface_library(pass.lighting_model);
         format!(
-            "{lighting}\n{shadows}\n{environment}\n#define MODULE_ENGINE_DEFERRED_SURFACE 1\n{SURFACE_LIBRARY}\n{}",
+            "{lighting}\n{shadows}\n{environment}\n#define MODULE_ENGINE_DEFERRED_SURFACE 1\n{surface}\n{}",
             pass.source,
         )
         .into()
