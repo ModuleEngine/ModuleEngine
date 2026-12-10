@@ -162,6 +162,7 @@ struct AudioService<B: Backend> {
     cue_field: String,
     control_event: Option<String>,
     output: Option<AudioOutput<B>>,
+    prepare_on_reset: bool,
     backend_settings: fn() -> B::Settings,
     poll_error: fn(&mut B) -> Option<String>,
     gains: Gains,
@@ -292,6 +293,7 @@ impl<B: Backend> AudioService<B> {
             poll_error,
             max_voices: config.max_voices,
             output: None,
+            prepare_on_reset: false,
             listener: ListenerPose::default(),
             retired: context.retired.clone(),
             output_error: None,
@@ -336,6 +338,25 @@ impl<B: Backend> AudioService<B> {
         Ok(())
     }
 
+    fn ensure_output(&mut self) -> Result<&mut AudioOutput<B>, String>
+    where
+        B::Error: Debug,
+    {
+        if self.output.is_none() {
+            let output = AudioOutput::start(
+                (self.backend_settings)(),
+                self.gains,
+                self.listener,
+                self.max_voices,
+                self.retired.clone(),
+            )
+            .inspect_err(|error| self.output_error = Some(error.clone()))?;
+            self.output = Some(output);
+            self.output_error = None;
+        }
+        Ok(self.output.as_mut().expect("Started owner output"))
+    }
+
     fn play(&mut self, cue: Cue, payload: &Value) -> Result<(), String>
     where
         B::Error: Debug,
@@ -353,23 +374,7 @@ impl<B: Backend> AudioService<B> {
         if !self.enabled || self.retired.load(Ordering::Acquire) {
             return Ok(());
         }
-        if self.output.is_none() {
-            let output = AudioOutput::start(
-                (self.backend_settings)(),
-                self.gains,
-                self.listener,
-                self.max_voices,
-                self.retired.clone(),
-            )
-            .inspect_err(|error| self.output_error = Some(error.clone()))?;
-            self.output = Some(output);
-            self.output_error = None;
-        }
-        let stolen = self
-            .output
-            .as_mut()
-            .expect("Started owner output")
-            .queue(cue.sound, cue.bus, emitter)?;
+        let stolen = self.ensure_output()?.queue(cue.sound, cue.bus, emitter)?;
         if stolen {
             self.stolen = self.stolen.saturating_add(1);
         }
@@ -400,6 +405,15 @@ impl<B: Backend + Send> HostService for AudioService<B>
 where
     B::Error: Debug,
 {
+    fn prepare_for_play(&mut self) {
+        if self.enabled && !self.cues.is_empty() && !self.retired.load(Ordering::Acquire) {
+            self.prepare_on_reset = true;
+            // Startup is best effort. ensure_output records the device error and
+            // the next real cue can retry, including after a device is connected.
+            let _ = self.ensure_output();
+        }
+    }
+
     fn consume(&mut self, events: &[GameEvent]) -> Result<(), String> {
         if self.retired.load(Ordering::Acquire) {
             self.output = None;
@@ -426,7 +440,11 @@ where
         self.played = 0;
         self.stolen = 0;
         self.listener = ListenerPose::default();
-        self.output_error.take().map_or(Ok(()), Err)
+        let previous_error = self.output_error.take();
+        if self.prepare_on_reset {
+            self.prepare_for_play();
+        }
+        previous_error.map_or(Ok(()), Err)
     }
 
     fn set_enabled(&mut self, enabled: bool) {
