@@ -80,7 +80,7 @@ path remains available in frames without TAA.
 
 ## Editing in Engine
 
-Select GPU Forward or GPU Deferred, then double-click to open the renderer's nested graph. Select a pass: the inspector shows its parameters and resource contracts. Replace with editable Custom HLSL copies the shipped shader text and manifest into the project, preserving the pass ID and external connections.
+In a Full workspace with verified sources, the viewport offers the paths declared by installed renderer adapters. The stock adapter offers GPU Forward and GPU Deferred. Double-click a renderer node to open its nested graph. The library lists passes registered by the installed composition and interface nodes for that scope. The Inspector and Project Settings use the stock manifests' roles and parameters, with project controls attached to actual pass IDs of the renderer wired to the root viewport. Changing paths and cleaning up removed controls is one undoable edit. Select a pass: the inspector shows its parameters and resource contracts. Replace with editable Custom HLSL copies the shipped shader text and manifest into the project, preserving the pass ID and external connections.
 
 The Engine source tree declares its stock Vulkan passes in `assets/gpu/passes/*.json`.
 Registration and plan preparation use the same manifests. They describe resources,
