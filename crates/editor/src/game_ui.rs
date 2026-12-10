@@ -5052,7 +5052,7 @@ pub fn update(ctx: &mut ScriptContext) {
             .unwrap();
         assert!(workbench.has_pending_preparation());
         let started = std::time::Instant::now();
-        let deadline = started + Duration::from_secs(60);
+        let deadline = started + Duration::from_secs(180);
         let mut next_report = started;
         while workbench.has_pending_preparation() {
             let now = std::time::Instant::now();

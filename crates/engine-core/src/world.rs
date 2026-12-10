@@ -36,7 +36,7 @@ pub enum WorldKind {
 }
 
 /// Renderer-neutral indexed triangle mesh.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Mesh {
     pub vertices: Vec<[f32; 3]>,
     pub triangles: Vec<[usize; 3]>,
@@ -48,6 +48,26 @@ pub struct Mesh {
     pub normals: Vec<[f32; 3]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tangents: Vec<[f32; 4]>,
+}
+
+impl Clone for Mesh {
+    fn clone(&self) -> Self {
+        Self {
+            vertices: self.vertices.clone(),
+            triangles: self.triangles.clone(),
+            texcoords: self.texcoords.clone(),
+            normals: self.normals.clone(),
+            tangents: self.tangents.clone(),
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        self.vertices.clone_from(&source.vertices);
+        self.triangles.clone_from(&source.triangles);
+        self.texcoords.clone_from(&source.texcoords);
+        self.normals.clone_from(&source.normals);
+        self.tangents.clone_from(&source.tangents);
+    }
 }
 
 impl Mesh {

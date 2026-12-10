@@ -547,12 +547,12 @@ impl Rig {
     pub fn deform(
         &self,
         primitives: &[ModelPrimitive],
-        pose: Vec<Matrix>,
+        pose: &[Matrix],
     ) -> Result<Vec<ModelPrimitive>, String> {
         if pose.len() != self.pose.nodes.len() {
             return Err("Pose solver returned a different node count".into());
         }
-        let globals = self.global_matrices(pose)?;
+        let globals = self.global_matrices(pose.iter().copied())?;
         let palettes = self.palettes(&globals)?;
         primitives
             .iter()
