@@ -4,7 +4,9 @@ use super::{
     CompiledScript, MAX_PACKET, NEXT_WORKER, ScriptError, ScriptKind, ScriptTick,
     WORKER_PROTOCOL_VERSION, validate_sdk_match, validate_supported_sdk, worker_argument,
 };
-use module_engine_core::{PhysicsQuery, PhysicsQueryResponse, ScriptContext, SdkIdentity};
+use module_engine_core::{
+    PhysicsQuery, PhysicsQueryResponse, ScriptContext, ScriptWorldInputs, SdkIdentity,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -17,7 +19,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const STATE_PREFIX: &str = "// module-engine-state:";
 const MAX_PHYSICS_QUERIES: usize = 64;
 pub(super) type QueryPhysics<'a> = &'a dyn Fn(&PhysicsQuery) -> PhysicsQueryResponse;
 const MAX_MANIFEST: u64 = (MAX_PACKET * 8) as u64;
@@ -42,23 +43,7 @@ impl Default for StateDeclaration {
 
 impl StateDeclaration {
     pub fn from_source(source: &str) -> Result<Self, ScriptError> {
-        let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-        let declarations: Vec<_> = source
-            .lines()
-            .take_while(|line| {
-                let line = line.trim();
-                line.is_empty()
-                    || line.starts_with("//")
-                    || (line.starts_with("#!") && !line.starts_with("#!["))
-            })
-            .filter_map(|line| line.trim().strip_prefix(STATE_PREFIX))
-            .collect();
-        if declarations.len() > 1 {
-            return Err(ScriptError::Compile(
-                "only one module-engine-state declaration is allowed".into(),
-            ));
-        }
-        let Some(declaration) = declarations.first() else {
+        let Some(declaration) = source_declaration(source, "module-engine-state")? else {
             return Ok(Self::default());
         };
         let parsed: Self = serde_json::from_str(declaration)
@@ -98,6 +83,49 @@ impl StateDeclaration {
         }
         Ok(())
     }
+}
+
+fn source_declaration<'a>(source: &'a str, name: &str) -> Result<Option<&'a str>, ScriptError> {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let mut declarations = source
+        .lines()
+        .map(str::trim)
+        .take_while(|line| {
+            line.is_empty()
+                || line.starts_with("//")
+                || (line.starts_with("#!") && !line.starts_with("#!["))
+        })
+        .filter_map(|line| {
+            line.strip_prefix("// ")?
+                .strip_prefix(name)?
+                .strip_prefix(':')
+        });
+    let declaration = declarations.next();
+    if declarations.next().is_some() {
+        return Err(ScriptError::Compile(format!(
+            "only one {name} declaration is allowed"
+        )));
+    }
+    Ok(declaration)
+}
+
+pub(super) fn script_world_inputs(source: &str) -> Result<Option<ScriptWorldInputs>, ScriptError> {
+    let Some(declaration) = source_declaration(source, "module-engine-inputs")? else {
+        return Ok(None);
+    };
+    if !declaration.trim_start().starts_with('{') {
+        return Err(ScriptError::Compile(
+            "module-engine-inputs declaration needs a JSON object".into(),
+        ));
+    }
+    let inputs: ScriptWorldInputs = serde_json::from_str(declaration)
+        .map_err(|error| ScriptError::Compile(format!("invalid inputs declaration: {error}")))?;
+    if inputs.components.iter().any(|id| id.trim().is_empty()) {
+        return Err(ScriptError::Compile(
+            "module-engine-inputs component IDs must be nonempty".into(),
+        ));
+    }
+    Ok(Some(inputs))
 }
 
 fn shape(value: &Value) -> Value {
@@ -176,6 +204,11 @@ impl CompiledScript {
         let mut fork = self.clone();
         fork.instance = new_instance(&self.state_declaration);
         fork
+    }
+
+    /// ECS inputs requested by the accepted source. No declaration uses the full view.
+    pub fn world_inputs(&self) -> Option<&ScriptWorldInputs> {
+        self.world_inputs.as_ref()
     }
 
     pub fn state_declaration(&self) -> &StateDeclaration {
@@ -469,6 +502,7 @@ impl CompiledScript {
                 "precompiled state declaration differs from source metadata".into(),
             ));
         }
+        let world_inputs = script_world_inputs(&manifest.source)?;
         let relative = Path::new(&manifest.executable);
         if relative
             .components()
@@ -512,6 +546,7 @@ impl CompiledScript {
             dependency_versions: manifest.dependency_versions,
             instance: new_instance(&manifest.state),
             state_declaration: manifest.state,
+            world_inputs,
             sdk_identity: manifest.sdk,
             _artifacts: None,
             _retained_scopes: retained_scopes,
@@ -715,6 +750,41 @@ impl Drop for Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_inputs_use_only_explicit_leading_object_metadata() {
+        let plain = "fn update(_: &mut ScriptContext) {}";
+        assert_eq!(script_world_inputs(plain).unwrap(), None);
+        assert_eq!(
+            script_world_inputs(&format!("// module-engine-inputs: {{}}\n{plain}")).unwrap(),
+            Some(ScriptWorldInputs::default())
+        );
+        let header = r#"// module-engine-inputs: {"objects":true,"components":["actor"]}"#;
+        let inputs = script_world_inputs(&format!("\u{feff}{header}\n{plain}"))
+            .unwrap()
+            .unwrap();
+        assert!(inputs.objects);
+        assert!(!inputs.references);
+        assert_eq!(
+            inputs.components,
+            std::collections::BTreeSet::from(["actor".to_owned()])
+        );
+        for bad in [
+            "[]",
+            "null",
+            "{",
+            r#"{"objects":"true"}"#,
+            r#"{"object":true}"#,
+            r#"{"components":[" "]}"#,
+        ] {
+            assert!(script_world_inputs(&format!("// module-engine-inputs: {bad}")).is_err());
+        }
+        assert!(script_world_inputs(&format!("{header}\n{header}")).is_err());
+        assert_eq!(
+            script_world_inputs(&format!("{plain}\n{header}")).unwrap(),
+            None
+        );
+    }
 
     #[test]
     fn custom_stdout_and_stderr_are_separate_from_worker_packets() {
