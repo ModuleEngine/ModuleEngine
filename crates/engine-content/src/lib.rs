@@ -19,6 +19,7 @@ use module_engine_core::{
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ops::Range,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -51,11 +52,11 @@ impl LoadedModel {
             .rig
             .as_ref()
             .ok_or("glTF model has no animation clips")?;
-        self.deform(
-            rig,
-            module_engine_animation_gltf::sample(&rig.pose, index, seconds)?,
-        )
-        .map(|sample| sample.unwrap_or_else(|| self.primitives.clone()))
+        let locals = module_engine_animation_gltf::sample(&rig.pose, index, seconds)?;
+        match locals {
+            Some(locals) => rig.deform(&self.primitives, &locals),
+            None => Ok(self.primitives.clone()),
+        }
     }
 
     pub fn pose_nodes(&self) -> &[PoseNode] {
@@ -129,30 +130,38 @@ impl LoadedModel {
         }
         Ok(())
     }
+}
 
-    fn deform(
-        &self,
-        rig: &Rig,
-        pose: Option<Vec<Matrix>>,
-    ) -> Result<Option<Vec<ModelPrimitive>>, String> {
-        pose.map(|pose| rig.deform(&self.primitives, pose))
-            .transpose()
+/// The previous solved pose for this asset within one extraction. Keep its
+/// geometry in the output vector, so the first owner needs no extra mesh copy.
+struct SampledPose {
+    locals: Vec<Matrix>,
+    transforms: Vec<Matrix>,
+    items: Range<usize>,
+}
+
+impl SampledPose {
+    fn matches(&self, locals: &[Matrix]) -> bool {
+        self.locals
+            .iter()
+            .flatten()
+            .flatten()
+            .map(|value| value.to_bits())
+            .eq(locals
+                .iter()
+                .flatten()
+                .flatten()
+                .map(|value| value.to_bits()))
     }
 
-    fn pose(
-        &self,
-        solver: &PoseSolver,
-        seconds: f32,
-        parameters: &Value,
-    ) -> Result<Option<Vec<ModelPrimitive>>, String> {
-        let Some(rig) = self.rig.as_ref() else {
-            return Ok(None);
-        };
-        let pose = (solver.solve)(&rig.pose, seconds, parameters)?;
-        module_engine_core::hot_path_probe::sample(
-            module_engine_core::hot_path_probe::Site::AnimationSkinning,
-            || self.deform(rig, pose),
-        )
+    fn append(&self, items: &mut Vec<RenderItem>, owner: &RenderItem) {
+        let start = items.len();
+        items.extend_from_within(self.items.clone());
+        for (item, transform) in items[start..].iter_mut().zip(&self.transforms) {
+            item.id = owner.id;
+            item.color = owner.color;
+            item.model = multiply_matrices(owner.model, *transform);
+        }
     }
 }
 #[derive(Copy, Clone, Debug, Default)]
@@ -411,7 +420,8 @@ impl ContentLibrary {
     ) -> Result<BTreeSet<u64>, String> {
         let started = self.animation_work.map(|_| std::time::Instant::now());
         let mut animated = BTreeSet::new();
-        let mut result = vec![];
+        let mut result = Vec::with_capacity(snapshot.items.len());
+        let mut sampled: BTreeMap<&str, SampledPose> = BTreeMap::new();
         for item in &snapshot.items {
             if let Some((path, animation)) = binding(item.id) {
                 let model = self.load_model(path)?;
@@ -424,23 +434,37 @@ impl ContentLibrary {
                 };
                 use module_engine_core::hot_path_probe::{Site, sample};
                 let solver = sample(Site::AnimationSelection, || registry.select(animation))?;
-                let posed = solver
-                    .map(|solver| {
-                        model
-                            .pose(
-                                solver,
-                                snapshot.time,
-                                sample(Site::AnimationParameters, || {
-                                    pose_parameters(animation, solver)
-                                }),
-                            )
-                            .map_err(|error| format!("Model {path}: {error}"))
-                    })
-                    .transpose()?
-                    .flatten();
-                if let Some(posed) = posed {
+                let pose = if let (Some(rig), Some(solver)) = (&model.rig, solver) {
+                    let parameters = sample(Site::AnimationParameters, || {
+                        pose_parameters(animation, solver)
+                    });
+                    (solver.solve)(&rig.pose, snapshot.time, parameters)
+                        .map_err(|error| format!("Model {path}: {error}"))?
+                        .map(|pose| (rig, pose))
+                } else {
+                    None
+                };
+                if let Some((rig, locals)) = pose {
                     animated.insert(item.id);
-                    result.extend(posed.into_iter().map(attach));
+                    if let Some(previous) = sampled.get(path).filter(|last| last.matches(&locals)) {
+                        previous.append(&mut result, item);
+                    } else {
+                        let posed = sample(Site::AnimationSkinning, || {
+                            rig.deform(&model.primitives, &locals)
+                        })
+                        .map_err(|error| format!("Model {path}: {error}"))?;
+                        let transforms = posed.iter().map(|p| p.transform).collect();
+                        let start = result.len();
+                        result.extend(posed.into_iter().map(attach));
+                        sampled.insert(
+                            path,
+                            SampledPose {
+                                locals,
+                                transforms,
+                                items: start..result.len(),
+                            },
+                        );
+                    }
                 } else {
                     result.extend(model.primitives.iter().cloned().map(attach));
                 }
@@ -1016,6 +1040,71 @@ impl SceneImport<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_pose_preserves_per_owner_transforms_and_distinct_settings() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let model = "assets/models/Fox.glb";
+        let mut content = ContentLibrary::new(root).unwrap();
+        let mut registry = PoseRegistry::default();
+        registry
+            .register(&module_engine_animation_gltf::SOLVER, true)
+            .unwrap();
+        let input = SceneSnapshot {
+            time: 0.91,
+            items: (1..=5)
+                .map(|id| {
+                    let mut transform = identity_matrix();
+                    transform[0][3] = id as f32;
+                    RenderItem {
+                        id,
+                        mesh: Mesh::cube(),
+                        model: transform,
+                        color: [id as u8, 24, 90, 255],
+                        material: Material::default(),
+                    }
+                })
+                .collect(),
+            lights: vec![],
+            environment: None,
+        };
+        let faster = serde_json::json!({
+            "solver": {"id": "animation.gltf", "version": 1},
+            "settings": {"animation.gltf": {"speed": 2.}}
+        });
+        let binding = |id| Some((model, (id == 3).then_some(&faster)));
+        let mut expected = Vec::new();
+        for item in &input.items {
+            let mut isolated = SceneSnapshot {
+                items: vec![item.clone()],
+                ..input.clone()
+            };
+            content
+                .enrich_animated_items(&mut isolated, &registry, binding)
+                .unwrap();
+            expected.extend(isolated.items);
+        }
+        let mut actual = input;
+        let animated = content
+            .enrich_animated_items(&mut actual, &registry, binding)
+            .unwrap();
+        assert_eq!(animated, BTreeSet::from([1, 2, 3, 4, 5]));
+        assert_eq!(
+            serde_json::to_vec(&actual.items).unwrap(),
+            serde_json::to_vec(&expected).unwrap()
+        );
+        let mesh = |owner| {
+            &actual
+                .items
+                .iter()
+                .find(|item| item.id == owner)
+                .unwrap()
+                .mesh
+        };
+        assert_eq!(mesh(1), mesh(2));
+        assert_ne!(mesh(1), mesh(3));
+        assert_eq!(mesh(1), mesh(5));
+    }
 
     #[test]
     fn radiance_decoder_preserves_scene_linear_highlights_and_rejects_truncation() {
