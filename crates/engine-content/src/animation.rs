@@ -7,7 +7,10 @@ use gltf::{
 use module_engine_core::{
     Mesh, PoseModel, PoseNode, identity_matrix, multiply_matrices, transform_point,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry},
+    hash::{Hash, Hasher},
+};
 
 pub(super) type Matrix = [[f32; 4]; 4];
 
@@ -124,6 +127,114 @@ struct Influences {
     weights: Vec<[f32; 4]>,
 }
 
+/// A key uses the imported float bits and every influence in source order.
+/// It borrows the decoded influence sets during import.
+struct SkinVertexKey<'a> {
+    position: [u32; 3],
+    influences: &'a [Influences],
+    index: usize,
+}
+
+impl SkinVertexKey<'_> {
+    fn influences(&self) -> impl Iterator<Item = ([u16; 4], [u32; 4])> + '_ {
+        self.influences.iter().map(|set| {
+            (
+                set.joints[self.index],
+                set.weights[self.index].map(f32::to_bits),
+            )
+        })
+    }
+}
+
+impl PartialEq for SkinVertexKey<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.position == other.position && self.influences().eq(other.influences())
+    }
+}
+
+impl Eq for SkinVertexKey<'_> {}
+
+impl Hash for SkinVertexKey<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.position.hash(state);
+        self.influences.len().hash(state);
+        for influence in self.influences() {
+            influence.hash(state);
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct SkinGroups {
+    representatives: Vec<usize>,
+    by_vertex: Vec<usize>,
+}
+
+impl SkinGroups {
+    fn build(positions: &[[f32; 3]], influences: &[Influences]) -> Option<Self> {
+        // Keep the direct kernel for small primitives and require at least two
+        // vertices per group on average to pay for the extra pass and storage.
+        if positions.len() < 64 {
+            return None;
+        }
+        let max_groups = positions.len() / 2;
+        let mut lookup = HashMap::new();
+        let mut representatives = Vec::new();
+        let mut by_vertex = Vec::new();
+        for (index, position) in positions.iter().enumerate() {
+            let key = SkinVertexKey {
+                position: position.map(f32::to_bits),
+                influences,
+                index,
+            };
+            let group = match lookup.entry(key) {
+                Entry::Occupied(entry) => *entry.get(),
+                Entry::Vacant(entry) if representatives.len() < max_groups => {
+                    let group = representatives.len();
+                    representatives.push(index);
+                    *entry.insert(group)
+                }
+                Entry::Vacant(_) => return None,
+            };
+            by_vertex.push(group);
+        }
+        Some(Self {
+            representatives,
+            by_vertex,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SkinDirections {
+    frame: Mat3,
+    cofactors: Mat3,
+    handedness: f32,
+}
+
+impl SkinDirections {
+    #[inline]
+    fn new(frame: Mat3) -> Self {
+        // Cofactors transform normals by the inverse transpose up to scale,
+        // without division by a possibly singular determinant.
+        let cofactors = Mat3::from_cols(
+            frame.y_axis.cross(frame.z_axis),
+            frame.z_axis.cross(frame.x_axis),
+            frame.x_axis.cross(frame.y_axis),
+        );
+        let handedness = if frame.x_axis.dot(cofactors.x_axis) < 0. {
+            -1.
+        } else {
+            1.
+        };
+        Self {
+            frame,
+            cofactors,
+            handedness,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct PrimitiveSkin {
     pub skin: usize,
@@ -131,6 +242,7 @@ pub(super) struct PrimitiveSkin {
     normals: Vec<[f32; 3]>,
     tangents: Vec<[f32; 4]>,
     influences: Vec<Influences>,
+    groups: Option<SkinGroups>,
 }
 
 impl PrimitiveSkin {
@@ -230,8 +342,17 @@ impl PrimitiveSkin {
             positions: positions.clone(),
             normals: mesh.normals.clone(),
             tangents: mesh.tangents.clone(),
+            groups: SkinGroups::build(positions, &influences),
             influences,
         })
+    }
+
+    #[inline]
+    fn deform_pose(&self, mesh: &mut Mesh, palette: &[Matrix]) -> Result<(), String> {
+        match &self.groups {
+            Some(groups) => self.deform_groups(mesh, palette, groups),
+            None => self.deform(mesh, palette),
+        }
     }
 
     fn deform(&self, mesh: &mut Mesh, palette: &[Matrix]) -> Result<(), String> {
@@ -292,6 +413,86 @@ impl PrimitiveSkin {
         }
         Ok(())
     }
+
+    fn deform_groups(
+        &self,
+        mesh: &mut Mesh,
+        palette: &[Matrix],
+        groups: &SkinGroups,
+    ) -> Result<(), String> {
+        let has_normals = !self.normals.is_empty();
+        let axes = if has_normals {
+            palette
+                .iter()
+                .map(|m| {
+                    Mat3::from_cols_array(&[
+                        m[0][0], m[1][0], m[2][0], m[0][1], m[1][1], m[2][1], m[0][2], m[1][2],
+                        m[2][2],
+                    ])
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let count = groups.representatives.len();
+        let mut points = Vec::with_capacity(count);
+        let mut directions = Vec::with_capacity(if axes.is_empty() { 0 } else { count });
+        for &i in &groups.representatives {
+            let (point, frame) = self.blend(i, palette, &axes)?;
+            points.push(point);
+            if !axes.is_empty() {
+                directions.push(SkinDirections::new(frame));
+            }
+        }
+        for (point, &group) in mesh.vertices.iter_mut().zip(&groups.by_vertex) {
+            *point = points[group];
+        }
+        if !directions.is_empty() {
+            for (i, &group) in groups.by_vertex.iter().enumerate() {
+                self.write_directions(mesh, i, directions[group]);
+            }
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn blend(
+        &self,
+        i: usize,
+        palette: &[Matrix],
+        axes: &[Mat3],
+    ) -> Result<([f32; 3], Mat3), String> {
+        let position = self.positions[i];
+        let mut point = Vec3::ZERO;
+        let mut frame = Mat3::ZERO;
+        for set in &self.influences {
+            for (joint, weight) in set.joints[i].into_iter().zip(set.weights[i]) {
+                if weight > 0. {
+                    let joint = joint as usize;
+                    point += Vec3::from_array(transform_point(palette[joint], position)) * weight;
+                    if !axes.is_empty() {
+                        frame += axes[joint] * weight;
+                    }
+                }
+            }
+        }
+        if !point.is_finite() {
+            return Err("glTF skin produced a nonfinite vertex".into());
+        }
+        Ok((point.to_array(), frame))
+    }
+
+    #[inline]
+    fn write_directions(&self, mesh: &mut Mesh, i: usize, directions: SkinDirections) {
+        let normal =
+            directions.cofactors * Vec3::from_array(self.normals[i]) * directions.handedness;
+        mesh.normals[i] = normal.normalize_or_zero().to_array();
+        if let Some(&[x, y, z, sign]) = self.tangents.get(i) {
+            let tangent = directions.frame * Vec3::new(x, y, z);
+            let [x, y, z] = tangent.normalize_or_zero().to_array();
+            mesh.tangents[i] = [x, y, z, sign * directions.handedness];
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -337,7 +538,7 @@ impl Rig {
                 // Joint palettes already transform into scene space. The mesh
                 // node's transform is ignored for its own skinned geometry.
                 primitive.transform = identity_matrix();
-                skin.deform(&mut primitive.mesh, &palettes[&skin.skin])?;
+                skin.deform_pose(&mut primitive.mesh, &palettes[&skin.skin])?;
             }
         }
         Ok(())
@@ -360,7 +561,7 @@ impl Rig {
                 let mut mesh = primitive.mesh.clone();
                 let transform = match &binding.skin {
                     Some(skin) => {
-                        skin.deform(&mut mesh, &palettes[&skin.skin])?;
+                        skin.deform_pose(&mut mesh, &palettes[&skin.skin])?;
                         identity_matrix()
                     }
                     None => globals[binding.node],
@@ -397,5 +598,119 @@ impl Rig {
             .iter()
             .map(|(&id, skin)| skin.palette(globals).map(|palette| (id, palette)))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn skin(mesh: &Mesh, influences: Vec<Influences>) -> PrimitiveSkin {
+        PrimitiveSkin {
+            skin: 0,
+            positions: mesh.vertices.clone(),
+            normals: mesh.normals.clone(),
+            tangents: mesh.tangents.clone(),
+            groups: SkinGroups::build(&mesh.vertices, &influences),
+            influences,
+        }
+    }
+
+    fn bits<const N: usize>(rows: &[[f32; N]]) -> Vec<[u32; N]> {
+        rows.iter().map(|row| row.map(f32::to_bits)).collect()
+    }
+
+    #[test]
+    fn grouped_skin_preserves_seams_directions_and_ordered_influences_for_each_pose() {
+        let mut mesh = Mesh {
+            vertices: vec![[1., 2., 3.]; 64],
+            normals: vec![[1., 0., 0.]; 64],
+            texcoords: (0..64).map(|i| [i as f32 / 64., 0.]).collect(),
+            tangents: vec![[0., 1., 0., 1.]; 64],
+            triangles: vec![[0, 2, 1], [1, 2, 3], [3, 63, 0]],
+        };
+        mesh.normals[1] = [0., 1., 0.];
+        mesh.tangents[1] = [0., 0., 1., -1.];
+        mesh.vertices[3][2] = f32::from_bits(3_f32.to_bits() + 1);
+        let mut influences = vec![
+            Influences {
+                joints: vec![[0, 1, 0, 1]; 64],
+                weights: vec![[0.375, 0.125, 0., 0.]; 64],
+            },
+            Influences {
+                joints: vec![[1, 0, 1, 0]; 64],
+                weights: vec![[0.125, 0.375, 0., 0.]; 64],
+            },
+        ];
+        influences[1].weights[2] = [0.25, 0.25, 0., 0.];
+        influences[0].joints[4] = [1, 0, 0, 1];
+        influences[0].weights[4] = [0.125, 0.375, 0., 0.];
+        influences[1].weights[5][2] = -0.;
+        let mut skin = skin(&mesh, influences);
+        let groups = skin.groups.take().unwrap();
+        assert_eq!(groups.representatives, [0, 2, 3, 4, 5]);
+        assert_eq!(groups.by_vertex[0], groups.by_vertex[1]);
+        assert_eq!(groups.by_vertex[0], groups.by_vertex[63]);
+
+        let mut reflected = identity_matrix();
+        reflected[0][0] = -2.;
+        reflected[1][1] = 3.;
+        let mut reflected_shifted = reflected;
+        reflected_shifted[0][3] = 8.;
+        let mut singular = reflected;
+        singular[1][1] = 0.;
+        for palette in [
+            [reflected, reflected_shifted],
+            [singular, singular],
+            [identity_matrix(), identity_matrix()],
+        ] {
+            let mut direct = mesh.clone();
+            let mut grouped = mesh.clone();
+            skin.deform_pose(&mut direct, &palette).unwrap();
+            skin.groups = Some(groups.clone());
+            skin.deform_pose(&mut grouped, &palette).unwrap();
+            skin.groups = None;
+            assert_eq!(bits(&direct.vertices), bits(&grouped.vertices));
+            assert_eq!(bits(&direct.normals), bits(&grouped.normals));
+            assert_eq!(bits(&direct.tangents), bits(&grouped.tangents));
+            assert_eq!(bits(&mesh.texcoords), bits(&grouped.texcoords));
+            assert_eq!(mesh.triangles, grouped.triangles);
+            assert_eq!(grouped.vertices[0], grouped.vertices[1]);
+            assert_ne!(grouped.normals[0], grouped.normals[1]);
+            if palette[0] == reflected {
+                assert_eq!(grouped.vertices[0], [0., 6., 3.]);
+                assert_eq!(grouped.vertices[2], [1., 6., 3.]);
+                assert_eq!(grouped.normals[0], [-1., 0., 0.]);
+                assert_eq!(grouped.tangents[0], [0., 1., 0., -1.]);
+                assert_eq!(grouped.tangents[1], [0., 0., 1., 1.]);
+            }
+        }
+    }
+
+    #[test]
+    fn mostly_unique_indexed_skin_keeps_direct_deformation() {
+        let mut mesh = Mesh {
+            vertices: (0..128).map(|i| [i as f32, 0., 0.]).collect(),
+            triangles: (1..126).map(|i| [0, i, i + 1]).collect(),
+            ..Default::default()
+        };
+        mesh.vertices[127] = mesh.vertices[0];
+        mesh.triangles.push([1, 126, 127]);
+        let skin = skin(
+            &mesh,
+            vec![Influences {
+                joints: vec![[0; 4]; 128],
+                weights: vec![[1., 0., 0., 0.]; 128],
+            }],
+        );
+        assert!(skin.groups.is_none());
+        let mut translated = identity_matrix();
+        translated[1][3] = 4.;
+        let mut posed = mesh.clone();
+        skin.deform_pose(&mut posed, &[translated]).unwrap();
+        assert_eq!(posed.triangles, mesh.triangles);
+        for (i, point) in posed.vertices.iter().enumerate() {
+            assert_eq!(*point, [mesh.vertices[i][0], 4., 0.]);
+        }
     }
 }
