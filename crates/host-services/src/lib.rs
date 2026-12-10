@@ -59,6 +59,9 @@ pub trait HostService: Send {
     fn initial_module_data(&self) -> BTreeMap<String, Value> {
         BTreeMap::new()
     }
+    /// Prepare optional external resources before an interactive session starts.
+    /// A service can record a failure in its diagnostics and retry on demand.
+    fn prepare_for_play(&mut self) {}
     fn consume(&mut self, events: &[GameEvent]) -> Result<(), String>;
     fn reset(&mut self) -> Result<(), String>;
     /// Disable external effects while retaining already loaded resources and
@@ -614,6 +617,13 @@ impl HostServices {
             service.set_enabled(enabled);
         }
         self.enabled = enabled;
+    }
+    pub fn prepare_for_play(&mut self) {
+        if self.enabled {
+            for service in self.services.values_mut() {
+                service.prepare_for_play();
+            }
+        }
     }
     pub fn consume(&mut self, events: &[GameEvent]) -> Result<(), String> {
         let mut errors = vec![];

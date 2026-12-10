@@ -432,6 +432,11 @@ pub fn report_graphics(cc: &eframe::CreationContext<'_>) -> GuiGraphicsInfo {
 pub fn prepare_host(
     prepare: impl FnOnce() -> Result<GameHost, String> + Send,
 ) -> Result<GameHost, String> {
+    let prepare = || {
+        let mut host = prepare()?;
+        host.services.prepare_for_play();
+        Ok(host)
+    };
     #[cfg(windows)]
     {
         prepare_on_host_thread(prepare)

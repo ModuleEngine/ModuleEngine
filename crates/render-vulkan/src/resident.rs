@@ -154,6 +154,63 @@ struct MeshRange {
     bounds: u32,
 }
 
+/// Layout of a posed suffix after a successful resident submission. The range
+/// addresses the committed index buffer. Positions and directions stay live.
+struct PosedLayout {
+    first: u32,
+    count: u32,
+    vertices: usize,
+    triangles: Vec<[usize; 3]>,
+    uv: Vec<[u32; 2]>,
+    sequential: bool,
+}
+
+impl PosedLayout {
+    fn new(mesh: &Mesh, range: MeshRange, budget: &mut usize) -> Option<Self> {
+        let vertices = mesh.vertices.len();
+        // The ordinary pack skips invalid triangles. Only completely valid
+        // input can use the fixed topology on a later pose.
+        if mesh.triangles.len().checked_mul(3) != Some(range.count as usize)
+            || (!mesh.texcoords.is_empty() && mesh.texcoords.len() != vertices)
+            || !mesh.vertices.as_flattened().iter().all(|v| v.is_finite())
+        {
+            return None;
+        }
+        let bytes = std::mem::size_of_val(mesh.triangles.as_slice())
+            .checked_add(std::mem::size_of_val(mesh.texcoords.as_slice()))?
+            .checked_add(size_of::<Self>())?;
+        *budget = budget.checked_sub(bytes)?;
+        Some(Self {
+            first: range.first,
+            count: range.count,
+            vertices,
+            triangles: mesh.triangles.clone(),
+            uv: mesh
+                .texcoords
+                .iter()
+                .map(|uv| uv.map(f32::to_bits))
+                .collect(),
+            sequential: mesh
+                .triangles
+                .as_flattened()
+                .iter()
+                .copied()
+                .eq(0..vertices),
+        })
+    }
+
+    fn matches(&self, mesh: &Mesh) -> bool {
+        self.vertices == mesh.vertices.len()
+            && self.triangles.as_flattened() == mesh.triangles.as_flattened()
+            && self.uv.as_flattened().iter().copied().eq(mesh
+                .texcoords
+                .as_flattened()
+                .iter()
+                .map(|v| v.to_bits()))
+            && mesh.vertices.as_flattened().iter().all(|v| v.is_finite())
+    }
+}
+
 type MeshEntries = HashMap<u64, Vec<(Mesh, MeshRange)>>;
 
 #[derive(Default)]
@@ -205,6 +262,37 @@ fn positions(mesh: &Mesh) -> impl Iterator<Item = u32> + '_ {
         .chain(mesh.normals.iter().flatten())
         .chain(mesh.tangents.iter().flatten())
         .map(|v| v.to_bits())
+}
+
+fn pack_vertex(
+    mesh: &Mesh,
+    i: usize,
+    [x, y, z]: [f32; 3],
+    [u, v]: [u32; 2],
+) -> super::geometry::ResidentVertex {
+    let normal = mesh
+        .normals
+        .get(i)
+        .map_or(0, |n| super::geometry::pack_direction(*n, 1.));
+    let tangent = mesh.tangents.get(i).map_or(0, |&[x, y, z, sign]| {
+        super::geometry::pack_direction([x, y, z], sign)
+    });
+    let [x, y, z] = [x, y, z].map(f32::to_bits);
+    [x, y, z, u, v, normal, tangent]
+}
+
+fn pack_bounds(positions: impl Iterator<Item = [f32; 3]>) -> [u32; 8] {
+    let mut lo = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    for position in positions {
+        for (axis, value) in position.into_iter().enumerate() {
+            lo[axis] = lo[axis].min(value);
+            hi[axis] = hi[axis].max(value);
+        }
+    }
+    let [x, y, z] = lo;
+    let [a, b, c] = hi;
+    [x, y, z, 0., a, b, c, 0.].map(f32::to_bits)
 }
 
 impl MeshUpload {
@@ -277,17 +365,14 @@ impl MeshUpload {
         }
         let base = vertices as u32;
         self.vertices
-            .extend(mesh.vertices.iter().enumerate().map(|(i, &[x, y, z])| {
-                let [u, v] = mesh.texcoords.get(i).copied().unwrap_or_default();
-                let normal = mesh
-                    .normals
+            .extend(mesh.vertices.iter().enumerate().map(|(i, &position)| {
+                let uv = mesh
+                    .texcoords
                     .get(i)
-                    .map_or(0, |n| super::geometry::pack_direction(*n, 1.));
-                let tangent = mesh.tangents.get(i).map_or(0, |&[x, y, z, sign]| {
-                    super::geometry::pack_direction([x, y, z], sign)
-                });
-                let [x, y, z, u, v] = [x, y, z, u, v].map(f32::to_bits);
-                [x, y, z, u, v, normal, tangent]
+                    .copied()
+                    .unwrap_or_default()
+                    .map(f32::to_bits);
+                pack_vertex(mesh, i, position, uv)
             }));
         let first = indices as u32;
         self.indices
@@ -299,23 +384,13 @@ impl MeshUpload {
                 return Err(VulkanError::SceneBufferLimit);
             }
             // Bound the same valid triangles the resident vertex stage draws.
-            let mut lo = [f32::INFINITY; 3];
-            let mut hi = [f32::NEG_INFINITY; 3];
-            for vertex in mesh
-                .triangles
-                .iter()
-                .filter(|tri| tri.iter().all(|i| valid(*i)))
-                .flatten()
-            {
-                for (axis, value) in mesh.vertices[*vertex].into_iter().enumerate() {
-                    lo[axis] = lo[axis].min(value);
-                    hi[axis] = hi[axis].max(value);
-                }
-            }
-            let [x, y, z] = lo;
-            let [a, b, c] = hi;
-            self.bounds
-                .push([x, y, z, 0., a, b, c, 0.].map(f32::to_bits));
+            self.bounds.push(pack_bounds(
+                mesh.triangles
+                    .iter()
+                    .filter(|tri| tri.iter().all(|i| valid(*i)))
+                    .flatten()
+                    .map(|&i| mesh.vertices[i]),
+            ));
             // The color vertex shader addresses a triangle corner so it can
             // preserve the flat face normal and the published triangle ID.
             // One ascending index stream serves every mesh via vertexOffset.
@@ -336,6 +411,63 @@ impl MeshUpload {
             bounds,
         };
         Ok(range)
+    }
+    /// Reuse the packed index suffix and UV words. The caller already matched
+    /// the complete layout in draw order against the committed upload.
+    fn pack_pose(
+        &mut self,
+        pool: &MeshPool,
+        mesh: &Mesh,
+        layout: &PosedLayout,
+        limit: u64,
+        gpu_culling: bool,
+    ) -> Result<MeshRange, VulkanError> {
+        let cap = limit as usize;
+        let vertices = pool.vertex_count + self.vertices.len();
+        if vertices.saturating_add(mesh.vertices.len())
+            > cap / super::geometry::RESIDENT_VERTEX_BYTES
+            || (layout.first as usize).saturating_add(layout.count as usize) > cap / 4
+        {
+            return Err(VulkanError::SceneBufferLimit);
+        }
+        self.vertices
+            .extend(mesh.vertices.iter().enumerate().map(|(i, &position)| {
+                pack_vertex(
+                    mesh,
+                    i,
+                    position,
+                    layout.uv.get(i).copied().unwrap_or_default(),
+                )
+            }));
+        let bounds = (pool.bounds_count + self.bounds.len()) as u32;
+        if gpu_culling {
+            if u64::from(bounds) * 32 + 32 > limit {
+                return Err(VulkanError::SceneBufferLimit);
+            }
+            if layout.sequential {
+                self.bounds.push(pack_bounds(mesh.vertices.iter().copied()));
+            } else {
+                self.bounds.push(pack_bounds(
+                    layout
+                        .triangles
+                        .as_flattened()
+                        .iter()
+                        .map(|&i| mesh.vertices[i]),
+                ));
+            }
+        }
+        Ok(MeshRange {
+            first: layout.first,
+            count: layout.count,
+            extent: mesh
+                .vertices
+                .as_flattened()
+                .iter()
+                .copied()
+                .map(f32::abs)
+                .fold(0., f32::max),
+            bounds,
+        })
     }
 }
 
@@ -528,12 +660,15 @@ pub(super) struct SceneUpload {
     rows: RowsUpdate,
     meshes: MeshUpload,
     persistent: MeshPrefix,
+    reused_pose_layout: bool,
+    posed_layouts: Option<Vec<PosedLayout>>,
 }
 
 #[derive(Default)]
 pub(super) struct GpuScene {
     pool: MeshPool,
     deformed_indices: Vec<[u32; 1]>,
+    posed_layouts: Option<Vec<PosedLayout>>,
     buffers: Option<Buffers>,
     rows: Rows,
     materials: Option<Arc<MaterialSet>>,
@@ -572,6 +707,8 @@ impl GpuScene {
                 runs: self.rows.runs.clone(),
                 meshes: MeshUpload::default(),
                 persistent: MeshPrefix::default(),
+                reused_pose_layout: false,
+                posed_layouts: None,
                 rows: if rows.is_empty() {
                     RowsUpdate::None
                 } else {
@@ -661,14 +798,45 @@ impl GpuScene {
             indices: meshes.indices.len(),
             bounds: meshes.bounds.len(),
         };
-        for (i, item) in scene
+        let posed = scene
             .items
             .iter()
             .enumerate()
-            .filter(|(_, item)| source.deformed.contains(&item.id))
-        {
-            ranges[i] = meshes.pack(&self.pool, &item.mesh, limit, gpu_culling)?;
-        }
+            .filter(|(_, item)| source.deformed.contains(&item.id));
+        // Reusing absolute indices requires the same offsets, including the
+        // persistent prefix. A reset or a new static range rebuilds the layout.
+        let reused_pose_layout = incremental
+            && persistent.vertices == 0
+            && persistent.indices == 0
+            && self.posed_layouts.as_ref().is_some_and(|layouts| {
+                let mut layouts = layouts.iter();
+                posed.clone().all(|(_, item)| {
+                    layouts
+                        .next()
+                        .is_some_and(|layout| layout.matches(&item.mesh))
+                }) && layouts.next().is_none()
+            });
+        let posed_layouts = if reused_pose_layout {
+            for ((i, item), layout) in posed.zip(self.posed_layouts.as_deref().unwrap()) {
+                ranges[i] = meshes.pack_pose(&self.pool, &item.mesh, layout, limit, gpu_culling)?;
+            }
+            None
+        } else {
+            for (i, item) in posed.clone() {
+                ranges[i] = meshes.pack(&self.pool, &item.mesh, limit, gpu_culling)?;
+            }
+            // This cache is optional and bounded, even near the device limit.
+            let mut budget = 16 * 1024 * 1024;
+            posed
+                .map(|(i, item)| PosedLayout::new(&item.mesh, ranges[i], &mut budget))
+                .collect::<Option<Vec<_>>>()
+                .filter(|layouts| !layouts.is_empty())
+        };
+        let reused_index_count = if reused_pose_layout {
+            self.deformed_indices.len()
+        } else {
+            0
+        };
 
         let mut runs: Vec<DrawRun> = Vec::new();
         for (i, ((item, key), &slot)) in scene.items.iter().zip(keys).zip(&rows.order).enumerate() {
@@ -759,7 +927,7 @@ impl GpuScene {
             )?,
             indices: buffer(
                 prior.map(|b| &b.indices),
-                (self.pool.index_count + meshes.indices.len()) * 4,
+                (self.pool.index_count + meshes.indices.len() + reused_index_count) * 4,
                 if gpu_culling {
                     storage | index_usage
                 } else {
@@ -797,6 +965,8 @@ impl GpuScene {
             rows: RowsUpdate::Full(Box::new(rows)),
             meshes,
             persistent,
+            reused_pose_layout,
+            posed_layouts,
         }))
     }
 
@@ -835,7 +1005,18 @@ impl GpuScene {
         let after = &next.buffers;
         match &next.rows {
             RowsUpdate::Full(rows) => {
-                let (indices, posed) = next.meshes.indices.split_at(next.persistent.indices);
+                let (indices, packed) = next.meshes.indices.split_at(next.persistent.indices);
+                let posed = if next.reused_pose_layout {
+                    &self.deformed_indices[..]
+                } else {
+                    packed
+                };
+                work.deformed_index_pack_rows = packed.len();
+                work.deformed_uv_pack_rows = if next.reused_pose_layout {
+                    0
+                } else {
+                    next.meshes.vertices.len() - next.persistent.vertices
+                };
                 work.mesh_index_write_bytes = update.append(
                     before.map(|b| &*b.indices),
                     &after.indices,
@@ -844,7 +1025,7 @@ impl GpuScene {
                 );
                 if !posed.is_empty()
                     && (!indices.is_empty()
-                        || self.deformed_indices != posed
+                        || (!next.reused_pose_layout && self.deformed_indices != posed)
                         || before.is_none_or(|b| b.indices.buffer != after.indices.buffer))
                 {
                     work.deformed_index_write_bytes =
@@ -923,9 +1104,12 @@ impl GpuScene {
         match next.rows {
             RowsUpdate::Full(rows) => {
                 self.rows = *rows;
-                self.deformed_indices.clear();
-                self.deformed_indices
-                    .extend_from_slice(&next.meshes.indices[next.persistent.indices..]);
+                if !next.reused_pose_layout {
+                    self.posed_layouts = next.posed_layouts;
+                    self.deformed_indices.clear();
+                    self.deformed_indices
+                        .extend_from_slice(&next.meshes.indices[next.persistent.indices..]);
+                }
                 self.pool.commit(next.meshes, next.persistent);
             }
             RowsUpdate::Moved(rows) => {
@@ -1132,6 +1316,62 @@ mod tests {
     }
 
     #[test]
+    fn posed_layout_keeps_static_bits_and_repacks_current_directions_and_bounds() {
+        let pool = MeshPool {
+            vertex_count: 8,
+            index_count: 12,
+            bounds_count: 2,
+            ..Default::default()
+        };
+        let limit = 1 << 20;
+        for topology in [vec![[0, 1, 2]], vec![[1, 0, 2], [2, 1, 0]]] {
+            let mut budget = usize::MAX;
+            let mut mesh = Mesh {
+                vertices: vec![[-0., 1., 0.], [1., 0., 2.], [2., 1., -0.]],
+                triangles: topology,
+                texcoords: vec![[0., -0.], [0.5, 0.], [1., 1.]],
+                normals: vec![[0., 1., 0.]; 3],
+                tangents: vec![[1., 0., 0., -1.]; 3],
+            };
+            let first = MeshUpload::default()
+                .pack(&pool, &mesh, limit, true)
+                .unwrap();
+            let layout = PosedLayout::new(&mesh, first, &mut budget).unwrap();
+            mesh.vertices[0] = [0., 2., 30.];
+            mesh.vertices[2] = [3., -4., -0.];
+            mesh.normals[0] = [1., 0., 0.];
+            mesh.tangents[2] = [0., 0., 1., 1.];
+            assert!(layout.matches(&mesh));
+            let mut ordinary = MeshUpload::default();
+            let expected = ordinary.pack(&pool, &mesh, limit, true).unwrap();
+            let mut reused = MeshUpload::default();
+            let actual = reused
+                .pack_pose(&pool, &mesh, &layout, limit, true)
+                .unwrap();
+            assert_eq!(actual.count, expected.count);
+            assert_eq!(actual.first, expected.first);
+            assert_eq!(actual.bounds, expected.bounds);
+            assert_eq!(actual.extent.to_bits(), expected.extent.to_bits());
+            assert_eq!(reused.vertices, ordinary.vertices);
+            assert_eq!(reused.bounds, ordinary.bounds);
+            assert!(reused.indices.is_empty());
+            mesh.texcoords[0][1] = 0.;
+            assert!(!layout.matches(&mesh));
+            mesh.texcoords[0][1] = -0.;
+            mesh.triangles[0].swap(0, 1);
+            assert!(!layout.matches(&mesh));
+            mesh.triangles[0].swap(0, 1);
+            mesh.vertices[0][0] = f32::NAN;
+            assert!(!layout.matches(&mesh));
+            let filtered = MeshUpload::default()
+                .pack(&pool, &mesh, limit, true)
+                .unwrap();
+            assert_eq!(filtered.count, 0);
+            assert!(PosedLayout::new(&mesh, filtered, &mut budget).is_none());
+        }
+    }
+
+    #[test]
     fn posed_meshes_reuse_the_suffix_in_draw_order() {
         crate::requires_capabilities!(Vulkan, Dxc);
         let mut renderer = VulkanRenderer::new().unwrap();
@@ -1140,6 +1380,8 @@ mod tests {
         }
         let mut snapshot = ObjectsWorld::demo().snapshot();
         snapshot.items.truncate(2);
+        let count = snapshot.items[0].mesh.vertices.len();
+        snapshot.items[0].mesh.texcoords.resize(count, [0., 0.]);
         let mut posed = snapshot.items[0].clone();
         let id = posed.id;
         let mut source = ResidentScene::default();
@@ -1174,6 +1416,9 @@ mod tests {
             if tick == 6 {
                 posed.mesh.triangles.pop().unwrap();
             }
+            if tick == 9 {
+                posed.mesh.texcoords[0] = [0.125, 0.75];
+            }
             source
                 .apply(SceneUpdate::Delta {
                     base: tick - 1,
@@ -1206,6 +1451,9 @@ mod tests {
             );
             assert_eq!(work.mesh_index_write_bytes, work.deformed_index_write_bytes);
             assert_eq!(work.deformed_index_write_bytes > 0, tick == 6);
+            let repacked = tick == 6 || tick == 9;
+            assert_eq!(work.deformed_index_pack_rows > 0, repacked);
+            assert_eq!(work.deformed_uv_pack_rows > 0, repacked);
             let reference = render(
                 &mut renderer,
                 super::super::SceneInput::Snapshot(source.snapshot().unwrap()),
@@ -1213,6 +1461,130 @@ mod tests {
             assert_eq!(frame.rgba, reference.rgba);
             assert_eq!(frame.stats, reference.stats);
         }
+    }
+
+    #[test]
+    fn posed_layout_reconciles_prefix_order_and_fallback_after_speculation() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        let mut renderer = VulkanRenderer::new().unwrap();
+        if !renderer.capabilities().resident_scene {
+            return;
+        }
+        let graph = default_graph(RenderPath::Forward);
+        let draw = |renderer: &mut VulkanRenderer, source: &mut ResidentScene| {
+            let render = |renderer: &mut VulkanRenderer, input: super::super::SceneInput<'_>| {
+                renderer
+                    .render_scene(
+                        input,
+                        Camera::default(),
+                        96,
+                        64,
+                        &graph,
+                        &BTreeMap::new(),
+                        &RenderOverrides::default(),
+                    )
+                    .unwrap()
+            };
+            let frame = render(renderer, super::super::SceneInput::Retained(&mut *source));
+            let work = renderer.last_frame_work().unwrap();
+            let reference = render(
+                renderer,
+                super::super::SceneInput::Snapshot(source.snapshot().unwrap()),
+            );
+            assert_eq!(frame.rgba, reference.rgba);
+            assert_eq!(frame.stats, reference.stats);
+            work
+        };
+        let mut snapshot = ObjectsWorld::demo().snapshot();
+        snapshot.items.truncate(2);
+        let mut a = snapshot.items[0].clone();
+        let id = a.id;
+        let mut b = a.clone();
+        b.mesh.triangles.pop().unwrap();
+        b.model[0][3] += 0.75;
+        snapshot.items.insert(1, b.clone());
+        let mut source = ResidentScene::default();
+        source.set_deformed_objects(&[id].into());
+        let reset = |source: &mut ResidentScene, revision, snapshot| {
+            source
+                .apply(SceneUpdate::Reset { revision, snapshot })
+                .unwrap();
+        };
+        reset(&mut source, 0, snapshot.clone());
+        assert!(draw(&mut renderer, &mut source).resident_scene);
+        let layout_first =
+            |renderer: &VulkanRenderer| renderer.gpu_scene.posed_layouts.as_ref().unwrap()[0].first;
+        let first = layout_first(&renderer);
+        let mut added = snapshot.items[2].clone();
+        added.id = snapshot.items.iter().map(|item| item.id).max().unwrap() + 1;
+        added.mesh.vertices[0][0] += 0.125;
+        source
+            .apply(SceneUpdate::Delta {
+                base: 0,
+                revision: 1,
+                time: 0.,
+                lights: &[],
+                environment: None,
+                changes: &[SceneChange {
+                    id: added.id,
+                    kind: SceneChangeKind::Spawned,
+                    items: std::slice::from_ref(&added),
+                }],
+            })
+            .unwrap();
+        let speculative = renderer
+            .gpu_scene
+            .prepare(&renderer, &source)
+            .unwrap()
+            .unwrap();
+        assert!(!speculative.reused_pose_layout);
+        assert!(speculative.posed_layouts.as_ref().unwrap()[0].first > first);
+        drop(speculative);
+        assert_eq!(layout_first(&renderer), first);
+        let work = draw(&mut renderer, &mut source);
+        assert!(work.resident_scene && work.deformed_index_pack_rows > 0);
+        assert!(layout_first(&renderer) > first);
+        fn edit(source: &mut ResidentScene, id: u64, revision: u64, items: &[RenderItem]) {
+            source
+                .apply(SceneUpdate::Delta {
+                    base: revision - 1,
+                    revision,
+                    time: 0.,
+                    lights: &[],
+                    environment: None,
+                    changes: &[SceneChange {
+                        id,
+                        kind: SceneChangeKind::Edited {
+                            moved: true,
+                            material_changed: false,
+                            mesh_changed: true,
+                        },
+                        items,
+                    }],
+                })
+                .unwrap();
+        }
+        a.mesh.vertices[0][1] += 0.25;
+        edit(&mut source, id, 2, &[a.clone(), b.clone()]);
+        assert_eq!(draw(&mut renderer, &mut source).deformed_index_pack_rows, 0);
+
+        let mut replacement = source.snapshot().unwrap().clone();
+        replacement.items.swap(0, 1);
+        reset(&mut source, 3, replacement);
+        let work = draw(&mut renderer, &mut source);
+        assert!(work.resident_scene && work.deformed_index_pack_rows > 0);
+        assert_eq!(
+            renderer.gpu_scene.posed_layouts.as_ref().unwrap()[0].count as usize,
+            b.mesh.triangles.len() * 3
+        );
+
+        let mut unsafe_model = a.clone();
+        unsafe_model.model[0][3] = f32::MAX;
+        edit(&mut source, id, 4, &[b.clone(), unsafe_model]);
+        assert!(!draw(&mut renderer, &mut source).resident_scene);
+        edit(&mut source, id, 5, &[b, a]);
+        let work = draw(&mut renderer, &mut source);
+        assert!(work.resident_scene && work.deformed_index_pack_rows > 0);
     }
 
     #[test]

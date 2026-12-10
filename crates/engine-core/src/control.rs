@@ -143,6 +143,16 @@ impl RenderOverrides {
     }
 }
 
+/// Allowlist for the ECS fields of a scheduled Custom Rust Update input.
+/// Omitted fields in a declaration request no data for that field.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScriptWorldInputs {
+    pub objects: bool,
+    pub references: bool,
+    pub components: BTreeSet<String>,
+}
+
 /// Owned worker input and accumulated output commands. Editing the objects list
 /// alone does not mutate the engine: emit commands through the helper methods.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
