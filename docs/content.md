@@ -23,6 +23,11 @@ PNG/JPEG can also be assigned to existing geometry. The material factor and obje
 ## glTF Animation
 
 The importer loads skins used by the default scene or the first scene if the asset has no default. It retains joint order, their hierarchy, inverse bind matrices, and paired `JOINTS_n`/`WEIGHTS_n` attributes. Missing inverse bind matrices default to identity. Integer weights use normalized accessors. Each vertex's nonnegative weights are normalized together across its influence sets. Joint matrices deform the vertices into glTF scene space and the engine then applies the authored object's transform.
+For primitives with substantial repetition, the importer groups vertices whose position bits, ordered joint indices
+and normalized weight bits match. For each evaluated palette, the CPU blends the shared position and transform once
+per group and writes the results in the original vertex order. UVs, topology, and the input normal and tangent of
+each vertex retain their original associations. Small primitives and primitives with mostly unique groups use direct
+per-vertex deformation.
 
 Clips retain their source order, optional names, and duration. Translation, rotation, and scale tracks support `STEP`, `LINEAR`, and `CUBICSPLINE`. Linear rotations use shortest-path quaternion interpolation. A track holds its first or last key outside its own range. Sampling loops at the clip duration. `LoadedModel::animation_clips()` lists the clips and `LoadedModel::sample_clip(index, seconds)` evaluates one zero-based clip into neutral geometry. `LoadedModel::primitives` provides the rest pose for asset previews.
 
