@@ -328,7 +328,7 @@ impl Editor {
         let graph = candidate.root.nodes[self.graph_path[0]]
             .subgraph
             .as_deref_mut()
-            .ok_or("The Vulkan graph is unavailable")?;
+            .ok_or("The render graph is unavailable")?;
         let node = graph
             .nodes
             .iter_mut()

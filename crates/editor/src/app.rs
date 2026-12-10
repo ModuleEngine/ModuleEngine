@@ -361,10 +361,14 @@ impl Editor {
         }
         match view {
             "render" => {
-                if let Some(index) = self.document.root.nodes.iter().position(|n| {
-                    registered_pass_renderer(&self.document, &self.registry)
-                        .is_some_and(|renderer| renderer.id == n.id)
-                }) {
+                if let Some(renderer) = registered_pass_renderer(&self.document, &self.registry)
+                    && let Some(index) = self
+                        .document
+                        .root
+                        .nodes
+                        .iter()
+                        .position(|node| node.id == renderer.id)
+                {
                     self.graph_path = vec![index];
                     self.graph_canvas.zoom = 0.48;
                 }
@@ -2365,19 +2369,18 @@ impl Editor {
         if self.registry.descriptor(module).is_none() {
             return false;
         }
-        let gpu_scope = self.is_gpu_graph_scope(path);
-        if gpu_scope {
-            return is_render_pass(&self.registry, module)
-                || self.registry.has_role(module, ModuleRole::InterfaceInput)
-                || self.registry.has_role(module, ModuleRole::InterfaceOutput);
-        }
-        if path.is_empty() {
-            !is_render_pass(&self.registry, module)
-                && !self.registry.has_role(module, ModuleRole::InterfaceInput)
-                && !self.registry.has_role(module, ModuleRole::InterfaceOutput)
-                && module != "render.rasterize"
+        let software_rasterizer = self
+            .registry
+            .has_role(module, ModuleRole::SoftwareRasterizer);
+        let render_pass = is_render_pass(&self.registry, module);
+        let interface = self.registry.has_role(module, ModuleRole::InterfaceInput)
+            || self.registry.has_role(module, ModuleRole::InterfaceOutput);
+        if self.is_gpu_graph_scope(path) {
+            (render_pass && !software_rasterizer) || interface
+        } else if path.is_empty() {
+            !render_pass && !interface
         } else {
-            !is_render_pass(&self.registry, module)
+            (!render_pass || software_rasterizer)
                 && !self.registry.is_world_provider(module)
                 && !self.registry.is_renderer(module)
                 && !self.registry.has_role(module, ModuleRole::ViewportOutput)
@@ -5185,6 +5188,22 @@ mod tests {
 
     #[test]
     fn switching_render_path_reconciles_actual_ids_preserves_controls_and_undo() {
+        let root = crate::project::source_root();
+        let software = Editor::new(
+            module_engine_core::demo_document(WorldKind::Objects),
+            root.join("unused-software-palette.json"),
+        );
+        let software_index = software
+            .document
+            .root
+            .nodes
+            .iter()
+            .position(|node| software.registry.is_renderer(&node.module))
+            .unwrap();
+        assert!(software.module_available_in_scope("render.rasterize", &[software_index]));
+        assert!(!software.module_available_in_scope("render.rasterize", &[]));
+        assert!(!software.module_available_in_scope("gpu.fxaa", &[software_index]));
+
         for path in [RenderPath::Forward, RenderPath::Deferred] {
             let root = crate::project::source_root();
             let mut document = crate::host::gpu_document(WorldKind::Objects, RenderPath::Forward);
@@ -5271,6 +5290,7 @@ mod tests {
                 .unwrap();
             editor.graph_path = vec![renderer_index];
             assert!(editor.module_available_here("gpu.fxaa"));
+            assert!(!editor.module_available_here("render.rasterize"));
             assert!(editor.prepares_renderer_in_background());
             assert!(
                 document_render_targets(&switched, &editor.registry)
