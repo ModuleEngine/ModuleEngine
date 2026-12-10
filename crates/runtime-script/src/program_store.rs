@@ -92,6 +92,7 @@ struct Program {
     worker_lock: PathBuf,
     dependency_versions: Vec<(String, String)>,
     state_declaration: StateDeclaration,
+    world_inputs: Option<ScriptWorldInputs>,
     sdk_identity: SdkIdentity,
     artifacts: Option<Arc<cleanup::CandidateArtifacts>>,
     scopes: Vec<Arc<cleanup::TestArtifacts>>,
@@ -106,6 +107,7 @@ impl Program {
             worker_lock: script.worker_lock.clone(),
             dependency_versions: script.dependency_versions.clone(),
             state_declaration: script.state_declaration.clone(),
+            world_inputs: script.world_inputs.clone(),
             sdk_identity: script.sdk_identity.clone(),
             artifacts: script._artifacts.clone(),
             scopes: script._retained_scopes.clone(),
@@ -120,6 +122,7 @@ impl Program {
             worker_lock: self.worker_lock.clone(),
             dependency_versions: self.dependency_versions.clone(),
             state_declaration: self.state_declaration.clone(),
+            world_inputs: self.world_inputs.clone(),
             instance: persistent::new_instance(&self.state_declaration),
             sdk_identity: self.sdk_identity.clone(),
             _artifacts: self.artifacts.clone(),
@@ -577,6 +580,7 @@ impl CompiledProgramStore {
             return Err(ScriptError::Compile("source exceeds 1 MiB".into()));
         }
         StateDeclaration::from_source(source)?;
+        persistent::script_world_inputs(source)?;
         let mut force_next_sdk = false;
         loop {
             // Consume once on the immediate retry; later ordinary hits get no token.
