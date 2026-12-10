@@ -85,8 +85,8 @@ offered set differs from missing evidence. Unknown modules and missing service
 factories remain visible with diagnostics; undescribed metadata retains unknown
 ownership/package instead of guesses. Requested but unavailable
 audio can therefore have `participation=true` and `available=false`. Windows
-and Linux audio availability denotes the compiled backend. Device selection and
-errors appear when the game plays an enabled cue.
+and Linux audio availability denotes the compiled backend. A windowed Player with configured cues attempts to open the device while loading.
+Device errors appear in the service diagnostics. Other hosts select a device on demand.
 
 Authored participation does not mean that a pass is enabled, the graph is fully
 valid, a shader compiled or Play is running. Pass enable state, worker progress,
