@@ -1,5 +1,6 @@
 //! Native authoring UI. Models and validators remain independent of egui.
 
+use crate::host::connected_renderer as registered_renderer;
 use crate::{
     authoring::{PreviewBuilder, Scripts},
     canvas::{self, CanvasAction, CanvasEdge, CanvasNode, CanvasPort, CanvasState},
@@ -8,7 +9,7 @@ use crate::{
 use eframe::egui::{self, Color32, RichText, Vec2};
 use module_engine_core::{
     Camera, ControlCommand, Graph, GraphDocument, ModuleRegistry, ModuleRole, Runtime, ScriptMode,
-    Severity, WorldKind, make_edge, make_node, node_ports, software3d_graph, validate_graph,
+    Severity, WorldKind, make_edge, make_node, node_ports, validate_graph,
 };
 use module_engine_custom::{
     CodeNodeKind, CommandNodeKind, CommandProgram, CustomProgram, demo_source,
@@ -17,6 +18,8 @@ use module_engine_project::{
     CheckpointStore, ConflictChoice, MergeResult, SnapshotHistory, diff_documents, merge_documents,
 };
 use module_engine_script::ScriptKind;
+use module_engine_vulkan::PassRole;
+#[cfg(test)]
 use module_engine_vulkan::RenderPath;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -358,13 +361,10 @@ impl Editor {
         }
         match view {
             "render" => {
-                if let Some(index) = self
-                    .document
-                    .root
-                    .nodes
-                    .iter()
-                    .position(|n| n.module == "render.vulkan")
-                {
+                if let Some(index) = self.document.root.nodes.iter().position(|n| {
+                    registered_pass_renderer(&self.document, &self.registry)
+                        .is_some_and(|renderer| renderer.id == n.id)
+                }) {
                     self.graph_path = vec![index];
                     self.graph_canvas.zoom = 0.48;
                 }
@@ -868,7 +868,7 @@ impl Editor {
         }
     }
 
-    fn switch_gpu_path(&mut self, path: RenderPath) {
+    fn switch_gpu_path(&mut self, module: &str, path: &str) {
         if !self.resolve_node_drafts_before("replacing modules") {
             return;
         }
@@ -879,24 +879,43 @@ impl Editor {
         if self.json_dirty {
             return;
         }
+        let Some((descriptor, preset)) =
+            self.registry
+                .descriptor(module)
+                .zip(self.registry.renderer_adapter(module).and_then(|adapter| {
+                    adapter
+                        .graph_presets()
+                        .iter()
+                        .find(|preset| preset.id == path)
+                }))
+        else {
+            self.status = "The selected Engine does not provide this render path.".into();
+            return;
+        };
+        let label = descriptor.label.clone();
         self.flush_history();
-        let (old_passes, old_resources) = document_render_targets(&self.document);
-        let active = active_renderer_node(&self.document).map(|node| node.id.clone());
-        if let Some(node) = self.document.root.nodes.iter_mut().find(|node| {
-            active.as_ref() == Some(&node.id) && self.registry.is_renderer(&node.module)
-        }) {
-            node.module = "render.vulkan".into();
-            node.label = "Vulkan renderer".into();
+        let (old_passes, old_resources) = document_render_targets(&self.document, &self.registry);
+        let active =
+            registered_renderer(&self.document, &self.registry).map(|node| node.id.clone());
+        if let Some(node) = self
+            .document
+            .root
+            .nodes
+            .iter_mut()
+            .find(|node| active.as_ref() == Some(&node.id))
+        {
+            node.module = module.into();
+            node.label = label;
             node.params = serde_json::json!({});
-            node.subgraph = Some(Box::new(module_engine_vulkan::default_graph(path)));
-            let (passes, resources) = document_render_targets(&self.document);
+            node.subgraph = Some(Box::new((preset.build)()));
+            let (passes, resources) = document_render_targets(&self.document, &self.registry);
             module_engine_core::cleanup_removed_render_settings(
                 &mut self.document,
                 &old_passes.difference(&passes).cloned().collect(),
                 &old_resources.difference(&resources).cloned().collect(),
             );
             for id in passes.difference(&old_passes) {
-                properties::expose_new_gpu_pass(&mut self.document, id);
+                properties::expose_new_gpu_pass(&mut self.document, &self.registry, id);
             }
             self.graph_path.clear();
             self.graph_canvas.home();
@@ -1063,14 +1082,17 @@ impl Editor {
         }
     }
 
+    fn prepares_renderer_in_background(&self) -> bool {
+        registered_renderer(&self.document, &self.registry)
+            .and_then(|node| self.registry.renderer_adapter(&node.module))
+            .is_some_and(|adapter| adapter.prepares_in_background())
+    }
+
     fn rebuild(&mut self) {
         self.diagnostics = validate_graph(&self.document, &self.registry);
-        if self
-            .document
-            .root
-            .nodes
-            .iter()
-            .any(|n| n.module == "render.vulkan")
+        if self.prepares_renderer_in_background()
+            || (self.runtime.is_some()
+                && registered_renderer(&self.document, &self.registry).is_none())
         {
             let backend_root = self
                 .distribution
@@ -1082,6 +1104,7 @@ impl Editor {
             self.last_render = -1.;
             return;
         }
+        self.preview_builder.cancel();
         match Runtime::from_document(&self.document, &self.registry) {
             Ok(mut runtime) => {
                 let authored = runtime
@@ -1647,17 +1670,27 @@ impl Editor {
             .map(|d| d.label.clone())
             .unwrap_or_else(|| module.into());
         let script_mode = self.registry.script_mode(module);
+        let pass_role = stock_pass_role(&self.registry, module);
         let params = match module {
             _ if self.registry.has_role(module, ModuleRole::ScalarValue) => {
                 serde_json::json!({"value":1.0})
             }
-            "gpu.ssao" => serde_json::json!({"strength":0.8,"enabled":true}),
-            "gpu.tonemap" => serde_json::json!({"exposure":1.0,"mode":"aces"}),
-            "gpu.fxaa" => serde_json::json!({"enabled":true}),
+            _ if pass_role == Some(PassRole::AmbientOcclusion) => {
+                serde_json::json!({"strength":0.8,"enabled":true})
+            }
+            _ if tone_control(&self.registry, module) == Some("mode") => {
+                serde_json::json!({"exposure":1.0,"mode":"aces"})
+            }
+            _ if pass_role == Some(PassRole::SpatialAntialiasing) => {
+                serde_json::json!({"enabled":true})
+            }
             _ if script_mode.is_some() => {
                 serde_json::json!({"source_id":unused_source_id(&self.document.custom_sources, &format!("custom_{id}"))})
             }
-            "gpu.custom" => {
+            _ if self
+                .registry
+                .has_role(module, ModuleRole::ShaderManifestPorts) =>
+            {
                 serde_json::json!({"source_id":unused_source_id(&self.document.shader_sources, &format!("hlsl_{id}")),"manifest":module_engine_vulkan::custom_compute_manifest(),"gain":1.0})
             }
             "interface.input" => serde_json::json!({"port":"scene","data_type":"Scene3D"}),
@@ -1715,14 +1748,11 @@ impl Editor {
                 }
             }
         }
-        if module == "render.software3d" {
-            node.subgraph = Some(Box::new(software3d_graph()));
-        }
-        if module == "render.vulkan" {
-            node.subgraph = Some(Box::new(module_engine_vulkan::default_graph(
-                RenderPath::Deferred,
-            )));
-        }
+        node.subgraph = self
+            .registry
+            .renderer_adapter(module)
+            .and_then(|adapter| adapter.default_graph())
+            .map(Box::new);
         if script_mode == Some(ScriptMode::Scalar) {
             let key = node.params["source_id"].as_str().unwrap().to_owned();
             self.document.custom_sources.insert(key, demo_source());
@@ -1733,7 +1763,10 @@ impl Editor {
                 .custom_sources
                 .insert(key, module_engine_script::command_demo_source());
         }
-        if module == "gpu.custom" {
+        if self
+            .registry
+            .has_role(module, ModuleRole::ShaderManifestPorts)
+        {
             let key = node.params["source_id"].as_str().unwrap().to_owned();
             self.document
                 .shader_sources
@@ -1743,7 +1776,7 @@ impl Editor {
         // Pass IDs are local to each renderer. Only the renderer wired to the
         // viewport owns the global Project controls.
         if self.graph_path.len() == 1
-            && active_vulkan_node(&self.document).is_some_and(|renderer| {
+            && registered_pass_renderer(&self.document, &self.registry).is_some_and(|renderer| {
                 self.document
                     .root
                     .nodes
@@ -1751,7 +1784,7 @@ impl Editor {
                     .is_some_and(|n| n.id == renderer.id)
             })
         {
-            properties::expose_new_gpu_pass(&mut self.document, &id);
+            properties::expose_new_gpu_pass(&mut self.document, &self.registry, &id);
         }
         self.graph_canvas.selected = Some(id);
         self.policy_baseline = self.document.clone();
@@ -1787,7 +1820,9 @@ impl Editor {
                         .collect(),
                     expandable: node.subgraph.is_some()
                         || self.registry.script_mode(&node.module).is_some()
-                        || node.module == "gpu.custom",
+                        || self
+                            .registry
+                            .has_role(&node.module, ModuleRole::ShaderManifestPorts),
                     opaque: false,
                 }
             })
@@ -1821,7 +1856,7 @@ impl Editor {
                     if let Some(index) = self.graph().nodes.iter().position(|n| n.id == id) {
                         let node = &self.graph().nodes[index];
                         if node.subgraph.is_some() {
-                            let gpu = node.module == "render.vulkan";
+                            let gpu = has_render_pass_graph(&self.registry, &node.module);
                             self.graph_path.push(index);
                             self.graph_canvas.home();
                             self.graph_canvas.zoom = if gpu { 0.48 } else { 0.9 };
@@ -1843,7 +1878,10 @@ impl Editor {
                             self.tab = Tab::Custom;
                             self.parse_custom();
                             self.restore_code_positions();
-                        } else if node.module == "gpu.custom" {
+                        } else if self
+                            .registry
+                            .has_role(&node.module, ModuleRole::ShaderManifestPorts)
+                        {
                             self.current_shader = node
                                 .params
                                 .get("source_id")
@@ -2317,7 +2355,7 @@ impl Editor {
             let Some(inner) = node.subgraph.as_deref() else {
                 return false;
             };
-            gpu |= node.module == "render.vulkan";
+            gpu |= has_render_pass_graph(&self.registry, &node.module);
             graph = inner;
         }
         gpu
@@ -2329,14 +2367,17 @@ impl Editor {
         }
         let gpu_scope = self.is_gpu_graph_scope(path);
         if gpu_scope {
-            return module.starts_with("gpu.") || module.starts_with("interface.");
+            return is_render_pass(&self.registry, module)
+                || self.registry.has_role(module, ModuleRole::InterfaceInput)
+                || self.registry.has_role(module, ModuleRole::InterfaceOutput);
         }
         if path.is_empty() {
-            !module.starts_with("gpu.")
-                && !module.starts_with("interface.")
+            !is_render_pass(&self.registry, module)
+                && !self.registry.has_role(module, ModuleRole::InterfaceInput)
+                && !self.registry.has_role(module, ModuleRole::InterfaceOutput)
                 && module != "render.rasterize"
         } else {
-            !module.starts_with("gpu.")
+            !is_render_pass(&self.registry, module)
                 && !self.registry.is_world_provider(module)
                 && !self.registry.is_renderer(module)
                 && !self.registry.has_role(module, ModuleRole::ViewportOutput)
@@ -2486,11 +2527,30 @@ impl Editor {
             });
             ui.add_enabled_ui(!self.json_dirty, |ui| {
                 ui.horizontal(|ui| {
-                    if ui.button("GPU Forward").clicked() {
-                        self.switch_gpu_path(RenderPath::Forward);
-                    }
-                    if ui.button("GPU Deferred").clicked() {
-                        self.switch_gpu_path(RenderPath::Deferred);
+                    let installed = self
+                        .registry
+                        .descriptors()
+                        .iter()
+                        .filter_map(|descriptor| {
+                            let adapter = self.registry.renderer_adapter(&descriptor.id)?;
+                            (!adapter.graph_presets().is_empty())
+                                .then_some((descriptor.id.clone(), adapter.graph_presets()))
+                        })
+                        .collect::<Vec<_>>();
+                    let presets_count = installed.len();
+                    for (module, presets) in installed {
+                        ui.push_id(&module, |ui| {
+                            for preset in presets {
+                                let label = if presets_count > 1 {
+                                    format!("{} · {module}", preset.label)
+                                } else {
+                                    preset.label.into()
+                                };
+                                if ui.button(label).clicked() {
+                                    self.switch_gpu_path(&module, preset.id);
+                                }
+                            }
+                        });
                     }
                 });
             });
@@ -2980,7 +3040,7 @@ impl Editor {
             return;
         }
         self.flush_history();
-        let (old_passes, old_resources) = document_render_targets(&self.document);
+        let (old_passes, old_resources) = document_render_targets(&self.document, &self.registry);
         self.graph_mut().edges.retain(|e| {
             !wires.contains(&(
                 e.from_node.clone(),
@@ -2994,7 +3054,7 @@ impl Editor {
             restored +=
                 module_engine_vulkan::remove_pass_with_bypass(self.graph_mut(), id).unwrap_or(0);
         }
-        let (passes, resources) = document_render_targets(&self.document);
+        let (passes, resources) = document_render_targets(&self.document, &self.registry);
         let cleanup = module_engine_core::cleanup_removed_render_settings(
             &mut self.document,
             &old_passes.difference(&passes).cloned().collect(),
@@ -3042,7 +3102,7 @@ impl Editor {
         let (mut text, pending, conflict) = self.node_drafts.view(&key, &node.module, &node.params);
         let author = self.can_author_engine();
         ui.add_enabled_ui(author && !pending, |ui| {
-            if node.module.starts_with("gpu.") {
+            if is_render_pass(&self.registry, &node.module) {
                 self.gpu_pass_controls(ui, &node);
             }
             if self
@@ -3329,56 +3389,10 @@ pub fn configure_style(ctx: &egui::Context) {
     editor_ui::configure(ctx);
 }
 
-/// Global render settings address the renderer wired to the active viewport.
-/// An unused alternative renderer may reuse local pass IDs without owning them.
-fn active_renderer_node(document: &GraphDocument) -> Option<&module_engine_core::Node> {
-    renderer_connected_to_viewport(document, |id| id == "viewport.output")
-}
-
-fn registered_renderer<'a>(
-    document: &'a GraphDocument,
-    registry: &ModuleRegistry,
-) -> Option<&'a module_engine_core::Node> {
-    // Rendering controls can describe a wired frame while the rest of the graph is being edited.
-    renderer_connected_to_viewport(document, |id| {
-        registry.has_role(id, ModuleRole::ViewportOutput)
-    })
-    .filter(|node| registry.is_renderer(&node.module))
-}
-
-fn renderer_connected_to_viewport(
-    document: &GraphDocument,
-    is_viewport: impl Fn(&str) -> bool,
-) -> Option<&module_engine_core::Node> {
-    let mut outputs = document
-        .root
-        .nodes
-        .iter()
-        .filter(|node| is_viewport(&node.module));
-    let output = outputs.next()?;
-    if outputs.next().is_some() {
-        return None;
-    }
-    let mut sources = document
-        .root
-        .edges
-        .iter()
-        .filter(|edge| edge.to_node == output.id && edge.to_port == "frame");
-    let source = sources.next()?;
-    if source.from_port != "frame" || sources.next().is_some() {
-        return None;
-    }
-    let mut matches = document
-        .root
-        .nodes
-        .iter()
-        .filter(|node| node.id == source.from_node);
-    let renderer = matches.next()?;
-    matches.next().is_none().then_some(renderer)
-}
-
+#[cfg(any(test, feature = "verification"))]
 fn active_vulkan_node(document: &GraphDocument) -> Option<&module_engine_core::Node> {
-    active_renderer_node(document).filter(|node| node.module == "render.vulkan")
+    let registry = host::registry().ok()?;
+    registered_pass_renderer(document, &registry)
 }
 
 fn validate_lighting_parameters(
@@ -3405,28 +3419,70 @@ fn validate_lighting_parameters(
     Ok(())
 }
 
-fn registered_vulkan_renderer<'a>(
+fn registered_pass_renderer<'a>(
     document: &'a GraphDocument,
     registry: &ModuleRegistry,
 ) -> Option<&'a module_engine_core::Node> {
-    registered_renderer(document, registry).filter(|node| node.module == "render.vulkan")
+    registered_renderer(document, registry)
+        .filter(|node| has_render_pass_graph(registry, &node.module))
 }
 
-fn document_render_targets(document: &GraphDocument) -> (BTreeSet<String>, BTreeSet<String>) {
-    active_vulkan_node(document)
-        .and_then(|node| node.subgraph.as_deref())
-        .map(module_engine_vulkan::render_graph_targets)
+fn has_render_pass_graph(registry: &ModuleRegistry, module: &str) -> bool {
+    registry
+        .renderer_adapter(module)
+        .is_some_and(|adapter| !adapter.graph_presets().is_empty())
+}
+
+fn document_render_targets(
+    document: &GraphDocument,
+    registry: &ModuleRegistry,
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    registered_renderer(document, registry)
+        .and_then(|node| {
+            registry
+                .renderer_adapter(&node.module)?
+                .control_targets(node, document)
+                .ok()
+                .flatten()
+        })
+        .map(|targets| (targets.controls, targets.resources))
         .unwrap_or_default()
+}
+
+fn is_render_pass(registry: &ModuleRegistry, module: &str) -> bool {
+    registry
+        .capability_metadata(module)
+        .is_some_and(|metadata| metadata.kind == module_engine_core::CapabilityKind::RenderPass)
 }
 
 fn gpu_node_manifest(
     node: &module_engine_core::Node,
+    registry: &ModuleRegistry,
 ) -> Option<module_engine_vulkan::PassManifest> {
-    if node.module == "gpu.custom" {
+    if !is_render_pass(registry, &node.module) {
+        return None;
+    }
+    if registry.has_role(&node.module, ModuleRole::ShaderManifestPorts) {
         serde_json::from_value(node.params.get("manifest")?.clone()).ok()
     } else {
         module_engine_vulkan::builtin_manifest(&node.module)
     }
+}
+
+fn stock_pass_role(registry: &ModuleRegistry, module: &str) -> Option<PassRole> {
+    is_render_pass(registry, module)
+        .then(|| module_engine_vulkan::builtin_pass_role(module))
+        .flatten()
+}
+
+fn tone_control(registry: &ModuleRegistry, module: &str) -> Option<&'static str> {
+    if stock_pass_role(registry, module)? != PassRole::ToneMapping {
+        return None;
+    }
+    let manifest = module_engine_vulkan::builtin_manifest(module)?;
+    ["mode", "tone_curve"]
+        .into_iter()
+        .find(|control| manifest.parameters.iter().any(|name| name == control))
 }
 
 fn unused_source_id(sources: &BTreeMap<String, String>, base: &str) -> String {
@@ -3484,8 +3540,10 @@ fn graph_connection_error(
                 output.data_type, input.data_type
             ));
         }
-        if let (Some(source), Some(target)) = (gpu_node_manifest(source), gpu_node_manifest(target))
-        {
+        if let (Some(source), Some(target)) = (
+            gpu_node_manifest(source, registry),
+            gpu_node_manifest(target, registry),
+        ) {
             let output = source
                 .outputs
                 .iter()
@@ -5180,8 +5238,46 @@ mod tests {
             ]);
             let before = editor.document.clone();
             let tone = before.engine.exposure.variants["tonemap"].clone();
-            editor.switch_gpu_path(path);
+            editor.switch_gpu_path("renderer.absent", "forward");
+            assert_eq!(editor.document, before);
+            assert!(editor.status.contains("does not provide this render path"));
+
+            let alternate_renderer = "fixture.pass-renderer";
+            let mut descriptor = editor.registry.descriptor("render.vulkan").unwrap().clone();
+            descriptor.id = alternate_renderer.into();
+            editor
+                .registry
+                .register_renderer_with_adapter(
+                    descriptor,
+                    module_engine_vulkan::VulkanAdapter::new(root.clone()),
+                    |_, _| Ok(Box::new(module_engine_core::SoftwareRenderer)),
+                )
+                .unwrap();
+            editor.switch_gpu_path(
+                alternate_renderer,
+                match path {
+                    RenderPath::Forward => "forward",
+                    RenderPath::Deferred => "deferred",
+                },
+            );
             let switched = editor.document.clone();
+            let connected = registered_pass_renderer(&switched, &editor.registry).unwrap();
+            assert_eq!(connected.module, alternate_renderer);
+            let renderer_index = switched
+                .root
+                .nodes
+                .iter()
+                .position(|node| node.id == connected.id)
+                .unwrap();
+            editor.graph_path = vec![renderer_index];
+            assert!(editor.module_available_here("gpu.fxaa"));
+            assert!(editor.prepares_renderer_in_background());
+            assert!(
+                document_render_targets(&switched, &editor.registry)
+                    .0
+                    .contains("aa")
+            );
+            editor.graph_path.clear();
             assert_eq!(switched.engine.exposure.variants["tonemap"], tone);
             assert_eq!(
                 switched.project.parameters["exposure"],
@@ -5197,11 +5293,7 @@ mod tests {
                     .subgraph,
                 alternative_graph
             );
-            let graph = active_vulkan_node(&switched)
-                .unwrap()
-                .subgraph
-                .as_deref()
-                .unwrap();
+            let graph = connected.subgraph.as_deref().unwrap();
             assert!(graph.nodes.iter().any(|node| node.module
                 == if path == RenderPath::Forward {
                     "gpu.forward"
@@ -5553,11 +5645,19 @@ mod tests {
         let exposure = editor.document.engine.exposure.clone();
         editor.delete_engine_node("aa");
         assert_eq!(editor.document.engine.exposure, exposure);
-        assert!(document_render_targets(&editor.document).0.contains("aa"));
+        assert!(
+            document_render_targets(&editor.document, &editor.registry)
+                .0
+                .contains("aa")
+        );
         editor.delete_engine_node("renderer");
         assert!(editor.document.engine.exposure.parameters.is_empty());
         assert!(editor.document.engine.exposure.variants.is_empty());
-        assert!(document_render_targets(&editor.document).0.is_empty());
+        assert!(
+            document_render_targets(&editor.document, &editor.registry)
+                .0
+                .is_empty()
+        );
     }
 
     #[test]
