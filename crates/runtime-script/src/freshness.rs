@@ -871,6 +871,7 @@ pub(crate) fn prepare(
 fn prepare_inner(prepared: &mut PreparedInputs, cancel: &AtomicBool) -> Result<(), MissReason> {
     let context = &prepared.context;
     let mut sdk = Sha256::new_with_prefix(b"ModuleEngine SDK proof v1\0");
+    text(&mut sdk, crate::WORKER_DEV_PROFILE);
     let root = context
         .sdk_root
         .canonicalize()
