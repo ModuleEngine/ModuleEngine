@@ -115,7 +115,8 @@ pub struct RenderItem {
 }
 
 /// Decoded renderer-neutral RGBA8 image. The material slot defines its color space.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+/// Reflexive equality lets Arc skip comparing the contents of a shared allocation.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TextureImage {
     pub width: u32,
     pub height: u32,

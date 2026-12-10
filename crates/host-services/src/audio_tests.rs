@@ -113,6 +113,45 @@ mod contracts {
     }
 
     #[test]
+    fn preparing_play_opens_only_an_enabled_cued_owner_and_starts_silent() {
+        let root = fixtures();
+        let paths = BTreeMap::new();
+        let context = service_context(&root, &paths);
+        let create = |cues| {
+            let config =
+                parse_config(&json!({"event":"Sound","cue_field":"cue","cues":cues})).unwrap();
+            AudioService::<BufferBackend>::new(config, &context, || (), |_| None).unwrap()
+        };
+        let mut empty = create(json!({}));
+        empty.prepare_for_play();
+        assert!(empty.output.is_none());
+
+        let mut service = create(json!({"step":"tone.wav"}));
+        assert!(service.output.is_none());
+        service.set_enabled(false);
+        service.prepare_for_play();
+        assert!(service.output.is_none());
+        service.set_enabled(true);
+        service.prepare_for_play();
+        assert_eq!(service.played, 0);
+        assert_eq!(render(&mut service, 10), [0.; 2]);
+        service.consume(&[sound("step")]).unwrap();
+        service.prepare_for_play();
+        assert!(render(&mut service, 25)[0] > 0.05);
+        assert_eq!(service.played, 1);
+
+        service.reset().unwrap();
+        assert_eq!(service.played, 0);
+        assert_eq!(render(&mut service, 25), [0.; 2]);
+        service.stop();
+        assert!(service.output.is_none());
+        context.retired.store(true, Ordering::Release);
+        service.set_enabled(true);
+        service.prepare_for_play();
+        assert!(service.output.is_none());
+    }
+
+    #[test]
     fn gains_spatial_fades_and_retirement_change_kira_rendered_samples() {
         let root = fixtures();
         let paths = BTreeMap::new();
@@ -186,15 +225,19 @@ mod contracts {
 
     #[test]
     fn disabled_binding_counts_events_and_start_failure_retries() {
-        struct MissingBackend;
-        impl Backend for MissingBackend {
-            type Settings = ();
+        struct TestEndpoint(BufferBackend);
+        impl Backend for TestEndpoint {
+            type Settings = bool;
             type Error = &'static str;
-            fn setup(_: ()) -> Result<(Self, u32), Self::Error> {
-                Err("endpoint")
+            fn setup(available: bool) -> Result<(Self, u32), Self::Error> {
+                if available {
+                    Ok((Self(BufferBackend::default()), 48_000))
+                } else {
+                    Err("endpoint")
+                }
             }
-            fn start(&mut self, _: Renderer) -> Result<(), Self::Error> {
-                unreachable!()
+            fn start(&mut self, renderer: Renderer) -> Result<(), Self::Error> {
+                self.0.start(renderer).map_err(|_| "start")
             }
         }
         let root = fixtures();
@@ -206,7 +249,7 @@ mod contracts {
         }))
         .unwrap();
         let mut service =
-            AudioService::<MissingBackend>::new(config, &context, || (), |_| None).unwrap();
+            AudioService::<TestEndpoint>::new(config, &context, || false, |_| None).unwrap();
         let step = GameEvent {
             name: "player_action".into(),
             payload: json!({"audio_id":"step"}),
@@ -232,7 +275,19 @@ mod contracts {
         }
         assert!(service.reset().unwrap_err().contains("endpoint"));
         assert!(service.diagnostics()["output_error"].is_null());
-        assert_eq!(service.diagnostics()["played"], 0);
+        service.prepare_for_play();
+        assert!(
+            service.diagnostics()["output_error"]
+                .as_str()
+                .unwrap()
+                .contains("endpoint")
+        );
+        assert_eq!(service.played, 0);
+        service.backend_settings = || true;
+        service.consume(&[step]).unwrap();
+        assert!(service.output.is_some());
+        assert!(service.diagnostics()["output_error"].is_null());
+        assert_eq!(service.played, 1);
     }
 
     #[test]
