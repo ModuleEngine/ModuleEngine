@@ -9,8 +9,21 @@ pub type ToolCallback = fn(
     &ModuleToolContext,
 ) -> Result<ModuleToolResponse, String>;
 
+/// Returns the name within the module panel namespace for a valid ID.
+pub fn module_panel_name(id: &str) -> Option<&str> {
+    let name = id.strip_prefix("module.")?;
+    name.split('.')
+        .all(|segment| {
+            !segment.is_empty()
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        })
+        .then_some(name)
+}
+
 pub struct ToolContribution {
-    pub pane_id: u32,
+    pub pane_id: &'static str,
     pub owner: &'static str,
     pub label: &'static str,
     pub package: &'static str,
@@ -46,7 +59,7 @@ pub struct EngineProfileContribution {
 #[derive(Default)]
 pub struct AuthoringRegistry {
     templates: Vec<ProjectTemplateContribution>,
-    tools: BTreeMap<u32, ToolContribution>,
+    tools: BTreeMap<&'static str, ToolContribution>,
 }
 
 impl AuthoringRegistry {
@@ -79,7 +92,10 @@ impl AuthoringRegistry {
     }
 
     pub fn register_tool(&mut self, entry: ToolContribution) -> Result<(), String> {
-        if entry.owner.is_empty() || self.tools.contains_key(&entry.pane_id) {
+        if entry.owner.is_empty()
+            || module_panel_name(entry.pane_id).is_none()
+            || self.tools.contains_key(entry.pane_id)
+        {
             return Err(format!(
                 "Invalid or duplicate authoring pane {}",
                 entry.pane_id

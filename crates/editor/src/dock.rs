@@ -17,108 +17,128 @@ impl WorkspaceKind {
         }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum EditorType {
-    Viewport,
-    Game,
-    Scene,
-    Hierarchy,
-    Inspector,
-    Assets,
-    GameSystems,
-    ObjectTree,
-    ObjectInspector,
-    ProjectSettings,
-    EngineSettings,
-    EngineOverview,
-    ModuleGraph,
-    RustCustom,
-    Hlsl,
-    ProjectFile,
-    History,
-    ModuleLibrary,
-    Diagnostics,
-    Extension(u32),
+// The built-in registry defines wire IDs separately from Rust names and UI labels.
+macro_rules! builtin_panels {
+    ($($variant:ident => ($id:literal, $legacy:literal, $label:literal, $group:literal, $engine:literal)),+ $(,)?) => {
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        pub enum EditorType {
+            $($variant,)+
+            Extension(String),
+        }
+
+        impl EditorType {
+            pub fn id(&self) -> &str {
+                match self {
+                    $(Self::$variant => $id,)+
+                    Self::Extension(id) => id,
+                }
+            }
+
+            pub fn label(&self) -> &'static str {
+                match self {
+                    $(Self::$variant => $label,)+
+                    Self::Extension(_) => "Module Panel",
+                }
+            }
+
+            pub fn builtin_group(&self) -> Option<&'static str> {
+                match self {
+                    $(Self::$variant => Some($group),)+
+                    Self::Extension(_) => None,
+                }
+            }
+
+            pub fn requires_engine(&self) -> bool {
+                match self {
+                    $(Self::$variant => $engine,)+
+                    Self::Extension(_) => false,
+                }
+            }
+
+            fn from_saved_id(id: String) -> Option<Self> {
+                match id.as_str() {
+                    $($id | $legacy => Some(Self::$variant),)+
+                    _ if id.starts_with("builtin.")
+                        || module_engine_game_ui::authoring::module_panel_name(&id).is_some() =>
+                    {
+                        Some(Self::Extension(id))
+                    }
+                    _ => None,
+                }
+            }
+        }
+
+        impl EditorDescriptor {
+            pub fn builtins(engine: bool) -> Vec<Self> {
+                [$(EditorType::$variant,)+]
+                    .into_iter()
+                    .filter(|editor| engine || !editor.requires_engine())
+                    .map(|editor| Self {
+                        label: editor.label().into(),
+                        requires_engine: editor.requires_engine(),
+                        editor,
+                    })
+                    .collect()
+            }
+        }
+    };
 }
-impl EditorType {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Viewport => "3D Viewport",
-            Self::Game => "Game",
-            Self::Scene => "Scene",
-            Self::Hierarchy => "Hierarchy",
-            Self::Inspector => "Inspector",
-            Self::Assets => "Assets",
-            Self::GameSystems => "Gameplay Systems",
-            Self::ObjectTree => "Object Tree",
-            Self::ObjectInspector => "Object / Components",
-            Self::ProjectSettings => "Project Settings",
-            Self::EngineSettings => "Engine Exposure",
-            Self::EngineOverview => "Engine Overview",
-            Self::ModuleGraph => "Module Blueprint",
-            Self::RustCustom => "Custom / Rust",
-            Self::Hlsl => "Custom / HLSL",
-            Self::ProjectFile => "Project File",
-            Self::History => "History / Merge",
-            Self::ModuleLibrary => "Module Library",
-            Self::Diagnostics => "Diagnostics",
-            Self::Extension(_) => "Module Panel",
+
+builtin_panels! {
+    Viewport => ("builtin.viewport", "Viewport", "3D Viewport", "Legacy", true),
+    Game => ("builtin.game", "Game", "Game", "Play", false),
+    Scene => ("builtin.scene", "Scene", "Scene", "Authoring", false),
+    Hierarchy => ("builtin.hierarchy", "Hierarchy", "Hierarchy", "Authoring", false),
+    Inspector => ("builtin.inspector", "Inspector", "Inspector", "Authoring", false),
+    Assets => ("builtin.assets", "Assets", "Assets", "Authoring", false),
+    GameSystems => ("builtin.game-systems", "GameSystems", "Gameplay Systems", "Composition", true),
+    ObjectTree => ("builtin.object-tree", "ObjectTree", "Object Tree", "Legacy", true),
+    ObjectInspector => ("builtin.object-inspector", "ObjectInspector", "Object / Components", "Legacy", true),
+    ProjectSettings => ("builtin.project-settings", "ProjectSettings", "Project Settings", "Authoring", false),
+    EngineSettings => ("builtin.engine-settings", "EngineSettings", "Engine Exposure", "Composition", true),
+    EngineOverview => ("builtin.engine-overview", "EngineOverview", "Engine Overview", "Composition", true),
+    ModuleGraph => ("builtin.module-graph", "ModuleGraph", "Module Blueprint", "Composition", true),
+    RustCustom => ("builtin.rust-custom", "RustCustom", "Custom / Rust", "Code", false),
+    Hlsl => ("builtin.hlsl", "Hlsl", "Custom / HLSL", "Code", true),
+    ProjectFile => ("builtin.project-file", "ProjectFile", "Project File", "Code", true),
+    History => ("builtin.history", "History", "History / Merge", "Review", false),
+    ModuleLibrary => ("builtin.module-library", "ModuleLibrary", "Module Library", "Composition", true),
+    Diagnostics => ("builtin.diagnostics", "Diagnostics", "Diagnostics", "Review", false),
+}
+
+impl Serialize for EditorType {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.id())
+    }
+}
+
+impl<'de> Deserialize<'de> for EditorType {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum Legacy {
+            Extension(u32),
+        }
+
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Saved {
+            Id(String),
+            Legacy(Legacy),
+        }
+
+        match Saved::deserialize(deserializer)? {
+            Saved::Id(id) => Self::from_saved_id(id)
+                .ok_or_else(|| serde::de::Error::custom("Invalid saved panel ID")),
+            Saved::Legacy(Legacy::Extension(id)) => Ok(Self::Extension(format!("module.{id}"))),
         }
     }
-    pub fn requires_engine(self) -> bool {
-        matches!(
-            self,
-            Self::Viewport
-                | Self::ObjectTree
-                | Self::ObjectInspector
-                | Self::EngineSettings
-                | Self::EngineOverview
-                | Self::GameSystems
-                | Self::ModuleGraph
-                | Self::Hlsl
-                | Self::ProjectFile
-                | Self::ModuleLibrary
-        )
-    }
 }
+
 #[derive(Clone)]
 pub struct EditorDescriptor {
     pub editor: EditorType,
     pub label: String,
     pub requires_engine: bool,
-}
-impl EditorDescriptor {
-    pub fn builtins(engine: bool) -> Vec<Self> {
-        [
-            EditorType::Viewport,
-            EditorType::Game,
-            EditorType::Scene,
-            EditorType::Hierarchy,
-            EditorType::Inspector,
-            EditorType::Assets,
-            EditorType::GameSystems,
-            EditorType::ObjectTree,
-            EditorType::ObjectInspector,
-            EditorType::ProjectSettings,
-            EditorType::EngineSettings,
-            EditorType::EngineOverview,
-            EditorType::ModuleGraph,
-            EditorType::RustCustom,
-            EditorType::Hlsl,
-            EditorType::ProjectFile,
-            EditorType::History,
-            EditorType::ModuleLibrary,
-            EditorType::Diagnostics,
-        ]
-        .into_iter()
-        .filter(|editor| engine || !editor.requires_engine())
-        .map(|editor| Self {
-            editor,
-            label: editor.label().into(),
-            requires_engine: editor.requires_engine(),
-        })
-        .collect()
-    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Axis {
@@ -143,7 +163,7 @@ pub enum Area {
 impl Area {
     fn panes(&self) -> Vec<(u64, EditorType)> {
         match self {
-            Self::Pane { id, editor } => vec![(*id, *editor)],
+            Self::Pane { id, editor } => vec![(*id, editor.clone())],
             Self::Split { first, second, .. } => {
                 let mut panes = first.panes();
                 panes.extend(second.panes());
@@ -195,12 +215,12 @@ impl DetachedArea {
     pub fn panes(&self) -> Vec<(u64, EditorType)> {
         self.tree
             .as_ref()
-            .map_or_else(|| vec![(self.id, self.editor)], Area::panes)
+            .map_or_else(|| vec![(self.id, self.editor.clone())], Area::panes)
     }
     fn tree_mut(&mut self) -> &mut Area {
         self.tree.get_or_insert(Area::Pane {
             id: self.id,
-            editor: self.editor,
+            editor: self.editor.clone(),
         })
     }
 }
@@ -333,7 +353,7 @@ pub(super) fn area_header(
     ui: &mut egui::Ui,
     header: Rect,
     id: u64,
-    editor: EditorType,
+    editor: &EditorType,
     available: &[EditorDescriptor],
     active: bool,
     menu: impl FnOnce(&mut egui::Ui),
@@ -378,10 +398,12 @@ pub(super) fn area_header(
                 .show_ui(ui, |ui| {
                     for descriptor in available {
                         let option =
-                            ui.selectable_label(editor == descriptor.editor, &descriptor.label);
-                        result.options.push((descriptor.editor, option.rect));
+                            ui.selectable_label(editor == &descriptor.editor, &descriptor.label);
+                        result
+                            .options
+                            .push((descriptor.editor.clone(), option.rect));
                         if option.clicked() {
-                            result.chosen = Some(descriptor.editor);
+                            result.chosen = Some(descriptor.editor.clone());
                         }
                     }
                 });
@@ -674,7 +696,7 @@ impl DockLayout {
         let split = candidate.next_id;
         let target = candidate.find_mut(pane).ok_or("Area not found")?;
         let editor = match target {
-            Area::Pane { editor, .. } => *editor,
+            Area::Pane { editor, .. } => editor.clone(),
             _ => unreachable!(),
         };
         let added = split.checked_add(1).ok_or("Area ID exhausted")?;
@@ -682,7 +704,10 @@ impl DockLayout {
             id: split,
             axis,
             ratio: 0.5,
-            first: Box::new(Area::Pane { id: pane, editor }),
+            first: Box::new(Area::Pane {
+                id: pane,
+                editor: editor.clone(),
+            }),
             second: Box::new(Area::Pane { id: added, editor }),
         };
         candidate.next_id = added.checked_add(1).ok_or("Area ID exhausted")?;
@@ -762,7 +787,7 @@ impl DockLayout {
     fn neighbor_groups(&self) -> BTreeMap<u64, Vec<(u64, EditorType)>> {
         fn leaves(area: &Area) -> Vec<(u64, EditorType)> {
             match area {
-                Area::Pane { id, editor } => vec![(*id, *editor)],
+                Area::Pane { id, editor } => vec![(*id, editor.clone())],
                 Area::Split { first, second, .. } => {
                     let mut a = leaves(first);
                     a.extend(leaves(second));
@@ -833,8 +858,11 @@ impl DockLayout {
         };
         candidate.detached.push(DetachedArea {
             id: host,
+            tree: (host != pane).then(|| Area::Pane {
+                id: pane,
+                editor: editor.clone(),
+            }),
             editor,
-            tree: (host != pane).then_some(Area::Pane { id: pane, editor }),
             neighbor,
             axis,
             before,
@@ -920,7 +948,7 @@ impl DockLayout {
         let destination = find(&mut candidate.root, target).ok_or("Return area is missing")?;
         let moved = returning.tree.clone().unwrap_or(Area::Pane {
             id: returning.id,
-            editor: returning.editor,
+            editor: returning.editor.clone(),
         });
         if returning.fallback == Some(target)
             && matches!(
@@ -973,7 +1001,7 @@ impl DockLayout {
                 first: Box::new(old),
                 second: Box::new(returning.tree.clone().unwrap_or(Area::Pane {
                     id: returning.id,
-                    editor: returning.editor,
+                    editor: returning.editor.clone(),
                 })),
             };
             candidate.validate()?;
@@ -1124,7 +1152,7 @@ impl DockLayout {
                         ui,
                         header,
                         *id,
-                        *editor,
+                        editor,
                         options.available,
                         options.active_pane == Some(*id),
                         |ui| {
@@ -1176,7 +1204,7 @@ impl DockLayout {
                     );
                     response.panes.push(PaneRect {
                         id: *id,
-                        editor: *editor,
+                        editor: editor.clone(),
                         area_rect: rect,
                         rect: body.intersect(rect),
                     });
@@ -1336,7 +1364,13 @@ impl DockLayout {
             let id = active_pane
                 .filter(|id| options.docked.iter().any(|(p, _)| p == id))
                 .unwrap_or_else(|| tree.first_pane_id());
-            let editor = options.docked.iter().find(|(p, _)| *p == id).unwrap().1;
+            let editor = options
+                .docked
+                .iter()
+                .find(|(p, _)| *p == id)
+                .unwrap()
+                .1
+                .clone();
             draw(
                 &mut Area::Pane { id, editor },
                 rect,
