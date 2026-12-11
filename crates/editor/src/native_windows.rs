@@ -315,7 +315,7 @@ impl Editor {
                     "{} · Module Engine",
                     area.panes()
                         .first()
-                        .map_or(area.editor, |(_, editor)| *editor)
+                        .map_or(&area.editor, |(_, editor)| editor)
                         .label()
                 ))
                 .with_min_inner_size([240., 200.])

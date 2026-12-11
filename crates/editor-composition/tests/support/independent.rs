@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const OWNER: &str = "acceptance.independent.rules";
 pub const TEMPLATE_ID: &str = "acceptance-independent";
-pub const PANE_ID: u32 = 9821;
+pub const PANE_ID: &str = "module.independent.fixture";
 pub const PRESENTATION_ID: &str = "acceptance.independent.presentation";
 
 struct IndependentRules;
