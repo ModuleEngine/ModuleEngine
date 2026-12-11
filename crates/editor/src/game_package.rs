@@ -31,6 +31,7 @@ pub(crate) fn selected_features_at(
     let mut features = module_engine_player::native_features::installed_native_features()?
         .select_document(document, &composition)?;
     if let Some(asset_root) = asset_root
+        && composition.animation.default_solver().is_some()
         && !features.contains("animation-gltf")
         && needs_legacy_animation(document, backend, asset_root)?
     {
@@ -138,7 +139,10 @@ fn team_feature_sets_at(
     };
     // Team may place/replace models from its asset library. Deliver the two
     // native glTF variants without granting a different procedural composition.
-    if asset_root.is_some() && activity.components.contains("mesh") {
+    if asset_root.is_some()
+        && activity.components.contains("mesh")
+        && module_engine_player::compiled_features().contains("animation-gltf")
+    {
         let alternatives = variants
             .iter()
             .cloned()
