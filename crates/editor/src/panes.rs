@@ -264,12 +264,12 @@ fn migrate_project_layout(layout: &mut DockLayout, old_version: bool) {
     fn walk(area: &mut super::dock::Area) {
         match area {
             super::dock::Area::Pane { editor, .. } => {
-                *editor = match editor {
+                *editor = match *editor {
                     EditorType::Viewport => EditorType::Scene,
                     EditorType::ObjectTree => EditorType::Hierarchy,
                     EditorType::ObjectInspector => EditorType::Inspector,
-                    other => other.clone(),
-                }
+                    _ => return,
+                };
             }
             super::dock::Area::Split { first, second, .. } => {
                 walk(first);
@@ -1598,8 +1598,9 @@ mod tests {
         );
         assert_eq!(std::fs::read(&path).unwrap(), legacy);
 
+        editor.personal_dirty = true;
         editor.save_personal_layouts();
-        assert!(editor.status.is_empty() || !editor.status.starts_with("Personal layout:"));
+        assert!(!editor.personal_dirty, "{}", editor.status);
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(
@@ -1684,6 +1685,8 @@ mod tests {
         ));
         let history_before = editor.history.entries().len();
         let panel = EditorType::Extension(independent_fixture::PANE_ID.into());
+        editor.playing = false;
+        let before_draw = editor.module_tool_states[independent_fixture::PANE_ID].context;
         editor.open_window(panel.clone());
         let pane = editor.active_window().unwrap();
         let context = egui::Context::default();
@@ -1695,6 +1698,13 @@ mod tests {
             WorkspaceKind::Project => &editor.project_layout,
         };
         assert!(layout.panes().contains(&(pane, panel)));
+        assert!(
+            editor.module_tool_states[independent_fixture::PANE_ID]
+                .context
+                .revision
+                > before_draw.revision,
+            "The installed tool must handle the frame through the docked panel"
+        );
         assert_eq!(editor.document, candidate);
         assert_eq!(editor.history.entries().len(), history_before);
         let saved = crate::workspace_files::save_as(
@@ -2650,7 +2660,7 @@ mod tests {
         g1_palette_click(&mut editor, &context, apply); // The stale Apply button is disabled.
         assert_eq!(editor.document, authored);
         assert!(editor.has_module_tool_drafts());
-        tool_test_click(&mut editor, &context, Some(110), "Discard draft");
+        tool_test_click(&mut editor, &context, Some("module.110"), "Discard draft");
         assert!(!editor.has_module_tool_drafts());
         editor.redo();
         g1_palette_frame(&mut editor, &context, vec![]);
@@ -3074,6 +3084,10 @@ mod tests {
         editor.playing = false;
         editor.distribution.as_mut().unwrap().profile =
             crate::distribution::DistributionProfile::Team;
+        let project_layout = editor.project_layout.clone();
+        editor.open_window(EditorType::Extension("module.602".into()));
+        assert_eq!(editor.project_layout, project_layout);
+        assert!(editor.status.contains("unavailable"));
         assert!(
             editor
                 .apply_module_tool_candidate("module.602", changed.clone())

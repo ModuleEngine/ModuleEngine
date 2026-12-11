@@ -260,7 +260,7 @@ impl Editor {
                 .find(|descriptor| descriptor.label == label)
                 .ok_or_else(|| format!("Unavailable verification pane: {label}"))?
                 .editor;
-            self.open_window(kind);
+            self.open_window(kind.clone());
             let active = self.active_window();
             let layout = match self.workspace {
                 WorkspaceKind::Engine => &self.engine_layout,
