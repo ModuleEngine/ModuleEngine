@@ -91,7 +91,7 @@
     "crates/editor/src/dock.rs": "2f9f386261277f3fc75d6c0b815fb36bb392663bb75319558ce97de95454cb7a",
     "crates/editor/src/editor_benchmark.rs": "f88b096d83e2e664ea96751438ecaacf6352cca691971faa635eb27da70dafa1",
     "crates/editor/src/editor_ui.rs": "3b1a918c5945a20b702919e915bb3b1db24134a44076e4a344374a99d4e675a9",
-    "crates/editor/src/editor_workflow.rs": "576683131c27e2189fc514900c26fd56688f9c37042c7253339ce7d78bca2a91",
+    "crates/editor/src/editor_workflow.rs": "bf2e9dbb6adcca73da35a2e6418117502bf6109de597ba977ee82932b7ca47e3",
     "crates/editor/src/engine_overview.rs": "b2af4ccb7eb9286aeab98286bd95533e81640cd4d6a73dff9f74b5207dbdabde",
     "crates/editor/src/engine_profile_verification.rs": "80e0385dfa9ef7f9777ffa4bcc671734c5d8f80c76776e9d39003d9fca409749",
     "crates/editor/src/engine_profiles.rs": "62532fe8de9972110ccdba43123ba717a565921ee67774af356d5b53f9584733",

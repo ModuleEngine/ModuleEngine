@@ -2071,7 +2071,7 @@ fn import_resource_transaction<T>(
             module_engine_host_services::validate_audio_bytes(&extension, &bytes)?
         }
         AssetImporter::Panorama => {
-            module_engine_content::decode_panorama(&bytes)?;
+            module_engine_content::decode_panorama(bytes.as_slice())?;
         }
         AssetImporter::Model | AssetImporter::Texture => {}
     }
