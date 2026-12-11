@@ -939,7 +939,8 @@ fn run() -> Result<(), String> {
     let distribution = distribution::detect(&path, &document, requested_profile)?;
     distribution.validate_document(&document)?;
     if distribution.profile == distribution::DistributionProfile::Full {
-        host::ensure_authoring_configuration(&mut document);
+        let registry = host::registry_at(&distribution.package_root)?;
+        host::ensure_authoring_configuration_with_registry(&mut document, &registry);
     }
     #[cfg(feature = "verification")]
     let diagnostic_personal_root = ui_capture::diagnostic_personal_root()?;

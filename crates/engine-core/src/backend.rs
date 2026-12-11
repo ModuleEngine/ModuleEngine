@@ -1,7 +1,7 @@
 //! Executable renderer boundary. The core never owns a graphics API device.
 
 use crate::{
-    Camera, Frame, GraphDocument, ModuleRegistry, Node, RenderOverrides, SceneSnapshot,
+    Camera, Frame, Graph, GraphDocument, ModuleRegistry, Node, RenderOverrides, SceneSnapshot,
     render_scene,
 };
 use serde::{Deserialize, Serialize};
@@ -91,8 +91,33 @@ pub struct RendererDelivery {
     pub team_tools: &'static [TeamDeliveryTool],
 }
 
+/// A renderer-owned, device-independent starting graph.
+pub struct RenderGraphPreset {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub build: fn() -> Graph,
+}
+
 /// Cheap installation metadata available even when device preparation fails.
 pub trait RendererAdapter: Send + Sync {
+    fn default_graph(&self) -> Option<Graph> {
+        None
+    }
+
+    /// A renderer with authored passes and root-level path selection.
+    fn graph_presets(&self) -> &'static [RenderGraphPreset] {
+        &[]
+    }
+
+    fn prepares_in_background(&self) -> bool {
+        false
+    }
+
+    /// Offscreen renderer configured for an isolated material studio.
+    fn create_material_preview(&self) -> Result<Option<Box<dyn FrameRenderer>>, RendererError> {
+        Ok(None)
+    }
+
     fn delivery(&self) -> RendererDelivery {
         RendererDelivery::default()
     }
@@ -352,6 +377,10 @@ pub struct SoftwareRenderer;
 
 pub(crate) struct SoftwareRendererAdapter;
 impl RendererAdapter for SoftwareRendererAdapter {
+    fn default_graph(&self) -> Option<Graph> {
+        Some(crate::software3d_graph())
+    }
+
     fn validate_controls(
         &self,
         node: &Node,
