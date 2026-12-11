@@ -502,12 +502,16 @@ impl PreviewBuilder {
         } {
             return;
         }
+        self.cancel();
+        self.presentation_target = target;
+    }
+    pub fn cancel(&mut self) {
         self.pending = None;
         self.latest = None;
         self.awaiting_acceptance = None;
         self.rejected = None;
         self.error = None;
-        self.presentation_target = target;
+        self.progress = None;
     }
     pub fn is_pending(&self) -> bool {
         self.pending.is_some()
@@ -554,7 +558,7 @@ impl PreviewBuilder {
         let presentation_target = self.presentation_target.clone();
         let artifacts = module_engine_script::retain_test_artifacts(backend_root);
         let progress = BuildProgress::new("Engine preview");
-        progress.stage("Validating the graph, preparing Vulkan and shaders");
+        progress.stage("Validating the graph and preparing its renderer");
         self.progress = Some(progress.clone());
         let (receiver, job) = spawn_job(move |cancelled| {
             let _artifacts = artifacts;
