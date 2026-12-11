@@ -1,0 +1,159 @@
+--- a/crates/render-vulkan/src/geometry.rs
++++ b/crates/render-vulkan/src/geometry.rs
+@@ -140,7 +140,7 @@
+         _textures: textures.into_values().collect(),
+     })
+ }
+-pub(crate) fn legacy_vertices(
++pub(crate) fn legacy_vertices<const PACK: bool>(
+     scene: &SceneSnapshot,
+     rects: &BTreeMap<usize, [f32; 4]>,
+     view: [f32; 3],
+@@ -271,8 +271,12 @@
+                     tangent[2],
+                     tangent_sign,
+                 ];
+-                for v in values {
+-                    bytes.extend_from_slice(&v.to_ne_bytes());
++                if PACK {
++                    bytes.extend_from_slice(values.map(f32::to_ne_bytes).as_flattened());
++                } else {
++                    for v in values {
++                        bytes.extend_from_slice(&v.to_ne_bytes());
++                    }
+                 }
+             }
+         }
+--- a/crates/render-vulkan/src/vulkan.rs
++++ b/crates/render-vulkan/src/vulkan.rs
+@@ -278,6 +278,7 @@
+     key: FrameResourceKey,
+     images: BTreeMap<String, Image>,
+     vertex: Option<Buffer>,
++    s4_device_vertex: Option<Buffer>,
+     staging: Option<Buffer>,
+     culling: Option<culling::Frame>,
+     lighting: Option<lighting::Frame>,
+@@ -558,6 +559,7 @@
+     pub s4_materials_ms: f64,
+     pub s4_resident_prepare_ms: f64,
+     pub s4_buffer_grew: bool,
++    pub s4_device_copy_bytes: usize,
+     pub s4_fallback: &'static str,
+     pub vertex_write_bytes: usize,
+     /// CPU-to-GPU writes to persistent mesh indices, excluding GPU-local growth copies.
+@@ -1752,7 +1754,7 @@
+             self.device
+                 .bind_buffer_memory(buffer, memory, offset)
+                 .map_err(VulkanError::api("bind buffer memory"))?;
+-            if usage == vk::BufferUsageFlags::VERTEX_BUFFER || (device_local && size > 65536) {
++            if usage.contains(vk::BufferUsageFlags::VERTEX_BUFFER) || (device_local && size > 65536) {
+                 let ty = self.memory.memory_types[memory_type as usize];
+                 let heap = self.memory.memory_heaps[ty.heap_index as usize];
+                 eprintln!("S4 bound buffer usage={usage:?} size={size} type={memory_type} properties={:?} heap={} heap_flags={:?} heap_bytes={}", ty.property_flags, ty.heap_index, heap.flags, heap.size);
+@@ -3151,7 +3153,13 @@
+             ),
+             None => {
+                 let camera = geometry::camera_constants(camera, width, height);
+-                geometry::legacy_vertices(scene, rects, [camera[12], camera[13], camera[14]], std::mem::take(&mut self.s4_scratch), &mut s4_reserve_ms)
++                let scratch = std::mem::take(&mut self.s4_scratch);
++                let view = [camera[12], camera[13], camera[14]];
++                if std::env::var_os("S4_PACK").is_some() {
++                    geometry::legacy_vertices::<true>(scene, rects, view, scratch, &mut s4_reserve_ms)
++                } else {
++                    geometry::legacy_vertices::<false>(scene, rects, view, scratch, &mut s4_reserve_ms)
++                }
+             }
+         };
+         let s4_legacy_including_reserve_ms = legacy_started.elapsed().as_secs_f64() * 1000.;
+@@ -3229,6 +3237,17 @@
+         } else {
+             None
+         };
++        let use_device_stream = std::env::var_os("S4_STAGE").is_some() && !vertex_bytes.is_empty();
++        let mut device_vertex = reused.as_mut().and_then(|r| r.s4_device_vertex.take());
++        let mut copy_device_stream = false;
++        if use_device_stream {
++            // Each process renders one immutable S4 fixture at one size.
++            let fresh = device_vertex.as_ref().is_none_or(|v| v.size < vertex_bytes.len() as u64);
++            if fresh {
++                device_vertex = Some(self.device_buffer(vertex_bytes.len() as u64, vk::BufferUsageFlags::VERTEX_BUFFER)?);
++            }
++            copy_device_stream = fresh || std::env::var_os("S4_PRELOAD").is_none();
++        }
+         let mut s4_buffer_grew = false;
+         let mut s4_copy_ms = 0.;
+         if resident.is_none() && !meshlet_frame {
+@@ -3239,7 +3258,7 @@
+                 s4_buffer_grew = true;
+                 vertex = Some(self.buffer(
+                     vertex_bytes.len() as u64 * VERTEX_BUFFER_MULTIPLIER,
+-                    vk::BufferUsageFlags::VERTEX_BUFFER,
++                    vk::BufferUsageFlags::VERTEX_BUFFER | if use_device_stream { vk::BufferUsageFlags::TRANSFER_SRC } else { vk::BufferUsageFlags::empty() },
+                 )?);
+             }
+             let buffer = vertex.as_ref().unwrap();
+@@ -3324,6 +3343,7 @@
+                 .and_then(|resources| resources.staging.as_ref())
+         });
+         let mut frame_work = FrameWork {
++            s4_device_copy_bytes: if copy_device_stream { vertex_bytes.len() } else { 0 },
+             s4_buffer_grew, s4_copy_ms, s4_materials_ms, s4_reserve_ms,
+             s4_resident_prepare_ms, s4_legacy_including_reserve_ms, s4_fallback,
+             vertex_write_bytes: vertex_bytes.len(),
+@@ -3396,6 +3416,7 @@
+                             .iter()
+                             .map(|pass| (pass.id.clone(), !pass_enabled(pass, overrides))),
+                     )
++                    .chain(copy_device_stream.then(|| ("s4-transfer".into(), false)))
+                     .collect(),
+             )
+         });
+@@ -3412,6 +3433,22 @@
+         self.slots[index].pools.graphics.begin()?;
+         if let Some(timestamps) = timestamps {
+             timestamps.reset(command);
++        }
++        if copy_device_stream {
++            let scope = 1 + extra_scopes + plan.passes.len() as u32;
++            if let Some(t) = timestamps { t.begin(command, scope); }
++            // SAFETY: the available frame slot owns both buffers through completion.
++            // The host staging write ended before queue submit. Sizes cover the copy.
++            unsafe {
++                self.device.cmd_copy_buffer(command, vertex.as_ref().unwrap().buffer,
++                    device_vertex.as_ref().unwrap().buffer,
++                    &[vk::BufferCopy::default().size(frame_work.s4_device_copy_bytes as u64)]);
++                self.device.cmd_pipeline_barrier(command, vk::PipelineStageFlags::TRANSFER,
++                    vk::PipelineStageFlags::VERTEX_INPUT, vk::DependencyFlags::empty(),
++                    &[vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
++                        .dst_access_mask(vk::AccessFlags::VERTEX_ATTRIBUTE_READ)], &[], &[]);
++            }
++            if let Some(t) = timestamps { t.end(command, scope); }
+         }
+         if let Some(resident) = &resident {
+             self.gpu_scene
+@@ -4127,7 +4164,7 @@
+                                     self.device.cmd_bind_vertex_buffers(
+                                         command,
+                                         0,
+-                                        &[vertex.as_ref().unwrap().buffer],
++                                        &[device_vertex.as_ref().or(vertex.as_ref()).unwrap().buffer],
+                                         &[0],
+                                     );
+                                     if pass.transparency() {
+@@ -4273,6 +4310,7 @@
+         let resources = if let Some(mut resources) = reused {
+             resources.images = images;
+             resources.vertex = vertex;
++            resources.s4_device_vertex = device_vertex;
+             resources.culling = scene_culling;
+             resources.lighting = frame_lighting;
+             resources.shadows = frame_shadows;
+@@ -4283,6 +4321,7 @@
+                 key: resource_key,
+                 images,
+                 vertex,
++                s4_device_vertex: device_vertex,
+                 staging: new_staging,
+                 culling: scene_culling,
+                 lighting: frame_lighting,
