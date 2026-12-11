@@ -793,7 +793,7 @@ def measure_session(series, sides, session, scenes, rounds, candidate_first=Fals
 
 
 def run_compare(series, baseline_ref, candidate_ref, rounds, scenes, vsync, profiling, declared=(),
-                prepare_build=None):
+                prepare_build=None, after_compare=None):
     if prepare_build is not None and candidate_ref is None:
         raise ValueError("Build preparation requires disposable worktrees for both sides")
     baseline = resolve_commit(baseline_ref)
@@ -825,6 +825,9 @@ def run_compare(series, baseline_ref, candidate_ref, rounds, scenes, vsync, prof
                       for name, side in sides.items()},
         })
         result = compare_series(series, sides, scenes, rounds, rule, declared)
+        if after_compare is not None:
+            controls = after_compare(series, sides)
+            result = result or controls
     finally:
         for worktree in worktrees:
             subprocess.run(["git", "worktree", "remove", "--force", str(worktree)], cwd=ROOT,

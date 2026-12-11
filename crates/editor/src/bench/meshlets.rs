@@ -24,14 +24,6 @@ pub(super) enum PathUnderTest {
 }
 
 impl PathUnderTest {
-    pub(super) fn from_scene(scene: &str) -> Option<Self> {
-        match scene {
-            "S5-r24" => Some(Self::Indirect),
-            "S5-r81" => Some(Self::Mesh),
-            _ => None,
-        }
-    }
-
     pub(super) fn check_work(
         self,
         work: &FrameWork,
