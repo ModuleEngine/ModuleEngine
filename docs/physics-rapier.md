@@ -27,7 +27,7 @@ their existing pins.
 
 The default Editor includes Rapier. To build Editor with the three games and
 without the provider, use
-`cargo build --locked -p module-engine-editor --no-default-features --features arpg,puzzle,g1`.
+`cargo build --locked -p module-engine-editor --no-default-features --features desktop,arpg,puzzle,g1`.
 In this build the Two Arenas template creates the planar schedule. Projects
 that already require a Rapier pin need a build with `rapier-physics`.
 

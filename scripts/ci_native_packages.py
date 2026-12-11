@@ -47,8 +47,8 @@ def game_dependencies(games, editor=False):
 
 def cargo_features(rows, games):
     game_features = [row["feature"] for row in games if row.get("editor_default")]
-    editor = [declaration("default", [row["feature"] for row in rows if row.get("editor_default")])]
-    composition = [declaration("default", game_features)]
+    editor = [declaration("full", ["desktop", "physics", *game_features])]
+    composition = [declaration("default", ["animation", *game_features])]
     player = []
     verifiable = []
     for row in games:

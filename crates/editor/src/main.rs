@@ -348,6 +348,28 @@ fn run() -> Result<(), String> {
             println!("Authored project: {}", saved.path.display());
             return Ok(());
         }
+        Some("--inspect-build-composition") => {
+            let composition = host::composition_at(&project::source_root())?;
+            let services = module_engine_player::service_registry()?;
+            let templates: Vec<_> = module_engine_editor_composition::authoring()
+                .templates()
+                .map(|template| template.id)
+                .collect();
+            println!(
+                "{}",
+                serde_json::json!({
+                    "vulkan": composition.modules.renderer_adapter("render.vulkan").is_some(),
+                    "audio": services.contains(module_engine_host_services::AUDIO_SERVICE_ID),
+                    "persistence": services.provider(module_engine_host_services::PREFERENCES_STORAGE_SLOT)
+                        == Some(module_engine_host_services::PERSISTENCE_SERVICE_ID),
+                    "physics": composition.systems.descriptors().any(|system| system.id == "physics.rapier"),
+                    "animation": composition.animation.solvers().map(|solver| solver.id).collect::<Vec<_>>(),
+                    "texture-bake": cfg!(feature = "texture-bake"),
+                    "templates": templates,
+                })
+            );
+            return Ok(());
+        }
         Some("--inspect-installed-contracts") => {
             let output = Path::new(
                 args.get(1)

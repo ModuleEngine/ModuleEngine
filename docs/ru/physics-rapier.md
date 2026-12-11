@@ -29,7 +29,7 @@ Rapier объявляет `physics.step@1` и `physics.queries@1` при рег�
 
 Стандартный Editor включает Rapier. Чтобы собрать Editor с тремя играми и
 без провайдера, выполните
-`cargo build --locked -p module-engine-editor --no-default-features --features arpg,puzzle,g1`.
+`cargo build --locked -p module-engine-editor --no-default-features --features desktop,arpg,puzzle,g1`.
 В такой сборке шаблон Two Arenas создаёт плоское расписание столкновений.
 Для проектов с сохранённым пином Rapier нужна сборка с `rapier-physics`.
 

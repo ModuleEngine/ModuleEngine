@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from time import monotonic
 
 from python_runtime import require_python
@@ -19,6 +20,10 @@ PLAYER = "module-engine-player"
 GAMES = ("g1", "puzzle", "arpg")
 PLAYER_SERVICES = ("audio", "persistence", "rapier-physics")
 EDITOR_POSES = ("animation-gltf", "animation-solvers")
+EDITOR_DESKTOP = ("vulkan", "audio", "persistence", "animation", "texture-bake")
+EDITOR_LIGHT = ("vulkan", "persistence", "texture-bake")
+EDITOR_CAPABILITIES = (*EDITOR_DESKTOP, "rapier-physics")
+EDITOR_TEMPLATES = {"arpg": "two-arenas", "puzzle": "puzzle", "g1": "g1"}
 CONTROLLED = {
     EDITOR: (*GAMES, "rapier-physics"),
     PLAYER: (*GAMES, *PLAYER_SERVICES, "vulkan", *EDITOR_POSES),
@@ -33,14 +38,18 @@ class Case:
     name: str
     package: str
     features: tuple[str, ...] = ()
+    default_features: bool = False
 
 
-EDITOR_MINIMAL = Case("editor-minimal", EDITOR)
-EDITOR_WITHOUT_PHYSICS = Case("editor-without-physics", EDITOR, GAMES)
+EDITOR_FULL = Case("editor-full", EDITOR, default_features=True)
+EDITOR_MINIMAL = Case("editor-authoring-min", EDITOR, ("authoring-min",))
+EDITOR_WITHOUT_PHYSICS = Case("editor-without-physics", EDITOR, ("desktop", *GAMES))
 PLAYER_MINIMAL = Case("player-minimal", PLAYER)
 CASES = (
+    EDITOR_FULL,
+    Case("editor-light", EDITOR, ("light",)),
     EDITOR_MINIMAL,
-    *(Case(f"editor-{game}", EDITOR, (game,)) for game in GAMES),
+    *(Case(f"editor-{game}", EDITOR, ("desktop", game)) for game in GAMES),
     *(Case(f"player-{game}", PLAYER, (game, "ui", "vulkan")) for game in GAMES),
     PLAYER_MINIMAL,
     *(Case("player-" + "+".join(features), PLAYER, features)
@@ -142,12 +151,10 @@ def product_policy(data):
 def case_guards(case, features, games):
     declared = features[case.package]
     required = {(case.package, None)}
-    for feature in case.features:
+    selected = ("full", *GAMES, "rapier-physics") if case.default_features else case.features
+    for feature in selected:
         required.add((case.package, feature))
         required.update(declared.get(feature, ()))
-    if case.package == EDITOR:
-        # Stock Editor links both pose providers even in its game-free build.
-        required.update(guard for feature in EDITOR_POSES for guard in features[PLAYER][feature])
     protected = games.union(*declared.values())
     return required, protected - required
 
@@ -171,6 +178,68 @@ def display_guards(guards):
     return ", ".join(sorted(f"{name}/{feature}" if feature else name for name, feature in guards))
 
 
+def editor_capabilities(case):
+    selected = set(case.features)
+    if case.default_features:
+        selected.update(EDITOR_CAPABILITIES)
+    if "desktop" in selected:
+        selected.update(EDITOR_DESKTOP)
+    if "light" in selected:
+        selected.update(EDITOR_LIGHT)
+    return selected
+
+
+def audit_editor_tree(case, actual, features):
+    selected = editor_capabilities(case)
+    guards = {
+        # Vulkan is shared by the window presenter. Require the Player renderer
+        # feature only when Editor can actually install it.
+        "vulkan": {(PLAYER, "vulkan")},
+        "audio": features[PLAYER]["audio"],
+        "persistence": features[PLAYER]["persistence"],
+        "animation": set().union(*(features[PLAYER][name] for name in EDITOR_POSES)),
+        "texture-bake": {("module-engine-content", "texture-bake"), ("intel_tex_2", None)},
+    }
+    for capability, endpoints in guards.items():
+        mismatch = endpoints - actual if capability in selected else endpoints & actual
+        if mismatch:
+            raise VerificationError(
+                f"{case.name} has unexpected {capability} graph: {display_guards(mismatch)}")
+
+
+def audit_editor_composition(case, executable):
+    composition = json.loads(subprocess.check_output([executable, "--inspect-build-composition"]))
+    selected = editor_capabilities(case)
+    for capability in ("vulkan", "audio", "persistence", "texture-bake"):
+        if composition[capability] != (capability in selected):
+            raise VerificationError(f"{case.name}: unexpected installed {capability}")
+    if composition["physics"] != ("rapier-physics" in selected):
+        raise VerificationError(f"{case.name}: unexpected installed physics")
+    expected_solvers = {"animation.gltf", "animation.bone-sway"} if "animation" in selected else set()
+    if set(composition["animation"]) != expected_solvers:
+        raise VerificationError(f"{case.name}: unexpected pose solvers {composition['animation']}")
+    selected_games = GAMES if case.default_features else case.features
+    expected_templates = {EDITOR_TEMPLATES[game] for game in selected_games if game in EDITOR_TEMPLATES}
+    if set(composition["templates"]) != expected_templates:
+        raise VerificationError(f"{case.name}: unexpected templates {composition['templates']}")
+    return composition
+
+
+def check_minimal_authoring(executable, output):
+    with TemporaryDirectory(prefix="authoring-min-", dir=output) as folder:
+        project = Path(folder).resolve() / "project.json"
+        subprocess.run([executable, "--new", "empty", str(project)], check=True)
+        before = project.read_bytes()
+        subprocess.run([executable, "--check", str(project)], check=True)
+        unavailable = Path(folder).resolve() / "puzzle.json"
+        result = subprocess.run([executable, "--new", "puzzle", str(unavailable)],
+                                capture_output=True, text=True)
+        if result.returncode == 0 or "puzzle" not in result.stderr or unavailable.exists():
+            raise VerificationError("authoring-min did not reject the absent Puzzle template")
+        if project.read_bytes() != before:
+            raise VerificationError("authoring-min --check rewrote the authored project")
+
+
 def audit_tree(case, tree, features, games):
     required, forbidden = case_guards(case, features, games)
     actual = tree_members(tree)
@@ -178,10 +247,14 @@ def audit_tree(case, tree, features, games):
         raise VerificationError(f"{case.name} includes excluded dependencies: {display_guards(excluded)}")
     if missing := required - actual:
         raise VerificationError(f"{case.name} is missing selected dependencies: {display_guards(missing)}")
+    if case.package == EDITOR:
+        audit_editor_tree(case, actual, features)
 
 
 def selection_args(case, target):
-    args = ["--offline", "--locked", "-p", case.package, "--no-default-features", "--target", target]
+    args = ["--offline", "--locked", "-p", case.package, "--target", target]
+    if not case.default_features:
+        args.append("--no-default-features")
     if case.features:
         args.extend(("--features", ",".join(case.features)))
     return args
@@ -242,6 +315,11 @@ def build_subsets(cases, target, output):
                 (output / f"{case.name}.tree.txt").write_text(tree, encoding="utf-8")
                 audit_tree(case, tree, features, games)
                 row["executable"] = build_case(case, target, output, packages[case.package], data["target_directory"])
+                if case.package == EDITOR:
+                    row["composition"] = audit_editor_composition(case, row["executable"]["path"])
+                if case == EDITOR_MINIMAL:
+                    check_minimal_authoring(row["executable"]["path"], output)
+                    row["neutral_authoring"] = "passed"
                 row["status"] = "passed"
             except (OSError, VerificationError, subprocess.CalledProcessError) as error:
                 row["error"] = str(error)
