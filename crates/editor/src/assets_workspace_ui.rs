@@ -248,7 +248,7 @@ impl AssetsWorkbench {
         let mut tiles = vec![];
         let mut all_usages = service.usages_batch(&candidate)?;
         for info in infos {
-            let kind = ui_kind(&info.kind);
+            let kind = info.kind;
             let mut metadata = vec![];
             if info.missing {
                 metadata.push(("Status".into(), "File missing".into()));
@@ -305,7 +305,7 @@ impl AssetsWorkbench {
                     {
                         AssetKind::Scene
                     } else {
-                        ui_kind(&module_engine_project::AssetKind::for_path(&entry.path))
+                        AssetKind::for_path(&entry.path)
                     },
                     path: entry.path,
                     // Durable operation IDs contain a sortable UTC timestamp.
@@ -803,17 +803,6 @@ impl super::Editor {
     }
 }
 
-fn ui_kind(kind: &module_engine_project::AssetKind) -> AssetKind {
-    match kind {
-        module_engine_project::AssetKind::Model => AssetKind::Model,
-        module_engine_project::AssetKind::Material => AssetKind::Material,
-        module_engine_project::AssetKind::Texture => AssetKind::Texture,
-        module_engine_project::AssetKind::Environment => AssetKind::Environment,
-        module_engine_project::AssetKind::Audio => AssetKind::Audio,
-        module_engine_project::AssetKind::Shader => AssetKind::Shader,
-        module_engine_project::AssetKind::Other => AssetKind::Other,
-    }
-}
 fn collect_folders(
     root: &Path,
     relative: &str,
