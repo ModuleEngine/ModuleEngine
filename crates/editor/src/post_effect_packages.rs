@@ -1,7 +1,7 @@
 //! Full Editor installation and in-place replacement of an HDR color pass.
 #[cfg(feature = "verification")]
 use super::active_vulkan_node;
-use super::{Editor, egui, gpu_node_manifest, registered_vulkan_renderer, unused_source_id};
+use super::{Editor, egui, gpu_node_manifest, registered_pass_renderer, unused_source_id};
 use module_engine_core::{
     ContractRef, DeliverySourceKind, Graph, GraphDocument, ModuleCost, ModuleImplementation,
     ModuleManifest, ModuleRegistry, Node,
@@ -165,14 +165,14 @@ pub(super) fn validate_bound_ports(
     document: &GraphDocument,
     registry: &ModuleRegistry,
 ) -> Result<(), String> {
-    let Some(graph) = registered_vulkan_renderer(document, registry)
+    let Some(graph) = registered_pass_renderer(document, registry)
         .and_then(|renderer| renderer.subgraph.as_deref())
     else {
         return Ok(());
     };
     for node in &graph.nodes {
         if node.module == "gpu.custom" && node.params.get(POST_EFFECT_PACKAGE_BINDING).is_some() {
-            let manifest = gpu_node_manifest(node).ok_or_else(|| {
+            let manifest = gpu_node_manifest(node, registry).ok_or_else(|| {
                 format!(
                     "Pass '{}': Input 'color' requires a valid post-effect manifest",
                     node.id
@@ -196,9 +196,10 @@ fn check_contract(manifest: &PassManifest) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn is_replaceable(node: &Node) -> bool {
+pub(super) fn is_replaceable(node: &Node, registry: &ModuleRegistry) -> bool {
     node.module == "gpu.custom"
-        && gpu_node_manifest(node).is_some_and(|manifest| check_contract(&manifest).is_ok())
+        && gpu_node_manifest(node, registry)
+            .is_some_and(|manifest| check_contract(&manifest).is_ok())
 }
 
 pub(super) fn catalog(root: &Path) -> Result<PackageCatalog, String> {
@@ -228,13 +229,13 @@ pub(super) fn bound_source(graph: &Graph, source: &str) -> bool {
 
 impl Editor {
     fn post_effect_scope(&self) -> bool {
-        registered_vulkan_renderer(&self.document, &self.registry)
+        registered_pass_renderer(&self.document, &self.registry)
             .and_then(|renderer| renderer.subgraph.as_deref())
             .is_some_and(|graph| std::ptr::eq(graph, self.graph()))
     }
 
     pub(super) fn post_effect_package_controls(&mut self, ui: &mut egui::Ui, node: &Node) {
-        if !self.post_effect_scope() || !is_replaceable(node) {
+        if !self.post_effect_scope() || !is_replaceable(node, &self.registry) {
             return;
         }
         let selected = binding(node);
@@ -298,7 +299,7 @@ impl Editor {
         }
         self.require_resolved_module_tools("replacing the post effect")?;
         if !self.post_effect_scope() {
-            return Err("Open the active Vulkan render graph to replace a post effect".into());
+            return Err("Open the active render graph to replace a post effect".into());
         }
         let current = self
             .graph()
@@ -307,7 +308,8 @@ impl Editor {
             .find(|node| node.id == id && node.module == "gpu.custom")
             .ok_or("Select a custom post-effect pass")?;
         check_contract(
-            &gpu_node_manifest(current).ok_or("The current GPU pass has no valid manifest")?,
+            &gpu_node_manifest(current, &self.registry)
+                .ok_or("The current GPU pass has no valid manifest")?,
         )?;
         if binding(current).as_ref() == Some(key) {
             return Ok(());
@@ -326,7 +328,7 @@ impl Editor {
         let graph = candidate.root.nodes[self.graph_path[0]]
             .subgraph
             .as_deref_mut()
-            .ok_or("The Vulkan graph is unavailable")?;
+            .ok_or("The render graph is unavailable")?;
         let node = graph
             .nodes
             .iter_mut()
@@ -342,9 +344,9 @@ impl Editor {
                 .document_value()?,
         );
         self.validate_candidate(&candidate, true)?;
-        let graph = registered_vulkan_renderer(&candidate, &self.registry)
+        let graph = registered_pass_renderer(&candidate, &self.registry)
             .and_then(|renderer| renderer.subgraph.as_deref())
-            .ok_or("The active Vulkan graph is unavailable")?;
+            .ok_or("The active render graph is unavailable")?;
         let backend = self
             .distribution
             .as_ref()

@@ -78,6 +78,7 @@ fn setting_row<R>(
 fn variant_setting_help(
     document: &GraphDocument,
     group: &module_engine_core::VariantGroup,
+    registry: &ModuleRegistry,
 ) -> String {
     let targets = group
         .options
@@ -89,21 +90,22 @@ fn variant_setting_help(
             _ => None,
         })
         .collect::<BTreeSet<_>>();
-    let graph = active_vulkan_node(document).and_then(|node| node.subgraph.as_deref());
+    let graph =
+        registered_pass_renderer(document, registry).and_then(|node| node.subgraph.as_deref());
     let mut help = String::new();
     if graph.is_some_and(|graph| {
-        graph
-            .nodes
-            .iter()
-            .any(|node| targets.contains(node.id.as_str()) && node.module == "gpu.fxaa")
+        graph.nodes.iter().any(|node| {
+            targets.contains(node.id.as_str())
+                && stock_pass_role(registry, &node.module) == Some(PassRole::SpatialAntialiasing)
+        })
     }) {
         help.push_str("Anti-aliasing (AA) smooths jagged edges. FXAA uses the current frame. Off disables the effect while keeping its pass. ");
     }
     if graph.is_some_and(|graph| {
-        graph
-            .nodes
-            .iter()
-            .any(|node| targets.contains(node.id.as_str()) && node.module == "gpu.ssao")
+        graph.nodes.iter().any(|node| {
+            targets.contains(node.id.as_str())
+                && stock_pass_role(registry, &node.module) == Some(PassRole::AmbientOcclusion)
+        })
     }) {
         help.push_str("Ambient occlusion (AO) darkens occluded areas where surfaces are close. ");
     }
@@ -132,31 +134,31 @@ fn unused_control_id<T>(values: &BTreeMap<String, T>, base: &str, pass: &str) ->
 /// active renderer. Existing authored commands win when option IDs coincide.
 fn gpu_variant_candidates(
     document: &GraphDocument,
+    registry: &ModuleRegistry,
 ) -> BTreeMap<String, module_engine_core::VariantGroup> {
-    let Some(graph) = active_vulkan_node(document).and_then(|node| node.subgraph.as_deref()) else {
+    let Some(graph) =
+        registered_pass_renderer(document, registry).and_then(|node| node.subgraph.as_deref())
+    else {
         return BTreeMap::new();
     };
     let mut candidates = BTreeMap::new();
     let mut reserved = document.engine.exposure.variants.clone();
     for node in &graph.nodes {
-        let base = match node.module.as_str() {
-            "gpu.fxaa" => "antialiasing",
-            "gpu.tonemap" | "gpu.camera_tonemap" => "tonemap",
-            _ => continue,
+        let tone = tone_control(registry, &node.module);
+        let base = if stock_pass_role(registry, &node.module) == Some(PassRole::SpatialAntialiasing)
+        {
+            "antialiasing"
+        } else if tone.is_some() {
+            "tonemap"
+        } else {
+            continue;
         };
         let compatible_command = |command: &module_engine_core::RenderCommand| match command {
             module_engine_core::RenderCommand::SetEnabled { pass, .. } => {
                 base == "antialiasing" && pass == &node.id
             }
             module_engine_core::RenderCommand::SetParameter { pass, name, .. } => {
-                base == "tonemap"
-                    && pass == &node.id
-                    && name
-                        == if node.module == "gpu.camera_tonemap" {
-                            "tone_curve"
-                        } else {
-                            "mode"
-                        }
+                pass == &node.id && tone == Some(name.as_str())
             }
             _ => false,
         };
@@ -169,7 +171,7 @@ fn gpu_variant_candidates(
         let id = existing
             .map(|(id, _)| id.clone())
             .unwrap_or_else(|| unused_control_id(&reserved, base, &node.id));
-        let mut group = if node.module == "gpu.camera_tonemap" {
+        let mut group = if tone == Some("tone_curve") {
             let curve = node.params.get("tone_curve").and_then(Value::as_f64);
             module_engine_core::VariantGroup {
                 label: "Tone mapping".into(),
@@ -197,12 +199,12 @@ fn gpu_variant_candidates(
                 .remove(base)
                 .unwrap()
         };
-        if node.module == "gpu.fxaa"
+        if stock_pass_role(registry, &node.module) == Some(PassRole::SpatialAntialiasing)
             && node.params.get("enabled").and_then(Value::as_bool) == Some(false)
         {
             group.default = "off".into();
         }
-        if node.module == "gpu.tonemap"
+        if tone_control(registry, &node.module) == Some("mode")
             && node.params.get("mode").is_some_and(|value| {
                 value.as_str() == Some("reinhard") || value.as_f64() == Some(0.)
             })
@@ -223,15 +225,19 @@ fn gpu_variant_candidates(
     candidates
 }
 
-pub(super) fn expose_new_gpu_pass(document: &mut GraphDocument, pass_id: &str) {
-    let Some(node) = active_vulkan_node(document)
+pub(super) fn expose_new_gpu_pass(
+    document: &mut GraphDocument,
+    registry: &ModuleRegistry,
+    pass_id: &str,
+) {
+    let Some(node) = registered_pass_renderer(document, registry)
         .and_then(|node| node.subgraph.as_deref())
         .and_then(|graph| graph.nodes.iter().find(|node| node.id == pass_id))
         .cloned()
     else {
         return;
     };
-    if node.module == "gpu.tonemap"
+    if tone_control(registry, &node.module) == Some("mode")
         && !document
             .engine
             .exposure
@@ -252,7 +258,7 @@ pub(super) fn expose_new_gpu_pass(document: &mut GraphDocument, pass_id: &str) {
         }
         document.engine.exposure.parameters.insert(id, parameter);
     }
-    for (id, group) in gpu_variant_candidates(document) {
+    for (id, group) in gpu_variant_candidates(document, registry) {
         let owns_pass = group.options.values().any(|variant| {
             variant.commands.iter().any(|command| {
                 matches!(command, module_engine_core::RenderCommand::SetEnabled { pass, .. }
@@ -268,10 +274,9 @@ pub(super) fn expose_new_gpu_pass(document: &mut GraphDocument, pass_id: &str) {
             document.engine.exposure.variants.insert(id, group);
         }
     }
-    if matches!(
-        node.module.as_str(),
-        "gpu.fxaa" | "gpu.tonemap" | "gpu.camera_tonemap"
-    ) {
+    if stock_pass_role(registry, &node.module) == Some(PassRole::SpatialAntialiasing)
+        || tone_control(registry, &node.module).is_some()
+    {
         document.engine.initialized = true;
     }
 }
@@ -399,12 +404,7 @@ impl Editor {
         // Project values may already target newly added passes while the graph
         // is still a draft. Keep editing the document; the last good Runtime
         // cannot accept those new IDs until its replacement is ready.
-        let renderer_pending = self
-            .document
-            .root
-            .nodes
-            .iter()
-            .any(|node| node.module == "render.vulkan")
+        let renderer_pending = self.prepares_renderer_in_background()
             && (self.preview_builder.is_pending() || self.preview_builder.error.is_some());
         if !engine_changed
             && !renderer_pending
@@ -606,7 +606,7 @@ impl Editor {
                     ui,
                     id,
                     &group.label,
-                    &variant_setting_help(&self.document, group),
+                    &variant_setting_help(&self.document, group, &self.registry),
                     |ui| {
                         egui::ComboBox::from_id_salt(("ready-variant", id))
                             .width(ui.available_width())
@@ -1052,23 +1052,18 @@ impl Editor {
             .values()
             .map(|p| (p.target.pass.clone(), p.target.name.clone()))
             .collect::<std::collections::BTreeSet<_>>();
-        let pass_nodes = active_vulkan_node(&self.document)
+        let pass_nodes = registered_pass_renderer(&self.document, &self.registry)
             .and_then(|node| node.subgraph.as_deref())
             .map(|graph| graph.nodes.clone())
             .unwrap_or_default();
         egui::CollapsingHeader::new("Expose an existing GPU parameter").show(ui, |ui| {
             for node in pass_nodes {
-                let manifest = if node.module == "gpu.custom" {
-                    node.params.get("manifest").and_then(|m| {
-                        serde_json::from_value::<module_engine_vulkan::PassManifest>(m.clone()).ok()
-                    })
-                } else {
-                    module_engine_vulkan::builtin_manifest(&node.module)
-                };
+                let manifest = gpu_node_manifest(&node, &self.registry);
                 if let Some(manifest) = manifest {
                     for parameter in manifest.parameters {
                         let spec = module_engine_vulkan::builtin_scalar(&node.module, &parameter);
-                        if (parameter == "mode" && node.module != "gpu.custom")
+                        if (parameter == "mode"
+                            && tone_control(&self.registry, &node.module) == Some("mode"))
                             || spec.is_some_and(|spec| spec.integer)
                             || exposed_targets.contains(&(node.id.clone(), parameter.clone()))
                         {
@@ -1134,7 +1129,7 @@ impl Editor {
                 ui.separator();
             });
         }
-        let ready = gpu_variant_candidates(&candidate);
+        let ready = gpu_variant_candidates(&candidate, &self.registry);
         egui::CollapsingHeader::new("Expose existing GPU variants").show(ui, |ui| {
             for (id, group) in &ready {
                 if !candidate.engine.exposure.variants.contains_key(id)
@@ -1647,7 +1642,7 @@ mod tests {
             [0., 0.],
             json!({"enabled":false}),
         ));
-        expose_new_gpu_pass(&mut document, "new-aa");
+        expose_new_gpu_pass(&mut document, &host::registry().unwrap(), "new-aa");
         assert_eq!(
             document.engine.exposure.variants["antialiasing"],
             authored.engine.exposure.variants["antialiasing"]
@@ -1664,9 +1659,9 @@ mod tests {
             matches!(command, module_engine_core::RenderCommand::SetEnabled { pass, .. } if pass == "new-aa")
         })));
         let once = document.clone();
-        expose_new_gpu_pass(&mut document, "new-aa");
+        expose_new_gpu_pass(&mut document, &host::registry().unwrap(), "new-aa");
         assert_eq!(document, once);
-        let candidates = gpu_variant_candidates(&document);
+        let candidates = gpu_variant_candidates(&document, &host::registry().unwrap());
         assert_eq!(
             candidates["antialiasing"].options["off"].label,
             "Custom authored off"
@@ -1693,9 +1688,9 @@ mod tests {
             .nodes
             .retain(|node| !matches!(node.module.as_str(), "gpu.fxaa" | "gpu.tonemap"));
         document.root.nodes.push(alternative);
-        assert!(gpu_variant_candidates(&document).is_empty());
+        assert!(gpu_variant_candidates(&document, &host::registry().unwrap()).is_empty());
         let before = document.clone();
-        expose_new_gpu_pass(&mut document, "aa");
+        expose_new_gpu_pass(&mut document, &host::registry().unwrap(), "aa");
         assert_eq!(document, before);
     }
 
@@ -1717,7 +1712,7 @@ mod tests {
             .find(|node| node.module == "gpu.tonemap")
             .unwrap()
             .params["mode"] = json!(0.);
-        expose_new_gpu_pass(&mut document, "tonemap");
+        expose_new_gpu_pass(&mut document, &host::registry().unwrap(), "tonemap");
         let group = &document.engine.exposure.variants["tonemap"];
         assert_eq!(group.default, "reinhard");
         assert_eq!(document.project.variants["tonemap"], "reinhard");
@@ -1758,7 +1753,7 @@ mod tests {
             .unwrap();
         tonemap.module = "gpu.camera_tonemap".into();
         tonemap.params = json!({"tone_curve": 1.});
-        let variants = gpu_variant_candidates(&document);
+        let variants = gpu_variant_candidates(&document, &host::registry().unwrap());
         let group = &variants["tonemap"];
         assert_eq!(group.default, "agx");
         for (curve, raw) in [("aces", 0.), ("agx", 1.)] {

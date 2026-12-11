@@ -48,9 +48,9 @@ pub use animation_pose::{
     PoseSolution, PoseSolver, PoseTrack, PoseTrackValues, pose_parameters,
 };
 pub use backend::{
-    DefaultRendererAdapter, FrameRenderer, RenderControlTargets, RenderSubmission, RendererAdapter,
-    RendererDelivery, RendererError, RendererPerformance, SoftwareRenderer, TeamDeliveryTool,
-    renderer_node_configuration,
+    DefaultRendererAdapter, FrameRenderer, RenderControlTargets, RenderGraphPreset,
+    RenderSubmission, RendererAdapter, RendererDelivery, RendererError, RendererPerformance,
+    SoftwareRenderer, TeamDeliveryTool, renderer_node_configuration,
 };
 pub use capabilities::{
     CapabilityConfiguration, CapabilityDependency, CapabilityDependencyKind, CapabilityFact,
@@ -65,7 +65,7 @@ pub use component_schema::{
 pub use composition::{CompositionActivity, CompositionContext, component_asset_paths};
 pub use control::{
     ControlCommand, RenderCommand, RenderOverrides, RenderResourceCommand, ScriptContext,
-    WorldCommand, WorldObject, validate_world_commands,
+    ScriptWorldInputs, WorldCommand, WorldObject, validate_world_commands,
 };
 pub use engine_lock::{
     ContractLockSnapshot, ENGINE_LOCK_DOCUMENT_VERSION, EngineLock, ProfileIdentity,

@@ -2,14 +2,14 @@
 use crate::VulkanError;
 
 use crate::{
-    RenderGraphValidator, ResidentScene, SceneInput, VulkanRenderer, module_descriptors,
-    render_graph_targets, shader_dependency_revision_at,
+    RenderGraphValidator, RenderPath, ResidentScene, SceneInput, VulkanRenderer,
+    module_descriptors, render_graph_targets, shader_dependency_revision_at,
 };
 use module_engine_core::{
     Camera, DeliverySourceKind, Frame, FrameRenderer, Graph, GraphDocument, ModuleDescriptor,
-    ModuleRegistry, ModuleRole, Node, PortDescriptor, RenderControlTargets, RenderOverrides,
-    RenderSubmission, RendererAdapter, RendererDelivery, RendererError, RendererPerformance,
-    SceneSnapshot, SceneSync, SceneUpdate, TeamDeliveryTool,
+    ModuleRegistry, ModuleRole, Node, PortDescriptor, RenderControlTargets, RenderGraphPreset,
+    RenderOverrides, RenderSubmission, RendererAdapter, RendererDelivery, RendererError,
+    RendererPerformance, SceneSnapshot, SceneSync, SceneUpdate, TeamDeliveryTool,
 };
 use std::{
     collections::BTreeMap,
@@ -109,12 +109,6 @@ fn renderer_descriptor() -> ModuleDescriptor {
 }
 
 fn renderer_graph(node: &Node) -> Result<&Graph, VulkanError> {
-    if node.module != "render.vulkan" {
-        return Err(VulkanError::Graph(format!(
-            "Expected Vulkan renderer, got '{}'",
-            node.module
-        )));
-    }
     if !node.params.is_null()
         && !node
             .params
@@ -143,6 +137,44 @@ impl VulkanAdapter {
     }
 }
 
+struct MaterialStudioRenderer {
+    backend: VulkanRenderer,
+    graph: Graph,
+}
+
+impl FrameRenderer for MaterialStudioRenderer {
+    fn render(
+        &mut self,
+        scene: &SceneSnapshot,
+        camera: Camera,
+        width: usize,
+        height: usize,
+        overrides: &RenderOverrides,
+    ) -> Result<Frame, RendererError> {
+        let mut overrides = overrides.clone();
+        for pass in &self.graph.nodes {
+            if crate::builtin_pass_role(&pass.module) == Some(crate::PassRole::AmbientOcclusion) {
+                overrides.enabled.insert(pass.id.clone(), false);
+            }
+        }
+        self.backend
+            .render(
+                scene,
+                camera,
+                width,
+                height,
+                &self.graph,
+                &BTreeMap::new(),
+                &overrides,
+            )
+            .map_err(RendererError::backend)
+    }
+
+    fn backend_name(&self) -> &str {
+        self.backend.device_name()
+    }
+}
+
 const TEAM_DXC_FILES: &[&str] = &[
     #[cfg(windows)]
     "tools/dxc/dxc.exe",
@@ -161,6 +193,37 @@ const TEAM_DXC_FILES: &[&str] = &[
 ];
 
 impl RendererAdapter for VulkanAdapter {
+    fn default_graph(&self) -> Option<Graph> {
+        Some(crate::default_graph(RenderPath::Deferred))
+    }
+
+    fn graph_presets(&self) -> &'static [RenderGraphPreset] {
+        &[
+            RenderGraphPreset {
+                id: "forward",
+                label: "GPU Forward",
+                build: || crate::default_graph(RenderPath::Forward),
+            },
+            RenderGraphPreset {
+                id: "deferred",
+                label: "GPU Deferred",
+                build: || crate::default_graph(RenderPath::Deferred),
+            },
+        ]
+    }
+
+    fn prepares_in_background(&self) -> bool {
+        true
+    }
+
+    fn create_material_preview(&self) -> Result<Option<Box<dyn FrameRenderer>>, RendererError> {
+        Ok(Some(Box::new(MaterialStudioRenderer {
+            backend: VulkanRenderer::new_at(self.resource_root.clone())
+                .map_err(RendererError::backend)?,
+            graph: crate::default_graph(RenderPath::Forward),
+        })))
+    }
+
     fn delivery(&self) -> RendererDelivery {
         RendererDelivery {
             shader_cache: Some(".spirv"),

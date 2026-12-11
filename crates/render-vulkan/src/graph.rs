@@ -71,7 +71,7 @@ fn groups() -> [u32; 3] {
 /// Renderer-owned shader and resource conventions declared by stock passes.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum PassRole {
+pub enum PassRole {
     ForwardLighting,
     GeometryBuffer,
     DeferredLighting,
@@ -167,7 +167,7 @@ pub(crate) struct Pass {
     pub reactive_alpha: bool,
 }
 impl Pass {
-    pub fn role(&self) -> Option<PassRole> {
+    pub(crate) fn role(&self) -> Option<PassRole> {
         self.stock.map(|stock| stock.role)
     }
     pub fn has_role(&self, role: PassRole) -> bool {
@@ -571,6 +571,12 @@ stock_passes!(
     internal_blend => Forward,
     internal_sky => EnvironmentSky,
 );
+
+pub fn builtin_pass_role(module: &str) -> Option<PassRole> {
+    let stock = stock_pass(module)?;
+    stock.descriptor.as_ref()?;
+    Some(stock.role)
+}
 
 pub fn builtin_manifest(module: &str) -> Option<PassManifest> {
     let stock = stock_pass(module)?;

@@ -514,7 +514,7 @@ pub fn export_team_with_package_root(
     let composition = crate::host::composition_at(package_root)?;
     let registry = composition.modules.clone();
     let mut normalized = document.clone();
-    crate::host::ensure_authoring_configuration(&mut normalized);
+    crate::host::ensure_authoring_configuration_with_registry(&mut normalized, &registry);
     let mut packaged = crate::runtime_delivery::prepare(
         &module_engine_core::prepare_team_document(&normalized),
         package_root,
