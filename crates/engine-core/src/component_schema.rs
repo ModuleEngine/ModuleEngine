@@ -1,6 +1,7 @@
 //! Source-owned component contracts, shared by authoring, runtime and export.
 use crate::{
-    AuthoredScene, EcsWorld, GameEntity, PropertySchema, PropertyScope, PropertyType, ScriptContext,
+    AuthoredScene, EcsWorld, GameEntity, PropertySchema, PropertyScope, PropertyType,
+    ScriptContext, ScriptWorldInputs,
 };
 pub use native_transform::TransformCodec;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -241,14 +242,46 @@ impl ComponentRegistry {
         world: &EcsWorld,
         active: &BTreeSet<String>,
     ) -> ScriptContext {
-        let mut packet = ScriptContext::new(time, dt, world.objects_snapshot());
-        packet
-            .references
-            .extend(packet.objects.iter().filter_map(|object| {
-                let references = world.references(object.id)?;
-                (!references.is_empty()).then(|| (object.id, references.clone()))
-            }));
-        for name in active.iter().filter(|name| self.schema(name).is_some()) {
+        self.script_context_with_world_inputs(time, dt, world, active, None)
+    }
+
+    /// Apply the accepted program's allowlist before copying ECS data.
+    pub fn script_context_with_world_inputs(
+        &self,
+        time: f64,
+        dt: f64,
+        world: &EcsWorld,
+        active: &BTreeSet<String>,
+        inputs: Option<&ScriptWorldInputs>,
+    ) -> ScriptContext {
+        let mut packet = if inputs.is_none_or(|inputs| inputs.objects) {
+            ScriptContext::new(time, dt, world.objects_snapshot())
+        } else {
+            ScriptContext::without_world_queries(time, dt)
+        };
+        if inputs.is_none_or(|inputs| inputs.references) {
+            let reference = |id| {
+                let references = world.references(id)?;
+                (!references.is_empty()).then(|| (id, references.clone()))
+            };
+            if packet.world_queries_available {
+                packet.references.extend(
+                    packet
+                        .objects
+                        .iter()
+                        .map(|object| object.id)
+                        .filter_map(reference),
+                );
+            } else {
+                packet
+                    .references
+                    .extend(world.entity_ids().filter_map(reference));
+            }
+        }
+        let names = inputs.map_or(active, |inputs| &inputs.components);
+        for name in names.iter().filter(|name| {
+            (inputs.is_none() || active.contains(*name)) && self.schema(name).is_some()
+        }) {
             for id in world.entities_with(&[name]) {
                 let fields = crate::hot_path_probe::custom_component(name, || {
                     match world.component(id, name) {
@@ -1160,6 +1193,35 @@ mod tests {
             "external.settings.Unknown".into(),
         ]);
         let packet = registry.script_context_from_world(0., 0., &world, &active);
+        let compact = registry.script_context_with_world_inputs(
+            0.,
+            0.,
+            &world,
+            &active,
+            Some(&ScriptWorldInputs {
+                references: true,
+                components: BTreeSet::from([
+                    "external.settings".into(),
+                    "external.settings.disabled".into(),
+                    "external.settings.Unknown".into(),
+                ]),
+                ..Default::default()
+            }),
+        );
+        assert!(!compact.world_queries_available);
+        assert!(compact.objects.is_empty());
+        assert_eq!(compact.references, packet.references);
+        assert_eq!(compact.properties, packet.properties);
+        assert_eq!(
+            registry.script_context_with_world_inputs(
+                0.,
+                0.,
+                &world,
+                &active,
+                Some(&ScriptWorldInputs::default()),
+            ),
+            ScriptContext::without_world_queries(0., 0.),
+        );
         let reference = registry.script_context(0., 0., world.entities_snapshot(), &active);
         assert_eq!(
             serde_json::to_vec(&packet).unwrap(),

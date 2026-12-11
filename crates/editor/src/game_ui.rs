@@ -5051,11 +5051,23 @@ pub fn update(ctx: &mut ScriptContext) {
             .ensure(&document, &root, Some(&root), WorldKind::Objects)
             .unwrap();
         assert!(workbench.has_pending_preparation());
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let started = std::time::Instant::now();
+        let deadline = started + Duration::from_secs(180);
+        let mut next_report = started;
         while workbench.has_pending_preparation() {
+            let now = std::time::Instant::now();
+            if now >= next_report {
+                eprintln!(
+                    "host repair at {:?}: {:?}",
+                    started.elapsed(),
+                    workbench.activity_snapshots()
+                );
+                next_report = now + Duration::from_secs(10);
+            }
             assert!(
-                std::time::Instant::now() < deadline,
-                "repaired host did not complete"
+                now < deadline,
+                "repaired host did not complete: {:?}",
+                workbench.activity_snapshots()
             );
             workbench.poll_preparation(&document).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(5));

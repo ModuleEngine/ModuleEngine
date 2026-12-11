@@ -23,10 +23,15 @@ PNG/JPEG can also be assigned to existing geometry. The material factor and obje
 ## glTF Animation
 
 The importer loads skins used by the default scene or the first scene if the asset has no default. It retains joint order, their hierarchy, inverse bind matrices, and paired `JOINTS_n`/`WEIGHTS_n` attributes. Missing inverse bind matrices default to identity. Integer weights use normalized accessors. Each vertex's nonnegative weights are normalized together across its influence sets. Joint matrices deform the vertices into glTF scene space and the engine then applies the authored object's transform.
+For primitives with substantial repetition, the importer groups vertices whose position bits, ordered joint indices
+and normalized weight bits match. For each evaluated palette, the CPU blends the shared position and transform once
+per group and writes the results in the original vertex order. UVs, topology, and the input normal and tangent of
+each vertex retain their original associations. Small primitives and primitives with mostly unique groups use direct
+per-vertex deformation.
 
 Clips retain their source order, optional names, and duration. Translation, rotation, and scale tracks support `STEP`, `LINEAR`, and `CUBICSPLINE`. Linear rotations use shortest-path quaternion interpolation. A track holds its first or last key outside its own range. Sampling loops at the clip duration. `LoadedModel::animation_clips()` lists the clips and `LoadedModel::sample_clip(index, seconds)` evaluates one zero-based clip into neutral geometry. `LoadedModel::primitives` provides the rest pose for asset previews.
 
-Assign the model through the ordinary `mesh.path` reference. GameHost automatically plays the first clip with tracks in the selected scene at presentation time derived from the accepted game clock. Scene previews at time zero show the first sample. Pause holds the current time and Restart returns it to zero. Content computes the posed vertices on the CPU. On the stock retained Vulkan path, an animated object's primitives occupy reusable vertex and index ranges alongside the scene's persistent meshes. The compatibility path can draw the complete posed snapshot. GPU skinning, blending, and animation graphs belong to later stages.
+Assign the model through the ordinary `mesh.path` reference. GameHost automatically plays the first clip with tracks in the selected scene at presentation time derived from the accepted game clock. Scene previews at time zero show the first sample. Pause holds the current time and Restart returns it to zero. Content computes the posed vertices on the CPU. On the stock retained Vulkan path, an animated object's primitives occupy reusable vertex and index ranges alongside the scene's persistent meshes. When the ordered posed layout, index offsets, and UV bits still match the last successful submission, the renderer reuses the encoded UVs and the index suffix. It packs the current positions, normals and tangents and derives the culling bounds again. A scene reset, a changed layout or an invalid vertex returns to ordinary packing. The compatibility path can draw the complete posed snapshot. GPU skinning, blending, and animation graphs belong to later stages.
 
 <a id="animation-pose-contract"></a>
 
