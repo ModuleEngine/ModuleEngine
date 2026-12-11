@@ -5,7 +5,8 @@ use crate::assets_ui::BrowserAction;
 use crate::{native_dialogs, workspace_files};
 use eframe::egui::{Key, Modifiers};
 use module_engine_project::{
-    AssetManifest, AssetOperation, AssetOperationRecord, AssetWorkspace, DeletePolicy,
+    AssetImporter, AssetManifest, AssetOperation, AssetOperationRecord, AssetWorkspace,
+    DeletePolicy, asset_type_for_extension,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -724,6 +725,15 @@ impl Editor {
         });
     }
     fn perform_asset_action(&mut self, action: BrowserAction, ctx: &egui::Context) {
+        self.perform_asset_action_with_picker(action, ctx, native_dialogs::import_asset);
+    }
+
+    fn perform_asset_action_with_picker(
+        &mut self,
+        action: BrowserAction,
+        ctx: &egui::Context,
+        pick_import: impl FnOnce(&Path) -> Result<Option<PathBuf>, String> + Send + 'static,
+    ) {
         if self.game_workbench.is_play_session() || self.playing {
             self.report_error("Stop Play before changing project files".into());
             return;
@@ -828,7 +838,7 @@ impl Editor {
                     {
                         return Err("Installed Engine resources are protected".into());
                     }
-                    let Some(source) = native_dialogs::import_asset(&root)? else {
+                    let Some(source) = pick_import(&root)? else {
                         return Ok(Outcome::Report("Import canceled".into()));
                     };
                     import_resource_transaction(&root, &source, &folder, |path| {
@@ -2052,22 +2062,18 @@ fn import_resource_transaction<T>(
         .unwrap_or_default()
         .to_string_lossy()
         .to_ascii_lowercase();
-    let audio = module_engine_core::AUDIO_CUE_EXTENSIONS.contains(&extension.as_str());
-    if !audio
-        && !matches!(
-            extension.as_str(),
-            "glb" | "gltf" | "png" | "jpg" | "jpeg" | "hdr"
-        )
-    {
-        return Err(
-            "Supported formats: glTF/GLB, PNG/JPEG, Radiance HDR, and WAV/OGG/MP3/FLAC".into(),
-        );
-    }
-    if audio {
-        module_engine_host_services::validate_audio_bytes(&extension, &bytes)?;
-    }
-    if extension == "hdr" {
-        module_engine_content::decode_panorama(bytes.as_slice())?;
+    let importer = asset_type_for_extension(&extension)
+        .and_then(|asset_type| asset_type.import.as_ref())
+        .ok_or("Supported formats: glTF/GLB, PNG/JPEG, Radiance HDR, and WAV/OGG/MP3/FLAC")?
+        .importer;
+    match importer {
+        AssetImporter::Audio => {
+            module_engine_host_services::validate_audio_bytes(&extension, &bytes)?
+        }
+        AssetImporter::Panorama => {
+            module_engine_content::decode_panorama(bytes.as_slice())?;
+        }
+        AssetImporter::Model | AssetImporter::Texture => {}
     }
     let root = root.canonicalize().map_err(|error| error.to_string())?;
     let parent = root.join(&folder);
@@ -2105,14 +2111,15 @@ fn import_resource_transaction<T>(
             .ok_or("Source has no filename")?
             .to_string_lossy();
         let mut library = module_engine_content::ContentLibrary::new(&root)?;
-        let imported = match extension.as_str() {
-            "glb" | "gltf" => library.import_model(source, &directory),
-            "png" | "jpg" | "jpeg" => {
+        let imported = match importer {
+            AssetImporter::Model => library.import_model(source, &directory),
+            AssetImporter::Texture => {
                 library.import_texture(source, &format!("{directory}/{name}"))
             }
-            _ if audio || extension == "hdr" => AssetWorkspace::new(&root, Vec::<String>::new())?
-                .write_new_file(&format!("{directory}/{name}"), &bytes),
-            _ => unreachable!(),
+            AssetImporter::Audio | AssetImporter::Panorama => {
+                AssetWorkspace::new(&root, Vec::<String>::new())?
+                    .write_new_file(&format!("{directory}/{name}"), &bytes)
+            }
         }?;
         commit(imported)
     })();
@@ -4118,14 +4125,7 @@ pub(crate) mod workflow_tests {
         );
     }
 
-    #[test]
-    fn failed_import_or_adoption_removes_only_the_fresh_import_directory() {
-        let (fixture, mut editor) = Fixture::new(false);
-        fs::create_dir_all(fixture.root.join("assets")).unwrap();
-        fs::write(fixture.root.join("assets/keep.txt"), b"author bytes").unwrap();
-        let workspace = AssetWorkspace::new(&fixture.root, Vec::<String>::new()).unwrap();
-        workspace.synchronize(&mut editor.document).unwrap();
-        let original = editor.document.clone();
+    fn model_with_unsupported_relocation() -> Vec<u8> {
         let glb = include_bytes!("../../../assets/models/demo_crystal.glb");
         let length = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
         let mut json: serde_json::Value = serde_json::from_slice(&glb[20..20 + length]).unwrap();
@@ -4143,8 +4143,111 @@ pub(crate) mod workflow_tests {
         encoded.extend(b"JSON");
         encoded.extend(json);
         encoded.extend(binary);
+        encoded
+    }
+
+    #[test]
+    fn asset_import_publishes_all_importer_kinds_and_rolls_back_rejected_adoption() {
+        use module_engine_project::AssetKind;
+
+        let (fixture, mut editor) = Fixture::new(false);
+        let ctx = egui::Context::default();
+        let checkout = crate::project::source_root();
+        let fixtures = fixture.owner.join("import-sources");
+        fs::create_dir(&fixtures).unwrap();
+        let hdr = fixtures.join("Panorama.HDR");
+        let mut panorama = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n".to_vec();
+        panorama.extend([128, 64, 32, 130, 0, 128, 0, 127]);
+        fs::write(&hdr, panorama).unwrap();
+        let submit_import = |editor: &mut Editor, source: PathBuf| {
+            editor.perform_asset_action_with_picker(
+                BrowserAction::Import {
+                    folder: "assets".into(),
+                },
+                &ctx,
+                |_| Ok(Some(source)),
+            );
+            assert!(editor.workflow.job.is_some(), "{}", editor.status);
+            drain_file_job(editor, &ctx);
+        };
+        for (source, kind) in [
+            (
+                checkout.join("assets/models/demo_crystal.glb"),
+                AssetKind::Model,
+            ),
+            (
+                checkout.join("examples/crate-garden/assets/models/palette.png"),
+                AssetKind::Texture,
+            ),
+            (hdr, AssetKind::Environment),
+            (checkout.join("assets/audio/attack.wav"), AssetKind::Audio),
+        ] {
+            let manifest_before =
+                AssetManifest::from_value(&editor.document.asset_manifest).unwrap();
+            let cursor = editor.history.cursor();
+            submit_import(&mut editor, source.clone());
+            assert!(!editor.workflow.show_report, "{}", editor.workflow.report);
+            assert_eq!(editor.history.cursor(), cursor + 1);
+            let reopened = project::read(&fixture.path).unwrap();
+            assert_eq!(reopened.asset_manifest, editor.document.asset_manifest);
+            let manifest = AssetManifest::from_value(&reopened.asset_manifest).unwrap();
+            assert_eq!(manifest.assets.len(), manifest_before.assets.len() + 1);
+            let (_, entry) = manifest
+                .assets
+                .iter()
+                .find(|(id, _)| !manifest_before.assets.contains_key(*id))
+                .unwrap();
+            assert_eq!(AssetKind::for_path(&entry.path), kind);
+            assert_eq!(
+                fs::read(fixture.root.join(&entry.path)).unwrap(),
+                fs::read(source).unwrap()
+            );
+        }
+
+        let source = fixtures.join("unsupported.glb");
+        fs::write(&source, model_with_unsupported_relocation()).unwrap();
+        let document = editor.document.clone();
+        let head = editor.history.current_id();
+        let cursor = editor.history.cursor();
+        let files = fixture_files(&fixture.root);
+        let folders = fs::read_dir(fixture.root.join("assets"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<std::collections::BTreeSet<_>>();
+
+        submit_import(&mut editor, source);
+        assert!(editor.workflow.show_report);
+        assert!(
+            editor
+                .workflow
+                .report
+                .contains("unsupported by safe asset relocation"),
+            "{}",
+            editor.workflow.report
+        );
+        assert_eq!(editor.document, document);
+        assert_eq!(editor.history.current_id(), head);
+        assert_eq!(editor.history.cursor(), cursor);
+        assert_eq!(fixture_files(&fixture.root), files);
+        assert_eq!(
+            fs::read_dir(fixture.root.join("assets"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect::<std::collections::BTreeSet<_>>(),
+            folders
+        );
+    }
+
+    #[test]
+    fn asset_import_or_adoption_failure_removes_only_the_fresh_import_directory() {
+        let (fixture, mut editor) = Fixture::new(false);
+        fs::create_dir_all(fixture.root.join("assets")).unwrap();
+        fs::write(fixture.root.join("assets/keep.txt"), b"author bytes").unwrap();
+        let workspace = AssetWorkspace::new(&fixture.root, Vec::<String>::new()).unwrap();
+        workspace.synchronize(&mut editor.document).unwrap();
+        let original = editor.document.clone();
         let source = fixture.root.join("optional.glb");
-        fs::write(&source, encoded).unwrap();
+        fs::write(&source, model_with_unsupported_relocation()).unwrap();
         let Err(error) = import_resource_transaction(&fixture.root, &source, "assets", |path| {
             assert!(
                 fixture.root.join(&path).is_file(),
