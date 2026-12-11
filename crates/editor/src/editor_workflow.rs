@@ -1518,7 +1518,7 @@ impl Editor {
                 ] {
                     let entries: Vec<_> = available
                         .iter()
-                        .filter(|d| self.window_menu_group(d.editor) == group)
+                        .filter(|d| self.window_menu_group(&d.editor) == group)
                         .collect();
                     if entries.is_empty() {
                         continue;
@@ -1532,7 +1532,7 @@ impl Editor {
                                 )
                                 .clicked()
                             {
-                                window = Some(descriptor.editor);
+                                window = Some(descriptor.editor.clone());
                                 ui.close();
                             }
                         }

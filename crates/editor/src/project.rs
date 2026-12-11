@@ -1192,6 +1192,12 @@ mod tests {
         ] {
             assert!(output.join(path).is_file(), "missing {path}");
         }
+        let layout_fixture = "crates/editor/tests/fixtures/mf62-legacy-project.json";
+        assert_eq!(
+            fs::read(output.join(layout_fixture)).unwrap(),
+            fs::read(source_root().join(layout_fixture)).unwrap()
+        );
+        assert!(!package.files.contains_key(layout_fixture));
         #[cfg(windows)]
         for path in [
             "tools/dxc/dxc.exe",

@@ -150,7 +150,7 @@ pub struct Editor {
     project_panes: BTreeMap<u64, PaneMemory>,
     panel_registry: Vec<panes::ModulePanelRegistration>,
     module_document_instance: u64,
-    module_tool_states: BTreeMap<u32, panes::ModuleToolState>,
+    module_tool_states: BTreeMap<String, panes::ModuleToolState>,
     active_object: Option<u64>,
     authored_object_ids: std::collections::BTreeSet<u64>,
     diagnostic_personal_root: Option<PathBuf>,
@@ -263,7 +263,7 @@ impl Editor {
                 .find(|descriptor| descriptor.label == label)
                 .ok_or_else(|| format!("Unavailable verification pane: {label}"))?
                 .editor;
-            self.open_window(kind);
+            self.open_window(kind.clone());
             let active = self.active_window();
             let layout = match self.workspace {
                 WorkspaceKind::Engine => &self.engine_layout,
@@ -630,7 +630,7 @@ impl Editor {
             editor.rebuild();
         }
         let _ = editor.register_module_panel(
-            100,
+            "module.100",
             "scene.extract",
             "Participating Modules",
             false,
@@ -641,7 +641,7 @@ impl Editor {
         {
             editor.status = error;
         }
-        let _ = editor.describe_module_panel(100, module_engine_core::CapabilityMetadata::new(
+        let _ = editor.describe_module_panel("module.100", module_engine_core::CapabilityMetadata::new(
             "Participating Modules", "Inspect the actual participating module contracts; this panel does not activate them.",
             module_engine_core::CapabilityOwner::Engine, module_engine_core::CapabilityKind::EditorTool, env!("CARGO_PKG_NAME"),
         ).configured_by([module_engine_core::CapabilityConfiguration::ModuleTool]));

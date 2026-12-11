@@ -78,7 +78,7 @@ impl OverviewTarget {
             Self::Graph { .. } => EditorType::ModuleGraph,
             Self::Rust(_) => EditorType::RustCustom,
             Self::Hlsl(_) => EditorType::Hlsl,
-            Self::Window(editor) => *editor,
+            Self::Window(editor) => editor.clone(),
         }
     }
 }
@@ -975,12 +975,10 @@ impl Editor {
                 }
                 Route::ModuleTool => {
                     for panel in &self.panel_registry {
-                        if panel.module == record.id
-                            || record.id == format!("editor.panel.{}", panel.id)
-                        {
+                        if panel.module == record.id || record.id == panel.capability_id() {
                             add(
                                 format!("Open {}", panel.label),
-                                OverviewTarget::Window(EditorType::Extension(panel.id)),
+                                OverviewTarget::Window(EditorType::Extension(panel.id.clone())),
                             );
                         }
                     }
@@ -1056,7 +1054,7 @@ impl Editor {
             return;
         }
         let kind = target.editor();
-        self.reveal_editor(kind);
+        self.reveal_editor(kind.clone());
         let Some(id) = self.active_window() else {
             return;
         };
