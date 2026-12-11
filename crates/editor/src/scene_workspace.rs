@@ -3,11 +3,57 @@
 use super::{Editor, GraphDocument, WorldKind, egui};
 use crate::{
     game_ui,
-    scene_view_ui::{PresentedSceneFrame, SceneAction, SceneViewportState},
+    scene_view_ui::{
+        PresentedSceneFrame, SceneAction, SceneOverlayLine, SceneOverlayProvider,
+        SceneViewportState,
+    },
 };
-use module_engine_core::{AuthoredObject, Transform, WorldObject};
+use module_engine_core::{
+    AuthoredObject, DebugLineKind, EcsWorld, PhysicsDebugDraw, Transform, WorldObject,
+};
 use module_engine_project::AssetManifest;
 use std::path::PathBuf;
+
+// Adapt only the selected preview solver's optional debug draw.
+struct PhysicsSceneOverlay {
+    module: &'static str,
+    draw: &'static dyn PhysicsDebugDraw,
+}
+
+impl SceneOverlayProvider for PhysicsSceneOverlay {
+    fn id(&self) -> &'static str {
+        self.module
+    }
+
+    fn label(&self) -> &'static str {
+        "Physics"
+    }
+
+    fn help(&self) -> &'static str {
+        "Show or hide authored rigid bodies, colliders, sensors and joints"
+    }
+
+    fn lines(&self, world: &EcsWorld) -> Result<Vec<SceneOverlayLine>, String> {
+        use egui::Color32;
+        let lines = self
+            .draw
+            .lines(world)
+            .map_err(|error| format!("Physics debug draw: {error}"))?;
+        Ok(lines
+            .into_iter()
+            .map(|line| SceneOverlayLine {
+                start: line.start,
+                end: line.end,
+                color: match line.kind {
+                    DebugLineKind::Body => Color32::from_rgb(182, 196, 213),
+                    DebugLineKind::Collider => Color32::from_rgb(102, 214, 196),
+                    DebugLineKind::Sensor => Color32::from_rgb(131, 181, 243),
+                    DebugLineKind::Joint => Color32::from_rgb(241, 196, 119),
+                },
+            })
+            .collect())
+    }
+}
 
 impl Editor {
     pub(super) fn configure_game_roots(&mut self) -> (PathBuf, Option<PathBuf>) {
@@ -198,7 +244,12 @@ impl Editor {
         };
         let preview = self.game_workbench.preview_host.as_ref().unwrap();
         let mut objects = preview.session.world_objects();
-        view.set_physics_provider(preview.physics_provider());
+        view.set_overlay_provider(preview.physics_provider().and_then(|physics| {
+            physics.debug_draw.map(|draw| PhysicsSceneOverlay {
+                module: physics.module,
+                draw,
+            })
+        }));
         let selection = self.scene_selection().map(|(_, id)| id);
         view.set_render_revision(
             self.game_workbench
@@ -239,7 +290,7 @@ impl Editor {
                 objects = host.session.world_objects();
             }
             view.set_render_revision(host.presentation_revision());
-            view.refresh_physics(host.presentation_revision(), &host.session.state().world);
+            view.refresh_overlay(host.presentation_revision(), &host.session.state().world);
             view.set_gpu_presentation(self.gpu_bridge.clone());
             if host.has_pending_authored_presentation_for(owner)
                 || host.has_ready_authored_presentation_for(owner)

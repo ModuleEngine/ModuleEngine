@@ -23,6 +23,26 @@ impl Default for Camera {
     }
 }
 
+/// Perspective shared by the camera controls, picking and the renderers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraProjection {
+    pub vertical_fov_degrees: f32,
+    pub near: f32,
+    pub far: f32,
+}
+
+pub const CAMERA_PROJECTION: CameraProjection = CameraProjection {
+    vertical_fov_degrees: 55.,
+    near: 0.08,
+    far: 2000.,
+};
+
+impl CameraProjection {
+    pub fn half_fov_tangent(self) -> f32 {
+        (self.vertical_fov_degrees.to_radians() * 0.5).tan()
+    }
+}
+
 /// Actual geometry/pixel counts, measured by rendering rather than constants.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RenderStats {
@@ -115,7 +135,6 @@ impl Frame {
     }
 }
 
-const NEAR: f32 = 0.08;
 const BACKGROUND: [u8; 4] = [21, 29, 43, 255];
 
 /// Render a world-independent snapshot using perspective, near-plane clipping,
@@ -144,7 +163,7 @@ pub fn render_scene(scene: &SceneSnapshot, width: usize, height: usize, camera: 
         return frame;
     }
     let basis = camera_basis(camera);
-    let focal = height as f32 * 0.5 / (55.0_f32.to_radians() * 0.5).tan();
+    let focal = height as f32 * 0.5 / CAMERA_PROJECTION.half_fov_tangent();
     let mut depth = vec![f32::INFINITY; pixels];
     let mut triangle_owner = vec![usize::MAX; pixels];
     let mut object_owner = vec![usize::MAX; pixels];
@@ -317,15 +336,16 @@ fn edge(a: [f32; 3], b: [f32; 3], x: f32, y: f32) -> f32 {
 fn clip_near(vertices: &[[f32; 3]]) -> Vec<[f32; 3]> {
     let mut output = vec![];
     let mut previous = vertices[vertices.len() - 1];
-    let mut previous_inside = previous[2] >= NEAR;
+    let near = CAMERA_PROJECTION.near;
+    let mut previous_inside = previous[2] >= near;
     for &current in vertices {
-        let current_inside = current[2] >= NEAR;
+        let current_inside = current[2] >= near;
         if current_inside != previous_inside {
-            let t = (NEAR - previous[2]) / (current[2] - previous[2]);
+            let t = (near - previous[2]) / (current[2] - previous[2]);
             output.push([
                 previous[0] + (current[0] - previous[0]) * t,
                 previous[1] + (current[1] - previous[1]) * t,
-                NEAR,
+                near,
             ]);
         }
         if current_inside {
