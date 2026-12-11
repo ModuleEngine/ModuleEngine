@@ -111,7 +111,7 @@ impl Editor {
             WorkspaceKind::Engine => (&mut self.engine_layout, &mut self.engine_navigation),
             WorkspaceKind::Project => (&mut self.project_layout, &mut self.project_navigation),
         };
-        match navigation.open(layout, editor, &available) {
+        match navigation.open(layout, editor.clone(), &available) {
             Ok(opened) => {
                 self.pending_area_focus = Some(opened.id);
                 self.personal_dirty |= opened.layout_changed;
@@ -319,7 +319,7 @@ mod tests {
             navigation
                 .open(
                     &mut layout,
-                    EditorType::Extension(900),
+                    EditorType::Extension("module.900".into()),
                     &EditorDescriptor::builtins(true)
                 )
                 .is_err()
@@ -401,12 +401,16 @@ mod tests {
         navigation = WindowNavigation::default();
         let mut available = EditorDescriptor::builtins(false);
         available.push(EditorDescriptor {
-            editor: EditorType::Extension(900),
+            editor: EditorType::Extension("module.900".into()),
             label: "My module panel".into(),
             requires_engine: false,
         });
         let panel = navigation
-            .open(&mut layout, EditorType::Extension(900), &available)
+            .open(
+                &mut layout,
+                EditorType::Extension("module.900".into()),
+                &available,
+            )
             .unwrap();
         assert_eq!(navigation.active(), Some(panel.id));
         // Disabling its module converts unavailable areas to the author Scene;
@@ -420,11 +424,8 @@ mod tests {
             .unwrap();
         assert_ne!(opened.id, panel.id);
         assert!(opened.layout_changed);
-        assert!(
-            layout
-                .panes()
-                .iter()
-                .any(|(id, kind)| *id == panel.id && *kind == EditorType::Extension(900))
-        );
+        assert!(layout.panes().iter().any(
+            |(id, kind)| *id == panel.id && *kind == EditorType::Extension("module.900".into())
+        ));
     }
 }
