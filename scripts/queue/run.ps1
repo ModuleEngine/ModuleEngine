@@ -218,7 +218,7 @@ try {
             $report.environment.actual_adapters = @($window.adapter | Where-Object { $_ })
             $report.environment.present_mode = $window.surface_mode
         }
-        if ($request.check -eq 'bench-once') {
+        if ($request.check -in @('bench-once','mf66-bench-ab')) {
             $report.environment.actual_adapters = @(Get-BenchAdapters (Join-Path $artifacts 'bench'))
         }
         $materialReport = Join-Path $artifacts 'material-check/material-report.json'

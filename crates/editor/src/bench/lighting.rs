@@ -8,7 +8,6 @@ use std::{collections::BTreeMap, path::Path};
 const WARMUP: usize = 90;
 const FRAMES: usize = 60;
 const BUDGET_MS: f64 = 2.0;
-pub(super) const REFERENCE_ADAPTER: &str = "NVIDIA GeForce RTX 4080 SUPER";
 
 #[derive(Deserialize)]
 struct FixturePoint {
@@ -63,6 +62,7 @@ pub(super) fn s4_lights(fixture: &Fixture) -> Result<Vec<SceneLight>, String> {
 }
 
 pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
+    let reference_gpu = super::ReferenceGpu::load(root)?;
     let mut fixture = Fixture::load("S4", root)?;
     let lit = s4_lights(&fixture)?;
     let sun = lit[0];
@@ -76,12 +76,12 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
     ] {
         let mut renderer = VulkanRenderer::new_at(root.to_owned()).map_err(|e| e.to_string())?;
         let device = renderer.device_name();
-        if !device.contains(REFERENCE_ADAPTER) || !renderer.capabilities().clustered_resident_scene
-        {
-            return Err(format!(
-                "R5.2 requires the reference RTX 4080 SUPER and resident lighting, selected {device}"
-            ));
-        }
+        reference_gpu.require(
+            "R5.2",
+            renderer.device_name(),
+            renderer.capabilities().clustered_resident_scene,
+            "resident lighting",
+        )?;
         adapter = Some(device.to_owned());
         renderer.set_frame_profiling(true);
         renderer.set_detailed_stats(false);
@@ -276,7 +276,7 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
         &output.join("lighting-report.json"),
         &json!({
             "schema_version":1,"status":if within_budget {"passed"} else {"over_budget"},
-            "adapter":adapter,"resolution":SIZE,"camera":fixture.camera,"fixture":fixture.inventory,
+            "reference_adapter":reference_gpu.adapter,"adapter":adapter,"resolution":SIZE,"camera":fixture.camera,"fixture":fixture.inventory,
             "warmup_frames_per_mode":WARMUP,"frames_per_mode":FRAMES,"budget_ms":BUDGET_MS,"graphs":report,
         }),
     )?;

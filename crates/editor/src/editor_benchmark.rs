@@ -220,6 +220,8 @@ struct FrameSample {
     visible: Option<bool>,
     game_time: Option<f64>,
     game_status: Option<String>,
+    #[serde(skip)]
+    game_playing: bool,
     living_enemies: Option<usize>,
     game_render_ms_last: Option<f64>,
     scene_render_ms_last: Option<f64>,
@@ -457,7 +459,7 @@ impl NativeEditorBenchmark {
                 "game_time_last":samples.last().and_then(|sample|sample.game_time),
                 "game_status_first":samples.first().and_then(|sample|sample.game_status.as_deref()),
                 "game_status_last":samples.last().and_then(|sample|sample.game_status.as_deref()),
-                "playing_game_status_frames":samples.iter().filter(|sample|sample.game_status.as_deref() == Some("Playing")).count(),
+                "playing_game_status_frames":samples.iter().filter(|sample| sample.game_playing).count(),
                 "living_enemies_min":samples.iter().filter_map(|sample|sample.living_enemies).min(),
                 "living_enemies_max":samples.iter().filter_map(|sample|sample.living_enemies).max(),
                 "focused_frames":samples.iter().filter(|sample|sample.focused).count(),
@@ -699,57 +701,45 @@ impl NativeApp for NativeEditorBenchmark {
                 .engine_panes
                 .get(&SCENE_PANE)
                 .is_some_and(|pane| pane.scene_view.texture_id().is_some());
-            self.previous =
-                Some(FrameSample {
-                    started: Some(start),
-                    phase: self.phase.name(),
-                    editor_handler_ms: handler_ms,
-                    editor_ui_calls: 1,
-                    frame_interval_ms: 0.,
-                    framework_cpu_ms: None,
-                    pan_before: before,
-                    pan_after: after,
-                    focused: self.native_focused,
-                    visible: ui.input(|input| input.viewport().visible()),
-                    game_time: self
-                        .editor
-                        .game_workbench
-                        .game_snapshot()
-                        .map(|snapshot| snapshot.state.time),
-                    game_status: self
-                        .editor
-                        .game_workbench
-                        .game_snapshot()
-                        .and_then(|snapshot| {
-                            snapshot
-                                .game_diagnostics
-                                .get("status")
-                                .and_then(serde_json::Value::as_str)
-                                .map(str::to_owned)
-                        }),
-                    living_enemies: self.editor.game_workbench.game_snapshot().and_then(
-                        |snapshot| {
-                            snapshot
-                                .game_diagnostics
-                                .get("active_enemies")
-                                .and_then(serde_json::Value::as_u64)
-                                .map(|value| value as usize)
-                        },
-                    ),
-                    game_render_ms_last: self
-                        .editor
-                        .game_workbench
-                        .game_snapshot()
-                        .map(|snapshot| snapshot.last_render_ms),
-                    scene_render_ms_last: self
-                        .editor
-                        .game_workbench
-                        .preview_host
-                        .as_ref()
-                        .map(|host| host.last_render_ms),
-                    game_frame_ready,
-                    scene_texture_present,
-                });
+            let diagnostics = self.editor.game_workbench.game_snapshot().map(|snapshot| {
+                module_engine_player::presentations::benchmark_diagnostics(snapshot)
+            });
+            self.previous = Some(FrameSample {
+                started: Some(start),
+                phase: self.phase.name(),
+                editor_handler_ms: handler_ms,
+                editor_ui_calls: 1,
+                frame_interval_ms: 0.,
+                framework_cpu_ms: None,
+                pan_before: before,
+                pan_after: after,
+                focused: self.native_focused,
+                visible: ui.input(|input| input.viewport().visible()),
+                game_time: self
+                    .editor
+                    .game_workbench
+                    .game_snapshot()
+                    .map(|snapshot| snapshot.state.time),
+                game_status: diagnostics
+                    .as_ref()
+                    .and_then(|view| view.status)
+                    .map(str::to_owned),
+                game_playing: diagnostics.as_ref().is_some_and(|view| view.playing),
+                living_enemies: diagnostics.as_ref().and_then(|view| view.opponents),
+                game_render_ms_last: self
+                    .editor
+                    .game_workbench
+                    .game_snapshot()
+                    .map(|snapshot| snapshot.last_render_ms),
+                scene_render_ms_last: self
+                    .editor
+                    .game_workbench
+                    .preview_host
+                    .as_ref()
+                    .map(|host| host.last_render_ms),
+                game_frame_ready,
+                scene_texture_present,
+            });
         }
         ui.ctx().request_repaint();
     }

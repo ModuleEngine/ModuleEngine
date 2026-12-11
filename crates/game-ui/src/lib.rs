@@ -24,17 +24,29 @@ pub struct UiContribution {
     pub capture_input: Option<fn(&GameState) -> GameInput>,
 }
 
+/// Names and values published by the game's host diagnostics.
+#[derive(Clone, Copy, Debug)]
+pub struct BenchmarkDiagnosticKeys {
+    pub status: &'static str,
+    pub playing_status: &'static str,
+    pub opponents: Option<&'static str>,
+    pub player_health: Option<&'static str>,
+    /// A game may declare the opponent count used by its reference workload.
+    pub reference_opponents: Option<usize>,
+}
+
 #[derive(Default)]
 pub struct UiRegistry {
     contributions: BTreeMap<&'static str, UiContribution>,
+    benchmark_diagnostics: BTreeMap<&'static str, BenchmarkDiagnosticKeys>,
     systems: Option<module_engine_core::SystemRegistry>,
 }
 impl UiRegistry {
     /// Bind presentation registration to the exact installed runtime catalog.
     pub fn for_systems(systems: &module_engine_core::SystemRegistry) -> Self {
         Self {
-            contributions: BTreeMap::new(),
             systems: Some(systems.clone()),
+            ..Self::default()
         }
     }
 
@@ -58,6 +70,21 @@ impl UiRegistry {
         self.contributions.insert(contribution.id, contribution);
         Ok(())
     }
+    pub fn register_with_benchmark(
+        &mut self,
+        contribution: UiContribution,
+        diagnostics: BenchmarkDiagnosticKeys,
+    ) -> Result<(), String> {
+        let id = contribution.id;
+        self.register(contribution)?;
+        self.benchmark_diagnostics.insert(id, diagnostics);
+        Ok(())
+    }
+
+    pub fn benchmark_diagnostics(&self, id: Option<&str>) -> Option<BenchmarkDiagnosticKeys> {
+        self.benchmark_diagnostics.get(id?).copied()
+    }
+
     pub fn get(&self, id: Option<&str>) -> Option<&UiContribution> {
         self.contributions.get(id?)
     }
