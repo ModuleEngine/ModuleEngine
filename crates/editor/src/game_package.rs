@@ -714,6 +714,12 @@ fn export_into_staging(
         .renderer_adapter(&renderer.module)
         .ok_or("Missing renderer delivery adapter")?;
     let delivery = adapter.delivery();
+    if delivery.bake_textures && !cfg!(feature = "texture-bake") {
+        return Err(
+            "This renderer requires an Editor built with --features texture-bake for Player export"
+                .into(),
+        );
+    }
     let game = document
         .game
         .as_ref()
@@ -785,6 +791,7 @@ fn export_into_staging(
             .export_precompiled(&destination.join("scripts").join(id))
             .map_err(|e| e.to_string())?;
     }
+    #[cfg(feature = "texture-bake")]
     if delivery.bake_textures {
         let manifest = AssetManifest::from_value(&document.asset_manifest)?;
         let mut content = ContentLibrary::new(&destination)?;

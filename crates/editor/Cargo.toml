@@ -6,31 +6,42 @@ license.workspace = true
 publish = false
 
 [features]
+default = ["full"]
+# Keep the reference capabilities selectable without the bundled games.
+desktop = ["vulkan", "audio", "persistence", "animation", "texture-bake"]
+light = ["vulkan", "persistence", "texture-bake"]
+authoring-min = []
+vulkan = ["module-engine-editor-composition/vulkan"]
+audio = ["module-engine-editor-composition/audio"]
+persistence = ["module-engine-editor-composition/persistence"]
+physics = ["rapier-physics"]
+animation = ["module-engine-editor-composition/animation"]
+texture-bake = ["module-engine-content/texture-bake"]
 # BEGIN native packages: games
-default = ["arpg", "puzzle", "g1", "rapier-physics"]
+full = ["desktop", "physics", "arpg", "puzzle", "g1"]
 arpg = ["module-engine-editor-composition/arpg"]
 puzzle = ["module-engine-editor-composition/puzzle"]
 g1 = ["module-engine-editor-composition/g1"]
 # END native packages: games
-rapier-physics = ["module-engine-editor-composition/rapier-physics"]
-bench = ["module-engine-vulkan/bench"]
+rapier-physics = ["module-engine-editor-composition/physics"]
+bench = ["vulkan", "module-engine-vulkan/bench"]
 mf-hot-path-probe = ["verification", "arpg", "module-engine-core/mf-hot-path-probe", "module-engine-host-services/mf-hot-path-probe", "module-engine-content/gltf-playback"]
 r31-spike = ["module-engine-native-ui/spike", "dep:egui-winit", "dep:winit"]
-verification = ["module-engine-editor-composition/verification"]
+verification = ["desktop", "module-engine-editor-composition/verification"]
 
 [dependencies]
 module-engine-native-ui = { path = "../native-ui" }
 module-engine-game-ui = { path = "../game-ui" }
 module-engine-editor-composition = { path = "../editor-composition", default-features = false }
-module-engine-player = { path = "../player", features = ["ui", "vulkan", "audio", "persistence"] }
+module-engine-player = { path = "../player", features = ["ui"] }
 module-engine-host = { path = "../game-host" }
-module-engine-host-services = { path = "../host-services", features = ["audio", "persistence"] }
+module-engine-host-services = { path = "../host-services" }
 module-engine-core = { path = "../engine-core" }
 module-engine-custom = { path = "../custom-rust" }
 module-engine-vulkan = { path = "../render-vulkan" }
 module-engine-script = { path = "../runtime-script" }
 module-engine-project = { path = "../project-tools" }
-module-engine-content = { path = "../engine-content", features = ["texture-bake"] }
+module-engine-content = { path = "../engine-content" }
 eframe.workspace = true
 glam.workspace = true
 rfd = { path = "../vendor/rfd", version = "0.18.0" }

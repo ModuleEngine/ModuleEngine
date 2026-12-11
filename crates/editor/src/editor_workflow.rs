@@ -781,7 +781,10 @@ impl Editor {
                     bytes,
                 } => {
                     let mut library = module_engine_content::ContentLibrary::new(&root)?;
+                    #[cfg(feature = "texture-bake")]
                     library.bake_material_asset(&bytes)?;
+                    #[cfg(not(feature = "texture-bake"))]
+                    library.preview_material(&bytes)?;
                     workspace.edit_material(&before, &id, &expected_hash, bytes)?
                 }
                 BrowserAction::Rename { id, name } => {

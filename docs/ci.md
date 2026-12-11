@@ -84,9 +84,11 @@ graph must exclude game packages and Vulkan. The Player's test-only Two Arenas
 fixture is outside that graph.
 
 The feature subsets job builds each of G1, Puzzle and ARPG on its own for
-Editor and Player, an Editor with no game, and a headless Player in all eight
-combinations of audio, persistence and Rapier. It also builds a Player with
-the glTF pose provider. Every Editor case requires both glTF and Bone sway.
+Editor and Player, the three Editor profiles, and a headless Player in all
+eight combinations of audio, persistence and Rapier. It also builds a Player
+with the glTF pose provider. Each built Editor reports its installed renderer,
+host services, physics system, pose solvers and templates for verification.
+The Release job also builds `authoring-min` with default features disabled.
 Cargo metadata identifies the declared providers and feature endpoints and
 rejects overlap between independently selectable groups. CI checks them against Cargo's
 normal and build dependency tree for the native target, then builds and
