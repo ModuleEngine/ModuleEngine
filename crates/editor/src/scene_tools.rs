@@ -8,15 +8,13 @@
 use eframe::egui::{Pos2, Rect, Vec2};
 use glam::{Affine3A, EulerRot, Mat3, Mat4, Vec3, Vec4};
 use module_engine_core::{
-    Camera, SceneSnapshot, Transform, WorldObject, identity_matrix, matrix_from_rows,
-    matrix_to_rows, multiply_matrices, transform_point,
+    CAMERA_PROJECTION, Camera, SceneSnapshot, Transform, WorldObject, identity_matrix,
+    matrix_from_rows, matrix_to_rows, multiply_matrices, transform_point,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 pub type Matrix = [[f32; 4]; 4];
 const EPSILON: f32 = 1.0e-6;
-const NEAR: f32 = 0.08;
-const FAR: f32 = 2000.;
 const HANDLE_PIXELS: f32 = 84.;
 pub const DEFAULT_CAMERA_SPEED: f32 = 8.;
 pub const MIN_CAMERA_SPEED: f32 = 0.1;
@@ -130,7 +128,6 @@ fn camera_basis(camera: Camera, rect: Rect) -> Option<CameraBasis> {
     if !rect.is_finite() || rect.width() <= 0. || rect.height() <= 0. {
         return None;
     }
-    // These are the established GPU projection constants, not a Vulkan handle.
     let target = camera.target.map(|v| if v.is_finite() { v } else { 0. });
     let yaw = if camera.yaw.is_finite() {
         camera.yaw
@@ -164,7 +161,7 @@ fn camera_basis(camera: Camera, rect: Rect) -> Option<CameraBasis> {
         up,
         forward,
         aspect: rect.aspect_ratio(),
-        tangent: (55_f32.to_radians() * 0.5).tan(),
+        tangent: CAMERA_PROJECTION.half_fov_tangent(),
     })
 }
 
@@ -233,7 +230,7 @@ pub fn project_point(camera: Camera, rect: Rect, point: [f32; 3]) -> Option<Pos2
     }
     let delta = sub(point, basis.eye);
     let depth = dot(delta, basis.forward);
-    if !(NEAR..=FAR).contains(&depth) {
+    if !(CAMERA_PROJECTION.near..=CAMERA_PROJECTION.far).contains(&depth) {
         return None;
     }
     let x = dot(delta, basis.right) / (depth * basis.tangent * basis.aspect);
@@ -264,8 +261,8 @@ pub fn camera_ray(camera: Camera, rect: Rect, cursor: Pos2) -> Option<Ray> {
     )?;
     let plane_rate = dot(ray.direction, basis.forward);
     Some(Ray {
-        min_distance: NEAR / plane_rate,
-        max_distance: FAR / plane_rate,
+        min_distance: CAMERA_PROJECTION.near / plane_rate,
+        max_distance: CAMERA_PROJECTION.far / plane_rate,
         ..ray
     })
 }
@@ -971,6 +968,18 @@ mod tests {
         let center = camera_ray(camera(), rect, rect.center()).unwrap();
         close(dot(center.direction, basis.forward), 1.);
         close(center.min_distance, 0.08);
+        close(center.max_distance, 2000.);
+        assert!(project_point(camera(), rect, center.at(2001.)).is_none());
+
+        // Reference at 55 degrees in the nonzero-origin 800x600 area.
+        let straight = Camera {
+            yaw: 0.,
+            pitch: 0.,
+            distance: 8.,
+            target: [0.; 3],
+        };
+        let projected = project_point(straight, rect, [2., 1., 0.]).unwrap();
+        assert!(projected.distance(Pos2::new(644.073_67, 277.963_17)) < 0.001);
     }
     #[test]
     fn triangle_pick_selects_nearest_actual_mesh_and_retains_duplicate_primitive_id() {
