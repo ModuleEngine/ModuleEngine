@@ -5,7 +5,7 @@ param([Parameter(Mandatory)][string]$Artifacts)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $target = 'x86_64-pc-windows-msvc'
-$features = 'arpg,puzzle,g1'
+$features = 'desktop,arpg,puzzle,g1'
 cargo build --offline --locked --release --target $target --package module-engine-editor --no-default-features --features $features
 
 $folder = (New-Item -ItemType Directory -Path (Join-Path $Artifacts 'editor-no-physics')).FullName
