@@ -232,7 +232,11 @@ The final delta carries stable IDs for spawned, removed and replaced drawables.
 Edits flag model, material/color and mesh changes independently. Each drawable
 group keeps primitive order, and groups are ordered by stable object ID.
 Interpolation also updates owners whose displayed pose returns to the latest
-accepted endpoint.
+accepted endpoint. Texture references to the same shared image compare equal
+without reading pixel or compressed block data. Separate images compare by
+dimensions, RGBA8 bytes and the optional block chain, including its encoding.
+The remaining material fields and the drawable color still participate in edit
+detection.
 
 Each retained renderer wrapper reports its CPU scene revision. Host sends an
 initial reset on first use, a delta if the receiver has its base revision, or

@@ -10,6 +10,67 @@ const STATIC_ID: u64 = s3::MOVING as u64 + 1;
 const LAST_ID: u64 = (s3::STATIC + s3::MOVING) as u64;
 const NEW_ID: u64 = LAST_ID + 1;
 
+#[test]
+fn deformed_delta_reuses_geometry_buffers() {
+    let mut scene = RenderScene::default();
+    let mut original = Mesh::cube();
+    original.normals = vec![[0., 1., 0.]; original.vertices.len()];
+    let mut item = RenderItem {
+        id: NEW_ID,
+        mesh: original,
+        model: identity_matrix(),
+        color: [255; 4],
+        material: Material::default(),
+    };
+    scene
+        .apply(SceneUpdate::Reset {
+            revision: 1,
+            snapshot: SceneSnapshot {
+                items: vec![item.clone()],
+                time: 0.,
+                lights: vec![],
+                environment: None,
+            },
+        })
+        .unwrap();
+    let mesh = &scene.snapshot().unwrap().items[0].mesh;
+    let buffers = [
+        mesh.vertices.as_ptr().cast::<u8>(),
+        mesh.normals.as_ptr().cast(),
+        mesh.triangles.as_ptr().cast(),
+    ];
+    item.mesh.vertices[0][0] = 0.5;
+    item.mesh.normals[0] = [1., 0., 0.];
+    scene
+        .apply(SceneUpdate::Delta {
+            base: 1,
+            revision: 2,
+            time: 1.,
+            changes: &[SceneChange {
+                id: item.id,
+                kind: SceneChangeKind::Edited {
+                    moved: false,
+                    material_changed: false,
+                    mesh_changed: true,
+                },
+                items: std::slice::from_ref(&item),
+            }],
+            lights: &[],
+            environment: None,
+        })
+        .unwrap();
+    let mesh = &scene.snapshot().unwrap().items[0].mesh;
+    assert_eq!(mesh, &item.mesh);
+    assert_eq!(
+        buffers,
+        [
+            mesh.vertices.as_ptr().cast::<u8>(),
+            mesh.normals.as_ptr().cast(),
+            mesh.triangles.as_ptr().cast()
+        ]
+    );
+}
+
 struct Motion;
 impl ExecutableSystem for Motion {
     fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
@@ -510,6 +571,75 @@ fn s3_retained_scene(native: bool) {
         "S3 {}: schema_only_delta=0, material_only=1, removed=1, spawned=1, missed_updates=2, recovery_reset=11000; full-snapshot RGBA parity passed",
         host.device
     );
+}
+
+#[test]
+fn retained_texture_updates_follow_image_values() {
+    use module_engine_core::{TextureBlockChain, TextureEncoding, TextureImage};
+
+    let object = s3::object(0);
+    let id = object.id;
+    let (mut host, trace, _temp) = fixture(false, vec![AuthoredObject::new(object)]);
+    host.retained
+        .observe(&mut host.session, None, &[], false)
+        .unwrap();
+
+    let original = Arc::new(TextureImage {
+        width: 4,
+        height: 8,
+        rgba8: vec![255; 128],
+        blocks: Some(TextureBlockChain {
+            encoding: TextureEncoding::Srgb,
+            bytes: vec![0; 80],
+        }),
+    });
+    let mut project = |time, image: Arc<TextureImage>| {
+        host.retained
+            .project(&BTreeMap::new(), time, vec![], None, |mut snapshot| {
+                snapshot.items[0].material.base_color_texture = Some(image);
+                Ok((snapshot, BTreeSet::from([id])))
+            })
+            .unwrap();
+        host.retained
+            .sync(host.renderer.as_mut().unwrap().as_mut(), time)
+            .unwrap();
+        let update = packet(&trace);
+        let stored = trace.lock().unwrap().snapshot.as_ref().unwrap().items[0]
+            .material
+            .base_color_texture
+            .clone()
+            .unwrap();
+        (update, stored)
+    };
+
+    let (update, stored) = project(0., original.clone());
+    assert_eq!(update, Packet::Reset(1));
+    assert!(Arc::ptr_eq(&stored, &original));
+
+    let equal_image = Arc::new((*original).clone());
+    assert!(!Arc::ptr_eq(&original, &equal_image));
+    for (time, image) in [(1., original.clone()), (2., equal_image)] {
+        let (update, stored) = project(time, image);
+        assert_eq!(update, Packet::Delta(vec![]));
+        assert!(Arc::ptr_eq(&stored, &original));
+    }
+
+    // Change one property per projection, keeping the remaining texture data equal.
+    let mut rgba = (*original).clone();
+    rgba.rgba8[0] = 0;
+    let mut dimensions = rgba.clone();
+    dimensions.width = 8;
+    dimensions.height = 4;
+    let mut blocks = dimensions.clone();
+    blocks.blocks.as_mut().unwrap().bytes[0] = 1;
+    let mut encoding = blocks.clone();
+    encoding.blocks.as_mut().unwrap().encoding = TextureEncoding::Linear;
+    for (time, image) in [(3., rgba), (4., dimensions), (5., blocks), (6., encoding)] {
+        let replacement = Arc::new(image);
+        let (update, stored) = project(time, replacement.clone());
+        assert_eq!(update, Packet::Delta(vec![(id, edit(false, true))]));
+        assert!(Arc::ptr_eq(&stored, &replacement));
+    }
 }
 
 #[test]

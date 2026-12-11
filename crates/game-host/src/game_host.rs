@@ -419,13 +419,7 @@ impl ExecutableSystem for RustSystem {
             .lock()
             .map_err(|_| "Game configuration poisoned")?
             .clone();
-        let mut input = self.components.script_context_from_world(
-            ctx.game.time,
-            ctx.dt as f64,
-            &ctx.game.world,
-            &self.active_components,
-        );
-        input.asset_paths =
+        let asset_paths =
             module_engine_project::AssetManifest::from_value(&document.asset_manifest)?
                 .asset_paths();
         let script_input = document
@@ -440,9 +434,7 @@ impl ExecutableSystem for RustSystem {
                 generic_script_input as fn(&GameInput) -> Value,
                 |contribution| contribution.script_input,
             );
-        input.input = script_input(ctx.input);
-        input.ui_actions = script_ui_actions(ctx.input, &self.instance);
-        input.settings = self
+        let settings = self
             .settings
             .lock()
             .map_err(|_| "Player settings poisoned")?
@@ -454,16 +446,27 @@ impl ExecutableSystem for RustSystem {
                     .lock()
                     .map_err(|_| "Render controls poisoned")?,
             )?;
+        let script = self
+            .slot
+            .lock()
+            .map_err(|_| "Custom script slot poisoned")?;
+        let mut input = self.components.script_context_with_world_inputs(
+            ctx.game.time,
+            ctx.dt as f64,
+            &ctx.game.world,
+            &self.active_components,
+            script.world_inputs(),
+        );
+        input.asset_paths = asset_paths;
+        input.input = script_input(ctx.input);
+        input.ui_actions = script_ui_actions(ctx.input, &self.instance);
+        input.settings = settings;
         input.events = ctx
             .events
             .iter()
             .map(|e| serde_json::to_value(e).unwrap_or(Value::Null))
             .collect();
         input.parameters = module_engine_core::resolved_parameters(&document);
-        let script = self
-            .slot
-            .lock()
-            .map_err(|_| "Custom script slot poisoned")?;
         let timeout = Duration::from_millis(150);
         let tick = if ctx.physics_queries_available() {
             script.tick_with_physics_queries(&input, timeout, |query| ctx.query_physics(query))
