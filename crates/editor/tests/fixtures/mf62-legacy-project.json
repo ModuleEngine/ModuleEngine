@@ -1,0 +1,246 @@
+{
+  "version": 2,
+  "layout": {
+    "root": {
+      "Split": {
+        "id": 2,
+        "axis": "Horizontal",
+        "ratio": 0.72,
+        "first": {
+          "Split": {
+            "id": 6,
+            "axis": "Vertical",
+            "ratio": 0.6,
+            "first": {
+              "Pane": {
+                "id": 1,
+                "editor": "Game"
+              }
+            },
+            "second": {
+              "Pane": {
+                "id": 7,
+                "editor": "Assets"
+              }
+            }
+          }
+        },
+        "second": {
+          "Split": {
+            "id": 4,
+            "axis": "Vertical",
+            "ratio": 0.36,
+            "first": {
+              "Pane": {
+                "id": 3,
+                "editor": "Hierarchy"
+              }
+            },
+            "second": {
+              "Pane": {
+                "id": 5,
+                "editor": "Inspector"
+              }
+            }
+          }
+        }
+      }
+    },
+    "next_id": 8,
+    "detached": []
+  },
+  "panes": {
+    "1": {
+      "graph_scope": [],
+      "graph_pan": [
+        28.0,
+        35.0
+      ],
+      "graph_zoom": 0.5,
+      "graph_selected": null,
+      "code_pan": [
+        28.0,
+        35.0
+      ],
+      "code_zoom": 0.7,
+      "code_selected": null,
+      "source": "",
+      "shader": "",
+      "custom_view": "Both",
+      "camera": {
+        "yaw": 0.55,
+        "pitch": 0.65,
+        "distance": 20.0,
+        "target": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "object": null,
+      "object_pinned": false,
+      "overview": {
+        "selected": null,
+        "search": "",
+        "owner": "engine",
+        "detail_open": false
+      },
+      "scene_tool": "Translate",
+      "scene_space": "World",
+      "scene_snap": {
+        "enabled": false,
+        "translation": 0.5,
+        "rotation_degrees": 15.0,
+        "scale": 0.1
+      },
+      "scene_camera_speed": 8.0,
+      "assets": null
+    },
+    "3": {
+      "graph_scope": [],
+      "graph_pan": [
+        28.0,
+        35.0
+      ],
+      "graph_zoom": 0.5,
+      "graph_selected": null,
+      "code_pan": [
+        28.0,
+        35.0
+      ],
+      "code_zoom": 0.7,
+      "code_selected": null,
+      "source": "",
+      "shader": "",
+      "custom_view": "Both",
+      "camera": {
+        "yaw": 0.55,
+        "pitch": 0.3,
+        "distance": 8.0,
+        "target": [
+          0.0,
+          0.25,
+          0.0
+        ]
+      },
+      "object": null,
+      "object_pinned": false,
+      "overview": {
+        "selected": null,
+        "search": "",
+        "owner": "engine",
+        "detail_open": false
+      },
+      "scene_tool": "Translate",
+      "scene_space": "World",
+      "scene_snap": {
+        "enabled": false,
+        "translation": 0.5,
+        "rotation_degrees": 15.0,
+        "scale": 0.1
+      },
+      "scene_camera_speed": 8.0,
+      "assets": null
+    },
+    "5": {
+      "graph_scope": [],
+      "graph_pan": [
+        28.0,
+        35.0
+      ],
+      "graph_zoom": 0.5,
+      "graph_selected": null,
+      "code_pan": [
+        28.0,
+        35.0
+      ],
+      "code_zoom": 0.7,
+      "code_selected": null,
+      "source": "",
+      "shader": "",
+      "custom_view": "Both",
+      "camera": {
+        "yaw": 0.55,
+        "pitch": 0.3,
+        "distance": 8.0,
+        "target": [
+          0.0,
+          0.25,
+          0.0
+        ]
+      },
+      "object": null,
+      "object_pinned": false,
+      "overview": {
+        "selected": null,
+        "search": "",
+        "owner": "engine",
+        "detail_open": false
+      },
+      "scene_tool": "Translate",
+      "scene_space": "World",
+      "scene_snap": {
+        "enabled": false,
+        "translation": 0.5,
+        "rotation_degrees": 15.0,
+        "scale": 0.1
+      },
+      "scene_camera_speed": 8.0,
+      "assets": null
+    },
+    "7": {
+      "graph_scope": [],
+      "graph_pan": [
+        28.0,
+        35.0
+      ],
+      "graph_zoom": 0.5,
+      "graph_selected": null,
+      "code_pan": [
+        28.0,
+        35.0
+      ],
+      "code_zoom": 0.7,
+      "code_selected": null,
+      "source": "",
+      "shader": "",
+      "custom_view": "Both",
+      "camera": {
+        "yaw": 0.55,
+        "pitch": 0.3,
+        "distance": 8.0,
+        "target": [
+          0.0,
+          0.25,
+          0.0
+        ]
+      },
+      "object": null,
+      "object_pinned": false,
+      "overview": {
+        "selected": null,
+        "search": "",
+        "owner": "engine",
+        "detail_open": false
+      },
+      "scene_tool": "Translate",
+      "scene_space": "World",
+      "scene_snap": {
+        "enabled": false,
+        "translation": 0.5,
+        "rotation_degrees": 15.0,
+        "scale": 0.1
+      },
+      "scene_camera_speed": 8.0,
+      "assets": {
+        "folder": "assets",
+        "search": "",
+        "kind_filter": null,
+        "grid": true,
+        "selected": null,
+        "show_address": false,
+        "show_details": false
+      }
+    }
+  }
+}

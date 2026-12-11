@@ -20,7 +20,7 @@ pub fn install(registry: &mut AuthoringRegistry) -> Result<(), String> {
         },
     })?;
     registry.register_tool(ToolContribution {
-        pane_id: 110, owner: "g1.rules", label: "Crate Garden Level Palette", package: "module-engine-g1",
+        pane_id: "module.110", owner: "g1.rules", label: "Crate Garden Level Palette", package: "module-engine-g1",
         engine_only: false,
         description: "Paint this game's board, walls, crates and goals; propose validated authored edits through the existing tool lifecycle.",
         draw: crate::grid_ui::draw_tool,

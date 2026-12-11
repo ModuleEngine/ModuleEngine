@@ -78,6 +78,15 @@ execution order.
 | Verification scenario | Stable scenario ID, installed owner, required features/profile and inputs | Run only on explicit request in the verification host. The game supplies the fixture, actions and assertions. The runner checks eligibility, invokes the scenario with isolated inputs and a separate output directory, and reports the result or why the scenario is unavailable. |
 | Play hooks | Active `GameContribution.id` and optional presentation callbacks | Read accepted session snapshots and app-provided UI status. Supply input, HUD, controls and optional aim or capture callbacks through the shared presentation contract. Return `GameInput` and any permitted application intent via `GameUiResponse`. Optional enter/leave hooks manage session-local presentation state. |
 
+Personal layouts save a stable string for each panel. The built-in registry uses
+`builtin.<name>`; source contributions register a unique `module.<name>` ID
+independent of the displayed label. New extensions should qualify the name by
+their package or module. Existing layouts still accept the old built-in names
+and numeric extension entries (for example, `{"Extension":110}` is
+`module.110`). Opening a layout preserves area IDs, split positions and unavailable
+panels. The next normal save writes string IDs in standard, named and detached
+layouts. Layout files saved with string IDs require an Editor that reads this format.
+
 Panels and inspectors submit drafts or edit proposals through Editor's normal
 validation and history. Edition, active owner and compatible schema must
 still match when an edit is applied. The Editor checks exact owner/schema/SDK

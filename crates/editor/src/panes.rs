@@ -38,13 +38,20 @@ pub(super) fn next_tool_identity() -> u64 {
     .expect("Module tool identity exhausted")
 }
 pub struct ModulePanelRegistration {
-    pub id: u32,
+    pub id: String,
     pub module: String,
     pub label: String,
     pub engine_only: bool,
     pub factory: ModulePanelFactory,
     pub tool: Option<ModuleToolCallback>,
     pub metadata: module_engine_core::CapabilityMetadata,
+}
+impl ModulePanelRegistration {
+    pub(super) fn capability_id(&self) -> String {
+        let name = module_engine_game_ui::authoring::module_panel_name(&self.id)
+            .expect("registered module panel ID");
+        format!("editor.panel.{name}")
+    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -257,11 +264,11 @@ fn migrate_project_layout(layout: &mut DockLayout, old_version: bool) {
     fn walk(area: &mut super::dock::Area) {
         match area {
             super::dock::Area::Pane { editor, .. } => {
-                *editor = match *editor {
+                *editor = match editor {
                     EditorType::Viewport => EditorType::Scene,
                     EditorType::ObjectTree => EditorType::Hierarchy,
                     EditorType::ObjectInspector => EditorType::Inspector,
-                    other => other,
+                    other => other.clone(),
                 }
             }
             super::dock::Area::Split { first, second, .. } => {
@@ -399,19 +406,20 @@ impl Editor {
 
     pub fn register_module_panel(
         &mut self,
-        id: u32,
+        id: &str,
         module: &str,
         label: &str,
         engine_only: bool,
         factory: ModulePanelFactory,
     ) -> Result<(), String> {
-        if self.panel_registry.iter().any(|p| p.id == id)
+        if module_engine_game_ui::authoring::module_panel_name(id).is_none()
+            || self.panel_registry.iter().any(|p| p.id == id)
             || self.registry.descriptor(module).is_none()
         {
             return Err("Panel requires a unique ID and an installed owning module".into());
         }
         self.panel_registry.push(ModulePanelRegistration {
-            id,
+            id: id.into(),
             module: module.into(),
             label: label.into(),
             engine_only,
@@ -428,7 +436,7 @@ impl Editor {
     }
     pub fn describe_module_panel(
         &mut self,
-        id: u32,
+        id: &str,
         metadata: module_engine_core::CapabilityMetadata,
     ) -> Result<(), String> {
         metadata.validate()?;
@@ -458,7 +466,7 @@ impl Editor {
                 CapabilityFact::known(false, "Installed panel owner and existing Engine editing permission checks")
             } else { participation.clone() };
             CapabilityRecord {
-                id: format!("editor.panel.{}", panel.id), metadata: panel.metadata.clone(), installed: true,
+                id: panel.capability_id(), metadata: panel.metadata.clone(), installed: true,
                 version: None, available, participation,
                 dependencies: std::collections::BTreeSet::from([CapabilityDependency {kind: CapabilityDependencyKind::ActiveModule, id: panel.module.clone()}]),
                 provided_components: Default::default(), consumed_components: Default::default(),
@@ -469,7 +477,7 @@ impl Editor {
     #[allow(dead_code)]
     pub fn register_module_tool(
         &mut self,
-        id: u32,
+        id: &str,
         module: &str,
         label: &str,
         engine_only: bool,
@@ -482,7 +490,7 @@ impl Editor {
 
     pub fn register_stateful_module_tool(
         &mut self,
-        id: u32,
+        id: &str,
         module: &str,
         label: &str,
         engine_only: bool,
@@ -491,7 +499,7 @@ impl Editor {
         self.register_module_panel(id, module, label, engine_only, |_, _, _| {})?;
         self.panel_registry.last_mut().unwrap().tool = Some(ModuleToolCallback::Stateful(factory));
         self.module_tool_states.insert(
-            id,
+            id.into(),
             ModuleToolState {
                 context: module_engine_core::ModuleToolContext {
                     storage_id: next_tool_identity(),
@@ -541,8 +549,8 @@ impl Editor {
             ))
         }
     }
-    pub(super) fn resolve_module_tool_draft(&mut self, id: u32) {
-        if let Some(state) = self.module_tool_states.get_mut(&id) {
+    pub(super) fn resolve_module_tool_draft(&mut self, id: &str) {
+        if let Some(state) = self.module_tool_states.get_mut(id) {
             state.context.revision = state
                 .context
                 .revision
@@ -589,17 +597,17 @@ impl Editor {
             .module_tool_states
             .iter()
             .filter(|(_, state)| state.dirty)
-            .map(|(id, state)| (*id, state.label.clone()))
+            .map(|(id, state)| (id.clone(), state.label.clone()))
             .collect::<Vec<_>>();
         if !pending.is_empty() {
             ui.label("Module tool drafts need Apply or explicit Discard. Cancel to return to an available tool; Discard also works for hidden or inactive tools.");
         }
         for (id, label) in pending {
-            ui.push_id(("module-draft-resolution", id), |ui| {
+            ui.push_id(("module-draft-resolution", &id), |ui| {
                 ui.horizontal(|ui| {
                     ui.label(label);
                     if ui.button("Discard module draft").clicked() {
-                        self.resolve_module_tool_draft(id);
+                        self.resolve_module_tool_draft(&id);
                     }
                 });
             });
@@ -608,7 +616,7 @@ impl Editor {
 
     fn apply_module_tool_candidate(
         &mut self,
-        id: u32,
+        id: &str,
         candidate: GraphDocument,
     ) -> Result<bool, String> {
         let panel = self
@@ -657,7 +665,7 @@ impl Editor {
         Ok(true)
     }
 
-    fn module_extension_panel(&mut self, ui: &mut egui::Ui, id: u32) {
+    fn module_extension_panel(&mut self, ui: &mut egui::Ui, id: &str) {
         let Some(panel) = self.panel_registry.iter().find(|panel| panel.id == id) else {
             return;
         };
@@ -675,7 +683,7 @@ impl Editor {
                 && !self.game_workbench.is_play_session()
                 && !self.json_dirty
                 && !self.game_workbench.has_graph_draft();
-            let context = self.module_tool_states.get(&id).map(|state| state.context);
+            let context = self.module_tool_states.get(id).map(|state| state.context);
             let result = ui
                 .add_enabled_ui(allowed, |ui| match tool {
                     ModuleToolCallback::Legacy(tool) => tool(ui, &self.document, &self.registry)
@@ -694,9 +702,9 @@ impl Editor {
             let result = result.and_then(|response| {
                 let was_dirty = self
                     .module_tool_states
-                    .get(&id)
+                    .get(id)
                     .is_some_and(|state| state.dirty);
-                if let Some(state) = self.module_tool_states.get_mut(&id) {
+                if let Some(state) = self.module_tool_states.get_mut(id) {
                     state.dirty = response.dirty || response.candidate.is_some();
                 }
                 if let Some(candidate) = response.candidate {
@@ -779,7 +787,7 @@ impl Editor {
                 .iter()
                 .filter(|p| active.contains(&p.module) && (engine || !p.engine_only))
                 .map(|p| EditorDescriptor {
-                    editor: EditorType::Extension(p.id),
+                    editor: EditorType::Extension(p.id.clone()),
                     label: p.label.clone(),
                     requires_engine: p.engine_only,
                 }),
@@ -1039,7 +1047,7 @@ impl Editor {
             self.parse_custom();
             self.restore_code_positions();
         }
-        let previous_tab = match area.editor {
+        let previous_tab = match &area.editor {
             EditorType::ModuleGraph => Tab::Graph,
             EditorType::RustCustom => Tab::Custom,
             EditorType::Hlsl => Tab::Shader,
@@ -1077,7 +1085,7 @@ impl Editor {
                 }
                 ui.add_enabled_ui(
                     !self.json_dirty || area.editor == EditorType::ProjectFile,
-                    |ui| match area.editor {
+                    |ui| match &area.editor {
                         EditorType::Viewport => self.viewport_panel(ui, now),
                         EditorType::Game => self.game_scene_panel(ui),
                         EditorType::Scene => {
@@ -1538,6 +1546,98 @@ mod tests {
     use super::*;
 
     #[test]
+    fn editor_restores_the_archived_project_layout() {
+        use super::super::dock::{Area, Axis};
+
+        // Full Editor wrote these bytes during native verification 142 at
+        // 3a52049a6cac93f6f773879bdf3a1cfc7f04681c.
+        let legacy = include_bytes!("../tests/fixtures/mf62-legacy-project.json");
+        let document = crate::game_host::demo_document();
+        let (_sources, mut editor) = crate::app::tests::isolated_editor(document);
+        let path = editor.personal_path(WorkspaceKind::Project);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, legacy).unwrap();
+
+        editor.load_personal_layouts();
+
+        let pane = |id, editor| Box::new(Area::Pane { id, editor });
+        let column = |id, ratio, first, second| {
+            Box::new(Area::Split {
+                id,
+                axis: Axis::Vertical,
+                ratio,
+                first,
+                second,
+            })
+        };
+        let expected = DockLayout {
+            root: Area::Split {
+                id: 2,
+                axis: Axis::Horizontal,
+                ratio: 0.72,
+                first: column(
+                    6,
+                    0.6,
+                    pane(1, EditorType::Game),
+                    pane(7, EditorType::Assets),
+                ),
+                second: column(
+                    4,
+                    0.36,
+                    pane(3, EditorType::Hierarchy),
+                    pane(5, EditorType::Inspector),
+                ),
+            },
+            next_id: 8,
+            detached: vec![],
+        };
+        assert_eq!(editor.project_layout, expected);
+        assert_eq!(
+            editor.project_panes.keys().copied().collect::<Vec<_>>(),
+            [1, 3, 5, 7]
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), legacy);
+
+        editor.save_personal_layouts();
+        assert!(editor.status.is_empty() || !editor.status.starts_with("Personal layout:"));
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            saved["layout"]["root"]["Split"]["first"]["Split"]["first"]["Pane"]["editor"],
+            "builtin.game"
+        );
+        editor.load_personal_layouts();
+        assert_eq!(editor.project_layout, expected);
+    }
+
+    #[test]
+    fn numeric_extension_layouts_use_the_same_string_id_as_registration() {
+        let old = serde_json::json!({
+            "root": {"Pane": {"id": 1, "editor": {"Extension": 110}}},
+            "next_id": 3,
+            "detached": [{
+                "id": 2,
+                "editor": {"Extension": 890},
+                "neighbor": 1,
+                "axis": "Horizontal",
+                "before": false,
+                "fallback": null,
+                "position": [10.0, 20.0],
+                "size": [800.0, 600.0]
+            }]
+        });
+        let layout: DockLayout = serde_json::from_value(old).unwrap();
+        layout.validate().unwrap();
+        assert_eq!(layout.docked_panes()[0].1.id(), "module.110");
+        assert_eq!(layout.detached[0].editor.id(), "module.890");
+        assert_eq!(layout.detached[0].position, Some([10., 20.]));
+        let saved = serde_json::to_value(&layout).unwrap();
+        assert_eq!(saved["root"]["Pane"]["editor"], "module.110");
+        assert_eq!(saved["detached"][0]["editor"], "module.890");
+        assert_eq!(serde_json::from_value::<DockLayout>(saved).unwrap(), layout);
+    }
+
+    #[test]
     fn independent_source_game_uses_generic_template_tool_save_and_reopen() {
         let current = crate::game_host::demo_document();
         let (sources, initial) = crate::app::tests::isolated_editor(current.clone());
@@ -1579,19 +1679,22 @@ mod tests {
         .unwrap();
         let mut editor = Editor::new(candidate.clone(), sources.path().join("independent.json"));
         editor.install_authoring_tools(&registry).unwrap();
-        assert!(
-            editor
-                .available_editors()
-                .iter()
-                .any(|entry| entry.editor == EditorType::Extension(independent_fixture::PANE_ID))
-        );
+        assert!(editor.available_editors().iter().any(
+            |entry| entry.editor == EditorType::Extension(independent_fixture::PANE_ID.into())
+        ));
         let history_before = editor.history.entries().len();
+        let panel = EditorType::Extension(independent_fixture::PANE_ID.into());
+        editor.open_window(panel.clone());
+        let pane = editor.active_window().unwrap();
         let context = egui::Context::default();
         context
-            .run_ui(egui::RawInput::default(), |ui| {
-                editor.module_extension_panel(ui, independent_fixture::PANE_ID)
-            })
+            .run_ui(egui::RawInput::default(), |ui| editor.draw_workspaces(ui))
             .drop_without_applying_deltas();
+        let layout = match editor.workspace {
+            WorkspaceKind::Engine => &editor.engine_layout,
+            WorkspaceKind::Project => &editor.project_layout,
+        };
+        assert!(layout.panes().contains(&(pane, panel)));
         assert_eq!(editor.document, candidate);
         assert_eq!(editor.history.entries().len(), history_before);
         let saved = crate::workspace_files::save_as(
@@ -1615,25 +1718,19 @@ mod tests {
                 .any(|node| node.module == independent_fixture::OWNER)
         );
         let mut omitted = Editor::new(reopened, saved.path);
-        assert!(
-            !omitted
-                .available_editors()
-                .iter()
-                .any(|entry| entry.editor == EditorType::Extension(independent_fixture::PANE_ID))
-        );
+        assert!(!omitted.available_editors().iter().any(
+            |entry| entry.editor == EditorType::Extension(independent_fixture::PANE_ID.into())
+        ));
         omitted.install_authoring_tools(&registry).unwrap();
-        assert!(
-            omitted
-                .available_editors()
-                .iter()
-                .any(|entry| entry.editor == EditorType::Extension(independent_fixture::PANE_ID))
-        );
+        assert!(omitted.available_editors().iter().any(
+            |entry| entry.editor == EditorType::Extension(independent_fixture::PANE_ID.into())
+        ));
     }
 
     #[test]
     fn missing_source_extension_keeps_persisted_pane_identity() {
         let document = crate::game_host::demo_document();
-        let layout = DockLayout::single(EditorType::Extension(890));
+        let layout = DockLayout::single(EditorType::Extension("module.890".into()));
         let mut memories =
             BTreeMap::from([(1, PaneMemory::new(PaneSnapshot::default(), &document))]);
         let base = crate::project::source_root().join(".work/test-temp");
@@ -1642,19 +1739,22 @@ mod tests {
         let path = fixture.path().join("layout.json");
         save(&path, &layout, &mut memories, &document).unwrap();
         let (restored, _) = load(&path, WorkspaceKind::Project, &document).unwrap();
-        assert_eq!(restored.panes(), vec![(1, EditorType::Extension(890))]);
+        assert_eq!(
+            restored.panes(),
+            vec![(1, EditorType::Extension("module.890".into()))]
+        );
         let (_sources, mut editor) = crate::app::tests::isolated_editor(document);
         assert!(
             !editor
                 .available_editors()
                 .iter()
-                .any(|entry| entry.editor == EditorType::Extension(890))
+                .any(|entry| entry.editor == EditorType::Extension("module.890".into()))
         );
         let before = editor.document.clone();
         let context = egui::Context::default();
         context
             .run_ui(egui::RawInput::default(), |ui| {
-                editor.module_extension_panel(ui, 890)
+                editor.module_extension_panel(ui, "module.890")
             })
             .drop_without_applying_deltas();
         assert_eq!(editor.document, before);
@@ -1750,7 +1850,7 @@ mod tests {
         );
         editor
             .register_module_panel(
-                706,
+                "module.706",
                 "scene.extract",
                 "Foreign source panel",
                 false,
@@ -1910,7 +2010,7 @@ mod tests {
     fn tool_test_frame(
         editor: &mut Editor,
         context: &egui::Context,
-        id: Option<u32>,
+        id: Option<&str>,
         events: Vec<egui::Event>,
     ) -> Vec<(String, egui::Pos2)> {
         let output = context.run_ui(
@@ -1945,7 +2045,12 @@ mod tests {
         output.drop_without_applying_deltas();
         labels
     }
-    fn tool_test_click(editor: &mut Editor, context: &egui::Context, id: Option<u32>, label: &str) {
+    fn tool_test_click(
+        editor: &mut Editor,
+        context: &egui::Context,
+        id: Option<&str>,
+        label: &str,
+    ) {
         // Modal Areas perform an invisible sizing/fade pass on first use.
         // Observe real settled paint before deriving a pointer hit position.
         if id.is_none() {
@@ -2043,7 +2148,7 @@ mod tests {
         editor.playing = false;
         editor
             .register_stateful_module_tool(
-                620,
+                "module.620",
                 "world.objects",
                 "Tool A",
                 false,
@@ -2052,7 +2157,7 @@ mod tests {
             .unwrap();
         editor
             .register_stateful_module_tool(
-                621,
+                "module.621",
                 "scene.extract",
                 "Tool B",
                 true,
@@ -2060,12 +2165,15 @@ mod tests {
             )
             .unwrap();
         let context = egui::Context::default();
-        for id in [620, 621] {
+        for id in ["module.620", "module.621"] {
             tool_test_click(&mut editor, &context, Some(id), "Stage architecture change");
         }
-        let a = editor.module_tool_states[&620].context;
-        let b = editor.module_tool_states[&621].context;
-        assert!(editor.module_tool_states[&620].dirty && editor.module_tool_states[&621].dirty);
+        let a = editor.module_tool_states["module.620"].context;
+        let b = editor.module_tool_states["module.621"].context;
+        assert!(
+            editor.module_tool_states["module.620"].dirty
+                && editor.module_tool_states["module.621"].dirty
+        );
         use super::super::editor_workflow::Command;
         for command in [
             Command::Open,
@@ -2088,8 +2196,8 @@ mod tests {
             );
             tool_test_click(&mut editor, &context, None, "Cancel");
             assert!(!editor.workflow.blocks_document_edits());
-            assert_eq!(editor.module_tool_states[&620].context, a);
-            assert_eq!(editor.module_tool_states[&621].context, b);
+            assert_eq!(editor.module_tool_states["module.620"].context, a);
+            assert_eq!(editor.module_tool_states["module.621"].context, b);
             assert_eq!(editor.document, document);
         }
         editor.state_migration = "unrelated Rust migration".into();
@@ -2100,7 +2208,7 @@ mod tests {
             tool_test_click(&mut editor, &context, None, "Close");
             assert_eq!(editor.json_draft, "{ unresolved JSON draft");
             assert!(editor.json_dirty);
-            assert_eq!(editor.module_tool_states[&620].context, a);
+            assert_eq!(editor.module_tool_states["module.620"].context, a);
             assert_eq!(editor.document, document);
         }
         editor.json_dirty = false;
@@ -2165,46 +2273,70 @@ mod tests {
                 .tick,
             0
         );
-        assert!(editor.module_tool_states[&620].dirty && editor.module_tool_states[&621].dirty);
-        tool_test_click(&mut editor, &context, Some(620), "Apply staged change");
+        assert!(
+            editor.module_tool_states["module.620"].dirty
+                && editor.module_tool_states["module.621"].dirty
+        );
+        tool_test_click(
+            &mut editor,
+            &context,
+            Some("module.620"),
+            "Apply staged change",
+        );
         assert_eq!(
             editor.document, document,
             "Project tool cannot change the Engine blueprint"
         );
-        assert_eq!(editor.module_tool_states[&620].context, a);
-        assert!(editor.module_tool_states[&620].dirty);
-        tool_test_click(&mut editor, &context, Some(621), "Apply staged change");
-        assert!(!editor.module_tool_states[&621].dirty);
-        assert_ne!(editor.module_tool_states[&621].context.revision, b.revision);
-        tool_test_frame(&mut editor, &context, Some(620), vec![]);
+        assert_eq!(editor.module_tool_states["module.620"].context, a);
+        assert!(editor.module_tool_states["module.620"].dirty);
+        tool_test_click(
+            &mut editor,
+            &context,
+            Some("module.621"),
+            "Apply staged change",
+        );
+        assert!(!editor.module_tool_states["module.621"].dirty);
+        assert_ne!(
+            editor.module_tool_states["module.621"].context.revision,
+            b.revision
+        );
+        tool_test_frame(&mut editor, &context, Some("module.620"), vec![]);
         assert!(
-            editor.module_tool_states[&620].dirty,
+            editor.module_tool_states["module.620"].dirty,
             "another tool adopting the same proposal is not A's acknowledgement"
         );
-        assert_eq!(editor.module_tool_states[&620].context, a);
+        assert_eq!(editor.module_tool_states["module.620"].context, a);
         let history = editor.history.entries().len();
-        tool_test_click(&mut editor, &context, Some(620), "Apply unchanged");
-        assert!(!editor.module_tool_states[&620].dirty);
-        assert_ne!(editor.module_tool_states[&620].context.revision, a.revision);
+        tool_test_click(&mut editor, &context, Some("module.620"), "Apply unchanged");
+        assert!(!editor.module_tool_states["module.620"].dirty);
+        assert_ne!(
+            editor.module_tool_states["module.620"].context.revision,
+            a.revision
+        );
         assert_eq!(
             editor.history.entries().len(),
             history,
             "accepted no-op adds no history"
         );
-        for id in [620, 621] {
+        for id in ["module.620", "module.621"] {
             tool_test_click(&mut editor, &context, Some(id), "Stage architecture change");
         }
-        let pending = editor.module_tool_states[&620].context;
-        tool_test_click(&mut editor, &context, Some(620), "Fail callback");
-        assert!(editor.module_tool_states[&620].dirty);
-        assert_eq!(editor.module_tool_states[&620].context, pending);
-        tool_test_click(&mut editor, &context, Some(620), "Apply invalid proposal");
-        assert!(editor.module_tool_states[&620].dirty);
-        assert_eq!(editor.module_tool_states[&620].context, pending);
+        let pending = editor.module_tool_states["module.620"].context;
+        tool_test_click(&mut editor, &context, Some("module.620"), "Fail callback");
+        assert!(editor.module_tool_states["module.620"].dirty);
+        assert_eq!(editor.module_tool_states["module.620"].context, pending);
+        tool_test_click(
+            &mut editor,
+            &context,
+            Some("module.620"),
+            "Apply invalid proposal",
+        );
+        assert!(editor.module_tool_states["module.620"].dirty);
+        assert_eq!(editor.module_tool_states["module.620"].context, pending);
         editor.switch_world(WorldKind::Ecs); // Installed world.objects owner becomes inactive.
         let key = egui::Id::new(("fixture.module-draft", pending.storage_id));
         let calls = context.data(|data| data.get_temp::<FixtureDraft>(key).unwrap().calls);
-        let inactive = tool_test_frame(&mut editor, &context, Some(620), vec![]);
+        let inactive = tool_test_frame(&mut editor, &context, Some("module.620"), vec![]);
         assert!(inactive.iter().any(|(text,_)|text == "Module tool owner or authoring permission is unavailable"));
         assert_eq!(
             context.data(|data| data.get_temp::<FixtureDraft>(key).unwrap().calls),
@@ -2215,20 +2347,20 @@ mod tests {
         editor.dispatch_command(Command::PlayPause, &context);
         assert!(!editor.playing && !editor.game_workbench.is_play_session());
         tool_test_click(&mut editor, &context, None, "Discard module draft"); // First row is Tool A, even inactive.
-        assert!(!editor.module_tool_states[&620].dirty);
-        assert!(editor.module_tool_states[&621].dirty);
+        assert!(!editor.module_tool_states["module.620"].dirty);
+        assert!(editor.module_tool_states["module.621"].dirty);
         tool_test_click(&mut editor, &context, None, "Close");
         assert_eq!(editor.state_migration, "unrelated Rust migration");
         assert_eq!(editor.json_draft, "{ isolated JSON draft");
         assert!(editor.json_dirty);
         editor.json_dirty = false;
         editor.switch_world(WorldKind::Objects);
-        tool_test_frame(&mut editor, &context, Some(620), vec![]);
+        tool_test_frame(&mut editor, &context, Some("module.620"), vec![]);
         assert!(
-            !editor.module_tool_states[&620].dirty,
+            !editor.module_tool_states["module.620"].dirty,
             "next draw uses the explicit Discard revision"
         );
-        assert!(editor.module_tool_states[&621].dirty);
+        assert!(editor.module_tool_states["module.621"].dirty);
     }
 
     #[test]
@@ -2240,7 +2372,7 @@ mod tests {
         assert!(editor.can_author_engine());
         editor
             .register_module_tool(
-                601,
+                "module.601",
                 "scene.extract",
                 "Independent source tool",
                 false,
@@ -2251,7 +2383,7 @@ mod tests {
         let context = egui::Context::default();
         context
             .run_ui(egui::RawInput::default(), |ui| {
-                editor.module_extension_panel(ui, 601)
+                editor.module_extension_panel(ui, "module.601")
             })
             .drop_without_applying_deltas();
         assert_eq!(
@@ -2291,7 +2423,7 @@ mod tests {
                 events,
                 ..Default::default()
             },
-            |ui| editor.module_extension_panel(ui, 110),
+            |ui| editor.module_extension_panel(ui, "module.110"),
         );
         let grid = output.shapes.iter().find_map(|shape| match &shape.shape {
             egui::Shape::Rect(rect)
@@ -2424,7 +2556,7 @@ mod tests {
         let registration = editor
             .panel_registry
             .iter()
-            .find(|panel| panel.id == 110)
+            .find(|panel| panel.id == "module.110")
             .unwrap();
         assert_eq!(registration.module, "g1.rules");
         assert!(registration.tool.is_some());
@@ -2475,7 +2607,7 @@ mod tests {
             original_bytes,
             "publication is in memory until Save"
         );
-        let acknowledged = editor.module_tool_states[&110].context;
+        let acknowledged = editor.module_tool_states["module.110"].context;
         assert!(!editor.has_module_tool_drafts());
         editor.undo(); // No tool redraw between acceptance and this Undo.
         assert_eq!(editor.document, authored);
@@ -2484,7 +2616,10 @@ mod tests {
             !editor.has_module_tool_drafts(),
             "accepted paint must not resurrect after Undo"
         );
-        assert_eq!(editor.module_tool_states[&110].context, acknowledged);
+        assert_eq!(
+            editor.module_tool_states["module.110"].context,
+            acknowledged
+        );
         editor.redo();
         g1_palette_frame(&mut editor, &context, vec![]);
         assert!(
@@ -2661,7 +2796,11 @@ mod tests {
                 name: "forbidden".into(),
                 nodes: vec![],
             });
-        assert!(editor.apply_module_tool_candidate(110, forbidden).is_err());
+        assert!(
+            editor
+                .apply_module_tool_candidate("module.110", forbidden)
+                .is_err()
+        );
         assert_eq!(editor.document, accepted);
         assert_eq!(editor.history.entries().len(), history + 1);
         editor.undo();
@@ -2724,9 +2863,11 @@ mod tests {
                         .project_layout
                         .panes()
                         .into_iter()
-                        .find(|(_, kind)| *kind == EditorType::Extension(110))
+                        .find(|(_, kind)| *kind == EditorType::Extension("module.110".into()))
                         .map_or(0, |(id, _)| id);
-                    ui.push_id(("pane", pane), |ui| editor.module_extension_panel(ui, 110));
+                    ui.push_id(("pane", pane), |ui| {
+                        editor.module_extension_panel(ui, "module.110")
+                    });
                 },
             );
             let grid = output.shapes.iter().find_map(|shape| match &shape.shape {
@@ -2765,7 +2906,7 @@ mod tests {
         editor.playing = false;
         assert!(editor.can_author_engine());
         editor.workspace = WorkspaceKind::Project;
-        editor.reveal_editor(EditorType::Extension(110));
+        editor.reveal_editor(EditorType::Extension("module.110".into()));
         let context = egui::Context::default();
         let (grid, _) = frame(&mut editor, &context, vec![]);
         let at = grid.min + egui::vec2(1.5, 1.5) * 34.;
@@ -2799,16 +2940,16 @@ mod tests {
         );
         assert_eq!(editor.document, source, "A's paint remains unapplied");
         assert!(editor.has_unsaved_work());
-        let previous_context = editor.module_tool_states[&110].context;
+        let previous_context = editor.module_tool_states["module.110"].context;
         let old_pane = editor
             .project_layout
             .panes()
             .into_iter()
-            .find(|(_, kind)| *kind == EditorType::Extension(110))
+            .find(|(_, kind)| *kind == EditorType::Extension("module.110".into()))
             .unwrap()
             .0;
         assert!(editor.project_layout.close(old_pane));
-        editor.reveal_editor(EditorType::Extension(110));
+        editor.reveal_editor(EditorType::Extension("module.110".into()));
         assert!(
             frame(&mut editor, &context, vec![])
                 .1
@@ -2816,7 +2957,10 @@ mod tests {
                 .any(|text| text == "Draft has unapplied changes"),
             "closing/reopening a pane retains its draft"
         );
-        assert_eq!(editor.module_tool_states[&110].context, previous_context);
+        assert_eq!(
+            editor.module_tool_states["module.110"].context,
+            previous_context
+        );
         let old_path = editor.path.clone();
         editor.path = fixture
             .path()
@@ -2825,7 +2969,10 @@ mod tests {
             .into_owned();
         assert!(!editor.load());
         editor.path = old_path;
-        assert_eq!(editor.module_tool_states[&110].context, previous_context);
+        assert_eq!(
+            editor.module_tool_states["module.110"].context,
+            previous_context
+        );
         assert!(
             frame(&mut editor, &context, vec![])
                 .1
@@ -2850,12 +2997,14 @@ mod tests {
                 .iter()
                 .any(|text| text == "Draft has unapplied changes")
         );
-        let opened = editor.module_tool_states[&110].context;
+        let opened = editor.module_tool_states["module.110"].context;
         assert_eq!(opened.storage_id, previous_context.storage_id);
         assert_ne!(opened.document_instance, previous_context.document_instance);
         assert!(editor.load(), "same-file reload is a new project adoption");
         assert_ne!(
-            editor.module_tool_states[&110].context.document_instance,
+            editor.module_tool_states["module.110"]
+                .context
+                .document_instance,
             opened.document_instance
         );
         assert!(!editor.has_module_tool_drafts());
@@ -2869,7 +3018,7 @@ mod tests {
         editor.playing = false;
         editor
             .register_module_tool(
-                602,
+                "module.602",
                 "scene.extract",
                 "Full tool",
                 true,
@@ -2878,7 +3027,7 @@ mod tests {
             .unwrap();
         editor
             .register_module_tool(
-                603,
+                "module.603",
                 "scene.extract",
                 "Rejected source tool",
                 false,
@@ -2889,16 +3038,20 @@ mod tests {
         let history = editor.history.entries().len();
         assert!(
             !editor
-                .apply_module_tool_candidate(602, before.clone())
+                .apply_module_tool_candidate("module.602", before.clone())
                 .unwrap()
         );
         let mut invalid = before.clone();
         invalid.game.as_mut().unwrap().entry_scene = "missing".into();
-        assert!(editor.apply_module_tool_candidate(602, invalid).is_err());
+        assert!(
+            editor
+                .apply_module_tool_candidate("module.602", invalid)
+                .is_err()
+        );
         let context = egui::Context::default();
         context
             .run_ui(egui::RawInput::default(), |ui| {
-                editor.module_extension_panel(ui, 603)
+                editor.module_extension_panel(ui, "module.603")
             })
             .drop_without_applying_deltas();
         assert!(editor.status.contains("source callback rejected gesture"));
@@ -2914,7 +3067,7 @@ mod tests {
         editor.playing = true;
         assert!(
             editor
-                .apply_module_tool_candidate(602, changed.clone())
+                .apply_module_tool_candidate("module.602", changed.clone())
                 .unwrap_err()
                 .contains("Stop Play")
         );
@@ -2923,7 +3076,7 @@ mod tests {
             crate::distribution::DistributionProfile::Team;
         assert!(
             editor
-                .apply_module_tool_candidate(602, changed.clone())
+                .apply_module_tool_candidate("module.602", changed.clone())
                 .unwrap_err()
                 .contains("Full")
         );
@@ -2931,7 +3084,7 @@ mod tests {
             crate::distribution::DistributionProfile::Full;
         editor
             .register_module_tool(
-                604,
+                "module.604",
                 "custom.rust.update",
                 "Inactive owner",
                 false,
@@ -2940,7 +3093,7 @@ mod tests {
             .unwrap();
         assert!(
             editor
-                .apply_module_tool_candidate(604, changed)
+                .apply_module_tool_candidate("module.604", changed)
                 .unwrap_err()
                 .contains("active and installed")
         );
@@ -2975,7 +3128,7 @@ mod tests {
         editor.playing = false;
         editor
             .register_module_tool(
-                605,
+                "module.605",
                 "example.spin",
                 "Scheduled module tool",
                 false,
@@ -2986,12 +3139,12 @@ mod tests {
             editor
                 .available_editors_for(WorkspaceKind::Project)
                 .iter()
-                .any(|editor| editor.editor == EditorType::Extension(605))
+                .any(|editor| editor.editor == EditorType::Extension("module.605".into()))
         );
         let context = egui::Context::default();
         context
             .run_ui(egui::RawInput::default(), |ui| {
-                editor.module_extension_panel(ui, 605)
+                editor.module_extension_panel(ui, "module.605")
             })
             .drop_without_applying_deltas();
         assert_eq!(
@@ -3006,7 +3159,7 @@ mod tests {
             !editor
                 .available_editors_for(WorkspaceKind::Project)
                 .iter()
-                .any(|editor| editor.editor == EditorType::Extension(605))
+                .any(|editor| editor.editor == EditorType::Extension("module.605".into()))
         );
         let before = editor.document.clone();
         let mut candidate = before.clone();
@@ -3021,7 +3174,7 @@ mod tests {
         let history = editor.history.entries().len();
         assert!(
             editor
-                .apply_module_tool_candidate(605, candidate)
+                .apply_module_tool_candidate("module.605", candidate)
                 .unwrap_err()
                 .contains("active and installed")
         );
@@ -3037,7 +3190,7 @@ mod tests {
         editor.playing = false;
         editor
             .register_module_tool(
-                606,
+                "module.606",
                 "scene.extract",
                 "Engine blueprint tool",
                 true,
@@ -3046,7 +3199,7 @@ mod tests {
             .unwrap();
         editor
             .register_module_tool(
-                607,
+                "module.607",
                 "scene.extract",
                 "Project tool",
                 false,
@@ -3068,14 +3221,14 @@ mod tests {
             });
         assert!(
             editor
-                .apply_module_tool_candidate(607, candidate.clone())
+                .apply_module_tool_candidate("module.607", candidate.clone())
                 .is_err()
         );
         assert_eq!(editor.document, before);
         assert_eq!(editor.history.entries().len(), history);
         assert!(
             editor
-                .apply_module_tool_candidate(606, candidate.clone())
+                .apply_module_tool_candidate("module.606", candidate.clone())
                 .unwrap()
         );
         assert_eq!(editor.document, candidate);
@@ -3088,7 +3241,7 @@ mod tests {
             crate::distribution::DistributionProfile::Team;
         assert!(
             editor
-                .apply_module_tool_candidate(606, before)
+                .apply_module_tool_candidate("module.606", before)
                 .unwrap_err()
                 .contains("Full")
         );
