@@ -1,9 +1,9 @@
 //! One composition root used by the editor, CLI and project exporter.
 
 use module_engine_core::{
-    CompositionContext, GraphDocument, ModuleRegistry, WorldKind, demo_document,
+    CompositionContext, GraphDocument, ModuleRegistry, ModuleRole, Node, WorldKind, demo_document,
 };
-use module_engine_vulkan::RenderPath;
+use module_engine_vulkan::{PassRole, RenderPath};
 use std::collections::BTreeMap;
 
 pub fn registry() -> Result<ModuleRegistry, String> {
@@ -24,6 +24,50 @@ pub fn composition_at(resource_root: &std::path::Path) -> Result<CompositionCont
         return Ok(composition);
     }
     module_engine_player::composition_at(resource_root)
+}
+
+pub(super) fn connected_renderer<'a>(
+    document: &'a GraphDocument,
+    registry: &ModuleRegistry,
+) -> Option<&'a Node> {
+    let mut outputs = document
+        .root
+        .nodes
+        .iter()
+        .filter(|node| registry.has_role(&node.module, ModuleRole::ViewportOutput));
+    let output = outputs.next()?;
+    if outputs.next().is_some() {
+        return None;
+    }
+    let mut sources = document
+        .root
+        .edges
+        .iter()
+        .filter(|edge| edge.to_node == output.id && edge.to_port == "frame");
+    let source = sources.next()?;
+    if source.from_port != "frame" || sources.next().is_some() {
+        return None;
+    }
+    let mut matches = document
+        .root
+        .nodes
+        .iter()
+        .filter(|node| node.id == source.from_node);
+    let renderer = matches.next()?;
+    (matches.next().is_none() && registry.is_renderer(&renderer.module)).then_some(renderer)
+}
+
+pub(crate) fn material_preview_renderer(
+    registry: &ModuleRegistry,
+) -> Result<Box<dyn module_engine_core::FrameRenderer>, String> {
+    for descriptor in registry.descriptors() {
+        if let Some(adapter) = registry.renderer_adapter(&descriptor.id)
+            && let Some(renderer) = adapter.create_material_preview()?
+        {
+            return Ok(renderer);
+        }
+    }
+    Err("The selected Engine has no material preview renderer".into())
 }
 
 pub fn validate_document_at(
@@ -151,16 +195,33 @@ pub fn active_game_entities_at(
 
 pub fn gpu_document(kind: WorldKind, path: RenderPath) -> GraphDocument {
     let mut document = demo_document(kind);
-    document.name = format!("{:?} / {:?} / Vulkan", kind, path);
-    let renderer = document
-        .root
-        .nodes
-        .iter_mut()
-        .find(|n| n.id == "renderer")
-        .unwrap();
-    renderer.module = "render.vulkan".into();
-    renderer.label = "Vulkan renderer".into();
-    renderer.subgraph = Some(Box::new(module_engine_vulkan::default_graph(path)));
+    let registry = registry().expect("Valid template composition");
+    let preset_id = match path {
+        RenderPath::Forward => "forward",
+        RenderPath::Deferred => "deferred",
+    };
+    if let Some((descriptor, preset)) = registry.descriptors().iter().find_map(|descriptor| {
+        let adapter = registry.renderer_adapter(&descriptor.id)?;
+        let preset = adapter
+            .graph_presets()
+            .iter()
+            .find(|preset| preset.id == preset_id)?;
+        Some((descriptor, preset))
+    }) {
+        let renderer = document
+            .root
+            .nodes
+            .iter_mut()
+            .find(|node| registry.is_renderer(&node.module))
+            .expect("Demo renderer placeholder");
+        renderer.module = descriptor.id.clone();
+        renderer.label = descriptor.label.clone();
+        renderer.subgraph = Some(Box::new((preset.build)()));
+        document.name = format!(
+            "{kind:?} / {path:?} / {}",
+            descriptor.label.trim_end_matches(" renderer")
+        );
+    }
     crate::engine_profiles::finish_template(
         &mut document,
         crate::engine_profiles::ProfileKind::Neutral,
@@ -173,19 +234,37 @@ pub fn gpu_document(kind: WorldKind, path: RenderPath) -> GraphDocument {
 /// A legacy graph gains an explicit Project surface before authoring/exporting.
 /// Existing initialized declarations always remain authoritative.
 pub fn ensure_authoring_configuration(document: &mut GraphDocument) {
+    if !document.engine.initialized
+        && let Ok(registry) = registry()
+    {
+        ensure_authoring_configuration_with_registry(document, &registry);
+    }
+}
+
+pub(crate) fn ensure_authoring_configuration_with_registry(
+    document: &mut GraphDocument,
+    registry: &ModuleRegistry,
+) {
     if document.engine.initialized {
         return;
     }
     document.engine.initialized = true;
-    if let Some(graph) = document
-        .root
-        .nodes
-        .iter()
-        .find(|node| node.module == "render.vulkan")
-        .and_then(|node| node.subgraph.as_deref())
+    if let Some(graph) =
+        connected_renderer(document, registry).and_then(|node| node.subgraph.as_deref())
     {
-        let tone = graph.nodes.iter().find(|node| node.module == "gpu.tonemap");
-        let aa = graph.nodes.iter().find(|node| node.module == "gpu.fxaa");
+        let manifest_has_role = |node: &Node, role| {
+            registry.descriptor(&node.module).is_some()
+                && module_engine_vulkan::builtin_pass_role(&node.module) == Some(role)
+        };
+        let tone = graph.nodes.iter().find(|node| {
+            manifest_has_role(node, PassRole::ToneMapping)
+                && module_engine_vulkan::builtin_manifest(&node.module)
+                    .is_some_and(|manifest| manifest.parameters.iter().any(|name| name == "mode"))
+        });
+        let aa = graph
+            .nodes
+            .iter()
+            .find(|node| manifest_has_role(node, PassRole::SpatialAntialiasing));
         if let (Some(tone), Some(aa)) = (tone, aa) {
             document.engine.exposure =
                 module_engine_core::default_renderer_exposure(&tone.id, &aa.id);
@@ -258,9 +337,10 @@ pub(crate) mod world_fixture {
     };
 
     pub const ID: &str = "world.editor_fixture";
-    static INSTALLATION: Mutex<Option<(PathBuf, CompositionContext)>> = Mutex::new(None);
+    static INSTALLATIONS: Mutex<std::collections::BTreeMap<PathBuf, CompositionContext>> =
+        Mutex::new(std::collections::BTreeMap::new());
 
-    pub struct Installation;
+    pub struct Installation(PathBuf);
 
     impl Installation {
         pub fn at(root: &Path) -> Self {
@@ -280,23 +360,28 @@ pub(crate) mod world_fixture {
         }
 
         pub fn with_composition(root: &Path, composition: CompositionContext) -> Self {
-            let mut installed = INSTALLATION.lock().unwrap();
-            assert!(installed.is_none());
-            *installed = Some((root.canonicalize().unwrap(), composition));
-            Self
+            let root = root.canonicalize().unwrap();
+            let mut installed = INSTALLATIONS.lock().unwrap();
+            assert!(!installed.contains_key(&root));
+            installed.insert(root.clone(), composition);
+            Self(root)
         }
     }
 
     impl Drop for Installation {
         fn drop(&mut self) {
-            INSTALLATION.lock().unwrap().take();
+            INSTALLATIONS.lock().unwrap().remove(&self.0);
         }
     }
 
     pub(super) fn composition_at(root: &Path) -> Option<CompositionContext> {
-        let installed = INSTALLATION.lock().unwrap();
-        let (fixture, composition) = installed.as_ref()?;
-        (root == fixture || root.canonicalize().ok().as_ref() == Some(fixture))
-            .then(|| composition.clone())
+        let installed = INSTALLATIONS.lock().unwrap();
+        if installed.is_empty() {
+            return None;
+        }
+        installed
+            .get(root)
+            .cloned()
+            .or_else(|| installed.get(&root.canonicalize().ok()?).cloned())
     }
 }

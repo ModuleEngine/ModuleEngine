@@ -708,13 +708,13 @@ impl Editor {
     fn overview_post_effect_alternatives(&mut self, ui: &mut egui::Ui) {
         super::editor_ui::section(ui, "Post-effect packages");
         let mut passes = vec![];
-        if let Some(renderer) = super::registered_vulkan_renderer(&self.document, &self.registry)
+        if let Some(renderer) = super::registered_pass_renderer(&self.document, &self.registry)
             && let Some(graph) = renderer.subgraph.as_deref()
         {
             for node in graph
                 .nodes
                 .iter()
-                .filter(|node| post_effect_packages::is_replaceable(node))
+                .filter(|node| post_effect_packages::is_replaceable(node, &self.registry))
             {
                 let binding = post_effect_packages::binding(node);
                 let current = binding
@@ -893,7 +893,7 @@ impl Editor {
                     }
                     if instances.is_empty() || record.metadata.kind != CapabilityKind::Renderer {
                         if let Some(renderer) =
-                            super::registered_vulkan_renderer(&self.document, &self.registry)
+                            super::registered_pass_renderer(&self.document, &self.registry)
                                 .filter(|n| n.subgraph.is_some())
                         {
                             add(
@@ -1313,7 +1313,7 @@ mod tests {
                 .any(|(text, _)| text == "Current: render.vulkan · renderer")
         );
         assert!(
-            super::super::registered_vulkan_renderer(&editor.document, &editor.registry).is_some()
+            super::super::registered_pass_renderer(&editor.document, &editor.registry).is_some()
         );
         let edge = editor
             .document
@@ -1329,7 +1329,7 @@ mod tests {
                 .any(|(text, _)| text == "No unique renderer is connected.")
         );
         assert!(
-            super::super::registered_vulkan_renderer(&editor.document, &editor.registry).is_none()
+            super::super::registered_pass_renderer(&editor.document, &editor.registry).is_none()
         );
     }
 
@@ -1530,7 +1530,7 @@ mod tests {
             value.ends_with(&format!("Current: {} ({})", extension.label, extension.id))
         }));
         let reopened_graph =
-            super::super::registered_vulkan_renderer(&editor.document, &editor.registry)
+            super::super::registered_pass_renderer(&editor.document, &editor.registry)
                 .unwrap()
                 .subgraph
                 .as_deref()

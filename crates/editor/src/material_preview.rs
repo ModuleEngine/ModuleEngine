@@ -1,10 +1,9 @@
 use eframe::egui;
 use module_engine_content::ContentLibrary;
 use module_engine_core::{
-    Camera, EnvironmentSource, Frame, HdrPanorama, MaterialAsset, Mesh, RenderEnvironment,
-    RenderItem, RenderOverrides, SceneSnapshot, identity_matrix,
+    Camera, EnvironmentSource, Frame, FrameRenderer, HdrPanorama, MaterialAsset, Mesh,
+    RenderEnvironment, RenderItem, RenderOverrides, SceneSnapshot, identity_matrix,
 };
-use module_engine_vulkan::{RenderPath, VulkanRenderer, default_graph};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -205,7 +204,7 @@ impl Worker {
 
 struct Studio {
     content: ContentLibrary,
-    renderer: VulkanRenderer,
+    renderer: Box<dyn FrameRenderer>,
     scene: SceneSnapshot,
     texture_revisions: BTreeMap<String, String>,
 }
@@ -219,21 +218,14 @@ pub(crate) fn capture_draft(
 ) -> Result<(String, Frame), String> {
     let mut studio = Studio::new(root, backend)?;
     let frame = studio.render(PreviewInput::new(draft, manifest)?)?;
-    Ok((studio.renderer.device_name().to_owned(), frame))
+    Ok((studio.renderer.backend_name().to_owned(), frame))
 }
 
 impl Studio {
     fn new(root: &Path, backend: &Path) -> Result<Self, String> {
-        if crate::host::registry_at(backend)?
-            .descriptor("gpu.forward")
-            .is_none()
-        {
-            return Err("The selected Engine has no Vulkan Forward renderer".into());
-        }
         Ok(Self {
             content: ContentLibrary::new(root)?,
-            renderer: VulkanRenderer::new_at(backend.to_owned())
-                .map_err(|error| error.to_string())?,
+            renderer: crate::host::material_preview_renderer(&crate::host::registry_at(backend)?)?,
             scene: SceneSnapshot {
                 items: vec![RenderItem {
                     id: 1,
@@ -267,15 +259,23 @@ impl Studio {
                 },
                 EDGE,
                 EDGE,
-                &default_graph(RenderPath::Forward),
-                &BTreeMap::new(),
-                &RenderOverrides {
-                    enabled: BTreeMap::from([("ao".into(), false)]),
-                    ..Default::default()
-                },
+                &RenderOverrides::default(),
             )
             .map_err(|error| error.to_string())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn material_studio_reports_missing_capability_without_opening_a_device() {
+    let registry = module_engine_core::ModuleRegistry::builtin();
+    let error = crate::host::material_preview_renderer(&registry)
+        .err()
+        .unwrap();
+    assert_eq!(
+        error,
+        "The selected Engine has no material preview renderer"
+    );
 }
 
 fn sphere() -> Mesh {

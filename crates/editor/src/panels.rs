@@ -56,7 +56,8 @@ impl Editor {
                 }
             }
         }
-        if node.module == "gpu.tonemap" {
+        let tone = tone_control(&self.registry, &node.module);
+        if tone == Some("mode") {
             let mut mode = params
                 .get("mode")
                 .and_then(serde_json::Value::as_str)
@@ -74,7 +75,7 @@ impl Editor {
                 changed = true;
             }
         }
-        if node.module == "gpu.camera_tonemap" {
+        if tone == Some("tone_curve") {
             let old = params
                 .get("tone_curve")
                 .and_then(|value| value.as_f64())
@@ -91,18 +92,10 @@ impl Editor {
                 changed = true;
             }
         }
-        let manifest = if node.module == "gpu.custom" {
-            params.get("manifest").and_then(|v| {
-                serde_json::from_value::<module_engine_vulkan::PassManifest>(v.clone()).ok()
-            })
-        } else {
-            module_engine_vulkan::builtin_manifest(&node.module)
-        };
+        let manifest = gpu_node_manifest(node, &self.registry);
         if let Some(manifest) = &manifest {
             for name in &manifest.parameters {
-                if (name == "mode" && node.module != "gpu.custom")
-                    || (name == "tone_curve" && node.module == "gpu.camera_tonemap")
-                {
+                if tone == Some(name.as_str()) {
                     continue;
                 }
                 let spec = module_engine_vulkan::builtin_scalar(&node.module, name);
@@ -126,8 +119,14 @@ impl Editor {
                 }
             }
             if matches!(
-                node.module.as_str(),
-                "gpu.ssao" | "gpu.fxaa" | "gpu.taa" | "gpu.bloom" | "gpu.auto_exposure"
+                stock_pass_role(&self.registry, &node.module),
+                Some(
+                    PassRole::AmbientOcclusion
+                        | PassRole::SpatialAntialiasing
+                        | PassRole::TemporalResolve
+                        | PassRole::Bloom
+                        | PassRole::AutoExposure
+                )
             ) {
                 let mut enabled = params
                     .get("enabled")
@@ -167,7 +166,10 @@ impl Editor {
                 self.changed(true);
             }
         }
-        if node.module == "gpu.custom" {
+        if self
+            .registry
+            .has_role(&node.module, ModuleRole::ShaderManifestPorts)
+        {
             self.post_effect_package_controls(ui, node);
             if post_effect_packages::binding(node).is_some() {
                 return;
