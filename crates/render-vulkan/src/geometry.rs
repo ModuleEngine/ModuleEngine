@@ -1,6 +1,6 @@
 use crate::VulkanError;
 use module_engine_core::{
-    AlphaMode, Camera, Material, SceneSnapshot, TextureImage, transform_point,
+    AlphaMode, CAMERA_PROJECTION, Camera, Material, SceneSnapshot, TextureImage, transform_point,
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -319,14 +319,14 @@ pub(crate) fn camera_constants(camera: Camera, width: usize, height: usize) -> [
     let right = normalize(cross(forward, [0., 1., 0.]));
     let up = cross(right, forward);
     let mut result = [0.; 32];
-    result[..4].copy_from_slice(&[eye[0], eye[1], eye[2], 0.08]);
+    result[..4].copy_from_slice(&[eye[0], eye[1], eye[2], CAMERA_PROJECTION.near]);
     result[4..8].copy_from_slice(&[right[0], right[1], right[2], width as f32 / height as f32]);
-    result[8..12].copy_from_slice(&[up[0], up[1], up[2], 2000.]);
+    result[8..12].copy_from_slice(&[up[0], up[1], up[2], CAMERA_PROJECTION.far]);
     result[12..16].copy_from_slice(&[
         forward[0],
         forward[1],
         forward[2],
-        1.0 / (55.0f32.to_radians() * 0.5).tan(),
+        1.0 / CAMERA_PROJECTION.half_fov_tangent(),
     ]);
     result
 }
@@ -346,5 +346,38 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
         v.map(|x| x / length)
     } else {
         [0., 1., 0.]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn geometry_camera_constants_project_the_reference_point() {
+        let camera = Camera {
+            yaw: 0.,
+            pitch: 0.,
+            distance: 8.,
+            target: [0.; 3],
+        };
+        let camera_data = camera_constants(camera, 800, 600);
+        let point = [2., 1., 0.];
+        let delta = std::array::from_fn::<_, 3, _>(|axis| point[axis] - camera_data[axis]);
+        let component = |start: usize| {
+            delta
+                .iter()
+                .zip(&camera_data[start..start + 3])
+                .map(|(a, b)| a * b)
+                .sum::<f32>()
+        };
+        let depth = component(12);
+        // The forward and G-buffer shaders use these uniform slots and flip Y
+        // in clip space. 100,50 is the logical viewport origin in the Scene test.
+        let x = 500. + 400. * component(4) * camera_data[15] / (camera_data[7] * depth);
+        let y = 350. - 300. * component(8) * camera_data[15] / depth;
+        assert!((x - 644.073_67).abs() < 0.001, "{x}");
+        assert!((y - 277.963_17).abs() < 0.001, "{y}");
+        assert_eq!((camera_data[3], camera_data[11]), (0.08, 2000.));
     }
 }

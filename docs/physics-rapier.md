@@ -77,6 +77,12 @@ archived values, including fields unknown to the installed schema.
 it is in the **Scene** menu. The preview shows root body axes, colliders,
 sensors and joint anchors. It follows the accepted author-preview position
 and camera while editing, including while Game has a separate Play copy.
+The Editor adapts the selected solver's debug draw into a `SceneOverlayProvider`
+for the accepted preview world. The viewport caches the lines per preview
+revision and draws them over the matching presented image with its camera.
+Scene framing, projection and picking share Core's `CAMERA_PROJECTION` with
+the renderers. The projection retains the 55-degree vertical field of view
+and the 0.08/2000 perspective clip distances used for picking and Vulkan.
 
 ## Fixed tick, queries and events
 
