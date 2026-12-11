@@ -1,5 +1,5 @@
 //! Native path selection. The editor calls this adapter from its dialog worker.
-use module_engine_core::AUDIO_CUE_EXTENSIONS;
+use module_engine_project::ASSET_TYPES;
 use rfd::FileDialog;
 use std::path::{Path, PathBuf};
 
@@ -85,14 +85,21 @@ pub fn pick_folder(title: &str, directory: &Path) -> Result<Option<PathBuf>, Str
 }
 
 pub fn import_asset(directory: &Path) -> Result<Option<PathBuf>, String> {
-    let render_formats = ["gltf", "glb", "png", "jpg", "jpeg"];
-    let supported = [render_formats.as_slice(), &["hdr"], &AUDIO_CUE_EXTENSIONS].concat();
-    dialog("Import Asset", directory)
-        .add_filter("Supported assets", &supported)
-        .add_filter("3D models", &render_formats[..2])
-        .add_filter("Textures", &render_formats[2..])
-        .add_filter("Radiance panoramas", &["hdr"])
-        .add_filter("Audio", &AUDIO_CUE_EXTENSIONS)
+    let filters = ASSET_TYPES.iter().filter_map(|asset_type| {
+        Some((
+            asset_type.import.as_ref()?.picker_label,
+            asset_type.extensions,
+        ))
+    });
+    let supported: Vec<_> = filters
+        .clone()
+        .flat_map(|(_, extensions)| extensions.iter().copied())
+        .collect();
+    let dialog = dialog("Import Asset", directory).add_filter("Supported assets", &supported);
+    filters
+        .fold(dialog, |dialog, (label, extensions)| {
+            dialog.add_filter(label, extensions)
+        })
         .try_pick_file()
 }
 

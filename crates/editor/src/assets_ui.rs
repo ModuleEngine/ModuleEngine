@@ -6,47 +6,27 @@
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
-)]
-pub enum AssetKind {
-    Model,
-    Material,
-    Texture,
-    Environment,
-    Audio,
-    Shader,
-    Other,
-    Scene,
+use module_engine_project::ASSET_TYPES;
+pub use module_engine_project::AssetKind;
+
+fn asset_icon(kind: AssetKind) -> &'static str {
+    match kind {
+        AssetKind::Model => "3D",
+        AssetKind::Material => "MAT",
+        AssetKind::Texture => "IMG",
+        AssetKind::Environment => "HDR",
+        AssetKind::Audio => "AUD",
+        AssetKind::Shader => "HLSL",
+        AssetKind::Other => "FILE",
+        AssetKind::Scene => "SCENE",
+    }
 }
-impl AssetKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Model => "Model",
-            Self::Material => "Material",
-            Self::Texture => "Texture",
-            Self::Environment => "Environment",
-            Self::Audio => "Audio",
-            Self::Shader => "Shader",
-            Self::Other => "Other file",
-            Self::Scene => "Scene",
-        }
-    }
-    fn icon(self) -> &'static str {
-        match self {
-            Self::Model => "3D",
-            Self::Material => "MAT",
-            Self::Texture => "IMG",
-            Self::Environment => "HDR",
-            Self::Audio => "AUD",
-            Self::Shader => "HLSL",
-            Self::Other => "FILE",
-            Self::Scene => "SCENE",
-        }
-    }
-    fn can_preview(self) -> bool {
-        matches!(self, Self::Model | Self::Texture | Self::Environment)
-    }
+
+fn can_preview(kind: AssetKind) -> bool {
+    matches!(
+        kind,
+        AssetKind::Model | AssetKind::Texture | AssetKind::Environment
+    )
 }
 
 /// Immutable, project-relative description supplied by the asset service adapter.
@@ -463,17 +443,12 @@ impl BrowserState {
                 .width(90.0)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.kind_filter, None, "All types");
-                    for kind in [
-                        AssetKind::Model,
-                        AssetKind::Material,
-                        AssetKind::Texture,
-                        AssetKind::Environment,
-                        AssetKind::Audio,
-                        AssetKind::Shader,
-                        AssetKind::Other,
-                        AssetKind::Scene,
-                    ] {
-                        ui.selectable_value(&mut self.kind_filter, Some(kind), kind.label());
+                    for asset_type in ASSET_TYPES {
+                        ui.selectable_value(
+                            &mut self.kind_filter,
+                            Some(asset_type.kind),
+                            asset_type.label,
+                        );
                     }
                 });
             ui.selectable_value(&mut self.grid, true, "Tiles");
@@ -765,7 +740,7 @@ impl BrowserState {
         let selected = self.selected.as_ref() == Some(&asset.id);
         let label = format!(
             "{}  {}    {}",
-            asset.kind.icon(),
+            asset_icon(asset.kind),
             asset.name(),
             asset_size(asset)
         );
@@ -864,7 +839,7 @@ impl BrowserState {
             .is_some_and(|asset| asset.kind == AssetKind::Material)
     }
     fn request_preview(&mut self, asset: &AssetTile, actions: &mut Vec<BrowserAction>) {
-        if asset.kind.can_preview()
+        if can_preview(asset.kind)
             && asset.preview.is_none()
             && actions
                 .iter()
@@ -990,7 +965,7 @@ impl BrowserState {
         if asset.kind == AssetKind::Material {
             actions.extend(material_details(ui, asset));
         }
-        if asset.kind.can_preview() {
+        if can_preview(asset.kind) {
             if ui.is_enabled() {
                 self.request_preview(asset, actions);
             }
@@ -1303,7 +1278,7 @@ fn draw_preview(ui: &egui::Ui, rect: Rect, asset: &AssetTile) {
         ui.painter().text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
-            asset.kind.icon(),
+            asset_icon(asset.kind),
             FontId::proportional((rect.height() * 0.23).clamp(14.0, 32.0)),
             Color32::from_rgb(161, 184, 205),
         );

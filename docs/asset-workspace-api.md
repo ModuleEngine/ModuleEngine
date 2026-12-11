@@ -85,6 +85,23 @@ For Object and legacy Component properties, the host also passes `with_property_
 
 The result of `synchronize(&mut document)` is `Vec<AssetInfo>`: ID, path, type, size, missing-file flag, dependency IDs, and a diagnostic message. Unsupported or damaged files remain visible with diagnostics. Unknown extensions are shown as `Other`; the service does not promise to decode their contents.
 
+<a id="asset-type-and-importer-registry"></a>
+
+### Asset type and importer registry
+
+The stock `module_engine_project::ASSET_TYPES` table drives the Assets type
+filter, the catalog and dependency reader, and the native import picker's
+supported extension groups. Extension matching is ASCII case-insensitive.
+Each importable type declares the importer that Editor dispatches after
+selection. Models and textures use the content library. Radiance HDR and
+audio are validated before copying. The Editor's import transaction
+reserves a fresh directory and adopts its files through `adopt_import`.
+The existing Save and Undo/Redo flow publishes the result. Material and HLSL
+are catalog types with no picker importer. The Editor assigns `Scene` to
+registered scene sources explicitly. An ordinary JSON file remains `Other`.
+The table is compiled into the stock Editor; project files carry no importer
+configuration.
+
 Scanning computes hashes and reads dependencies. It therefore runs on opening, import, explicit refresh, and file operations; it is not work for every Scene frame or object-drag step. Moving an object changes its transform and does not require reimporting or rescanning resources.
 
 The UI performs `synchronize` in a worker thread and accepts only results for the current index. `usages_batch(document)` is provided to display usages of all files: it returns an ID → `AssetUsage` list table and serializes the document once. `usages(document, id)` remains a convenient single query; do not call it in a loop over tiles.
