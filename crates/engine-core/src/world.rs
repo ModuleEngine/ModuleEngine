@@ -2122,14 +2122,19 @@ pub(crate) mod entity_dto_map {
     };
     use std::collections::BTreeSet;
 
-    pub fn serialize<S: Serializer>(world: &EcsWorld, serializer: S) -> Result<S::Ok, S::Error> {
+    pub(crate) fn serialize<S: Serializer>(
+        world: &EcsWorld,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
         serializer.collect_map(
             world
                 .entity_ids()
                 .map(|id| (id, world.entity(id).expect("Canonical entity ID"))),
         )
     }
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<EcsWorld, D::Error> {
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<EcsWorld, D::Error> {
         struct EntityMap;
         impl<'de> Visitor<'de> for EntityMap {
             type Value = EcsWorld;
