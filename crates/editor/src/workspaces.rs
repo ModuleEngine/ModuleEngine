@@ -62,33 +62,19 @@ pub(super) enum WorkspaceDialog {
     Reset(Option<u64>, WorkspaceKind),
 }
 impl Editor {
-    pub(super) fn window_menu_group(&self, editor: EditorType) -> &'static str {
-        match editor {
-            EditorType::EngineOverview
-            | EditorType::EngineSettings
-            | EditorType::ModuleGraph
-            | EditorType::ModuleLibrary
-            | EditorType::GameSystems => "Composition",
-            EditorType::Scene
-            | EditorType::Hierarchy
-            | EditorType::Inspector
-            | EditorType::Assets
-            | EditorType::ProjectSettings => "Authoring",
-            EditorType::RustCustom | EditorType::Hlsl | EditorType::ProjectFile => "Code",
-            EditorType::Game => "Play",
-            EditorType::History | EditorType::Diagnostics => "Review",
-            EditorType::Viewport | EditorType::ObjectTree | EditorType::ObjectInspector => "Legacy",
-            EditorType::Extension(id) => match self
+    pub(super) fn window_menu_group(&self, editor: &EditorType) -> &'static str {
+        editor.builtin_group().unwrap_or_else(|| {
+            match self
                 .panel_registry
                 .iter()
-                .find(|p| p.id == id)
-                .map(|p| p.metadata.owner)
+                .find(|panel| panel.id == editor.id())
+                .map(|panel| panel.metadata.owner)
             {
                 Some(module_engine_core::CapabilityOwner::Project) => "Game tools",
                 Some(module_engine_core::CapabilityOwner::Engine) => "Composition",
                 _ => "Module tools",
-            },
-        }
+            }
+        })
     }
     pub(super) fn workspace_key(&self) -> String {
         self.workspaces
