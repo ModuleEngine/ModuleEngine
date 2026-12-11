@@ -337,9 +337,10 @@ pub(crate) mod world_fixture {
     };
 
     pub const ID: &str = "world.editor_fixture";
-    static INSTALLATION: Mutex<Option<(PathBuf, CompositionContext)>> = Mutex::new(None);
+    static INSTALLATIONS: Mutex<std::collections::BTreeMap<PathBuf, CompositionContext>> =
+        Mutex::new(std::collections::BTreeMap::new());
 
-    pub struct Installation;
+    pub struct Installation(PathBuf);
 
     impl Installation {
         pub fn at(root: &Path) -> Self {
@@ -359,23 +360,28 @@ pub(crate) mod world_fixture {
         }
 
         pub fn with_composition(root: &Path, composition: CompositionContext) -> Self {
-            let mut installed = INSTALLATION.lock().unwrap();
-            assert!(installed.is_none());
-            *installed = Some((root.canonicalize().unwrap(), composition));
-            Self
+            let root = root.canonicalize().unwrap();
+            let mut installed = INSTALLATIONS.lock().unwrap();
+            assert!(!installed.contains_key(&root));
+            installed.insert(root.clone(), composition);
+            Self(root)
         }
     }
 
     impl Drop for Installation {
         fn drop(&mut self) {
-            INSTALLATION.lock().unwrap().take();
+            INSTALLATIONS.lock().unwrap().remove(&self.0);
         }
     }
 
     pub(super) fn composition_at(root: &Path) -> Option<CompositionContext> {
-        let installed = INSTALLATION.lock().unwrap();
-        let (fixture, composition) = installed.as_ref()?;
-        (root == fixture || root.canonicalize().ok().as_ref() == Some(fixture))
-            .then(|| composition.clone())
+        let installed = INSTALLATIONS.lock().unwrap();
+        if installed.is_empty() {
+            return None;
+        }
+        installed
+            .get(root)
+            .cloned()
+            .or_else(|| installed.get(&root.canonicalize().ok()?).cloned())
     }
 }

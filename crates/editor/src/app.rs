@@ -5204,9 +5204,34 @@ mod tests {
         assert!(!software.module_available_in_scope("render.rasterize", &[]));
         assert!(!software.module_available_in_scope("gpu.fxaa", &[software_index]));
 
-        for path in [RenderPath::Forward, RenderPath::Deferred] {
-            let root = crate::project::source_root();
-            let mut document = crate::host::gpu_document(WorldKind::Objects, RenderPath::Forward);
+        let starter = crate::host::gpu_document(WorldKind::Objects, RenderPath::Forward);
+        let (sources, _) = isolated_editor(starter.clone());
+        let root = sources.path();
+        let alternate_renderer = "fixture.pass-renderer";
+        let composition = module_engine_player::composition_with(root, |modules, _| {
+            let mut descriptor = modules.descriptor("render.vulkan").unwrap().clone();
+            descriptor.id = alternate_renderer.into();
+            modules.register_renderer_with_adapter(
+                descriptor,
+                module_engine_vulkan::VulkanAdapter::new(root.to_owned()),
+                |_, _| Ok(Box::new(module_engine_core::SoftwareRenderer)),
+            )
+        })
+        .unwrap();
+        let _installation = host::world_fixture::Installation::with_composition(root, composition);
+        for (renderer_module, path) in [
+            ("render.vulkan", RenderPath::Forward),
+            ("render.vulkan", RenderPath::Deferred),
+            (alternate_renderer, RenderPath::Forward),
+            (alternate_renderer, RenderPath::Deferred),
+        ] {
+            let mut document = starter.clone();
+            crate::engine_profiles::finish_template(
+                &mut document,
+                crate::engine_profiles::ProfileKind::Neutral,
+                root,
+            )
+            .unwrap();
             crate::host::ensure_authoring_configuration(&mut document);
             document
                 .engine
@@ -5261,19 +5286,8 @@ mod tests {
             assert_eq!(editor.document, before);
             assert!(editor.status.contains("does not provide this render path"));
 
-            let alternate_renderer = "fixture.pass-renderer";
-            let mut descriptor = editor.registry.descriptor("render.vulkan").unwrap().clone();
-            descriptor.id = alternate_renderer.into();
-            editor
-                .registry
-                .register_renderer_with_adapter(
-                    descriptor,
-                    module_engine_vulkan::VulkanAdapter::new(root.clone()),
-                    |_, _| Ok(Box::new(module_engine_core::SoftwareRenderer)),
-                )
-                .unwrap();
             editor.switch_gpu_path(
-                alternate_renderer,
+                renderer_module,
                 match path {
                     RenderPath::Forward => "forward",
                     RenderPath::Deferred => "deferred",
@@ -5281,7 +5295,7 @@ mod tests {
             );
             let switched = editor.document.clone();
             let connected = registered_pass_renderer(&switched, &editor.registry).unwrap();
-            assert_eq!(connected.module, alternate_renderer);
+            assert_eq!(connected.module, renderer_module);
             let renderer_index = switched
                 .root
                 .nodes
@@ -5337,8 +5351,10 @@ mod tests {
                     .any(|definition| definition.target.pass == replacement)
             );
             editor.undo();
+            assert_eq!(editor.status, "Change undone");
             assert_eq!(editor.document, before);
             editor.redo();
+            assert_eq!(editor.status, "Change redone");
             assert_eq!(editor.document, switched);
         }
     }
