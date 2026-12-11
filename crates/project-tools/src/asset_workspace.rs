@@ -7,11 +7,10 @@
 //! the editor's corresponding document-history boundary.
 use crate::asset_fields::{AssetFields, remove_field};
 use crate::{
-    AssetEntry, AssetManifest, hash_bytes, hash_file, normalize_relative, resolve_relative,
+    AssetEntry, AssetKind, AssetManifest, hash_bytes, hash_file, normalize_relative,
+    resolve_relative,
 };
-use module_engine_core::{
-    CompositionContext, GraphDocument, MATERIAL_ASSET_EXTENSION, MaterialAsset,
-};
+use module_engine_core::{CompositionContext, GraphDocument, MaterialAsset};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -44,35 +43,6 @@ pub(crate) fn with_source_write_failure<T>(at: usize, work: impl FnOnce() -> T) 
     work()
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum AssetKind {
-    Model,
-    Material,
-    Texture,
-    Environment,
-    Audio,
-    Shader,
-    Other,
-}
-impl AssetKind {
-    pub fn for_path(path: &str) -> Self {
-        match Path::new(path)
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "gltf" | "glb" => Self::Model,
-            MATERIAL_ASSET_EXTENSION => Self::Material,
-            "png" | "jpg" | "jpeg" => Self::Texture,
-            "hdr" => Self::Environment,
-            ext if module_engine_core::AUDIO_CUE_EXTENSIONS.contains(&ext) => Self::Audio,
-            "hlsl" | "hlsli" => Self::Shader,
-            _ => Self::Other,
-        }
-    }
-}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssetInfo {
     pub id: String,
@@ -1898,14 +1868,8 @@ enum LinkSlot {
     },
 }
 fn file_links(root: &Path, path: &str, bytes: &[u8]) -> Result<Vec<FileLink>, String> {
-    match Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        MATERIAL_ASSET_EXTENSION => MaterialAsset::parse(bytes)?
+    match AssetKind::for_path(path) {
+        AssetKind::Material => MaterialAsset::parse(bytes)?
             .textures()
             .map(|(field, target)| {
                 resolve_relative(root, target)?;
@@ -1915,7 +1879,7 @@ fn file_links(root: &Path, path: &str, bytes: &[u8]) -> Result<Vec<FileLink>, St
                 })
             })
             .collect(),
-        "gltf" | "glb" => {
+        AssetKind::Model => {
             let (json, _) = model_json(path, bytes)?;
             let mut links = vec![];
             for collection in ["buffers", "images"] {
@@ -1959,7 +1923,7 @@ fn file_links(root: &Path, path: &str, bytes: &[u8]) -> Result<Vec<FileLink>, St
             }
             Ok(links)
         }
-        "hlsl" | "hlsli" => hlsl_links(
+        AssetKind::Shader => hlsl_links(
             root,
             path,
             std::str::from_utf8(bytes).map_err(|e| e.to_string())?,
