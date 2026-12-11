@@ -12,8 +12,8 @@ use crate::{
 };
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use module_engine_core::{
-    Camera, DebugLine, DebugLineKind, EcsWorld, Frame, PhysicsProvider, SceneSnapshot, Transform,
-    WorldObject, transform_point,
+    CAMERA_PROJECTION, Camera, EcsWorld, Frame, SceneSnapshot, Transform, WorldObject,
+    transform_point,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,14 +60,29 @@ pub struct SceneViewportState {
     rendered_frame: Option<u64>,
     render_count: u64,
     render_failure: Option<String>,
-    physics: PhysicsOverlay,
+    overlay: SceneOverlayState,
+}
+
+/// Read-only world-space lines for the accepted Scene preview. The viewport
+/// owns projection, input, visibility and the per-revision cache.
+pub(crate) trait SceneOverlayProvider: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn label(&self) -> &'static str;
+    fn help(&self) -> &'static str;
+    fn lines(&self, world: &EcsWorld) -> Result<Vec<SceneOverlayLine>, String>;
+}
+
+pub(crate) struct SceneOverlayLine {
+    pub start: [f32; 3],
+    pub end: [f32; 3],
+    pub color: Color32,
 }
 
 #[derive(Default)]
-struct PhysicsOverlay {
-    provider: Option<PhysicsProvider>,
+struct SceneOverlayState {
+    provider: Option<Box<dyn SceneOverlayProvider>>,
     enabled: bool,
-    cached: Option<(u64, Result<Vec<DebugLine>, String>)>,
+    cached: Option<(u64, Result<Vec<SceneOverlayLine>, String>)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -258,7 +273,7 @@ impl Default for SceneViewportState {
             rendered_frame: None,
             render_count: 0,
             render_failure: None,
-            physics: PhysicsOverlay::default(),
+            overlay: SceneOverlayState::default(),
         }
     }
 }
@@ -289,38 +304,33 @@ impl SceneViewportState {
         self.render_count
     }
 
-    pub fn set_physics_provider(&mut self, provider: Option<PhysicsProvider>) {
-        let provider = provider.filter(|provider| provider.debug_draw.is_some());
-        if self.physics.provider.map(|provider| provider.module)
-            != provider.map(|provider| provider.module)
+    pub(crate) fn set_overlay_provider(
+        &mut self,
+        provider: Option<impl SceneOverlayProvider + 'static>,
+    ) {
+        if self.overlay.provider.as_ref().map(|provider| provider.id())
+            != provider.as_ref().map(SceneOverlayProvider::id)
         {
-            self.physics = PhysicsOverlay {
-                provider,
+            self.overlay = SceneOverlayState {
+                provider: provider.map(|value| Box::new(value) as Box<dyn SceneOverlayProvider>),
                 ..Default::default()
             };
         }
     }
 
-    pub fn refresh_physics(&mut self, revision: u64, world: &EcsWorld) {
-        let Some(draw) = self
-            .physics
-            .provider
-            .and_then(|provider| provider.debug_draw)
-        else {
+    pub(crate) fn refresh_overlay(&mut self, revision: u64, world: &EcsWorld) {
+        let Some(provider) = &self.overlay.provider else {
             return;
         };
-        if !self.physics.enabled {
-            self.physics.cached = None;
+        if !self.overlay.enabled {
+            self.overlay.cached = None;
         } else if self
-            .physics
+            .overlay
             .cached
             .as_ref()
             .is_none_or(|(previous, _)| *previous != revision)
         {
-            let lines = draw
-                .lines(world)
-                .map_err(|error| format!("Physics debug draw: {error}"));
-            self.physics.cached = Some((revision, lines));
+            self.overlay.cached = Some((revision, provider.lines(world)));
         }
     }
 
@@ -724,7 +734,7 @@ impl SceneViewportState {
             });
         if image_current
             && self.texture_id().is_some()
-            && let Some((_, Ok(lines))) = &self.physics.cached
+            && let Some((_, Ok(lines))) = &self.overlay.cached
         {
             let camera = self.visible_camera();
             for line in lines {
@@ -732,13 +742,7 @@ impl SceneViewportState {
                     scene_tools::project_point(camera, rect, line.start),
                     scene_tools::project_point(camera, rect, line.end),
                 ) {
-                    let color = match line.kind {
-                        DebugLineKind::Body => Color32::from_rgb(182, 196, 213),
-                        DebugLineKind::Collider => Color32::from_rgb(102, 214, 196),
-                        DebugLineKind::Sensor => Color32::from_rgb(131, 181, 243),
-                        DebugLineKind::Joint => Color32::from_rgb(241, 196, 119),
-                    };
-                    painter.line_segment([start, end], Stroke::new(1.25, color));
+                    painter.line_segment([start, end], Stroke::new(1.25, line.color));
                 }
             }
         }
@@ -833,12 +837,12 @@ impl SceneViewportState {
             FontId::proportional(11.),
             Color32::from_rgb(187, 201, 216),
         );
-        let physics_error = self
-            .physics
+        let overlay_error = self
+            .overlay
             .cached
             .as_ref()
             .and_then(|(_, lines)| lines.as_ref().err());
-        if let Some(error) = self.error.as_ref().or(physics_error) {
+        if let Some(error) = self.error.as_ref().or(overlay_error) {
             painter.text(
                 rect.left_top() + Vec2::splat(9.),
                 egui::Align2::LEFT_TOP,
@@ -984,18 +988,22 @@ impl SceneViewportState {
         });
     }
 
-    fn physics_toggle(&mut self, ui: &mut egui::Ui, enabled: bool) {
+    fn overlay_toggle(&mut self, ui: &mut egui::Ui, enabled: bool) {
+        let Some(provider) = &self.overlay.provider else {
+            return;
+        };
         let response = ui
             .add_enabled(
                 enabled,
-                egui::Button::new("Physics")
-                    .selected(self.physics.enabled)
+                egui::Button::new(provider.label())
+                    .selected(self.overlay.enabled)
                     .min_size(egui::vec2(66., SCENE_TOOL_SIZE)),
             )
-            .on_hover_text("Show or hide authored rigid bodies, colliders, sensors and joints");
-        self.overlay_targets.insert("Physics".into(), response.rect);
+            .on_hover_text(provider.help());
+        self.overlay_targets
+            .insert(provider.label().into(), response.rect);
         if response.clicked() {
-            self.physics.enabled = !self.physics.enabled;
+            self.overlay.enabled = !self.overlay.enabled;
         }
     }
 
@@ -1015,7 +1023,7 @@ impl SceneViewportState {
         let ctx = ui.ctx().clone();
         let editing = ui.is_enabled() && !locked && self.gesture.is_none() && !self.camera_fly;
         let navigation = ui.is_enabled() && self.gesture.is_none() && !self.camera_fly;
-        let can_toggle_physics = navigation && !self.camera_drag;
+        let can_toggle_overlay = navigation && !self.camera_drag;
         let can_frame =
             ui.is_enabled() && selected.is_some() && self.gesture.is_none() && !self.camera_fly;
         let surface = || {
@@ -1062,9 +1070,9 @@ impl SceneViewportState {
                                 ui.separator();
                                 ui.strong("Camera");
                                 ui.add_enabled_ui(navigation, |ui| self.camera_speed_control(ui));
-                                if self.physics.provider.is_some() {
+                                if self.overlay.provider.is_some() {
                                     ui.separator();
-                                    self.physics_toggle(ui, can_toggle_physics);
+                                    self.overlay_toggle(ui, can_toggle_overlay);
                                 }
                                 ui.separator();
                                 if ui
@@ -1111,10 +1119,10 @@ impl SceneViewportState {
         self.overlay_rects.push(rail.response.rect);
         let speed_width = SCENE_SPEED_WIDTH + 2. * CHROME_PAD as f32;
         let snap_width = 2. * SCENE_TOOL_SIZE + CHROME_GAP + 2. * CHROME_PAD as f32;
-        let physics_width = 66. + 2. * CHROME_PAD as f32;
+        let overlay_width = 66. + 2. * CHROME_PAD as f32;
         let mut right_width = 2. * SCENE_GROUP_HEIGHT + speed_width + snap_width + 3. * CHROME_GAP;
-        if self.physics.provider.is_some() {
-            right_width += physics_width + CHROME_GAP;
+        if self.overlay.provider.is_some() {
+            right_width += overlay_width + CHROME_GAP;
         }
         let right =
             egui::Area::new(ui.make_persistent_id(("scene-options", self.presentation_owner)))
@@ -1149,9 +1157,9 @@ impl SceneViewportState {
                             self.overlay_targets.insert("Frame".into(), response.rect);
                             frame |= response.clicked();
                         });
-                        if self.physics.provider.is_some() {
-                            option_group(ui, physics_width, |ui| {
-                                self.physics_toggle(ui, can_toggle_physics);
+                        if self.overlay.provider.is_some() {
+                            option_group(ui, overlay_width, |ui| {
+                                self.overlay_toggle(ui, can_toggle_overlay);
                             });
                         }
                     });
@@ -1366,7 +1374,7 @@ impl SceneViewportState {
                 .sqrt()
                 .max(0.1);
             self.camera.distance =
-                (radius / (55_f32.to_radians() * 0.5).tan() / rect.aspect_ratio().min(1.) * 1.5)
+                (radius / CAMERA_PROJECTION.half_fov_tangent() / rect.aspect_ratio().min(1.) * 1.5)
                     .clamp(0.2, 1000.);
         } else if let Ok(matrices) = scene_tools::object_matrices(objects, id) {
             self.camera.target = std::array::from_fn(|row| matrices.world[row][3]);
@@ -3681,41 +3689,44 @@ mod tests {
         }
     }
 
-    struct FixtureDebugDraw;
-    impl module_engine_core::PhysicsDebugDraw for FixtureDebugDraw {
-        fn lines(&self, world: &EcsWorld) -> Result<Vec<DebugLine>, String> {
+    struct FixtureOverlay;
+
+    impl SceneOverlayProvider for FixtureOverlay {
+        fn id(&self) -> &'static str {
+            "fixture.overlay"
+        }
+        fn label(&self) -> &'static str {
+            "Physics"
+        }
+        fn help(&self) -> &'static str {
+            "Fixture overlay"
+        }
+        fn lines(&self, world: &EcsWorld) -> Result<Vec<SceneOverlayLine>, String> {
             let start = world
                 .object(7)
                 .expect("Authored fixture object")
                 .transform
                 .translation;
-            Ok(vec![DebugLine {
+            Ok(vec![SceneOverlayLine {
                 start,
                 end: [start[0] + 0.5, start[1], start[2]],
-                kind: DebugLineKind::Collider,
+                color: Color32::from_rgb(102, 214, 196),
             }])
         }
     }
 
-    const FIXTURE_PHYSICS: PhysicsProvider = PhysicsProvider {
-        module: "fixture.physics",
-        step_contract: module_engine_core::PHYSICS_STEP_CONTRACT,
-        queries_contract: None,
-        debug_draw: Some(&FixtureDebugDraw),
-    };
-
     #[test]
-    fn physics_overlay_paints_author_preview_lines_only_for_the_current_image() {
+    fn provided_overlay_paints_author_preview_lines_only_for_the_current_image() {
         let authored = objects();
         let world = EcsWorld::from_objects(authored.clone()).unwrap();
         let mut view = SceneViewportState {
             rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(500., 300.))),
             ..Default::default()
         };
-        view.set_physics_provider(Some(FIXTURE_PHYSICS));
-        view.physics.enabled = true;
+        view.set_overlay_provider(Some(FixtureOverlay));
+        view.overlay.enabled = true;
         view.set_render_revision(1);
-        view.refresh_physics(1, &world);
+        view.refresh_overlay(1, &world);
         let ctx = egui::Context::default();
         let draw = |view: &mut SceneViewportState, time, render| {
             let revision = view.render_revision;
@@ -3761,29 +3772,29 @@ mod tests {
         assert!(draw(&mut view, 0.1, true) > 0);
         view.set_render_revision(2);
         assert_eq!(draw(&mut view, 0.2, false), 0);
-        view.refresh_physics(2, &world);
+        view.refresh_overlay(2, &world);
         assert!(draw(&mut view, 0.3, true) > 0);
-        view.physics.enabled = false;
-        view.refresh_physics(2, &world);
+        view.overlay.enabled = false;
+        view.refresh_overlay(2, &world);
         assert_eq!(draw(&mut view, 0.4, true), 0);
     }
 
     #[test]
-    fn physics_toggle_is_available_in_normal_and_compact_scene_without_picking() {
+    fn overlay_toggle_is_available_in_normal_and_compact_scene_without_picking() {
         for width in [800., 240.] {
             let mut harness = OptionsHarness::new(width);
             assert!(!harness.view.overlay_targets.contains_key("Physics"));
-            harness.view.set_physics_provider(Some(FIXTURE_PHYSICS));
+            harness.view.set_overlay_provider(Some(FixtureOverlay));
             harness.draw(vec![]);
             harness.draw(vec![]);
             if width < 400. {
                 harness.click("Compact");
             }
             harness.click("Physics");
-            assert!(harness.view.physics.enabled);
+            assert!(harness.view.overlay.enabled);
             harness.click("Physics");
-            assert!(!harness.view.physics.enabled);
-            harness.view.set_physics_provider(None);
+            assert!(!harness.view.overlay.enabled);
+            harness.view.set_overlay_provider(None::<FixtureOverlay>);
             harness.draw(vec![]);
             assert!(!harness.view.overlay_targets.contains_key("Physics"));
         }

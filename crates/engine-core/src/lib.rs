@@ -112,8 +112,8 @@ pub use registry::{
     PortDescriptor, ScriptMode, WorldMetadata, world_descriptor,
 };
 pub use render::{
-    Camera, Frame, FrameTimings, GpuFrame, GpuPassTiming, GpuTimings, PresentationTarget,
-    RenderStats, render_scene,
+    CAMERA_PROJECTION, Camera, CameraProjection, Frame, FrameTimings, GpuFrame, GpuPassTiming,
+    GpuTimings, PresentationTarget, RenderStats, render_scene,
 };
 pub use render_scene_update::{RenderScene, SceneChange, SceneChangeKind, SceneSync, SceneUpdate};
 pub use runtime::{CommandSource, RenderRoute, Runtime, RuntimeError};
