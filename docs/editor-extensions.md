@@ -134,13 +134,23 @@ and output path, source or artifact identity, enabled features and result.
 | ARPG / Two Arenas | ARPG owns mechanics, schemas and `arpg.presentation`, including projected aim, HUD and capture input. Two Arenas owns its content and encounter tuning. The Editor's `--game-check` provides the game-specific progression and defeat scenarios. |
 | Neutral and Player | The minimal Player CI build checks the dependency graph with `--no-default-features`. For the Editor split, check the normal/build dependency graphs of the generic Editor and a composed build with an omitted game. In that build, open a neutral project with the usual tools, check that the omitted entries are unavailable, and verify that a project requiring the missing contracts is rejected without changing its data. |
 
-On the `full` route, the default Editor enables `arpg`, `puzzle` and `g1`. Build a game-free Editor with `cargo build --locked -p module-engine-editor --no-default-features`. Add `--features g1` to select only Crate Garden. CI builds the game-free Editor and checks its normal and build dependencies.
+The Editor Cargo profile is independent of the Full/Team distribution and the project's selected Engine profile. Build with `cargo build --locked -p module-engine-editor` for `full`. For the other profiles, add `--no-default-features --features <profile>`.
+
+| Cargo profile | Installed project capabilities | Stock games |
+| --- | --- | --- |
+| `full` (default) | Vulkan renderer, audio, preferences storage, Rapier physics, glTF and Bone sway pose solvers, texture baking | ARPG, Puzzle, G1 |
+| `light` | Vulkan renderer, preferences storage and texture baking for Vulkan Player export | None |
+| `authoring-min` | Core authoring and the CPU scene renderer | None |
+
+All profiles use the shared native Vulkan window presenter. The `vulkan` feature installs the project's Vulkan renderer and its passes. The presenter still needs a compatible Vulkan device when the project uses the CPU renderer. Without `texture-bake`, Editor validates and saves source materials and reports a missing capability if the selected renderer requires baked textures for Player export.
+
+The capabilities can be selected individually using `vulkan`, `audio`, `persistence`, `physics`, `animation` and `texture-bake`. Existing `rapier-physics` selections remain valid. The `desktop` feature groups all previous game-free Editor capabilities. Select `--no-default-features --features desktop,g1` to keep these capabilities and add only Crate Garden. CI builds the profiles, audits their normal and build dependency graphs and checks their installed catalogs.
 
 [Editor composition](../crates/editor-composition/src/lib.rs) installs templates and tools in the [authoring registry](../crates/game-ui/src/authoring.rs). File lists the registered templates, and Editor validates and publishes them.
 
 For a stock game, declare its manifest and installation entry points for runtime, presentation and authoring in the owning packages. Add the game row to [`scripts/native-packages.json`](../scripts/native-packages.json) and run `python scripts/ci_native_packages.py`. The generator updates marked `Cargo.toml` regions in Editor, Editor Composition and Player, plus the Rust tables in `editor-composition/src/lib.rs` and `player/src/install.rs`. CI runs the generator with `--check`. When dependencies change, let Cargo update `Cargo.lock` through its normal workflow.
 
-For a game already in the catalog, `cargo build --locked -p module-engine-editor --no-default-features --features module-engine-editor-composition/g1` selects the dependency feature directly. Substitute the feature name after `module-engine-editor-composition/` for another registered game. The stock `--features g1` recipe uses the generated Editor feature. Export uses the same catalog and native metadata to select Player.
+For a game already in the catalog, `cargo build --locked -p module-engine-editor --no-default-features --features desktop,module-engine-editor-composition/g1` selects the dependency feature directly. Substitute the feature name after `module-engine-editor-composition/` for another registered game. The stock `--features desktop,g1` recipe uses the generated Editor feature. Export uses the same catalog and native metadata to select Player.
 
 Both shells use the [presentation dispatcher](../crates/player/src/presentations.rs). G1 and Puzzle supply verification logic, and Two Arenas owns the ARPG progression scenario. The existing Editor CLI commands supply application services and validated inputs.
 

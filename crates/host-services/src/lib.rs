@@ -21,6 +21,12 @@ mod wav;
 pub use audio::{WAV_PLAYBACK_SUPPORTED, install_audio};
 #[cfg(feature = "audio")]
 pub use audio_codec::validate_audio_bytes;
+#[cfg(not(feature = "audio"))]
+pub const WAV_PLAYBACK_SUPPORTED: bool = false;
+#[cfg(not(feature = "audio"))]
+pub fn validate_audio_bytes(_extension: &str, _bytes: &[u8]) -> Result<(), String> {
+    Err("Importing audio requires an Editor built with --features audio".into())
+}
 #[cfg(feature = "persistence")]
 mod persistence;
 #[cfg(feature = "persistence")]

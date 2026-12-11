@@ -14,7 +14,7 @@
     "documentation": "always"
   },
   "profiles": {
-    "feature-subsets": {"steps": ["feature-subsets"], "require_all_steps": true, "scope": "Build and audit isolated Editor and Player native feature subsets. Checks the actual normal/build dependency graphs and selected executables without launching them."},
+    "feature-subsets": {"steps": ["feature-subsets"], "require_all_steps": true, "scope": "Build and audit isolated Editor and Player native feature subsets. Checks the normal/build dependency graphs, runs Editor composition probes and checks neutral project authoring with authoring-min."},
     "module-parity": {"steps": ["r62-gameplay-collisions", "r15-event-replay", "r23-host-vulkan", "mf-post-effect-delivery"], "require_capabilities": true, "scope": "Replay G1 and ARPG collisions and check offscreen Host/Vulkan parity on Windows and Linux. Windows also checks the pinned R1.5 event stream and the reference Game and standalone Player frames."},
     "perf-cpu": {"steps": ["r14-s3-tick-cost", "r19-s3-motion-update-cost", "g1-cpu-timing"], "scope": "Sequential headless Release CPU probes for a fixed S3 tick, S3 motion updates and Crate Garden moves/idle. A single report records timings. Use a paired comparison to decide regressions."},
     "perf-cpu-module-boundary": {"steps": ["module-boundary-tick-cost"], "scope": "Paired headless Release measurements of JSON and typed module data in the same executor with 8, 64 and 512 neutral counter nodes. Records a baseline without a regression verdict."},
@@ -31,7 +31,7 @@
   },
   "legacy_routes": {"performance": {"command": "verify.ps1 -NativeBenchmarks", "scope": "Existing full legacy suite followed by opt-in native benchmarks; not a strict 60 FPS certification. See docs/verification.md for fixture and environment limitations."}},
   "steps": [
-    {"id": "feature-subsets", "kind": "command", "argv": ["{python}", "-B", "scripts/ci_feature_subsets.py", "--target", "{native_host}", "--output", "{output}"], "pinned_rust": true, "timeout": 4500, "purpose": "Build the isolated G1, Puzzle and ARPG Editor/Player, a game-free Editor, and the minimal Player with independent service combinations and the glTF pose provider."},
+    {"id": "feature-subsets", "kind": "command", "argv": ["{python}", "-B", "scripts/ci_feature_subsets.py", "--target", "{native_host}", "--output", "{output}"], "pinned_rust": true, "timeout": 4500, "purpose": "Build isolated single-game Editor/Player, full, light and authoring-min Editor profiles, and minimal Player with independent service combinations and glTF. Inspect actual Editor catalogs and run authoring-min CLI checks."},
     {"id": "clippy", "kind": "command", "argv": ["cargo", "clippy", "--offline", "--locked", "--target", "{native_host}", "--workspace", "--all-targets", "--all-features", "--", "-D", "warnings"], "pinned_rust": true, "timeout": 1200, "purpose": "Reject all Clippy warnings in every workspace target with all additive features on the pinned native toolchain."},
     {"id": "clippy-editor-default", "kind": "command", "argv": ["cargo", "clippy", "--offline", "--locked", "--release", "--target", "{native_host}", "-p", "module-engine-editor", "--bins", "--", "-D", "warnings"], "pinned_rust": true, "timeout": 1200, "purpose": "Reject Clippy warnings in the default Release Editor with verification and bench disabled."},
     {"id": "fmt", "kind": "command", "argv": ["cargo", "fmt", "--all", "--", "--check"], "timeout": 120, "purpose": "Check Rust formatting without rewriting files."},
