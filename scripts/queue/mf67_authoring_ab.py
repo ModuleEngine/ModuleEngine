@@ -14,7 +14,9 @@ SOURCES = (
     "crates/editor/src/editor_benchmark.rs",
     "crates/editor/src/game_ui.rs",
 )
-PROJECT = "game-project.json"
+TEMPLATE = "two-arenas"
+PROJECT = "project.json"
+BINDING = f"{PROJECT}.module-engine-project.json"
 
 
 def git(root, *args):
@@ -101,10 +103,6 @@ def main(base_ref, harness_ref, artifacts):
     harness = git(ROOT, "rev-parse", "--verify", harness_ref).decode().strip()
     run(ROOT, ["git", "worktree", "add", "--detach", str(base), baseline])
     patch_sha = overlay_benchmark(base, harness)
-    run(ROOT, ["git", "diff", "--exit-code", baseline, head, "--", PROJECT, "assets"])
-    fixture = sha(ROOT / PROJECT)
-    if sha(base / PROJECT) != fixture:
-        raise RuntimeError("The paired authored project inputs differ")
     env = os.environ.copy()
     for key in ("EFRAME_SCREENSHOT_TO", "MODULE_ENGINE_UI_SCREENSHOT_TO", "MODULE_ENGINE_RESOURCE_ROOT"):
         env.pop(key, None)
@@ -115,8 +113,21 @@ def main(base_ref, harness_ref, artifacts):
         exe = artifacts / f"{label}-Editor.exe"
         build(root, exe, env)
         executables[label] = exe
+    seed = parent / "mf67-seed"
+    seed.mkdir()
+    run(base, [str(executables["baseline"]), "--new", TEMPLATE, str(seed / PROJECT)], env)
+    # One generated project preserves exact scene asset IDs in both runs. The
+    # original CLI binding is local to the seed. This disposable copy opens as
+    # an unbound project using each executable's verified Full working directory.
+    fixture_root = artifacts / "fixture"
+    shutil.copytree(seed, fixture_root, ignore=shutil.ignore_patterns(BINDING))
+    project = fixture_root / PROJECT
+    fixture_hashes = {p.relative_to(fixture_root).as_posix(): sha(p)
+                      for p in sorted(fixture_root.rglob("*")) if p.is_file()}
     result = dict(baseline=baseline, candidate=head, harness=harness, harness_patch_sha256=patch_sha,
-                  project=PROJECT, project_sha256=fixture, target=TARGET, profile="release",
+                  template=TEMPLATE, project=str(project.relative_to(artifacts)),
+                  project_sha256=fixture_hashes[PROJECT], fixture_sha256=fixture_hashes,
+                  target=TARGET, profile="release",
                   features=["full", "verification"], order=[], trials={},
                   binaries={label: sha(exe) for label, exe in executables.items()},
                   scopes={
@@ -137,7 +148,7 @@ def main(base_ref, harness_ref, artifacts):
             output = artifacts / f"{name}.json"
             root = cases[label]
             run(root, [str(executables[label]), "--editor-authoring-benchmark",
-                       str(root / PROJECT), str(output)],
+                       str(project), str(output)],
                 {**env, "MODULE_ENGINE_DIAGNOSTIC_USER_ROOT": str(personal)})
             data = json.loads(output.read_bytes())
             identity = (data["adapter"], data["objects"], data["selected"], data["mode"])
@@ -145,7 +156,7 @@ def main(base_ref, harness_ref, artifacts):
                 reference = identity
             if identity != reference or data["mode"] != "Immediate" or data["edit_count"] != 60:
                 raise RuntimeError(f"Mismatched presentation, adapter, fixture or edit count in {name}")
-            if sha(root / PROJECT) != fixture or not data["project_file_unchanged"]:
+            if not data["project_file_unchanged"]:
                 raise RuntimeError(f"Source file changed in {name}")
             pair[label] = dict(report=output.name, performance=data["performance"],
                                timings=profile(data), gpu_ms=data["gpu_ms"],
@@ -155,6 +166,10 @@ def main(base_ref, harness_ref, artifacts):
         if any(pair["candidate"]["performance"][key] > count
                for key, count in pair["baseline"]["performance"].items()):
             raise RuntimeError(f"Editor performance counters grew in trial {trial}")
+    after = {p.relative_to(fixture_root).as_posix(): sha(p)
+             for p in sorted(fixture_root.rglob("*")) if p.is_file()}
+    if after != fixture_hashes:
+        raise RuntimeError("A benchmark run changed the paired project input")
     result["adapter"], result["objects"], result["selected"], result["mode"] = reference
     dump(artifacts / "comparison.json", result)
 
