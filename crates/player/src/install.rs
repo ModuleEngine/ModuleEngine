@@ -38,6 +38,7 @@ pub const KNOWN_NATIVE_FEATURES: &[&str] = &[
     "audio",
     "persistence",
     "rapier-physics",
+    "aabb-physics",
     "animation-gltf",
     "animation-solvers",
 ];
@@ -59,6 +60,8 @@ pub(crate) const COMPILED_NATIVE_FEATURES: &[&str] = &[
     "persistence",
     #[cfg(feature = "rapier-physics")]
     "rapier-physics",
+    #[cfg(feature = "aabb-physics")]
+    "aabb-physics",
     #[cfg(feature = "animation-gltf")]
     "animation-gltf",
     #[cfg(feature = "animation-solvers")]
@@ -103,6 +106,8 @@ const NATIVE_INSTALLERS: &[(&str, NativeInstaller)] = &[
     }),
     #[cfg(feature = "rapier-physics")]
     ("rapier-physics", |context, feature| context.install_rapier(feature)),
+    #[cfg(feature = "aabb-physics")]
+    ("aabb-physics", |context, feature| context.install_aabb(feature)),
     #[cfg(feature = "vulkan")]
     ("vulkan", |context, feature| context.install_vulkan(feature)),
     #[cfg(feature = "audio")]
@@ -169,6 +174,11 @@ impl InstallContext<'_> {
         self.install_systems(feature, module_engine_physics_rapier::install)
     }
 
+    #[cfg(feature = "aabb-physics")]
+    fn install_aabb(&mut self, feature: &str) -> Result<(), String> {
+        self.install_systems(feature, module_engine_physics_aabb::install)
+    }
+
     #[cfg(feature = "vulkan")]
     fn install_vulkan(&mut self, feature: &str) -> Result<(), String> {
         self.install_modules(feature, |registry, root| {
@@ -194,7 +204,7 @@ impl InstallContext<'_> {
         )
     }
 
-    #[cfg(feature = "rapier-physics")]
+    #[cfg(any(feature = "rapier-physics", feature = "aabb-physics"))]
     fn install_systems(
         &mut self,
         feature: &str,
