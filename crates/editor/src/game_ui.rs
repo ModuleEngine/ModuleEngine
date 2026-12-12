@@ -6082,7 +6082,7 @@ pub fn update(ctx: &mut ScriptContext) {
             .get_mut("empty")
             .unwrap()
             .objects[0]
-            .overrides
+            .components
             .insert("opaque".into(), json!({ "extra": null }));
         let after = draw(&mut workbench, &changed, 1);
         assert!(!Arc::ptr_eq(&before, &after));
