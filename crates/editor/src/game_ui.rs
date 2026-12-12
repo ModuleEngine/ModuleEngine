@@ -1430,6 +1430,11 @@ impl GameWorkbench {
                 .zip(self.graph_base.as_ref())
                 .is_some_and(|(draft, base)| draft != base)
     }
+    #[cfg(feature = "verification")]
+    pub fn inspector_raw_text(&self) -> &str {
+        &self.advanced
+    }
+
     pub fn has_inspector_drafts(&self) -> bool {
         !self.template_drafts.is_empty()
             || self

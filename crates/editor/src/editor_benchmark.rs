@@ -789,3 +789,240 @@ fn summary(mut values: Vec<f64>) -> Option<TimingSummary> {
         max_ms: values[count - 1],
     })
 }
+
+/// Runs the ordinary stopped Editor with a Graph and an Inspector. The root
+/// window owns the samples. No Game or Scene render producer is loaded.
+pub fn run_authoring(
+    document: GraphDocument,
+    path: PathBuf,
+    distribution: Distribution,
+    output: &Path,
+) -> Result<(), String> {
+    let personal = crate::ui_capture::diagnostic_personal_root()?
+        .ok_or("Authoring benchmark requires an isolated diagnostic user root")?;
+    if !distribution.can_author_engine() || module_engine_player::ui::gui_vsync_requested()? {
+        return Err(
+            "Authoring benchmark requires verified Full and MODULE_ENGINE_GUI_VSYNC=off".into(),
+        );
+    }
+    let scene = document.game.as_ref().ok_or("No authored game")?;
+    let scene_id = scene.entry_scene.clone();
+    let objects = &scene
+        .scenes
+        .get(&scene_id)
+        .ok_or("Entry scene missing")?
+        .objects;
+    let selected = objects
+        .first()
+        .ok_or("Entry scene has no objects")?
+        .object
+        .id;
+    let objects = objects.len();
+    let before = std::fs::read(&path).map_err(|error| error.to_string())?;
+    let outcome = Arc::new(Mutex::new(None));
+    let returned = Arc::clone(&outcome);
+    let viewport = egui::ViewportBuilder::default()
+        .with_title("ModuleEngine / Editor Authoring Benchmark")
+        .with_inner_size([1280., 720.])
+        .with_position([0., 0.]);
+    module_engine_native_ui::run_with_options(
+        distribution.package_root.clone(),
+        viewport,
+        module_engine_native_ui::WindowOptions {
+            require_immediate: true,
+            ..Default::default()
+        },
+        move |ctx, window, bridge| {
+            if !bridge.present_mode.eq_ignore_ascii_case("Immediate") {
+                return Err(format!("Expected Immediate, got {}", bridge.present_mode));
+            }
+            super::configure_style(ctx);
+            let adapter = bridge.adapter.clone();
+            let present = Some(Arc::new(
+                module_engine_player::gpu_presentation::GpuPresentationBridge::window(bridge),
+            ));
+            let mut editor = Editor::new_native_with_diagnostic_personal_root(
+                document,
+                path,
+                distribution,
+                Some(personal),
+                present,
+            );
+            editor.workspace = WorkspaceKind::Project;
+            editor.project_layout = dock::DockLayout::single(EditorType::Inspector);
+            let other = editor.project_layout.split(1, dock::Axis::Horizontal)?;
+            editor.project_layout.choose(other, EditorType::ModuleGraph);
+            editor.project_panes.clear();
+            editor.project_navigation = Default::default();
+            editor.playing = false;
+            editor.personal_dirty = false;
+            editor.personal_save_time = f64::MAX;
+            editor.game_workbench.scene = scene_id;
+            editor.game_workbench.select(Some(selected));
+            let scale = window.scale_factor() as f32;
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                1280. / scale,
+                720. / scale,
+            )));
+            Ok(Box::new(AuthoringBenchmark {
+                editor,
+                selected,
+                objects,
+                adapter,
+                outcome,
+                last_frame: None,
+                previous_present: None,
+                pending: AuthoringSample::default(),
+                frames: 0,
+                edit: 0,
+                samples: Vec::with_capacity(600),
+                error: None,
+                started: Instant::now(),
+            }))
+        },
+    )?;
+    let report = returned
+        .lock()
+        .map_err(|_| "Authoring benchmark result lock poisoned")?
+        .take()
+        .ok_or("Authoring benchmark returned without a report")?;
+    let unchanged = std::fs::read(report.0).map_err(|error| error.to_string())? == before;
+    let mut data = report.1;
+    data["project_file_unchanged"] = unchanged.into();
+    let valid = data["error"].is_null()
+        && unchanged
+        && data["samples"]
+            .as_array()
+            .is_some_and(|samples| samples.len() == 600);
+    let report = serde_json::to_vec_pretty(&data).map_err(|error| error.to_string())?;
+    std::fs::write(output, report).map_err(|error| error.to_string())?;
+    if valid {
+        Ok(())
+    } else {
+        Err("Authoring benchmark did not complete, inspect the JSON report".into())
+    }
+}
+
+#[derive(Clone, Copy, Default, Serialize)]
+struct AuthoringSample {
+    edited: bool,
+    editor_ms: f64,
+    prepare_cpu_ms: f64,
+    paint_cpu_ms: f64,
+    present_cpu_ms: Option<f64>,
+    frame_interval_ms: f64,
+}
+
+type AuthoringOutcome = Arc<Mutex<Option<(PathBuf, serde_json::Value)>>>;
+
+struct AuthoringBenchmark {
+    editor: Editor,
+    selected: u64,
+    objects: usize,
+    adapter: String,
+    outcome: AuthoringOutcome,
+    last_frame: Option<u64>,
+    previous_present: Option<Instant>,
+    pending: AuthoringSample,
+    frames: usize,
+    edit: usize,
+    samples: Vec<AuthoringSample>,
+    error: Option<String>,
+    started: Instant,
+}
+
+impl module_engine_native_ui::NativeApp for AuthoringBenchmark {
+    fn ui(&mut self, ui: &mut egui::Ui, window: &Window) {
+        if self.started.elapsed().as_secs() >= 120 {
+            self.error = Some("Window benchmark timed out".into());
+        }
+        let frame = ui.ctx().cumulative_frame_nr();
+        if self.last_frame != Some(frame) {
+            self.last_frame = Some(frame);
+            self.pending = AuthoringSample::default();
+            if self.frames >= 60 && self.frames < 660 && (self.frames - 60).is_multiple_of(10) {
+                self.edit += 1;
+                self.pending.edited = true;
+                let mut candidate = self.editor.document.clone();
+                let game = candidate.game.as_mut().unwrap();
+                let object = game
+                    .scenes
+                    .get_mut(&self.editor.game_workbench.scene)
+                    .unwrap()
+                    .objects
+                    .iter_mut()
+                    .find(|object| object.object.id == self.selected)
+                    .unwrap();
+                object
+                    .components
+                    .insert("mf67.fixture".into(), serde_json::json!(self.edit));
+                if let Err(error) = self
+                    .editor
+                    .commit_scene_document(candidate, "Benchmark edit")
+                {
+                    self.error = Some(error);
+                }
+            }
+        }
+        let start = Instant::now();
+        self.editor.native_ui(ui, window);
+        self.pending.editor_ms += start.elapsed().as_secs_f64() * 1000.;
+        if self.pending.edited {
+            let raw = serde_json::from_str::<serde_json::Value>(
+                self.editor.game_workbench.inspector_raw_text(),
+            );
+            if !raw.is_ok_and(|raw| {
+                raw["components"]["mf67.fixture"].as_u64() == Some(self.edit as u64)
+            }) {
+                self.error = Some("Inspector did not show the accepted raw value".into());
+            }
+        }
+        if self.samples.len() == 600 || self.error.is_some() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        ui.ctx().request_repaint();
+    }
+
+    fn frame_prepared(&mut self, elapsed: std::time::Duration) {
+        self.pending.prepare_cpu_ms = elapsed.as_secs_f64() * 1000.;
+    }
+
+    fn frame_presented(&mut self, frame: module_engine_native_ui::WindowPresentation) {
+        if frame.present_mode != "Immediate" || frame.pixels != [1280, 720] && self.frames >= 60 {
+            self.error = Some(format!(
+                "Unexpected presentation {} at {:?}",
+                frame.present_mode, frame.pixels
+            ));
+        }
+        if let Some(previous) = self.previous_present.replace(frame.time)
+            && (60..660).contains(&self.frames)
+        {
+            self.pending.paint_cpu_ms = frame.paint_elapsed.as_secs_f64() * 1000.;
+            self.pending.present_cpu_ms = frame
+                .present_elapsed
+                .map(|elapsed| elapsed.as_secs_f64() * 1000.);
+            self.pending.frame_interval_ms =
+                frame.time.duration_since(previous).as_secs_f64() * 1000.;
+            self.samples.push(self.pending);
+        }
+        self.frames += 1;
+    }
+
+    fn on_exit(&mut self) {
+        *self.outcome.lock().unwrap() = Some((
+            PathBuf::from(&self.editor.path),
+            serde_json::json!({
+                "error": self.error,
+                "mode": "Immediate",
+                "adapter": self.adapter,
+                "edit_count": self.edit,
+                "selected": self.selected,
+                "objects": self.objects,
+                "performance": self.editor.game_workbench.performance(),
+                "gpu_ms": null,
+                "gpu_unavailable_reason": "The root painter does not expose Vulkan timestamp queries. Game and Scene rendering are inactive in this workload.",
+                "samples": self.samples,
+            }),
+        ));
+    }
+}
