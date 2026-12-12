@@ -555,6 +555,14 @@
     "artifacts": ["native-dialogs-probe", "probe.sha256", "cargo.jsonl"],
     "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/native-dialogs-wslg.ps1", "-Artifacts", "{artifacts}"]]
   },
+  "mf67-authoring-ab": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "interactive": true,
+    "render": "window",
+    "artifacts": ["authoring/comparison.json", "authoring/baseline-Editor.exe", "authoring/candidate-Editor.exe"],
+    "steps": [["python", "-B", "scripts/queue/mf67_authoring_ab.py", "562181afecc471d63f506096976244e2987d9ac8", "76686ac47f8b47413b9f968bc9c327e932438760", "{artifacts}/authoring"]]
+  },
   "bench-once": {
     "group": "gpu",
     "timeout_seconds": 7200,
