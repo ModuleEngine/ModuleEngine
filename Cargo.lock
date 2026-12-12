@@ -2233,6 +2233,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "module-engine-physics-aabb"
+version = "0.4.0"
+dependencies = [
+ "module-engine-core",
+ "parry3d",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "module-engine-physics-rapier"
 version = "0.4.0"
 dependencies = [
@@ -2256,6 +2266,7 @@ dependencies = [
  "module-engine-host",
  "module-engine-host-services",
  "module-engine-native-ui",
+ "module-engine-physics-aabb",
  "module-engine-physics-rapier",
  "module-engine-project",
  "module-engine-project-puzzle",
