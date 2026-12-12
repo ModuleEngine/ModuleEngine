@@ -387,14 +387,23 @@ pub fn aim_at(camera: Camera, normalized: [f32; 2], aspect: f32) -> [f32; 3] {
 
 /// Install this game's presentation into the application composition.
 pub fn install(registry: &mut module_engine_game_ui::UiRegistry) -> Result<(), String> {
-    registry.register(module_engine_game_ui::UiContribution {
-        id: "arpg.presentation",
-        input: read_input_mode,
-        hud: draw_hud,
-        controls: None,
-        controls_with_status: None,
-        preview_aim: Some(preview_aim),
-        has_input: Some(has_input),
-        capture_input: Some(capture_input),
-    })
+    registry.register_with_benchmark(
+        module_engine_game_ui::UiContribution {
+            id: "arpg.presentation",
+            input: read_input_mode,
+            hud: draw_hud,
+            controls: None,
+            controls_with_status: None,
+            preview_aim: Some(preview_aim),
+            has_input: Some(has_input),
+            capture_input: Some(capture_input),
+        },
+        module_engine_game_ui::BenchmarkDiagnosticKeys {
+            status: "status",
+            playing_status: "Playing",
+            opponents: Some("active_enemies"),
+            player_health: Some("player_health"),
+            reference_opponents: Some(20),
+        },
+    )
 }

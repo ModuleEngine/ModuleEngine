@@ -105,6 +105,7 @@ Windows permissions as its daemon.
 | audio-loopback-wslg | gpu | Linux Kira cue playback and latency on the virtual WSLg RDPSink and its monitor. |
 | native-dialogs | gpu | Open, Save As, folder selection, Import and cancellation with a desktop operator. |
 | native-dialogs-wslg | gpu | The Linux picker sequence on the WSLg desktop with a desktop operator. |
+| mf66-bench-ab | gpu | Five interleaved Release pairs of S1–S5 from the MF‑6.6 base and candidate, measured frame profiling, uncapped S1/S2 via the preset path in both test binaries, VSync off and verified Vulkan Immediate, identical test-instance audio mute, and offscreen R5.2/R5.3/R5.5 controls. Uses the pinned [Sponza inventory](../examples/bench/sponza/manifest.json). |
 | bench-once | gpu | S1–S5 diagnostic pass with benchmark artifacts. Three-run repeatability and acceptance require their own benchmark evidence. |
 | queue-probe | gpu | Short diagnostic for ordering and Windows session evidence. It launches no renderer. |
 

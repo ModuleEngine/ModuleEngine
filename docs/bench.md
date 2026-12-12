@@ -234,6 +234,19 @@ the historical runs.
 
 ## Measurement and repeatability
 
+The Editor scenario registry supplies the names shown by `--bench-scene`
+and dispatches the existing fixtures and controls. Native Editor and Player
+read status, opponent count and health through the active game's registered
+diagnostic keys. Games can omit fields they do not publish. The legacy Player
+reference workload flag still requires the ARPG game's declared twenty-opponent
+load, Playing status and the existing rendering checks.
+
+The R5.2, R5.3 and R5.5 controls read the adapter name substring from
+[`examples/bench/reference-gpu.json`](../examples/bench/reference-gpu.json).
+The file sets the expected adapter and leaves device selection to Vulkan.
+Reports retain `adapter` for the selected device and add `reference_adapter`
+for the expected name. Each control also checks its original renderer capability.
+
 The launcher builds the Editor once in Release with the source-only `bench`
 feature. It records the source inventory and compilers, copies the built binary
 into the series directory, and runs one unscored S1–S5 pass to prewarm shader
