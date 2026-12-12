@@ -194,12 +194,16 @@ impl Editor {
         let (root, _) = self.configure_game_roots();
         let can_select = self.can_author_engine();
         self.game_workbench.set_animation_context(&root, can_select);
-        let mut candidate = self.document.clone();
-        if self.game_workbench.inspector_ui(ui, &mut candidate)
-            && let Err(error) = self.commit_scene_document(candidate, "Scene object changed")
+        if let Some(game) =
+            self.game_workbench
+                .edit_inspector(ui, &self.document, Some(self.document_revision))
         {
-            self.game_workbench.error = Some(error.clone());
-            self.status = error;
+            let mut candidate = self.document.clone();
+            candidate.game = Some(game);
+            if let Err(error) = self.commit_scene_document(candidate, "Scene object changed") {
+                self.game_workbench.error = Some(error.clone());
+                self.status = error;
+            }
         }
         if let Some(error) = &self.game_workbench.error {
             ui.colored_label(egui::Color32::LIGHT_RED, error);
@@ -393,6 +397,7 @@ impl Editor {
                 // the author's document still precedes its independent copy.
                 self.game_workbench.restore_author_candidate(&candidate)?;
                 self.document = candidate;
+                self.advance_document_revision();
             }
         }
         self.history_dirty = self.document != before;
@@ -417,6 +422,7 @@ impl Editor {
         if let Some(before) = self.scene_gesture_before.take() {
             let _ = self.game_workbench.restore_author_candidate(&before);
             self.document = before;
+            self.advance_document_revision();
             self.history_dirty = false;
             self.json_draft = serde_json::to_string_pretty(&self.document).unwrap_or_default();
             self.assets.invalidate_usages();

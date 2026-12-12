@@ -563,6 +563,14 @@
     "artifacts": ["bench/compare.json", "bench/controls/comparison.json"],
     "steps": [["python", "-B", "{tools}/mf66_bench_ab.py", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "{artifacts}/bench"]]
   },
+  "mf67-authoring-ab": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "interactive": true,
+    "render": "window",
+    "artifacts": ["authoring/comparison.json", "authoring/baseline-Editor.exe", "authoring/candidate-Editor.exe"],
+    "steps": [["python", "-B", "scripts/queue/mf67_authoring_ab.py", "707a894b65dd4be91174e85beb28be0d887cf478", "{artifacts}/authoring"]]
+  },
   "bench-once": {
     "group": "gpu",
     "timeout_seconds": 7200,

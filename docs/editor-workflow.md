@@ -189,7 +189,7 @@ Selecting an area type through **Windows** searches for it in the current **Engi
 
 Available types come from installed active modules and the distribution profile. Engine areas and the Engine tab itself are available only to Full with a complete compatible source inventory. Team stays within Project, permitted parameters, and game Rust; New, Save As, and menus do not unfreeze architecture.
 
-**Scene**, **Hierarchy**, **Inspector**, and **Assets** are available in both layouts. Scene/Hierarchy/Inspector share authored-object selection; each Scene retains its own viewing camera. Each Assets retains its own directory and filters. These windows can sit beside Game; authored edits are made after Stop. See [scene-assets.md](scene-assets.md) for details.
+**Scene**, **Hierarchy**, **Inspector**, and **Assets** are available in both layouts. Scene/Hierarchy/Inspector share authored-object selection; each Scene retains its own viewing camera. Each Assets retains its own directory and filters. These windows can sit beside Game; authored edits are made after Stop. See [scene-assets.md](scene-assets.md) for details. Inspector reuses scene resolution and the source values for its drafts while the authored revision, selected scene and object, and Engine root match. Accepted edits, history restores, and project changes refresh the source values. Personal panel changes are compared in memory and written through the existing layout save.
 
 Use the right-hand vector **Area** menu in any area's header, or RMB on its
 border, for **Split horizontally**, **Split vertically**,

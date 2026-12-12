@@ -767,3 +767,9 @@ luminance error and the change in that error between consecutive frames.
 TAA must reduce the latter relative to FXAA in both graphs and stay within
 5% of the FXAA spatial error. The JSON report and the frame pairs retain
 both results and the active pass costs.
+
+## MF-6.7 Editor authoring frames
+
+Submit the Windows queue route `mf67-authoring-ab` for the candidate. It runs the same verification-only probe on the recorded main baseline and the candidate, in Full Release with separate personal roots and one generated copy of the stock Two Arenas template. Both runs open the same document, scene IDs and assets, and the runner checks the fixture hashes again after the pair. The native editor draws Module Graph and Inspector at 1280 × 720 while stopped. Each trial warms 60 presentations, then samples 540 unchanged frames and 60 frames immediately after an in-memory authoring commit. The probe verifies that the raw Inspector source shows each committed value and that project bytes stay unchanged. It requests continuous redraws and requires the Vulkan swapchain to use Immediate presentation.
+
+The report retains existing Workbench counters, raw per-frame data and median, p95, and range per trial. Editor CPU times span the ordinary UI handler. Shell CPU preparation also includes the scripted edit on edit frames. Complete frame intervals use successive root-window presentation observations. The root painter does not expose GPU timestamp measurements here. Scene, Game, Play audio, physical scanout and input latency are outside this workload.
