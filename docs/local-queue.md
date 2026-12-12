@@ -98,6 +98,7 @@ Windows permissions as its daemon.
 | mf-authored-pose-probe | gpu | Offscreen S2 with a saved glTF clip and speed, pose controls, and separate read, pose and skinning timings. |
 | mf-animation-ab | gpu | One-off paired MF-0.3 replay of verified Release binaries. The job records GPU clocks and aggregate background load and keeps both raw series. |
 | mf-animation-window | gpu | Operator verifies animation selection, settings, project reopen and the standalone Player window using the staged bundle for HEAD. |
+| mf67-authoring-ab | gpu | Three paired Full Release Editor trials with Module Graph and Inspector, Immediate presentation, stable selection, and an authored value update every ten frames. Retains both executables, raw samples and the comparison. |
 | window-graph | gpu | Release Player graph probe in a native window with the selected adapter and presentation mode. |
 | mf-post-effect-window | gpu | Operator launches the retained Full bundle through its launcher, chooses B 1.0.0 in the native inspector, saves, and closes the Editor. Uses `outputs/mf-post-effect/<head8>` under the main checkout and verifies the Editor hash and saved gain. |
 | audio-loopback | gpu | Kira cue playback and latency on a quiet default WASAPI output with its loopback capture. |

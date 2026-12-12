@@ -177,6 +177,7 @@ fn run() -> Result<(), String> {
                 | "--g1-check"
                 | "--game-worker-check"
                 | "--editor-benchmark"
+                | "--editor-authoring-benchmark"
                 | "--scene-assets-check"
                 | "--material-check"
                 | "--material-applied-check"
@@ -477,6 +478,15 @@ fn run() -> Result<(), String> {
                     .map_err(|e| e.to_string())?
             );
             return Ok(());
+        }
+        #[cfg(feature = "verification")]
+        Some("--editor-authoring-benchmark") => {
+            let path = PathBuf::from(args.get(1).ok_or("Provide a source project JSON")?);
+            let output = PathBuf::from(args.get(2).ok_or("Provide a new benchmark report path")?);
+            let document = project::read(&path)?;
+            let package = distribution::detect(&path, &document, requested_profile)?;
+            package.validate_document(&document)?;
+            return app::performance::run_authoring(document, path, package, &output);
         }
         #[cfg(feature = "verification")]
         Some("--editor-benchmark") => {

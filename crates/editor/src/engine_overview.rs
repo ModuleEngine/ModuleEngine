@@ -50,6 +50,16 @@ pub(super) struct OverviewPane {
     #[serde(skip)]
     alternatives_open: bool,
 }
+impl PartialEq for OverviewPane {
+    fn eq(&self, other: &Self) -> bool {
+        // alternatives_open belongs to the current UI session.
+        self.selected == other.selected
+            && self.search == other.search
+            && self.owner == other.owner
+            && self.detail_open == other.detail_open
+    }
+}
+
 impl Default for OverviewPane {
     fn default() -> Self {
         Self {

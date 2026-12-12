@@ -150,6 +150,7 @@ pub struct Editor {
     project_panes: BTreeMap<u64, PaneMemory>,
     panel_registry: Vec<panes::ModulePanelRegistration>,
     module_document_instance: u64,
+    document_revision: u64,
     module_tool_states: BTreeMap<String, panes::ModuleToolState>,
     active_object: Option<u64>,
     authored_object_ids: std::collections::BTreeSet<u64>,
@@ -578,6 +579,7 @@ impl Editor {
             project_panes: BTreeMap::new(),
             panel_registry: vec![],
             module_document_instance: panes::next_tool_identity(),
+            document_revision: 0,
             module_tool_states: BTreeMap::new(),
             active_object: Some(1),
             authored_object_ids: std::collections::BTreeSet::new(),
@@ -778,6 +780,7 @@ impl Editor {
             self.playing = false;
         }
         self.document = document;
+        self.advance_document_revision();
         if self.can_author_engine() {
             self.policy_baseline = self.document.clone();
         }
@@ -1060,7 +1063,15 @@ impl Editor {
         descend(&mut self.document.root, &self.graph_path)
     }
 
+    fn advance_document_revision(&mut self) {
+        self.document_revision = self
+            .document_revision
+            .checked_add(1)
+            .expect("Editor document revision exhausted");
+    }
+
     fn changed(&mut self, rebuild: bool) {
+        self.advance_document_revision();
         self.overview.invalidate(self.last_tick);
         self.game_workbench
             .reconcile_template_drafts(self.document.game.as_ref());
@@ -1498,6 +1509,7 @@ impl Editor {
                 self.distribution = Some(distribution);
                 self.policy_baseline = document.clone();
                 self.document = document;
+                self.advance_document_revision();
                 self.source_files = Ok(source_files);
                 self.scene_source_ui = Default::default();
                 self.load_personal_layouts();
