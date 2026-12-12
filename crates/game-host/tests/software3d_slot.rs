@@ -199,7 +199,7 @@ fn software3d_slot_rejects_edited_pass_and_preserves_the_accepted_frame() {
     let error = host.sync_document(&candidate).unwrap_err();
 
     assert!(
-        error.contains("rasterizer") && error.contains("unsupported"),
+        error.contains("render.rasterize") && error.contains("unsupported"),
         "{error}"
     );
     assert_eq!(host.accepted_document(), &document);
