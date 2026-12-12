@@ -926,6 +926,12 @@ impl module_engine_native_ui::NativeApp for AuthoringBenchmark {
         if self.started.elapsed().as_secs() >= 120 {
             self.error = Some("Window benchmark timed out".into());
         }
+        if self.samples.len() == 600 || self.error.is_some() {
+            // The probe owns its disposable project and never saves its edits.
+            // Leave the Editor out of the close frames so its save prompt stays idle.
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         let frame = ui.ctx().cumulative_frame_nr();
         if self.last_frame != Some(frame) {
             self.last_frame = Some(frame);
@@ -957,7 +963,7 @@ impl module_engine_native_ui::NativeApp for AuthoringBenchmark {
         let start = Instant::now();
         self.editor.native_ui(ui, window);
         self.pending.editor_ms += start.elapsed().as_secs_f64() * 1000.;
-        if self.pending.edited {
+        if self.pending.edited && self.error.is_none() {
             let raw = serde_json::from_str::<serde_json::Value>(
                 self.editor.game_workbench.inspector_raw_text(),
             );
@@ -967,9 +973,6 @@ impl module_engine_native_ui::NativeApp for AuthoringBenchmark {
                 self.error = Some("Inspector did not show the accepted raw value".into());
             }
         }
-        if self.samples.len() == 600 || self.error.is_some() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-        }
         ui.ctx().request_repaint();
     }
 
@@ -978,7 +981,7 @@ impl module_engine_native_ui::NativeApp for AuthoringBenchmark {
     }
 
     fn frame_presented(&mut self, frame: module_engine_native_ui::WindowPresentation) {
-        if frame.present_mode != "Immediate" || frame.pixels != [1280, 720] && self.frames >= 60 {
+        if frame.present_mode != "Immediate" || (self.frames >= 60 && frame.pixels != [1280, 720]) {
             self.error = Some(format!(
                 "Unexpected presentation {} at {:?}",
                 frame.present_mode, frame.pixels
