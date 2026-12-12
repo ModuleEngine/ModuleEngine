@@ -10,6 +10,7 @@ const EDGE_THRESHOLD: f32 = 0.05;
 const EXPOSURE: [f32; 3] = [1.4, 1. / 60., 400.];
 
 pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
+    let reference_gpu = super::ReferenceGpu::load(root)?;
     let mut fixture = Fixture::load("S4", root)?;
     fixture.scene.lights = s4_lights(&fixture)?;
     let configs = [
@@ -42,14 +43,12 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
         let render = || -> Result<VulkanRenderer, String> {
             let mut renderer =
                 VulkanRenderer::new_at(root.to_owned()).map_err(|err| err.to_string())?;
-            if !renderer.device_name().contains("RTX 4080 SUPER")
-                || !renderer.capabilities().clustered_resident_scene
-            {
-                return Err(format!(
-                    "R5.5 S4 requires the reference discrete GPU and resident lighting; selected {}",
-                    renderer.device_name()
-                ));
-            }
+            reference_gpu.require(
+                "R5.5",
+                renderer.device_name(),
+                renderer.capabilities().clustered_resident_scene,
+                "resident lighting",
+            )?;
             renderer.set_detailed_stats(false);
             renderer.set_frame_profiling(true);
             Ok(renderer)
@@ -181,7 +180,7 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
     write(
         &output.join("temporal-report.json"),
         &json!({
-            "schema_version":2,"scene":"S4","fixture":fixture.inventory,"adapter":adapter,
+            "schema_version":2,"scene":"S4","fixture":fixture.inventory,"reference_adapter":reference_gpu.adapter,"adapter":adapter,
             "status":if passed {"passed"} else {"over_error_budget"},
             "resolution":SIZE,"spatial_reference_resolution":[2 * SIZE[0], 2 * SIZE[1]],
             "lights":fixture.scene.lights.len(),"warmup_frames":WARMUP,"scored_frames":FRAMES,

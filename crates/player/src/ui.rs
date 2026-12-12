@@ -931,6 +931,7 @@ impl Player {
                                     .and_then(|frame| frame.timings.clone());
                             }
                             let pixels_per_point = ui.ctx().pixels_per_point();
+                            let diagnostics = crate::presentations::benchmark_diagnostics(snapshot);
                             sample = Some(NativeFrameSample {
                                 started: now,
                                 callback_period_ms: 0.,
@@ -967,18 +968,9 @@ impl Player {
                                     (rect.height() * pixels_per_point).round() as u32,
                                 ],
                                 pixels_per_point,
-                                enemies: snapshot
-                                    .game_diagnostics
-                                    .get("active_enemies")
-                                    .and_then(serde_json::Value::as_u64)
-                                    .unwrap_or_default()
-                                    as usize,
-                                game_status: snapshot
-                                    .game_diagnostics
-                                    .get("status")
-                                    .and_then(serde_json::Value::as_str)
-                                    .unwrap_or_default()
-                                    .to_owned(),
+                                enemies: diagnostics.opponents.unwrap_or_default(),
+                                game_status: diagnostics.status.unwrap_or_default().to_owned(),
+                                reference_workload: diagnostics.reference_workload,
                                 render_success: snapshot.frame.is_some()
                                     && snapshot.render_error.is_none(),
                                 focused: ui.input(|i| i.focused),
@@ -1209,6 +1201,7 @@ struct NativeFrameSample {
     pixels_per_point: f32,
     enemies: usize,
     game_status: String,
+    reference_workload: bool,
     render_success: bool,
     focused: bool,
     window_visible: Option<bool>,
@@ -1596,8 +1589,7 @@ impl NativeBenchmark {
             });
         let workload_met = complete
             && self.samples.iter().all(|s| {
-                s.enemies == 20
-                    && s.game_status == "Playing"
+                s.reference_workload
                     && s.render_success
                     && !s.had_error
                     && s.window_visible != Some(false)
@@ -1620,9 +1612,10 @@ impl NativeBenchmark {
             && error.is_none()
             && timing_data_valid;
         let diagnostics = snapshot.map(|snapshot| &snapshot.game_diagnostics);
-        let player_health = diagnostics
-            .and_then(|value| value.get("player_health"))
-            .cloned();
+        let benchmark_diagnostics = snapshot.map(crate::presentations::benchmark_diagnostics);
+        let player_health = benchmark_diagnostics
+            .as_ref()
+            .and_then(|view| view.player_health);
         let mut report = serde_json::json!({
             "schema_version":4,
             "kind":"native-player-window",
@@ -1729,7 +1722,7 @@ impl NativeBenchmark {
             "presentation_pacing": if self.uncapped { "uncapped" } else { "scheduled" },
             "native_vsync_requested":!self.uncapped && gui_vsync_requested().unwrap_or(true),"model_paths":self.model_paths,"world_kind":snapshot.map(|s|format!("{:?}",s.world_kind)),
             "enemy_count_min":self.samples.iter().map(|s|s.enemies).min(),"enemy_count_max":self.samples.iter().map(|s|s.enemies).max(),
-            "game_status_final":diagnostics.and_then(|value|value.get("status")),"player_health_final":player_health,
+            "game_status_final":benchmark_diagnostics.as_ref().and_then(|view| view.status),"player_health_final":player_health,
             "game_diagnostics_final":diagnostics,
             "service_diagnostics_final":snapshot.map(|snapshot|&snapshot.service_diagnostics),
             "game_status_samples":self.samples.iter().map(|s|s.game_status.as_str()).collect::<Vec<_>>(),
@@ -2081,6 +2074,7 @@ mod timing_tests {
             pixels_per_point: 1.,
             enemies: 20,
             game_status: "Playing".into(),
+            reference_workload: true,
             render_success: true,
             focused: true,
             window_visible: Some(true),

@@ -20,6 +20,43 @@ fn installed() -> &'static UiRegistry {
     })
 }
 
+/// Read a snapshot through the diagnostic keys of its active game source.
+#[derive(Default)]
+pub struct BenchmarkDiagnostics<'a> {
+    pub status: Option<&'a str>,
+    pub opponents: Option<usize>,
+    pub player_health: Option<&'a serde_json::Value>,
+    pub playing: bool,
+    pub reference_workload: bool,
+}
+
+pub fn benchmark_diagnostics(
+    snapshot: &module_engine_host::game_worker::GameSnapshot,
+) -> BenchmarkDiagnostics<'_> {
+    let id = snapshot.presentation_ids.first().map(String::as_str);
+    let Some(keys) = installed().benchmark_diagnostics(id) else {
+        return BenchmarkDiagnostics::default();
+    };
+    let values = &snapshot.game_diagnostics;
+    let status = values.get(keys.status).and_then(serde_json::Value::as_str);
+    let opponents = keys
+        .opponents
+        .and_then(|key| values.get(key))
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|count| usize::try_from(count).ok());
+    let playing = status == Some(keys.playing_status);
+    BenchmarkDiagnostics {
+        status,
+        opponents,
+        player_health: keys.player_health.and_then(|key| values.get(key)),
+        playing,
+        reference_workload: playing
+            && keys
+                .reference_opponents
+                .is_some_and(|expected| opponents == Some(expected)),
+    }
+}
+
 /// Status-aware UI owns application shortcuts (for example Escape to pause).
 /// Legacy presentations retain the application's historical Escape-to-close.
 pub fn source_owns_window_controls(id: Option<&str>) -> bool {

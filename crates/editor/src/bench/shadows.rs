@@ -176,6 +176,7 @@ fn measure(
 }
 
 pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
+    let reference_gpu = super::ReferenceGpu::load(root)?;
     let mut fixture = Fixture::load("S4", root)?;
     let mut baseline_lights = lighting::s4_lights(&fixture)?;
     baseline_lights.push(SceneLight {
@@ -255,14 +256,12 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
         let mut candidate_renderer =
             VulkanRenderer::new_at(root.to_owned()).map_err(|e| e.to_string())?;
         for renderer in [&mut control_renderer, &mut candidate_renderer] {
-            if !renderer.device_name().contains(lighting::REFERENCE_ADAPTER)
-                || !renderer.capabilities().shadowed_resident_scene
-            {
-                return Err(format!(
-                    "R5.3 requires RTX 4080 SUPER resident rendering, selected {}",
-                    renderer.device_name()
-                ));
-            }
+            reference_gpu.require(
+                "R5.3",
+                renderer.device_name(),
+                renderer.capabilities().shadowed_resident_scene,
+                "resident shadow rendering",
+            )?;
             adapter = renderer.device_name().to_owned();
             renderer.set_detailed_stats(false);
             renderer.set_frame_profiling(true);
@@ -389,7 +388,7 @@ pub(super) fn run(root: &Path, output: &Path) -> Result<(), String> {
         &output.join("shadows-report.json"),
         &json!({
             "status":if passed {"passed"} else {"over_budget"},
-            "schema_version":1,"adapter":adapter,"resolution":SIZE,"fixture":fixture.inventory,
+            "schema_version":1,"reference_adapter":reference_gpu.adapter,"adapter":adapter,"resolution":SIZE,"fixture":fixture.inventory,
             "camera":fixture.camera,"shadowed_point":SHADOWED_POINT,"spot":baseline_lights.last(),
             "sun_cascades":4,"atlas_views":EXPECTED_VIEWS,"budget_p95_ms":BUDGET_MS,
             "warmup_pairs":WARMUP,"pairs_per_mode":SAMPLES,"graphs":results,
