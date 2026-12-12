@@ -2,6 +2,7 @@ from pathlib import Path
 import hashlib
 import json
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -35,15 +36,24 @@ def dump(path, value):
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
 
 
-def run(root, args, env=None):
+def run(root, args, env=None, timeout=None):
     print(f"{root}: {subprocess.list2cmdline(args)}", flush=True)
-    subprocess.run(args, cwd=root, env=env, check=True)
+    subprocess.run(args, cwd=root, env=env, timeout=timeout, check=True)
 
 
-def overlay_benchmark(base, harness):
-    patch = git(ROOT, "diff", f"{harness}^", harness, "--", *SOURCES)
-    if patch.count(b"diff --git ") != len(SOURCES):
-        raise RuntimeError("Expected only the three shared harness source patches")
+def overlay_benchmark(base, baseline):
+    patch = git(ROOT, "diff", baseline, "HEAD", "--", *SOURCES[:2])
+    if patch.count(b"diff --git ") != 2:
+        raise RuntimeError("Expected the benchmark dispatch and harness source patches")
+    # Only the verification readout belongs on the comparison side. Keep the
+    # baseline's ordinary Inspector code at the recorded main revision.
+    game_ui = git(ROOT, "diff", baseline, "HEAD", "--", SOURCES[2])
+    header, *hunks = re.split(rb"(?m)(?=^@@ )", game_ui)
+    readout, = [hunk for hunk in hunks if b"pub fn inspector_raw_text(" in hunk]
+    lines = readout.splitlines()[1:]
+    if any(line.startswith(b"-") for line in lines) or sum(line.startswith(b"+") for line in lines) != 5:
+        raise RuntimeError("Unexpected production changes in the benchmark readout patch")
+    patch += header + readout
     subprocess.run(["git", "-C", str(base), "apply", "--check", "-"], input=patch, check=True)
     subprocess.run(["git", "-C", str(base), "apply", "-"], input=patch, check=True)
     # Preserve the real Full check on the comparison worktree.
@@ -91,7 +101,7 @@ def profile(data):
     return result
 
 
-def main(base_ref, harness_ref, artifacts):
+def main(base_ref, artifacts):
     artifacts.mkdir(parents=True, exist_ok=False)
     parent = ROOT / ".work"
     parent.mkdir(exist_ok=True)
@@ -100,9 +110,8 @@ def main(base_ref, harness_ref, artifacts):
     baseline = git(ROOT, "rev-parse", "--verify", base_ref).decode().strip()
     if git(ROOT, "merge-base", baseline, head).decode().strip() != baseline:
         raise RuntimeError("Expected the actual main base in the candidate ancestry")
-    harness = git(ROOT, "rev-parse", "--verify", harness_ref).decode().strip()
     run(ROOT, ["git", "worktree", "add", "--detach", str(base), baseline])
-    patch_sha = overlay_benchmark(base, harness)
+    patch_sha = overlay_benchmark(base, baseline)
     env = os.environ.copy()
     for key in ("EFRAME_SCREENSHOT_TO", "MODULE_ENGINE_UI_SCREENSHOT_TO", "MODULE_ENGINE_RESOURCE_ROOT"):
         env.pop(key, None)
@@ -124,7 +133,7 @@ def main(base_ref, harness_ref, artifacts):
     project = fixture_root / PROJECT
     fixture_hashes = {p.relative_to(fixture_root).as_posix(): sha(p)
                       for p in sorted(fixture_root.rglob("*")) if p.is_file()}
-    result = dict(baseline=baseline, candidate=head, harness=harness, harness_patch_sha256=patch_sha,
+    result = dict(baseline=baseline, candidate=head, harness_patch_sha256=patch_sha,
                   template=TEMPLATE, project=str(project.relative_to(artifacts)),
                   project_sha256=fixture_hashes[PROJECT], fixture_sha256=fixture_hashes,
                   target=TARGET, profile="release",
@@ -149,7 +158,7 @@ def main(base_ref, harness_ref, artifacts):
             root = cases[label]
             run(root, [str(executables[label]), "--editor-authoring-benchmark",
                        str(project), str(output)],
-                {**env, "MODULE_ENGINE_DIAGNOSTIC_USER_ROOT": str(personal)})
+                {**env, "MODULE_ENGINE_DIAGNOSTIC_USER_ROOT": str(personal)}, timeout=180)
             data = json.loads(output.read_bytes())
             identity = (data["adapter"], data["objects"], data["selected"], data["mode"])
             if reference is None:
@@ -175,4 +184,4 @@ def main(base_ref, harness_ref, artifacts):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2], Path(sys.argv[3]).resolve())
+    main(sys.argv[1], Path(sys.argv[2]).resolve())
