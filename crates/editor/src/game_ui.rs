@@ -32,6 +32,86 @@ use std::{
     sync::{Arc, mpsc},
     time::Duration,
 };
+struct InspectorSource {
+    activity: CompositionActivity,
+    manifest: module_engine_project::AssetManifest,
+    resolved: Vec<GameEntity>,
+    draft_schemas: BTreeMap<String, Value>,
+    raw: Option<String>,
+}
+
+impl InspectorSource {
+    fn prepare(
+        ui: &mut egui::Ui,
+        document: &GraphDocument,
+        game: &GameProject,
+        composition: &CompositionContext,
+        scene: &str,
+        selected: Option<u64>,
+    ) -> Result<Self, String> {
+        let mut show_error = |error: String| {
+            ui.colored_label(Color32::LIGHT_RED, &error);
+            error
+        };
+        let activity = composition.activity(document).map_err(&mut show_error)?;
+        let manifest = module_engine_project::AssetManifest::from_value(&document.asset_manifest)?;
+        let asset_paths = manifest.asset_paths();
+        let validation = ComponentValidationContext {
+            scenes: &game.scenes,
+            modules: &activity.modules,
+            asset_paths: Some(&asset_paths),
+            active_components: Some(&activity.components),
+        };
+        let resolved = game
+            .resolve_scene_with_context(scene, &composition.systems, &validation)
+            .map_err(show_error)?;
+        let schemas = composition.systems.components();
+        let raw = selected
+            .and_then(|id| {
+                game.scenes[scene]
+                    .objects
+                    .iter()
+                    .find(|object| object.object.id == id)
+            })
+            .map(|object| {
+                serde_json::to_string_pretty(&json!({
+                    "components": object.components,
+                    "overrides": object.overrides,
+                    "references": object.references,
+                }))
+                .unwrap_or_default()
+            });
+        let draft_schemas = if raw.is_some() {
+            activity
+                .components
+                .iter()
+                .filter_map(|name| {
+                    schemas
+                        .schema(name)
+                        .map(|schema| (name.clone(), serde_json::to_value(schema).unwrap()))
+                })
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
+        Ok(Self {
+            activity,
+            manifest,
+            resolved,
+            draft_schemas,
+            raw,
+        })
+    }
+}
+
+struct InspectorCache {
+    revision: u64,
+    backend: PathBuf,
+    scene: String,
+    selected: Option<u64>,
+    prepared: Arc<(CompositionContext, InspectorSource)>,
+}
+
 struct HostPreparation {
     document: GraphDocument,
     context: PreparationContext,
@@ -212,6 +292,7 @@ pub struct GameWorkbench {
     animation_models: Option<(PathBuf, module_engine_content::ContentLibrary)>,
     animation_selection_enabled: bool,
     inspector_drafts: inspector_drafts::InspectorDrafts,
+    inspector_cache: Option<InspectorCache>,
     advanced: String,
     template_drafts: BTreeMap<String, TemplateDraft>,
     template_name: String,
@@ -310,6 +391,7 @@ impl GameWorkbench {
             animation_models: None,
             animation_selection_enabled: false,
             inspector_drafts: Default::default(),
+            inspector_cache: None,
             advanced: String::new(),
             template_drafts: BTreeMap::new(),
             template_name: String::new(),
@@ -2229,74 +2311,129 @@ impl GameWorkbench {
             Duration::from_millis(250)
         });
     }
+    #[cfg(any(test, feature = "verification"))]
     pub fn inspector_ui(&mut self, ui: &mut egui::Ui, document: &mut GraphDocument) -> bool {
-        if document.game.is_none() {
-            ui.label("No authored scene");
-            return false;
+        if let Some(game) = self.edit_inspector(ui, document, None) {
+            document.game = Some(game);
+            return true;
         }
-        let composition = match crate::host::composition_at(
-            self.backend_root.as_deref().unwrap_or(Path::new(".")),
-        ) {
-            Ok(composition) => composition,
-            Err(error) => {
-                ui.colored_label(Color32::LIGHT_RED, &error);
-                self.error = Some(error);
-                return false;
+        false
+    }
+
+    pub fn edit_inspector(
+        &mut self,
+        ui: &mut egui::Ui,
+        document: &GraphDocument,
+        revision: Option<u64>,
+    ) -> Option<GameProject> {
+        let Some(game) = document.game.as_ref() else {
+            ui.label("No authored scene");
+            return None;
+        };
+        self.normalize_selection(game);
+        let backend = self.backend_root.as_deref().unwrap_or(Path::new("."));
+        let prepared = match &self.inspector_cache {
+            Some(cache)
+                if revision == Some(cache.revision)
+                    && backend == cache.backend
+                    && self.scene == cache.scene
+                    && self.selected == cache.selected =>
+            {
+                Arc::clone(&cache.prepared)
+            }
+            _ => {
+                let composition = match crate::host::composition_at(backend) {
+                    Ok(composition) => composition,
+                    Err(error) => {
+                        ui.colored_label(Color32::LIGHT_RED, &error);
+                        self.error = Some(error);
+                        return None;
+                    }
+                };
+                let source = match InspectorSource::prepare(
+                    ui,
+                    document,
+                    game,
+                    &composition,
+                    &self.scene,
+                    self.selected,
+                ) {
+                    Ok(source) => source,
+                    Err(error) => {
+                        self.error = Some(error);
+                        return None;
+                    }
+                };
+                let prepared = Arc::new((composition, source));
+                self.inspector_cache = revision.map(|revision| InspectorCache {
+                    revision,
+                    backend: backend.to_path_buf(),
+                    scene: self.scene.clone(),
+                    selected: self.selected,
+                    prepared: Arc::clone(&prepared),
+                });
+                prepared
             }
         };
-        self.inspector_ui_with_composition(ui, document, &composition)
+        let (composition, source) = &*prepared;
+        self.draw_inspector(ui, game, composition, source)
     }
+
+    #[cfg(test)]
     fn inspector_ui_with_composition(
         &mut self,
         ui: &mut egui::Ui,
         document: &mut GraphDocument,
         composition: &CompositionContext,
     ) -> bool {
-        let Some(original) = document.game.clone() else {
+        let Some(game) = document.game.as_ref() else {
             ui.label("No authored scene");
             return false;
         };
-        let mut game = original.clone();
-        self.normalize_selection(&game);
-        let activity = match composition.activity(document) {
-            Ok(activity) => activity,
+        self.normalize_selection(game);
+        let source = match InspectorSource::prepare(
+            ui,
+            document,
+            game,
+            composition,
+            &self.scene,
+            self.selected,
+        ) {
+            Ok(source) => source,
             Err(error) => {
-                ui.colored_label(Color32::LIGHT_RED, &error);
                 self.error = Some(error);
                 return false;
             }
         };
+        if let Some(game) = self.draw_inspector(ui, game, composition, &source) {
+            document.game = Some(game);
+            return true;
+        }
+        false
+    }
+
+    fn draw_inspector(
+        &mut self,
+        ui: &mut egui::Ui,
+        original: &GameProject,
+        composition: &CompositionContext,
+        source: &InspectorSource,
+    ) -> Option<GameProject> {
+        let mut game = original.clone();
+        let InspectorSource {
+            activity,
+            manifest,
+            resolved,
+            draft_schemas,
+            raw,
+        } = source;
         let active = &activity.components;
         let schemas = composition.systems.components();
-        let manifest =
-            match module_engine_project::AssetManifest::from_value(&document.asset_manifest) {
-                Ok(manifest) => manifest,
-                Err(error) => {
-                    self.error = Some(error);
-                    return false;
-                }
-            };
-        let asset_paths = manifest.asset_paths();
-        let validation = ComponentValidationContext {
-            scenes: &game.scenes,
-            modules: &activity.modules,
-            asset_paths: Some(&asset_paths),
-            active_components: Some(&activity.components),
-        };
-        let resolved =
-            match game.resolve_scene_with_context(&self.scene, &composition.systems, &validation) {
-                Ok(resolved) => resolved,
-                Err(error) => {
-                    ui.colored_label(Color32::LIGHT_RED, &error);
-                    self.error = Some(error);
-                    return false;
-                }
-            };
         let fields = ComponentEditorContext {
             modules: &activity.modules,
             components: &activity.components,
-            entities: &resolved,
-            manifest: &manifest,
+            entities: resolved,
+            manifest,
         };
         let pending = self.has_inspector_drafts();
         ui.add_sized(
@@ -2328,9 +2465,7 @@ impl GameWorkbench {
                 let object=game.scenes.get_mut(&self.scene).unwrap().objects.iter_mut().find(|object|object.object.id==id).unwrap();
                 let prefab=object.prefab.as_ref().and_then(|name|templates.get(name));
                 let draft_base=entity.components.clone();
-                let draft_schemas=active.iter().filter_map(|name|schemas.schema(name).map(|schema|(name.clone(),serde_json::to_value(schema).unwrap()))).collect();
-                let raw=serde_json::to_string_pretty(&json!({"components":object.components,"overrides":object.overrides,"references":object.references})).unwrap_or_default();
-                self.inspector_drafts.activate((self.scene.clone(),id),draft_base,draft_schemas,raw,&mut self.component_drafts,&mut self.advanced);
+                self.inspector_drafts.activate((self.scene.clone(),id),draft_base,draft_schemas.clone(),raw.clone().unwrap_or_default(),&mut self.component_drafts,&mut self.advanced);
                 ui.add_enabled_ui(!self.play_session,|ui|{
                     ui.label(egui::RichText::new(hierarchy_ui::object_label(object)).size(20.).strong());
                     ui.small(object.prefab.as_deref().map_or("Local object".into(),|name|format!("Linked template: {name}")));
@@ -2388,8 +2523,8 @@ impl GameWorkbench {
                         if ui.add_enabled(!self.inspector_drafts.raw_conflict(),egui::Button::new("Apply raw JSON")).clicked(){match apply_raw_object(object,&self.advanced){Ok(())=>{self.inspector_drafts.accept_raw(&self.advanced);},Err(error)=>self.error=Some(error)}}
                     });
                 });
-                if active.contains("mesh")||active.contains("material"){self.asset_ui(ui,&manifest,object,prefab,!self.play_session);}
-                if active.contains("mesh"){self.animation_ui(ui,&manifest,object,prefab,&composition.animation);}
+                if active.contains("mesh")||active.contains("material"){self.asset_ui(ui,manifest,object,prefab,!self.play_session);}
+                if active.contains("mesh"){self.animation_ui(ui,manifest,object,prefab,&composition.animation);}
                 ui.add_enabled_ui(!self.play_session,|ui|{ui.horizontal_wrapped(|ui|{ui.label("New linked template");ui.text_edit_singleline(&mut self.template_name);});});
                 if ui.add_enabled(!self.play_session,egui::Button::new("Create template from selected")).clicked(){match create_template(&mut game,&self.scene,&entity,&self.template_name){Ok(_)=>self.template_name.clear(),Err(error)=>self.error=Some(error)}}
                 let template_name=game.scenes[&self.scene].objects.iter().find(|object|object.object.id==id).and_then(|object|object.prefab.clone());
@@ -2398,12 +2533,7 @@ impl GameWorkbench {
                 }
             }
         });
-        if game != original {
-            document.game = Some(game);
-            true
-        } else {
-            false
-        }
+        (game != *original).then_some(game)
     }
 
     fn linked_template_ui(
@@ -5913,6 +6043,64 @@ pub fn update(ctx: &mut ScriptContext) {
             },
         });
         document
+    }
+
+    #[test]
+    fn inspector_cache_reuses_source_and_reconciles_changed_authoring() {
+        let root = crate::project::source_root();
+        let mut document = crate::source_modules::tests::document();
+        let mut workbench = GameWorkbench::default();
+        workbench.set_engine_context(None, &root);
+        workbench.scene = "empty".into();
+        let id = document.game.as_ref().unwrap().scenes["empty"].objects[0]
+            .object
+            .id;
+        workbench.select(Some(id));
+        let ctx = egui::Context::default();
+        let draw = |workbench: &mut GameWorkbench, document: &GraphDocument, revision| {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    assert!(
+                        workbench
+                            .edit_inspector(ui, document, Some(revision))
+                            .is_none()
+                    );
+                });
+            });
+            Arc::clone(&workbench.inspector_cache.as_ref().unwrap().prepared)
+        };
+        let before = draw(&mut workbench, &document, 0);
+        assert!(Arc::ptr_eq(&before, &draw(&mut workbench, &document, 0)));
+        workbench.advanced.push(' ');
+        let draft = workbench.advanced.clone();
+        let mut changed = document.clone();
+        changed
+            .game
+            .as_mut()
+            .unwrap()
+            .scenes
+            .get_mut("empty")
+            .unwrap()
+            .objects[0]
+            .overrides
+            .insert("opaque".into(), json!({ "extra": null }));
+        let after = draw(&mut workbench, &changed, 1);
+        assert!(!Arc::ptr_eq(&before, &after));
+        assert_eq!(workbench.advanced, draft);
+        assert!(workbench.inspector_drafts.raw_conflict());
+        workbench.discard_inspector_drafts();
+        assert!(Arc::ptr_eq(&after, &draw(&mut workbench, &changed, 1)));
+        assert!(workbench.advanced.contains("opaque"));
+
+        // The same scene and object IDs can survive Undo or a project change.
+        std::mem::swap(&mut document, &mut changed);
+        draw(&mut workbench, &changed, 2);
+        assert!(!workbench.advanced.contains("opaque"));
+        draw(&mut workbench, &document, 3);
+        assert!(workbench.advanced.contains("opaque"));
+        workbench.select(None);
+        let no_selection = draw(&mut workbench, &document, 3);
+        assert!(no_selection.1.raw.is_none());
     }
 
     #[test]

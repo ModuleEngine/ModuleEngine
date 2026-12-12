@@ -53,7 +53,7 @@ impl ModulePanelRegistration {
         format!("editor.panel.{name}")
     }
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PaneSnapshot {
     pub graph_scope: Vec<String>,
@@ -213,7 +213,7 @@ impl PaneMemory {
             module_search
         );
     }
-    pub fn snapshot(&mut self, document: &GraphDocument) -> PaneSnapshot {
+    pub fn snapshot(&mut self, document: &GraphDocument) -> &PaneSnapshot {
         let mut scope = vec![];
         let mut graph = &document.root;
         for index in &self.graph_path {
@@ -243,7 +243,7 @@ impl PaneMemory {
         self.snapshot.scene_snap = self.scene_view.snap;
         self.snapshot.scene_camera_speed =
             crate::scene_tools::camera_speed(self.scene_view.camera_speed);
-        self.snapshot.clone()
+        &self.snapshot
     }
 }
 #[derive(Serialize, Deserialize)]
@@ -352,7 +352,7 @@ pub fn save(
     let panes = panes
         .iter_mut()
         .filter(|(id, _)| active.contains_key(id))
-        .map(|(id, p)| (*id, p.snapshot(document)))
+        .map(|(id, p)| (*id, p.snapshot(document).clone()))
         .collect();
     let bytes = serde_json::to_vec_pretty(&PersonalLayout {
         version: 2,
@@ -1016,7 +1016,7 @@ impl Editor {
                 memory.snapshot.assets.clone(),
             );
         }
-        let before = serde_json::to_value(memory.snapshot(&self.document)).ok();
+        let before = memory.snapshot(&self.document).clone();
         memory.swap(self);
         let allowed = self.can_edit_source(&self.current_source);
         if !allowed
@@ -1164,7 +1164,7 @@ impl Editor {
         memory.swap(self);
         memory.snapshot.object = selected;
         memory.snapshot.object_pinned = pinned;
-        self.personal_dirty |= before != serde_json::to_value(memory.snapshot(&self.document)).ok();
+        self.personal_dirty |= &before != memory.snapshot(&self.document);
         match self.workspace {
             WorkspaceKind::Engine => {
                 self.engine_panes.insert(area.id, memory);
