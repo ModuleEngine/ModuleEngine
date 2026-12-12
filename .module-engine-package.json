@@ -209,7 +209,7 @@
     "crates/game-host/src/test_support.rs": "a518d45dac6ec26e592f5851b9de16fa2b5007443ca5b8761573ca1b42e67bea",
     "crates/game-host/tests/game_kit_composition.rs": "d7c4e339816368f1448f4c2330ffb04fecda1eff12e6d8687577eea2753122ac",
     "crates/game-host/tests/gltf_playback.rs": "e7062836e7c61162213fbe8000a03ed9f62851d45501631d6b5bb660a0b8c89a",
-    "crates/game-host/tests/software3d_slot.rs": "16723c16f4e18b5e938abcd1685beab2c2624b42b66878ee4baa8c2fbd2e98f4",
+    "crates/game-host/tests/software3d_slot.rs": "cd46efc1ff4fe15a0efa018fbed72a69e8d085c6c052cd5c86fbbb6eda030f94",
     "crates/game-kit/Cargo.toml": "0de616a04c2893f577c863cf558cf551a3176ffe0a357bc211d6aecbde5de227",
     "crates/game-kit/src/actions.rs": "389e88ba1d2391c280845aacbe115871c97da5b7160824d23dcd3958a05ec960",
     "crates/game-kit/src/campaign.rs": "954b450bdabdf6ee03328bcb784e43bb5bd3055f8ccee1b4ab5d9a5e8a9ffc6f",
