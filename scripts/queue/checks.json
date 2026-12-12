@@ -555,6 +555,14 @@
     "artifacts": ["native-dialogs-probe", "probe.sha256", "cargo.jsonl"],
     "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/native-dialogs-wslg.ps1", "-Artifacts", "{artifacts}"]]
   },
+  "mf66-bench-ab": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "interactive": true,
+    "render": "window",
+    "artifacts": ["bench/compare.json", "bench/controls/comparison.json"],
+    "steps": [["python", "-B", "{tools}/mf66_bench_ab.py", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "{artifacts}/bench"]]
+  },
   "bench-once": {
     "group": "gpu",
     "timeout_seconds": 7200,

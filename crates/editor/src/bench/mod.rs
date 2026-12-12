@@ -17,6 +17,7 @@ use module_engine_core::{
     CompositionContext, FrameTimings, Graph, GraphDocument, RenderOverrides, RenderSubmission,
     RendererPerformance, SceneChange, SceneChangeKind, SceneUpdate,
 };
+use module_engine_editor_composition::ProjectTemplate;
 use module_engine_host::{GameHost, HostOptions, RenderMode};
 use module_engine_player::{
     gpu_presentation::{GpuPresentationBridge, GpuTexture},
@@ -41,29 +42,140 @@ const FRAMES: usize = 240;
 const DENSE_WARMUP: usize = 5;
 const DENSE_FRAMES: usize = 30;
 
+type Control = fn(&Path, &Path) -> Result<(), String>;
+
+struct GameScenario {
+    template: ProjectTemplate,
+    document: fn() -> GraphDocument,
+    assets: &'static str,
+    compile: bool,
+    start: fn(&mut GameHost) -> Result<Value, String>,
+    reference_sha256: &'static str,
+}
+
+enum Scenario {
+    Game(GameScenario),
+    Scene(&'static str, Option<meshlets::PathUnderTest>),
+    Floor(RenderPath, bool),
+    Control(Control),
+}
+
+use meshlets::PathUnderTest::{Indirect, Mesh};
+
+const SCENARIOS: &[(&str, Scenario)] = &[
+    (
+        "S1",
+        Scenario::Game(GameScenario {
+            template: ProjectTemplate::G1,
+            document: crate::game_templates::g1_document,
+            assets: "examples/crate-garden",
+            compile: false,
+            start: start_crate_garden,
+            reference_sha256: "71d44139df5d3c7eb42e5b1974bec80b37d4e3b496d0e9da77135d7c98ad73c8",
+        }),
+    ),
+    (
+        "S2",
+        Scenario::Game(GameScenario {
+            template: ProjectTemplate::TwoArenas,
+            document: crate::game_templates::demo_document,
+            assets: "",
+            compile: true,
+            start: |_| Ok(json!({"fixture":"Two Arenas ARPG source template","input":"idle"})),
+            reference_sha256: "cd71b49d91a25c174016e47b17ce09d0f00aebba26ea527d03ce1e8ee1a77439",
+        }),
+    ),
+    ("S3", Scenario::Scene("S3", None)),
+    ("S3-100k", Scenario::Scene("S3-100k", None)),
+    ("S4", Scenario::Scene("S4", None)),
+    ("S4-floor", Scenario::Floor(RenderPath::Forward, false)),
+    ("S4-floor-atlas", Scenario::Floor(RenderPath::Forward, true)),
+    (
+        "S4-floor-deferred",
+        Scenario::Floor(RenderPath::Deferred, false),
+    ),
+    ("S5", Scenario::Scene("S5", None)),
+    ("S5-r24", Scenario::Scene("S5", Some(Indirect))),
+    ("S5-r81", Scenario::Scene("S5", Some(Mesh))),
+    ("R2-textures", Scenario::Control(materials::check)),
+    ("R23-structure", Scenario::Control(structure::run)),
+    ("R24-visibility", Scenario::Control(visibility::run)),
+    ("R52-lighting", Scenario::Control(lighting::run)),
+    ("R53-shadows", Scenario::Control(shadows::run)),
+    ("R54-environment", Scenario::Control(environment::run)),
+    ("R55-temporal", Scenario::Control(temporal::run)),
+    (
+        "R81-visibility",
+        Scenario::Control(|root, output| meshlets::compare_image(root, output, true)),
+    ),
+    (
+        "R81-visibility-no-fxaa",
+        Scenario::Control(|root, output| meshlets::compare_image(root, output, false)),
+    ),
+];
+
+pub fn usage() -> String {
+    let names = SCENARIOS
+        .iter()
+        .map(|&(name, _)| name)
+        .collect::<Vec<_>>()
+        .join("|");
+    format!("Usage: --bench-scene {names} <new output folder>")
+}
+
 pub fn run(id: &str, folder: &Path) -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     // This developer command is only available in a bench-enabled source build.
     // Keep the output and game services isolated from installed packages.
     fs::create_dir(folder).map_err(|e| format!("Create new benchmark output folder: {e}"))?;
     let folder = folder.canonicalize().map_err(|e| e.to_string())?;
-    match id {
-        "S1" | "S2" => game(id, &root, &folder),
-        "S3" | "S3-100k" | "S4" | "S5" | "S5-r24" | "S5-r81" => scene(id, &root, &folder),
-        "S4-floor" | "S4-floor-atlas" => {
-            s4_floor(&root, &folder, RenderPath::Forward, id == "S4-floor-atlas")
+    let (_, scenario) = SCENARIOS
+        .iter()
+        .find(|(name, _)| *name == id)
+        .ok_or_else(|| format!("Unknown benchmark scene {id}"))?;
+    match scenario {
+        Scenario::Game(spec) => game(id, spec, &root, &folder),
+        Scenario::Scene(fixture, path) => scene(id, fixture, *path, &root, &folder),
+        Scenario::Floor(path, atlas) => s4_floor(&root, &folder, *path, *atlas),
+        Scenario::Control(run) => run(&root, &folder),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReferenceGpu {
+    adapter: String,
+}
+
+impl ReferenceGpu {
+    fn load(root: &Path) -> Result<Self, String> {
+        let path = root.join("examples/bench/reference-gpu.json");
+        let bytes = fs::read(&path).map_err(|error| format!("Read {}: {error}", path.display()))?;
+        let config: Self = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("Read {}: {error}", path.display()))?;
+        if config.adapter.trim().is_empty() || config.adapter.trim() != config.adapter {
+            return Err(format!(
+                "{} requires a nonempty adapter substring without surrounding whitespace",
+                path.display()
+            ));
         }
-        "S4-floor-deferred" => s4_floor(&root, &folder, RenderPath::Deferred, false),
-        "R52-lighting" => lighting::run(&root, &folder),
-        "R53-shadows" => shadows::run(&root, &folder),
-        "R54-environment" => environment::run(&root, &folder),
-        "R55-temporal" => temporal::run(&root, &folder),
-        "R2-textures" => materials::check(&root, &folder),
-        "R23-structure" => structure::run(&root, &folder),
-        "R24-visibility" => visibility::run(&root, &folder),
-        "R81-visibility" => meshlets::compare_image(&root, &folder, true),
-        "R81-visibility-no-fxaa" => meshlets::compare_image(&root, &folder, false),
-        _ => Err(format!("Unknown benchmark scene {id}")),
+        Ok(config)
+    }
+
+    fn require(
+        &self,
+        check: &str,
+        device: &str,
+        capability: bool,
+        requirement: &str,
+    ) -> Result<(), String> {
+        if !device.contains(&self.adapter) || !capability {
+            return Err(format!(
+                "{check} requires reference adapter '{}' and {requirement}; selected '{device}' (capability available: {capability})",
+                self.adapter
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -151,41 +263,33 @@ fn s4_floor(
     )
 }
 
-fn game(id: &str, root: &Path, folder: &Path) -> Result<(), String> {
-    let g1 = id == "S1";
-    use module_engine_editor_composition::ProjectTemplate;
-    let template = if g1 {
-        ProjectTemplate::G1
-    } else {
-        ProjectTemplate::TwoArenas
-    };
-    if !template.installed() {
+fn game(id: &str, scenario: &GameScenario, root: &Path, folder: &Path) -> Result<(), String> {
+    if !scenario.template.installed() {
         return Err(format!(
             "Benchmark {id} requires the {} template",
-            template.0
+            scenario.template.0
         ));
     }
     let storage = folder.join("profile");
     let mut reference = None;
     let mut host = ui::prepare_host(|| {
-        let (document, asset_root, compile_root) = if g1 {
-            (
-                crate::game_templates::g1_document(),
-                root.join("examples/crate-garden"),
-                None,
-            )
+        let document = (scenario.document)();
+        let asset_root = if scenario.assets.is_empty() {
+            root.to_owned()
         } else {
-            (
-                crate::game_templates::demo_document(),
-                root.into(),
-                Some(root.into()),
-            )
+            root.join(scenario.assets)
         };
+        let compile_root = scenario.compile.then(|| root.to_owned());
         let composition = crate::host::composition_at(root)?;
         let document =
             if let Some(dir) = std::env::var_os("MODULE_ENGINE_BENCHMARK_R06_GAME_FIXTURES") {
-                let (prepared, proof) =
-                    prepare_r06_game_fixture(id, Path::new(&dir), document, &composition)?;
+                let (prepared, proof) = prepare_r06_game_fixture(
+                    id,
+                    scenario.reference_sha256,
+                    Path::new(&dir),
+                    document,
+                    &composition,
+                )?;
                 reference = Some(proof);
                 prepared
             } else {
@@ -227,9 +331,16 @@ fn game(id: &str, root: &Path, folder: &Path) -> Result<(), String> {
     } else {
         host_document_sha256
     };
-    let mut input = json!({"fixture":"Two Arenas ARPG source template","input":"idle"});
+    let mut input = (scenario.start)(&mut host)?;
+    input["document_sha256"] = json!(document_sha256);
+    write(&folder.join("fixture.json"), &input)?;
+    module_engine_player::run_benchmark_host(host, folder)
+}
+
+fn start_crate_garden(_host: &mut GameHost) -> Result<Value, String> {
     #[cfg(feature = "g1")]
-    if g1 {
+    {
+        let host = _host;
         // Use the game's normal Play action against the fresh profile.
         host.step(
             1. / 60.,
@@ -239,26 +350,23 @@ fn game(id: &str, root: &Path, folder: &Path) -> Result<(), String> {
         if view.phase != module_engine_editor_composition::g1::Phase::Playing {
             return Err("G1 Play action did not enter Playing".into());
         }
-        input = json!({"fixture":"Crate Garden source template","input":"Play, then idle","fresh_profile":true});
+        Ok(
+            json!({"fixture":"Crate Garden source template","input":"Play, then idle","fresh_profile":true}),
+        )
     }
-    input["document_sha256"] = json!(document_sha256);
-    write(&folder.join("fixture.json"), &input)?;
-    module_engine_player::run_benchmark_host(host, folder)
+    #[cfg(not(feature = "g1"))]
+    Err("Benchmark S1 requires the g1 template".into())
 }
 
 const R06_REFERENCE_HEAD: &str = "731661c47e181847450e00480e60c0645abd4753";
 
 fn prepare_r06_game_fixture(
     id: &str,
+    expected: &str,
     directory: &Path,
     stock: GraphDocument,
     composition: &CompositionContext,
 ) -> Result<(GraphDocument, (String, String)), String> {
-    let expected = match id {
-        "S1" => "71d44139df5d3c7eb42e5b1974bec80b37d4e3b496d0e9da77135d7c98ad73c8",
-        "S2" => "cd71b49d91a25c174016e47b17ce09d0f00aebba26ea527d03ce1e8ee1a77439",
-        _ => return Err(format!("No R0.6 game fixture for {id}")),
-    };
     let path = directory.join(format!("{id}.json"));
     let bytes = fs::read(&path).map_err(|error| format!("Read {}: {error}", path.display()))?;
     let input_sha256 = module_engine_project::hash_bytes(&bytes);
@@ -287,10 +395,15 @@ fn write(path: &Path, value: &Value) -> Result<(), String> {
     fs::write(path, bytes).map_err(|error| format!("Write {}: {error}", path.display()))
 }
 
-fn scene(id: &str, root: &Path, folder: &Path) -> Result<(), String> {
-    let r81 = meshlets::PathUnderTest::from_scene(id);
+fn scene(
+    id: &str,
+    fixture_name: &str,
+    r81: Option<meshlets::PathUnderTest>,
+    root: &Path,
+    folder: &Path,
+) -> Result<(), String> {
     let fixture_started = Instant::now();
-    let mut fixture = Fixture::load(if r81.is_some() { "S5" } else { id }, root)?;
+    let mut fixture = Fixture::load(fixture_name, root)?;
     let fixture_load_ms = fixture_started.elapsed().as_secs_f64() * 1000.;
     let objects = fixture.scene.items.len();
     let triangles = fixture
@@ -299,7 +412,7 @@ fn scene(id: &str, root: &Path, folder: &Path) -> Result<(), String> {
         .iter()
         .map(|i| i.mesh.triangles.len())
         .sum::<usize>();
-    let (warmup, frames) = if id == "S5" || r81.is_some() {
+    let (warmup, frames) = if fixture_name == "S5" {
         (DENSE_WARMUP, DENSE_FRAMES)
     } else {
         (WARMUP, FRAMES)
