@@ -20,6 +20,12 @@ ModuleEngine lets a project choose implementations through shared contracts. A c
 | Components and tools | A values, B schemas and tools | Edit authored component values through installed schemas. New typed schemas and game-owned UI are native contributions. [Component registry](../crates/engine-core/src/component_schema.rs), [editor composition](../crates/editor-composition/src/lib.rs) |
 | Shader compilation and asset import | D for general replacements | Authoring uses DXC and a finite set of import formats. DXC can be located on the machine. There is no general drop-in compiler or importer registry. [Shader compilation](../crates/render-vulkan/src/compiler.rs), [asset formats](../crates/project-tools/src/asset_workspace.rs) |
 
+## Software3D in the renderer slot
+
+The built-in registry installs `render.software3d`. The viewport route selects its factory through the composition and GameHost. Software3D consumes scene snapshots and produces CPU RGBA8 frames immediately for Scene and Game. Its internal graph uses the fixed input → rasterizer → output route. The adapter advertises no pass presets, material preview, portable render controls or shader precompilation. Retained scene input and polling for native presentation tickets return an unsupported-operation error.
+
+The `contracts` profile runs the [Software3D slot integration tests](../crates/game-host/tests/software3d_slot.rs). They compare the diagnostic, Scene and Game frames byte for byte with direct rasterization of the same authored scene, check the unsupported operations, and verify that rejecting a pass edit preserves the accepted document, world and frame. The separate [Software3D parity check](local-queue.md#submit-and-retrieve-evidence) compares the Objects and ECS frames through Core Runtime after 120 steps.
+
 ## Replace a post effect from a folder
 
 1. In a disposable Full project with verified sources, stop Play. Use an HDR `gpu.custom` node with the [post-effect ABI](gpu-hlsl.md#post-effect-packages). To create the same starting graph as the delivery check, use its `--post-effect-baseline` fixture on a verification Editor. [Fixture setup](../scripts/verify-post-effect.ps1)
