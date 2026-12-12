@@ -160,7 +160,7 @@ struct Probe {
 
 impl ExecutableSystem for Probe {
     fn step(&mut self, ctx: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String> {
-        self.reject = ctx.input.values.contains_key("reject");
+        self.reject = ctx.physics_queries_available() && ctx.input.values.contains_key("reject");
         if ctx.input.values.contains_key("replace-floor") && ctx.physics_queries_available() {
             let world = &mut ctx.world_mut("world")?.world;
             let mut floor = world.entity(1).unwrap();

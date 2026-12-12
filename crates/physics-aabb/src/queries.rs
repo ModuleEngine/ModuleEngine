@@ -8,7 +8,8 @@ use module_engine_core::{
     PhysicsQueryError, PhysicsQueryFilter, PhysicsQueryResponse, PhysicsQueryResult, PhysicsShape,
 };
 use parry3d::{
-    math::{Pose, Rotation, Vector, glamx::EulerRot},
+    glamx::EulerRot,
+    math::{Pose, Rotation, Vector},
     query::{Ray, RayCast, ShapeCastOptions, Unsupported, cast_shapes, intersection_test},
     shape::{Cuboid, SharedShape},
 };
