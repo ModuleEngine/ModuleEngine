@@ -213,7 +213,11 @@ impl PaneMemory {
             module_search
         );
     }
-    pub fn snapshot(&mut self, document: &GraphDocument) -> &PaneSnapshot {
+    pub fn snapshot(&mut self, document: &GraphDocument) -> PaneSnapshot {
+        self.refresh_snapshot(document).clone()
+    }
+
+    fn refresh_snapshot(&mut self, document: &GraphDocument) -> &PaneSnapshot {
         let mut scope = vec![];
         let mut graph = &document.root;
         for index in &self.graph_path {
@@ -352,7 +356,7 @@ pub fn save(
     let panes = panes
         .iter_mut()
         .filter(|(id, _)| active.contains_key(id))
-        .map(|(id, p)| (*id, p.snapshot(document).clone()))
+        .map(|(id, p)| (*id, p.snapshot(document)))
         .collect();
     let bytes = serde_json::to_vec_pretty(&PersonalLayout {
         version: 2,
@@ -1016,7 +1020,7 @@ impl Editor {
                 memory.snapshot.assets.clone(),
             );
         }
-        let before = memory.snapshot(&self.document).clone();
+        let before = memory.refresh_snapshot(&self.document).clone();
         memory.swap(self);
         let allowed = self.can_edit_source(&self.current_source);
         if !allowed
@@ -1164,7 +1168,7 @@ impl Editor {
         memory.swap(self);
         memory.snapshot.object = selected;
         memory.snapshot.object_pinned = pinned;
-        self.personal_dirty |= &before != memory.snapshot(&self.document);
+        self.personal_dirty |= &before != memory.refresh_snapshot(&self.document);
         match self.workspace {
             WorkspaceKind::Engine => {
                 self.engine_panes.insert(area.id, memory);

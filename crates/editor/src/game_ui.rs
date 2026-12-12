@@ -6058,14 +6058,12 @@ pub fn update(ctx: &mut ScriptContext) {
         workbench.select(Some(id));
         let ctx = egui::Context::default();
         let draw = |workbench: &mut GameWorkbench, document: &GraphDocument, revision| {
-            let _ = ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    assert!(
-                        workbench
-                            .edit_inspector(ui, document, Some(revision))
-                            .is_none()
-                    );
-                });
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert!(
+                    workbench
+                        .edit_inspector(ui, document, Some(revision))
+                        .is_none()
+                );
             });
             Arc::clone(&workbench.inspector_cache.as_ref().unwrap().prepared)
         };
