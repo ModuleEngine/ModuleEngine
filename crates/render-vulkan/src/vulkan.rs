@@ -555,11 +555,13 @@ pub struct FrameWork {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meshlets: Option<meshlet_probe::MeshletWork>,
     pub vertex_write_bytes: usize,
-    /// CPU-to-GPU writes to persistent mesh indices, excluding GPU-local growth copies.
+    /// CPU-to-GPU mesh index writes, excluding copies within device memory.
     pub mesh_index_write_bytes: usize,
-    /// Subset of vertex/index writes targeting the reusable CPU-pose suffix.
+    /// Vertices written by compute skinning for this frame.
     pub skinned_vertices: usize,
+    /// CPU-to-GPU vertex writes targeting the reusable CPU-pose suffix.
     pub deformed_vertex_write_bytes: usize,
+    /// CPU-to-GPU index writes targeting the reusable CPU-pose suffix.
     pub deformed_index_write_bytes: usize,
     /// Indices rebuilt on the CPU for the posed suffix, before upload deduplication.
     pub deformed_index_pack_rows: usize,
