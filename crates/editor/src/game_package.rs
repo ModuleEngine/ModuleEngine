@@ -1301,6 +1301,12 @@ mod tests {
             }
             let raw = fs::read(&path).unwrap();
             let label = path.file_name().unwrap().to_str().unwrap();
+            // A user migration must refuse these graphs without publishing a copy.
+            let destination = folder.join("rejected").join(label);
+            let rejected =
+                crate::workspace_files::migrate_copy(&path, &destination, ProfileKind::Neutral);
+            assert!(matches!(rejected, Err(ref e) if e.contains("missing game section")));
+            assert!(!destination.exists());
             // These archived inputs predate the current format. Exercise the
             // explicit migration decoder and compare writes of its accepted v4
             // state. The checked-in legacy inputs must keep their original bytes.

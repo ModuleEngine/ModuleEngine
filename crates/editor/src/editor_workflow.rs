@@ -3547,6 +3547,31 @@ pub(crate) mod workflow_tests {
     }
 
     #[test]
+    fn opening_a_graph_keeps_the_authored_project_and_recent_list() {
+        let (fixture, mut editor) = Fixture::new(true);
+        let accepted = editor.document.clone();
+        let history = editor.history.current_id();
+        let current = editor.path.clone();
+        let recent = editor.workflow.recent.paths.clone();
+        let source = fixture.root.join("graph-only.json");
+        let mut graph = accepted.clone();
+        graph.game = None;
+        let bytes = serde_json::to_vec(&graph).unwrap();
+        fs::write(&source, &bytes).unwrap();
+        assert!(!editor.load_workflow(source.clone()));
+        assert!(
+            editor.status.contains("missing game section"),
+            "{}",
+            editor.status
+        );
+        assert_eq!(editor.path, current);
+        assert_eq!(editor.history.current_id(), history);
+        assert_eq!(editor.document, accepted);
+        assert_eq!(editor.workflow.recent.paths, recent);
+        assert_eq!(fs::read(source).unwrap(), bytes);
+    }
+
+    #[test]
     fn canceled_picker_and_failed_open_preserve_working_path_document_and_history() {
         let (fixture, mut editor) = Fixture::new(false);
         let ctx = egui::Context::default();

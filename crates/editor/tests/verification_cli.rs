@@ -66,6 +66,16 @@ fn graph_only_project_is_rejected_before_render_or_export() {
         "graph-only-cli",
     )
     .unwrap();
+    let good = Command::new(env!("CARGO_BIN_EXE_module-engine-editor"))
+        .current_dir(&root)
+        .args(["--check", "project.json"])
+        .output()
+        .unwrap();
+    assert!(
+        good.status.success(),
+        "{}",
+        String::from_utf8_lossy(&good.stderr)
+    );
     let source = fixture.path().join("candidate.json");
     let destination = fixture.path().join("output");
     let mut value: serde_json::Value =
@@ -80,7 +90,13 @@ fn graph_only_project_is_rejected_before_render_or_export() {
     );
     let original = serde_json::to_vec(&value).unwrap();
     std::fs::write(&source, &original).unwrap();
-    for flag in ["--check", "--render", "--export", "--export-team"] {
+    for flag in [
+        "--check",
+        "--render",
+        "--export",
+        "--export-team",
+        "--export-game",
+    ] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_module-engine-editor"));
         command.current_dir(&root).arg(flag).arg(&source);
         if flag != "--check" {
