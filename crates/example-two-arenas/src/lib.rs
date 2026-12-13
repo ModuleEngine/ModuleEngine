@@ -87,7 +87,8 @@ fn install_controller(game: &mut GameProject) -> String {
             after: vec![audio_instance],
         }],
     });
-    r#"// module-engine-state: {"schema":"game.counter.v1","initial":{"ticks":0,"hits":0}}
+    r#"// module-engine-inputs: {}
+// module-engine-state: {"schema":"game.counter.v1","initial":{"ticks":0,"hits":0}}
 fn update(ctx: &mut ScriptContext) {
     let ticks = ctx.state["ticks"].as_u64().unwrap_or(0) + 1;
     let hits = ctx.state["hits"].as_u64().unwrap_or(0)
@@ -193,6 +194,7 @@ mod tests {
         assert_eq!(output.name, "ModuleEngine / Two arenas");
         assert_eq!(output.custom_sources.len(), 1);
         let source = &output.custom_sources["game-controller"];
+        assert_eq!(source.lines().next(), Some("// module-engine-inputs: {}"));
         assert!(source.contains("game.counter.v1"));
         assert!(source.contains("ctx.events.iter().filter(|event| event.get(\"Hit\").is_some())"));
         assert!(source.contains("ctx.set_color(1, [250, 180, 75, 255])"));
