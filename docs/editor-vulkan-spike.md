@@ -2,8 +2,8 @@
 
 [English](editor-vulkan-spike.md) | [Русский](ru/editor-vulkan-spike.md) | [Documentation](README.md)
 
-Both painters run the current Editor root UI and style in one Win32 host
-using winit 0.30.13 and egui-winit 0.36.2. The isolated fixture opens the
+Both painters drew the Editor root UI and style of the R3.1 snapshot in one
+Win32 host using winit 0.30.13 and egui-winit 0.36.2. The isolated fixture opens the
 Engine workspace with Module Blueprint and Module Library. The R2
 constructor selects a graphics and compute queue that can present to
 that window and enables `VK_KHR_swapchain` on the same device.
@@ -21,13 +21,24 @@ texture uploads. The fixed-window workload covers editor UI drawing.
 Production shell migration and Scene and Game image sampling belong to
 [R3.2 and R3.3](product-roadmap.md#rebuild-r3).
 
+<a id="r31-reproduce"></a>
+
 ## Reproduce
 
-Run from the matching Full checkout on the reference Windows desktop.
-Use the pinned Rust toolchain, the Cargo registry with the locked
-dependencies, the pinned DXC and a target directory owned by the check.
-The thin painter resolves DXC through the Full package root. An installed
-DXC can also be supplied with the existing `MODULE_ENGINE_DXC` setting.
+Use a separate Full checkout at the [scored revision](https://github.com/myjname/ModuleEngine/commit/25cfddf4c3abb545b749985ae2f9e6f65b803e57)
+on the reference Windows desktop. The commands below use the feature and
+runner in that checkout. The maintained Editor and Player use the library
+painter. Use the historical checkout's `Cargo.lock` and a Cargo registry with
+the locked dependencies for offline builds. Use the Rust and DXC versions in
+its [toolchain manifest](https://github.com/myjname/ModuleEngine/blob/25cfddf4c3abb545b749985ae2f9e6f65b803e57/toolchain-manifest.json),
+and a target directory owned by the check. Install the pinned DXC under
+the Full package root or set `MODULE_ENGINE_DXC` to its executable.
+
+```powershell
+$r31Checkout = Join-Path (Split-Path -Parent (Get-Location).Path) 'moduleengine-r31-reference'
+git worktree add --detach $r31Checkout 25cfddf4c3abb545b749985ae2f9e6f65b803e57
+Set-Location -LiteralPath $r31Checkout
+```
 
 Set the native monitor scaling before each series. Keep the
 1580×940 physical client visible without input or competing builds.
@@ -63,7 +74,7 @@ window cadence. For the timing gate every scored interval must be at
 most `1000/60` ms. The captures must show legible fine text at 1:1 at
 both native scales. The diagnostic pair requires zero validation errors
 through teardown. See the [benchmark gate](bench.md#r24-culling-checks)
-and [runner](../scripts/verify_r31.py).
+and [historical runner](https://github.com/myjname/ModuleEngine/blob/25cfddf4c3abb545b749985ae2f9e6f65b803e57/scripts/verify_r31.py).
 
 <a id="r31-results"></a>
 
@@ -104,8 +115,9 @@ The separate diagnostic executable SHA-256 is
 `c0ca3f19894a3e230a0decdcaf6b67fa5fad954bae96243027c3ffbd937094a3`.
 The versioned [metrics and hashes](evidence/r31/metrics.json) include
 every scored run. The full logs, raw intervals and builds are
-preserved in the local verification receipt. A subsequent Clippy
-correction changes the iteration over four-byte pixels in the
+preserved in the local verification receipt. The recorded hashes identify the
+original binaries. A new run on this revision produces a separate receipt.
+A subsequent Clippy correction changes the iteration over four-byte pixels in the
 post-measurement capture. The scored series and Vulkan validation above
 are bound to the original binaries.
 
