@@ -10,6 +10,7 @@ from statistics import median
 import struct
 import subprocess
 import sys
+from tempfile import mkdtemp
 import zipfile
 import zlib
 
@@ -144,7 +145,10 @@ def fixtures(archive, output):
 
 def build_side(source, target, fixture, output, dxc):
     output.mkdir()
-    env = dict(os.environ, CARGO_TARGET_DIR=str(target), MODULE_ENGINE_RESOURCE_ROOT=str(source))
+    temp = source / "t"
+    temp.mkdir()
+    env = dict(os.environ, CARGO_TARGET_DIR=str(target), MODULE_ENGINE_RESOURCE_ROOT=str(source),
+               TEMP=str(temp), TMP=str(temp))
     run(["cargo", "build", "--offline", "--locked", "--release", "--target", TARGET,
          "-p", "module-engine-editor"], source, env, output / "build.log", 2100)
     editor = output / "Editor-exporter.exe"
@@ -393,21 +397,32 @@ def main():
     candidate = Path.cwd()
     head = git("rev-parse", "HEAD")
     base = git("merge-base", head, "refs/remotes/origin/main")
-    work = candidate / "work" / "mf72-player-ab"
-    work.mkdir(parents=True)
-    archive = work / "base.zip"
-    git("archive", "--format=zip", f"--output={archive}", base)
-    base_source = work / "base"
-    with zipfile.ZipFile(archive) as zipped:
-        zipped.extractall(base_source)
-    instrumentation = expose_baseline_prepare_time(base_source)
+
+    # Keep both nested MSVC targets and their subprocess TEMP paths short.
+    # Archive exact commits into equal-length, private directories for this job.
+    jobs = queue_root / "work"
+    jobs.mkdir(exist_ok=True)
+    work = Path(mkdtemp(prefix="mf72-", dir=jobs))
+    sources = {}
+    for side, name, commit in zip(SIDES, ("a", "b"), (base, head)):
+        archive = work / f"{name}.zip"
+        git("archive", "--format=zip", f"--output={archive}", commit)
+        sources[side] = work / name
+        with zipfile.ZipFile(archive) as zipped:
+            zipped.extractall(sources[side])
+    instrumentation = expose_baseline_prepare_time(sources["base"])
+    write(output / "build-environment.json", {
+        "base": base, "head": head, "source_roots": {side: str(root) for side, root in sources.items()},
+        "base_profile_field": instrumentation,
+        "archive_sha256": {side: digest(work / f"{name}.zip") for side, name in zip(SIDES, ("a", "b"))},
+    })
     inputs = fixtures(queue_root / "results" / "504" / "artifacts", output / "fixtures")
-    parity = verify_skinned_shadows(candidate, base_source, work / "target-base", output,
+    parity = verify_skinned_shadows(candidate, sources["base"], work / "a-target", output,
                                      queue_root / "fixtures" / "mf72" / "Validation_Layers_Windows_64.zip")
     write(output / "parity.json", parity)
     dxc = Path(os.environ["MODULE_ENGINE_DXC"])
-    base_record = build_side(base_source, work / "target-base", output / "fixtures", output / "base", dxc)
-    head_record = build_side(candidate, Path(os.environ["CARGO_TARGET_DIR"]), output / "fixtures", output / "candidate", dxc)
+    base_record = build_side(sources["base"], work / "a-target", output / "fixtures", output / "base", dxc)
+    head_record = build_side(sources["candidate"], work / "b-target", output / "fixtures", output / "candidate", dxc)
     comparisons = {}
     for load in LOADS:
         a, b = (record["cases"][load] for record in (base_record, head_record))
