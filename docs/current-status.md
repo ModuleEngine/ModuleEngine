@@ -4,7 +4,7 @@
 
 [English](current-status.md) | [Русский](ru/current-status.md) | [Documentation](README.md)
 
-**29 November 2026.** The [Cargo workspace version](../Cargo.toml) is `0.4.0`. The owner closed milestone 0.4.2 on 17 November. The current priority is the [R engine rebuild](product-roadmap.md#rebuild). R1–R5 and the [recorded R6 scope](product-roadmap.md#r5-r6-acceptance) are accepted. No later roadmap task has started. The 0.5 technical checkpoint has passed. Implementing 0.5 still requires the owner's separate approval. The [roadmap](product-roadmap.md#map) tracks stage decisions separately from the version printed by Editor and Player.
+**13 December 2026.** The [Cargo workspace version](../Cargo.toml) is `0.4.0`. The owner closed milestone 0.4.2 on 17 November. The current priority is the [R engine rebuild](product-roadmap.md#rebuild). R1–R5 and the [recorded R6 scope](product-roadmap.md#r5-r6-acceptance) are accepted. [R7.2 and the MF P7 demonstrations](product-roadmap.md#mf-p7-p8-status) have accepted results in `main`. MF-8.1 documentation and the MF-8.2 audit have started. V0.7.1 still needs an unaided walkthrough by a developer unfamiliar with the examples. The 0.5 technical checkpoint has passed. Implementing 0.5 still requires the owner's separate approval. The [roadmap](product-roadmap.md#map) tracks stage decisions separately from the version printed by Editor and Player.
 
 The Release Player provides an uncapped preset benchmark with Immediate window presentation and real-time fixed-step simulation. See the [Player command and measurement boundaries](../crates/player/README.md).
 
