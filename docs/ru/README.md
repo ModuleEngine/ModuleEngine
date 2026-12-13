@@ -30,6 +30,7 @@ cargo run --locked -p module-engine-editor
 ## Авторам модулей
 
 - [Выбор способа расширения](modularity.md)
+- [Запустить примеры расширений HLSL и Rust](extension-samples.md)
 - [Регистрация новой нативной реализации](extending.md)
 - [Регистрация систем и описание доступа](module-execution.md)
 - [Описание авторских данных и полей](component-schemas.md)

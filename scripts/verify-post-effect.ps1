@@ -84,11 +84,33 @@ try {
         & $editor --post-effect-baseline $starter (Join-Path $outputRoot 'baseline')
         $baseline = Join-Path $outputRoot 'baseline/post-effect/project.json'
         & $editor --post-effect-check $baseline (Join-Path $outputRoot 'milestone')
+        $effectProject = Join-Path $outputRoot 'milestone/verification-project/project.json'
+        $effectTeam = Join-Path $outputRoot 'effect-team'
+        & $editor --export-team $effectProject $effectTeam
+        $profiles = [ordered]@{}
+        $profiles.full = & $editor --capabilities $effectProject | ConvertFrom-Json
+        $teamEditor = Join-Path $effectTeam 'ModuleEngine.exe'
+        $teamProject = Join-Path $effectTeam 'project.json'
+        & $teamEditor --check $teamProject
+        $profiles.effect_team = & $teamEditor --capabilities $teamProject | ConvertFrom-Json
         $animation = Join-Path $outputRoot 'animation-seed'
         Copy-Item -LiteralPath (Join-Path $full 'examples/modular-animation/p0') -Destination $animation -Recurse
         New-Item -ItemType Directory -Path "$animation/assets/models" | Out-Null
         Copy-Item -LiteralPath (Join-Path $full 'examples/modular-post-effect/wave.gltf') -Destination "$animation/assets/models/wave.gltf"
         & $editor --animation-contract-check "$animation/project.json" (Join-Path $outputRoot 'animation')
+
+        $poseTeam = Join-Path $outputRoot 'animation/team'
+        $teamEditor = Join-Path $poseTeam 'ModuleEngine.exe'
+        $profiles.pose_team = & $teamEditor --capabilities (Join-Path $poseTeam 'project.json') | ConvertFrom-Json
+        if ($profiles.full.profile -cne 'full' -or $profiles.full.engine_available -ne $true) {
+            throw 'The sealed sample Full must allow Engine authoring'
+        }
+        foreach ($team in @($profiles.effect_team, $profiles.pose_team)) {
+            if ($team.profile -cne 'team' -or $team.engine_available -ne $false) {
+                throw 'The exported sample Team must freeze Engine authoring'
+            }
+        }
+        $profiles | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 -LiteralPath "$outputRoot/profiles.json"
     } finally {
         Pop-Location
     }
