@@ -1323,9 +1323,6 @@ impl Editor {
     }
 
     fn validate_file_bindings(&self, candidate: &GraphDocument) -> Result<(), String> {
-        if self.document.game.is_some() {
-            project::require_game(candidate)?;
-        }
         let changed_graph = candidate.root != self.document.root;
         if changed_graph {
             self.registry
@@ -6664,6 +6661,13 @@ mod tests {
         let history = (editor.history.current_id(), editor.history.entries().len());
         let mut candidate = before.clone();
         candidate.game = None;
+        // A Full module tool must obey the same invariant as the JSON editor.
+        assert!(
+            editor
+                .validate_candidate(&candidate, true)
+                .unwrap_err()
+                .contains("missing game section")
+        );
         editor.json_draft = serde_json::to_string(&candidate).unwrap();
         editor.json_dirty = true;
         assert!(!editor.apply_json());
