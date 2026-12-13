@@ -331,9 +331,11 @@ def expose_baseline_prepare_time(source):
     return record
 
 
-def verify_skinned_shadows(source, output, layer_archive):
+def verify_skinned_shadows(source, base_source, base_target, output, layer_archive):
     env = dict(os.environ, VK_LAYER_ENABLES=SYNC_VALIDATION, VK_LOADER_DEBUG="layer")
+    env.pop("VK_LAYER_DISABLES", None)
     layer = None
+    baseline = None
     if layer_archive.is_file():
         require(digest(layer_archive) == VALIDATION_SHA256, "Wrong Khronos validation archive")
         layer = output / "validation"
@@ -343,22 +345,48 @@ def verify_skinned_shadows(source, output, layer_archive):
             for name in names:
                 (layer / name).write_bytes(bundle.read(name))
         env["VK_LAYER_PATH"] = str(layer)
+
+        # Establish the stock shader diagnostic on the same device and layer,
+        # without changing either the device feature set or the stock shaders.
+        control = output / "baseline-core-validation.log"
+        base_env = dict(env, CARGO_TARGET_DIR=str(base_target))
+        returncode = 0
+        try:
+            run(["cargo", "test", "--offline", "--locked", "-p", "module-engine-vulkan",
+                 "--lib", "shadow_atlas_projects_all_light_types_and_reuses_unchanged_tiles",
+                 "--", "--nocapture", "--test-threads=1"], base_source, base_env, control, 1100)
+        except subprocess.CalledProcessError as error:
+            returncode = error.returncode
+        message = control.read_text(encoding="utf-8", errors="replace")
+        errors = [line for line in message.splitlines() if "Vulkan validation ERROR:" in line]
+        known = bool(errors) and all("DemoteToHelperInvocation" in line or
+                                     "This VUID has now been reported" in line for line in errors)
+        require("validation=active" in message and "SYNC-HAZARD" not in message
+                and ((returncode == 0 and not errors and "1 passed" in message)
+                     or (returncode == 101 and known and "Vulkan validation reported errors" in message)),
+                f"Unexpected baseline validation result: {control}")
+        baseline = {"core_validation_errors": len(errors), "stock_demote_diagnostic": known,
+                    "exit_code": returncode, "log": control.name}
+
+    # This test measures synchronization. Keep the separate stock core
+    # diagnostics above available even when the installed DXC emits Demote.
+    env["VK_LAYER_DISABLES"] = "VK_VALIDATION_FEATURE_DISABLE_CORE_CHECKS_EXT"
     log = output / "skin-pool-validation.log"
     run(["cargo", "test", "--offline", "--locked", "-p", "module-engine-vulkan",
          "--lib", "skin_pool_tracks_pose_edits_in_culling_and_shadows", "--",
          "--nocapture", "--test-threads=1"], source, env, log, 1100)
     evidence = log.read_text(encoding="utf-8", errors="replace")
     require("1 passed" in evidence and "skin pool parity passed" in evidence
-            and REFERENCE_ADAPTER in evidence and "Vulkan validation ERROR" not in evidence,
-            f"Hardware shadow or validation failure: {log}")
+            and REFERENCE_ADAPTER in evidence and "Vulkan validation ERROR" not in evidence
+            and "SYNC-HAZARD" not in evidence, f"Hardware shadow or synchronization failure: {log}")
     active = "validation=active" in evidence
     if layer:
         require(active, f"The pinned Khronos validation layer did not load: {log}")
     return {"hardware_pose_parity": True, "validation_layer_active": active,
             "synchronization_validation_setting": SYNC_VALIDATION,
+            "core_checks_separate": True, "baseline_validation": baseline,
             "khronos_archive_sha256": VALIDATION_SHA256 if layer else None,
             "log": log.name}
-
 
 def main():
     output, queue_root = (Path(arg).resolve() for arg in sys.argv[1:])
@@ -374,8 +402,9 @@ def main():
         zipped.extractall(base_source)
     instrumentation = expose_baseline_prepare_time(base_source)
     inputs = fixtures(queue_root / "results" / "504" / "artifacts", output / "fixtures")
-    parity = verify_skinned_shadows(candidate, output, queue_root / "fixtures" / "mf72" /
-                                     "Validation_Layers_Windows_64.zip")
+    parity = verify_skinned_shadows(candidate, base_source, work / "target-base", output,
+                                     queue_root / "fixtures" / "mf72" / "Validation_Layers_Windows_64.zip")
+    write(output / "parity.json", parity)
     dxc = Path(os.environ["MODULE_ENGINE_DXC"])
     base_record = build_side(base_source, work / "target-base", output / "fixtures", output / "base", dxc)
     head_record = build_side(candidate, Path(os.environ["CARGO_TARGET_DIR"]), output / "fixtures", output / "candidate", dxc)
