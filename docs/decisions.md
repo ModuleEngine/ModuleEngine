@@ -141,9 +141,9 @@ Both meet the timing and text criteria, and the order of median timing
 reverses between 100% and 150%. Use the library's mesh and atlas
 implementation to reduce the rendering code maintained by ModuleEngine.
 Retain application ownership of WSI, queue submission and frame
-retirement. Keep the thin painter in the
-opt-in spike for comparison. Direct Scene and Game image sampling
-belongs to the R3.3 resource and synchronization contract.
+retirement. Use the [historical R3.1 checkout](editor-vulkan-spike.md#r31-reproduce)
+to compare the thin painter with the library painter. Direct Scene and Game
+image sampling belongs to the R3.3 resource and synchronization contract.
 See the [Windows results](editor-vulkan-spike.md#r31-results) and
 [library API for caller-owned textures](https://docs.rs/egui-ash-renderer/0.13.0/egui_ash_renderer/struct.Renderer.html#method.add_user_texture).
 

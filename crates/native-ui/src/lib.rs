@@ -9,20 +9,16 @@ mod shell;
 mod viewports;
 pub use shell::{NativeApp, WindowOptions, run, run_with_meshlets, run_with_options};
 pub use winit::window::Window;
-#[cfg(feature = "spike")]
-mod thin;
 
 use ash::vk;
 pub use gpu::{DeviceInfo, Gpu, WindowPresentation};
 use serde::Serialize;
 
+/// The painter used by the configured-window constructor.
 #[derive(Clone, Copy, Serialize)]
 pub enum PainterKind {
     #[serde(rename = "ash")]
     Library,
-    #[cfg(feature = "spike")]
-    #[serde(rename = "thin")]
-    Thin,
 }
 
 trait VkResultExt<T> {

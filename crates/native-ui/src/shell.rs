@@ -1,6 +1,6 @@
 //! The winit event loop owns platform input and the egui root viewport.
 use crate::{
-    Gpu, PainterKind,
+    Gpu,
     viewports::{EVENT_LOOP, Viewports},
 };
 use egui::{Context, RawInput, ViewportBuilder, ViewportCommand, ViewportId, ViewportInfo};
@@ -271,7 +271,6 @@ impl<A: NativeApp, F: FnOnce(&Context, &Arc<Window>, crate::FrameBridge) -> Resu
             let gpu = Gpu::with_policy(
                 window.clone(),
                 &self.root,
-                PainterKind::Library,
                 if self.options.require_immediate {
                     crate::gpu::SurfacePolicy::Immediate
                 } else {
