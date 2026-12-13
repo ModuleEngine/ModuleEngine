@@ -345,6 +345,16 @@ Frames that use clustered lighting keep the light grid and its consumers on the
 combined graphics/compute queue. These frames bypass the separate asynchronous
 compute tail.
 
+<a id="gpu-skinning"></a>
+
+## GPU skinning
+
+The retained indexed path with GPU frustum culling uploads immutable bind geometry and ordered influence sets once per compatible layout. GameHost sends the current joint palettes from the installed pose providers. On the graphics queue, compute writes positions, UVs, packed normals and tangents directly into the posed suffix of the mesh pool. It writes conservative current-pose bounds from the same positions. A barrier publishes both buffers before frustum culling, the depth seed, opaque shadow draws and color passes. Opaque skinned casters read those pooled vertices. Pose edits invalidate their cached shadow views.
+
+The graphics queue waits for earlier vertex and culling reads before the next write to the shared suffix. Submission keeps the layout, per-frame palettes and buffers alive through completion. The sealed Player exports the skinning and skinned shadow shaders alongside the retained geometry variants.
+
+CPU deformation remains available for renderer-neutral snapshots, decorators that require CPU geometry, incompatible graphs or devices, alpha-tested casters and poses or geometry outside the GPU limits. Rigid node animation uses the ordinary model transform. See [the pose provider contract](content.md#animation-pose-contract).
+
 <a id="shadow-maps"></a>
 
 ## Shadow maps
