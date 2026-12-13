@@ -57,7 +57,7 @@ Without a valid saved local choice, the current authored Project choice/default 
 
 A refused request preserves the previous accepted selection, saved preference and working state and reports **Refused**. A valid accepted choice whose write fails remains active for this session and reports **Not saved / works until exit** with the storage error; this is distinct from refusal. Choosing the current option again can retry saving. An accepted selection and the currently displayed frame are separate: **Applying** remains visible while their setting snapshots differ. Authored Project files and sealed package files are not rewritten by player preference changes. Host transaction, storage ownership and exact SDK rules are in [shared-game-host.md](shared-game-host.md#player-settings).
 
-In the previous demo project.json, select object 1 in Object Tree. The Legacy Object Inspector shows game.motion.speed of the game.motion component. Its compiled controller reads the saved value; this is a separate typed PropertyStore example, not the game controller of the new game-project.json:
+The controller in the retired demo read `game.motion.speed` for object 1 through the typed `PropertyStore`, as shown below. The current root `project.json` contains a neutral scene without this controller.
 
 ~~~rust
 if let Some(speed) = ctx.component_property(1, "game.motion", "game.motion.speed")
