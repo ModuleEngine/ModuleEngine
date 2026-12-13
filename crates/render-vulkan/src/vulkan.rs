@@ -53,6 +53,8 @@ mod graph_record;
 
 #[path = "resident.rs"]
 pub(crate) mod resident;
+#[path = "skinning.rs"]
+mod skinning;
 pub use resident::ResidentScene;
 
 #[path = "culling.rs"]
@@ -466,6 +468,8 @@ struct ProducerFlight {
     materials: Option<Arc<MaterialSet>>,
     _material_upload: Option<Buffer>,
     _scene_buffers: Option<(resident::Buffers, Option<resident::Buffers>)>,
+    _skin_frame: Option<Arc<skinning::SkinFrame>>,
+    _skin_pipeline: Option<Arc<skinning::Pipeline>>,
     #[cfg(feature = "bench")]
     _meshlet_geometry: Option<Arc<[Buffer; 5]>>,
     #[cfg(feature = "bench")]
@@ -554,6 +558,7 @@ pub struct FrameWork {
     /// CPU-to-GPU writes to persistent mesh indices, excluding GPU-local growth copies.
     pub mesh_index_write_bytes: usize,
     /// Subset of vertex/index writes targeting the reusable CPU-pose suffix.
+    pub skinned_vertices: usize,
     pub deformed_vertex_write_bytes: usize,
     pub deformed_index_write_bytes: usize,
     /// Indices rebuilt on the CPU for the posed suffix, before upload deduplication.
@@ -727,6 +732,7 @@ pub struct VulkanRenderer {
     culling_pipelines: Option<Arc<culling::Pipelines>>,
     light_pipeline: Option<Arc<lighting::Pipeline>>,
     shadow_pipelines: Option<Arc<shadows::Pipelines>>,
+    skin_pipeline: Option<Arc<skinning::Pipeline>>,
     baked_environment: Option<(
         module_engine_core::EnvironmentSource,
         Arc<environment_bake::BakedEnvironment>,
@@ -1132,6 +1138,7 @@ impl VulkanRenderer {
                 culling_pipelines: None,
                 light_pipeline: None,
                 shadow_pipelines: None,
+                skin_pipeline: None,
                 baked_environment: None,
                 exposure_meters: BTreeMap::new(),
                 temporal_history: None,
@@ -3030,6 +3037,21 @@ impl VulkanRenderer {
             _ => None,
         };
         let scene = input.snapshot()?;
+        let skin_frame = resident.as_ref().and_then(|r| r.skin_frame.clone());
+        if skin_frame.is_some() && self.skin_pipeline.is_none() {
+            self.skin_pipeline = Some(Arc::new(skinning::Pipeline::new(self)?));
+        }
+        let cpu_scene =
+            if resident.is_none() && scene.items.iter().any(|item| item.mesh.skin_pose.is_some()) {
+                let mut resolved = scene.clone();
+                for item in &mut resolved.items {
+                    item.mesh.resolve_skin().map_err(VulkanError::Resource)?;
+                }
+                Some(resolved)
+            } else {
+                None
+            };
+        let scene = cpu_scene.as_ref().unwrap_or(scene);
         let objects = scene.items.len();
         let wants_indexed =
             self.material_layout.is_some() && active_passes().any(Pass::has_bindless_variant);
@@ -3161,6 +3183,9 @@ impl VulkanRenderer {
                     scene,
                     shadow_source,
                     plan,
+                    resident
+                        .as_ref()
+                        .is_some_and(|r| !r.skin_shadows.is_empty()),
                 )
             })
             .transpose()?;
@@ -3312,7 +3337,8 @@ impl VulkanRenderer {
         frame_work.material_uploaded_images = uploads.image_count();
         frame_work.material_upload_bytes = uploads.bytes;
         let material_upload = uploads.stage(self)?;
-        let culling_scope = u32::from(scene_culling.is_some());
+        let skin_scope = u32::from(skin_frame.is_some());
+        let culling_scope = skin_scope + u32::from(scene_culling.is_some());
         let has_grid = frame_lighting
             .as_ref()
             .is_some_and(|frame| frame.local_count() != 0);
@@ -3334,10 +3360,15 @@ impl VulkanRenderer {
                 &self.context,
                 self.timestamp_valid_bits,
                 self.timestamp_period_ns,
-                scene_culling
+                skin_frame
                     .as_ref()
-                    .map(|_| ("Scene culling".into(), false))
+                    .map(|_| ("GPU skinning".into(), false))
                     .into_iter()
+                    .chain(
+                        scene_culling
+                            .as_ref()
+                            .map(|_| ("Scene culling".into(), false)),
+                    )
                     .chain(has_grid.then(|| ("Light clustering".into(), false)))
                     .chain(
                         frame_shadows
@@ -3445,9 +3476,25 @@ impl VulkanRenderer {
         if let Some(timestamps) = timestamps {
             timestamps.begin(command, 0);
         }
-        if let Some(culling) = &mut scene_culling {
+        if let Some(skin) = &skin_frame {
             if let Some(timestamps) = timestamps {
                 timestamps.begin(command, 1);
+            }
+            skin.record(
+                &self.device,
+                command,
+                descriptor_pool,
+                self.skin_pipeline.as_deref().unwrap(),
+                &resident.as_ref().unwrap().buffers,
+            )?;
+            frame_work.skinned_vertices = skin.layout.vertex_count();
+            if let Some(timestamps) = timestamps {
+                timestamps.end(command, 1);
+            }
+        }
+        if let Some(culling) = &mut scene_culling {
+            if let Some(timestamps) = timestamps {
+                timestamps.begin(command, 1 + skin_scope);
             }
             culling.record(
                 &self.device,
@@ -3464,7 +3511,7 @@ impl VulkanRenderer {
                 frame_work.draw_calls += 1;
             }
             if let Some(timestamps) = timestamps {
-                timestamps.end(command, 1);
+                timestamps.end(command, 1 + skin_scope);
             }
         }
         if let Some(frame) = &frame_lighting
@@ -3495,6 +3542,10 @@ impl VulkanRenderer {
                 command,
                 descriptor_pool,
                 self.shadow_pipelines.as_deref().unwrap(),
+                resident
+                    .as_ref()
+                    .zip(self.skin_pipeline.as_ref())
+                    .map(|(scene, pipe)| (scene, &pipe.shadows)),
             )?;
             if let Some(timestamps) = timestamps {
                 timestamps.end(command, shadow_scope);
@@ -4290,6 +4341,8 @@ impl VulkanRenderer {
             _upload: atlas_upload,
             materials: bound_materials.cloned(),
             _material_upload: material_upload,
+            _skin_frame: skin_frame,
+            _skin_pipeline: self.skin_pipeline.clone(),
             _scene_buffers: resident
                 .as_ref()
                 .map(|r| (r.buffers.clone(), self.gpu_scene.prior_buffers())),
