@@ -4934,8 +4934,10 @@ mod content_player_tests {
         let overrides = RenderOverrides::default();
         let sources = BTreeMap::new();
         renderer.set_detailed_stats(true);
+        renderer.set_culling_stats(true);
         let mut reference_renderer = VulkanRenderer::new().unwrap();
         reference_renderer.set_detailed_stats(true);
+        reference_renderer.set_culling_stats(true);
         for path in [RenderPath::Forward, RenderPath::Deferred] {
             let graph = default_graph(path);
             let render = |renderer: &mut VulkanRenderer, scene: &mut ResidentScene| {
