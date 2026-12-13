@@ -75,7 +75,9 @@ supported routes.
 
 ## Two execution paths
 
-The retained demonstration `Runtime` path serves `World → scene.extract → registered renderer → viewport.output`. Additional inputs accept WorldCommands/RenderCommands; an optional Scalar graph controls speed. It serves one viewport and a limited set of routes. An ordinary root Node descriptor does not, by itself, create arbitrary subsystem behavior. This path is used by the old `project.json`, 3D Preview windows, and Object Tree/Inspector.
+Editor opens projects with a `game` section containing scenes and the system schedule. Even an empty project has an initial scene. Play, `--check` and `--render` use GameHost. Opening a graph without a game reports an error and leaves the source untouched. There is no automatic conversion of these graphs.
+
+Internal blueprints and decoder fixtures may contain only a graph. `Runtime` supports Engine graph previews, reference checks and object tools. The preview runs no simulation of its own. Scalar and graph command checks are available in verification builds.
 
 Core selects the connected viewport, renderer, scene source and supported script
 node shapes through roles on installed module descriptors. Registered roles also

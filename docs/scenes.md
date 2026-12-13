@@ -2,8 +2,9 @@
 
 [English](scenes.md) | [Русский](ru/scenes.md) | [Documentation](README.md)
 
-`GraphDocument.game` is optional. Existing graph-only files load with no game.
-When present it contains a `GameProject`: named scenes, entry scene, named linked
+Core allows `GraphDocument.game` to be absent in internal graphs and when decoding older data.
+The Editor requires `game` to open a project, even if its scene is empty.
+The `GameProject` holds named scenes, the entry scene, named linked
 templates, audio cue paths and the authored execution graph. Core always holds
 complete scene bodies. New authored projects store each body in a [separate
 scene file](scene-files.md); project metadata retains stable source bindings.

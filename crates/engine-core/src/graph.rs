@@ -36,7 +36,7 @@ pub struct GraphDocument {
     pub project: crate::ProjectConfiguration,
     #[serde(default)]
     pub properties: crate::PropertyStore,
-    /// Optional authored game; legacy graph-only projects remain valid.
+    /// Blueprints and historical decoder fixtures may omit this. Editor projects require a game.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game: Option<crate::GameProject>,
 }

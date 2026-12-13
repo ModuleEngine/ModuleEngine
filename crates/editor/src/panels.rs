@@ -513,7 +513,7 @@ impl Editor {
         });
         ui.horizontal_wrapped(|ui| {
             if ui.button("Compare with current project").clicked() {
-                match project::read(&PathBuf::from(&self.merge_base))
+                match project::open(&PathBuf::from(&self.merge_base))
                     .and_then(|base| diff_documents(&base, &self.document))
                 {
                     Ok(changes) => {
@@ -527,8 +527,8 @@ impl Editor {
                 }
             }
             if ui.button("Prepare merge").clicked() {
-                let result = project::read(&PathBuf::from(&self.merge_base)).and_then(|base| {
-                    project::read(&PathBuf::from(&self.merge_theirs))
+                let result = project::open(&PathBuf::from(&self.merge_base)).and_then(|base| {
+                    project::open(&PathBuf::from(&self.merge_theirs))
                         .and_then(|theirs| merge_documents(&base, &self.document, &theirs))
                 });
                 match result {

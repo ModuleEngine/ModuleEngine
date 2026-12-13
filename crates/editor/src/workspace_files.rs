@@ -45,6 +45,7 @@ pub fn migrate_copy(
     }
     let raw = fs::read(&source).map_err(|e| e.to_string())?;
     let legacy = module_engine_project::inspect_legacy_document(&raw)?;
+    crate::project::require_game(&legacy)?;
     let distribution = crate::distribution::detect(&source, &legacy, None)?;
     let candidate =
         crate::engine_profiles::migration_candidate(&raw, kind, &distribution.package_root)?;
@@ -257,6 +258,7 @@ pub(super) fn template_document_with_registry(
         document.game = content.game;
         document.name = entry.label.into();
     }
+    crate::project::require_game(&document)?;
     document.properties.active.objects.clear();
     document.properties.active.components.clear();
     document.properties.inactive.objects.clear();

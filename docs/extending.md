@@ -119,7 +119,7 @@ Useful extension checks: effects on real snapshots/pixels, rejection of an inval
 
 ## Contributing typed module settings
 
-ModuleDescriptor.properties contains PropertySchema. The real legacy example motion_property_module in [`engine-core/src/settings.rs`](../crates/engine-core/src/settings.rs) provides game.motion.speed: Number 0..=8, default 1, scope Component {component:"game.motion"}. The compiled controller of the previous project.json reads it. In an authored game, components using [`ComponentSchema`](component-schemas.md) are stored separately in game.scenes/templates, and game-system descriptors declare active participation. Both examples execute data; these are different storage/editing boundaries.
+`ModuleDescriptor.properties` contains `PropertySchema`. The `motion_property_module` function in [`engine-core/src/settings.rs`](../crates/engine-core/src/settings.rs) declares `game.motion.speed` as a `Number` with range `0..=8`, default `1` and scope `Component {component:"game.motion"}`. The retired demo controller read this property. In an authored game, components with a [`ComponentSchema`](component-schemas.md) are stored separately in the scenes and templates in `game`. Game system descriptors determine which components are active.
 
 For your own contribution:
 
