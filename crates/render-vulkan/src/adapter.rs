@@ -385,6 +385,10 @@ impl FrameRenderer for VulkanFrameRenderer {
         self.scene.sync()
     }
 
+    fn supports_deferred_skinning(&self) -> bool {
+        true
+    }
+
     fn set_deformed_objects(&mut self, objects: &std::collections::BTreeSet<u64>) -> bool {
         self.scene.set_deformed_objects(objects);
         true

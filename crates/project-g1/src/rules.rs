@@ -352,6 +352,7 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
     registry.register_presentation_scope(
         MANIFEST.contribution,
         GamePresentationScope {
+            supports_deferred_skinning: true,
             pose_objects: |game| presentation_cells(game, &["pawn", "goal"]),
             appearance_objects: |game| presentation_cells(game, &["crate"]),
         },

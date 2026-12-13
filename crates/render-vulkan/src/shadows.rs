@@ -1,11 +1,12 @@
 use super::{
     Buffer, DeviceLifetime, Image, OwnedShaderModule, ResidentScene, VulkanError, VulkanRenderer,
-    culling::Layout,
+    culling::{Layout, descriptors},
     geometry,
+    resident::SceneUpload,
     shadow_projection::{ATLAS_SIZE, Plan, View},
     transition,
 };
-use crate::shader_library::{SHADOW_MASKED, SHADOW_OPAQUE, Shader};
+use crate::shader_library::{SHADOW_MASKED, SHADOW_OPAQUE, SKINNED_SHADOW, Shader};
 use ash::vk;
 use module_engine_core::{AlphaMode, RenderItem, SceneSnapshot, TextureImage, transform_point};
 use std::{ffi::CString, sync::Arc};
@@ -42,6 +43,20 @@ impl Pipelines {
             masked,
             _context: renderer.context.clone(),
         })
+    }
+}
+
+pub(super) struct SkinnedPipeline {
+    layout: Layout,
+    raw: vk::Pipeline,
+}
+
+impl SkinnedPipeline {
+    pub fn new(renderer: &VulkanRenderer) -> Result<Self, VulkanError> {
+        let storage = vk::DescriptorType::STORAGE_BUFFER;
+        let mut layout = Layout::new(&renderer.device, &[(0, storage), (1, storage)], VERTEX, 64)?;
+        let raw = depth_pipeline(renderer, &mut layout, &SKINNED_SHADOW, 0)?;
+        Ok(Self { layout, raw })
     }
 }
 
@@ -113,13 +128,17 @@ fn depth_pipeline(
         },
     )
     .collect::<Vec<_>>();
-    let vertices = vk::PipelineVertexInputStateCreateInfo::default()
-        .vertex_binding_descriptions(&binding)
-        .vertex_attribute_descriptions(if shaders.len() == 1 {
-            &attributes[..1]
-        } else {
-            &attributes
-        });
+    let vertices = if stride == 0 {
+        vk::PipelineVertexInputStateCreateInfo::default()
+    } else {
+        vk::PipelineVertexInputStateCreateInfo::default()
+            .vertex_binding_descriptions(&binding)
+            .vertex_attribute_descriptions(if shaders.len() == 1 {
+                &attributes[..1]
+            } else {
+                &attributes
+            })
+    };
     let assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
         .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
     let viewport = vk::PipelineViewportStateCreateInfo::default()
@@ -482,7 +501,7 @@ impl Casters {
 pub(super) struct Frame {
     atlas: Image,
     casters: Casters,
-    scene_key: Option<(u64, u64)>,
+    scene_key: Option<(u64, u64, bool)>,
     views: Vec<View>,
     redraw: Vec<bool>,
 }
@@ -494,8 +513,12 @@ impl Frame {
         scene: &SceneSnapshot,
         source: Option<&ResidentScene>,
         plan: Plan,
+        skinned_casters: bool,
     ) -> Result<Self, VulkanError> {
-        let scene_key = source.map(ResidentScene::shadow_key);
+        let scene_key = source.map(|source| {
+            let (id, revision) = source.shadow_key();
+            (id, revision, skinned_casters)
+        });
         if let Some(mut frame) = reusable {
             let same_casters = scene_key.is_some() && scene_key == frame.scene_key;
             if same_casters {
@@ -503,7 +526,7 @@ impl Frame {
                 frame.casters.staging = None;
             } else {
                 let patched = match (source, frame.scene_key, scene_key) {
-                    (Some(source), Some(old), Some(new)) if old.0 == new.0 => {
+                    (Some(source), Some(old), Some(new)) if old.0 == new.0 && old.2 == new.2 => {
                         frame.casters.update_ranges(renderer, scene, source)?
                     }
                     _ => false,
@@ -580,10 +603,24 @@ impl Frame {
         command: vk::CommandBuffer,
         pool: vk::DescriptorPool,
         pipelines: &Pipelines,
+        skinned: Option<(&SceneUpload, &SkinnedPipeline)>,
     ) -> Result<(), VulkanError> {
         if !self.redraw.contains(&true) {
             return Ok(());
         }
+        let skinned = skinned
+            .filter(|(scene, _)| !scene.skin_shadows.is_empty())
+            .map(|(scene, pipeline)| {
+                let set = descriptors(
+                    device,
+                    pool,
+                    &pipeline.layout,
+                    &[(0, &scene.buffers.vertices), (1, &scene.buffers.instances)],
+                    None,
+                )?;
+                Ok::<_, VulkanError>((scene, pipeline, set))
+            })
+            .transpose()?;
         self.casters.upload(device, command);
         transition(
             device,
@@ -683,6 +720,27 @@ impl Frame {
                         &[0],
                     );
                     device.cmd_draw(command, self.casters.opaque, 1, 0, 0);
+                }
+                if let Some((scene, pipeline, set)) = skinned {
+                    device.cmd_bind_pipeline(command, bind, pipeline.raw);
+                    device.cmd_bind_descriptor_sets(
+                        command,
+                        bind,
+                        pipeline.layout.raw,
+                        0,
+                        &[set],
+                        &[],
+                    );
+                    device.cmd_push_constants(command, pipeline.layout.raw, VERTEX, 0, &push);
+                    device.cmd_bind_index_buffer(
+                        command,
+                        scene.buffers.indices.buffer,
+                        0,
+                        vk::IndexType::UINT32,
+                    );
+                    for &[count, first, instance] in &*scene.skin_shadows {
+                        device.cmd_draw_indexed(command, count, 1, first, 0, instance);
+                    }
                 }
                 if let Some(set) = alpha_set {
                     device.cmd_bind_pipeline(command, bind, pipelines.masked);

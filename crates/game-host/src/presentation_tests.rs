@@ -164,6 +164,7 @@ fn host_with_pose(
             .register_presentation_scope(
                 "fixture.source_pose",
                 GamePresentationScope {
+                    supports_deferred_skinning: false,
                     pose_objects: |_| vec![1],
                     ..Default::default()
                 },

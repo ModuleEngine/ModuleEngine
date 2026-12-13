@@ -265,6 +265,10 @@ pub trait FrameRenderer: Send {
 
     /// Classify CPU-posed object groups before synchronizing the scene. Returning
     /// false requests the full posed snapshot for this presentation.
+    fn supports_deferred_skinning(&self) -> bool {
+        false
+    }
+
     fn set_deformed_objects(&mut self, objects: &BTreeSet<u64>) -> bool {
         objects.is_empty()
     }

@@ -1,7 +1,8 @@
 use crate::graph::{Pass, PassRole, StateResource};
 use crate::shader_library::{
     CULLED_VERTEX, CULLING, ENVIRONMENT_PREAMBLE, LIGHT_GRID, LIGHTING_PREAMBLE, RESIDENT_VERTEX,
-    SHADOW_MASKED, SHADOW_OPAQUE, SHADOW_PREAMBLE, Shader, Source, surface_library,
+    SHADOW_MASKED, SHADOW_OPAQUE, SHADOW_PREAMBLE, SKINNED_SHADOW, SKINNING, Shader, Source,
+    surface_library,
 };
 use crate::{ShaderError, VulkanError};
 use sha2::{Digest, Sha256, digest::Output};
@@ -853,7 +854,7 @@ fn visit_export_shaders(
         for (shader, culled) in [(RESIDENT_VERTEX, false), (CULLED_VERTEX, true)] {
             visit(shader.into(), ExportValidation::ResidentVertex { culled })?;
         }
-        for shader in CULLING {
+        for shader in CULLING.into_iter().chain([SKINNING]).chain(SKINNED_SHADOW) {
             visit(shader.into(), ExportValidation::None)?;
         }
     }
