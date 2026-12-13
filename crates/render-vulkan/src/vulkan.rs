@@ -4837,6 +4837,206 @@ mod content_player_tests {
     }
 
     #[test]
+    fn skin_pool_tracks_pose_edits_in_culling_and_shadows() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        use module_engine_core::{
+            LightKind, LightShadows, Material, Mesh, RenderItem, SceneChange, SceneChangeKind,
+            SceneLight, SceneUpdate, SkinGeometry, SkinInfluences, SkinPose, identity_matrix,
+        };
+
+        struct QuadSkin {
+            bind: Mesh,
+            weights: [SkinInfluences; 2],
+        }
+        impl SkinGeometry for QuadSkin {
+            fn bind_mesh(&self) -> &Mesh {
+                &self.bind
+            }
+            fn influences(&self) -> &[SkinInfluences] {
+                &self.weights
+            }
+            fn deform_cpu(&self, palette: &[[[f32; 4]; 4]]) -> Result<Mesh, String> {
+                let translation = (palette[0][0][3] + palette[1][0][3]) * 0.5;
+                let mut mesh = self.bind.clone();
+                for p in &mut mesh.vertices {
+                    p[0] += translation;
+                }
+                Ok(mesh)
+            }
+        }
+
+        let mut renderer = VulkanRenderer::new().unwrap();
+        if !renderer.capabilities().shadowed_resident_scene
+            || !renderer.capabilities().gpu_frustum_culling
+        {
+            eprintln!("GPU skinning test requires resident indexed shadows and frustum culling");
+            return;
+        }
+        let quad = |radius: f32, z: f32| Mesh {
+            vertices: vec![
+                [-radius, -radius, z],
+                [radius, -radius, z],
+                [radius, radius, z],
+                [-radius, radius, z],
+            ],
+            triangles: vec![[0, 1, 2], [0, 2, 3]],
+            ..Mesh::default()
+        };
+        // Bind geometry is outside the view. A rest-pose bounds record would
+        // reject the first two poses even though their triangles are visible.
+        let mut bind = quad(0.45_f32, 1.5);
+        for p in &mut bind.vertices {
+            p[0] += 20.;
+        }
+        let geometry: Arc<dyn SkinGeometry> = Arc::new(QuadSkin {
+            bind,
+            weights: std::array::from_fn(|joint| SkinInfluences {
+                joints: vec![[joint as u16; 4]; 4],
+                weights: vec![[0.5, 0., 0., 0.]; 4],
+            }),
+        });
+        let item = |id, mesh| RenderItem {
+            id,
+            mesh,
+            model: identity_matrix(),
+            color: [255; 4],
+            material: Material::default(),
+        };
+        let receiver = item(1, quad(3., 0.));
+        let light = SceneLight {
+            id: 10,
+            kind: LightKind::Directional,
+            position: [-2., 0., 3.5],
+            direction: [0.6, 0., -0.8],
+            color: [1.; 3],
+            intensity: 8.,
+            range: 10.,
+            inner_angle_cos: 0.866,
+            outer_angle_cos: 0.7,
+            shadows: Some(LightShadows { cache_static: true }),
+        };
+        let camera = Camera {
+            yaw: 0.,
+            pitch: 0.,
+            distance: 6.,
+            target: [0.; 3],
+        };
+        let snapshot = |caster: RenderItem| SceneSnapshot {
+            items: vec![receiver.clone(), caster],
+            lights: vec![light],
+            environment: None,
+            time: 0.,
+        };
+        let overrides = RenderOverrides::default();
+        let sources = BTreeMap::new();
+        renderer.set_detailed_stats(true);
+        let mut reference_renderer = VulkanRenderer::new().unwrap();
+        reference_renderer.set_detailed_stats(true);
+        for path in [RenderPath::Forward, RenderPath::Deferred] {
+            let graph = default_graph(path);
+            let render = |renderer: &mut VulkanRenderer, scene: &mut ResidentScene| {
+                renderer
+                    .render_scene(
+                        SceneInput::Retained(scene),
+                        camera,
+                        192,
+                        144,
+                        &graph,
+                        &sources,
+                        &overrides,
+                    )
+                    .unwrap()
+                    .rgba
+            };
+            let mut gpu = ResidentScene::default();
+            let mut cpu = ResidentScene::default();
+            gpu.set_deformed_objects(&[2].into());
+            cpu.set_deformed_objects(&[2].into());
+            let mut previous = None;
+            for (revision, x) in [-20., -19., 0.].into_iter().enumerate() {
+                let revision = revision as u64;
+                let palette = std::array::from_fn::<_, 2, _>(|i| {
+                    let mut matrix = identity_matrix();
+                    matrix[0][3] = x + if i == 0 { -0.25 } else { 0.25 };
+                    matrix
+                });
+                let caster = item(
+                    2,
+                    Mesh {
+                        skin_pose: Some(SkinPose {
+                            geometry: geometry.clone(),
+                            palette: Arc::from(palette),
+                            extent: 44.,
+                        }),
+                        ..Mesh::default()
+                    },
+                );
+                let mut cpu_caster = caster.clone();
+                cpu_caster.mesh.resolve_skin().unwrap();
+                let update = |scene: &mut ResidentScene, item: RenderItem| {
+                    if revision == 0 {
+                        scene.apply(SceneUpdate::Reset {
+                            revision,
+                            snapshot: snapshot(item),
+                        })
+                    } else {
+                        scene.apply(SceneUpdate::Delta {
+                            base: revision - 1,
+                            revision,
+                            time: revision as f32,
+                            lights: &[light],
+                            environment: None,
+                            changes: &[SceneChange {
+                                id: 2,
+                                kind: SceneChangeKind::Edited {
+                                    moved: false,
+                                    material_changed: false,
+                                    mesh_changed: true,
+                                },
+                                items: std::slice::from_ref(&item),
+                            }],
+                        })
+                    }
+                    .unwrap();
+                };
+                update(&mut gpu, caster);
+                update(&mut cpu, cpu_caster);
+                let reference = render(&mut reference_renderer, &mut cpu);
+                let candidates = reference_renderer
+                    .last_frame_work()
+                    .unwrap()
+                    .culling_stats
+                    .unwrap()
+                    .frustum_candidates;
+                let actual = render(&mut renderer, &mut gpu);
+                let work = renderer.last_frame_work().unwrap();
+                assert_eq!(work.skinned_vertices, 4);
+                assert_eq!(work.shadow_views_redrawn, 4);
+                if revision != 0 {
+                    assert_eq!(work.mesh_index_write_bytes, 0);
+                    assert_eq!(work.shadow_vertex_write_bytes, 0);
+                }
+                assert_eq!(work.culling_stats.unwrap().frustum_candidates, candidates);
+                assert_eq!(candidates, if revision == 2 { 1 } else { 2 });
+                assert_eq!(actual, reference, "{path:?}, pose {revision}");
+                assert_ne!(previous, Some(actual.clone()));
+                previous = Some(actual.clone());
+                assert_eq!(render(&mut renderer, &mut gpu), actual);
+                assert_eq!(renderer.last_frame_work().unwrap().skinned_vertices, 0);
+                assert_eq!(renderer.last_frame_work().unwrap().shadow_views_redrawn, 0);
+            }
+            renderer.capabilities.resident_scene = false;
+            assert_eq!(
+                render(&mut renderer, &mut gpu),
+                previous.unwrap(),
+                "CPU fallback"
+            );
+            assert_eq!(renderer.last_frame_work().unwrap().skinned_vertices, 0);
+            renderer.capabilities.resident_scene = true;
+        }
+    }
+
+    #[test]
     fn shadow_atlas_projects_all_light_types_and_reuses_unchanged_tiles() {
         crate::requires_capabilities!(Vulkan, Dxc);
         use module_engine_core::{

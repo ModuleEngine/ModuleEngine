@@ -216,6 +216,14 @@ impl Frame {
 
 fn mesh_identity(mesh: &Mesh) -> u64 {
     let mut hash = DefaultHasher::new();
+    if let Some(pose) = &mesh.skin_pose {
+        Arc::as_ptr(&pose.geometry).cast::<()>().hash(&mut hash);
+        pose.palette.len().hash(&mut hash);
+        for value in pose.palette.iter().flatten().flatten() {
+            value.to_bits().hash(&mut hash);
+        }
+        return hash.finish();
+    }
     mesh.vertices.len().hash(&mut hash);
     for value in mesh.vertices.iter().flatten() {
         value.to_bits().hash(&mut hash);

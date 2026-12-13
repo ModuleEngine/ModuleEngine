@@ -14,7 +14,7 @@ pub struct SkinInfluences {
 pub trait SkinGeometry: Send + Sync {
     fn bind_mesh(&self) -> &Mesh;
     fn influences(&self) -> &[SkinInfluences];
-    fn deform(&self, palette: &[Matrix]) -> Result<Mesh, String>;
+    fn deform_cpu(&self, palette: &[Matrix]) -> Result<Mesh, String>;
 }
 
 /// Transient render data. The palette maps bind positions into scene space.

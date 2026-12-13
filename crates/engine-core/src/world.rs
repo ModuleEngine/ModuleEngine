@@ -78,7 +78,7 @@ impl Clone for Mesh {
 impl Mesh {
     pub fn resolve_skin(&mut self) -> Result<(), String> {
         if let Some(pose) = &self.skin_pose {
-            *self = pose.geometry.deform(&pose.palette)?;
+            *self = pose.geometry.deform_cpu(&pose.palette)?;
         }
         Ok(())
     }

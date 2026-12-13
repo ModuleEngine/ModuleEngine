@@ -506,7 +506,7 @@ impl SkinGeometry for PrimitiveSkin {
         &self.influences
     }
 
-    fn deform(&self, palette: &[Matrix]) -> Result<Mesh, String> {
+    fn deform_cpu(&self, palette: &[Matrix]) -> Result<Mesh, String> {
         let mut mesh = self.bind.clone();
         self.deform_pose(&mut mesh, palette)?;
         Ok(mesh)
@@ -600,7 +600,7 @@ impl Rig {
                             .fold(0., f64::max)
                             * 2.;
                         let mesh = if extent > f64::from(f32::MAX) / 4. {
-                            skin.deform(palette)?
+                            skin.deform_cpu(palette)?
                         } else {
                             Mesh {
                                 skin_pose: Some(SkinPose {
