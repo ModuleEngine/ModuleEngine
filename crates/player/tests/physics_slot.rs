@@ -9,7 +9,7 @@ use module_engine_core::{
     SystemStage, Transform, WorldCommand, WorldKind, WorldObject, demo_document,
 };
 use module_engine_host::{GameHost, HostOptions, RenderMode};
-use module_engine_player::{composition_for_features, installed_native_features};
+use module_engine_player::{composition_for_features, native_features::installed_native_features};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path, time::Instant};
 
