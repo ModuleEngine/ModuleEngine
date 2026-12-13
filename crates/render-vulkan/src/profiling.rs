@@ -148,6 +148,7 @@ fn duration_ms(start: u64, end: u64, bits: u32, period_ns: f64) -> f64 {
 
 pub(crate) struct PendingTimings {
     pub capture: Result<TimestampCapture, VulkanError>,
+    pub prepare_ms: f64,
     pub record_ms: f64,
     pub submit_ms: Option<f64>,
 }
@@ -155,6 +156,7 @@ pub(crate) struct PendingTimings {
 impl PendingTimings {
     pub(crate) fn completed(&self) -> FrameTimings {
         FrameTimings {
+            cpu_prepare_ms: Some(self.prepare_ms),
             cpu_record_ms: Some(self.record_ms),
             cpu_submit_ms: self.submit_ms,
             gpu: Some(match &self.capture {

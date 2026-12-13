@@ -119,7 +119,11 @@ def fixtures(archive, output):
         target = output / load
         shutil.copytree(reference, target)
         record = receipt["cases"][load]
-        accepted_seal = verified_manifest(archive / f"sealed-{load}")["files"]
+        package = archive / f"sealed-{load}"
+        require(digest(package / "player.json") == record["manifest_sha256"]
+                and digest(package / "Player.exe") == record["player_sha256"],
+                f"Archived #141 seal or Player differs: {load}")
+        accepted_seal = verified_manifest(package)["files"]
         identity = {
             "project.json": record["fixture_sha256"],
             "assignments.json": record["assignments_sha256"],
@@ -220,7 +224,7 @@ def capture(path, profile, candidate):
               "new_frames_per_second": len(intervals) * 1000 / sum(intervals)}
     if profile:
         timing = [s["timings"] for s in r["presentation_samples"] if s.get("timings")]
-        render = ("cpu_extract_ms", "cpu_record_ms", "cpu_submit_ms")
+        render = ("cpu_extract_ms", "cpu_prepare_ms", "cpu_record_ms", "cpu_submit_ms")
         gpu = [t["gpu"] for t in timing if (t.get("gpu") or {}).get("status") == "available"]
         passes = [p["ms"] for g in gpu for p in g["passes"]
                   if p["id"] == "GPU skinning" and not p["bypassed"]]
@@ -229,6 +233,7 @@ def capture(path, profile, candidate):
             game_cpu=stats(t["cpu_tick_ms"] for t in timing if t.get("cpu_tick_ms") is not None),
             render_cpu=stats(sum(t[k] for k in render) for t in timing
                              if all(t.get(k) is not None for k in render)),
+            render_prepare=stats(t["cpu_prepare_ms"] for t in timing if t.get("cpu_prepare_ms") is not None),
             gpu=stats(g["graph_ms"] for g in gpu),
             skinning=stats(passes) if passes else None,
         )
@@ -264,7 +269,7 @@ def aggregate(runs):
         metrics[load] = {}
         for side, rows in sides.items():
             values = {}
-            for metric in ("frame", "game_cpu", "render_cpu", "gpu", "skinning"):
+            for metric in ("frame", "game_cpu", "render_cpu", "render_prepare", "gpu", "skinning"):
                 sample = [row[metric] for row in (rows[:4] if metric == "frame" else rows[4:])
                           if row[metric] is not None]
                 if sample:
@@ -281,6 +286,63 @@ def aggregate(runs):
     return metrics
 
 
+def expose_baseline_prepare_time(source):
+    """Copy the profiling field onto the baseline without changing measured work."""
+    manifest_path = source / ".module-engine-package.json"
+    manifest = read(manifest_path)
+    changes = {
+        "crates/engine-core/src/render.rs": [
+            ("    pub cpu_extract_ms: Option<f64>,",
+             '    pub cpu_extract_ms: Option<f64>,\n'
+             '    #[serde(skip_serializing_if = "Option::is_none")]\n'
+             '    pub cpu_prepare_ms: Option<f64>,'),
+        ],
+        "crates/render-vulkan/src/profiling.rs": [
+            ("    pub record_ms: f64,", "    pub prepare_ms: f64,\n    pub record_ms: f64,"),
+            ("            cpu_record_ms: Some(self.record_ms),",
+             "            cpu_prepare_ms: Some(self.prepare_ms),\n"
+             "            cpu_record_ms: Some(self.record_ms),"),
+        ],
+        "crates/render-vulkan/src/vulkan.rs": [
+            ("            record_ms: frame_work.cpu_record_ms,",
+             "            prepare_ms: frame_work.cpu_prepare_ms,\n"
+             "            record_ms: frame_work.cpu_record_ms,"),
+        ],
+    }
+    record = {}
+    for name, substitutions in changes.items():
+        path = source / name
+        before = digest(path)
+        require(manifest["files"][name] == before, f"Baseline Full pin differs: {name}")
+        data = path.read_bytes()
+        for old, new in substitutions:
+            original, patched = old.encode(), new.encode()
+            require(data.count(original) == 1, f"Baseline timing instrumentation differs: {name}")
+            data = data.replace(original, patched)
+        path.write_bytes(data)
+        after = digest(path)
+        manifest["files"][name] = after
+        record[name] = {"before": before, "after": after}
+    old_manifest = digest(manifest_path)
+    write(manifest_path, manifest)
+    record[manifest_path.name] = {"before": old_manifest, "after": digest(manifest_path)}
+    return record
+
+
+def verify_skinned_shadows(source, output):
+    env = dict(os.environ, VK_LAYER_VALIDATE_SYNC="1")
+    log = output / "skin-pool-validation.log"
+    run(["cargo", "test", "--offline", "--locked", "-p", "module-engine-vulkan",
+         "--lib", "skin_pool_tracks_pose_edits_in_culling_and_shadows", "--",
+         "--nocapture", "--test-threads=1"], source, env, log, 1100)
+    evidence = log.read_text(encoding="utf-8", errors="replace")
+    require("1 passed" in evidence and "pose-parity adapter:" in evidence
+            and REFERENCE_ADAPTER in evidence
+            and "validation=active" in evidence
+            and "Vulkan validation ERROR" not in evidence and "MODULEENGINE_TEST_SKIP" not in evidence,
+            f"Missing hardware shadow and validation evidence: {log}")
+
+
 def main():
     output, queue_root = (Path(arg).resolve() for arg in sys.argv[1:])
     candidate = Path.cwd()
@@ -293,7 +355,9 @@ def main():
     base_source = work / "base"
     with zipfile.ZipFile(archive) as zipped:
         zipped.extractall(base_source)
+    instrumentation = expose_baseline_prepare_time(base_source)
     inputs = fixtures(queue_root / "results" / "504" / "artifacts", output / "fixtures")
+    verify_skinned_shadows(candidate, output)
     dxc = Path(os.environ["MODULE_ENGINE_DXC"])
     base_record = build_side(base_source, work / "target-base", output / "fixtures", output / "base", dxc)
     head_record = build_side(candidate, Path(os.environ["CARGO_TARGET_DIR"]), output / "fixtures", output / "candidate", dxc)
@@ -318,6 +382,7 @@ def main():
                                                             "player-frame.png" for side in SIDES))}
     protocol = {"base": base, "head": head, "target": TARGET, "fixtures": inputs,
                 "builds": dict(zip(SIDES, (base_record, head_record))),
+                "baseline_profile_field": instrumentation,
                 "sealed_frame_comparison": comparisons, "ordinary_rounds": 4, "profile_rounds": 2}
     write(output / "protocol.json", protocol)
     require(base_record["rustc"] == head_record["rustc"] and
