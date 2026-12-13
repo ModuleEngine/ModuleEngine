@@ -4,6 +4,7 @@ use module_engine_core::{
     CompositionContext, GraphDocument, ModuleRegistry, ModuleRole, Node, WorldKind, demo_document,
 };
 use module_engine_vulkan::{PassRole, RenderPath};
+#[cfg(any(test, feature = "verification"))]
 use std::collections::BTreeMap;
 
 pub fn registry() -> Result<ModuleRegistry, String> {
@@ -272,6 +273,7 @@ pub(crate) fn ensure_authoring_configuration_with_registry(
     }
 }
 
+#[cfg(any(test, feature = "verification"))]
 pub fn settings_demo_document(kind: WorldKind) -> GraphDocument {
     let mut document = gpu_document(kind, RenderPath::Deferred);
     ensure_authoring_configuration(&mut document);

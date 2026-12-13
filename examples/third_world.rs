@@ -1,7 +1,5 @@
 //! Register a third world from application source without editing engine-core or
 //! the renderer. Run: cargo run -p module-engine-core --example third_world.
-//! Optional --write-examples writes the two built-in graph documents beside this
-//! source; normal execution exercises the independently implemented provider.
 
 use module_engine_core::{
     Camera, Mesh, ModuleRegistry, RenderItem, Runtime, SceneSnapshot, Transform, WorldKind,
@@ -60,21 +58,6 @@ impl WorldProvider for PyramidWorld {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    if std::env::args().any(|arg| arg == "--write-examples") {
-        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-        for (name, kind) in [
-            ("objects-world.json", WorldKind::Objects),
-            ("ecs-world.json", WorldKind::Ecs),
-        ] {
-            std::fs::write(
-                directory.join(name),
-                serde_json::to_string_pretty(&demo_document(kind))? + "\n",
-            )?;
-            println!("Wrote {}", directory.join(name).display());
-        }
-        return Ok(());
-    }
-
     let mut registry = ModuleRegistry::builtin();
     registry.register_world(
         world_descriptor(

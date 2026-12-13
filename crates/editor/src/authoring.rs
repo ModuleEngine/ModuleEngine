@@ -2,19 +2,19 @@
 
 use crate::activity::{ActivitySnapshot, BuildProgress};
 use crate::game_host::ShaderDependencyWatch;
-use module_engine_core::{
-    ControlCommand, GraphDocument, ModuleRegistry, PresentationTarget, Runtime, ScriptContext,
-    ScriptMode,
-};
+#[cfg(test)]
+use module_engine_core::{ControlCommand, ScriptContext};
+use module_engine_core::{GraphDocument, ModuleRegistry, PresentationTarget, Runtime, ScriptMode};
 use module_engine_script::{
     CompiledScript, JobLease, ScriptCompiler, ScriptKind, ScriptTick, spawn_job,
 };
+#[cfg(test)]
+use std::time::Duration;
 use std::{
     cell::RefCell,
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
-    time::Duration,
 };
 
 struct ScriptJob {
@@ -344,6 +344,7 @@ impl Scripts {
 
     /// Commit only after the whole legacy preview world/render packet succeeds.
     /// No authoring mutation occurs concurrently with this single UI-thread call.
+    #[cfg(test)]
     pub fn commit_updates(&self) -> Result<(), String> {
         let staged = self.staged.take();
         for (id, tick) in &staged {
@@ -408,26 +409,7 @@ impl Scripts {
         self.active.insert(id.into(), script);
     }
 
-    pub fn speed(&self, id: &str, time: f64, base: f64) -> Option<Result<f64, String>> {
-        let script = self.active.get(id)?;
-        if script.kind() != ScriptKind::Speed {
-            return None;
-        }
-        let mut context = ScriptContext::new(time, 1.0 / 60.0, vec![]);
-        context.base = base;
-        context.asset_paths = self.asset_paths.clone();
-        Some(
-            script
-                .tick(&context, Duration::from_millis(150))
-                .map_err(|e| e.to_string())
-                .and_then(|tick| {
-                    let speed = tick.speed.ok_or("Scalar script returned no speed")?;
-                    script.commit_tick(&tick).map_err(|e| e.to_string())?;
-                    Ok(speed)
-                }),
-        )
-    }
-
+    #[cfg(test)]
     pub fn update(&self, id: &str, context: &ScriptContext) -> Result<Vec<ControlCommand>, String> {
         let script = self
             .active
