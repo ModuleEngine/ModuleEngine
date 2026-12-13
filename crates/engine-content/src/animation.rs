@@ -5,11 +5,13 @@ use gltf::{
     mesh::Semantic,
 };
 use module_engine_core::{
-    Mesh, PoseModel, PoseNode, identity_matrix, multiply_matrices, transform_point,
+    Mesh, PoseModel, PoseNode, SkinGeometry, SkinInfluences as Influences, SkinPose,
+    identity_matrix, multiply_matrices, transform_point,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry},
     hash::{Hash, Hasher},
+    sync::Arc,
 };
 
 pub(super) type Matrix = [[f32; 4]; 4];
@@ -119,12 +121,6 @@ impl Skin {
             })
             .collect()
     }
-}
-
-#[derive(Clone, Debug)]
-struct Influences {
-    joints: Vec<[u16; 4]>,
-    weights: Vec<[f32; 4]>,
 }
 
 /// A key uses the imported float bits and every influence in source order.
@@ -238,9 +234,8 @@ impl SkinDirections {
 #[derive(Clone, Debug)]
 pub(super) struct PrimitiveSkin {
     pub skin: usize,
-    positions: Vec<[f32; 3]>,
-    normals: Vec<[f32; 3]>,
-    tangents: Vec<[f32; 4]>,
+    bind: Mesh,
+    bind_extent: f32,
     influences: Vec<Influences>,
     groups: Option<SkinGroups>,
 }
@@ -339,9 +334,8 @@ impl PrimitiveSkin {
         }
         Ok(Self {
             skin,
-            positions: positions.clone(),
-            normals: mesh.normals.clone(),
-            tangents: mesh.tangents.clone(),
+            bind: mesh.clone(),
+            bind_extent: position_extent(positions),
             groups: SkinGroups::build(positions, &influences),
             influences,
         })
@@ -356,7 +350,7 @@ impl PrimitiveSkin {
     }
 
     fn deform(&self, mesh: &mut Mesh, palette: &[Matrix]) -> Result<(), String> {
-        let has_normals = !self.normals.is_empty();
+        let has_normals = !self.bind.normals.is_empty();
         let axes = if has_normals {
             palette
                 .iter()
@@ -370,7 +364,7 @@ impl PrimitiveSkin {
         } else {
             Vec::new()
         };
-        for (i, &position) in self.positions.iter().enumerate() {
+        for (i, &position) in self.bind.vertices.iter().enumerate() {
             let mut point = Vec3::ZERO;
             let mut frame = Mat3::ZERO;
             for set in &self.influences {
@@ -402,9 +396,9 @@ impl PrimitiveSkin {
                 } else {
                     1.
                 };
-                let normal = cofactors * Vec3::from_array(self.normals[i]) * handedness;
+                let normal = cofactors * Vec3::from_array(self.bind.normals[i]) * handedness;
                 mesh.normals[i] = normal.normalize_or_zero().to_array();
-                if let Some(&[x, y, z, sign]) = self.tangents.get(i) {
+                if let Some(&[x, y, z, sign]) = self.bind.tangents.get(i) {
                     let tangent = frame * Vec3::new(x, y, z);
                     let [x, y, z] = tangent.normalize_or_zero().to_array();
                     mesh.tangents[i] = [x, y, z, sign * handedness];
@@ -420,7 +414,7 @@ impl PrimitiveSkin {
         palette: &[Matrix],
         groups: &SkinGroups,
     ) -> Result<(), String> {
-        let has_normals = !self.normals.is_empty();
+        let has_normals = !self.bind.normals.is_empty();
         let axes = if has_normals {
             palette
                 .iter()
@@ -462,7 +456,7 @@ impl PrimitiveSkin {
         palette: &[Matrix],
         axes: &[Mat3],
     ) -> Result<([f32; 3], Mat3), String> {
-        let position = self.positions[i];
+        let position = self.bind.vertices[i];
         let mut point = Vec3::ZERO;
         let mut frame = Mat3::ZERO;
         for set in &self.influences {
@@ -485,9 +479,9 @@ impl PrimitiveSkin {
     #[inline]
     fn write_directions(&self, mesh: &mut Mesh, i: usize, directions: SkinDirections) {
         let normal =
-            directions.cofactors * Vec3::from_array(self.normals[i]) * directions.handedness;
+            directions.cofactors * Vec3::from_array(self.bind.normals[i]) * directions.handedness;
         mesh.normals[i] = normal.normalize_or_zero().to_array();
-        if let Some(&[x, y, z, sign]) = self.tangents.get(i) {
+        if let Some(&[x, y, z, sign]) = self.bind.tangents.get(i) {
             let tangent = directions.frame * Vec3::new(x, y, z);
             let [x, y, z] = tangent.normalize_or_zero().to_array();
             mesh.tangents[i] = [x, y, z, sign * directions.handedness];
@@ -495,10 +489,34 @@ impl PrimitiveSkin {
     }
 }
 
+fn position_extent(positions: &[[f32; 3]]) -> f32 {
+    positions
+        .as_flattened()
+        .iter()
+        .map(|p| p.abs())
+        .fold(0., f32::max)
+}
+
+impl SkinGeometry for PrimitiveSkin {
+    fn bind_mesh(&self) -> &Mesh {
+        &self.bind
+    }
+
+    fn influences(&self) -> &[Influences] {
+        &self.influences
+    }
+
+    fn deform_cpu(&self, palette: &[Matrix]) -> Result<Mesh, String> {
+        let mut mesh = self.bind.clone();
+        self.deform_pose(&mut mesh, palette)?;
+        Ok(mesh)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct PrimitiveNode {
     pub node: usize,
-    pub skin: Option<PrimitiveSkin>,
+    pub skin: Option<Arc<PrimitiveSkin>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -548,23 +566,59 @@ impl Rig {
         &self,
         primitives: &[ModelPrimitive],
         pose: &[Matrix],
+        defer_skin: bool,
     ) -> Result<Vec<ModelPrimitive>, String> {
         if pose.len() != self.pose.nodes.len() {
             return Err("Pose solver returned a different node count".into());
         }
         let globals = self.global_matrices(pose.iter().copied())?;
-        let palettes = self.palettes(&globals)?;
+        let mut palettes = self.palettes(&globals)?;
+        let shared: BTreeMap<_, Arc<[Matrix]>> = if defer_skin {
+            std::mem::take(&mut palettes)
+                .into_iter()
+                .map(|(id, rows)| (id, rows.into()))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
         primitives
             .iter()
             .zip(&self.primitives)
             .map(|(primitive, binding)| {
-                let mut mesh = primitive.mesh.clone();
-                let transform = match &binding.skin {
-                    Some(skin) => {
-                        skin.deform_pose(&mut mesh, &palettes[&skin.skin])?;
-                        identity_matrix()
+                let (mesh, transform) = match &binding.skin {
+                    Some(skin) if defer_skin => {
+                        let palette = &shared[&skin.skin];
+                        // Leave room for ordered floating point products and sums.
+                        // Extreme finite inputs retain the CPU error behavior.
+                        let extent = palette
+                            .iter()
+                            .flat_map(|matrix| &matrix[..3])
+                            .map(|row| {
+                                let [x, y, z, t] = row.map(|v| f64::from(v.abs()));
+                                (x + y + z) * f64::from(skin.bind_extent) + t
+                            })
+                            .fold(0., f64::max)
+                            * 2.;
+                        let mesh = if extent > f64::from(f32::MAX) / 4. {
+                            skin.deform_cpu(palette)?
+                        } else {
+                            Mesh {
+                                skin_pose: Some(SkinPose {
+                                    geometry: skin.clone(),
+                                    palette: palette.clone(),
+                                    extent: extent as f32,
+                                }),
+                                ..Mesh::default()
+                            }
+                        };
+                        (mesh, identity_matrix())
                     }
-                    None => globals[binding.node],
+                    Some(skin) => {
+                        let mut mesh = primitive.mesh.clone();
+                        skin.deform_pose(&mut mesh, &palettes[&skin.skin])?;
+                        (mesh, identity_matrix())
+                    }
+                    None => (primitive.mesh.clone(), globals[binding.node]),
                 };
                 Ok(ModelPrimitive {
                     mesh,
@@ -608,9 +662,8 @@ mod tests {
     fn skin(mesh: &Mesh, influences: Vec<Influences>) -> PrimitiveSkin {
         PrimitiveSkin {
             skin: 0,
-            positions: mesh.vertices.clone(),
-            normals: mesh.normals.clone(),
-            tangents: mesh.tangents.clone(),
+            bind: mesh.clone(),
+            bind_extent: position_extent(&mesh.vertices),
             groups: SkinGroups::build(&mesh.vertices, &influences),
             influences,
         }
@@ -628,6 +681,7 @@ mod tests {
             texcoords: (0..64).map(|i| [i as f32 / 64., 0.]).collect(),
             tangents: vec![[0., 1., 0., 1.]; 64],
             triangles: vec![[0, 2, 1], [1, 2, 3], [3, 63, 0]],
+            ..Mesh::default()
         };
         mesh.normals[1] = [0., 1., 0.];
         mesh.tangents[1] = [0., 0., 1., -1.];

@@ -1,8 +1,12 @@
 use super::{
-    Buffer, FrameWork, MaterialSet, VulkanError, VulkanRenderer, materials::MaterialUploads,
+    Buffer, FrameWork, MaterialSet, VulkanError, VulkanRenderer,
+    materials::MaterialUploads,
+    skinning::{PoolOffsets, SkinFrame, SkinLayout},
 };
 use ash::vk;
-use module_engine_core::{Mesh, RenderItem, RenderScene, SceneSnapshot, SceneSync, SceneUpdate};
+use module_engine_core::{
+    AlphaMode, Mesh, RenderItem, RenderScene, SceneSnapshot, SceneSync, SceneUpdate,
+};
 use std::{
     collections::{BTreeSet, HashMap, HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -515,6 +519,7 @@ pub(super) struct DrawRun {
 
 #[derive(Default)]
 struct Rows {
+    skin_shadows: Arc<[[u32; 3]]>,
     instances: Vec<Instance>,
     colors: Vec<Color>,
     draws: Vec<Draw>,
@@ -657,6 +662,9 @@ pub(super) struct SceneUpload {
     pub uploads: MaterialUploads,
     pub triangles: usize,
     pub(super) runs: Arc<[DrawRun]>,
+    pub skin_shadows: Arc<[[u32; 3]]>,
+    pub skin_frame: Option<Arc<SkinFrame>>,
+    skin_layout: Option<Arc<SkinLayout>>,
     rows: RowsUpdate,
     meshes: MeshUpload,
     persistent: MeshPrefix,
@@ -668,6 +676,7 @@ pub(super) struct SceneUpload {
 pub(super) struct GpuScene {
     pool: MeshPool,
     deformed_indices: Vec<[u32; 1]>,
+    skin_layout: Option<Arc<SkinLayout>>,
     posed_layouts: Option<Vec<PosedLayout>>,
     buffers: Option<Buffers>,
     rows: Rows,
@@ -705,6 +714,9 @@ impl GpuScene {
                 uploads: MaterialUploads::default(),
                 triangles: self.rows.triangles,
                 runs: self.rows.runs.clone(),
+                skin_shadows: self.rows.skin_shadows.clone(),
+                skin_frame: None,
+                skin_layout: self.skin_layout.clone(),
                 meshes: MeshUpload::default(),
                 persistent: MeshPrefix::default(),
                 reused_pose_layout: false,
@@ -747,6 +759,24 @@ impl GpuScene {
         let index_usage = vk::BufferUsageFlags::INDEX_BUFFER;
         let indirect = vk::BufferUsageFlags::INDIRECT_BUFFER;
         let gpu_culling = renderer.capabilities.gpu_frustum_culling;
+        let skins: Vec<_> = scene
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, item)| item.mesh.skin_pose.as_ref().map(|pose| (i, pose)))
+            .collect();
+        if !skins.is_empty()
+            && (!gpu_culling
+                || skins.iter().any(|&(i, _)| {
+                    scene.items[i]
+                        .material
+                        .pbr
+                        .as_ref()
+                        .is_some_and(|p| p.alpha_mode == AlphaMode::Mask)
+                }))
+        {
+            return Ok(None);
+        }
         let image_rows = buffer(prior.map(|b| &b.images), (items + 1) * 4, storage)?;
         let Some((materials, uploads)) = renderer.prepare_resident_materials(
             scene,
@@ -780,12 +810,9 @@ impl GpuScene {
         // bounded suffix for posed meshes, even when their topology changes.
         // Buffer placement is independent of draw order and object/triangle IDs.
         let mut ranges = vec![MeshRange::default(); scene.items.len()];
-        for (i, item) in scene
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| !source.deformed.contains(&item.id))
-        {
+        for (i, item) in scene.items.iter().enumerate().filter(|(_, item)| {
+            item.mesh.skin_pose.is_none() && !source.deformed.contains(&item.id)
+        }) {
             ranges[i] = match self.rows.slots.get(&keys[i]) {
                 Some(&slot) if incremental && !source.changed_groups.contains(&item.id) => {
                     self.rows.geometry[slot].mesh
@@ -798,11 +825,9 @@ impl GpuScene {
             indices: meshes.indices.len(),
             bounds: meshes.bounds.len(),
         };
-        let posed = scene
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| source.deformed.contains(&item.id));
+        let posed = scene.items.iter().enumerate().filter(|(_, item)| {
+            item.mesh.skin_pose.is_none() && source.deformed.contains(&item.id)
+        });
         // Reusing absolute indices requires the same offsets, including the
         // persistent prefix. A reset or a new static range rebuilds the layout.
         let reused_pose_layout = incremental
@@ -838,7 +863,39 @@ impl GpuScene {
             0
         };
 
+        let start = PoolOffsets {
+            vertices: self.pool.vertex_count + meshes.vertices.len(),
+            indices: self.pool.index_count + meshes.indices.len() + reused_index_count,
+            bounds: self.pool.bounds_count + meshes.bounds.len(),
+        };
+        let skin_layout = if skins.is_empty() {
+            None
+        } else {
+            let poses: Vec<_> = skins.iter().map(|&(_, pose)| pose).collect();
+            let layout = match &self.skin_layout {
+                Some(layout) if layout.matches(start, &poses) => layout.clone(),
+                _ => Arc::new(SkinLayout::new(renderer, start, &poses, limit as usize)?),
+            };
+            Some((layout, poses))
+        };
+        let end = skin_layout.as_ref().map_or(start, |(layout, _)| layout.end);
+        if let Some((layout, _)) = &skin_layout {
+            for ((i, pose), skin) in skins.iter().zip(&layout.ranges) {
+                ranges[*i] = MeshRange {
+                    first: skin.first,
+                    count: skin.count,
+                    extent: pose.extent,
+                    bounds: skin.bounds,
+                };
+                let uploaded = (self.pool.corner_count + meshes.corners.len()) as u32;
+                meshes
+                    .corners
+                    .extend((uploaded..skin.count).map(|index| [index]));
+            }
+        }
+
         let mut runs: Vec<DrawRun> = Vec::new();
+        let mut skin_shadows = Vec::new();
         for (i, ((item, key), &slot)) in scene.items.iter().zip(keys).zip(&rows.order).enumerate() {
             let old = self
                 .rows
@@ -882,6 +939,15 @@ impl GpuScene {
                 (item.color[c] as f32 / 255.0 * item.material.base_color[c]).to_bits()
             });
             rows.draws[slot] = [mesh.count, 1, mesh.first, slot as u32];
+            if item.mesh.skin_pose.is_some()
+                && item
+                    .material
+                    .pbr
+                    .as_ref()
+                    .is_none_or(|p| p.alpha_mode == AlphaMode::Opaque)
+            {
+                skin_shadows.push([mesh.count, mesh.first, slot as u32]);
+            }
             rows.images[slot + 1] = [materials.index(&item.material)];
         }
         if gpu_culling {
@@ -896,14 +962,11 @@ impl GpuScene {
             }));
         }
         rows.runs = runs.into();
+        rows.skin_shadows = skin_shadows.into();
         let prior_culling = prior.and_then(|b| b.culling.as_ref());
         let culling = if gpu_culling {
             Some(CullingInputs {
-                bounds: buffer(
-                    prior_culling.map(|b| &b.bounds),
-                    (self.pool.bounds_count + meshes.bounds.len()) * 32,
-                    storage,
-                )?,
+                bounds: buffer(prior_culling.map(|b| &b.bounds), end.bounds * 32, storage)?,
                 corners: buffer(
                     prior_culling.map(|b| &b.corners),
                     (self.pool.corner_count + meshes.corners.len()) * 4,
@@ -921,13 +984,12 @@ impl GpuScene {
         let buffers = Buffers {
             vertices: buffer(
                 prior.map(|b| &b.vertices),
-                (self.pool.vertex_count + meshes.vertices.len())
-                    * super::geometry::RESIDENT_VERTEX_BYTES,
+                end.vertices * super::geometry::RESIDENT_VERTEX_BYTES,
                 storage,
             )?,
             indices: buffer(
                 prior.map(|b| &b.indices),
-                (self.pool.index_count + meshes.indices.len() + reused_index_count) * 4,
+                end.indices * 4,
                 if gpu_culling {
                     storage | index_usage
                 } else {
@@ -956,7 +1018,16 @@ impl GpuScene {
             images: image_rows,
             culling,
         };
+        let skin_frame = skin_layout
+            .as_ref()
+            .map(|(layout, poses)| {
+                SkinFrame::prepare(renderer, layout.clone(), poses, limit as usize).map(Arc::new)
+            })
+            .transpose()?;
         Ok(Some(SceneUpload {
+            skin_shadows: rows.skin_shadows.clone(),
+            skin_frame,
+            skin_layout: skin_layout.map(|(layout, _)| layout),
             buffers,
             materials,
             uploads,
@@ -996,7 +1067,7 @@ impl GpuScene {
             command,
             consumers | vk::PipelineStageFlags::TRANSFER,
             vk::PipelineStageFlags::TRANSFER,
-            reads | vk::AccessFlags::TRANSFER_WRITE,
+            reads | vk::AccessFlags::TRANSFER_WRITE | vk::AccessFlags::SHADER_WRITE,
             vk::AccessFlags::TRANSFER_READ | vk::AccessFlags::TRANSFER_WRITE,
         );
 
@@ -1031,6 +1102,19 @@ impl GpuScene {
                     work.deformed_index_write_bytes =
                         update.write(&after.indices, self.pool.index_count + indices.len(), posed);
                     work.mesh_index_write_bytes += work.deformed_index_write_bytes;
+                }
+                if let Some(layout) = &next.skin_layout
+                    && (self
+                        .skin_layout
+                        .as_ref()
+                        .is_none_or(|old| !Arc::ptr_eq(old, layout))
+                        || before.is_none_or(|b| b.indices.buffer != after.indices.buffer))
+                {
+                    work.mesh_index_write_bytes += update.write(
+                        &after.indices,
+                        self.pool.index_count + indices.len() + posed.len(),
+                        &layout.indices,
+                    );
                 }
                 work.vertex_write_bytes = update.append(
                     before.map(|b| &*b.vertices),
@@ -1119,6 +1203,7 @@ impl GpuScene {
             }
             RowsUpdate::None => {}
         }
+        self.skin_layout = next.skin_layout;
         self.buffers = Some(next.buffers);
         self.materials = Some(next.materials);
         self.scene = Some(source.id);
@@ -1221,7 +1306,7 @@ impl BufferUpdates<'_> {
     }
 }
 
-fn barrier(
+pub(super) fn barrier(
     device: &ash::Device,
     command: vk::CommandBuffer,
     src: vk::PipelineStageFlags,
@@ -1332,6 +1417,7 @@ mod tests {
                 texcoords: vec![[0., -0.], [0.5, 0.], [1., 1.]],
                 normals: vec![[0., 1., 0.]; 3],
                 tangents: vec![[1., 0., 0., -1.]; 3],
+                ..Mesh::default()
             };
             let first = MeshUpload::default()
                 .pack(&pool, &mesh, limit, true)

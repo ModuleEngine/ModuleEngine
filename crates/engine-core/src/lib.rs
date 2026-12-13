@@ -33,6 +33,7 @@ mod runtime;
 mod scenes;
 mod script_settings;
 mod settings;
+mod skin_pose;
 #[cfg(feature = "system-access-checks")]
 mod system_access;
 mod systems;
@@ -140,6 +141,7 @@ pub use settings::{
     validate_project_controls, validate_project_edit, validate_property_schema, validate_settings,
     visible_property_schemas,
 };
+pub use skin_pose::{SkinGeometry, SkinInfluences, SkinPose};
 #[cfg(feature = "system-access-checks")]
 pub use system_access::CheckedContextField;
 pub use systems::{

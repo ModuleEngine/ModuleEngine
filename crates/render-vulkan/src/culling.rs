@@ -88,7 +88,7 @@ impl Layout {
         }
     }
 
-    fn compute(
+    pub(super) fn compute(
         &mut self,
         root: &Path,
         Shader {
@@ -847,7 +847,7 @@ impl Pyramid {
     }
 }
 
-fn descriptors(
+pub(super) fn descriptors(
     device: &ash::Device,
     pool: vk::DescriptorPool,
     layout: &Layout,
@@ -863,7 +863,7 @@ fn descriptors(
                     .descriptor_pool(pool)
                     .set_layouts(&[layout.set]),
             )
-            .map_err(VulkanError::api("allocate scene culling descriptors"))?[0];
+            .map_err(VulkanError::api("allocate buffer descriptors"))?[0];
         let infos: Vec<_> = buffers
             .iter()
             .map(|(_, buffer)| {

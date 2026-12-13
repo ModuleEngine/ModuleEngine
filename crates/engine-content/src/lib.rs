@@ -54,7 +54,7 @@ impl LoadedModel {
             .ok_or("glTF model has no animation clips")?;
         let locals = module_engine_animation_gltf::sample(&rig.pose, index, seconds)?;
         match locals {
-            Some(locals) => rig.deform(&self.primitives, &locals),
+            Some(locals) => rig.deform(&self.primitives, &locals, false),
             None => Ok(self.primitives.clone()),
         }
     }
@@ -418,6 +418,17 @@ impl ContentLibrary {
         registry: &PoseRegistry,
         binding: impl Fn(u64) -> Option<(&'a str, Option<&'a Value>)>,
     ) -> Result<BTreeSet<u64>, String> {
+        self.project_animated_items(snapshot, registry, binding, false)
+    }
+
+    /// Retained renderers can consume bind geometry and joint palettes directly.
+    pub fn project_animated_items<'a>(
+        &mut self,
+        snapshot: &mut SceneSnapshot,
+        registry: &PoseRegistry,
+        binding: impl Fn(u64) -> Option<(&'a str, Option<&'a Value>)>,
+        defer_skin: bool,
+    ) -> Result<BTreeSet<u64>, String> {
         let started = self.animation_work.map(|_| std::time::Instant::now());
         let mut animated = BTreeSet::new();
         let mut result = Vec::with_capacity(snapshot.items.len());
@@ -450,7 +461,7 @@ impl ContentLibrary {
                         previous.append(&mut result, item);
                     } else {
                         let posed = sample(Site::AnimationSkinning, || {
-                            rig.deform(&model.primitives, &locals)
+                            rig.deform(&model.primitives, &locals, defer_skin)
                         })
                         .map_err(|error| format!("Model {path}: {error}"))?;
                         let transforms = posed.iter().map(|p| p.transform).collect();
@@ -1007,6 +1018,7 @@ impl SceneImport<'_> {
             texcoords,
             normals,
             tangents,
+            ..Mesh::default()
         };
         let material = read_material(
             primitive.material(),
@@ -1026,7 +1038,10 @@ impl SceneImport<'_> {
                     )
                 })
                 .transpose()?;
-            rig.primitives.push(PrimitiveNode { node, skin });
+            rig.primitives.push(PrimitiveNode {
+                node,
+                skin: skin.map(Arc::new),
+            });
         }
         self.primitives.push(ModelPrimitive {
             mesh,
