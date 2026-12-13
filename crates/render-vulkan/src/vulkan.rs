@@ -4882,6 +4882,8 @@ mod content_player_tests {
                 [-radius, radius, z],
             ],
             triangles: vec![[0, 1, 2], [0, 2, 3]],
+            normals: vec![[0., 0., 1.]; 4],
+            tangents: vec![[1., 0., 0., -1.]; 4],
             ..Mesh::default()
         };
         // Bind geometry is outside the view. A rest-pose bounds record would
@@ -4955,7 +4957,7 @@ mod content_player_tests {
             gpu.set_deformed_objects(&[2].into());
             cpu.set_deformed_objects(&[2].into());
             let mut previous = None;
-            for (revision, x) in [-20., -19., 0.].into_iter().enumerate() {
+            for (revision, x) in [-20., 0., -19.].into_iter().enumerate() {
                 let revision = revision as u64;
                 let palette = std::array::from_fn::<_, 2, _>(|i| {
                     let mut matrix = identity_matrix();
@@ -5019,7 +5021,7 @@ mod content_player_tests {
                     assert_eq!(work.shadow_vertex_write_bytes, 0);
                 }
                 assert_eq!(work.culling_stats.unwrap().frustum_candidates, candidates);
-                assert_eq!(candidates, if revision == 2 { 1 } else { 2 });
+                assert_eq!(candidates, if revision == 1 { 1 } else { 2 });
                 assert_eq!(actual, reference, "{path:?}, pose {revision}");
                 assert_ne!(previous, Some(actual.clone()));
                 previous = Some(actual.clone());
@@ -5036,6 +5038,7 @@ mod content_player_tests {
             assert_eq!(renderer.last_frame_work().unwrap().skinned_vertices, 0);
             renderer.capabilities.resident_scene = true;
         }
+        eprintln!("skin pool parity passed");
     }
 
     #[test]
