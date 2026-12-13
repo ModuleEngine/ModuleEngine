@@ -321,13 +321,21 @@ Components are named JSON `Value`s and each read calls `decode_component`, an im
 
 **MF-6.7 Cheaper editor frames.** No prerequisites. Cache by document revision in `panes.rs:1011,1159` and `game_ui.rs:2201`. Verify `performance` counters do not grow. P6 estimate: 6–8 weeks / ~3–4 days.
 
+<a id="mf-p7"></a>
+
 ### P7. Demonstrations
+
+See the [verified status and evidence for P7–P8](product-roadmap.md#mf-p7-p8-status).
 
 **MF-7.1** Add a second physics implementation. **MF-7.2** R7.2 GPU skinning deforms the mesh using the computed pose. Test it separately under the R7.2 load. **MF-7.3** Run the render-slot tests on Software3D. **MF-7.4** Package the external HLSL and Rust examples with a one-page guide. Under V0.7.1, ask a developer unfamiliar with them to follow it. Reuse the accepted examples and results of both milestones.
 
 **MF-7.5 Deferred T1b delivery.** Milestone 2 needs an ordinary static Full build with two crates declared in its composition. A general builder for arbitrary third-party crates, signing and sandboxing require a later plan. Team uses prebuilt variants. T2 DLLs remain deferred.
 
+<a id="mf-p8"></a>
+
 ### P8. Closeout
+
+See the [recorded documentation and audit status](product-roadmap.md#mf-p7-p8-status).
 
 **MF-8.1 Documentation.** Update `docs/architecture.md:133-139`, `docs/extending.md`, `docs/engine-capabilities.md`, `docs/module-execution.md` and their `docs/ru/*` counterparts. Have the roadmap chat link the roadmap to the results of 7.2, 7.3 and MF-7.4. **MF-8.2 Legacy removal.** Removing preview `Runtime`/`PreviewBuilder`/`scalar.rs` is high risk and requires a separate decision. The inventory also identifies the unused `register_module_tool` and `r31-spike` feature.
 
