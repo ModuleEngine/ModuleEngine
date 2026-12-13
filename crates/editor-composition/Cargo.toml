@@ -18,6 +18,7 @@ audio = ["module-engine-player/audio"]
 persistence = ["module-engine-player/persistence"]
 physics = ["rapier-physics"]
 rapier-physics = ["module-engine-player/rapier-physics", "module-engine-player/physics-debug-draw"]
+aabb-physics = ["module-engine-player/aabb-physics"]
 animation = ["module-engine-player/animation-gltf", "module-engine-player/animation-solvers"]
 
 [dependencies]
