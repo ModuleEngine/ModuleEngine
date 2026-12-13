@@ -1294,14 +1294,14 @@ mod tests {
         let folder = fixture();
         println!("R1.3 corpus: {}", folder.display());
         let mut example_count = 0;
-        for entry in fs::read_dir(backend.join("examples")).unwrap() {
+        for entry in fs::read_dir(backend.join("crates/editor/tests/fixtures/graphs")).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
                 continue;
             }
             let raw = fs::read(&path).unwrap();
             let label = path.file_name().unwrap().to_str().unwrap();
-            // These shipped examples predate the current format. Exercise the
+            // These archived inputs predate the current format. Exercise the
             // explicit migration decoder and compare writes of its accepted v4
             // state. The checked-in legacy inputs must keep their original bytes.
             let candidate = migration_candidate(&raw, ProfileKind::Neutral, &backend)
@@ -1311,8 +1311,8 @@ mod tests {
             example_count += 1;
         }
         assert_eq!(
-            example_count, 12,
-            "account for changes to the example corpus"
+            example_count, 4,
+            "account for changes to the archived graph corpus"
         );
 
         let p0 = backend.join("examples/modular-animation/p0");

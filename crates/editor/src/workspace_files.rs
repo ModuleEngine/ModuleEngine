@@ -42,6 +42,7 @@ pub fn migrate_copy(
     }
     let raw = fs::read(&source).map_err(|e| e.to_string())?;
     let legacy = module_engine_project::inspect_legacy_document(&raw)?;
+    crate::project::require_game(&legacy)?;
     let distribution = crate::distribution::detect(&source, &legacy, None)?;
     let candidate =
         crate::engine_profiles::migration_candidate(&raw, kind, &distribution.package_root)?;
