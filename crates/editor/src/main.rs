@@ -1254,15 +1254,40 @@ fn self_check(folder: PathBuf) -> Result<(), String> {
     let root = project::source_root();
     let objects = self_check_document(WorldKind::Objects)?;
     let ecs = self_check_document(WorldKind::Ecs)?;
+    let registry = host::registry_at(&root)?;
+    let worlds = [&objects, &ecs].map(|document| {
+        registry
+            .render_route(document)
+            .map(|route| route.world.module.clone())
+            .map_err(|error| error.to_string())
+    });
+    let [objects_id, ecs_id] = worlds;
+    let worlds = [objects_id?, ecs_id?];
     let mut a = game_host::new(objects.clone(), &root, None, WorldKind::Objects)?;
     let mut b = game_host::new(ecs.clone(), &root, None, WorldKind::Ecs)?;
-    for host in [&mut a, &mut b] {
+    for (host, kind) in [(&mut a, WorldKind::Objects), (&mut b, WorldKind::Ecs)] {
+        if host.session.world_kind() != kind {
+            return Err(format!("Software3D parity did not select {kind:?}"));
+        }
         host.set_services_enabled(false);
-        for _ in 0..120 {
+        for step in 1..=120 {
+            host.session
+                .apply_commands(&[module_engine_core::WorldCommand::SetPosition {
+                    id: 1,
+                    position: [step as f32 / 240., 0., 0.],
+                }])?;
             host.step(1.0 / 60.0, &module_engine_core::GameInput::default())?;
         }
-        if host.session.state().tick != 120 {
-            return Err("Software3D parity requires 120 committed ticks".into());
+        if host.session.state().tick != 120
+            || !host
+                .session
+                .world_objects()
+                .iter()
+                .any(|object| object.id == 1 && object.transform.translation == [0.5, 0., 0.])
+        {
+            return Err(format!(
+                "Software3D parity requires 120 committed ticks and the final pose on {kind:?}"
+            ));
         }
     }
     let snapshots_equal = serde_json::to_value(a.session.snapshot()).map_err(|e| e.to_string())?
@@ -1281,7 +1306,7 @@ fn self_check(folder: PathBuf) -> Result<(), String> {
     project::save(&folder.join("ecs-world.json"), &ecs)?;
     let report = serde_json::json!({"world_snapshots_equal":snapshots_equal,"world_frames_equal":true,
         "steps":120,"dt":1.0/60.0,"rgba_bytes":frame_a.rgba.len(),"geometry_pixels":frame_a.stats.shaded_pixels,
-        "worlds":[objects.root.nodes[0].module,ecs.root.nodes[0].module],"source":"GameHost + Software3D"});
+        "worlds":worlds,"source":"GameHost + Software3D"});
     fs::write(
         folder.join("report.json"),
         serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?,
@@ -1313,19 +1338,12 @@ fn self_check_document(kind: WorldKind) -> Result<GraphDocument, String> {
         .get_mut(&game.entry_scene)
         .ok_or("Missing initial scene")?
         .objects
-        .push(AuthoredObject {
-            object: WorldObject {
-                id: 1,
-                parent: None,
-                transform: Transform::default(),
-                color: [230, 180, 60, 255],
-            },
-            name: Default::default(),
-            prefab: None,
-            components: Default::default(),
-            overrides: Default::default(),
-            references: Default::default(),
-        });
+        .push(AuthoredObject::new(WorldObject {
+            id: 1,
+            parent: None,
+            transform: Transform::default(),
+            color: [230, 180, 60, 255],
+        }));
     document.game = Some(game);
     engine_profiles::finish_template(
         &mut document,

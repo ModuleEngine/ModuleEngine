@@ -747,6 +747,9 @@ impl Editor {
         candidate: &GraphDocument,
         engine: bool,
     ) -> Result<(), String> {
+        if self.document.game.is_some() {
+            crate::project::require_game(candidate)?;
+        }
         module_engine_project::validate_scene_sources(candidate)?;
         if engine && !self.can_author_engine() {
             return Err("Engine editor unavailable: Full profile and complete matching source manifest are required".into());

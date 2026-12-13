@@ -257,6 +257,7 @@ pub(super) fn template_document_with_registry(
         document.game = content.game;
         document.name = entry.label.into();
     }
+    crate::project::require_game(&document)?;
     document.properties.active.objects.clear();
     document.properties.active.components.clear();
     document.properties.inactive.objects.clear();
