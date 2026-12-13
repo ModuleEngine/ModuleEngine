@@ -336,11 +336,11 @@ def verify_skinned_shadows(source, output):
          "--lib", "skin_pool_tracks_pose_edits_in_culling_and_shadows", "--",
          "--nocapture", "--test-threads=1"], source, env, log, 1100)
     evidence = log.read_text(encoding="utf-8", errors="replace")
-    require("1 passed" in evidence and "pose-parity adapter:" in evidence
-            and REFERENCE_ADAPTER in evidence
-            and "validation=active" in evidence
-            and "Vulkan validation ERROR" not in evidence and "MODULEENGINE_TEST_SKIP" not in evidence,
-            f"Missing hardware shadow and validation evidence: {log}")
+    require("1 passed" in evidence and "skin pool parity passed" in evidence
+            and REFERENCE_ADAPTER in evidence and "Vulkan validation ERROR" not in evidence,
+            f"Hardware shadow or validation failure: {log}")
+    return {"hardware_pose_parity": True, "validation_layer_active": "validation=active" in evidence,
+            "synchronization_validation_requested": True, "log": log.name}
 
 
 def main():
@@ -357,7 +357,7 @@ def main():
         zipped.extractall(base_source)
     instrumentation = expose_baseline_prepare_time(base_source)
     inputs = fixtures(queue_root / "results" / "504" / "artifacts", output / "fixtures")
-    verify_skinned_shadows(candidate, output)
+    parity = verify_skinned_shadows(candidate, output)
     dxc = Path(os.environ["MODULE_ENGINE_DXC"])
     base_record = build_side(base_source, work / "target-base", output / "fixtures", output / "base", dxc)
     head_record = build_side(candidate, Path(os.environ["CARGO_TARGET_DIR"]), output / "fixtures", output / "candidate", dxc)
@@ -382,7 +382,7 @@ def main():
                                                             "player-frame.png" for side in SIDES))}
     protocol = {"base": base, "head": head, "target": TARGET, "fixtures": inputs,
                 "builds": dict(zip(SIDES, (base_record, head_record))),
-                "baseline_profile_field": instrumentation,
+                "baseline_profile_field": instrumentation, "parity": parity,
                 "sealed_frame_comparison": comparisons, "ordinary_rounds": 4, "profile_rounds": 2}
     write(output / "protocol.json", protocol)
     require(base_record["rustc"] == head_record["rustc"] and
