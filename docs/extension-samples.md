@@ -13,7 +13,7 @@ New-Item -ItemType Directory personal | Out-Null
 $env:MODULE_ENGINE_DIAGNOSTIC_USER_ROOT = (Resolve-Path personal).Path
 ~~~
 
-The script builds the default Full Editor with fixture commands enabled, seals a clean source copy in `full/`, and prepares the two projects and prebuilt Player variants. Use a new output folder for each attempt, updating both paths in the commands. The projects below are disposable copies. UI labels are shown as they appear in Editor.
+The script builds the default Full Editor with fixture commands enabled, seals a clean source copy in `full/`, and prepares the two projects and prebuilt Player variants. Use a new output folder for each attempt, updating both paths in the commands. Setup runs the reference Vulkan checks, including a fixed animation frame comparison. The projects below are disposable copies. UI labels are shown as they appear in Editor.
 
 ## HLSL post effect
 
