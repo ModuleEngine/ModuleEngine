@@ -4285,6 +4285,7 @@ impl VulkanRenderer {
         }
         let timings = capture.map(|capture| PendingTimings {
             capture,
+            prepare_ms: frame_work.cpu_prepare_ms,
             record_ms: frame_work.cpu_record_ms,
             submit_ms: None,
         });
@@ -4866,6 +4867,7 @@ mod content_player_tests {
         }
 
         let mut renderer = VulkanRenderer::new().unwrap();
+        eprintln!("pose-parity adapter: {}", renderer.device_name());
         if !renderer.capabilities().shadowed_resident_scene
             || !renderer.capabilities().gpu_frustum_culling
         {
@@ -7245,6 +7247,7 @@ mod tests {
             )
             .unwrap();
         let timings = no_ao.timings.as_ref().expect("profiled frame");
+        assert!(timings.cpu_prepare_ms.unwrap() > 0.);
         assert!(timings.cpu_record_ms.unwrap() > 0.);
         assert!(timings.cpu_submit_ms.unwrap() > 0.);
         match timings.gpu.as_ref().expect("explicit GPU timing state") {

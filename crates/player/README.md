@@ -62,6 +62,8 @@ Player.exe --benchmark <evidence-folder> [--state-root <writable-profile-folder>
 
 Use `Player.exe --benchmark-preset <evidence-folder> [--state-root <writable-profile-folder>]` to measure preset headroom. It requires Vulkan Immediate, schedules new images as their inputs and GPU allow, and samples skeletal animation between real 60 Hz simulation steps. The previous `--benchmark` command retains scheduled presentation. Detailed profiling defaults to off for preset measurement. The report records the effective mode and the number of fresh window-present intervals exceeding 1000/144 and 1000/60 ms. These CPU-side present observations exclude physical scanout.
 
+Profiled Vulkan frames report Host extraction, renderer preparation, command recording and queue submission as separate CPU intervals. GPU graph timestamps include compute skinning when it runs. New-frame present intervals and game tick timings have separate boundaries.
+
 Interactive play and native benchmark accept the optional `--state-root` once
 with an explicit writable profile location. Without it, requested persistence
 uses the application's per-user data location; there is no fallback to writing

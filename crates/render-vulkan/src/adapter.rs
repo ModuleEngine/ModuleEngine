@@ -301,6 +301,7 @@ struct VulkanFrameRenderer {
     pending: Option<(u64, Arc<AtomicBool>)>,
     busy_skips: u64,
     frame_profiling: bool,
+    deferred_skinning: bool,
     scene: ResidentScene,
 }
 
@@ -315,6 +316,7 @@ impl VulkanFrameRenderer {
         let mut backend = VulkanRenderer::new_at(resource_root.to_path_buf())?;
         backend.prepare(graph, &document.shader_sources)?;
         let name = format!("Vulkan / {}", backend.device_name());
+        let deferred_skinning = backend.capabilities().gpu_frustum_culling;
         Ok(Self {
             backend: Arc::new(Mutex::new(backend)),
             graph: graph.clone(),
@@ -323,6 +325,7 @@ impl VulkanFrameRenderer {
             pending: None,
             busy_skips: 0,
             frame_profiling: false,
+            deferred_skinning,
             scene: ResidentScene::default(),
         })
     }
@@ -386,7 +389,7 @@ impl FrameRenderer for VulkanFrameRenderer {
     }
 
     fn supports_deferred_skinning(&self) -> bool {
-        true
+        self.deferred_skinning
     }
 
     fn set_deformed_objects(&mut self, objects: &std::collections::BTreeSet<u64>) -> bool {
@@ -593,6 +596,7 @@ impl FrameRenderer for VulkanFrameRenderer {
             pending: None,
             busy_skips: 0,
             frame_profiling: self.frame_profiling,
+            deferred_skinning: self.deferred_skinning,
             scene: ResidentScene::default(),
         })))
     }

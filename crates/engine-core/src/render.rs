@@ -65,6 +65,9 @@ pub struct RenderStats {
 pub struct FrameTimings {
     pub cpu_tick_ms: Option<f64>,
     pub cpu_extract_ms: Option<f64>,
+    /// Renderer preparation before command recording.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_prepare_ms: Option<f64>,
     pub cpu_record_ms: Option<f64>,
     pub cpu_submit_ms: Option<f64>,
     pub gpu: Option<GpuTimings>,
