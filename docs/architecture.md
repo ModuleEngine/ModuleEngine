@@ -51,6 +51,26 @@ catalog; generic export does not identify games by their presentation names.
 
 See [installation and verification of Editor extensions](editor-extensions.md#r41-editor-extensions).
 
+<a id="implementation-slots"></a>
+
+## Implementation slots
+
+The saved connection selects an installed world or renderer. An explicit world
+replacement records a `world.store@1` binding in the Engine profile and pins
+the implementation.
+A model selects its installed `animation.pose@1` provider in the scene, and the
+authored schedule selects the physics step. The composition binds `jobs@1`
+and supplies the service factories that Host resolves from project requests.
+Contract majors and ABIs govern compatibility, while implementation versions and
+schema pins identify the exact saved dependencies. See [module registration](editor-extensions.md#installation-and-activity)
+and [Engine profile locks](engine-profiles.md).
+
+A versioned HLSL folder can supply a compatible `render.post_effect@1` pass.
+Native providers use static registration and must be built into the application
+before selection. General third-party native package building and dynamic
+binary loading remain deferred. See [Adding a module](extending.md) for the
+supported routes.
+
 <a id="два-маршрута-исполнения"></a>
 
 ## Two execution paths
@@ -65,7 +85,13 @@ Module roles are installation metadata and do not enter serialized locks.
 
 The game path uses `GraphDocument.game`: GameProject, scenes/prefabs, and ExecutionGraph. `SystemRegistry` registers a descriptor together with an `ExecutableSystem` factory. `SystemExecutor` creates instances and executes saved stages/nodes in the specified order. Resource types, required ports, `requires`, and `after` are validated before execution; the executor does not gain a branch for each new module name. `GameSession` owns the Play copy, a fixed 1/60 clock, and the canonical `GameState.world: EcsWorld`. The ECS path has no second provider; Object and explicitly connected third-party providers serve as compatible projections. `module-engine-host` connects the session, content, persistent Custom, a registered `FrameRenderer`, and explicitly requested services. It is shared by the Game / Scene window and Windows Player; the shared crate does not depend on the editor, Vulkan, or gameplay packages.
 
-Game order lives in `game.execution`; it is not inferred from node positions or the legacy Scalar chain. In the new `game-project.json`, scene components define actor speed; the old scalar controller is not its game loop. A shared native-system API does not mean that a universal scheduler already executes all root Graph modules. The application registers Vulkan through its adapter; the shared host has also been verified with an independent CPU renderer and in headless mode. Other GPU APIs and a dynamic native binary ABI are not implemented yet. See the [shared host](shared-game-host.md).
+Game order lives in `game.execution`; it is not inferred from node positions or the legacy Scalar chain. In the new `game-project.json`, scene components define actor speed; the old scalar controller is not its game loop. A shared native-system API does not mean that a universal scheduler already executes all root Graph modules.
+
+The same viewport route can use Vulkan or the installed Software3D renderer. Software3D consumes CPU scene snapshots and immediately returns an
+RGBA8 frame. Its fixed internal route exposes no authorable pass graph or native
+presentation tickets. The slot tests exercise diagnostic, Scene and Game frames
+through GameHost. See the [Software3D contract and checks](modularity.md#software3d-in-the-renderer-slot).
+The [shared Host](shared-game-host.md) also runs headless.
 
 Interactive `GameWorker` now has separate simulation and presentation schedules:
 fixed 60 Hz gameplay and a 120 Hz render target using genuine interpolated poses
@@ -77,8 +103,8 @@ authored/state data discrete, requires explicit lifetime/discontinuity boundarie
 and adds about one tick of visual delay. Extra renders never execute gameplay or
 Custom. Static sub-tick samples are suppressed. Frame provenance and the actual
 camera stay attached to completed pixels. Native evidence is source- and
-scope-bound; a render target is not measured FPS. See [current GPU results](archive/gpu-presentation-20261018.md). See [Host](shared-game-host.md)
-and [worker](game-worker.md#interpolated-presentation).
+scope-bound. See the [October presentation evidence](archive/gpu-presentation-20261018.md),
+[Host contract](shared-game-host.md) and [worker schedule](game-worker.md#interpolated-presentation).
 
 <a id="мир-и-контент"></a>
 
@@ -88,19 +114,37 @@ In the old Runtime, Object stores an actual recursive hierarchy, while ECS uses 
 
 CPU matrix operations use `glam`. The Core adapters preserve row-major matrices for the renderer and SDK. Authored `Transform` separates translation, XYZ Euler radians and scale. The operation order is `T * Rz * Ry * Rx * S`. The editor rejects a world gesture that cannot be represented by its local transform.
 
-ContentLibrary attaches imported primitives by stable object ID. It applies the authored object's transform to imported or sampled geometry and shares TextureImage between snapshots through Arc. Import and export are restricted to the selected project/package root. Stock Vulkan passes consume glTF metallic/roughness materials and the active Surface Material asset override. Indexed Vulkan devices use BC7/BC5 mip chains where supported. [Content, materials and CPU skinning](content.md).
+ContentLibrary attaches imported primitives by stable object ID. It applies the authored object's transform to imported or sampled geometry and shares TextureImage between snapshots through Arc. Import and export are restricted to the selected project/package root. Stock Vulkan passes consume glTF metallic/roughness materials and the active Surface Material asset override. Indexed Vulkan devices use BC7/BC5 mip chains where supported. The [content contract](content.md) covers import and materials.
+
+The selected [native pose provider](content.md#animation-pose-contract) evaluates the
+pose on the CPU. Host and Content resolve the joint palette. Eligible retained
+Vulkan paths use it to deform vertices in compute and publish current bounds
+and opaque shadow geometry. Renderer-neutral snapshots and compatibility paths
+use CPU deformation. See [Vulkan skinning eligibility](gpu-hlsl.md#gpu-skinning).
 
 <a id="авторство-и-сохранённые-данные"></a>
 
 ## Authoring and saved data
 
-Engine defines the active modules, exposed settings and render variants. Project stores authored values. Play uses a separate copy. Full can change architecture with verified sources. Team uses a pinned composition, and Player receives built workers and SPIR-V. [Authoring and package data](editor-extensions.md#authoring-and-package-data)
+Engine defines the active modules, exposed settings and render variants. Project
+stores authored values. Play uses a separate copy. Full can change architecture
+with verified sources. Team uses the pinned composition and limits edits to
+permitted Project data and exposed parameters. Export resolves the native features for the saved project.
+Full can build the matching Player, and Team uses a verified prebuilt variant.
+The standalone Player gets the required assets and compiled workers and shaders
+for its selected path. It runs without Editor, SDK or compilers. See [Full, Team
+and Player](distribution.md) and [feature selection and package pins](engine-profiles.md#windows-player-export).
 
 <a id="gpu-и-измерения"></a>
 
 ## GPU and measurements
 
 The Vulkan graph connects passes through resource contracts. The renderer publishes an RGBA8 image to the window after GPU completion. A rejected frame leaves the previous image visible. [GPU architecture and measurements](gpu-hlsl.md#gpu-architecture) covers admission, resource lifetimes and the separate historical checks.
+
+The R7.2 comparison used an uncapped Windows Release Player with three
+50-Fox animation loads. Evidence for sustained 144 FPS and physical scanout
+requires separate measurements. See [the comparison
+and its source binding](https://github.com/ModuleEngine/ModuleEngine/pull/158).
 
 <a id="кандидаты-состояние-и-отказ"></a>
 

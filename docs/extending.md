@@ -4,7 +4,15 @@
 
 [English](extending.md) | [Русский](ru/extending.md) | [Documentation](README.md)
 
-Native modules compile into the application. Post-effect packages and HLSL/Rust candidates can be applied separately in Editor without a native build.
+Choose an installed provider or add a new one in a native source build.
+Full with verified sources can change the Engine's bindings and schedule.
+Team can author permitted Project values against the frozen composition.
+Both export the selected game through the [matching Player variant](engine-profiles.md#windows-player-export).
+
+A compatible HLSL post-effect package can be applied in Full without rebuilding
+the application. Compiled Rust Custom uses its separate [worker contract](custom-rust.md).
+A new native Rust provider, such as Bone sway, needs static registration and an
+application build.
 
 ## Where to start
 
@@ -12,11 +20,18 @@ Native modules compile into the application. Post-effect packages and HLSL/Rust 
 | --- | --- |
 | Pose solver | [`animation.pose@1`](content.md#animation-pose-contract) |
 | Post effect | [HLSL and `pass.json` package](gpu-hlsl.md#post-effect-packages) |
-| System or physics solver | [Executable system](#общая-исполняемая-подсистема), [Rapier](physics-rapier.md) |
+| Executable system | [System descriptor and factory](#общая-исполняемая-подсистема) |
+| Physics provider | [Step and query contracts](module-execution.md#physics-provider), [Rapier](physics-rapier.md), [axis-aligned boxes](physics-rapier.md#axis-aligned-box-physics) |
 | World | [World provider](#третий-мир) |
 | Renderer | [Factory registration](#другой-renderer) |
 | Service | [Service registration](../crates/player/src/install.rs) |
 | UI tool | [Editor extension installation](editor-extensions.md#r41-editor-extensions) |
+
+The [two extension samples](extension-samples.md) show how to enable, save,
+reopen, export and disable an external HLSL post effect and the statically
+installed Rust Bone sway provider. The Windows reference package checks passed.
+V0.7.1 still requires a developer unfamiliar with the samples to follow the
+guide unaided. See [MF-7.4 verification](https://github.com/ModuleEngine/ModuleEngine/pull/157).
 
 <a id="общая-исполняемая-подсистема"></a>
 
@@ -56,9 +71,24 @@ Standard boundary: optional speed:Scalar/commands:WorldCommands → world:World.
 
 ## Another renderer
 
-FrameRenderer::render takes SceneSnapshot, Camera, dimensions and RenderOverrides, and returns Frame. backend_name describes the active backend; validate_overrides checks supported commands. Frame is an RGBA8 image with measured RenderStats.
+`FrameRenderer::render` takes a `SceneSnapshot`, `Camera`, dimensions and
+`RenderOverrides`, and returns `Result<Frame, RendererError>`. `backend_name`
+describes the active backend, and `validate_overrides` checks the commands.
+`Frame` provides an RGBA8 image and measured `RenderStats`.
 
-ModuleRegistry::register_renderer(descriptor, factory) takes a factory Fn(&Node, &GraphDocument) → Result<Box<dyn FrameRenderer>, String>. The descriptor must have a required scene:Scene3D and a single frame:Frame3D output. Optional commands:RenderCommands can be declared for control. The factory receives the nested graph and the sources of the entire document.
+`ModuleRegistry::register_renderer(descriptor, factory)` uses the default
+adapter. Use `register_renderer_with_adapter` to declare additional renderer
+capabilities. The factory has the signature
+`Fn(&Node, &GraphDocument) -> Result<Box<dyn FrameRenderer>, RendererError>`
+and must be `Send + Sync + 'static`. The descriptor requires a `scene:Scene3D`
+input and one `frame:Frame3D` output. It can declare `commands:RenderCommands`
+for control. The factory receives the node and the entire document, including
+the nested graph and sources.
+
+The adapter declares the supported optional operations. See the [Software3D example](modularity.md#software3d-in-the-renderer-slot)
+for a CPU snapshot renderer with a fixed pass route. Its integration tests cover
+frame parity, unsupported operations and preservation on rejected pass edits.
+See [MF-7.3 verification](https://github.com/ModuleEngine/ModuleEngine/pull/155).
 
 Editor and Player use the [same catalog](../crates/player/src/composition.rs). The stock [`install_vulkan`](../crates/player/src/install.rs) installs a factory, adapter and pass descriptors. In a custom native application, register the factory with `composition_with` before metadata synchronization. For a stock build, wire the renderer into the shared catalog. [`scripts/native-packages.json`](../scripts/native-packages.json) defines native features and adapters. [`editor-composition`](../crates/editor-composition) installs editor extensions. Check consistent renderer selection and `module_versions` enforcement in CLI, UI and export.
 

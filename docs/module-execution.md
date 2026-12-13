@@ -134,6 +134,25 @@ module; the canvas shows these ports and validates their connections. The node's
 `params.source_id` selects code from `custom_sources`, and optional
 `params.components` declares extra component names that this code consumes.
 
+<a id="physics-provider"></a>
+
+## Scheduled physics provider
+
+Register the executable system and its component schemas, then declare the
+provider through `SystemRegistry::register_physics_provider`. The registry
+checks `physics.step@1` and, when declared, `physics.queries@1`. The authored
+schedule permits at most one installed step provider. A build can carry both
+Rapier and AABB, or omit physics altogether. Query consumers that need the
+current tick's results must follow the producer in authored order. Query
+publication and rollback follow the tick transaction.
+
+Rapier and AABB share the query API, while their authored schemas and supported
+simulation differ. Export selects the native feature for the scheduled provider
+and enforces its exact pins. The MF-7.1 check exercised both Player compositions
+and the no-provider case through a headless Host, including queries and rollback.
+See the [provider authoring contract](physics-rapier.md#axis-aligned-box-physics)
+and [MF-7.1 verification](https://github.com/ModuleEngine/ModuleEngine/pull/156).
+
 <a id="system-access"></a>
 
 ## System access verification
@@ -294,10 +313,12 @@ preparing one live instance does not rewrite that registry.
 `GameSession::step(real_dt, input)` advances at exactly 1/60 second per tick. It
 retains an attack edge until a tick occurs and consumes that edge once when
 catching up multiple ticks. Movement remains held. Rendering consumes the most
-recent immutable scene snapshot independently of the number of simulation ticks.
-Catchup is capped at 15 ticks per call; excess wall time is discarded, preventing
-an unbounded backlog after a pause. Render interpolation and selectable simulation
-rates remain future work.
+recent accepted simulation state independently of the number of ticks. Catchup
+is capped at 15 ticks per call, and excess wall time is discarded. The interactive
+worker can [interpolate presentation poses](game-worker.md#interpolated-presentation)
+between completed ticks. Additional frames do not advance gameplay. The
+[pose provider and deformation paths](architecture.md#world-and-content) use
+presentation time while the simulation keeps its fixed rate.
 
 `GameSession::new_with_world_factory` permits a separately implemented editable
 world store. The default constructors use the actual independent Object and ECS

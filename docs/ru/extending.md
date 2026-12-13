@@ -2,7 +2,16 @@
 
 [English](../extending.md) | [Русский](extending.md) | [Документация](README.md)
 
-Нативные модули компилируются вместе с приложением. Пакеты постэффектов и кандидаты HLSL/Rust можно применять в Editor отдельно от нативной сборки.
+Подключите установленный провайдер или добавьте новый при сборке приложения
+из исходников. Full с проверенными исходниками может менять привязки Engine
+и расписание. Team редактирует разрешённые значения Project при закреплённом
+составе. Обе поставки экспортируют выбранную игру через [подходящий вариант
+Player](engine-profiles.md#экспорт-windows-player).
+
+Совместимый пакет постэффекта HLSL можно применить в Full без пересборки
+приложения. Компилируемый Rust Custom работает по отдельному [контракту
+воркера](custom-rust.md). Для нового нативного Rust-провайдера, например
+Bone sway, нужны статическая регистрация и сборка приложения.
 
 ## С чего начать
 
@@ -10,11 +19,19 @@
 | --- | --- |
 | Решатель позы | [`animation.pose@1`](content.md#animation-pose-contract) |
 | Постэффект | [Пакет HLSL + `pass.json`](gpu-hlsl.md#post-effect-packages) |
-| Система или решатель физики | [Исполняемая система](#общая-исполняемая-подсистема), [Rapier](physics-rapier.md) |
+| Исполняемая система | [Дескриптор и фабрика системы](#общая-исполняемая-подсистема) |
+| Провайдер физики | [Контракты шага и запросов](module-execution.md#physics-provider), [Rapier](physics-rapier.md), [провайдер AABB](physics-rapier.md#axis-aligned-box-physics) |
 | Мир | [Провайдер мира](#третий-мир) |
 | Рендерер | [Регистрация фабрики](#другой-renderer) |
 | Сервис | [Регистрация сервиса](../../crates/player/src/install.rs) |
 | UI-инструмент | [Установка расширения Editor](editor-extensions.md#r41-editor-extensions) |
+
+[Два примера расширений](extension-samples.md) показывают, как подключить
+внешний HLSL-постэффект и статически установленный Rust-провайдер Bone sway,
+сохранить и снова открыть проект, экспортировать Player и отключить расширение.
+Проверки пакетов на эталонной конфигурации Windows прошли. Для V0.7.1
+по-прежнему требуется, чтобы разработчик, незнакомый с примерами, самостоятельно
+прошёл руководство. См. [проверку MF-7.4](https://github.com/ModuleEngine/ModuleEngine/pull/157).
 
 <a id="общая-исполняемая-подсистема"></a>
 
@@ -54,9 +71,25 @@ cargo run --locked -p module-engine-core --example third_world
 
 ## Другой renderer
 
-FrameRenderer::render принимает SceneSnapshot, Camera, размеры и RenderOverrides, возвращает Frame. backend_name описывает активный backend; validate_overrides проверяет поддержанные команды. Frame — RGBA8 изображение с измеренными RenderStats.
+`FrameRenderer::render` принимает `SceneSnapshot`, `Camera`, размеры и
+`RenderOverrides` и возвращает `Result<Frame, RendererError>`. `backend_name`
+описывает активный бэкенд, а `validate_overrides` проверяет команды.
+`Frame` содержит изображение RGBA8 и измеренные `RenderStats`.
 
-ModuleRegistry::register_renderer(descriptor, factory) принимает фабрику Fn(&Node, &GraphDocument) → Result<Box<dyn FrameRenderer>, String>. Descriptor обязан иметь обязательный scene:Scene3D и единственный frame:Frame3D output. Optional commands:RenderCommands можно объявить для управления. Фабрика получает вложенный graph и исходники целого документа.
+`ModuleRegistry::register_renderer(descriptor, factory)` использует адаптер
+по умолчанию. Чтобы объявить дополнительные возможности рендерера, используйте
+`register_renderer_with_adapter`. Фабрика имеет сигнатуру
+`Fn(&Node, &GraphDocument) -> Result<Box<dyn FrameRenderer>, RendererError>`
+и должна удовлетворять `Send + Sync + 'static`. Дескриптор требует вход
+`scene:Scene3D` и один выход `frame:Frame3D`. Для управления можно объявить
+`commands:RenderCommands`. Фабрика получает узел и весь документ, включая
+вложенный граф и исходники.
+
+Адаптер объявляет поддерживаемые дополнительные операции.
+[Software3D](modularity.md#software3d-в-слоте-рендерера) показывает рендерер
+для снимков на CPU с фиксированным маршрутом проходов. Интеграционные тесты
+проверяют совпадение кадров, отказ для неподдерживаемых операций и сохранение
+данных при отклонённой правке прохода. См. [проверку MF-7.3](https://github.com/ModuleEngine/ModuleEngine/pull/155).
 
 Editor и Player используют [общий каталог](../../crates/player/src/composition.rs). Штатный [`install_vulkan`](../../crates/player/src/install.rs) устанавливает фабрику, адаптер и дескрипторы проходов. В собственном нативном приложении зарегистрируйте фабрику через `composition_with` до синхронизации метаданных. Для штатной сборки установите рендерер в общем каталоге. Нативные фичи и адаптеры описывает [`scripts/native-packages.json`](../../scripts/native-packages.json). [`editor-composition`](../../crates/editor-composition) устанавливает редакторские расширения. Проверьте согласованный выбор рендерера и соблюдение `module_versions` в CLI, UI и при экспорте.
 
