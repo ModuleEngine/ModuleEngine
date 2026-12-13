@@ -116,7 +116,7 @@ Editor и Player используют [общий каталог](../../crates/p
 
 ## Вклад typed настроек модуля
 
-ModuleDescriptor.properties содержит PropertySchema. Реальный legacy пример motion_property_module в [`engine-core/src/settings.rs`](../../crates/engine-core/src/settings.rs) предоставляет game.motion.speed: Number 0..=8, default 1, scope Component {component:"game.motion"}. Его читает compiled controller прежнего project.json. В авторской игре компоненты с [`ComponentSchema`](component-schemas.md) хранятся отдельно в game.scenes/templates, а активное участие объявляют descriptors игровых систем. Оба примера исполняют данные; это разные границы хранения/редактирования.
+`ModuleDescriptor.properties` содержит `PropertySchema`. Функция `motion_property_module` в [`engine-core/src/settings.rs`](../../crates/engine-core/src/settings.rs) объявляет `game.motion.speed` типа `Number` с диапазоном `0..=8`, значением по умолчанию `1` и областью `Component {component:"game.motion"}`. Это свойство читал контроллер удалённой демонстрации. В авторской игре компоненты с [`ComponentSchema`](component-schemas.md) хранятся отдельно в сценах и шаблонах `game`. Дескрипторы игровых систем определяют, какие компоненты активны.
 
 Для своего вклада:
 

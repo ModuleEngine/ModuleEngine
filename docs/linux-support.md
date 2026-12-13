@@ -33,7 +33,7 @@ Code 2 means the selected mode's requirements are missing. A successful probe do
 
 ## Building and running
 
-Use the existing checkout through a native Linux environment or an explicitly created Full acceptance package, after preparing tools. Ordinary development does not require a new checkout. `/path/to/linux-project-v4.json` below means the path of a format 4 project. The root `project.json` has the old format 3 and is preserved without automatic migration. Projects that request audio need a working default output for playback.
+Use the existing checkout through a native Linux environment or an explicitly created Full acceptance package, after preparing tools. Ordinary development does not require a new checkout. `/path/to/linux-project-v4.json` below means the path of a format 4 project. The root `project.json` contains a neutral format 4 scene with a `game` section. The Editor rejects inputs without `game` and leaves their bytes intact. Projects that request audio need a working default output for playback.
 
 ```sh
 rustc -vV
