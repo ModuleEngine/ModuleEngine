@@ -24,6 +24,7 @@ puzzle = ["module-engine-editor-composition/puzzle"]
 g1 = ["module-engine-editor-composition/g1"]
 # END native packages: games
 rapier-physics = ["module-engine-editor-composition/physics"]
+aabb-physics = ["module-engine-editor-composition/aabb-physics"]
 bench = ["vulkan", "module-engine-vulkan/bench"]
 mf-hot-path-probe = ["verification", "arpg", "module-engine-core/mf-hot-path-probe", "module-engine-host-services/mf-hot-path-probe", "module-engine-content/gltf-playback"]
 r31-spike = ["module-engine-native-ui/spike", "dep:egui-winit", "dep:winit"]

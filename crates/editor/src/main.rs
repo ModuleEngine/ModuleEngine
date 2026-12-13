@@ -360,6 +360,7 @@ fn run() -> Result<(), String> {
                     "audio": services.contains(module_engine_host_services::AUDIO_SERVICE_ID),
                     "persistence": services.provider(module_engine_host_services::PREFERENCES_STORAGE_SLOT)
                         == Some(module_engine_host_services::PERSISTENCE_SERVICE_ID),
+                    "aabb_physics": composition.systems.descriptor("physics.aabb").is_some(),
                     "physics": composition.systems.descriptors().any(|system| system.id == "physics.rapier"),
                     "animation": composition.animation.solvers().map(|solver| solver.id).collect::<Vec<_>>(),
                     "texture-bake": cfg!(feature = "texture-bake"),
