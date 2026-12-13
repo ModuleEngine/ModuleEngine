@@ -6280,7 +6280,9 @@ mod tests {
     }
     #[test]
     fn file_apply_module_bindings_keeps_the_project_and_running_preview() {
-        let (fixture, mut editor) = isolated_editor(demo_document(WorldKind::Objects));
+        let mut document = demo_document(WorldKind::Objects);
+        document.game = Some(module_engine_core::GameProject::empty());
+        let (fixture, mut editor) = isolated_editor(document);
         let root = fixture.path();
         let path = root.join("world.json");
         crate::engine_profiles::finish_template(
