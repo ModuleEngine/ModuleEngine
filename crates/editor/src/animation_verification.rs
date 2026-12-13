@@ -156,9 +156,20 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
                 String::from_utf8_lossy(&team_result.stderr)
             ));
         }
+        let mut disabled = binding.clone();
+        disabled["solver"] = Value::Null;
+        apply(&mut editor, disabled.clone())?;
+        drop(editor);
+        editor = open(&path, &personal)?;
+        assert_binding(&editor.document, &disabled)?;
+        let extension_off = capture(&editor.document, "extension-off")?;
+        if extension_off != off {
+            return Err("Disabling Bone sway must restore the rest pose".into());
+        }
         extension_evidence = json!({"solver":solver.selection(), "label":solver.label,
             "small":small,"large":large,"binding":binding,"player":extension_player,"native_features":features,
-            "team_editor_sha256":hash_file(&team_editor)?,"team_project_sha256":hash_file(&team_project)?});
+            "off":extension_off,"team_editor_sha256":hash_file(&team_editor)?,
+            "team_project_sha256":hash_file(&team_project)?});
     }
 
     binding["solver"] = default.selection();

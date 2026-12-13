@@ -84,7 +84,7 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     }
     save(&mut editor)?;
     drop(editor);
-    let editor = open(&author_path, &personal)?;
+    let mut editor = open(&author_path, &personal)?;
     check_graph(&original, &editor.document, &b1)?;
     let player_proof = delivery.verify(
         &editor.document,
@@ -93,6 +93,31 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
         "player-evidence",
         "b-v1.png",
     )?;
+
+    editor.replace_post_effect_package(EFFECT, &a)?;
+    save(&mut editor)?;
+    drop(editor);
+    let mut editor = open(&author_path, &personal)?;
+    check_graph(&original, &editor.document, &a)?;
+    let a_restored = capture(
+        &editor.document,
+        &author,
+        backend,
+        &compiler,
+        &output.join("a-restored.png"),
+    )?;
+    if a_restored != a_frame {
+        return Err("Disabling B must restore the original A frame".into());
+    }
+    let player_a_restored = delivery.verify(
+        &editor.document,
+        &a,
+        "player-a-restored",
+        "player-a-restored-evidence",
+        "a-restored.png",
+    )?;
+    editor.replace_post_effect_package(EFFECT, &b1)?;
+    save(&mut editor)?;
 
     install(&fixtures, &author, &b2)?;
     drop(editor);
@@ -229,6 +254,7 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
         serde_json::to_vec_pretty(&json!({
             "legacy_reopened_sha256":round_trip,"a_sha256":a_frame,"b_v1_sha256":b1_frame,
             "b_v2_sha256":b2_frame,"player":player_proof,"invalid_input":rejection,
+            "a_restored_sha256":a_restored,"player_a_restored":player_a_restored,
             "player_b_v2":player_b2,"player_b_v1_restored":player_restored,
             "invalid_abi":abi_rejection,"invalid_shader":shader_rejection,"saved_project_sha256":hash_file(&author_path)?,
             "demo_project_sha256":hash_file(&demo_path)?
