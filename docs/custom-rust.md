@@ -101,6 +101,8 @@ The declaration is a JSON object. Omitted booleans are false and an omitted comp
 
 GameHost uses the declaration from the accepted program, including after Apply Rust and in an exported Player. Invalid metadata rejects the candidate. The legacy render-only Update and Speed paths keep their existing input behavior. Time, actions, events, state, asset paths, parameters, settings and available physics queries keep their existing behavior. Commands still go through the host's existing permission and transaction checks against the authoritative world.
 
+The generated Two Arenas controller declares `{}`. It reads state, events and input actions, and sends color and sound commands using the authored player ID. New Team projects also declare `{}` in generated empty scheduled Update slots. Saved projects keep their existing sources. The checked-in `game-project.json` and `game-project-v4.json` remain compatibility inputs. The conditional settings examples read `game.motion` through the legacy render-only Update path and keep that path's full context.
+
 <a id="script-settings-menu"></a>
 
 ## Settings and author-owned game menus

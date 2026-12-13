@@ -143,7 +143,7 @@ def fixtures(archive, output):
     return result
 
 
-def build_side(source, target, fixture, output, dxc):
+def build_side(source, target, fixture, output, dxc, prepare_fixtures=None):
     output.mkdir()
     temp = source / "t"
     temp.mkdir()
@@ -153,6 +153,8 @@ def build_side(source, target, fixture, output, dxc):
          "-p", "module-engine-editor"], source, env, output / "build.log", 2100)
     editor = output / "Editor-exporter.exe"
     shutil.copy2(target / TARGET / "release" / "module-engine-editor.exe", editor)
+    if prepare_fixtures is not None:
+        prepare_fixtures(editor, env)
     record = {}
     for load in LOADS:
         package = output / load
@@ -189,6 +191,7 @@ def stats(values):
     require(bool(values) and all(math.isfinite(v) and v >= 0 for v in values),
             "Timing samples must be finite and nonnegative")
     return {"p50": median(values), "p95": values[math.ceil(len(values) * 0.95) - 1],
+            "p99": values[math.ceil(len(values) * 0.99) - 1], "max": values[-1],
             "samples": len(values)}
 
 
