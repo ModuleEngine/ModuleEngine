@@ -56,6 +56,7 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
     registry.register_presentation_scope(
         manifest::MANIFEST.contribution,
         module_engine_core::GamePresentationScope {
+            supports_deferred_skinning: true,
             appearance_objects: presentation::hit_flash_objects,
             ..Default::default()
         },

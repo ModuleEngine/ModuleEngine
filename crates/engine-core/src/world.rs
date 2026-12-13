@@ -48,6 +48,9 @@ pub struct Mesh {
     pub normals: Vec<[f32; 3]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tangents: Vec<[f32; 4]>,
+    /// A retained renderer can resolve this pose directly into its mesh pool.
+    #[serde(skip)]
+    pub skin_pose: Option<crate::SkinPose>,
 }
 
 impl Clone for Mesh {
@@ -58,6 +61,7 @@ impl Clone for Mesh {
             texcoords: self.texcoords.clone(),
             normals: self.normals.clone(),
             tangents: self.tangents.clone(),
+            skin_pose: self.skin_pose.clone(),
         }
     }
 
@@ -67,10 +71,18 @@ impl Clone for Mesh {
         self.texcoords.clone_from(&source.texcoords);
         self.normals.clone_from(&source.normals);
         self.tangents.clone_from(&source.tangents);
+        self.skin_pose.clone_from(&source.skin_pose);
     }
 }
 
 impl Mesh {
+    pub fn resolve_skin(&mut self) -> Result<(), String> {
+        if let Some(pose) = &self.skin_pose {
+            *self = pose.geometry.deform_cpu(&pose.palette)?;
+        }
+        Ok(())
+    }
+
     /// A unit-centered cube with side length two; no renderer-owned mesh handles.
     pub fn cube() -> Self {
         Self {

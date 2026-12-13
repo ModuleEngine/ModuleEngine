@@ -1885,11 +1885,21 @@ impl GameHost {
         let state = self.session.state();
         let contributions = &self.contributions;
         let solvers = &self.composition.animation;
+        let defer_skin = self
+            .renderer
+            .as_ref()
+            .is_some_and(|r| r.supports_deferred_skinning())
+            && contributions.iter().all(|c| {
+                self.composition
+                    .systems
+                    .presentation_scope(&c.id)
+                    .is_some_and(|s| s.supports_deferred_skinning)
+            });
         let lights = state.world.render_lights(models);
         let environment = Self::project_environment(content, &state.world)?;
         self.retained
             .project(models, time, lights, environment, |snapshot| {
-                Self::enrich_items(content, state, contributions, solvers, snapshot)
+                Self::enrich_items(content, state, contributions, solvers, snapshot, defer_skin)
             })
     }
     /// The exact renderer-neutral geometry/materials displayed by Scene and Game.
@@ -1917,6 +1927,7 @@ impl GameHost {
             &self.contributions,
             &self.composition.animation,
             snapshot,
+            false,
         )
     }
 
@@ -1936,6 +1947,7 @@ impl GameHost {
         contributions: &[GameContribution],
         solvers: &module_engine_core::PoseRegistry,
         mut snapshot: SceneSnapshot,
+        defer_skin: bool,
     ) -> Result<(SceneSnapshot, BTreeSet<u64>), String> {
         if state.world.has_lights() {
             snapshot
@@ -1947,7 +1959,7 @@ impl GameHost {
                 .items
                 .retain(|item| !state.world.is_environment_only(item.id));
         }
-        let animated = content.enrich_animated_items(&mut snapshot, solvers, |id| {
+        let binding = |id| {
             module_engine_core::hot_path_probe::sample(
                 module_engine_core::hot_path_probe::Site::AnimationMeshBinding,
                 || {
@@ -1958,7 +1970,9 @@ impl GameHost {
                     ))
                 },
             )
-        })?;
+        };
+        let animated =
+            content.project_animated_items(&mut snapshot, solvers, binding, defer_skin)?;
         for item in &mut snapshot.items {
             content.apply_material_components(
                 &mut item.material,
@@ -1970,6 +1984,17 @@ impl GameHost {
         }
         for contribution in contributions {
             (contribution.decorate_snapshot)(&mut snapshot, state);
+        }
+        // The legacy alpha-tested shadow path still needs CPU vertices.
+        for item in &mut snapshot.items {
+            if item
+                .material
+                .pbr
+                .as_ref()
+                .is_some_and(|p| p.alpha_mode == module_engine_core::AlphaMode::Mask)
+            {
+                item.mesh.resolve_skin()?;
+            }
         }
         Ok((snapshot, animated))
     }

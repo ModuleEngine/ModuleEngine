@@ -40,6 +40,8 @@ sources!(
     SceneCulling => "scene_culling.hlsl",
     HiZ => "hiz.hlsl",
     ShadowDepth => "shadow_depth.hlsl",
+    SkinnedShadow => "skinned_shadow.hlsl",
+    Skinning => "skinning.hlsl",
     CustomCompute => "custom_compute.hlsl",
     CustomRaster => "custom_raster.hlsl",
     CustomFullscreen => "custom_fullscreen.hlsl",
@@ -145,6 +147,10 @@ pub(crate) const CULLING: [Shader<'static>; 7] = [
     REDUCE_MIP,
     SEED_DEPTH,
 ];
+
+pub(crate) const SKINNING: Shader<'static> = Shader::compute(Source::Skinning.text(), "skin");
+pub(crate) const SKINNED_SHADOW: [Shader<'static>; 1] =
+    [Shader::vertex(Source::SkinnedShadow.text(), "depthVS")];
 
 pub(crate) const SHADOW_OPAQUE: [Shader<'static>; 1] =
     [Shader::vertex(Source::ShadowDepth.text(), "depthVS")];

@@ -99,12 +99,15 @@ pub type GamePoseProjection =
 pub struct GamePresentationScope {
     pub pose_objects: fn(&GameState) -> Vec<u64>,
     pub appearance_objects: fn(&GameState) -> Vec<u64>,
+    /// The decorator can consume a retained item whose skin has no CPU vertices yet.
+    pub supports_deferred_skinning: bool,
 }
 impl Default for GamePresentationScope {
     fn default() -> Self {
         Self {
             pose_objects: |_| Vec::new(),
             appearance_objects: |_| Vec::new(),
+            supports_deferred_skinning: false,
         }
     }
 }

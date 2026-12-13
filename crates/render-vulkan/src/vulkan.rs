@@ -53,6 +53,8 @@ mod graph_record;
 
 #[path = "resident.rs"]
 pub(crate) mod resident;
+#[path = "skinning.rs"]
+mod skinning;
 pub use resident::ResidentScene;
 
 #[path = "culling.rs"]
@@ -466,6 +468,8 @@ struct ProducerFlight {
     materials: Option<Arc<MaterialSet>>,
     _material_upload: Option<Buffer>,
     _scene_buffers: Option<(resident::Buffers, Option<resident::Buffers>)>,
+    _skin_frame: Option<Arc<skinning::SkinFrame>>,
+    _skin_pipeline: Option<Arc<skinning::Pipeline>>,
     #[cfg(feature = "bench")]
     _meshlet_geometry: Option<Arc<[Buffer; 5]>>,
     #[cfg(feature = "bench")]
@@ -551,10 +555,13 @@ pub struct FrameWork {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meshlets: Option<meshlet_probe::MeshletWork>,
     pub vertex_write_bytes: usize,
-    /// CPU-to-GPU writes to persistent mesh indices, excluding GPU-local growth copies.
+    /// CPU-to-GPU mesh index writes, excluding copies within device memory.
     pub mesh_index_write_bytes: usize,
-    /// Subset of vertex/index writes targeting the reusable CPU-pose suffix.
+    /// Vertices written by compute skinning for this frame.
+    pub skinned_vertices: usize,
+    /// CPU-to-GPU vertex writes targeting the reusable CPU-pose suffix.
     pub deformed_vertex_write_bytes: usize,
+    /// CPU-to-GPU index writes targeting the reusable CPU-pose suffix.
     pub deformed_index_write_bytes: usize,
     /// Indices rebuilt on the CPU for the posed suffix, before upload deduplication.
     pub deformed_index_pack_rows: usize,
@@ -727,6 +734,7 @@ pub struct VulkanRenderer {
     culling_pipelines: Option<Arc<culling::Pipelines>>,
     light_pipeline: Option<Arc<lighting::Pipeline>>,
     shadow_pipelines: Option<Arc<shadows::Pipelines>>,
+    skin_pipeline: Option<Arc<skinning::Pipeline>>,
     baked_environment: Option<(
         module_engine_core::EnvironmentSource,
         Arc<environment_bake::BakedEnvironment>,
@@ -1132,6 +1140,7 @@ impl VulkanRenderer {
                 culling_pipelines: None,
                 light_pipeline: None,
                 shadow_pipelines: None,
+                skin_pipeline: None,
                 baked_environment: None,
                 exposure_meters: BTreeMap::new(),
                 temporal_history: None,
@@ -3030,6 +3039,21 @@ impl VulkanRenderer {
             _ => None,
         };
         let scene = input.snapshot()?;
+        let skin_frame = resident.as_ref().and_then(|r| r.skin_frame.clone());
+        if skin_frame.is_some() && self.skin_pipeline.is_none() {
+            self.skin_pipeline = Some(Arc::new(skinning::Pipeline::new(self)?));
+        }
+        let cpu_scene =
+            if resident.is_none() && scene.items.iter().any(|item| item.mesh.skin_pose.is_some()) {
+                let mut resolved = scene.clone();
+                for item in &mut resolved.items {
+                    item.mesh.resolve_skin().map_err(VulkanError::Resource)?;
+                }
+                Some(resolved)
+            } else {
+                None
+            };
+        let scene = cpu_scene.as_ref().unwrap_or(scene);
         let objects = scene.items.len();
         let wants_indexed =
             self.material_layout.is_some() && active_passes().any(Pass::has_bindless_variant);
@@ -3161,6 +3185,9 @@ impl VulkanRenderer {
                     scene,
                     shadow_source,
                     plan,
+                    resident
+                        .as_ref()
+                        .is_some_and(|r| !r.skin_shadows.is_empty()),
                 )
             })
             .transpose()?;
@@ -3312,7 +3339,8 @@ impl VulkanRenderer {
         frame_work.material_uploaded_images = uploads.image_count();
         frame_work.material_upload_bytes = uploads.bytes;
         let material_upload = uploads.stage(self)?;
-        let culling_scope = u32::from(scene_culling.is_some());
+        let skin_scope = u32::from(skin_frame.is_some());
+        let culling_scope = skin_scope + u32::from(scene_culling.is_some());
         let has_grid = frame_lighting
             .as_ref()
             .is_some_and(|frame| frame.local_count() != 0);
@@ -3334,10 +3362,15 @@ impl VulkanRenderer {
                 &self.context,
                 self.timestamp_valid_bits,
                 self.timestamp_period_ns,
-                scene_culling
+                skin_frame
                     .as_ref()
-                    .map(|_| ("Scene culling".into(), false))
+                    .map(|_| ("GPU skinning".into(), false))
                     .into_iter()
+                    .chain(
+                        scene_culling
+                            .as_ref()
+                            .map(|_| ("Scene culling".into(), false)),
+                    )
                     .chain(has_grid.then(|| ("Light clustering".into(), false)))
                     .chain(
                         frame_shadows
@@ -3445,9 +3478,25 @@ impl VulkanRenderer {
         if let Some(timestamps) = timestamps {
             timestamps.begin(command, 0);
         }
-        if let Some(culling) = &mut scene_culling {
+        if let Some(skin) = &skin_frame {
             if let Some(timestamps) = timestamps {
                 timestamps.begin(command, 1);
+            }
+            skin.record(
+                &self.device,
+                command,
+                descriptor_pool,
+                self.skin_pipeline.as_deref().unwrap(),
+                &resident.as_ref().unwrap().buffers,
+            )?;
+            frame_work.skinned_vertices = skin.layout.vertex_count();
+            if let Some(timestamps) = timestamps {
+                timestamps.end(command, 1);
+            }
+        }
+        if let Some(culling) = &mut scene_culling {
+            if let Some(timestamps) = timestamps {
+                timestamps.begin(command, 1 + skin_scope);
             }
             culling.record(
                 &self.device,
@@ -3464,7 +3513,7 @@ impl VulkanRenderer {
                 frame_work.draw_calls += 1;
             }
             if let Some(timestamps) = timestamps {
-                timestamps.end(command, 1);
+                timestamps.end(command, 1 + skin_scope);
             }
         }
         if let Some(frame) = &frame_lighting
@@ -3495,6 +3544,10 @@ impl VulkanRenderer {
                 command,
                 descriptor_pool,
                 self.shadow_pipelines.as_deref().unwrap(),
+                resident
+                    .as_ref()
+                    .zip(self.skin_pipeline.as_ref())
+                    .map(|(scene, pipe)| (scene, &pipe.shadows)),
             )?;
             if let Some(timestamps) = timestamps {
                 timestamps.end(command, shadow_scope);
@@ -4234,6 +4287,7 @@ impl VulkanRenderer {
         }
         let timings = capture.map(|capture| PendingTimings {
             capture,
+            prepare_ms: frame_work.cpu_prepare_ms,
             record_ms: frame_work.cpu_record_ms,
             submit_ms: None,
         });
@@ -4290,6 +4344,8 @@ impl VulkanRenderer {
             _upload: atlas_upload,
             materials: bound_materials.cloned(),
             _material_upload: material_upload,
+            _skin_frame: skin_frame,
+            _skin_pipeline: self.skin_pipeline.clone(),
             _scene_buffers: resident
                 .as_ref()
                 .map(|r| (r.buffers.clone(), self.gpu_scene.prior_buffers())),
@@ -4781,6 +4837,212 @@ mod content_player_tests {
                 renderer.set_exhaustive_light_reference(false);
             }
         }
+    }
+
+    #[test]
+    fn skin_pool_tracks_pose_edits_in_culling_and_shadows() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        use module_engine_core::{
+            LightKind, LightShadows, Material, Mesh, RenderItem, SceneChange, SceneChangeKind,
+            SceneLight, SceneUpdate, SkinGeometry, SkinInfluences, SkinPose, identity_matrix,
+        };
+
+        struct QuadSkin {
+            bind: Mesh,
+            weights: [SkinInfluences; 2],
+        }
+        impl SkinGeometry for QuadSkin {
+            fn bind_mesh(&self) -> &Mesh {
+                &self.bind
+            }
+            fn influences(&self) -> &[SkinInfluences] {
+                &self.weights
+            }
+            fn deform_cpu(&self, palette: &[[[f32; 4]; 4]]) -> Result<Mesh, String> {
+                let translation = (palette[0][0][3] + palette[1][0][3]) * 0.5;
+                let mut mesh = self.bind.clone();
+                for p in &mut mesh.vertices {
+                    p[0] += translation;
+                }
+                Ok(mesh)
+            }
+        }
+
+        let mut renderer = VulkanRenderer::new().unwrap();
+        eprintln!("pose-parity adapter: {}", renderer.device_name());
+        if !renderer.capabilities().shadowed_resident_scene
+            || !renderer.capabilities().gpu_frustum_culling
+        {
+            eprintln!("GPU skinning test requires resident indexed shadows and frustum culling");
+            return;
+        }
+        let quad = |radius: f32, z: f32| Mesh {
+            vertices: vec![
+                [-radius, -radius, z],
+                [radius, -radius, z],
+                [radius, radius, z],
+                [-radius, radius, z],
+            ],
+            triangles: vec![[0, 1, 2], [0, 2, 3]],
+            normals: vec![[0., 0., 1.]; 4],
+            tangents: vec![[1., 0., 0., -1.]; 4],
+            ..Mesh::default()
+        };
+        // Bind geometry is outside the view. A rest-pose bounds record would
+        // reject the first two poses even though their triangles are visible.
+        let mut bind = quad(0.45_f32, 1.5);
+        for p in &mut bind.vertices {
+            p[0] += 20.;
+        }
+        let geometry: Arc<dyn SkinGeometry> = Arc::new(QuadSkin {
+            bind,
+            weights: std::array::from_fn(|joint| SkinInfluences {
+                joints: vec![[joint as u16; 4]; 4],
+                weights: vec![[0.5, 0., 0., 0.]; 4],
+            }),
+        });
+        let item = |id, mesh| RenderItem {
+            id,
+            mesh,
+            model: identity_matrix(),
+            color: [255; 4],
+            material: Material::default(),
+        };
+        let receiver = item(1, quad(3., 0.));
+        let light = SceneLight {
+            id: 10,
+            kind: LightKind::Directional,
+            position: [-2., 0., 3.5],
+            direction: [0.6, 0., -0.8],
+            color: [1.; 3],
+            intensity: 8.,
+            range: 10.,
+            inner_angle_cos: 0.866,
+            outer_angle_cos: 0.7,
+            shadows: Some(LightShadows { cache_static: true }),
+        };
+        let camera = Camera {
+            yaw: 0.,
+            pitch: 0.,
+            distance: 6.,
+            target: [0.; 3],
+        };
+        let snapshot = |caster: RenderItem| SceneSnapshot {
+            items: vec![receiver.clone(), caster],
+            lights: vec![light],
+            environment: None,
+            time: 0.,
+        };
+        let overrides = RenderOverrides::default();
+        let sources = BTreeMap::new();
+        renderer.set_detailed_stats(true);
+        renderer.set_culling_stats(true);
+        let mut reference_renderer = VulkanRenderer::new().unwrap();
+        reference_renderer.set_detailed_stats(true);
+        reference_renderer.set_culling_stats(true);
+        for path in [RenderPath::Forward, RenderPath::Deferred] {
+            let graph = default_graph(path);
+            let render = |renderer: &mut VulkanRenderer, scene: &mut ResidentScene| {
+                renderer
+                    .render_scene(
+                        SceneInput::Retained(scene),
+                        camera,
+                        192,
+                        144,
+                        &graph,
+                        &sources,
+                        &overrides,
+                    )
+                    .unwrap()
+                    .rgba
+            };
+            let mut gpu = ResidentScene::default();
+            let mut cpu = ResidentScene::default();
+            gpu.set_deformed_objects(&[2].into());
+            cpu.set_deformed_objects(&[2].into());
+            let mut previous = None;
+            for (revision, x) in [-20., 0., -19.].into_iter().enumerate() {
+                let revision = revision as u64;
+                let palette = std::array::from_fn::<_, 2, _>(|i| {
+                    let mut matrix = identity_matrix();
+                    matrix[0][3] = x + if i == 0 { -0.25 } else { 0.25 };
+                    matrix
+                });
+                let caster = item(
+                    2,
+                    Mesh {
+                        skin_pose: Some(SkinPose {
+                            geometry: geometry.clone(),
+                            palette: Arc::from(palette),
+                            extent: 44.,
+                        }),
+                        ..Mesh::default()
+                    },
+                );
+                let mut cpu_caster = caster.clone();
+                cpu_caster.mesh.resolve_skin().unwrap();
+                let update = |scene: &mut ResidentScene, item: RenderItem| {
+                    if revision == 0 {
+                        scene.apply(SceneUpdate::Reset {
+                            revision,
+                            snapshot: snapshot(item),
+                        })
+                    } else {
+                        scene.apply(SceneUpdate::Delta {
+                            base: revision - 1,
+                            revision,
+                            time: revision as f32,
+                            lights: &[light],
+                            environment: None,
+                            changes: &[SceneChange {
+                                id: 2,
+                                kind: SceneChangeKind::Edited {
+                                    moved: false,
+                                    material_changed: false,
+                                    mesh_changed: true,
+                                },
+                                items: std::slice::from_ref(&item),
+                            }],
+                        })
+                    }
+                    .unwrap();
+                };
+                update(&mut gpu, caster);
+                update(&mut cpu, cpu_caster);
+                let reference = render(&mut reference_renderer, &mut cpu);
+                let candidates = reference_renderer
+                    .last_frame_work()
+                    .unwrap()
+                    .culling_stats
+                    .unwrap()
+                    .frustum_candidates;
+                let actual = render(&mut renderer, &mut gpu);
+                let work = renderer.last_frame_work().unwrap();
+                assert_eq!(work.skinned_vertices, 4);
+                assert_eq!(work.shadow_views_redrawn, 4);
+                if revision != 0 {
+                    assert_eq!(work.mesh_index_write_bytes, 0);
+                    assert_eq!(work.shadow_vertex_write_bytes, 0);
+                }
+                assert_eq!(work.culling_stats.unwrap().frustum_candidates, candidates);
+                assert_eq!(candidates, if revision == 1 { 1 } else { 2 });
+                assert_eq!(actual, reference, "{path:?}, pose {revision}");
+                assert_ne!(previous, Some(actual.clone()));
+                previous = Some(actual.clone());
+                assert_eq!(render(&mut renderer, &mut gpu), actual);
+                assert_eq!(renderer.last_frame_work().unwrap().skinned_vertices, 0);
+                assert_eq!(renderer.last_frame_work().unwrap().shadow_views_redrawn, 0);
+            }
+            renderer.capabilities.resident_scene = false;
+            assert_eq!(
+                render(&mut renderer, &mut gpu),
+                previous.unwrap(),
+                "CPU fallback"
+            );
+            assert_eq!(renderer.last_frame_work().unwrap().skinned_vertices, 0);
+            renderer.capabilities.resident_scene = true;
+        }
+        eprintln!("skin pool parity passed");
     }
 
     #[test]
@@ -6992,6 +7254,7 @@ mod tests {
             )
             .unwrap();
         let timings = no_ao.timings.as_ref().expect("profiled frame");
+        assert!(timings.cpu_prepare_ms.unwrap() > 0.);
         assert!(timings.cpu_record_ms.unwrap() > 0.);
         assert!(timings.cpu_submit_ms.unwrap() > 0.);
         match timings.gpu.as_ref().expect("explicit GPU timing state") {
