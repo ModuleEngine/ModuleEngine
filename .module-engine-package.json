@@ -288,7 +288,7 @@
     "crates/player/src/settings_check.rs": "abb054e866f6bd7e351767e37f8840875ce8a7743685e6f9446a3b4a9567c86a",
     "crates/player/src/source_modules.rs": "11d6649a8764cd8108acc9547f35816e5a2397436c8944eba0ab85805c9e94ce",
     "crates/player/src/ui.rs": "c7bd40f385cce8cf0692e856cd33be2ec075325680f4b2f7d17bdbde78e899a4",
-    "crates/player/tests/physics_slot.rs": "8fcf3da0705c0f0f1e2756c8a936741bb1bb2465ffba650795bb777da70051b3",
+    "crates/player/tests/physics_slot.rs": "5139befc028d38edc950eb19cf69d4ed5c9a0e4f1a51996dcdbc641427c32a93",
     "crates/project-g1/Cargo.toml": "c8a803155ee69c898b77a2b70f2f359486a6fe9672f6987c26f1f68247bf8d8d",
     "crates/project-g1/src/authoring.rs": "2414871ba08a0d4f0f1413ef692928d7057cf61e7559e53bd5cd9198c272c989",
     "crates/project-g1/src/components.rs": "eb681877101c627596e9d0cde28c2fb1660758e3342b6141e7e578144d6b2edd",
