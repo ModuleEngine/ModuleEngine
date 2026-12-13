@@ -4,7 +4,7 @@ use crate::host::connected_renderer as registered_renderer;
 use crate::{
     authoring::{PreviewBuilder, Scripts},
     canvas::{self, CanvasAction, CanvasEdge, CanvasNode, CanvasPort, CanvasState},
-    host, project, scalar,
+    host, project,
 };
 use eframe::egui::{self, Color32, RichText, Vec2};
 use module_engine_core::{
@@ -1462,7 +1462,7 @@ impl Editor {
     }
 
     fn load(&mut self) -> bool {
-        match project::read_with_source_state(&PathBuf::from(&self.path)) {
+        match project::open_with_source_state(&PathBuf::from(&self.path)) {
             Ok(loaded) => {
                 let document = loaded.document;
                 let source_files = loaded.files;
@@ -2153,120 +2153,43 @@ impl Editor {
             self.status = error;
             return;
         }
-        if self.document.game.is_some() {
-            // Game may already be open before Play. Refresh its stopped copy
-            // from author data before graphics sync can accept that document.
-            if (self.playing || self.game_workbench.has_game_host())
-                && let Err(error) = self.game_context().and_then(|(root, compile, kind)| {
-                    self.game_workbench
-                        .ensure(&self.document, &root, compile.as_deref(), kind)
-                })
-            {
-                self.game_preparation_error = Some((error.clone(), error.clone()));
-                self.game_workbench.suspend_game_execution();
-                self.runtime_error = Some(error);
-                self.playing = false;
-                return;
-            }
-            if let Err(error) = self.game_workbench.sync_graphics(&self.document) {
-                let displayed =
-                    format!("Graphics update rejected; previous renderer active: {error}");
-                self.game_preparation_error = Some((error, displayed.clone()));
-                self.runtime_error = Some(displayed);
-            }
-            if let Err(error) = self.game_workbench.tick(dt, self.playing) {
-                self.game_execution_error = Some(error.clone());
-                self.runtime_error = Some(error);
-                self.playing = false;
-            }
-            if self.game_workbench.take_restart_recovered()
-                && self
-                    .game_execution_error
-                    .as_ref()
-                    .is_some_and(|error| self.runtime_error.as_ref() == Some(error))
-            {
-                self.runtime_error = None;
-                self.game_execution_error = None;
-            }
+        if self.document.game.is_none() {
+            // Graph previews have no simulation. Never run a second world.
+            self.playing = false;
             return;
         }
-        if !self.playing {
+        // Game may already be open before Play. Refresh its stopped copy
+        // from author data before graphics sync can accept that document.
+        if (self.playing || self.game_workbench.has_game_host())
+            && let Err(error) = self.game_context().and_then(|(root, compile, kind)| {
+                self.game_workbench
+                    .ensure(&self.document, &root, compile.as_deref(), kind)
+            })
+        {
+            self.game_preparation_error = Some((error.clone(), error.clone()));
+            self.game_workbench.suspend_game_execution();
+            self.runtime_error = Some(error);
+            self.playing = false;
             return;
         }
-        if let Some(runtime) = &mut self.runtime {
-            runtime.begin_frame();
-            if let Err(error) = runtime.apply_project_settings(self.time) {
-                self.runtime_error = Some(error.into());
-                self.playing = false;
-                return;
-            }
-            let speed_source = runtime.world_speed_source();
-            match scalar::world_speed_compiled(
-                &self.document,
-                runtime.module_registry(),
-                speed_source.as_deref(),
-                self.time,
-                &|id, time, base| self.scripts.speed(id, time, base),
-            ) {
-                Ok(speed) => {
-                    if self.playing {
-                        self.runtime_error = None;
-                        let mut commands = vec![];
-                        let mut script_error = None;
-                        for source in runtime.command_sources() {
-                            if !self
-                                .scripts
-                                .has_active_kind(&source.source_id, ScriptKind::Update)
-                            {
-                                continue;
-                            }
-                            let context =
-                                match crate::script_context(runtime, self.time, dt, source.world) {
-                                    Ok(context) => context,
-                                    Err(error) => {
-                                        script_error =
-                                            Some(format!("Custom world query failed: {error}"));
-                                        break;
-                                    }
-                                };
-                            match self.scripts.update(&source.source_id, &context) {
-                                Ok(result) => {
-                                    commands.extend(result.into_iter().filter(|c| match c {
-                                        ControlCommand::World(_) => source.world,
-                                        ControlCommand::Render(_) => source.render,
-                                    }))
-                                }
-                                Err(error) => {
-                                    script_error = Some(error);
-                                    break;
-                                }
-                            }
-                        }
-                        if let Some(error) = script_error.or_else(|| {
-                            runtime
-                                .apply_project_controls(&commands)
-                                .err()
-                                .map(String::from)
-                        }) {
-                            let _ = self.scripts.reject_updates();
-                            self.runtime_error = Some(error);
-                            self.playing = false;
-                        } else {
-                            if let Err(error) = self.scripts.commit_updates() {
-                                self.runtime_error = Some(error);
-                                self.playing = false;
-                                return;
-                            }
-                            self.time += dt;
-                            runtime.step(dt as f32, speed);
-                        }
-                    }
-                }
-                Err(error) => {
-                    self.runtime_error = Some(error);
-                    self.playing = false;
-                }
-            }
+        if let Err(error) = self.game_workbench.sync_graphics(&self.document) {
+            let displayed = format!("Graphics update rejected; previous renderer active: {error}");
+            self.game_preparation_error = Some((error, displayed.clone()));
+            self.runtime_error = Some(displayed);
+        }
+        if let Err(error) = self.game_workbench.tick(dt, self.playing) {
+            self.game_execution_error = Some(error.clone());
+            self.runtime_error = Some(error);
+            self.playing = false;
+        }
+        if self.game_workbench.take_restart_recovered()
+            && self
+                .game_execution_error
+                .as_ref()
+                .is_some_and(|error| self.runtime_error.as_ref() == Some(error))
+        {
+            self.runtime_error = None;
+            self.game_execution_error = None;
         }
     }
 
@@ -6083,8 +6006,14 @@ mod tests {
             ("objects-world.json", WorldKind::Objects, WorldKind::Ecs),
             ("ecs-world.json", WorldKind::Ecs, WorldKind::Objects),
         ] {
-            let archive = root.join("examples").join(file);
-            let original = std::fs::read(&archive).unwrap();
+            // Exercise the migration of a pre-lock authored project. The
+            // untouched graph-only inputs are covered by the codec tests.
+            let archive = root.join("crates/editor/tests/fixtures/graphs").join(file);
+            let archived_bytes = std::fs::read(&archive).unwrap();
+            let mut input: serde_json::Value = serde_json::from_slice(&archived_bytes).unwrap();
+            input["schema_version"] = serde_json::json!(3);
+            input["game"] = serde_json::json!(module_engine_core::GameProject::empty());
+            let original = serde_json::to_vec_pretty(&input).unwrap();
             let legacy_copy = full.join(file);
             std::fs::write(&legacy_copy, &original).unwrap();
             let legacy = module_engine_project::inspect_legacy_document(&original).unwrap();
@@ -6096,7 +6025,7 @@ mod tests {
                 crate::engine_profiles::ProfileKind::Neutral,
             )
             .unwrap();
-            assert_eq!(report.source_schema, 1);
+            assert_eq!(report.source_schema, 3);
             let document = project::read(&migrated).unwrap();
             let archived = make_node(
                 "archived-world",
@@ -6153,7 +6082,7 @@ mod tests {
                     .has_world_store_binding()
             );
             assert_eq!(std::fs::read(legacy_copy).unwrap(), original);
-            assert_eq!(std::fs::read(archive).unwrap(), original);
+            assert_eq!(std::fs::read(archive).unwrap(), archived_bytes);
             println!(
                 "Migrated {file} from v{} to v{} and switched {initial:?} to {target:?}; the original bytes match.",
                 report.source_schema, report.target_schema
@@ -6332,7 +6261,9 @@ mod tests {
     }
     #[test]
     fn file_apply_module_bindings_keeps_the_project_and_running_preview() {
-        let (fixture, mut editor) = isolated_editor(demo_document(WorldKind::Objects));
+        let mut document = demo_document(WorldKind::Objects);
+        document.game = Some(module_engine_core::GameProject::empty());
+        let (fixture, mut editor) = isolated_editor(document);
         let root = fixture.path();
         let path = root.join("world.json");
         crate::engine_profiles::finish_template(
@@ -6706,33 +6637,45 @@ mod tests {
     }
 
     #[test]
-    fn compiled_scalar_timeout_pauses_simulation_and_is_not_repeated() {
-        module_engine_script::requires_offline_sdk!();
-        let (_sources, mut editor) = isolated_editor(demo_document(WorldKind::Objects));
-        let source = "fn speed(_time:f64,_base:f64)->f64 { loop {} }";
-        let root = crate::project::source_root();
-        let compiled =
-            module_engine_script::ScriptCompiler::new(root.clone(), root.join(".work/scripts"))
-                .compile_kind(source, ScriptKind::Speed)
-                .unwrap();
-        editor
-            .document
-            .custom_sources
-            .insert("speed".into(), source.into());
-        editor.scripts.install_for_test("speed", compiled);
-        editor.tick_simulation(1. / 60.);
-        assert!(!editor.playing);
+    fn removing_game_in_json_preserves_the_accepted_scene_and_history() {
+        let mut document = demo_document(WorldKind::Objects);
+        document.game = Some(module_engine_core::GameProject::empty());
+        let (_sources, mut editor) = isolated_editor(document);
+        let before = editor.document.clone();
+        let history = (editor.history.current_id(), editor.history.entries().len());
+        let mut candidate = before.clone();
+        candidate.game = None;
+        // A Full module tool must obey the same invariant as the JSON editor.
         assert!(
             editor
-                .runtime_error
-                .as_deref()
-                .unwrap()
-                .contains("exceeded 150 ms")
+                .validate_candidate(&candidate, true)
+                .unwrap_err()
+                .contains("missing game section")
         );
-        editor.runtime_error = Some("paused latch".into());
+        editor.json_draft = serde_json::to_string(&candidate).unwrap();
+        editor.json_dirty = true;
+        assert!(!editor.apply_json());
+        assert!(
+            editor.status.contains("missing game section"),
+            "{}",
+            editor.status
+        );
+        assert_eq!(editor.document, before);
+        assert_eq!(
+            (editor.history.current_id(), editor.history.entries().len()),
+            history
+        );
+        assert!(editor.json_dirty);
+    }
+
+    #[test]
+    fn graph_preview_never_runs_a_second_simulation() {
+        let (_sources, mut editor) = isolated_editor(demo_document(WorldKind::Objects));
         let before = editor.runtime.as_ref().unwrap().snapshot();
+        editor.playing = true;
         editor.tick_simulation(1. / 60.);
-        assert_eq!(editor.runtime_error.as_deref(), Some("paused latch"));
+        assert!(!editor.playing);
+        assert!(!editor.game_workbench.has_game_host());
         assert_eq!(editor.runtime.as_ref().unwrap().snapshot(), before);
     }
     #[test]

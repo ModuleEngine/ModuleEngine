@@ -747,6 +747,9 @@ impl Editor {
         candidate: &GraphDocument,
         engine: bool,
     ) -> Result<(), String> {
+        if self.document.game.is_some() {
+            crate::project::require_game(candidate)?;
+        }
         module_engine_project::validate_scene_sources(candidate)?;
         if engine && !self.can_author_engine() {
             return Err("Engine editor unavailable: Full profile and complete matching source manifest are required".into());
@@ -3438,7 +3441,7 @@ mod tests {
     #[test]
     fn multiple_viewports_keep_cameras_and_personal_layout_but_only_one_simulation_tick() {
         let mut document = demo_document(WorldKind::Objects);
-        // Exercise simulation with a Team project whose speed is a built-in scalar.
+        // Use a neutral Team scene with a real fixed-step game host.
         document.root.nodes.retain(|node| node.id != "speed");
         document
             .root
@@ -3448,6 +3451,7 @@ mod tests {
             "base", "value", "world", "speed",
         ));
         document.custom_sources.clear();
+        document.game = Some(module_engine_core::GameProject::empty());
         host::ensure_authoring_configuration(&mut document);
         let path = crate::project::source_root().join(".work/ui-team-fixture.json");
         let distribution = detect(&path, &document, Some(DistributionProfile::Team)).unwrap();
@@ -3486,16 +3490,29 @@ mod tests {
         assert_eq!(editor.runtime.as_ref().unwrap().snapshot().time, 0.0);
         assert_eq!(editor.project_panes[&1].camera.yaw, 0.2);
         assert_eq!(editor.project_panes[&second].camera.yaw, -1.0);
+        let (root, compile, kind) = editor.game_context().unwrap();
+        editor
+            .game_workbench
+            .ensure(&editor.document, &root, compile.as_deref(), kind)
+            .unwrap();
+        let tick = |editor: &Editor| {
+            editor
+                .game_workbench
+                .host
+                .as_ref()
+                .unwrap()
+                .session
+                .state()
+                .tick
+        };
+        assert_eq!(tick(&editor), 0);
         editor.playing = true;
         frame(&ctx, &mut editor, 1.05);
-        assert!(
-            (editor.runtime.as_ref().unwrap().snapshot().time - 0.05).abs() < 1e-6,
-            "Multiple views must not multiply ticks"
-        );
+        assert_eq!(tick(&editor), 3, "two panes must share the 50 ms step");
         editor.playing = false;
-        let before = editor.runtime.as_ref().unwrap().snapshot();
         frame(&ctx, &mut editor, 1.1);
-        assert_eq!(editor.runtime.as_ref().unwrap().snapshot(), before);
+        assert_eq!(tick(&editor), 3);
+        assert_eq!(editor.runtime.as_ref().unwrap().snapshot().time, 0.);
         let file = std::env::temp_dir().join(format!(
             "module-engine-personal-layout-{}.json",
             std::process::id()

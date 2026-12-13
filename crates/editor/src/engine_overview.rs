@@ -1237,6 +1237,7 @@ mod tests {
     #[test]
     fn alternatives_world_selection_survives_save_and_reopen_in_a_compact_pane() {
         let mut document = demo_document(WorldKind::Objects);
+        document.game = Some(module_engine_core::GameProject::empty());
         document.root.nodes.truncate(4);
         document.root.edges.truncate(3);
         document.custom_sources.clear();

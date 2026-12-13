@@ -43,6 +43,7 @@ mod puzzle_verification;
 #[cfg(feature = "verification")]
 mod render_settings_verification;
 mod runtime_delivery;
+#[cfg(any(test, feature = "verification"))]
 mod scalar;
 #[cfg(feature = "verification")]
 mod scene_assets_verification;
@@ -61,14 +62,18 @@ mod ui_capture;
 mod verification;
 mod workspace_files;
 
-use module_engine_core::{
-    Camera, ControlCommand, Frame, GraphDocument, Runtime, ScriptContext, ScriptMode, WorldKind,
-};
+use module_engine_core::Frame;
+#[cfg(test)]
+use module_engine_core::ModuleRegistry;
+#[cfg(feature = "verification")]
+use module_engine_core::{ControlCommand, ScriptMode};
 #[cfg(any(test, feature = "verification"))]
-use module_engine_core::{ModuleRegistry, demo_document};
+use module_engine_core::{GraphDocument, Runtime, ScriptContext, WorldKind, demo_document};
+#[cfg(feature = "verification")]
 use module_engine_script::{CompiledScript, ScriptCompiler, ScriptKind};
+#[cfg(feature = "verification")]
+use std::collections::{BTreeMap, BTreeSet};
 use std::{
-    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -292,7 +297,7 @@ fn run() -> Result<(), String> {
                 return Err("Usage: --allow-team-custom-rust <project.json>".into());
             };
             let path = Path::new(path);
-            let document = project::read(path)?;
+            let document = project::open(path)?;
             let mut distribution = distribution::detect(path, &document, requested_profile)?;
             distribution.record_custom_consent(team_custom_consent::Choice::Allow)?;
             println!("Custom Rust compilation allowed for {}", path.display());
@@ -478,7 +483,7 @@ fn run() -> Result<(), String> {
         Some("--editor-authoring-benchmark") => {
             let path = PathBuf::from(args.get(1).ok_or("Provide a source project JSON")?);
             let output = PathBuf::from(args.get(2).ok_or("Provide a new benchmark report path")?);
-            let document = project::read(&path)?;
+            let document = project::open(&path)?;
             let package = distribution::detect(&path, &document, requested_profile)?;
             package.validate_document(&document)?;
             return app::performance::run_authoring(document, path, package, &output);
@@ -487,7 +492,7 @@ fn run() -> Result<(), String> {
         Some("--editor-benchmark") => {
             let path = PathBuf::from(args.get(1).ok_or("Provide a source project JSON")?);
             let folder = PathBuf::from(args.get(2).ok_or("Provide a separate benchmark folder")?);
-            let document = project::read(&path)?;
+            let document = project::open(&path)?;
             let package = distribution::detect(&path, &document, requested_profile)?;
             package.validate_document(&document)?;
             if !package.can_author_engine() {
@@ -598,7 +603,7 @@ fn run() -> Result<(), String> {
             let (document, compile) = if root.join("player.json").is_file() {
                 (game_package::validate_package(root)?, None)
             } else {
-                let document = project::read(&path)?;
+                let document = project::open(&path)?;
                 let package = distribution::detect(&path, &document, requested_profile)?;
                 package.validate_document(&document)?;
                 (document, Some(package.compile_root()?))
@@ -620,7 +625,7 @@ fn run() -> Result<(), String> {
             let (document, compile) = if root.join("player.json").is_file() {
                 (game_package::validate_package(root)?, None)
             } else {
-                let document = project::read(&path)?;
+                let document = project::open(&path)?;
                 let package = distribution::detect(&path, &document, requested_profile)?;
                 package.validate_document(&document)?;
                 (document, Some(package.compile_root()?))
@@ -666,7 +671,7 @@ fn run() -> Result<(), String> {
             let (document, compile) = if root.join("player.json").is_file() {
                 (game_package::validate_package(root)?, None)
             } else {
-                let document = project::read(&path)?;
+                let document = project::open(&path)?;
                 let package = distribution::detect(&path, &document, requested_profile)?;
                 package.validate_document(&document)?;
                 (document, Some(package.compile_root()?))
@@ -678,7 +683,7 @@ fn run() -> Result<(), String> {
             let path = PathBuf::from(args.get(1).ok_or("Provide a game project JSON")?);
             let destination =
                 PathBuf::from(args.get(2).ok_or("Provide an empty export directory")?);
-            let document = project::read(&path)?;
+            let document = project::open(&path)?;
             let package = distribution::detect(&path, &document, requested_profile)?;
             package.validate_document(&document)?;
             let output = game_package::export(
@@ -724,8 +729,8 @@ fn run() -> Result<(), String> {
             return Ok(());
         }
         Some("--capabilities") => {
-            let path = args.get(1).ok_or("Specify a graph file")?;
-            let document = project::read(Path::new(path))?;
+            let path = args.get(1).ok_or("Specify a project file")?;
+            let document = project::open(Path::new(path))?;
             let package = distribution::detect(Path::new(path), &document, requested_profile)?;
             let root = package
                 .compile_root()
@@ -802,99 +807,53 @@ fn run() -> Result<(), String> {
             );
         }
         Some("--check") => {
-            let path = args.get(1).ok_or("Specify a graph file")?;
-            let document = project::read(Path::new(path))?;
+            let path = args.get(1).ok_or("Specify a project file")?;
+            let document = project::open(Path::new(path))?;
             let distribution = distribution::detect(Path::new(path), &document, requested_profile)?;
             distribution.validate_document(&document)?;
-            if document.game.is_some() {
-                let kind = game_host::world_kind(&document)?;
-                let asset_root = Path::new(path)
-                    .parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .unwrap_or(Path::new("."));
-                crate::game_host::new(
-                    document,
-                    asset_root,
-                    Some(&distribution.compile_root()?),
-                    kind,
-                )?;
-                println!("Valid authored game and executable module graph");
-                return Ok(());
-            }
-            let runtime =
-                Runtime::from_document(&document, &host::registry_at(&distribution.package_root)?)
-                    .map_err(|e| e.to_string())?;
-            let scripts = prepare_scripts_at(
-                &document,
-                &runtime,
-                &distribution.compile_root()?,
-                Path::new(path)
-                    .parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .unwrap_or(Path::new(".")),
+            let kind = game_host::world_kind(&document)?;
+            let asset_root = Path::new(path)
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            crate::game_host::new(
+                document,
+                asset_root,
+                Some(&distribution.compile_root()?),
+                kind,
             )?;
-            scalar::world_speed_compiled(
-                &document,
-                runtime.module_registry(),
-                runtime.world_speed_source().as_deref(),
-                0.0,
-                &|id, time, base| compiled_speed(&scripts, id, time, base, &document),
-            )?;
-            println!(
-                "Valid executable graph: {} ({})",
-                document.name,
-                runtime.world_module_id()
-            );
+            println!("Valid authored game and executable module graph");
             return Ok(());
         }
         Some("--render") => {
-            let path = args.get(1).ok_or("Specify a graph file")?;
+            let path = args.get(1).ok_or("Specify a project file")?;
             let out = args.get(2).ok_or("Specify an output PNG")?;
             reject_same_render_path(Path::new(path), Path::new(out))?;
-            let document = project::read(Path::new(path))?;
+            let document = project::open(Path::new(path))?;
             let distribution = distribution::detect(Path::new(path), &document, requested_profile)?;
             distribution.validate_document(&document)?;
-            if document.game.is_some() {
-                let kind = game_host::world_kind(&document)?;
-                let mut host = crate::game_host::new(
-                    document,
-                    Path::new(path)
-                        .parent()
-                        .filter(|p| !p.as_os_str().is_empty())
-                        .unwrap_or(Path::new(".")),
-                    Some(&distribution.compile_root()?),
-                    kind,
-                )?;
-                host.set_services_enabled(false);
-                for _ in 0..90 {
-                    host.step(1. / 60., &module_engine_core::GameInput::default())?;
-                }
-                write_png(Path::new(out), &host.render(960, 640)?)?;
-                println!("Rendered authored game: {out}");
-                return Ok(());
-            }
-            let mut runtime =
-                Runtime::from_document(&document, &host::registry_at(&distribution.package_root)?)
-                    .map_err(|e| e.to_string())?;
-            advance_at(
-                &document,
-                &mut runtime,
-                90,
-                &distribution.compile_root()?,
+            let kind = game_host::world_kind(&document)?;
+            let mut host = crate::game_host::new(
+                document,
                 Path::new(path)
                     .parent()
                     .filter(|p| !p.as_os_str().is_empty())
                     .unwrap_or(Path::new(".")),
+                Some(&distribution.compile_root()?),
+                kind,
             )?;
-            let frame = runtime.render(960, 640, Camera::default())?;
-            write_png(Path::new(out), &frame)?;
-            println!("Rendered {}: {:?}", out, frame.stats);
+            host.set_services_enabled(false);
+            for _ in 0..90 {
+                host.step(1. / 60., &module_engine_core::GameInput::default())?;
+            }
+            write_png(Path::new(out), &host.render(960, 640)?)?;
+            println!("Rendered authored game: {out}");
             return Ok(());
         }
         Some("--export") => {
-            let path = args.get(1).ok_or("Specify a graph file")?;
+            let path = args.get(1).ok_or("Specify a project file")?;
             let destination = args.get(2).ok_or("Specify an export folder")?;
-            let document = project::read(Path::new(path))?;
+            let document = project::open(Path::new(path))?;
             let distribution = distribution::detect(Path::new(path), &document, requested_profile)?;
             distribution.validate_document(&document)?;
             if !distribution.can_author_engine() {
@@ -914,9 +873,9 @@ fn run() -> Result<(), String> {
             return Ok(());
         }
         Some("--export-team") => {
-            let path = args.get(1).ok_or("Specify a graph file")?;
+            let path = args.get(1).ok_or("Specify a project file")?;
             let destination = args.get(2).ok_or("Specify a Team distribution folder")?;
-            let document = project::read(Path::new(path))?;
+            let document = project::open(Path::new(path))?;
             let package = distribution::detect(Path::new(path), &document, requested_profile)?;
             package.validate_document(&document)?;
             if !package.can_author_engine() {
@@ -955,10 +914,13 @@ fn run() -> Result<(), String> {
         .first()
         .map(PathBuf::from)
         .unwrap_or_else(default_project_path);
+    // A new, unsaved project starts with an authored scene too.
     let mut document = if path.exists() {
-        project::read(&path)?
+        project::open(&path)?
     } else {
-        host::settings_demo_document(WorldKind::Objects)
+        let mut empty = engine_profiles::neutral_starter(&project::source_root())?;
+        empty.game = Some(module_engine_core::GameProject::empty());
+        empty
     };
     let distribution = distribution::detect(&path, &document, requested_profile)?;
     distribution.validate_document(&document)?;
@@ -1094,6 +1056,7 @@ fn advance(document: &GraphDocument, runtime: &mut Runtime, frames: usize) -> Re
     )
 }
 
+#[cfg(feature = "verification")]
 fn advance_at(
     document: &GraphDocument,
     runtime: &mut Runtime,
@@ -1155,6 +1118,7 @@ fn advance_at(
     Ok(())
 }
 
+#[cfg(any(test, feature = "verification"))]
 fn script_context(
     runtime: &Runtime,
     time: f64,
@@ -1170,6 +1134,7 @@ fn script_context(
     Ok(context)
 }
 
+#[cfg(feature = "verification")]
 fn compiled_speed(
     scripts: &BTreeMap<String, CompiledScript>,
     id: &str,
@@ -1191,6 +1156,7 @@ fn compiled_speed(
     })
 }
 
+#[cfg(feature = "verification")]
 fn prepare_scripts_at(
     document: &GraphDocument,
     runtime: &Runtime,
@@ -1279,17 +1245,49 @@ fn reject_same_render_path(input: &Path, output: &Path) -> Result<(), String> {
 #[cfg(feature = "verification")]
 fn self_check(folder: PathBuf) -> Result<(), String> {
     fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    let registry = ModuleRegistry::builtin();
+    let root = project::source_root();
     let objects = self_check_document(WorldKind::Objects)?;
     let ecs = self_check_document(WorldKind::Ecs)?;
-    let mut a = Runtime::from_document(&objects, &registry).map_err(|e| e.to_string())?;
-    let mut b = Runtime::from_document(&ecs, &registry).map_err(|e| e.to_string())?;
-    advance(&objects, &mut a, 120)?;
-    advance(&ecs, &mut b, 120)?;
-    let snapshots_equal = serde_json::to_value(a.snapshot()).map_err(|e| e.to_string())?
-        == serde_json::to_value(b.snapshot()).map_err(|e| e.to_string())?;
-    let frame_a = a.render(960, 640, Camera::default())?;
-    let frame_b = b.render(960, 640, Camera::default())?;
+    let registry = host::registry_at(&root)?;
+    let worlds = [&objects, &ecs].map(|document| {
+        registry
+            .render_route(document)
+            .map(|route| route.world.module.clone())
+            .map_err(|error| error.to_string())
+    });
+    let [objects_id, ecs_id] = worlds;
+    let worlds = [objects_id?, ecs_id?];
+    let mut a = game_host::new(objects.clone(), &root, None, WorldKind::Objects)?;
+    let mut b = game_host::new(ecs.clone(), &root, None, WorldKind::Ecs)?;
+    for (host, kind) in [(&mut a, WorldKind::Objects), (&mut b, WorldKind::Ecs)] {
+        if host.session.world_kind() != kind {
+            return Err(format!("Software3D parity did not select {kind:?}"));
+        }
+        host.set_services_enabled(false);
+        for step in 1..=120 {
+            host.session
+                .apply_commands(&[module_engine_core::WorldCommand::SetPosition {
+                    id: 1,
+                    position: [step as f32 / 240., 0., 0.],
+                }])?;
+            host.step(1.0 / 60.0, &module_engine_core::GameInput::default())?;
+        }
+        if host.session.state().tick != 120
+            || !host
+                .session
+                .world_objects()
+                .iter()
+                .any(|object| object.id == 1 && object.transform.translation == [0.5, 0., 0.])
+        {
+            return Err(format!(
+                "Software3D parity requires 120 committed ticks and the final pose on {kind:?}"
+            ));
+        }
+    }
+    let snapshots_equal = serde_json::to_value(a.session.snapshot()).map_err(|e| e.to_string())?
+        == serde_json::to_value(b.session.snapshot()).map_err(|e| e.to_string())?;
+    let frame_a = a.render(960, 640)?;
+    let frame_b = b.render(960, 640)?;
     if !snapshots_equal || frame_a.rgba != frame_b.rgba {
         return Err("World implementations differ after equivalent simulation".into());
     }
@@ -1302,7 +1300,7 @@ fn self_check(folder: PathBuf) -> Result<(), String> {
     project::save(&folder.join("ecs-world.json"), &ecs)?;
     let report = serde_json::json!({"world_snapshots_equal":snapshots_equal,"world_frames_equal":true,
         "steps":120,"dt":1.0/60.0,"rgba_bytes":frame_a.rgba.len(),"geometry_pixels":frame_a.stats.shaded_pixels,
-        "worlds":[a.world_module_id(),b.world_module_id()],"source":"Actual Rust runtime + CPU perspective/depth renderer"});
+        "worlds":worlds,"source":"GameHost + Software3D"});
     fs::write(
         folder.join("report.json"),
         serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?,
@@ -1318,7 +1316,29 @@ fn self_check(folder: PathBuf) -> Result<(), String> {
 
 #[cfg(any(test, feature = "verification"))]
 fn self_check_document(kind: WorldKind) -> Result<GraphDocument, String> {
+    use module_engine_core::{AuthoredObject, GameProject, Transform, WorldObject};
     let mut document = demo_document(kind);
+    document
+        .root
+        .nodes
+        .retain(|n| !matches!(n.id.as_str(), "clock" | "base" | "speed"));
+    document
+        .root
+        .edges
+        .retain(|e| e.from_node != "speed" && e.to_node != "speed");
+    document.custom_sources.clear();
+    let mut game = GameProject::empty();
+    game.scenes
+        .get_mut(&game.entry_scene)
+        .ok_or("Missing initial scene")?
+        .objects
+        .push(AuthoredObject::new(WorldObject {
+            id: 1,
+            parent: None,
+            transform: Transform::default(),
+            color: [230, 180, 60, 255],
+        }));
+    document.game = Some(game);
     engine_profiles::finish_template(
         &mut document,
         engine_profiles::ProfileKind::Neutral,
@@ -1330,6 +1350,17 @@ fn self_check_document(kind: WorldKind) -> Result<GraphDocument, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_project_opens_with_an_authored_ecs_scene() {
+        // Opening the document validates its profile without compiling Vulkan shaders.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../project.json");
+        let document = project::open(&path).unwrap();
+        assert_eq!(game_host::world_kind(&document).unwrap(), WorldKind::Ecs);
+        let game = document.game.unwrap();
+        assert!(!game.scenes[&game.entry_scene].objects.is_empty());
+    }
+
     #[test]
     fn self_check_constructor_publishes_neutral_profile_before_public_persistence() {
         let backend = module_engine_vulkan::resource_root();
@@ -1344,7 +1375,18 @@ mod tests {
                 "b395721d68cab28e3f34b57607ff38233ddb1165d6a0ea55ecd65ef4400dcca3",
             ),
         ] {
-            let document = self_check_document(kind).unwrap();
+            let authored = self_check_document(kind).unwrap();
+            engine_profiles::validate(&authored, &backend).unwrap();
+            project::require_game(&authored).unwrap();
+            assert_eq!(game_host::world_kind(&authored).unwrap(), kind);
+            // Keep the historical pin regression check independent of the new scene.
+            let mut document = demo_document(kind);
+            engine_profiles::finish_template(
+                &mut document,
+                engine_profiles::ProfileKind::Neutral,
+                &backend,
+            )
+            .unwrap();
             engine_profiles::validate(&document, &backend).unwrap();
             assert_eq!(
                 document.engine_lock.as_ref().unwrap().profile.id,

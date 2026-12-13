@@ -11,16 +11,49 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+/// Graph documents are also used as in-memory blueprints and decoder fixtures.
+/// Only an authored project can become a running Editor document.
+pub fn require_game(document: &GraphDocument) -> Result<(), String> {
+    if document.game.is_none() {
+        return Err("This graph has no authored game (missing game section). Open an authored project or create one with --new empty. The source was not changed.".into());
+    }
+    Ok(())
+}
+
+pub fn open(path: &Path) -> Result<GraphDocument, String> {
+    Ok(open_with_source_state(path)?.document)
+}
+
+pub fn open_with_source_state(path: &Path) -> Result<module_engine_project::LoadedProject, String> {
+    let loaded = read_source(path)?;
+    require_game(&loaded.document)?;
+    validate_source(path, loaded)
+}
+
+fn read_source(path: &Path) -> Result<module_engine_project::LoadedProject, String> {
+    module_engine_project::read_project_source(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+// Diagnostics round-trip historical graphs without opening them in Editor.
+#[cfg(any(test, feature = "verification"))]
 pub fn read(path: &Path) -> Result<GraphDocument, String> {
     Ok(read_with_source_state(path)?.document)
 }
+
+#[cfg(any(test, feature = "verification"))]
 pub fn read_with_source_state(path: &Path) -> Result<module_engine_project::LoadedProject, String> {
-    let loaded = module_engine_project::read_project_source(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    validate_source(path, read_source(path)?)
+}
+
+fn validate_source(
+    path: &Path,
+    loaded: module_engine_project::LoadedProject,
+) -> Result<module_engine_project::LoadedProject, String> {
     let package = crate::distribution::detect(path, &loaded.document, None)?;
     crate::engine_profiles::validate(&loaded.document, &package.package_root)?;
     Ok(loaded)
 }
+
 /// Fill only missing implementation pins. A conflicting declared pin is retained.
 #[cfg(test)]
 pub fn stamp_module_versions(document: &mut GraphDocument, registry: &ModuleRegistry) {

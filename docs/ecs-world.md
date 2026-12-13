@@ -364,7 +364,7 @@ It also exercises rejection of null for an active numeric field during Save.
 A repeat Save tests a change solely from negative to positive zero in both
 the native Transform scene file and the schema JSON in the project file.
 
-The checked-in example JSONs are legacy graphs without authored scenes. The
+The four decoder fixtures in `crates/editor/tests/fixtures/graphs` have no authored scenes. The
 corpus compares their format-4 copies after the explicit migration decoder.
 The source files keep their bytes. JSON equality is checked between the two
 fresh writes of the accepted format-4 document. This leaves equality against the
