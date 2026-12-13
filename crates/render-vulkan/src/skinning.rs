@@ -52,6 +52,7 @@ pub(super) struct PoolOffsets {
 pub(super) struct Range {
     geometry: Arc<dyn SkinGeometry>,
     bind_offset: u32,
+    required_joints: usize,
     vertex: u32,
     pub first: u32,
     pub count: u32,
@@ -108,19 +109,13 @@ impl SkinLayout {
             {
                 return Err(VulkanError::SceneBufferLimit);
             }
-            let offset = if let Some(&offset) = assets.get(&key) {
-                offset
+            let (offset, required_joints) = if let Some(&asset) = assets.get(&key) {
+                asset
             } else {
                 let words = vertex_count.saturating_mul(12 + sets.len().saturating_mul(6));
                 if data.len().saturating_add(words) > limit / 4
                     || sets.iter().any(|set| {
-                        set.joints.len() != vertex_count
-                            || set.weights.len() != vertex_count
-                            || set
-                                .joints
-                                .as_flattened()
-                                .iter()
-                                .any(|&index| usize::from(index) >= pose.palette.len())
+                        set.joints.len() != vertex_count || set.weights.len() != vertex_count
                     })
                     || mesh
                         .triangles
@@ -149,12 +144,19 @@ impl SkinLayout {
                         data.extend(set.weights[i].map(|f| [f.to_bits()]));
                     }
                 }
-                assets.insert(key, offset);
-                offset
+                let required_joints = sets
+                    .iter()
+                    .flat_map(|set| set.joints.as_flattened())
+                    .copied()
+                    .max()
+                    .map_or(0, |joint| usize::from(joint) + 1);
+                assets.insert(key, (offset, required_joints));
+                (offset, required_joints)
             };
             ranges.push(Range {
                 geometry: geometry.clone(),
                 bind_offset: offset,
+                required_joints,
                 vertex: end.vertices as u32,
                 first: end.indices as u32,
                 count: index_count as u32,
@@ -199,6 +201,11 @@ impl SkinFrame {
         let mut data = vec![[0_u32]; words];
         let mut palettes = HashMap::new();
         for (i, (pose, range)) in poses.iter().zip(&layout.ranges).enumerate() {
+            if pose.palette.len() < range.required_joints {
+                return Err(VulkanError::Resource(
+                    "Skin palette is shorter than its joint indices".into(),
+                ));
+            }
             let key = pose.palette.as_ptr();
             let palette_offset = if let Some(&offset) = palettes.get(&key) {
                 offset
@@ -248,6 +255,8 @@ impl SkinFrame {
         pipeline: &Pipeline,
         buffers: &Buffers,
     ) -> Result<(), VulkanError> {
+        // Only the resident path with GPU culling creates a SkinFrame.
+        let bounds = &buffers.culling.as_ref().unwrap().bounds;
         let set = descriptors(
             device,
             pool,
@@ -256,7 +265,7 @@ impl SkinFrame {
                 (0, &self.layout.bind),
                 (1, &self.data),
                 (2, &buffers.vertices),
-                (3, &buffers.culling.as_ref().unwrap().bounds),
+                (3, bounds),
             ],
             None,
         )?;
