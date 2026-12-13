@@ -246,6 +246,7 @@ mod tests {
             ("puzzle", "puzzle.turn", Some("puzzle.presentation")),
             ("g1", "g1.rules", Some("g1.presentation")),
             ("rapier-physics", "physics.rapier", None),
+            ("aabb-physics", "physics.aabb", None),
             ("vulkan", "render.vulkan", None),
             ("vulkan", "gpu.color_encode", None),
         ];
