@@ -35,11 +35,12 @@ hooks; its presence does not imply that optional UI callbacks are compiled.
 | Current capabilities | Source and configuration hints |
 | --- | --- |
 | `world.ecs`, `world.objects`, `scene.extract` | Core `ModuleRegistry` factories/contracts and source metadata; root graph. The game route still owns canonical ECS; alternate providers do not establish arbitrary world interchangeability. |
-| `render.software3d`, `render.rasterize`, `viewport.output` | Existing software/viewport contracts; root/nested preview graph. |
+| `render.software3d`, `render.rasterize`, `viewport.output` | Software3D factory and viewport route used by diagnostic, Scene and Game rendering. Its fixed internal rasterizer graph has no authorable pass presets. [Renderer slot](modularity.md#software3d-in-the-renderer-slot) |
 | `scalar.value`, `clock.time`, `interface.input`, `interface.output` | Existing scalar/interface contracts, with root/render graph hints where applicable. |
 | `custom.rust`, `custom.rust.update` | Generic compiled Custom hosts; Rust source and the corresponding root/execution graph. The user's code keeps its own ownership. |
 | `game.motion` | Legacy example component data; component fields. |
 | `render.vulkan`, `gpu.forward`, `gpu.gbuffer`, `gpu.deferred`, `gpu.depth_normal`, `gpu.ssao`, `gpu.tonemap`, `gpu.fxaa`, `gpu.color_encode`, `gpu.custom` | Vulkan source installer, root/render graph and HLSL hints. Descriptions explain each actual pass, including AO and current-frame AA. Registration opens no device. |
+| `physics.rapier`, `physics.aabb` | Executable engine systems from their native installers. The authored schedule selects at most one installed step provider. The two providers have separate component schemas and native features. [Physics providers](physics-rapier.md#axis-aligned-box-physics) |
 | `game.input`, `game.ai`, `game.movement`, `game.collision`, `game.combat`, `game.health`, `game.portals`, `game.audio` | ARPG source installer; execution graph, components and native source. The last entry adapts game events; native audio playback is separate. |
 | `puzzle.turn`, `puzzle.result` | Original Puzzle source installer; execution graph and components. Its turn limit is not changed by G1's unlimited policy. |
 | `g1.rules` | Crate Garden source installer; execution graph, registered level tool and native source. |
@@ -56,6 +57,12 @@ compilation, project validation and built-in editor windows remains documented
 by its existing packages/contracts; this inventory does not fabricate optional
 runtime nodes for every framework function. Unmapped linked library code is not
 claimed as a complete linker inventory.
+
+Engine Overview's **Alternatives** also reads the selected graph's compatible
+post-effect packages from the project folder and the model's compatible entries
+from the native pose registry. Those choices come from dedicated catalogs. The
+capability inventory does not report whether a frame uses CPU or GPU deformation.
+See [configuration routes](engine-overview.md#alternatives).
 
 ## State evidence
 
