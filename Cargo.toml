@@ -49,6 +49,7 @@ shared = [
 ]
 sdk-extra = [
     "crates/engine-core/src/render_scene_update.rs",
+    "crates/engine-core/src/skin_pose.rs",
 ]
 
 [workspace.metadata.moduleengine-native.packages]
