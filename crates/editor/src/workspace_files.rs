@@ -13,6 +13,9 @@ use std::{
 };
 
 pub use module_engine_editor_composition::ProjectTemplate;
+
+const EMPTY_GAME_UPDATE: &str =
+    "// module-engine-inputs: {}\nfn update(_ctx: &mut ScriptContext) {}\n";
 #[derive(Clone, Debug)]
 pub struct SavedProject {
     pub path: PathBuf,
@@ -223,9 +226,7 @@ pub(super) fn template_document_with_registry(
                 // Reuse that contract with fresh project code, not old logic.
                 game.execution = existing.execution.clone();
                 for id in crate::game_host::script_ids(&game, &composition.modules) {
-                    document
-                        .custom_sources
-                        .insert(id, "fn update(_ctx: &mut ScriptContext) {}\n".into());
+                    document.custom_sources.insert(id, EMPTY_GAME_UPDATE.into());
                 }
             }
             game
@@ -267,9 +268,7 @@ pub(super) fn template_document_with_registry(
         crate::engine_profiles::attach(&mut document, &composition, &profile)?;
     } else if let Some(game) = &document.game {
         for id in crate::game_host::script_ids(game, &composition.modules) {
-            document
-                .custom_sources
-                .insert(id, "fn update(_ctx: &mut ScriptContext) {}\n".into());
+            document.custom_sources.insert(id, EMPTY_GAME_UPDATE.into());
         }
         profile.validate_with_sdk(
             &document,
@@ -2404,7 +2403,7 @@ mod tests {
                 new.custom_sources["engine-source"],
                 current.custom_sources["engine-source"]
             );
-            assert!(new.custom_sources["game-controller"].contains("fn update(_ctx"));
+            assert_eq!(new.custom_sources["game-controller"], EMPTY_GAME_UPDATE);
             team.validate_document(&new).unwrap();
         }
         let saved = new_project(

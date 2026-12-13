@@ -5,14 +5,10 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-[features]
-spike = ["dep:bytemuck"]
-
 [dependencies]
 module-engine-core = { path = "../engine-core" }
 module-engine-vulkan = { path = "../render-vulkan", features = ["window-surface"] }
 ash = "0.38"
-bytemuck = { version = "1", optional = true }
 egui = { workspace = true, features = ["bytemuck"] }
 egui-ash-renderer = { version = "=0.13.0", path = "../vendor/egui-ash-renderer" }
 egui-winit = { version = "0.36.2", features = ["clipboard"], default-features = false }
