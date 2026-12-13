@@ -50,7 +50,6 @@ pub struct Gpu {
 pub(crate) enum SurfacePolicy {
     Configured,
     Immediate,
-    MatchedSeries,
 }
 
 struct WindowFrames {
@@ -82,29 +81,29 @@ pub struct DeviceInfo {
 }
 
 impl Gpu {
+    /// Opens a window with the configured presentation policy. The historical
+    /// matched comparison is available from its recorded source revision.
     pub fn new(
         window: Arc<Window>,
         root: &Path,
-        kind: PainterKind,
+        _kind: PainterKind,
         benchmark: bool,
         meshlets: bool,
     ) -> Result<Self, String> {
-        let policy = if benchmark {
-            SurfacePolicy::MatchedSeries
-        } else {
-            SurfacePolicy::Configured
-        };
-        Self::with_policy(window, root, kind, policy, meshlets)
+        if benchmark {
+            return Err(
+                "The matched painter comparison requires its historical source revision".into(),
+            );
+        }
+        Self::with_policy(window, root, SurfacePolicy::Configured, meshlets)
     }
 
     pub(crate) fn with_policy(
         window: Arc<Window>,
         root: &Path,
-        kind: PainterKind,
         policy: SurfacePolicy,
         meshlets: bool,
     ) -> Result<Self, String> {
-        let benchmark = policy == SurfacePolicy::MatchedSeries;
         let handle = window.window_handle().map_err(|e| e.to_string())?;
         let display = window.display_handle().map_err(|e| e.to_string())?;
         // SAFETY: The application drops this GPU owner before its window, even on failure.
@@ -113,9 +112,6 @@ impl Gpu {
         }
         .map_err(|e| e.to_string())?;
         let handles = owner.handles();
-        if benchmark && (!handles.capabilities.tier_a || handles.producer_slots != 2) {
-            return Err("R3.1 requires the tier A R2 device with two producer slots".into());
-        }
         let size = window.inner_size();
         let frames = Frames::new(
             &handles,
@@ -126,7 +122,12 @@ impl Gpu {
             policy,
             vk::SwapchainKHR::null(),
         )?;
-        let painter = Painter::new(&handles, &frames, root, kind)?;
+        let painter = Painter::library(
+            handles.instance,
+            handles.physical,
+            handles.device,
+            frames.format,
+        )?;
         let mut ids = vk::PhysicalDeviceIDProperties::default();
         let mut driver = vk::PhysicalDeviceDriverProperties::default();
         let mut properties = vk::PhysicalDeviceProperties2::default()
@@ -162,23 +163,18 @@ impl Gpu {
             producer_slots: handles.producer_slots,
             swapchain_format: format!("{:?}", frames.format),
             swapchain_images: frames.images.len(),
-            present_mode: if benchmark {
-                "IMMEDIATE"
-            } else {
-                present_mode_name(frames.mode)
-            },
+            present_mode: present_mode_name(frames.mode),
             ui_frames_in_flight: 1,
         };
-        let software_present =
-            if !benchmark && properties.device_type == vk::PhysicalDeviceType::CPU {
-                Some(SoftwarePresent::new(
-                    &frames,
-                    handles.queue_access.clone(),
-                    window.clone(),
-                )?)
-            } else {
-                None
-            };
+        let software_present = if properties.device_type == vk::PhysicalDeviceType::CPU {
+            Some(SoftwarePresent::new(
+                &frames,
+                handles.queue_access.clone(),
+                window.clone(),
+            )?)
+        } else {
+            None
+        };
         Ok(Self {
             painter: Arc::new(std::sync::Mutex::new(painter)),
             root: WindowFrames {
@@ -414,9 +410,6 @@ impl WindowFrames {
             || self.frames.state == FrameState::Acquired
             || self.frames.extent != extent
         {
-            if self.policy == SurfacePolicy::MatchedSeries {
-                return Err("R3.1 presentation extent or surface changed".into());
-            }
             let _queue = handles
                 .queue_access
                 .lock()
@@ -482,9 +475,6 @@ impl WindowFrames {
         let time = Instant::now();
         if self.notify_ui_submission {
             painter.note_ui_submission(primitives);
-        }
-        if self.recreate && self.policy == SurfacePolicy::MatchedSeries {
-            return Err("R3.1 presentation became suboptimal".into());
         }
         let pixels = if self.readback.is_some() {
             self.frames.wait()?;
@@ -711,8 +701,7 @@ impl Frames {
             let caps = surface
                 .get_physical_device_surface_capabilities(physical, raw)
                 .at("surface capabilities")?;
-            let benchmark = policy == SurfacePolicy::MatchedSeries;
-            let extent = if caps.current_extent.width != u32::MAX && !benchmark {
+            let extent = if caps.current_extent.width != u32::MAX {
                 caps.current_extent
             } else {
                 extent
@@ -734,7 +723,6 @@ impl Frames {
             .find(|alpha| caps.supported_composite_alpha.contains(*alpha))
             .ok_or("Surface lacks a supported composite alpha mode")?;
             if !caps.supported_usage_flags.contains(usage)
-                || (benchmark && !can_capture)
                 || (caps.current_extent.width != u32::MAX && caps.current_extent != extent)
                 || extent.width < caps.min_image_extent.width
                 || extent.width > caps.max_image_extent.width
@@ -787,9 +775,8 @@ impl Frames {
                     _ => return Err("MODULE_ENGINE_GUI_VSYNC must be on or off".into()),
                 }
             };
-            // Keep one frame slot and the minimum FIFO queue depth for interactive
-            // windows. The R3.1 comparison retains its original surface configuration.
-            let mut image_count = if benchmark || mode != vk::PresentModeKHR::FIFO {
+            // Keep one frame slot and the minimum FIFO queue depth for interactive windows.
+            let mut image_count = if mode != vk::PresentModeKHR::FIFO {
                 caps.min_image_count.saturating_add(1)
             } else {
                 caps.min_image_count
@@ -982,7 +969,7 @@ impl Frames {
                     .layer_count(1)
                     .color_attachments(&color),
             );
-            let painted = painter.record(self, command, self.extent, pixels_per_point, primitives);
+            let painted = painter.record(command, self.extent, pixels_per_point, primitives);
             device.cmd_end_rendering(command);
             painted?;
             let color_written = (
@@ -1208,14 +1195,6 @@ pub(super) struct HostBuffer {
 }
 
 impl HostBuffer {
-    #[cfg(feature = "spike")]
-    pub fn write(&self, bytes: &[u8]) -> Result<(), String> {
-        self.mapped(bytes.len(), |mapped| {
-            // The successful mapping covers the entire source slice and never aliases it.
-            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), mapped, bytes.len()) };
-        })
-    }
-
     fn read(&self, bytes: &mut [u8]) -> Result<(), String> {
         self.mapped(bytes.len(), |mapped| {
             // The capture is coherent and the frame fence has signaled before this read.

@@ -260,8 +260,6 @@ module-engine-native-ui = [
     "src/painter.rs",
     "src/sampled.rs",
     "src/shell.rs",
-    "src/thin.hlsl",
-    "src/thin.rs",
     "src/viewports.rs",
 ]
 

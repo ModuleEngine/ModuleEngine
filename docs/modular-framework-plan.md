@@ -337,7 +337,7 @@ See the [verified status and evidence for P7–P8](product-roadmap.md#mf-p7-p8-s
 
 See the [recorded documentation and audit status](product-roadmap.md#mf-p7-p8-status).
 
-**MF-8.1 Documentation.** Update `docs/architecture.md:133-139`, `docs/extending.md`, `docs/engine-capabilities.md`, `docs/module-execution.md` and their `docs/ru/*` counterparts. Have the roadmap chat link the roadmap to the results of 7.2, 7.3 and MF-7.4. **MF-8.2 Legacy removal.** Removing preview `Runtime`/`PreviewBuilder`/`scalar.rs` is high risk and requires a separate decision. The inventory also identifies the unused `register_module_tool` and `r31-spike` feature.
+**MF-8.1 Documentation.** Update `docs/architecture.md:133-139`, `docs/extending.md`, `docs/engine-capabilities.md`, `docs/module-execution.md` and their `docs/ru/*` counterparts. Have the roadmap chat link the roadmap to the results of 7.2, 7.3 and MF-7.4. **MF-8.2 Legacy removal.** Removing preview `Runtime`/`PreviewBuilder`/`scalar.rs` is high risk and requires a separate decision. The inventory also identified the legacy `register_module_tool` registration. The [R3.1 comparison](editor-vulkan-spike.md#r31-reproduce) runs from its historical revision.
 
 ### Performance findings to pursue separately
 

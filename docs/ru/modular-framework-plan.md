@@ -327,7 +327,7 @@ P0 заканчивается, когда автор может повторит
 ### P8. Закрытие
 
 См. [состояние документации и аудита](product-roadmap.md#mf-p7-p8-status).
-**MF-8.1 Документы.** `docs/architecture.md:133-139`, `docs/extending.md`, `docs/engine-capabilities.md`, `docs/module-execution.md`, связи дорожной карты с результатами 7.2, 7.3 и MF-7.4 через отдельный чат карты, `docs/ru/*`. **MF-8.2 Удалить унаследованное:** легаси-превью `Runtime`/`PreviewBuilder`/`scalar.rs` (высокий риск, отдельное решение), мёртвые `register_module_tool`, feature `r31-spike`.
+**MF-8.1 Документы.** `docs/architecture.md:133-139`, `docs/extending.md`, `docs/engine-capabilities.md`, `docs/module-execution.md`, связи дорожной карты с результатами 7.2, 7.3 и MF-7.4 через отдельный чат карты, `docs/ru/*`. **MF-8.2 Удалить унаследованное:** легаси-превью `Runtime`/`PreviewBuilder`/`scalar.rs` (высокий риск, отдельное решение), унаследованная регистрация `register_module_tool`. [Сравнение R3.1](editor-vulkan-spike.md#r31-reproduce) запускается с исторической ревизии.
 
 ### Попутные находки производительности
 - **MF-X.1** `RapierStep::step` клонирует весь `Space` каждый тик (`simulation.rs:66`) и десериализует JSON строк (закрывается вместе с MF-3b.3). **MF-X.2** клон `GraphDocument` и `asset_paths` на каждый тик Custom (`game_host.rs:401-414`), глубокие клоны в `GameWorker::publish` (`game_worker.rs:1520,1568`). **MF-X.3** `texture_cache` хэширует пиксели SHA-256 на каждом `resolve`; кэши `ContentLibrary` не вытесняются. **MF-X.4** JSON-конверты ввода/событий для каждого узла за тик (`systems.rs`). **MF-X.5** однопоточное запекание окружения; тени на CPU (`shadows.rs:170`).
