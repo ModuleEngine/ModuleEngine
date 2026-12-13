@@ -1356,6 +1356,17 @@ fn self_check_document(kind: WorldKind) -> Result<GraphDocument, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_project_opens_with_an_authored_ecs_scene() {
+        // Opening the document validates its profile without compiling Vulkan shaders.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../project.json");
+        let document = project::open(&path).unwrap();
+        assert_eq!(game_host::world_kind(&document).unwrap(), WorldKind::Ecs);
+        let game = document.game.unwrap();
+        assert!(!game.scenes[&game.entry_scene].objects.is_empty());
+    }
+
     #[test]
     fn self_check_constructor_publishes_neutral_profile_before_public_persistence() {
         let backend = module_engine_vulkan::resource_root();

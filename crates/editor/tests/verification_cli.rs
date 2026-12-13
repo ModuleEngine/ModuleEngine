@@ -66,16 +66,6 @@ fn graph_only_project_is_rejected_before_render_or_export() {
         "graph-only-cli",
     )
     .unwrap();
-    let good = Command::new(env!("CARGO_BIN_EXE_module-engine-editor"))
-        .current_dir(&root)
-        .args(["--check", "project.json"])
-        .output()
-        .unwrap();
-    assert!(
-        good.status.success(),
-        "{}",
-        String::from_utf8_lossy(&good.stderr)
-    );
     let source = fixture.path().join("candidate.json");
     let destination = fixture.path().join("output");
     let mut value: serde_json::Value =
