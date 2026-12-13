@@ -7,11 +7,9 @@ use crate::{
     host, project,
 };
 use eframe::egui::{self, Color32, RichText, Vec2};
-#[cfg(test)]
-use module_engine_core::ControlCommand;
 use module_engine_core::{
-    Camera, Graph, GraphDocument, ModuleRegistry, ModuleRole, Runtime, ScriptMode, Severity,
-    WorldKind, make_edge, make_node, node_ports, validate_graph,
+    Camera, ControlCommand, Graph, GraphDocument, ModuleRegistry, ModuleRole, Runtime, ScriptMode,
+    Severity, WorldKind, make_edge, make_node, node_ports, validate_graph,
 };
 use module_engine_custom::{
     CodeNodeKind, CommandNodeKind, CommandProgram, CustomProgram, demo_source,
