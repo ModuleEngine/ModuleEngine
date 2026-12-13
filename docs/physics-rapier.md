@@ -31,6 +31,56 @@ without the provider, use
 In this build the Two Arenas template creates the planar schedule. Projects
 that already require a Rapier pin need a build with `rapier-physics`.
 
+<a id="axis-aligned-box-physics"></a>
+
+## Axis-aligned box physics
+
+A Full Editor built with `--features aabb-physics` can schedule
+**Axis-aligned box physics** (`physics.aabb`). Bind its **world** port to
+`GameWorld` and place query consumers after it. The authored schedule allows
+one physics provider. Two Arenas still creates a Rapier schedule when
+Rapier is installed and uses its planar schedule otherwise. Player export
+selects `aabb-physics` for the AABB schedule and verifies the exact
+`physics.aabb` module, system-state and component schema pins through the
+existing Engine lock. AABB has its own component namespace and leaves
+legacy Rapier attachments and pins intact.
+
+Attach `physics.aabb.box` to an unrotated scene root. Its version 1 schema
+has `kind` (`fixed` by default or `dynamic`), `half_extents` (0.5 on each
+axis by default), `linear_velocity` (zero by default, dynamic bodies only)
+and `sensor` (false by default). Half extents are in the range 0.001–10000
+in world units. Positions and initial velocities must stay within ±10000.
+The step accepts the same `params.gravity` vector and default as Rapier,
+within ±10000 on each axis. Visual scale leaves box dimensions unchanged.
+
+At 60 Hz, the solver adds gravity to velocity, sweeps each dynamic box
+against fixed solid boxes in X, Y, Z order and zeros velocity on blocked
+axes. A dynamic box can slide along a wall. Sensors are included only in
+queries that request them and never block motion. Dynamic pairs pass through
+each other. A dynamic solid box that starts a tick inside a fixed solid
+box rejects the tick. Fixed transforms are read anew, and a transform edit
+can teleport a dynamic box while keeping its velocity. Editing its box spec
+or replacing the entity reseeds velocity. The previous query scene and
+velocities are restored if a later system or commit hook rejects. Each Play
+session owns its own solver.
+
+Both providers publish Core ray, cast and overlap queries from the completed
+step. AABB uses Parry geometry tests for a ball, box or Y-up capsule query,
+including rotated query shapes, against simulated axis-aligned boxes. It
+uses normalized directions, stable object IDs, sorted overlaps and the same
+sensor and exclusion filters. Equal-distance hits use the lowest object ID.
+Removing or replacing an entity discards its old hit in the same tick.
+AABB supports zero-rotation box bodies and fixed obstacles. Rapier is the
+provider for angular motion, general rigid-body contacts, joints, contact
+events and Scene physics debug drawing.
+
+The `mf71-aabb-slot` Release check in the [contracts profile](verification.md#profiles)
+runs the same authored scene through both native Player compositions and
+GameHost, then repeats without a provider. It checks a falling box, queries,
+installation and pins, rejection and repeatability. The timing sample measures
+CPU time per headless Host tick with three objects. It provides neither a
+preset frame-rate measurement nor a broad-phase scaling comparison.
+
 ## Game collision rules
 
 Crate Garden uses integer grid occupancy and game rules for walls, crate pushes

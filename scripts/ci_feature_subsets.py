@@ -25,8 +25,8 @@ EDITOR_LIGHT = ("vulkan", "persistence", "texture-bake")
 EDITOR_CAPABILITIES = (*EDITOR_DESKTOP, "rapier-physics")
 EDITOR_TEMPLATES = {"arpg": "two-arenas", "puzzle": "puzzle", "g1": "g1"}
 CONTROLLED = {
-    EDITOR: (*GAMES, "rapier-physics"),
-    PLAYER: (*GAMES, *PLAYER_SERVICES, "vulkan", *EDITOR_POSES),
+    EDITOR: (*GAMES, "rapier-physics", "aabb-physics"),
+    PLAYER: (*GAMES, *PLAYER_SERVICES, "aabb-physics", "vulkan", *EDITOR_POSES),
 }
 # These external backend aliases are checked at their owning Cargo declarations.
 # Package identities, including aliases and all game providers, come from metadata.
@@ -55,6 +55,8 @@ CASES = (
     *(Case("player-" + "+".join(features), PLAYER, features)
       for size in range(1, len(PLAYER_SERVICES) + 1)
       for features in combinations(PLAYER_SERVICES, size)),
+    Case("editor-aabb-physics", EDITOR, ("authoring-min", "aabb-physics")),
+    Case("player-aabb-physics", PLAYER, ("aabb-physics",)),
     Case("player-animation-gltf", PLAYER, ("animation-gltf",)),
 )
 
@@ -215,6 +217,8 @@ def audit_editor_composition(case, executable):
             raise VerificationError(f"{case.name}: unexpected installed {capability}")
     if composition["physics"] != ("rapier-physics" in selected):
         raise VerificationError(f"{case.name}: unexpected installed physics")
+    if composition["aabb_physics"] != ("aabb-physics" in selected):
+        raise VerificationError(f"{case.name}: unexpected installed axis-aligned box physics")
     expected_solvers = {"animation.gltf", "animation.bone-sway"} if "animation" in selected else set()
     if set(composition["animation"]) != expected_solvers:
         raise VerificationError(f"{case.name}: unexpected pose solvers {composition['animation']}")
