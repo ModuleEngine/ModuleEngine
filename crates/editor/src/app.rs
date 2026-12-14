@@ -44,6 +44,8 @@ mod engine_overview;
 #[cfg(feature = "verification")]
 #[path = "merge_capture.rs"]
 mod merge_capture;
+#[path = "merge_workflow.rs"]
+mod merge_workflow;
 #[path = "native_windows.rs"]
 mod native_windows;
 #[path = "node_drafts.rs"]
@@ -139,7 +141,7 @@ pub struct Editor {
     checkpoint_label: String,
     merge_base: String,
     merge_theirs: String,
-    merge_result: Option<MergeResult>,
+    merge_result: Option<merge_workflow::PreparedMerge>,
     #[cfg(feature = "verification")]
     merge_capture: merge_capture::MergeCapture,
     diff_text: String,

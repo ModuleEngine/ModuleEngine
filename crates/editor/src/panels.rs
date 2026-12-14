@@ -531,21 +531,10 @@ impl Editor {
             {
                 self.merge_capture.prepare = Some(prepare.rect);
             }
-            if prepare.clicked() {
-                let result = project::open(&PathBuf::from(&self.merge_base)).and_then(|base| {
-                    project::open(&PathBuf::from(&self.merge_theirs))
-                        .and_then(|theirs| merge_documents(&base, &self.document, &theirs))
-                });
-                match result {
-                    Ok(result) => {
-                        self.status = format!(
-                            "Conflicts: {}. Source files are unchanged.",
-                            result.conflicts.len()
-                        );
-                        self.merge_result = Some(result);
-                    }
-                    Err(error) => self.status = error,
-                }
+            if prepare.clicked()
+                && let Err(error) = self.prepare_merge()
+            {
+                self.status = error;
             }
         });
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -554,7 +543,7 @@ impl Editor {
             }
             let mut choice = None;
             if let Some(result) = &self.merge_result {
-                for (index, conflict) in result.conflicts.iter().enumerate() {
+                for (index, conflict) in result.result.conflicts.iter().enumerate() {
                     egui::CollapsingHeader::new(format!("Conflict {}", conflict.path))
                         .default_open(true)
                         .show(ui, |ui| {
@@ -586,7 +575,12 @@ impl Editor {
                                 if ui.button("Keep current").clicked() {
                                     choice = Some((index, ConflictChoice::Ours));
                                 }
-                                if ui.button("Take other").clicked() {
+                                let take_other = ui.button("Take other");
+                                #[cfg(feature = "verification")]
+                                {
+                                    self.merge_capture.take_other = Some(take_other.rect);
+                                }
+                                if take_other.clicked() {
                                     choice = Some((index, ConflictChoice::Theirs));
                                 }
                                 if ui.button("Use base").clicked() {
@@ -598,14 +592,14 @@ impl Editor {
             }
             if let Some((index, choice)) = choice
                 && let Some(result) = &mut self.merge_result
-                && let Err(error) = result.resolve(index, choice)
+                && let Err(error) = result.result.resolve(index, choice)
             {
                 self.status = error;
             }
             let resolved = self
                 .merge_result
                 .as_ref()
-                .is_some_and(MergeResult::is_resolved);
+                .is_some_and(|prepared| prepared.result.is_resolved());
             let apply = ui.add_enabled(
                 resolved && !self.json_dirty && !self.game_workbench.has_graph_draft(),
                 egui::Button::new("Apply merged project"),
@@ -615,18 +609,9 @@ impl Editor {
                 self.merge_capture.apply = Some(apply.rect);
             }
             if apply.clicked()
-                && let Some(result) = self.merge_result.take()
+                && let Err(error) = self.apply_prepared_merge()
             {
-                if let Err(error) = self.validate_asset_restore(&result.document).and_then(|_| {
-                    self.validate_candidate(&result.document, self.can_author_engine())
-                }) {
-                    self.status = error;
-                    self.merge_result = Some(result);
-                    return;
-                }
-                self.flush_history();
-                self.history.record("Merge projects", &result.document);
-                self.restore_document(result.document);
+                self.status = error;
             }
             if ui.button("Save result with conflicts").clicked()
                 && let Some(result) = &self.merge_result
@@ -638,7 +623,7 @@ impl Editor {
                         .unwrap_or_default()
                         .as_millis()
                 ));
-                self.status = match result.save(&path) {
+                self.status = match result.result.save(&path) {
                     Ok(()) => format!("Saved {}", path.display()),
                     Err(error) => error,
                 };
