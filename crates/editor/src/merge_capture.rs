@@ -11,6 +11,7 @@ enum Phase {
     RepeatPrepare,
     AfterRepeat,
     Resolve,
+    ResolvedLayout,
     Apply,
     Observe,
     Undo,
@@ -186,8 +187,14 @@ impl MergeCapture {
                 if let Some(rect) = self.take_other {
                     Self::click(input, rect);
                     eprintln!("Merge diagnostic: Take other conflict choice");
-                    self.phase = Phase::Apply;
+                    self.phase = Phase::ResolvedLayout;
                 }
+            }
+            Phase::ResolvedLayout => {
+                // resolve() removes a row after that frame's layout. Let the next
+                // real UI pass publish the moved Apply button before clicking it.
+                self.apply = None;
+                self.phase = Phase::Apply;
             }
             Phase::Apply => {
                 if let Some(rect) = self.apply {
