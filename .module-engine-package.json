@@ -445,7 +445,7 @@
     "crates/vendor/rfd/src/message_dialog.rs": "b62cccfa36fa93fa74a4395f753589c7b80eea0d0fd0e5ac56b1e7114a4bb804",
     "crates/vendor/rfd/src/oneshot.rs": "f67e6ad78652d8edb0596975196bcd0293986a83cabed2420b11c39f92195cd9",
     "engine-sdk.json": "4bd64f5cc1a61f4528836c46f1c2fca9864e27a0a9ff56e67b9c6f374ebf40f7",
-    "crates/editor/src/merge_capture.rs": "7e84bd9b59a97b725e6797a109d1c47f4146eb3643f8f47341d30579565e2bea",
+    "crates/editor/src/merge_capture.rs": "ea6d21ad1d428c02691e1e0b527f5bf3a2f1eb181bcb9cb6d454d566a82e7132",
     "scripts/queue/checks.json": "2894f536ac7e8ec747bcb2713b52e3215312efeb9a256f7ca780b3f716fb5818",
     "scripts/queue/stabilize-merge-revision.ps1": "50d8562c60e3b60e950f5549d8923342891835775a74b952f8aaaa8a9262bdf2"
   },
