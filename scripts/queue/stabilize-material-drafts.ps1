@@ -49,59 +49,53 @@ if ($LASTEXITCODE -ne 0) { throw "Creating the current SDK project failed: $LAST
 & $editor --material-check $project $fixtures $evidence
 if ($LASTEXITCODE -ne 0) { throw "Material verification exited with $LASTEXITCODE" }
 
-if ($true) {
-    $probe = Join-Path $artifactsRoot 'material-details'
-    New-Item -ItemType Directory -Path $probe | Out-Null
-    $author = Join-Path $evidence 'author/project.json'
-    $material = Join-Path $evidence 'author/assets/Helmet surface.material'
-    $sourcePins = (Get-FileHash -LiteralPath $author,$material).Hash -join ','
-    $applyRoot = Join-Path $probe 'apply-author'
-    Copy-Item -LiteralPath (Split-Path -Parent $author) -Destination $applyRoot -Recurse -Force
-    $appliedProject = Join-Path $applyRoot 'project.json'
-    $appliedMaterial = Join-Path $applyRoot 'assets/Helmet surface.material'
-    foreach ($phase in 'edit', 'transition') {
-        $personal = Join-Path $probe "$phase-personal"
-        New-Item -ItemType Directory -Path $personal | Out-Null
-        $capture = Join-Path $probe "$phase.png"
-        $info = [Diagnostics.ProcessStartInfo]::new($editor)
-        $info.ArgumentList.Add($(if ($phase -eq 'apply') { $appliedProject } else { $author }))
-        $info.WorkingDirectory = $full
-        $info.UseShellExecute = $false
-        $info.CreateNoWindow = $true
-        $info.RedirectStandardOutput = $true
-        $info.RedirectStandardError = $true
-        $info.Environment['MODULE_ENGINE_DIAGNOSTIC_USER_ROOT'] = $personal
-        $info.Environment['MODULE_ENGINE_UI_SCREENSHOT_TO'] = $capture
-        $info.Environment['MODULE_ENGINE_CAPTURE_SIZE'] = if ($phase -eq 'compact') { '640x1100' } else { '1280x960' }
-        $info.Environment['MODULE_ENGINE_CAPTURE_VIEW'] = 'assets'
-        $info.Environment['MODULE_ENGINE_CAPTURE_MATERIAL'] = if ($phase -eq 'compact') { 'open' } else { $phase }
-        $process = [Diagnostics.Process]::Start($info)
-        try {
-            $stdout = $process.StandardOutput.ReadToEndAsync()
-            $stderr = $process.StandardError.ReadToEndAsync()
-            $completed = $process.WaitForExit(90000)
-            if (!$completed) {
-                $process.Kill()
-                $process.WaitForExit()
-            }
-            $stdout.Result | Set-Content -LiteralPath (Join-Path $probe "$phase.stdout.log") -Encoding utf8
-            $stderr.Result | Set-Content -LiteralPath (Join-Path $probe "$phase.stderr.log") -Encoding utf8
-            if (!$completed -or $process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $capture -PathType Leaf)) {
-                throw "Material Details capture failed at $phase. See $probe."
-            }
-        } finally {
-            $process.Dispose()
+$probe = Join-Path $artifactsRoot 'material-details'
+New-Item -ItemType Directory -Path $probe | Out-Null
+$author = Join-Path $evidence 'author/project.json'
+$material = Join-Path $evidence 'author/assets/Helmet surface.material'
+$sourcePins = (Get-FileHash -LiteralPath $author,$material).Hash -join ','
+foreach ($phase in 'edit', 'transition') {
+    $personal = Join-Path $probe "$phase-personal"
+    New-Item -ItemType Directory -Path $personal | Out-Null
+    $capture = Join-Path $probe "$phase.png"
+    $info = [Diagnostics.ProcessStartInfo]::new($editor)
+    $info.ArgumentList.Add($author)
+    $info.WorkingDirectory = $full
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.Environment['MODULE_ENGINE_DIAGNOSTIC_USER_ROOT'] = $personal
+    $info.Environment['MODULE_ENGINE_UI_SCREENSHOT_TO'] = $capture
+    $info.Environment['MODULE_ENGINE_CAPTURE_SIZE'] = '1280x960'
+    $info.Environment['MODULE_ENGINE_CAPTURE_VIEW'] = 'assets'
+    $info.Environment['MODULE_ENGINE_CAPTURE_MATERIAL'] = $phase
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $completed = $process.WaitForExit(90000)
+        if (!$completed) {
+            $process.Kill()
+            $process.WaitForExit()
         }
+        $stdout.Result | Set-Content -LiteralPath (Join-Path $probe "$phase.stdout.log") -Encoding utf8
+        $stderr.Result | Set-Content -LiteralPath (Join-Path $probe "$phase.stderr.log") -Encoding utf8
+        if (!$completed -or $process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $capture -PathType Leaf)) {
+            throw "Material Details capture failed at $phase. See $probe."
+        }
+    } finally {
+        $process.Dispose()
     }
-    if (((Get-FileHash -LiteralPath $author,$material).Hash -join ',') -cne $sourcePins) {
-        throw 'Opening Details or editing without Apply changed authored data.'
-    }
-    $observed = Get-Content -Raw -LiteralPath (Join-Path $probe 'transition.stderr.log')
-    $protected = $observed -match 'Material draft transition: after guard=true details=true unsaved=true'
-    $lost = $observed -match 'Material draft transition: after guard=false details=false unsaved=false'
-    if ((!$ExpectProtected -and !$lost) -or ($ExpectProtected -and !$protected)) {
-        throw "Unexpected transition state. protected=$protected lost=$lost"
-    }
-    @{schema_version=1; expected_protected=[bool]$ExpectProtected; protected=$protected; lost=$lost; editor_sha256=$editorHash; phases=@('edit','transition'); input='egui pointer drag; transition invokes ordinary request_action(OpenPath) in live window'} |
-        ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $artifactsRoot 'draft-report.json')
 }
+if (((Get-FileHash -LiteralPath $author,$material).Hash -join ',') -cne $sourcePins) {
+    throw 'Opening Details or editing without Apply changed authored data.'
+}
+$observed = Get-Content -Raw -LiteralPath (Join-Path $probe 'transition.stderr.log')
+$protected = $observed -match 'Material draft transition: after guard=true details=true unsaved=true'
+$lost = $observed -match 'Material draft transition: after guard=false details=false unsaved=false'
+if ((!$ExpectProtected -and !$lost) -or ($ExpectProtected -and !$protected)) {
+    throw "Unexpected transition state. protected=$protected lost=$lost"
+}
+@{schema_version=1; expected_protected=[bool]$ExpectProtected; protected=$protected; lost=$lost; editor_sha256=$editorHash; phases=@('edit','transition'); input='egui pointer drag; transition invokes ordinary request_action(OpenPath) in live window'} |
+    ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $artifactsRoot 'draft-report.json')

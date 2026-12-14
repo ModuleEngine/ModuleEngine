@@ -518,9 +518,24 @@ impl Editor {
     }
 
     pub(super) fn has_module_tool_drafts(&self) -> bool {
+        self.assets.has_material_drafts() || self.has_non_material_tool_drafts()
+    }
+    pub(super) fn has_non_material_tool_drafts(&self) -> bool {
         self.node_drafts.has_pending() || self.module_tool_states.values().any(|state| state.dirty)
     }
     pub(super) fn require_resolved_module_tools(&self, operation: &str) -> Result<(), String> {
+        if self.assets.has_material_drafts() {
+            return Err(format!(
+                "Apply or explicitly discard material drafts before {operation}: {}. Drafts are not included in the saved project.",
+                self.assets.material_draft_labels().join(", ")
+            ));
+        }
+        self.require_resolved_non_material_tools(operation)
+    }
+    pub(super) fn require_resolved_non_material_tools(
+        &self,
+        operation: &str,
+    ) -> Result<(), String> {
         if self.scene_source_ui.active() {
             return Err(format!(
                 "Finish or cancel the scene dialog before {operation}"
@@ -576,6 +591,7 @@ impl Editor {
         }
     }
     pub(super) fn module_tool_draft_resolutions_ui(&mut self, ui: &mut egui::Ui) {
+        self.assets.material_draft_resolutions_ui(ui);
         let labels = self.node_drafts.pending_labels();
         if !labels.is_empty() {
             ui.label("Module parameter drafts need Apply or explicit Discard. Cancel to return to the node inspector.");
