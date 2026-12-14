@@ -1363,7 +1363,7 @@ fn read_pipe(
 ) -> mpsc::Receiver<PipeOutput> {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
-        let trace = std::env::var_os("MODULE_ENGINE_PIPE_TRACE").is_some();
+        let trace = cfg!(windows) || std::env::var_os("MODULE_ENGINE_PIPE_TRACE").is_some();
         let trace_start = Instant::now();
         let tid = thread::current().id();
         if trace {
@@ -1453,17 +1453,16 @@ fn run_bounded_capture(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let trace = std::env::var_os("MODULE_ENGINE_PIPE_TRACE").is_some();
-    if trace {
-        eprintln!(
-            "PIPE command {:?} {:?}",
-            command.get_program(),
-            command.get_args().collect::<Vec<_>>()
-        );
-    }
+    let trace = cfg!(windows) || std::env::var_os("MODULE_ENGINE_PIPE_TRACE").is_some();
     let mut process = OwnedChild::spawn(&mut command)?;
     let child = &mut process;
     let pid = child.id();
+    if trace {
+        eprintln!(
+            "PIPE phase-start pid={pid} phase={}",
+            log.map(|(_, phase)| phase).unwrap_or("bounded process")
+        );
+    }
     let stdout = read_pipe(child.stdout.take().unwrap(), selector, pid, "stdout");
     let stderr = read_pipe(child.stderr.take().unwrap(), None, pid, "stderr");
     let mut stdin = child.stdin.take().unwrap();
