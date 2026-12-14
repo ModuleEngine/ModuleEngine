@@ -526,7 +526,12 @@ impl Editor {
                     Err(error) => self.status = error,
                 }
             }
-            if ui.button("Prepare merge").clicked() {
+            let prepare = ui.button("Prepare merge");
+            #[cfg(feature = "verification")]
+            {
+                self.merge_capture.prepare = Some(prepare.rect);
+            }
+            if prepare.clicked() {
                 let result = project::open(&PathBuf::from(&self.merge_base)).and_then(|base| {
                     project::open(&PathBuf::from(&self.merge_theirs))
                         .and_then(|theirs| merge_documents(&base, &self.document, &theirs))
@@ -601,12 +606,15 @@ impl Editor {
                 .merge_result
                 .as_ref()
                 .is_some_and(MergeResult::is_resolved);
-            if ui
-                .add_enabled(
-                    resolved && !self.json_dirty && !self.game_workbench.has_graph_draft(),
-                    egui::Button::new("Apply merged project"),
-                )
-                .clicked()
+            let apply = ui.add_enabled(
+                resolved && !self.json_dirty && !self.game_workbench.has_graph_draft(),
+                egui::Button::new("Apply merged project"),
+            );
+            #[cfg(feature = "verification")]
+            {
+                self.merge_capture.apply = Some(apply.rect);
+            }
+            if apply.clicked()
                 && let Some(result) = self.merge_result.take()
             {
                 if let Err(error) = self.validate_asset_restore(&result.document).and_then(|_| {

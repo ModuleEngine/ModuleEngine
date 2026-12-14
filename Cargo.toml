@@ -169,6 +169,7 @@ module-engine-editor = [
     "src/native_windows.rs",
     "src/node_drafts.rs",
     "src/panels.rs",
+    "src/merge_capture.rs",
     "src/panes.rs",
     "src/player.rs",
     "src/player_settings_verification.rs",
