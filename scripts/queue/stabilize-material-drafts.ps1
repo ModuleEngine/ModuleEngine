@@ -54,12 +54,21 @@ New-Item -ItemType Directory -Path $probe | Out-Null
 $author = Join-Path $evidence 'author/project.json'
 $material = Join-Path $evidence 'author/assets/Helmet surface.material'
 $sourcePins = (Get-FileHash -LiteralPath $author,$material).Hash -join ','
-foreach ($phase in 'edit', 'transition') {
+$matrix = @('open-cancel','recent','hidden-open','new','close','save-as','apply-cancel','apply-success','apply-discard','apply-failure','open-failure','write-failure','picker-cancel')
+$phases = @('edit', 'transition')
+if ($ExpectProtected) { $phases += $matrix | ForEach-Object { "matrix-$_" } }
+foreach ($phase in $phases) {
+    $caseProject = $author
+    if ($phase.StartsWith('matrix-')) {
+        $caseRoot = Join-Path $probe "$phase-author"
+        Copy-Item -LiteralPath (Split-Path -Parent $author) -Destination $caseRoot -Recurse
+        $caseProject = Join-Path $caseRoot 'project.json'
+    }
     $personal = Join-Path $probe "$phase-personal"
     New-Item -ItemType Directory -Path $personal | Out-Null
     $capture = Join-Path $probe "$phase.png"
     $info = [Diagnostics.ProcessStartInfo]::new($editor)
-    $info.ArgumentList.Add($author)
+    $info.ArgumentList.Add($caseProject)
     $info.WorkingDirectory = $full
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
@@ -91,11 +100,20 @@ foreach ($phase in 'edit', 'transition') {
 if (((Get-FileHash -LiteralPath $author,$material).Hash -join ',') -cne $sourcePins) {
     throw 'Opening Details or editing without Apply changed authored data.'
 }
+$matrixReports = @()
+if ($ExpectProtected) {
+    foreach ($case in $matrix) {
+        $file = Join-Path $probe "matrix-$case.json"
+        $item = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json
+        if (!$item.passed -or $item.scenario -cne $case) { throw "Missing or failed native matrix report: $case" }
+        $matrixReports += $item
+    }
+}
 $observed = Get-Content -Raw -LiteralPath (Join-Path $probe 'transition.stderr.log')
 $protected = $observed -match 'Material draft transition: after guard=true details=true unsaved=true'
 $lost = $observed -match 'Material draft transition: after guard=false details=false unsaved=false'
 if ((!$ExpectProtected -and !$lost) -or ($ExpectProtected -and !$protected)) {
     throw "Unexpected transition state. protected=$protected lost=$lost"
 }
-@{schema_version=1; expected_protected=[bool]$ExpectProtected; protected=$protected; lost=$lost; editor_sha256=$editorHash; phases=@('edit','transition'); input='egui pointer drag; transition invokes ordinary request_action(OpenPath) in live window'} |
-    ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $artifactsRoot 'draft-report.json')
+@{schema_version=1; expected_protected=[bool]$ExpectProtected; protected=$protected; lost=$lost; editor_sha256=$editorHash; phases=$phases; native_matrix=$matrixReports; input='egui pointer drag; transition invokes ordinary request_action(OpenPath) in live window'} |
+    ConvertTo-Json -Depth 12 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $artifactsRoot 'draft-report.json')
