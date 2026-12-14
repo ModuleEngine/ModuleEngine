@@ -67,18 +67,18 @@ mod tests {
     use super::super::editor_workflow::workflow_tests::Fixture;
     use super::*;
 
-    fn prepare(editor: &mut Editor, root: &Path, conflicting: bool) {
+    fn prepare(editor: &mut Editor, fixture: &Fixture, conflicting: bool) {
         let base = editor.document.clone();
         let mut theirs = base.clone();
         theirs.name = "Contributor name".into();
-        project::save(&root.join("base.json"), &base).unwrap();
-        project::save(&root.join("theirs.json"), &theirs).unwrap();
+        let base_path = fixture.bound_document("base.json", &base);
+        let theirs_path = fixture.bound_document("theirs.json", &theirs);
         if conflicting {
             editor.document.name = "Our name".into();
             editor.changed(false);
         }
-        editor.merge_base = root.join("base.json").to_string_lossy().into_owned();
-        editor.merge_theirs = root.join("theirs.json").to_string_lossy().into_owned();
+        editor.merge_base = base_path.to_string_lossy().into_owned();
+        editor.merge_theirs = theirs_path.to_string_lossy().into_owned();
         editor.prepare_merge().unwrap();
     }
 
@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn merge_revision_rejects_edits_and_reverted_revisions_before_history_flush() {
         let (fixture, mut editor) = Fixture::empty_game();
-        prepare(&mut editor, &fixture.root, false);
+        prepare(&mut editor, &fixture, false);
         let ours = editor.document.clone();
         editor.document.name = "New author work".into();
         editor.changed(false);
@@ -126,7 +126,7 @@ mod tests {
     #[test]
     fn merge_revision_rejects_an_in_frame_edit_without_revision_notification() {
         let (fixture, mut editor) = Fixture::empty_game();
-        prepare(&mut editor, &fixture.root, false);
+        prepare(&mut editor, &fixture, false);
         editor.document.name = "Unflushed widget change".into();
         rejection_preserves(&mut editor);
     }
@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn merge_revision_rejects_open_of_identical_compatible_copy() {
         let (fixture, mut editor) = Fixture::empty_game();
-        prepare(&mut editor, &fixture.root, false);
+        prepare(&mut editor, &fixture, false);
         let b = fixture.root.join("b.json");
         let saved = crate::workspace_files::save_as(
             Path::new(&editor.path),
@@ -144,7 +144,9 @@ mod tests {
         )
         .unwrap();
         let ours = editor.document.clone();
+        let engine = editor.distribution.as_ref().unwrap().package_root.clone();
         assert!(editor.load_workflow(saved.path), "{}", editor.status);
+        assert_eq!(editor.distribution.as_ref().unwrap().package_root, engine);
         assert_eq!(editor.document, ours);
         rejection_preserves(&mut editor);
     }
@@ -152,7 +154,7 @@ mod tests {
     #[test]
     fn merge_revision_failed_open_and_unchanged_save_keep_current_candidate() {
         let (fixture, mut editor) = Fixture::empty_game();
-        prepare(&mut editor, &fixture.root, false);
+        prepare(&mut editor, &fixture, false);
         let ours = editor.document.clone();
         let revision = editor.document_revision;
         assert!(!editor.load_workflow(fixture.root.join("missing.json")));
@@ -168,7 +170,7 @@ mod tests {
     #[test]
     fn merge_revision_failed_prepare_removes_previous_candidate_without_history_change() {
         let (fixture, mut editor) = Fixture::empty_game();
-        prepare(&mut editor, &fixture.root, false);
+        prepare(&mut editor, &fixture, false);
         let document = editor.document.clone();
         let history = editor.history.current_id();
         editor.merge_theirs = fixture
@@ -186,7 +188,7 @@ mod tests {
     #[test]
     fn merge_revision_conflict_resolution_applies_once_and_undo_restores_ours() {
         let (fixture, mut editor) = Fixture::empty_game();
-        prepare(&mut editor, &fixture.root, true);
+        prepare(&mut editor, &fixture, true);
         let ours = editor.document.clone();
         assert!(!editor.merge_result.as_ref().unwrap().result.is_resolved());
         assert!(editor.apply_prepared_merge().is_err());

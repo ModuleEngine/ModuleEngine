@@ -93,7 +93,7 @@
     "crates/editor/src/dock.rs": "2f9f386261277f3fc75d6c0b815fb36bb392663bb75319558ce97de95454cb7a",
     "crates/editor/src/editor_benchmark.rs": "4d2471b6691556b936b841f7da2f995d20438fe8b02d4118f17a9999279e9b2d",
     "crates/editor/src/editor_ui.rs": "3b1a918c5945a20b702919e915bb3b1db24134a44076e4a344374a99d4e675a9",
-    "crates/editor/src/editor_workflow.rs": "663d1637085fcd8cd463a7920ae13868a0c02a27af598455fc5b1b8efaff8468",
+    "crates/editor/src/editor_workflow.rs": "5c37e17e3f9079038122c108123997ac33bc0ea2a63b3bfb57802b52c40f7557",
     "crates/editor/src/engine_overview.rs": "6f566198f89c08b6c4d4c5530e4e010bd95f4f01baf85adb82c2ec536038386c",
     "crates/editor/src/engine_profile_verification.rs": "80e0385dfa9ef7f9777ffa4bcc671734c5d8f80c76776e9d39003d9fca409749",
     "crates/editor/src/engine_profiles.rs": "62532fe8de9972110ccdba43123ba717a565921ee67774af356d5b53f9584733",
@@ -446,7 +446,7 @@
     "crates/vendor/rfd/src/oneshot.rs": "f67e6ad78652d8edb0596975196bcd0293986a83cabed2420b11c39f92195cd9",
     "engine-sdk.json": "4bd64f5cc1a61f4528836c46f1c2fca9864e27a0a9ff56e67b9c6f374ebf40f7",
     "crates/editor/src/merge_capture.rs": "da4b894cd80d216ecb10b9939db5513f8a6cd404113f1a85234b0423978c79a8",
-    "crates/editor/src/merge_workflow.rs": "58abfa10a10e9b6e9bfffd3d5e03c1ae7814d9f19ee4c24acbf15379cf2dc678"
+    "crates/editor/src/merge_workflow.rs": "59e8ca66337f9e96d6b0bd00a98babd7d90d25d34e3a78d0213ffc2cc4e2a7a0"
   },
   "module_sources": {
     "clock.time": [
@@ -15565,7 +15565,7 @@
     "docs/gpu-presentation-20261018.md": "62c288cb1e466a3d84d623b4be3fe7f71a9c32c9b050e4bb0c2204d56cd13187",
     "docs/graph-format.md": "0f0fa4fd2bedf73ebfc0dc1acd55b664dee2809f9623080b78ce7e877d7cad1e",
     "docs/hardware-tiers.md": "c9df27c956dc36609afae1884923c4cd1fd578827c04301e5e70104478bbf930",
-    "docs/history-assets.md": "54cfe9607465d3bb8b80d2e90330bcfdbe8682d829180389c9a762ffbd7146a2",
+    "docs/history-assets.md": "4b07946796625de38d3f56fe89a3d6cc611c87f69117f24cfff4bf80c7a38a84",
     "docs/licensing.md": "cd5f13fc6c3e4ee66282113b4f47a22e01a78ffbadd51c788453b6c91b943e60",
     "docs/linux-support.md": "9b409079cee40857485adb3f3d724d531414e777261193914d6180d31f9be9a8",
     "docs/local-queue.md": "5660f20f3037274363adceaf7ec19b67b42af8f735545a9c439a228e57d2a8b4",
@@ -15872,7 +15872,7 @@
     "docs/ru/gpu-presentation-20261018.md": "af5f3a9502b8b57fbf523440c0be1d730f9606e993e76df226d279a53df7cb7e",
     "docs/ru/graph-format.md": "2dacd0f1a09e6d304fd857277fa118fb8fa77af62f321d264d9e2fc40b727dff",
     "docs/ru/hardware-tiers.md": "feae2be8d0241469df7f7905a620322a84b6bdeb0a67c37c010e8c34b1bf445f",
-    "docs/ru/history-assets.md": "50252b6dce6b6bcae454c96a471ba4041166d44b8943809cbfab0ea07d3c51f5",
+    "docs/ru/history-assets.md": "83c4304cc1dfe917db9451ad4c9d814b40d71b30e22bdbfdcfb8281777832b2a",
     "docs/ru/licensing.md": "5b4f8b9778f09d967e713a00ef5181f0650b7f41bf7de69ad64d1069ee3a5757",
     "docs/ru/linux-support.md": "69aa146c88220f68504324108b69f4f5167500984ba257a145795647024617c1",
     "docs/ru/local-queue.md": "b7d13d0f36773f0bb345e39965dafe6d275aef369eebc8c2c61760f3d4dc287f",
@@ -16076,6 +16076,6 @@
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
     "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
-    "scripts/queue/stabilize-merge-revision.ps1": "eacbcad8859e939858c45ce8652c02986e966fe5032545a408beb79a6c703332"
+    "scripts/queue/stabilize-merge-revision.ps1": "65ba3d8a6e894d43f4caba3737eea3d7029394356dacb3753ed3061022f14750"
   }
 }

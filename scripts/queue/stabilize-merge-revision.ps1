@@ -29,7 +29,12 @@ foreach ($scenario in 'edit','open','save-as','failed-open','failed-prepare','co
         $base.name = 'Our name'
         $base | ConvertTo-Json -Depth 100 | Set-Content -Encoding utf8 $a
     }
+    $binding = "${a}.module-engine-project.json"
+    foreach ($copy in 'base.json','theirs.json','b.json') {
+        Copy-Item -LiteralPath $binding -Destination (Join-Path $folder "$copy.module-engine-project.json")
+    }
     $inputFiles = @('a.json','base.json','theirs.json','b.json') | ForEach-Object { Join-Path $folder $_ }
+    $inputFiles += @('a.json','base.json','theirs.json','b.json') | ForEach-Object { Join-Path $folder "$_.module-engine-project.json" }
     $inputHashes = (Get-FileHash -LiteralPath $inputFiles).Hash -join ','
     $personal = Join-Path $folder 'personal'
     New-Item -ItemType Directory -Path $personal | Out-Null
