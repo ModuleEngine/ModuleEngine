@@ -529,6 +529,65 @@
     "artifacts": ["animation-window.json"],
     "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-animation-window.ps1", "-Artifacts", "{artifacts}"]]
   },
+  "stabilize-merge-revision": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "interactive": true,
+    "render": "window",
+    "artifacts": [
+      "merge-window.json",
+      "MergeEditor.exe",
+      "edit/after.png",
+      "open/after.png",
+      "save-as/after.png",
+      "failed-open/after.png",
+      "failed-prepare/after.png",
+      "conflict/after.png"
+    ],
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification",
+        "--bin",
+        "module-engine-editor",
+        "merge_revision_",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "build",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification"
+      ],
+      [
+        "pwsh",
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        "scripts/queue/stabilize-merge-revision.ps1",
+        "-Artifacts",
+        "{artifacts}"
+      ]
+    ]
+  },
   "window-graph": {
     "group": "gpu",
     "timeout_seconds": 5400,

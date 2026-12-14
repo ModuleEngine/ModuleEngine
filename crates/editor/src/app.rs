@@ -41,6 +41,11 @@ pub(crate) mod editor_ui;
 pub(crate) mod editor_workflow;
 #[path = "engine_overview.rs"]
 mod engine_overview;
+#[cfg(feature = "verification")]
+#[path = "merge_capture.rs"]
+mod merge_capture;
+#[path = "merge_workflow.rs"]
+mod merge_workflow;
 #[path = "native_windows.rs"]
 mod native_windows;
 #[path = "node_drafts.rs"]
@@ -136,7 +141,9 @@ pub struct Editor {
     checkpoint_label: String,
     merge_base: String,
     merge_theirs: String,
-    merge_result: Option<MergeResult>,
+    merge_result: Option<merge_workflow::PreparedMerge>,
+    #[cfg(feature = "verification")]
+    merge_capture: merge_capture::MergeCapture,
     diff_text: String,
     distribution: Option<crate::distribution::Distribution>,
     policy_baseline: GraphDocument,
@@ -566,6 +573,8 @@ impl Editor {
             merge_base: "project-base.json".into(),
             merge_theirs: "project-theirs.json".into(),
             merge_result: None,
+            #[cfg(feature = "verification")]
+            merge_capture: Default::default(),
             diff_text: String::new(),
             distribution,
             policy_baseline,
@@ -3257,6 +3266,8 @@ impl Editor {
         }
         #[cfg(feature = "verification")]
         self.workflow_capture_input(_input);
+        #[cfg(feature = "verification")]
+        self.merge_capture_input(_input);
     }
     fn native_ui(&mut self, ui: &mut egui::Ui, _window: &impl eframe::wgpu::rwh::HasWindowHandle) {
         #[cfg(windows)]

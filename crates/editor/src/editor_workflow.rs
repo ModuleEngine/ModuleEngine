@@ -408,7 +408,7 @@ impl Editor {
             self.has_module_tool_drafts()
         }
     }
-    fn load_workflow(&mut self, path: PathBuf) -> bool {
+    pub(super) fn load_workflow(&mut self, path: PathBuf) -> bool {
         let original_path = self.path.clone();
         self.path = path.to_string_lossy().into_owned();
         if !self.load() {
@@ -1110,7 +1110,8 @@ impl Editor {
                 && (!self.ui_capture.requires_game_timings()
                     || self.game_workbench.has_displayed_play_timings())
                 && self.material_capture_ready(ctx)
-                && self.material_matrix_done();
+                && self.material_matrix_done()
+                && self.merge_capture.done();
             match self.ui_capture.tick(ctx, capture_ready) {
                 Ok(true) => {
                     self.workflow.allow_close = true;
@@ -2637,6 +2638,43 @@ pub(crate) mod workflow_tests {
                 installation
             );
             (Self { owner, root, path }, editor)
+        }
+        /// Publish a sibling input with the same explicit Full binding, independent of CWD.
+        pub(crate) fn bound_document(&self, name: &str, document: &GraphDocument) -> PathBuf {
+            assert!(name.ends_with(".json") && !name.contains(['/', '\\', ':']));
+            let path = self.root.join(name);
+            assert!(!path.exists());
+            project::save(&path, document).unwrap();
+            let source = crate::distribution::project_binding_path(&self.path).unwrap();
+            let binding = crate::distribution::project_binding_path(&path).unwrap();
+            fs::copy(&source, &binding).unwrap();
+            assert_eq!(fs::read(&source).unwrap(), fs::read(&binding).unwrap());
+            let opened = project::open(&path).unwrap();
+            assert_eq!(&opened, document);
+            let context = crate::distribution::detect(&path, &opened, None).unwrap();
+            assert!(context.can_author_engine());
+            assert_eq!(context.package_root, self.owner.join("engine"));
+            path
+        }
+
+        /// A stock authored Empty project, with its published source generation accepted.
+        /// Graph-only fixtures deliberately remain available to the existing decoder tests.
+        pub(crate) fn empty_game() -> (Self, Editor) {
+            let (fixture, mut editor) = Self::new(false);
+            let document = workspace_files::template_document(
+                &editor.document,
+                workspace_files::ProjectTemplate::Empty,
+                editor.distribution.as_ref().unwrap(),
+            )
+            .unwrap();
+            project::save(&fixture.path, &document).unwrap();
+            assert!(
+                editor.load_workflow(fixture.path.clone()),
+                "{}",
+                editor.status
+            );
+            assert!(editor.document.game.is_some());
+            (fixture, editor)
         }
     }
     impl Drop for Fixture {
@@ -4862,5 +4900,57 @@ pub(crate) mod workflow_tests {
             b"author bytes"
         );
         assert_eq!(editor.document, original);
+    }
+    #[test]
+    fn merge_revision_save_as_cancel_failure_and_success_use_normal_workflow() {
+        for mode in ["cancel", "failure", "copy"] {
+            let (fixture, mut editor) = Fixture::empty_game();
+            let ours = editor.document.clone();
+            let mut theirs = ours.clone();
+            theirs.name = "Contributor name".into();
+            let base = fixture.bound_document("merge-base.json", &ours);
+            let other = fixture.bound_document("merge-theirs.json", &theirs);
+            editor.merge_base = base.to_string_lossy().into_owned();
+            editor.merge_theirs = other.to_string_lossy().into_owned();
+            editor.prepare_merge().unwrap();
+            let revision = editor.document_revision;
+            let history = editor.history.current_id();
+            let source_bytes = fs::read(&fixture.path).unwrap();
+            let destination = fixture.root.with_file_name("saved-as").join("project.json");
+            if mode == "failure" {
+                fs::create_dir_all(&destination).unwrap();
+            }
+            let path = destination.clone();
+            editor.workflow.picker_result = Some(Ok((mode != "cancel").then_some(path)));
+            let ctx = egui::Context::default();
+            editor.dispatch_command(Command::SaveAs, &ctx);
+            drain_file_job(&mut editor, &ctx);
+            assert_eq!(fs::read(&fixture.path).unwrap(), source_bytes, "{mode}");
+            if mode == "copy" {
+                assert_eq!(Path::new(&editor.path), destination.canonicalize().unwrap());
+                let published = project::open(&destination).unwrap();
+                assert_eq!(editor.document, published);
+                // Save As publishes inline scenes as scene files; authored content stays exact.
+                assert_copy_candidate(&published, &ours);
+                let published_files = fixture_files(destination.parent().unwrap());
+                let current_history = (editor.history.current_id(), editor.history.entries().len());
+                assert!(editor.apply_prepared_merge().unwrap_err().contains("stale"));
+                assert_eq!(
+                    (editor.history.current_id(), editor.history.entries().len()),
+                    current_history
+                );
+                assert_eq!(editor.document, published);
+                assert_eq!(
+                    fixture_files(destination.parent().unwrap()),
+                    published_files
+                );
+            } else {
+                assert_eq!(editor.document, ours, "{mode}");
+                assert_eq!(editor.document_revision, revision, "{mode}");
+                assert_eq!(editor.history.current_id(), history, "{mode}");
+                assert!(editor.merge_is_current(), "{mode}");
+                assert_eq!(Path::new(&editor.path), fixture.path);
+            }
+        }
     }
 }
