@@ -2000,7 +2000,22 @@ mod tests {
         assert!(
             matches!(result, Err(ScriptError::Worker(s)) if s.contains("timed out waiting for stdout reader (1000 ms budget)"))
         );
-        fs::File::open(&marker).expect("job cleanup must release the writer's exclusive handle");
+        // Windows may still report ERROR_SHARING_VIOLATION briefly after
+        // the job is empty. The writer itself holds the file for five seconds.
+        let cleanup = Instant::now();
+        loop {
+            match fs::File::open(&marker) {
+                Ok(_) => break,
+                Err(e)
+                    if e.raw_os_error() == Some(32)
+                        && cleanup.elapsed() < Duration::from_secs(1) =>
+                {
+                    thread::sleep(Duration::from_millis(2));
+                }
+                Err(e) => panic!("writer's exclusive handle was not released: {e}"),
+            }
+        }
+        eprintln!("Writer handle released after {:?}", cleanup.elapsed());
         assert!(!marker.with_extension("survived").exists());
     }
 
