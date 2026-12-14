@@ -594,5 +594,24 @@
     "render": "window",
     "snapshot_artifacts": ["outputs/bench"],
     "steps": [["python", "-B", "scripts/bench.py", "--once"]]
+  },
+  "custom-pipe-diagnostic": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "artifacts": [
+      "series.json",
+      "editor-test.exe"
+    ],
+    "steps": [
+      [
+        "pwsh",
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        "{tools}/custom-pipe-diagnostic.ps1",
+        "-Artifacts",
+        "{artifacts}"
+      ]
+    ]
   }
 }
