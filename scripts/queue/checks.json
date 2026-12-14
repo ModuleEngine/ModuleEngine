@@ -594,5 +594,41 @@
     "render": "window",
     "snapshot_artifacts": ["outputs/bench"],
     "steps": [["python", "-B", "scripts/bench.py", "--once"]]
+  },
+  "stabilize-merge-revision": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "interactive": true,
+    "render": "window",
+    "artifacts": [
+      "merge-window.json",
+      "MergeEditor.exe",
+      "edit/after.png",
+      "open/after.png"
+    ],
+    "steps": [
+      [
+        "cargo",
+        "build",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification"
+      ],
+      [
+        "pwsh",
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        "scripts/queue/stabilize-merge-revision.ps1",
+        "-Artifacts",
+        "{artifacts}"
+      ]
+    ]
   }
 }

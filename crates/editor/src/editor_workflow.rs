@@ -1010,7 +1010,8 @@ impl Editor {
                 || !self.game_workbench.has_pending_preparation())
                 && (!self.ui_capture.requires_game_timings()
                     || self.game_workbench.has_displayed_play_timings())
-                && self.material_capture_ready(ctx);
+                && self.material_capture_ready(ctx)
+                && self.merge_capture.done();
             match self.ui_capture.tick(ctx, capture_ready) {
                 Ok(true) => {
                     self.workflow.allow_close = true;
