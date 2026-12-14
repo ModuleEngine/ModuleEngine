@@ -358,6 +358,15 @@ impl Editor {
                 .finish_material_apply(&self.document, id, expected, accepted);
         }
     }
+    fn cancel_guard(&mut self) {
+        let attempt = match self.workflow.guard.take() {
+            Some(Action::Asset(BrowserAction::SaveMaterial { id, bytes, .. })) => {
+                Some((id, module_engine_project::hash_bytes(&bytes)))
+            }
+            _ => None,
+        };
+        self.finish_material_attempt(attempt.as_ref(), false);
+    }
     pub(super) fn discard_material_draft(
         &mut self,
         key: &super::assets_workspace_ui::MaterialDraftKey,
@@ -367,7 +376,7 @@ impl Editor {
             (Some(Action::Asset(BrowserAction::SaveMaterial { id, bytes, .. })), Some(expected))
                 if id == &key.1 && module_engine_project::hash_bytes(bytes) == expected);
         if revoke {
-            self.workflow.guard = None;
+            self.cancel_guard();
             self.status = "Material draft discarded; its pending Apply was canceled".into();
         }
     }
@@ -2114,7 +2123,7 @@ impl Editor {
             if let Some(choice) = response.inner {
                 self.resolve_guard(choice, ctx);
             } else if response.should_close() {
-                self.workflow.guard = None;
+                self.cancel_guard();
             }
         }
         if self.workflow.show_report {
@@ -2139,6 +2148,9 @@ impl Editor {
         }
     }
     fn resolve_guard(&mut self, choice: u8, ctx: &egui::Context) {
+        if self.workflow.guard.is_none() {
+            return;
+        }
         match choice {
             0 => {
                 let saved = if self.applying_material() {
@@ -2166,7 +2178,7 @@ impl Editor {
                     self.perform_action(action, ctx);
                 }
             }
-            _ => self.workflow.guard = None,
+            _ => self.cancel_guard(),
         }
     }
 }
@@ -2926,8 +2938,138 @@ pub(crate) mod workflow_tests {
             .assets
             .test_material_details(&fixture.root)
             .discard_draft(&entries[1].0);
+        editor.resolve_guard(0, &ctx);
+        assert_eq!(fs::read(&fixture.path).unwrap(), project);
         assert!(editor.save_workflow());
         assert_eq!(fs::read(&entries[0].1).unwrap(), first);
+    }
+
+    #[test]
+    fn material_drafts_canceled_apply_cannot_acknowledge_a_newer_draft_in_another_pane() {
+        for escape in [false, true] {
+            let (fixture, mut editor, entries) = material_drafts_fixture();
+            let ctx = egui::Context::default();
+            let id = &entries[0].0;
+            let original_project = fs::read(&fixture.path).unwrap();
+            let original_material = fs::read(&entries[0].1).unwrap();
+            let other_material = fs::read(&entries[1].1).unwrap();
+            editor
+                .assets
+                .test_material_details(&fixture.root)
+                .discard_draft(&entries[1].0);
+            let document = editor.document.clone();
+            editor
+                .assets
+                .test_material_details(&fixture.root)
+                .test_edit(&document, id, 0.92);
+            edit_name(&mut editor);
+            let action = editor
+                .assets
+                .test_material_details(&fixture.root)
+                .test_apply(id);
+            editor.request_asset_action(action, &ctx);
+            assert!(editor.applying_material());
+            if escape {
+                ctx.run_ui(egui::RawInput::default(), |ui| {
+                    editor.draw_workflow_modals(ui.ctx())
+                })
+                .drop_without_applying_deltas();
+                let input = egui::RawInput {
+                    events: vec![Event::Key {
+                        key: Key::Escape,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                };
+                ctx.run_ui(input, |ui| editor.draw_workflow_modals(ui.ctx()))
+                    .drop_without_applying_deltas();
+            } else {
+                editor.resolve_guard(2, &ctx);
+            }
+            assert!(
+                editor.workflow.guard.is_none(),
+                "Cancel or Escape closes the decision"
+            );
+            assert!(
+                !editor
+                    .assets
+                    .test_material_details(&fixture.root)
+                    .test_pending(id),
+                "a canceled request has no pending acknowledgement"
+            );
+            assert_eq!(fs::read(&fixture.path).unwrap(), original_project);
+            assert_eq!(fs::read(&entries[0].1).unwrap(), original_material);
+            // A stale decision cannot even save other authored edits.
+            editor.resolve_guard(0, &ctx);
+            assert_eq!(fs::read(&fixture.path).unwrap(), original_project);
+            // Controls can now change pane1 after its canceled request.
+            editor
+                .assets
+                .test_material_details(&fixture.root)
+                .test_edit(&document, id, 0.50);
+            // A separate pane edits the same asset to the canceled request's bytes.
+            editor
+                .assets
+                .test_material_details_for_pane(&fixture.root, 2)
+                .test_edit(&document, id, 0.92);
+            let action = editor
+                .assets
+                .test_material_details_for_pane(&fixture.root, 2)
+                .test_apply(id);
+            editor.request_asset_action(action, &ctx);
+            for _ in 0..3 {
+                ctx.run_ui(egui::RawInput::default(), |ui| {
+                    editor.workflow_frame(ui.ctx())
+                })
+                .drop_without_applying_deltas();
+            }
+            editor.resolve_guard(0, &ctx);
+            complete_asset_job(&mut editor, &ctx);
+            let published: serde_json::Value =
+                serde_json::from_slice(&fs::read(&entries[0].1).unwrap()).unwrap();
+            assert_eq!(published["roughness"], 0.92);
+            assert_eq!(
+                editor
+                    .assets
+                    .test_material_details(&fixture.root)
+                    .test_roughness(id),
+                Some(0.50)
+            );
+            assert_eq!(
+                editor
+                    .assets
+                    .test_material_details_for_pane(&fixture.root, 2)
+                    .test_roughness(id),
+                Some(0.92)
+            );
+            assert_eq!(
+                editor
+                    .assets
+                    .test_material_details(&fixture.root)
+                    .pending_drafts()
+                    .len(),
+                1,
+                "pane1's unpublished 0.50 must stay dirty after pane2 publishes 0.92"
+            );
+            assert!(
+                editor
+                    .assets
+                    .test_material_details_for_pane(&fixture.root, 2)
+                    .pending_drafts()
+                    .is_empty()
+            );
+            assert!(
+                !editor
+                    .assets
+                    .test_material_details_for_pane(&fixture.root, 2)
+                    .test_pending(id)
+            );
+            assert_eq!(fs::read(&entries[1].1).unwrap(), other_material);
+            assert!(editor.has_unsaved_work());
+        }
     }
 
     #[test]

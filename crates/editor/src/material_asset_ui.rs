@@ -100,6 +100,17 @@ impl MaterialDetails {
         self.active = Some(id.into());
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_roughness(&self, id: &str) -> Option<f64> {
+        self.drafts.get(id)?.value["roughness"].as_f64()
+    }
+    #[cfg(test)]
+    pub(crate) fn test_pending(&self, id: &str) -> bool {
+        self.drafts
+            .get(id)
+            .is_some_and(|draft| draft.pending.is_some())
+    }
+
     #[cfg(any(test, feature = "verification"))]
     pub(crate) fn test_apply(&mut self, id: &str) -> BrowserAction {
         self.drafts.get_mut(id).unwrap().apply(id)
@@ -336,9 +347,14 @@ impl MaterialDraft {
         .inner
     }
 
-    fn apply(&mut self, id: &str) -> BrowserAction {
+    fn bytes(&self) -> Vec<u8> {
         let mut bytes = serde_json::to_vec_pretty(&self.value).expect("JSON value");
         bytes.push(b'\n');
+        bytes
+    }
+
+    fn apply(&mut self, id: &str) -> BrowserAction {
+        let bytes = self.bytes();
         self.pending = Some(hash_bytes(&bytes));
         BrowserAction::SaveMaterial {
             id: id.into(),
@@ -352,7 +368,9 @@ impl MaterialDraft {
             return;
         }
         self.pending = None;
-        if accepted && current == Some(expected) {
+        // Another pane can publish the same asset. Only acknowledge this draft
+        // when its current bytes are exactly the accepted request's bytes.
+        if accepted && current == Some(expected) && hash_bytes(&self.bytes()) == expected {
             self.hash = expected.into();
             self.original = self.value.clone();
         }
