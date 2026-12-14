@@ -42,7 +42,7 @@ foreach ($scenario in 'edit','open','save-as','failed-open','failed-prepare','co
     $info.RedirectStandardError = $true
     $info.Environment['MODULE_ENGINE_DIAGNOSTIC_USER_ROOT'] = $personal
     $info.Environment['MODULE_ENGINE_UI_SCREENSHOT_TO'] = Join-Path $folder 'after.png'
-    $info.Environment['MODULE_ENGINE_CAPTURE_SIZE'] = '1280x960'
+    $info.Environment['MODULE_ENGINE_CAPTURE_SIZE'] = if ($scenario -eq 'conflict') { '1280x1200' } else { '1280x960' }
     $info.Environment['MODULE_ENGINE_CAPTURE_VIEW'] = 'history'
     $info.Environment['MODULE_ENGINE_MERGE_PROBE'] = $scenario
     $info.Environment['MODULE_ENGINE_MERGE_EVIDENCE'] = $folder

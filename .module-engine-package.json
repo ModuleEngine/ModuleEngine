@@ -16076,6 +16076,6 @@
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
     "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
-    "scripts/queue/stabilize-merge-revision.ps1": "f8923c75ed622d6ab0f956bafdacdd6421db7e007ef866da03c757c3bc594370"
+    "scripts/queue/stabilize-merge-revision.ps1": "eacbcad8859e939858c45ce8652c02986e966fe5032545a408beb79a6c703332"
   }
 }
