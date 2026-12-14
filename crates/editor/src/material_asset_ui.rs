@@ -65,19 +65,27 @@ impl MaterialDetails {
             .collect()
     }
 
-    pub(crate) fn discard_draft(&mut self, id: &str) {
-        self.drafts.remove(id);
+    pub(crate) fn discard_draft(&mut self, id: &str) -> Option<String> {
+        let pending = self.drafts.remove(id).and_then(|draft| draft.pending);
         if self.active.as_deref() == Some(id) {
             self.preview = None;
             self.load_error = None;
         }
+        pending
     }
 
-    pub(crate) fn finish_applies(&mut self, document: &GraphDocument) {
-        for (id, draft) in &mut self.drafts {
+    pub(crate) fn finish_apply(
+        &mut self,
+        document: &GraphDocument,
+        id: &str,
+        expected: &str,
+        accepted: bool,
+    ) {
+        if let Some(draft) = self.drafts.get_mut(id) {
             draft.finish_apply(
                 document.asset_manifest["assets"][id]["sha256"].as_str(),
-                false,
+                expected,
+                accepted,
             );
         }
     }
@@ -92,7 +100,7 @@ impl MaterialDetails {
         self.active = Some(id.into());
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "verification"))]
     pub(crate) fn test_apply(&mut self, id: &str) -> BrowserAction {
         self.drafts.get_mut(id).unwrap().apply(id)
     }
@@ -132,7 +140,6 @@ impl MaterialDetails {
 
         let hash = document.asset_manifest["assets"][&asset.id]["sha256"].as_str();
         if let Some(draft) = self.drafts.get_mut(&asset.id) {
-            draft.finish_apply(hash, busy);
             if !busy && !draft.dirty() && hash != Some(draft.hash.as_str()) {
                 self.drafts.remove(&asset.id);
                 self.preview = None;
@@ -338,12 +345,13 @@ impl MaterialDraft {
         }
     }
 
-    fn finish_apply(&mut self, current: Option<&str>, busy: bool) {
-        if !busy
-            && let Some(expected) = self.pending.take()
-            && current == Some(expected.as_str())
-        {
-            self.hash = expected;
+    fn finish_apply(&mut self, current: Option<&str>, expected: &str, accepted: bool) {
+        if self.pending.as_deref() != Some(expected) {
+            return;
+        }
+        self.pending = None;
+        if accepted && current == Some(expected) {
+            self.hash = expected.into();
             self.original = self.value.clone();
         }
     }

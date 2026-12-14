@@ -591,7 +591,9 @@ impl Editor {
         }
     }
     pub(super) fn module_tool_draft_resolutions_ui(&mut self, ui: &mut egui::Ui) {
-        self.assets.material_draft_resolutions_ui(ui);
+        for key in self.assets.material_draft_resolutions_ui(ui) {
+            self.discard_material_draft(&key);
+        }
         let labels = self.node_drafts.pending_labels();
         if !labels.is_empty() {
             ui.label("Module parameter drafts need Apply or explicit Discard. Cancel to return to the node inspector.");
