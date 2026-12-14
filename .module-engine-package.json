@@ -4,7 +4,7 @@
   "profile": "full",
   "files": {
     "Cargo.lock": "2bae524282b4f49675dda4b5d1d3524ddfe5255ef1ae0346aab7363fd6d88943",
-    "Cargo.toml": "db5710c21858aba1e1ed6bb215e94acb32132f21eb56a3968f29499730ecfc50",
+    "Cargo.toml": "ff28d3d6d79de8dc36811f7cb0f4d9416ddcf26e565fcf7fca24340b53666ccd",
     "assets/engine-contracts/v0.4.0.json": "f868929a47adfe167008b270d8c5a598c30a831c5f01b9b5e984ba0a38d1e89a",
     "assets/gpu/auto_exposure.hlsl": "ab9ff94e2cee1bc950089d515d3d72f09444de6d978520af333dbf02474afeca",
     "assets/gpu/bloom.hlsl": "99a1e86667aca4d91b1ce815c2c871a7b40ad7b4cac4db459cc259adcfd6f268",
