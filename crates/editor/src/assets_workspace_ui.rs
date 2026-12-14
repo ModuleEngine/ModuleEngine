@@ -95,7 +95,100 @@ pub struct AssetsWorkbench {
     pub error: Option<String>,
     materials: BTreeMap<(String, u64), MaterialDetails>,
 }
+pub(super) type MaterialDraftKey = ((String, u64), String);
+
 impl AssetsWorkbench {
+    pub(super) fn has_material_drafts(&self) -> bool {
+        self.materials.values().any(MaterialDetails::has_drafts)
+    }
+
+    pub(super) fn material_draft_labels(&self) -> Vec<String> {
+        self.materials
+            .values()
+            .flat_map(|details| details.pending_drafts().into_iter().map(|(_, path)| path))
+            .collect()
+    }
+
+    pub(super) fn finish_material_apply(
+        &mut self,
+        document: &GraphDocument,
+        id: &str,
+        expected: &str,
+        accepted: bool,
+    ) {
+        for details in self.materials.values_mut() {
+            details.finish_apply(document, id, expected, accepted);
+        }
+    }
+
+    pub(super) fn discard_material_draft(&mut self, key: &MaterialDraftKey) -> Option<String> {
+        self.materials
+            .get_mut(&key.0)
+            .and_then(|details| details.discard_draft(&key.1))
+    }
+
+    pub(super) fn material_draft_resolutions_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) -> Vec<MaterialDraftKey> {
+        let pending = self
+            .materials
+            .iter()
+            .flat_map(|(pane, details)| {
+                details
+                    .pending_drafts()
+                    .into_iter()
+                    .map(move |(id, path)| (pane.clone(), id, path))
+            })
+            .collect::<Vec<_>>();
+        let mut discard = Vec::new();
+        if !pending.is_empty() {
+            ui.label("Material drafts need Apply in Assets or explicit Discard. Other material drafts stay in memory when one material is applied.");
+        }
+        for (pane, id, path) in pending {
+            ui.push_id(("material-draft", &pane, &id), |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(path);
+                    if ui.button("Discard material draft").clicked() {
+                        discard.push((pane.clone(), id.clone()));
+                    }
+                });
+            });
+        }
+        discard
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_material_details(&mut self, root: &Path) -> &mut MaterialDetails {
+        self.test_material_details_for_pane(root, 1)
+    }
+    #[cfg(test)]
+    pub(super) fn test_material_details_for_pane(
+        &mut self,
+        root: &Path,
+        pane: u64,
+    ) -> &mut MaterialDetails {
+        self.materials
+            .entry(("test".into(), pane))
+            .or_insert_with(|| MaterialDetails::new(root, root))
+    }
+
+    #[cfg(feature = "verification")]
+    pub(super) fn capture_material_pane(&self) -> Option<(String, u64)> {
+        self.materials
+            .iter()
+            .find_map(|(key, details)| details.capture.map(|_| key.clone()))
+    }
+
+    #[cfg(feature = "verification")]
+    pub(super) fn capture_apply_material(
+        &mut self,
+        pane: &(String, u64),
+        id: &str,
+    ) -> BrowserAction {
+        self.materials.get_mut(pane).unwrap().test_apply(id)
+    }
+
     #[cfg(feature = "verification")]
     pub(super) fn capture_material_target(&self) -> Option<egui::Rect> {
         if self.scan.is_some() {
