@@ -1891,6 +1891,7 @@ mod tests {
                 ])
                 .env(CHILD, &directory)
                 .env("MODULE_ENGINE_PIPE_OWNER_WRITER", "1")
+                .creation_flags(0x08000000)
                 .spawn()
                 .unwrap();
             let start = Instant::now();
@@ -1915,6 +1916,7 @@ mod tests {
                 "--nocapture",
             ])
             .env(CHILD, artifacts.path());
+        let started = Instant::now();
         let result = run_bounded(
             command,
             vec![],
@@ -1922,6 +1924,7 @@ mod tests {
             &AtomicBool::new(false),
             None,
         );
+        let returned_after = started.elapsed();
         let writer = fs::read_to_string(artifacts.path().join("writer.json")).unwrap();
         let root = fs::read_to_string(artifacts.path().join("root.json")).unwrap();
         eprintln!(
@@ -1936,6 +1939,13 @@ mod tests {
             !artifacts.path().join("completed").exists(),
             "owned writer survived job cleanup"
         );
+        if let Some(destination) = std::env::var_os("MODULE_ENGINE_PIPE_CONTROL_ARTIFACTS") {
+            let destination = PathBuf::from(destination);
+            fs::create_dir_all(&destination).unwrap();
+            fs::write(destination.join("writer.json"), &writer).unwrap();
+            fs::write(destination.join("root.json"), &root).unwrap();
+            fs::write(destination.join("cleanup.json"), serde_json::json!({"returned_after_ms":returned_after.as_secs_f64()*1000.0,"checked_after_ms":started.elapsed().as_secs_f64()*1000.0,"late_marker_exists":artifacts.path().join("completed").exists()}).to_string()).unwrap();
+        }
     }
 
     #[test]
