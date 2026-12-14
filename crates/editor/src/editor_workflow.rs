@@ -166,6 +166,7 @@ enum MaterialCapture {
     CheckFileMenu,
     CloseFileMenu,
     Settled,
+    Transitioned,
 }
 
 impl Workflow {
@@ -197,7 +198,7 @@ impl Workflow {
             capture_material: if std::env::var_os("MODULE_ENGINE_UI_SCREENSHOT_TO").is_some() {
                 match std::env::var("MODULE_ENGINE_CAPTURE_MATERIAL").as_deref() {
                     Ok("before") => Some(MaterialCapture::Before),
-                    Ok("open" | "edit" | "apply") => Some(MaterialCapture::Tile),
+                    Ok("open" | "edit" | "apply" | "transition") => Some(MaterialCapture::Tile),
                     _ => None,
                 }
             } else {
@@ -206,7 +207,7 @@ impl Workflow {
             #[cfg(feature = "verification")]
             capture_roughness_edit: matches!(
                 std::env::var("MODULE_ENGINE_CAPTURE_MATERIAL").as_deref(),
-                Ok("edit" | "apply")
+                Ok("edit" | "apply" | "transition")
             ),
             #[cfg(feature = "verification")]
             capture_roughness_apply: std::env::var("MODULE_ENGINE_CAPTURE_MATERIAL").as_deref()
@@ -1848,6 +1849,7 @@ impl Editor {
                         .capture_material_details()
                         .is_some_and(|details| details.preview_ready)
             }
+            Some(MaterialCapture::Transitioned) => true,
             Some(MaterialCapture::Before) => self.assets.capture_material_target().is_some(),
             Some(MaterialCapture::Opened) => {
                 if let Some(details) = self.assets.capture_material_details()
@@ -1881,6 +1883,24 @@ impl Editor {
                     "Material Details diagnostic: dragged Roughness {original} -> {}, sphere ready",
                     details.value
                 );
+                if std::env::var("MODULE_ENGINE_CAPTURE_MATERIAL").as_deref() == Ok("transition") {
+eprintln!(
+                        "Material draft transition: before value={} unsaved={}",
+                        details.value,
+                        self.has_unsaved_work()
+                    );
+                    // The drag uses real egui pointer events. This invokes the same
+                    // command handler as Recent/Open, inside the live native window.
+                    self.request_action(Action::OpenPath(PathBuf::from(&self.path)), ctx);
+eprintln!(
+                        "Material draft transition: after guard={} details={} unsaved={}",
+                        self.workflow.guard.is_some(),
+                        self.assets.capture_material_details().is_some(),
+                        self.has_unsaved_work()
+                    );
+                    self.workflow.capture_material = Some(MaterialCapture::Transitioned);
+                    return false;
+                }
                 if self.workflow.capture_roughness_apply {
                     if let Some(rect) = details.apply {
                         self.workflow.capture_material =
