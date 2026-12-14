@@ -102,6 +102,8 @@ Before Open, Recent, New, Exit, Check Project, or export, the editor checks auth
 - **Don't save**, or **Use saved version** for checking and export, continues without writing current edits. Checking and export use the on-disk project version; current edits remain open in memory.
 - **Cancel** keeps the current work open and cancels the transition or build.
 
+Material Details reports every pending material draft, including drafts in hidden Assets panes and drafts for other selections. Open, Recent, New, Exit, Save/Save As, Play, Check and export require explicit Apply or Discard. The unsaved dialog and operation report offer **Discard material draft** for each material. Cancel preserves all drafts. Applying one material leaves other material drafts in memory; if the authored document also has unsaved changes, its existing Save and continue/Cancel decision remains required. A failed Apply or write keeps the draft.
+
 Stateful module tools also report pending local drafts. They require explicit
 Apply or Discard before Save/Save As, Check/export, Play or a project transition;
 Don't save and Use saved version cannot bypass them. The guard and operation

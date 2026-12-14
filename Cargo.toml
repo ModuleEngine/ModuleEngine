@@ -163,6 +163,7 @@ module-engine-editor = [
     "src/layout.rs",
     "src/main.rs",
     "src/material_asset_ui.rs",
+    "src/material_draft_capture.rs",
     "src/material_khronos_sha256.txt",
     "src/material_verification.rs",
     "src/native_dialogs.rs",

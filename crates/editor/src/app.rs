@@ -1420,6 +1420,10 @@ impl Editor {
                 return false;
             }
         };
+        self.save_candidate(candidate)
+    }
+
+    fn save_candidate(&mut self, candidate: GraphDocument) -> bool {
         let result = self
             .source_files
             .as_ref()
