@@ -2487,6 +2487,24 @@ pub(crate) mod workflow_tests {
             );
             (Self { owner, root, path }, editor)
         }
+        /// Publish a sibling input with the same explicit Full binding, independent of CWD.
+        pub(crate) fn bound_document(&self, name: &str, document: &GraphDocument) -> PathBuf {
+            assert!(name.ends_with(".json") && !name.contains(['/', '\\', ':']));
+            let path = self.root.join(name);
+            assert!(!path.exists());
+            project::save(&path, document).unwrap();
+            let source = crate::distribution::project_binding_path(&self.path).unwrap();
+            let binding = crate::distribution::project_binding_path(&path).unwrap();
+            fs::copy(&source, &binding).unwrap();
+            assert_eq!(fs::read(&source).unwrap(), fs::read(&binding).unwrap());
+            let opened = project::open(&path).unwrap();
+            assert_eq!(&opened, document);
+            let context = crate::distribution::detect(&path, &opened, None).unwrap();
+            assert!(context.can_author_engine());
+            assert_eq!(context.package_root, self.owner.join("engine"));
+            path
+        }
+
         /// A stock authored Empty project, with its published source generation accepted.
         /// Graph-only fixtures deliberately remain available to the existing decoder tests.
         pub(crate) fn empty_game() -> (Self, Editor) {
@@ -4341,10 +4359,8 @@ pub(crate) mod workflow_tests {
             let ours = editor.document.clone();
             let mut theirs = ours.clone();
             theirs.name = "Contributor name".into();
-            let base = fixture.root.join("merge-base.json");
-            let other = fixture.root.join("merge-theirs.json");
-            project::save(&base, &ours).unwrap();
-            project::save(&other, &theirs).unwrap();
+            let base = fixture.bound_document("merge-base.json", &ours);
+            let other = fixture.bound_document("merge-theirs.json", &theirs);
             editor.merge_base = base.to_string_lossy().into_owned();
             editor.merge_theirs = other.to_string_lossy().into_owned();
             editor.prepare_merge().unwrap();
