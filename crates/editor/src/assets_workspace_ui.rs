@@ -160,8 +160,16 @@ impl AssetsWorkbench {
 
     #[cfg(test)]
     pub(super) fn test_material_details(&mut self, root: &Path) -> &mut MaterialDetails {
+        self.test_material_details_for_pane(root, 1)
+    }
+    #[cfg(test)]
+    pub(super) fn test_material_details_for_pane(
+        &mut self,
+        root: &Path,
+        pane: u64,
+    ) -> &mut MaterialDetails {
         self.materials
-            .entry(("test".into(), 1))
+            .entry(("test".into(), pane))
             .or_insert_with(|| MaterialDetails::new(root, root))
     }
 
