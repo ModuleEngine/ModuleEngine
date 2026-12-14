@@ -176,8 +176,9 @@
     "render": "window",
     "artifacts": ["full/ModuleEngine.exe", "material-binaries.json", "draft-report.json", "material-details/edit.png", "material-details/transition.png"],
     "steps": [
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "material_drafts_", "--", "--nocapture", "--test-threads=1"],
       ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification"],
-      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/stabilize-material-drafts.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/khronos/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea"]
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/stabilize-material-drafts.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/khronos/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "-ExpectProtected"]
     ]
   },
   "r56-material-details": {

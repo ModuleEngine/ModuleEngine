@@ -53,6 +53,50 @@ impl MaterialDetails {
         self.root == root && self.backend == backend
     }
 
+    pub(crate) fn has_drafts(&self) -> bool {
+        self.drafts.values().any(MaterialDraft::dirty)
+    }
+
+    pub(crate) fn pending_drafts(&self) -> Vec<(String, String)> {
+        self.drafts
+            .iter()
+            .filter(|(_, draft)| draft.dirty())
+            .map(|(id, draft)| (id.clone(), draft.path.clone()))
+            .collect()
+    }
+
+    pub(crate) fn discard_draft(&mut self, id: &str) {
+        self.drafts.remove(id);
+        if self.active.as_deref() == Some(id) {
+            self.preview = None;
+            self.load_error = None;
+        }
+    }
+
+    pub(crate) fn finish_applies(&mut self, document: &GraphDocument) {
+        for (id, draft) in &mut self.drafts {
+            draft.finish_apply(
+                document.asset_manifest["assets"][id]["sha256"].as_str(),
+                false,
+            );
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_edit(&mut self, document: &GraphDocument, id: &str, roughness: f64) {
+        let draft = self
+            .drafts
+            .entry(id.into())
+            .or_insert_with(|| MaterialDraft::open(&self.root, document, id).unwrap());
+        draft.value["roughness"] = json!(roughness);
+        self.active = Some(id.into());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_apply(&mut self, id: &str) -> BrowserAction {
+        self.drafts.get_mut(id).unwrap().apply(id)
+    }
+
     pub(crate) fn hide(&mut self) {
         if let Some(id) = self.active.take()
             && self.drafts.get(&id).is_some_and(|draft| !draft.dirty())
@@ -217,6 +261,7 @@ fn trace_capture(ctx: &egui::Context, status: String) {
 }
 
 struct MaterialDraft {
+    path: String,
     hash: String,
     original: Value,
     value: Value,
@@ -243,6 +288,7 @@ impl MaterialDraft {
         MaterialAsset::parse(&bytes)?;
         let value: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         Ok(Self {
+            path: entry.path.clone(),
             hash: entry.sha256.clone(),
             original: value.clone(),
             value,
@@ -274,6 +320,7 @@ impl MaterialDraft {
                     .clicked()
             {
                 self.value = self.original.clone();
+                self.pending = None;
             }
             (apply, action)
         })

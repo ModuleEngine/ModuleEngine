@@ -96,6 +96,56 @@ pub struct AssetsWorkbench {
     materials: BTreeMap<(String, u64), MaterialDetails>,
 }
 impl AssetsWorkbench {
+    pub(super) fn has_material_drafts(&self) -> bool {
+        self.materials.values().any(MaterialDetails::has_drafts)
+    }
+
+    pub(super) fn material_draft_labels(&self) -> Vec<String> {
+        self.materials
+            .values()
+            .flat_map(|details| details.pending_drafts().into_iter().map(|(_, path)| path))
+            .collect()
+    }
+
+    pub(super) fn finish_material_applies(&mut self, document: &GraphDocument) {
+        for details in self.materials.values_mut() {
+            details.finish_applies(document);
+        }
+    }
+
+    pub(super) fn material_draft_resolutions_ui(&mut self, ui: &mut egui::Ui) {
+        let pending = self
+            .materials
+            .iter()
+            .flat_map(|(pane, details)| {
+                details
+                    .pending_drafts()
+                    .into_iter()
+                    .map(move |(id, path)| (pane.clone(), id, path))
+            })
+            .collect::<Vec<_>>();
+        if !pending.is_empty() {
+            ui.label("Material drafts need Apply in Assets or explicit Discard. Other material drafts stay in memory when one material is applied.");
+        }
+        for (pane, id, path) in pending {
+            ui.push_id(("material-draft", &pane, &id), |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(path);
+                    if ui.button("Discard material draft").clicked() {
+                        self.materials.get_mut(&pane).unwrap().discard_draft(&id);
+                    }
+                });
+            });
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_material_details(&mut self, root: &Path) -> &mut MaterialDetails {
+        self.materials
+            .entry(("test".into(), 1))
+            .or_insert_with(|| MaterialDetails::new(root, root))
+    }
+
     #[cfg(feature = "verification")]
     pub(super) fn capture_material_target(&self) -> Option<egui::Rect> {
         if self.scan.is_some() {
