@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn merge_revision_rejects_edits_and_reverted_revisions_before_history_flush() {
-        let (fixture, mut editor) = Fixture::new(false);
+        let (fixture, mut editor) = Fixture::empty_game();
         prepare(&mut editor, &fixture.root, false);
         let ours = editor.document.clone();
         editor.document.name = "New author work".into();
@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn merge_revision_rejects_an_in_frame_edit_without_revision_notification() {
-        let (fixture, mut editor) = Fixture::new(false);
+        let (fixture, mut editor) = Fixture::empty_game();
         prepare(&mut editor, &fixture.root, false);
         editor.document.name = "Unflushed widget change".into();
         rejection_preserves(&mut editor);
@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn merge_revision_rejects_open_of_identical_compatible_copy() {
-        let (fixture, mut editor) = Fixture::new(false);
+        let (fixture, mut editor) = Fixture::empty_game();
         prepare(&mut editor, &fixture.root, false);
         let b = fixture.root.join("b.json");
         let saved = crate::workspace_files::save_as(
@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn merge_revision_failed_open_and_unchanged_save_keep_current_candidate() {
-        let (fixture, mut editor) = Fixture::new(false);
+        let (fixture, mut editor) = Fixture::empty_game();
         prepare(&mut editor, &fixture.root, false);
         let ours = editor.document.clone();
         let revision = editor.document_revision;
@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn merge_revision_failed_prepare_removes_previous_candidate_without_history_change() {
-        let (fixture, mut editor) = Fixture::new(false);
+        let (fixture, mut editor) = Fixture::empty_game();
         prepare(&mut editor, &fixture.root, false);
         let document = editor.document.clone();
         let history = editor.history.current_id();
@@ -185,7 +185,7 @@ mod tests {
 
     #[test]
     fn merge_revision_conflict_resolution_applies_once_and_undo_restores_ours() {
-        let (fixture, mut editor) = Fixture::new(false);
+        let (fixture, mut editor) = Fixture::empty_game();
         prepare(&mut editor, &fixture.root, true);
         let ours = editor.document.clone();
         assert!(!editor.merge_result.as_ref().unwrap().result.is_resolved());

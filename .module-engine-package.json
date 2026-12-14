@@ -93,7 +93,7 @@
     "crates/editor/src/dock.rs": "2f9f386261277f3fc75d6c0b815fb36bb392663bb75319558ce97de95454cb7a",
     "crates/editor/src/editor_benchmark.rs": "4d2471b6691556b936b841f7da2f995d20438fe8b02d4118f17a9999279e9b2d",
     "crates/editor/src/editor_ui.rs": "3b1a918c5945a20b702919e915bb3b1db24134a44076e4a344374a99d4e675a9",
-    "crates/editor/src/editor_workflow.rs": "e5bfb8880ba5177976b4a66b0a8574ead4be3a044be220564cec4f04f8067f44",
+    "crates/editor/src/editor_workflow.rs": "663d1637085fcd8cd463a7920ae13868a0c02a27af598455fc5b1b8efaff8468",
     "crates/editor/src/engine_overview.rs": "6f566198f89c08b6c4d4c5530e4e010bd95f4f01baf85adb82c2ec536038386c",
     "crates/editor/src/engine_profile_verification.rs": "80e0385dfa9ef7f9777ffa4bcc671734c5d8f80c76776e9d39003d9fca409749",
     "crates/editor/src/engine_profiles.rs": "62532fe8de9972110ccdba43123ba717a565921ee67774af356d5b53f9584733",
@@ -446,7 +446,7 @@
     "crates/vendor/rfd/src/oneshot.rs": "f67e6ad78652d8edb0596975196bcd0293986a83cabed2420b11c39f92195cd9",
     "engine-sdk.json": "4bd64f5cc1a61f4528836c46f1c2fca9864e27a0a9ff56e67b9c6f374ebf40f7",
     "crates/editor/src/merge_capture.rs": "da4b894cd80d216ecb10b9939db5513f8a6cd404113f1a85234b0423978c79a8",
-    "crates/editor/src/merge_workflow.rs": "a33dc159eab7edc7c50ff3d5a3bf44f51de5f2b96fcd6b0a9027efa19e59febd"
+    "crates/editor/src/merge_workflow.rs": "58abfa10a10e9b6e9bfffd3d5e03c1ae7814d9f19ee4c24acbf15379cf2dc678"
   },
   "module_sources": {
     "clock.time": [
