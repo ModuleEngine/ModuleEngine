@@ -222,7 +222,8 @@ impl MergeCapture {
                     command: true,
                     ..Default::default()
                 };
-                input.modifiers = modifiers;
+                input.focused = true;
+                input.events.push(egui::Event::ModifiersChanged(modifiers));
                 for pressed in [true, false] {
                     input.events.push(egui::Event::Key {
                         key: egui::Key::Z,
@@ -236,6 +237,9 @@ impl MergeCapture {
                 self.phase = Phase::ObserveUndo;
             }
             Phase::ObserveUndo => {
+                input
+                    .events
+                    .push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
                 self.report["undo_restored_ours"] =
                     serde_json::json!(self.before.as_ref() == Some(&editor.document));
                 self.write_document("after-undo.json", &editor.document)?;
