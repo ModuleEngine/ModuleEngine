@@ -1349,26 +1349,38 @@ struct ProcessOutput {
     cargo: Option<cargo_build::BuildOutput>,
 }
 
+// Measured once after process exit, shared by both readers. This is unrelated
+// to the deadline for a gameplay request on a persistent worker.
+const PIPE_DRAIN_LIMIT: Duration = Duration::from_secs(1);
+
 struct PipeOutput {
     bytes: Vec<u8>,
     truncated: bool,
-    cargo: Option<cargo_build::BuildOutput>,
+    cargo: Option<cargo_build::Collector>,
 }
+
+type PipeReader = mpsc::Receiver<std::io::Result<PipeOutput>>;
 
 fn read_pipe(
     mut pipe: impl Read + Send + 'static,
     selector: Option<cargo_build::Selector>,
-) -> mpsc::Receiver<PipeOutput> {
+) -> PipeReader {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
         let mut result = Vec::new();
         let mut truncated = false;
         let mut cargo = selector.map(cargo_build::Collector::new);
         let mut buffer = [0_u8; 8192];
-        while let Ok(count) = pipe.read(&mut buffer) {
-            if count == 0 {
-                break;
-            }
+        loop {
+            let count = match pipe.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(count) => count,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    let _ = sender.send(Err(error));
+                    return;
+                }
+            };
             let take = count.min(MAX_PACKET.saturating_sub(result.len()));
             result.extend_from_slice(&buffer[..take]);
             truncated |= take < count;
@@ -1376,13 +1388,76 @@ fn read_pipe(
                 cargo.feed(&buffer[..count]);
             }
         }
-        let _ = sender.send(PipeOutput {
+        drop(pipe);
+        // EOF must be observable before any dependency file lookups.
+        let _ = sender.send(Ok(PipeOutput {
             bytes: result,
             truncated,
-            cargo: cargo.map(cargo_build::Collector::finish),
-        });
+            cargo,
+        }));
     });
     receiver
+}
+
+fn wait_for_capture<T>(
+    receiver: mpsc::Receiver<T>,
+    start: Instant,
+    limit: Duration,
+    cancelled: &AtomicBool,
+    phase: &str,
+    operation: &str,
+) -> Result<T, ScriptError> {
+    loop {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(ScriptError::Worker("compilation cancelled".into()));
+        }
+        // With no time left, still accept an already queued result.
+        let remaining = limit.saturating_sub(start.elapsed());
+        match receiver.recv_timeout(remaining.min(Duration::from_millis(10))) {
+            Ok(result) => return Ok(result),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(ScriptError::Worker(format!(
+                    "{phase}: {operation} disconnected without a result"
+                )));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) if start.elapsed() >= limit => {
+                return Err(ScriptError::Worker(format!(
+                    "{phase}: timed out waiting for {operation} ({} ms budget)",
+                    limit.as_millis()
+                )));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+fn collect_pipes(
+    stdout: PipeReader,
+    stderr: PipeReader,
+    phase: &str,
+    cancelled: &AtomicBool,
+) -> (
+    Result<PipeOutput, ScriptError>,
+    Result<PipeOutput, ScriptError>,
+) {
+    let exited = Instant::now();
+    let collect = |receiver: PipeReader, stream: &str| {
+        let output =
+            wait_for_capture(receiver, exited, PIPE_DRAIN_LIMIT, cancelled, phase, stream)?
+                .map_err(|error| {
+                    ScriptError::Worker(format!("{phase}: {stream} failed: {error}"))
+                })?;
+        if output.truncated && output.cargo.is_none() {
+            return Err(ScriptError::Packet(format!(
+                "{phase}: {stream} exceeds 1 MiB"
+            )));
+        }
+        Ok(output)
+    };
+    (
+        collect(stdout, "stdout reader"),
+        collect(stderr, "stderr reader"),
+    )
 }
 
 fn run_bounded(
@@ -1437,26 +1512,30 @@ fn run_bounded_capture(
             None => thread::sleep(Duration::from_millis(2)),
         }
     };
-    let collect = |receiver: mpsc::Receiver<PipeOutput>| -> Result<PipeOutput, ScriptError> {
-        let output = receiver
-            .recv_timeout(Duration::from_millis(150))
-            .map_err(|_| ScriptError::Worker("worker left an output pipe open".into()))?;
-        if output.truncated && output.cargo.is_none() {
-            return Err(ScriptError::Packet("worker output exceeds 1 MiB".into()));
-        }
-        Ok(output)
-    };
-    let stdout = collect(stdout);
-    let stderr = collect(stderr);
-    let mut cargo = None;
+    let phase = log.map_or("Custom build command", |(_, phase)| phase);
+    // After a forced stop drain any partial product records for cleanup.
+    // The original cancellation or process timeout takes precedence.
+    let drain_after_stop = AtomicBool::new(false);
+    let (stdout, stderr) = collect_pipes(
+        stdout,
+        stderr,
+        phase,
+        if status.is_err() {
+            &drain_after_stop
+        } else {
+            cancelled
+        },
+    );
+    drop(process);
+    let mut collector = None;
     let stdout = stdout.map(|output| {
-        cargo = output.cargo;
+        collector = output.cargo;
         String::from_utf8_lossy(&output.bytes).into_owned()
     });
     let stderr = stderr.map(|output| String::from_utf8_lossy(&output.bytes).into_owned());
     if let Some((artifacts, phase)) = log {
-        if let Some(cargo) = &cargo {
-            artifacts.register_products(&cargo.products);
+        if let Some(cargo) = &mut collector {
+            artifacts.register_products(cargo.end_messages());
         }
         artifacts.log(
             phase,
@@ -1474,8 +1553,39 @@ fn run_bounded_capture(
         success: status?.success(),
         stdout: stdout?,
         stderr: stderr?,
-        cargo,
+        cargo: collector
+            .map(|cargo| finish_cargo(cargo, start, timeout, cancelled, phase))
+            .transpose()?,
     })
+}
+
+fn finish_cargo(
+    collector: cargo_build::Collector,
+    start: Instant,
+    timeout: Duration,
+    cancelled: &AtomicBool,
+    phase: &str,
+) -> Result<cargo_build::BuildOutput, ScriptError> {
+    // Looking up dependency files belongs to the original build budget.
+    // The job owns only the parsed messages and never publishes a candidate.
+    if cancelled.load(Ordering::Acquire) {
+        return Err(ScriptError::Worker("compilation cancelled".into()));
+    }
+    if start.elapsed() >= timeout {
+        return Err(ScriptError::Worker(format!(
+            "{phase}: build timeout before Cargo finalization ({} ms budget)",
+            timeout.as_millis()
+        )));
+    }
+    let (result, _lease) = spawn_job(move |_| collector.finish());
+    wait_for_capture(
+        result,
+        start,
+        timeout,
+        cancelled,
+        phase,
+        "Cargo finalization",
+    )
 }
 
 #[derive(Debug)]
@@ -1741,6 +1851,158 @@ mod tests {
     use super::*;
     use module_engine_core::{EcsWorld, ObjectsWorld, RenderOverrides, WorldProvider};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn cargo_dependency_lookup_starts_after_both_readers_finish() {
+        let files = TestArtifactGuard::new(&std::env::temp_dir(), "module-cargo-eof").unwrap();
+        let manifest = files.path().join("Cargo.toml");
+        fs::write(&manifest, "worker manifest").unwrap();
+        let selector = cargo_build::Selector::from_metadata(
+            &serde_json::json!({
+                "resolve": {"root":"id"},
+                "packages":[{"id":"id","name":"worker","manifest_path":manifest}]
+            })
+            .to_string(),
+            &manifest,
+            "worker",
+        )
+        .unwrap();
+        let product = files.path().join("worker.exe");
+        let message = serde_json::json!({
+            "reason":"compiler-artifact","package_id":"id","manifest_path":manifest,
+            "target":{"name":"worker","kind":["bin"]},"profile":{"test":false},
+            "executable":product,"filenames":[product]
+        });
+        let bytes = message.to_string(); // No trailing newline.
+        let cancelled = AtomicBool::new(false);
+        let start = Instant::now();
+        let (stdout, stderr) = collect_pipes(
+            read_pipe(std::io::Cursor::new(bytes), Some(selector)),
+            read_pipe(std::io::empty(), None),
+            "Cargo fixture",
+            &cancelled,
+        );
+        stderr.unwrap();
+        let mut collector = stdout.unwrap().cargo.unwrap();
+        assert!(collector.end_messages().contains(&product));
+        // This file did not exist at EOF. A reader doing the lookup itself
+        // would miss it, regardless of disk speed or scheduler noise.
+        let dep = product.with_extension("d");
+        fs::write(&dep, "worker.exe: main.rs").unwrap();
+        let build = finish_cargo(
+            collector,
+            start,
+            Duration::from_secs(10),
+            &cancelled,
+            "Cargo fixture",
+        )
+        .unwrap();
+        assert_eq!(build.root_dep_info, [dep]);
+    }
+
+    #[test]
+    fn capture_errors_identify_the_stage_and_preserve_cancellation() {
+        let cancelled = AtomicBool::new(false);
+        let (out, stdout) = mpsc::channel();
+        let (err, stderr) = mpsc::channel();
+        out.send(Err(std::io::Error::other("fixture failure")))
+            .unwrap();
+        drop(err);
+        let (stdout, stderr) = collect_pipes(stdout, stderr, "Cargo metadata", &cancelled);
+        assert!(
+            matches!(stdout, Err(ScriptError::Worker(s)) if s.contains("Cargo metadata: stdout reader failed: fixture failure"))
+        );
+        assert!(
+            matches!(stderr, Err(ScriptError::Worker(s)) if s.contains("Cargo metadata: stderr reader disconnected"))
+        );
+
+        let wait = |limit| {
+            let (_sender, receiver) = mpsc::channel::<()>();
+            wait_for_capture(
+                receiver,
+                Instant::now(),
+                limit,
+                &cancelled,
+                "Cargo build",
+                "Cargo finalization",
+            )
+        };
+        assert!(
+            matches!(wait(Duration::ZERO), Err(ScriptError::Worker(s)) if s.contains("Cargo build: timed out waiting for Cargo finalization"))
+        );
+        cancelled.store(true, Ordering::Release);
+        assert!(
+            matches!(wait(Duration::ZERO), Err(ScriptError::Worker(s)) if s == "compilation cancelled")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_pipe_owner_control() {
+        use std::os::windows::{fs::OpenOptionsExt, process::CommandExt};
+        const ROOT: &str = "MODULE_ENGINE_PIPE_OWNER";
+        const WRITER: &str = "MODULE_ENGINE_PIPE_WRITER";
+        let command = || {
+            let mut child = Command::new(std::env::current_exe().unwrap());
+            child.args([
+                "--exact",
+                "tests::windows_pipe_owner_control",
+                "--nocapture",
+            ]);
+            child
+        };
+        if let Some(marker) = std::env::var_os(WRITER) {
+            // Hold both inherited pipes and an exclusive witness until killed.
+            let _witness = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .share_mode(0)
+                .open(&marker)
+                .unwrap();
+            thread::sleep(Duration::from_secs(5));
+            fs::write(PathBuf::from(marker).with_extension("survived"), b"late").unwrap();
+            return;
+        }
+        if let Some(marker) = std::env::var_os(ROOT) {
+            // Wait until the root is assigned to the job before spawning.
+            std::io::stdin().read_exact(&mut [0]).unwrap();
+            #[allow(clippy::zombie_processes)]
+            let _writer = command()
+                .env_remove(ROOT)
+                .env(WRITER, &marker)
+                .creation_flags(0x08000000)
+                .spawn()
+                .unwrap();
+            let start = Instant::now();
+            while !std::path::Path::new(&marker).exists() {
+                assert!(start.elapsed() < Duration::from_secs(5));
+                thread::sleep(Duration::from_millis(2));
+            }
+            return;
+        }
+        let files = TestArtifactGuard::new(&std::env::temp_dir(), "module-pipe-owner").unwrap();
+        let marker = files.path().join("writer");
+        let mut root = command();
+        root.env(ROOT, &marker);
+        let start = Instant::now();
+        let result = run_bounded(
+            root,
+            vec![1],
+            Duration::from_secs(10),
+            &AtomicBool::new(false),
+            None,
+        );
+        eprintln!(
+            "Held writer, elapsed {:?}, error {:?}",
+            start.elapsed(),
+            result.as_ref().err()
+        );
+        assert!(
+            matches!(result, Err(ScriptError::Worker(s)) if s.contains("timed out waiting for stdout reader (1000 ms budget)"))
+        );
+        fs::File::open(&marker).expect("job cleanup must release the writer's exclusive handle");
+        assert!(!marker.with_extension("survived").exists());
+    }
 
     #[test]
     fn cargo_stream_capture_drains_large_output_and_cancellation_retires_owned_products() {
