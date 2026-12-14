@@ -1358,17 +1358,37 @@ struct PipeOutput {
 fn read_pipe(
     mut pipe: impl Read + Send + 'static,
     selector: Option<cargo_build::Selector>,
+    pid: u32,
+    label: &'static str,
 ) -> mpsc::Receiver<PipeOutput> {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
+        let trace = std::env::var_os("MODULE_ENGINE_PIPE_TRACE").is_some();
+        let trace_start = Instant::now();
+        let tid = thread::current().id();
+        if trace {
+            eprintln!("PIPE reader-start pid={pid} {label} {tid:?}");
+        }
         let mut result = Vec::new();
         let mut truncated = false;
         let mut cargo = selector.map(cargo_build::Collector::new);
         let mut buffer = [0_u8; 8192];
-        while let Ok(count) = pipe.read(&mut buffer) {
-            if count == 0 {
-                break;
-            }
+        loop {
+            let count = match pipe.read(&mut buffer) {
+                Ok(0) => {
+                    if trace {
+                        eprintln!("PIPE eof pid={pid} {label} {tid:?}");
+                    }
+                    break;
+                }
+                Ok(count) => count,
+                Err(error) => {
+                    if trace {
+                        eprintln!("PIPE read-error pid={pid} {label} {tid:?} {error}");
+                    }
+                    break;
+                }
+            };
             let take = count.min(MAX_PACKET.saturating_sub(result.len()));
             result.extend_from_slice(&buffer[..take]);
             truncated |= take < count;
@@ -1376,11 +1396,34 @@ fn read_pipe(
                 cargo.feed(&buffer[..count]);
             }
         }
+        if trace {
+            eprintln!(
+                "PIPE read-ended pid={pid} {label} {tid:?} elapsed={:?} bytes={} cargo={}",
+                trace_start.elapsed(),
+                result.len(),
+                cargo.is_some()
+            );
+        }
+        let finish_start = Instant::now();
+        let cargo = cargo.map(cargo_build::Collector::finish);
+        if trace {
+            eprintln!(
+                "PIPE finish-done pid={pid} {label} {tid:?} elapsed={:?} finalize={:?}",
+                trace_start.elapsed(),
+                finish_start.elapsed()
+            );
+        }
         let _ = sender.send(PipeOutput {
             bytes: result,
             truncated,
-            cargo: cargo.map(cargo_build::Collector::finish),
+            cargo,
         });
+        if trace {
+            eprintln!(
+                "PIPE published pid={pid} {label} {tid:?} elapsed={:?}",
+                trace_start.elapsed()
+            );
+        }
     });
     receiver
 }
@@ -1410,10 +1453,19 @@ fn run_bounded_capture(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    let trace = std::env::var_os("MODULE_ENGINE_PIPE_TRACE").is_some();
+    if trace {
+        eprintln!(
+            "PIPE command {:?} {:?}",
+            command.get_program(),
+            command.get_args().collect::<Vec<_>>()
+        );
+    }
     let mut process = OwnedChild::spawn(&mut command)?;
     let child = &mut process;
-    let stdout = read_pipe(child.stdout.take().unwrap(), selector);
-    let stderr = read_pipe(child.stderr.take().unwrap(), None);
+    let pid = child.id();
+    let stdout = read_pipe(child.stdout.take().unwrap(), selector, pid, "stdout");
+    let stderr = read_pipe(child.stderr.take().unwrap(), None, pid, "stderr");
     let mut stdin = child.stdin.take().unwrap();
     // A worker stuck before reading input cannot block the caller in write_all.
     thread::spawn(move || {
@@ -1425,7 +1477,16 @@ fn run_bounded_capture(
             .try_wait()
             .map_err(|e| ScriptError::Worker(e.to_string()))?
         {
-            Some(status) => break Ok(status),
+            Some(status) => {
+                if trace {
+                    eprintln!(
+                        "PIPE child-exited pid={} elapsed={:?} status={status}",
+                        child.id(),
+                        start.elapsed()
+                    );
+                }
+                break Ok(status);
+            }
             None if start.elapsed() >= timeout || cancelled.load(Ordering::Acquire) => {
                 child.stop();
                 break Err(if cancelled.load(Ordering::Acquire) {
@@ -1440,7 +1501,16 @@ fn run_bounded_capture(
     let collect = |receiver: mpsc::Receiver<PipeOutput>| -> Result<PipeOutput, ScriptError> {
         let output = receiver
             .recv_timeout(Duration::from_millis(150))
-            .map_err(|_| ScriptError::Worker("worker left an output pipe open".into()))?;
+            .map_err(|error| {
+                if trace {
+                    eprintln!(
+                        "PIPE collect-failed pid={} elapsed={:?} error={error}",
+                        child.id(),
+                        start.elapsed()
+                    );
+                }
+                ScriptError::Worker("worker left an output pipe open".into())
+            })?;
         if output.truncated && output.cargo.is_none() {
             return Err(ScriptError::Packet("worker output exceeds 1 MiB".into()));
         }
