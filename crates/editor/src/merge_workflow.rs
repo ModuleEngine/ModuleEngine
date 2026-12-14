@@ -135,17 +135,14 @@ mod tests {
     fn merge_revision_rejects_open_of_identical_compatible_copy() {
         let (fixture, mut editor) = Fixture::empty_game();
         prepare(&mut editor, &fixture, false);
-        let b = fixture.root.join("b.json");
-        let saved = crate::workspace_files::save_as(
-            Path::new(&editor.path),
-            &b,
-            &editor.document,
-            editor.distribution.as_ref().unwrap(),
-        )
-        .unwrap();
         let ours = editor.document.clone();
+        let b = fixture.bound_document("b.json", &ours);
+        assert_eq!(
+            std::fs::read(&fixture.path).unwrap(),
+            std::fs::read(&b).unwrap()
+        );
         let engine = editor.distribution.as_ref().unwrap().package_root.clone();
-        assert!(editor.load_workflow(saved.path), "{}", editor.status);
+        assert!(editor.load_workflow(b), "{}", editor.status);
         assert_eq!(editor.distribution.as_ref().unwrap().package_root, engine);
         assert_eq!(editor.document, ours);
         rejection_preserves(&mut editor);

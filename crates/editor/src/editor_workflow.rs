@@ -4377,14 +4377,26 @@ pub(crate) mod workflow_tests {
             editor.dispatch_command(Command::SaveAs, &ctx);
             drain_file_job(&mut editor, &ctx);
             assert_eq!(fs::read(&fixture.path).unwrap(), source_bytes, "{mode}");
-            assert_eq!(editor.document, ours, "{mode}");
             if mode == "copy" {
                 assert_eq!(Path::new(&editor.path), destination.canonicalize().unwrap());
-                let current_history = editor.history.current_id();
+                let published = project::open(&destination).unwrap();
+                assert_eq!(editor.document, published);
+                // Save As publishes inline scenes as scene files; authored content stays exact.
+                assert_copy_candidate(&published, &ours);
+                let published_files = fixture_files(destination.parent().unwrap());
+                let current_history = (editor.history.current_id(), editor.history.entries().len());
                 assert!(editor.apply_prepared_merge().unwrap_err().contains("stale"));
-                assert_eq!(editor.history.current_id(), current_history);
-                assert_eq!(editor.document, ours);
+                assert_eq!(
+                    (editor.history.current_id(), editor.history.entries().len()),
+                    current_history
+                );
+                assert_eq!(editor.document, published);
+                assert_eq!(
+                    fixture_files(destination.parent().unwrap()),
+                    published_files
+                );
             } else {
+                assert_eq!(editor.document, ours, "{mode}");
                 assert_eq!(editor.document_revision, revision, "{mode}");
                 assert_eq!(editor.history.current_id(), history, "{mode}");
                 assert!(editor.merge_is_current(), "{mode}");
