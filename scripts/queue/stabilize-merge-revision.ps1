@@ -9,9 +9,9 @@ $built = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release/module-
 $editor = Join-Path $Artifacts 'MergeEditor.exe'
 Copy-Item -LiteralPath $built -Destination $editor
 $head = (git rev-parse HEAD).Trim()
-$mode = if (Select-String -LiteralPath 'crates/editor/src/panels.rs' -SimpleMatch 'merge_is_current' -Quiet) { 'fixed' } else { 'baseline' }
+$mode = 'fixed'
 $summary = @()
-foreach ($scenario in 'edit','open') {
+foreach ($scenario in 'edit','open','save-as','failed-open','failed-prepare','conflict') {
     $folder = Join-Path $Artifacts $scenario
     New-Item -ItemType Directory -Path $folder | Out-Null
     $a = Join-Path $folder 'a.json'
@@ -25,6 +25,12 @@ foreach ($scenario in 'edit','open') {
     $base | ConvertTo-Json -Depth 100 | Set-Content -Encoding utf8 (Join-Path $folder 'theirs.json')
     $base.name = 'B compatible copy'
     $base | ConvertTo-Json -Depth 100 | Set-Content -Encoding utf8 (Join-Path $folder 'b.json')
+    if ($scenario -eq 'conflict') {
+        $base.name = 'Our name'
+        $base | ConvertTo-Json -Depth 100 | Set-Content -Encoding utf8 $a
+    }
+    $inputFiles = @('a.json','base.json','theirs.json','b.json') | ForEach-Object { Join-Path $folder $_ }
+    $inputHashes = (Get-FileHash -LiteralPath $inputFiles).Hash -join ','
     $personal = Join-Path $folder 'personal'
     New-Item -ItemType Directory -Path $personal | Out-Null
     $info = [Diagnostics.ProcessStartInfo]::new($editor)
@@ -52,8 +58,17 @@ foreach ($scenario in 'edit','open') {
     } finally { $process.Dispose() }
     if (!(Test-Path -LiteralPath (Join-Path $folder 'after.png'))) { throw 'Native screenshot missing' }
     $report = Get-Content -Raw -LiteralPath (Join-Path $folder 'report.json') | ConvertFrom-Json
-    if ($mode -eq 'baseline' -and $report.document_preserved) { throw 'Baseline did not reproduce stale Merge' }
-    if ($mode -eq 'fixed' -and (!$report.document_preserved -or !$report.history_preserved)) { throw 'Stale Merge changed document/history' }
+    if (((Get-FileHash -LiteralPath $inputFiles).Hash -join ',') -cne $inputHashes) { throw 'Native Merge changed source JSON on disk' }
+    if (!$report.disk_preserved) { throw 'Apply changed current disk document' }
+    if ($scenario -in @('edit','open','save-as','failed-prepare')) {
+        if (!$report.document_preserved -or !$report.history_preserved) { throw 'Rejected Merge changed document/history' }
+        if ($scenario -eq 'failed-prepare') {
+            if ($report.prepared_result_present) { throw 'Failed Prepare retained prior candidate' }
+        } elseif ($report.status -notmatch 'Prepared merge is stale') { throw 'Stale Merge diagnostic missing' }
+    } else {
+        if ($report.document_preserved -or $report.history_preserved -or $report.name -cne 'Other contributor') { throw 'Current resolved Merge did not apply' }
+        if ($scenario -eq 'conflict' -and !$report.undo_restored_ours) { throw 'Native Ctrl+Z did not restore ours' }
+    }
     $summary += $report
 }
 @{ head=$head; mode=$mode; editor_sha256=(Get-FileHash -LiteralPath $editor).Hash.ToLowerInvariant(); scenarios=$summary } |

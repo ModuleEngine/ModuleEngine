@@ -4315,4 +4315,46 @@ pub(crate) mod workflow_tests {
         );
         assert_eq!(editor.document, original);
     }
+    #[test]
+    fn merge_revision_save_as_cancel_failure_and_success_use_normal_workflow() {
+        for mode in ["cancel", "failure", "copy"] {
+            let (fixture, mut editor) = Fixture::new(false);
+            let ours = editor.document.clone();
+            let mut theirs = ours.clone();
+            theirs.name = "Contributor name".into();
+            let base = fixture.root.join("merge-base.json");
+            let other = fixture.root.join("merge-theirs.json");
+            project::save(&base, &ours).unwrap();
+            project::save(&other, &theirs).unwrap();
+            editor.merge_base = base.to_string_lossy().into_owned();
+            editor.merge_theirs = other.to_string_lossy().into_owned();
+            editor.prepare_merge().unwrap();
+            let revision = editor.document_revision;
+            let history = editor.history.current_id();
+            let source_bytes = fs::read(&fixture.path).unwrap();
+            let destination = fixture.root.with_file_name("saved-as").join("project.json");
+            if mode == "failure" {
+                fs::create_dir_all(&destination).unwrap();
+            }
+            let path = destination.clone();
+            editor.workflow.picker_result = Some(Ok((mode != "cancel").then_some(path)));
+            let ctx = egui::Context::default();
+            editor.dispatch_command(Command::SaveAs, &ctx);
+            drain_file_job(&mut editor, &ctx);
+            assert_eq!(fs::read(&fixture.path).unwrap(), source_bytes, "{mode}");
+            assert_eq!(editor.document, ours, "{mode}");
+            if mode == "copy" {
+                assert_eq!(Path::new(&editor.path), destination.canonicalize().unwrap());
+                let current_history = editor.history.current_id();
+                assert!(editor.apply_prepared_merge().unwrap_err().contains("stale"));
+                assert_eq!(editor.history.current_id(), current_history);
+                assert_eq!(editor.document, ours);
+            } else {
+                assert_eq!(editor.document_revision, revision, "{mode}");
+                assert_eq!(editor.history.current_id(), history, "{mode}");
+                assert!(editor.merge_is_current(), "{mode}");
+                assert_eq!(Path::new(&editor.path), fixture.path);
+            }
+        }
+    }
 }

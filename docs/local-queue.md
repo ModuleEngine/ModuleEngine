@@ -60,6 +60,7 @@ Windows permissions as its daemon.
 | mf23-delivery-parity | gpu | Exports a textured settings sample as Player and Team on the reference and candidate revisions, compares paths and hashes, and builds the actual exported Team SDK. |
 | r5-materials | gpu | Offscreen run of the original Khronos helmets, BC7/BC5, and the saved Editor material in the exported Player. |
 | r56-material-details | gpu | Windows Editor checks the single-click route to Assets Details in wide and compact panes, changes Roughness through the control, and checks both draft isolation and Apply. Reopens the saved Khronos project and matches its Game capture against a standalone exported Player. |
+| stabilize-merge-revision | gpu | Native History/Merge pointer events check stale edits, Open, Save As, failed Open/Prepare, conflict resolution and keyboard Undo. Uses isolated empty projects, production transition callbacks and native PNG captures; OS pickers are not automated. |
 | r52-lighting | gpu | Offscreen S4 timestamps and captures with 256 point lights on the reference GPU. |
 | r53-shadows | gpu | Offscreen S4 timestamps and captures with cached and redrawn directional, point and spot shadows. |
 | mf06-renderer-baseline | gpu | Three sequential rounds of native S4, R5.2, R5.3 and standalone `gpu_benchmark`. Requires an unlocked desktop and retains the two Release executables, raw samples and renderer counters. |
