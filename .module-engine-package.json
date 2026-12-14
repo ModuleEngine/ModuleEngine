@@ -112,7 +112,7 @@
     "crates/editor/src/inspector_drafts.rs": "03659e627db19140068bae12cf777d63942069c13854b64478f85f40522217a5",
     "crates/editor/src/layout.rs": "e13d508a961064393937d9705e184b3af904b5919b3b6e7293ffd700092e0a87",
     "crates/editor/src/main.rs": "a23eb1bcbbe0912450da334b5e72ace2ad6476a535eea9e97a5a86872c169966",
-    "crates/editor/src/material_draft_capture.rs": "e8a642a0116af144146dd9a894864134e4c8b500e38198e94b1be6fc923d83f4",
+    "crates/editor/src/material_draft_capture.rs": "2ff23e564c7222a2cf60342e8d3fa0f649e26b90c6acf8d7875d500c9956542f",
     "crates/editor/src/material_asset_ui.rs": "10a7faff6d7bb512019956d2cb6c0514b2525bd02abc9ca55563ee86a15b2786",
     "crates/editor/src/material_khronos_sha256.txt": "67c3e30cfe2835bff1b2b834d1758915b2d443bbce1dad50a359b54d38ff327e",
     "crates/editor/src/material_preview.rs": "e2bddd7be759c65eaac187962ffec7df0ec6d42fa5a8f38a95afafb550907763",

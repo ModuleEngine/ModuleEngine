@@ -21,6 +21,8 @@ pub(super) struct MaterialMatrix {
 }
 impl MaterialMatrix {
     pub(super) fn from_env() -> Option<Self> {
+        std::env::var_os("MODULE_ENGINE_UI_SCREENSHOT_TO")?;
+        crate::ui_capture::diagnostic_personal_root().ok().flatten()?;
         let mode = std::env::var("MODULE_ENGINE_CAPTURE_MATERIAL").ok()?;
         let scenario = mode.strip_prefix("matrix-")?.to_owned();
         Some(Self {
