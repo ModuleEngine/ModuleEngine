@@ -1485,6 +1485,10 @@ fn run_bounded_capture(
                         start.elapsed()
                     );
                 }
+                #[cfg(windows)]
+                if trace {
+                    child.job.trace_members(child.id(), "root-exit");
+                }
                 break Ok(status);
             }
             None if start.elapsed() >= timeout || cancelled.load(Ordering::Acquire) => {
@@ -1508,6 +1512,10 @@ fn run_bounded_capture(
                         child.id(),
                         start.elapsed()
                     );
+                }
+                #[cfg(windows)]
+                if trace {
+                    child.job.trace_members(child.id(), "collect-failed");
                 }
                 ScriptError::Worker("worker left an output pipe open".into())
             })?;
@@ -1762,6 +1770,35 @@ impl WindowsJob {
         }
         Ok(job)
     }
+    fn trace_members(&self, root: u32, phase: &str) {
+        #[repr(C)]
+        struct ProcessList {
+            assigned: u32,
+            count: u32,
+            ids: [usize; 64],
+        }
+        let mut list = ProcessList {
+            assigned: 0,
+            count: 0,
+            ids: [0; 64],
+        };
+        // SAFETY: diagnostic-only query of this live owned job, fixed C ABI buffer.
+        let ok = unsafe {
+            QueryInformationJobObject(
+                self.0,
+                3,
+                (&mut list as *mut ProcessList).cast(),
+                std::mem::size_of::<ProcessList>() as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        eprintln!(
+            "PIPE job root={root} phase={phase} query={ok} assigned={} count={} ids={:?}",
+            list.assigned,
+            list.count,
+            &list.ids[..(list.count as usize).min(64)]
+        );
+    }
     fn terminate(&self) {
         #[repr(C)]
         #[derive(Default)]
@@ -1811,6 +1848,95 @@ mod tests {
     use super::*;
     use module_engine_core::{EcsWorld, ObjectsWorld, RenderOverrides, WorldProvider};
     use std::collections::BTreeMap;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_pipe_owner_control() {
+        use std::os::windows::process::CommandExt;
+        const CHILD: &str = "MODULE_ENGINE_PIPE_OWNER_CONTROL";
+        if let Some(directory) = std::env::var_os(CHILD) {
+            let directory = PathBuf::from(directory);
+            if std::env::var_os("MODULE_ENGINE_PIPE_OWNER_WRITER").is_some() {
+                unsafe extern "system" {
+                    fn GetStdHandle(which: u32) -> isize;
+                    fn GetFileType(handle: isize) -> u32;
+                }
+                // SAFETY: inspect our own inherited standard output without closing it.
+                let file_type = unsafe { GetFileType(GetStdHandle((-11_i32) as u32)) };
+                assert_eq!(
+                    file_type, 3,
+                    "control writer must own an actual Windows pipe"
+                );
+                fs::write(
+                    directory.join("writer.json"),
+                    serde_json::json!({"pid":std::process::id(),"stdout_file_type":file_type})
+                        .to_string(),
+                )
+                .unwrap();
+                println!(
+                    "CONTROL writer owns inherited pipe pid={}",
+                    std::process::id()
+                );
+                thread::sleep(Duration::from_secs(2));
+                fs::write(directory.join("completed"), "unexpected survivor").unwrap();
+                return;
+            }
+            // This root deliberately exits while its child still owns stdout.
+            #[allow(clippy::zombie_processes)]
+            let writer = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "tests::windows_pipe_owner_control",
+                    "--nocapture",
+                ])
+                .env(CHILD, &directory)
+                .env("MODULE_ENGINE_PIPE_OWNER_WRITER", "1")
+                .spawn()
+                .unwrap();
+            let start = Instant::now();
+            while !directory.join("writer.json").exists() {
+                assert!(start.elapsed() < Duration::from_secs(3));
+                thread::sleep(Duration::from_millis(2));
+            }
+            fs::write(
+                directory.join("root.json"),
+                serde_json::json!({"pid":std::process::id(),"writer_pid":writer.id()}).to_string(),
+            )
+            .unwrap();
+            return;
+        }
+        let artifacts =
+            TestArtifactGuard::new(&std::env::temp_dir(), "module-pipe-owner-control").unwrap();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "tests::windows_pipe_owner_control",
+                "--nocapture",
+            ])
+            .env(CHILD, artifacts.path());
+        let result = run_bounded(
+            command,
+            vec![],
+            Duration::from_secs(5),
+            &AtomicBool::new(false),
+            None,
+        );
+        let writer = fs::read_to_string(artifacts.path().join("writer.json")).unwrap();
+        let root = fs::read_to_string(artifacts.path().join("root.json")).unwrap();
+        eprintln!(
+            "CONTROL root={root} writer={writer} result={:?}",
+            result.as_ref().err()
+        );
+        assert!(
+            matches!(result, Err(ScriptError::Worker(error)) if error == "worker left an output pipe open")
+        );
+        thread::sleep(Duration::from_millis(2100));
+        assert!(
+            !artifacts.path().join("completed").exists(),
+            "owned writer survived job cleanup"
+        );
+    }
 
     #[test]
     fn cargo_stream_capture_drains_large_output_and_cancellation_retires_owned_products() {

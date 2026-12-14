@@ -613,5 +613,28 @@
         "{artifacts}"
       ]
     ]
+  },
+  "custom-pipe-controls": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "artifacts": [
+      "series.json",
+      "editor-test.exe",
+      "runtime-test.exe",
+      "owner-control.log"
+    ],
+    "steps": [
+      [
+        "pwsh",
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        "{tools}/custom-pipe-controls.ps1",
+        "-Artifacts",
+        "{artifacts}",
+        "-Nextest",
+        "E:/ModuleEngine-queue/tools/custom-pipe-nextest/cargo-nextest.exe"
+      ]
+    ]
   }
 }
