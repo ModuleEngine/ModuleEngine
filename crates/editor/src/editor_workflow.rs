@@ -331,7 +331,7 @@ impl Editor {
         self.remember_project();
         true
     }
-    fn load_workflow(&mut self, path: PathBuf) -> bool {
+    pub(super) fn load_workflow(&mut self, path: PathBuf) -> bool {
         let original_path = self.path.clone();
         self.path = path.to_string_lossy().into_owned();
         if !self.load() {
