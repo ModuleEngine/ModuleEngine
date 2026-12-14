@@ -169,6 +169,17 @@
       ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r5-materials.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/khronos/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea"]
     ]
   },
+  "stabilize-material-drafts": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "interactive": true,
+    "render": "window",
+    "artifacts": ["full/ModuleEngine.exe", "material-binaries.json", "draft-report.json", "material-details/edit.png", "material-details/transition.png"],
+    "steps": [
+      ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/stabilize-material-drafts.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/khronos/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea"]
+    ]
+  },
   "r56-material-details": {
     "group": "gpu",
     "timeout_seconds": 7200,
