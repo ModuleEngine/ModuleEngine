@@ -21,6 +21,10 @@ use std::{
 #[path = "material_verification.rs"]
 pub(crate) mod material_verification;
 
+#[cfg(feature = "verification")]
+#[path = "material_draft_capture.rs"]
+mod material_draft_capture;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     NewEmpty,
@@ -90,6 +94,7 @@ struct Job {
     title: String,
     started: Instant,
     receiver: mpsc::Receiver<Result<Outcome, String>>,
+    material_apply: Option<(String, String)>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -140,6 +145,8 @@ pub struct Workflow {
     capture_roughness_edit: bool,
     #[cfg(feature = "verification")]
     capture_roughness_apply: bool,
+    #[cfg(feature = "verification")]
+    material_matrix: Option<material_draft_capture::MaterialMatrix>,
     asset_history: BTreeMap<u64, AssetOperationRecord>,
     #[cfg(test)]
     picker_result: Option<Result<Option<PathBuf>, String>>,
@@ -166,6 +173,7 @@ enum MaterialCapture {
     CheckFileMenu,
     CloseFileMenu,
     Settled,
+    Transitioned,
 }
 
 impl Workflow {
@@ -197,7 +205,8 @@ impl Workflow {
             capture_material: if std::env::var_os("MODULE_ENGINE_UI_SCREENSHOT_TO").is_some() {
                 match std::env::var("MODULE_ENGINE_CAPTURE_MATERIAL").as_deref() {
                     Ok("before") => Some(MaterialCapture::Before),
-                    Ok("open" | "edit" | "apply") => Some(MaterialCapture::Tile),
+                    Ok("open" | "edit" | "apply" | "transition") => Some(MaterialCapture::Tile),
+                    Ok(mode) if mode.starts_with("matrix-") => Some(MaterialCapture::Tile),
                     _ => None,
                 }
             } else {
@@ -206,11 +215,14 @@ impl Workflow {
             #[cfg(feature = "verification")]
             capture_roughness_edit: matches!(
                 std::env::var("MODULE_ENGINE_CAPTURE_MATERIAL").as_deref(),
-                Ok("edit" | "apply")
-            ),
+                Ok("edit" | "apply" | "transition")
+            ) || std::env::var("MODULE_ENGINE_CAPTURE_MATERIAL")
+                .is_ok_and(|mode| mode.starts_with("matrix-")),
             #[cfg(feature = "verification")]
             capture_roughness_apply: std::env::var("MODULE_ENGINE_CAPTURE_MATERIAL").as_deref()
                 == Ok("apply"),
+            #[cfg(feature = "verification")]
+            material_matrix: material_draft_capture::MaterialMatrix::from_env(),
             asset_history: BTreeMap::new(),
             #[cfg(test)]
             picker_result: None,
@@ -293,8 +305,11 @@ impl Editor {
         }
     }
     pub(super) fn has_unsaved_work(&self) -> bool {
+        self.assets.has_material_drafts() || self.has_non_material_unsaved_work()
+    }
+    fn has_non_material_unsaved_work(&self) -> bool {
         self.json_dirty
-            || self.has_module_tool_drafts()
+            || self.has_non_material_tool_drafts()
             || self.game_workbench.has_inspector_drafts()
             || self.game_workbench.has_graph_draft()
             || self.document != self.workflow.saved
@@ -306,6 +321,12 @@ impl Editor {
     /// boundary. A cancelled picker or failed publication must retain the draft.
     pub(super) fn file_operation_candidate(&self) -> Result<GraphDocument, String> {
         self.require_resolved_module_tools("saving")?;
+        self.candidate_preserving_material_drafts()
+    }
+    /// Only explicit Material Apply may save accepted author data while other
+    /// material drafts remain local. This never serializes those drafts.
+    fn candidate_preserving_material_drafts(&self) -> Result<GraphDocument, String> {
+        self.require_resolved_non_material_tools("saving")?;
         if self.game_workbench.has_graph_draft() {
             return Err("Apply or discard the Gameplay Systems draft before saving. It is not included in the saved project.".into());
         }
@@ -330,6 +351,62 @@ impl Editor {
         self.workflow.saved = self.document.clone();
         self.remember_project();
         true
+    }
+    fn finish_material_attempt(&mut self, attempt: Option<&(String, String)>, accepted: bool) {
+        if let Some((id, expected)) = attempt {
+            self.assets
+                .finish_material_apply(&self.document, id, expected, accepted);
+        }
+    }
+    fn cancel_guard(&mut self) {
+        let attempt = match self.workflow.guard.take() {
+            Some(Action::Asset(BrowserAction::SaveMaterial { id, bytes, .. })) => {
+                Some((id, module_engine_project::hash_bytes(&bytes)))
+            }
+            _ => None,
+        };
+        self.finish_material_attempt(attempt.as_ref(), false);
+    }
+    pub(super) fn discard_material_draft(
+        &mut self,
+        key: &super::assets_workspace_ui::MaterialDraftKey,
+    ) {
+        let pending = self.assets.discard_material_draft(key);
+        let revoke = matches!((&self.workflow.guard, pending.as_deref()),
+            (Some(Action::Asset(BrowserAction::SaveMaterial { id, bytes, .. })), Some(expected))
+                if id == &key.1 && module_engine_project::hash_bytes(bytes) == expected);
+        if revoke {
+            self.cancel_guard();
+            self.status = "Material draft discarded; its pending Apply was canceled".into();
+        }
+    }
+    fn save_material_context(&mut self) -> bool {
+        let candidate = match self.candidate_preserving_material_drafts() {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                self.status = error;
+                return false;
+            }
+        };
+        if !self.save_candidate(candidate) {
+            return false;
+        }
+        self.workflow.saved = self.document.clone();
+        self.remember_project();
+        true
+    }
+    fn applying_material(&self) -> bool {
+        matches!(
+            self.workflow.guard,
+            Some(Action::Asset(BrowserAction::SaveMaterial { .. }))
+        )
+    }
+    fn blocking_guard_tools(&self) -> bool {
+        if self.applying_material() {
+            self.has_non_material_tool_drafts()
+        } else {
+            self.has_module_tool_drafts()
+        }
     }
     pub(super) fn load_workflow(&mut self, path: PathBuf) -> bool {
         let original_path = self.path.clone();
@@ -376,7 +453,12 @@ impl Editor {
         if matches!(action, Action::New(_)) {
             self.workflow.new_uses_saved = false;
         }
-        if self.has_unsaved_work() {
+        let unsaved = if matches!(&action, Action::Asset(BrowserAction::SaveMaterial { .. })) {
+            self.has_non_material_unsaved_work()
+        } else {
+            self.has_unsaved_work()
+        };
+        if unsaved {
             self.workflow.guard = Some(action);
         } else {
             self.perform_action(action, ctx);
@@ -428,6 +510,7 @@ impl Editor {
             title: title.into(),
             started: Instant::now(),
             receiver,
+            material_apply: None,
         });
         self.status = title.into();
     }
@@ -738,6 +821,12 @@ impl Editor {
             self.report_error("Stop Play before changing project files".into());
             return;
         }
+        let material_apply = match &action {
+            BrowserAction::SaveMaterial { id, bytes, .. } => {
+                Some((id.clone(), module_engine_project::hash_bytes(bytes)))
+            }
+            _ => None,
+        };
         let root = self.project_asset_root();
         let protected = self.asset_protected_paths();
         let backend_root = self
@@ -759,12 +848,18 @@ impl Editor {
             if candidate != self.document {
                 self.accept_asset_index(candidate);
             }
-            if !self.save_workflow() {
+            let saved = if matches!(&action, BrowserAction::SaveMaterial { .. }) {
+                self.save_material_context()
+            } else {
+                self.save_workflow()
+            };
+            if !saved {
                 return Err(self.status.clone());
             }
             Ok(())
         });
         if let Err(error) = preparation {
+            self.finish_material_attempt(material_apply.as_ref(), false);
             self.report_error(error);
             return;
         }
@@ -877,6 +972,9 @@ impl Editor {
             }
             Ok(Outcome::Asset(Box::new(operation)))
         });
+        if let Some(job) = &mut self.workflow.job {
+            job.material_apply = material_apply;
+        }
     }
     /// Returns true when a filesystem boundary was handled (including rejection).
     pub(super) fn asset_history_replay(&mut self, forward: bool) -> bool {
@@ -1006,11 +1104,13 @@ impl Editor {
     pub(super) fn workflow_frame(&mut self, ctx: &egui::Context) {
         #[cfg(feature = "verification")]
         {
+            self.material_matrix_tick(ctx);
             let capture_ready = (std::env::var_os("MODULE_ENGINE_CAPTURE_WAIT_READY").is_none()
                 || !self.game_workbench.has_pending_preparation())
                 && (!self.ui_capture.requires_game_timings()
                     || self.game_workbench.has_displayed_play_timings())
                 && self.material_capture_ready(ctx)
+                && self.material_matrix_done()
                 && self.merge_capture.done();
             match self.ui_capture.tick(ctx, capture_ready) {
                 Ok(true) => {
@@ -1033,7 +1133,13 @@ impl Editor {
         if let Some(result) = outcome {
             match result {
                 Ok(result) => {
+                    let material_apply = self
+                        .workflow
+                        .job
+                        .as_ref()
+                        .and_then(|job| job.material_apply.clone());
                     self.workflow.job = None;
+                    let mut material_accepted = false;
                     match result {
                         Ok(Outcome::Dialog(purpose, path)) => {
                             self.complete_dialog(purpose, path, ctx)
@@ -1078,6 +1184,7 @@ impl Editor {
                                         .err()
                                         .unwrap_or_else(|| "files and references restored".into())
                                 ));
+                                self.finish_material_attempt(material_apply.as_ref(), false);
                                 return;
                             }
                             if operation.document == self.document
@@ -1088,6 +1195,7 @@ impl Editor {
                                     self.source_files = Ok(state);
                                 }
                                 self.status = "No authored source changes".into();
+                                self.finish_material_attempt(material_apply.as_ref(), true);
                                 return;
                             }
                             let newly_added_scene =
@@ -1106,6 +1214,7 @@ impl Editor {
                                 self.source_files = Ok(state.clone());
                             }
                             self.restore_document(operation.document.clone());
+                            material_accepted = true;
                             self.history_dirty = false;
                             let entry =
                                 self.history.record_transaction(&label, &operation.document);
@@ -1141,9 +1250,16 @@ impl Editor {
                         }
                         Err(error) => self.report_error(error),
                     }
+                    self.finish_material_attempt(material_apply.as_ref(), material_accepted);
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
+                    let material_apply = self
+                        .workflow
+                        .job
+                        .as_ref()
+                        .and_then(|job| job.material_apply.clone());
                     self.workflow.job = None;
+                    self.finish_material_attempt(material_apply.as_ref(), false);
                     self.report_error("The worker thread exited without a result".into());
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
@@ -1712,6 +1828,14 @@ impl Editor {
     /// receives these events, never other desktop windows.
     #[cfg(feature = "verification")]
     pub(super) fn workflow_capture_input(&mut self, input: &mut egui::RawInput) {
+        if self
+            .workflow
+            .material_matrix
+            .as_ref()
+            .is_some_and(|matrix| matrix.stage < 3)
+        {
+            return;
+        }
         if self.workflow.capture_material.is_some() {
             input.focused = true;
         }
@@ -1849,6 +1973,7 @@ impl Editor {
                         .capture_material_details()
                         .is_some_and(|details| details.preview_ready)
             }
+            Some(MaterialCapture::Transitioned) => true,
             Some(MaterialCapture::Before) => self.assets.capture_material_target().is_some(),
             Some(MaterialCapture::Opened) => {
                 if let Some(details) = self.assets.capture_material_details()
@@ -1882,6 +2007,27 @@ impl Editor {
                     "Material Details diagnostic: dragged Roughness {original} -> {}, sphere ready",
                     details.value
                 );
+                if self.material_matrix_edited(ctx, details.value) {
+                    return false;
+                }
+                if std::env::var("MODULE_ENGINE_CAPTURE_MATERIAL").as_deref() == Ok("transition") {
+                    eprintln!(
+                        "Material draft transition: before value={} unsaved={}",
+                        details.value,
+                        self.has_unsaved_work()
+                    );
+                    // The drag uses real egui pointer events. This invokes the same
+                    // command handler as Recent/Open, inside the live native window.
+                    self.request_action(Action::OpenPath(PathBuf::from(&self.path)), ctx);
+                    eprintln!(
+                        "Material draft transition: after guard={} details={} unsaved={}",
+                        self.workflow.guard.is_some(),
+                        self.assets.capture_material_details().is_some(),
+                        self.has_unsaved_work()
+                    );
+                    self.workflow.capture_material = Some(MaterialCapture::Transitioned);
+                    return false;
+                }
                 if self.workflow.capture_roughness_apply {
                     if let Some(rect) = details.apply {
                         self.workflow.capture_material =
@@ -1970,15 +2116,15 @@ impl Editor {
                 if self.game_workbench.has_graph_draft() { ui.label("There is a Gameplay Systems draft. Click Cancel, apply or discard the draft in the editor, then try saving again."); }
                 if !self.status.is_empty() { ui.label(&self.status); }
                 ui.horizontal_wrapped(|ui| {
-                    if ui.add_enabled(!self.has_module_tool_drafts() && !self.game_workbench.has_inspector_drafts() && !self.game_workbench.has_graph_draft(), egui::Button::new("Save and continue")).clicked() { Some(0) }
-                    else if !matches!(self.workflow.guard, Some(Action::Asset(_) | Action::Scene(_))) && ui.add_enabled(!self.has_module_tool_drafts() && !self.game_workbench.has_inspector_drafts(), egui::Button::new(if matches!(self.workflow.guard, Some(Action::Check | Action::Export(_))) { "Use saved version" } else { "Don't save" })).clicked() { Some(1) }
+                    if ui.add_enabled(!self.blocking_guard_tools() && !self.game_workbench.has_inspector_drafts() && !self.game_workbench.has_graph_draft(), egui::Button::new("Save and continue")).clicked() { Some(0) }
+                    else if !matches!(self.workflow.guard, Some(Action::Asset(_) | Action::Scene(_))) && ui.add_enabled(!self.blocking_guard_tools() && !self.game_workbench.has_inspector_drafts(), egui::Button::new(if matches!(self.workflow.guard, Some(Action::Check | Action::Export(_))) { "Use saved version" } else { "Don't save" })).clicked() { Some(1) }
                     else if ui.button("Cancel").clicked() { Some(2) } else { None }
                 }).inner
             });
             if let Some(choice) = response.inner {
                 self.resolve_guard(choice, ctx);
             } else if response.should_close() {
-                self.workflow.guard = None;
+                self.cancel_guard();
             }
         }
         if self.workflow.show_report {
@@ -2003,11 +2149,17 @@ impl Editor {
         }
     }
     fn resolve_guard(&mut self, choice: u8, ctx: &egui::Context) {
+        if self.workflow.guard.is_none() {
+            return;
+        }
         match choice {
             0 => {
-                if self.save_workflow()
-                    && let Some(action) = self.workflow.guard.take()
-                {
+                let saved = if self.applying_material() {
+                    self.save_material_context()
+                } else {
+                    self.save_workflow()
+                };
+                if saved && let Some(action) = self.workflow.guard.take() {
                     self.perform_action(action, ctx);
                 }
             }
@@ -2027,7 +2179,7 @@ impl Editor {
                     self.perform_action(action, ctx);
                 }
             }
-            _ => self.workflow.guard = None,
+            _ => self.cancel_guard(),
         }
     }
 }
@@ -2608,6 +2760,403 @@ pub(crate) mod workflow_tests {
             vec![fixture.path.canonicalize().unwrap()]
         );
         assert!(first_path.is_file() && second_path.is_file());
+    }
+
+    fn material_drafts_fixture() -> (Fixture, Editor, Vec<(String, PathBuf)>) {
+        let (fixture, mut editor) = Fixture::new(false);
+        let ctx = egui::Context::default();
+        for name in ["A", "B"] {
+            editor.request_asset_action(
+                BrowserAction::NewMaterial {
+                    path: format!("assets/{name}.material"),
+                },
+                &ctx,
+            );
+            complete_asset_job(&mut editor, &ctx);
+        }
+        let manifest = AssetManifest::from_value(&editor.document.asset_manifest).unwrap();
+        let entries = manifest
+            .assets
+            .iter()
+            .filter(|(_, entry)| entry.path.ends_with(".material"))
+            .map(|(id, entry)| (id.clone(), fixture.root.join(&entry.path)))
+            .collect::<Vec<_>>();
+        assert_eq!(entries.len(), 2);
+        let document = editor.document.clone();
+        for ((id, _), roughness) in entries.iter().zip([0.25, 0.75]) {
+            editor
+                .assets
+                .test_material_details(&fixture.root)
+                .test_edit(&document, id, roughness);
+        }
+        (fixture, editor, entries)
+    }
+
+    #[test]
+    fn material_drafts_guard_every_transition_and_save_even_when_hidden() {
+        let (fixture, mut editor, _) = material_drafts_fixture();
+        let ctx = egui::Context::default();
+        let before = editor.document.clone();
+        let saved = fs::read(&fixture.path).unwrap();
+        editor.assets.test_material_details(&fixture.root).hide();
+        assert_eq!(editor.assets.material_draft_labels().len(), 2);
+        for action in [
+            Action::Open,
+            Action::OpenPath(fixture.path.clone()),
+            Action::OpenPath(fixture.root.join("missing.json")),
+            Action::New(workspace_files::ProjectTemplate::Empty),
+            Action::Quit,
+            Action::Check,
+        ] {
+            editor.request_action(action, &ctx);
+            assert!(editor.workflow.guard.is_some());
+            editor.resolve_guard(1, &ctx);
+            assert!(
+                editor.workflow.guard.is_some(),
+                "Don't save cannot erase a material draft"
+            );
+            editor.resolve_guard(0, &ctx);
+            assert!(
+                editor.workflow.guard.is_some(),
+                "Save cannot silently apply a material draft"
+            );
+            editor.resolve_guard(2, &ctx);
+            assert!(editor.workflow.guard.is_none());
+            assert_eq!(editor.document, before);
+            assert_eq!(editor.path, fixture.path.to_string_lossy());
+            assert_eq!(editor.assets.material_draft_labels().len(), 2);
+            assert_eq!(fs::read(&fixture.path).unwrap(), saved);
+        }
+        for command in [Command::Save, Command::SaveAs] {
+            editor.dispatch_command(command, &ctx);
+            assert!(editor.workflow.job.is_none());
+            assert!(editor.workflow.report.contains("material drafts"));
+            editor.workflow.show_report = false;
+        }
+        assert!(editor.file_operation_candidate().is_err());
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .events
+            .push(egui::ViewportEvent::Close);
+        ctx.run_ui(input, |ui| editor.workflow_frame(ui.ctx()))
+            .drop_without_applying_deltas();
+        assert!(matches!(editor.workflow.guard, Some(Action::Quit)));
+        assert!(!editor.workflow.allow_close);
+        editor.resolve_guard(2, &ctx);
+        assert_eq!(editor.assets.material_draft_labels().len(), 2);
+    }
+
+    #[test]
+    fn material_drafts_discard_resolves_only_selected_draft_and_failed_open_keeps_document() {
+        let (fixture, mut editor, entries) = material_drafts_fixture();
+        let ctx = egui::Context::default();
+        editor.assets.test_material_details(&fixture.root).hide();
+        editor
+            .assets
+            .test_material_details(&fixture.root)
+            .discard_draft(&entries[0].0);
+        assert_eq!(editor.assets.material_draft_labels().len(), 1);
+        assert!(editor.has_unsaved_work());
+        assert!(editor.file_operation_candidate().is_err());
+        editor
+            .assets
+            .test_material_details(&fixture.root)
+            .discard_draft(&entries[1].0);
+        assert!(!editor.has_unsaved_work());
+        let before = editor.document.clone();
+        editor.request_action(Action::OpenPath(fixture.root.join("missing.json")), &ctx);
+        assert_eq!(editor.document, before);
+        assert_eq!(editor.path, fixture.path.to_string_lossy());
+        assert!(editor.workflow.show_report);
+        for (_, path) in entries {
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap(),
+                serde_json::json!({"schema_version":1})
+            );
+        }
+    }
+
+    #[test]
+    fn material_drafts_apply_one_keeps_second_and_advances_document_revision() {
+        let (fixture, mut editor, entries) = material_drafts_fixture();
+        let ctx = egui::Context::default();
+        let revision = editor.document_revision;
+        let second = fs::read(&entries[1].1).unwrap();
+        let action = editor
+            .assets
+            .test_material_details(&fixture.root)
+            .test_apply(&entries[0].0);
+        editor.request_asset_action(action, &ctx);
+        assert!(editor.workflow.guard.is_none());
+        assert!(editor.workflow.job.is_some());
+        // Completion must acknowledge the accepted draft even with Details hidden.
+        editor.assets.test_material_details(&fixture.root).hide();
+        complete_asset_job(&mut editor, &ctx);
+        assert!(editor.document_revision > revision);
+        assert_eq!(editor.assets.material_draft_labels().len(), 1);
+        assert!(editor.has_unsaved_work());
+        assert_eq!(fs::read(&entries[1].1).unwrap(), second);
+        let applied: serde_json::Value =
+            serde_json::from_slice(&fs::read(&entries[0].1).unwrap()).unwrap();
+        assert_eq!(applied["roughness"], 0.25);
+    }
+
+    #[test]
+    fn material_drafts_apply_requires_explicit_save_for_other_author_edits() {
+        let (fixture, mut editor, entries) = material_drafts_fixture();
+        let ctx = egui::Context::default();
+        let bytes = fs::read(&fixture.path).unwrap();
+        let material = fs::read(&entries[0].1).unwrap();
+        edit_name(&mut editor);
+        let action = editor
+            .assets
+            .test_material_details(&fixture.root)
+            .test_apply(&entries[0].0);
+        editor.request_asset_action(action, &ctx);
+        assert!(editor.applying_material());
+        assert!(editor.workflow.job.is_none());
+        assert_eq!(fs::read(&fixture.path).unwrap(), bytes);
+        editor.resolve_guard(2, &ctx);
+        assert_eq!(editor.assets.material_draft_labels().len(), 2);
+        assert_eq!(fs::read(&entries[0].1).unwrap(), material);
+        let action = editor
+            .assets
+            .test_material_details(&fixture.root)
+            .test_apply(&entries[0].0);
+        editor.request_asset_action(action, &ctx);
+        for _ in 0..3 {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                editor.workflow_frame(ui.ctx())
+            })
+            .drop_without_applying_deltas();
+        }
+        editor.resolve_guard(0, &ctx);
+        complete_asset_job(&mut editor, &ctx);
+        assert_eq!(
+            crate::project::read(&fixture.path).unwrap().name,
+            "Unsaved working scene"
+        );
+        assert_eq!(editor.assets.material_draft_labels().len(), 1);
+    }
+
+    #[test]
+    fn material_drafts_discard_revokes_guarded_apply_after_idle_frames() {
+        let (fixture, mut editor, entries) = material_drafts_fixture();
+        let ctx = egui::Context::default();
+        let project = fs::read(&fixture.path).unwrap();
+        let first = fs::read(&entries[0].1).unwrap();
+        let second = fs::read(&entries[1].1).unwrap();
+        edit_name(&mut editor);
+        let action = editor
+            .assets
+            .test_material_details(&fixture.root)
+            .test_apply(&entries[0].0);
+        editor.request_asset_action(action, &ctx);
+        for _ in 0..3 {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                editor.workflow_frame(ui.ctx())
+            })
+            .drop_without_applying_deltas();
+        }
+        assert!(editor.applying_material());
+        // The same callback is used by the guard's per-material Discard button.
+        editor.discard_material_draft(&(("test".into(), 1), entries[0].0.clone()));
+        assert!(editor.workflow.guard.is_none());
+        assert_eq!(editor.assets.material_draft_labels().len(), 1);
+        // A stale continuation cannot publish the withdrawn payload.
+        editor.resolve_guard(0, &ctx);
+        assert!(editor.workflow.job.is_none());
+        assert_eq!(fs::read(&fixture.path).unwrap(), project);
+        assert_eq!(fs::read(&entries[0].1).unwrap(), first);
+        assert_eq!(fs::read(&entries[1].1).unwrap(), second);
+        editor
+            .assets
+            .test_material_details(&fixture.root)
+            .discard_draft(&entries[1].0);
+        editor.resolve_guard(0, &ctx);
+        assert_eq!(fs::read(&fixture.path).unwrap(), project);
+        assert!(editor.save_workflow());
+        assert_eq!(fs::read(&entries[0].1).unwrap(), first);
+    }
+
+    #[test]
+    fn material_drafts_canceled_apply_cannot_acknowledge_a_newer_draft_in_another_pane() {
+        for escape in [false, true] {
+            let (fixture, mut editor, entries) = material_drafts_fixture();
+            let ctx = egui::Context::default();
+            let id = &entries[0].0;
+            let original_project = fs::read(&fixture.path).unwrap();
+            let original_material = fs::read(&entries[0].1).unwrap();
+            let other_material = fs::read(&entries[1].1).unwrap();
+            editor
+                .assets
+                .test_material_details(&fixture.root)
+                .discard_draft(&entries[1].0);
+            let document = editor.document.clone();
+            editor
+                .assets
+                .test_material_details(&fixture.root)
+                .test_edit(&document, id, 0.92);
+            edit_name(&mut editor);
+            let action = editor
+                .assets
+                .test_material_details(&fixture.root)
+                .test_apply(id);
+            editor.request_asset_action(action, &ctx);
+            assert!(editor.applying_material());
+            if escape {
+                ctx.run_ui(egui::RawInput::default(), |ui| {
+                    editor.draw_workflow_modals(ui.ctx())
+                })
+                .drop_without_applying_deltas();
+                let input = egui::RawInput {
+                    events: vec![Event::Key {
+                        key: Key::Escape,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                };
+                ctx.run_ui(input, |ui| editor.draw_workflow_modals(ui.ctx()))
+                    .drop_without_applying_deltas();
+            } else {
+                editor.resolve_guard(2, &ctx);
+            }
+            assert!(
+                editor.workflow.guard.is_none(),
+                "Cancel or Escape closes the decision"
+            );
+            assert!(
+                !editor
+                    .assets
+                    .test_material_details(&fixture.root)
+                    .test_pending(id),
+                "a canceled request has no pending acknowledgement"
+            );
+            assert_eq!(fs::read(&fixture.path).unwrap(), original_project);
+            assert_eq!(fs::read(&entries[0].1).unwrap(), original_material);
+            // A stale decision cannot even save other authored edits.
+            editor.resolve_guard(0, &ctx);
+            assert_eq!(fs::read(&fixture.path).unwrap(), original_project);
+            // Controls can now change pane1 after its canceled request.
+            editor
+                .assets
+                .test_material_details(&fixture.root)
+                .test_edit(&document, id, 0.50);
+            // A separate pane edits the same asset to the canceled request's bytes.
+            editor
+                .assets
+                .test_material_details_for_pane(&fixture.root, 2)
+                .test_edit(&document, id, 0.92);
+            let action = editor
+                .assets
+                .test_material_details_for_pane(&fixture.root, 2)
+                .test_apply(id);
+            editor.request_asset_action(action, &ctx);
+            for _ in 0..3 {
+                ctx.run_ui(egui::RawInput::default(), |ui| {
+                    editor.workflow_frame(ui.ctx())
+                })
+                .drop_without_applying_deltas();
+            }
+            editor.resolve_guard(0, &ctx);
+            complete_asset_job(&mut editor, &ctx);
+            let published: serde_json::Value =
+                serde_json::from_slice(&fs::read(&entries[0].1).unwrap()).unwrap();
+            assert_eq!(published["roughness"], 0.92);
+            assert_eq!(
+                editor
+                    .assets
+                    .test_material_details(&fixture.root)
+                    .test_roughness(id),
+                Some(0.50)
+            );
+            assert_eq!(
+                editor
+                    .assets
+                    .test_material_details_for_pane(&fixture.root, 2)
+                    .test_roughness(id),
+                Some(0.92)
+            );
+            assert_eq!(
+                editor
+                    .assets
+                    .test_material_details(&fixture.root)
+                    .pending_drafts()
+                    .len(),
+                1,
+                "pane1's unpublished 0.50 must stay dirty after pane2 publishes 0.92"
+            );
+            assert!(
+                editor
+                    .assets
+                    .test_material_details_for_pane(&fixture.root, 2)
+                    .pending_drafts()
+                    .is_empty()
+            );
+            assert!(
+                !editor
+                    .assets
+                    .test_material_details_for_pane(&fixture.root, 2)
+                    .test_pending(id)
+            );
+            assert_eq!(fs::read(&entries[1].1).unwrap(), other_material);
+            assert!(editor.has_unsaved_work());
+        }
+    }
+
+    #[test]
+    fn material_drafts_failed_apply_and_write_keep_both_drafts() {
+        let (fixture, mut editor, entries) = material_drafts_fixture();
+        let ctx = egui::Context::default();
+        let before = editor.document.clone();
+        let mut action = editor
+            .assets
+            .test_material_details(&fixture.root)
+            .test_apply(&entries[0].0);
+        if let BrowserAction::SaveMaterial { expected_hash, .. } = &mut action {
+            *expected_hash = "stale".into();
+        }
+        editor.request_asset_action(action, &ctx);
+        let start = Instant::now();
+        while editor.workflow.job.is_some() {
+            assert!(start.elapsed().as_secs() < 15);
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                editor.workflow_frame(ui.ctx())
+            })
+            .drop_without_applying_deltas();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(editor.workflow.show_report);
+        assert_eq!(editor.document, before);
+        assert_eq!(editor.assets.material_draft_labels().len(), 2);
+        editor.workflow.show_report = false;
+        let blocked = fixture.root.join("blocked.json");
+        fs::create_dir(&blocked).unwrap();
+        editor.path = blocked.to_string_lossy().into_owned();
+        let action = editor
+            .assets
+            .test_material_details(&fixture.root)
+            .test_apply(&entries[0].0);
+        editor.request_asset_action(action, &ctx);
+        assert!(editor.workflow.job.is_none());
+        assert_eq!(editor.document, before);
+        assert_eq!(editor.assets.material_draft_labels().len(), 2);
+        assert!(editor.workflow.show_report);
+        editor.path = fixture.path.to_string_lossy().into_owned();
+        editor.workflow.show_report = false;
+        let action = editor
+            .assets
+            .test_material_details(&fixture.root)
+            .test_apply(&entries[0].0);
+        editor.request_asset_action(action, &ctx);
+        complete_asset_job(&mut editor, &ctx);
+        assert_eq!(editor.assets.material_draft_labels().len(), 1);
     }
 
     fn edit_name(editor: &mut Editor) {

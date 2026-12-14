@@ -53,6 +53,69 @@ impl MaterialDetails {
         self.root == root && self.backend == backend
     }
 
+    pub(crate) fn has_drafts(&self) -> bool {
+        self.drafts.values().any(MaterialDraft::dirty)
+    }
+
+    pub(crate) fn pending_drafts(&self) -> Vec<(String, String)> {
+        self.drafts
+            .iter()
+            .filter(|(_, draft)| draft.dirty())
+            .map(|(id, draft)| (id.clone(), draft.path.clone()))
+            .collect()
+    }
+
+    pub(crate) fn discard_draft(&mut self, id: &str) -> Option<String> {
+        let pending = self.drafts.remove(id).and_then(|draft| draft.pending);
+        if self.active.as_deref() == Some(id) {
+            self.preview = None;
+            self.load_error = None;
+        }
+        pending
+    }
+
+    pub(crate) fn finish_apply(
+        &mut self,
+        document: &GraphDocument,
+        id: &str,
+        expected: &str,
+        accepted: bool,
+    ) {
+        if let Some(draft) = self.drafts.get_mut(id) {
+            draft.finish_apply(
+                document.asset_manifest["assets"][id]["sha256"].as_str(),
+                expected,
+                accepted,
+            );
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_edit(&mut self, document: &GraphDocument, id: &str, roughness: f64) {
+        let draft = self
+            .drafts
+            .entry(id.into())
+            .or_insert_with(|| MaterialDraft::open(&self.root, document, id).unwrap());
+        draft.value["roughness"] = json!(roughness);
+        self.active = Some(id.into());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_roughness(&self, id: &str) -> Option<f64> {
+        self.drafts.get(id)?.value["roughness"].as_f64()
+    }
+    #[cfg(test)]
+    pub(crate) fn test_pending(&self, id: &str) -> bool {
+        self.drafts
+            .get(id)
+            .is_some_and(|draft| draft.pending.is_some())
+    }
+
+    #[cfg(any(test, feature = "verification"))]
+    pub(crate) fn test_apply(&mut self, id: &str) -> BrowserAction {
+        self.drafts.get_mut(id).unwrap().apply(id)
+    }
+
     pub(crate) fn hide(&mut self) {
         if let Some(id) = self.active.take()
             && self.drafts.get(&id).is_some_and(|draft| !draft.dirty())
@@ -87,12 +150,13 @@ impl MaterialDetails {
         }
 
         let hash = document.asset_manifest["assets"][&asset.id]["sha256"].as_str();
-        if let Some(draft) = self.drafts.get_mut(&asset.id) {
-            draft.finish_apply(hash, busy);
-            if !busy && !draft.dirty() && hash != Some(draft.hash.as_str()) {
-                self.drafts.remove(&asset.id);
-                self.preview = None;
-            }
+        if let Some(draft) = self.drafts.get(&asset.id)
+            && !busy
+            && !draft.dirty()
+            && hash != Some(draft.hash.as_str())
+        {
+            self.drafts.remove(&asset.id);
+            self.preview = None;
         }
         if !self.drafts.contains_key(&asset.id) && self.load_error.is_none() {
             match MaterialDraft::open(&self.root, document, &asset.id) {
@@ -217,6 +281,7 @@ fn trace_capture(ctx: &egui::Context, status: String) {
 }
 
 struct MaterialDraft {
+    path: String,
     hash: String,
     original: Value,
     value: Value,
@@ -243,6 +308,7 @@ impl MaterialDraft {
         MaterialAsset::parse(&bytes)?;
         let value: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         Ok(Self {
+            path: entry.path.clone(),
             hash: entry.sha256.clone(),
             original: value.clone(),
             value,
@@ -274,15 +340,21 @@ impl MaterialDraft {
                     .clicked()
             {
                 self.value = self.original.clone();
+                self.pending = None;
             }
             (apply, action)
         })
         .inner
     }
 
-    fn apply(&mut self, id: &str) -> BrowserAction {
+    fn bytes(&self) -> Vec<u8> {
         let mut bytes = serde_json::to_vec_pretty(&self.value).expect("JSON value");
         bytes.push(b'\n');
+        bytes
+    }
+
+    fn apply(&mut self, id: &str) -> BrowserAction {
+        let bytes = self.bytes();
         self.pending = Some(hash_bytes(&bytes));
         BrowserAction::SaveMaterial {
             id: id.into(),
@@ -291,12 +363,15 @@ impl MaterialDraft {
         }
     }
 
-    fn finish_apply(&mut self, current: Option<&str>, busy: bool) {
-        if !busy
-            && let Some(expected) = self.pending.take()
-            && current == Some(expected.as_str())
-        {
-            self.hash = expected;
+    fn finish_apply(&mut self, current: Option<&str>, expected: &str, accepted: bool) {
+        if self.pending.as_deref() != Some(expected) {
+            return;
+        }
+        self.pending = None;
+        // Another pane can publish the same asset. Only acknowledge this draft
+        // when its current bytes are exactly the accepted request's bytes.
+        if accepted && current == Some(expected) && hash_bytes(&self.bytes()) == expected {
+            self.hash = expected.into();
             self.original = self.value.clone();
         }
     }
