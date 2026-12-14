@@ -4084,11 +4084,9 @@ mod tests {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
         while !editor.scripts.has_active("probe") {
             editor.scripts.poll(&editor.document, &editor.registry);
-            assert!(
-                !editor.scripts.errors.contains_key("probe"),
-                "{}",
-                editor.scripts.status
-            );
+            if let Some(error) = editor.scripts.errors.get("probe") {
+                panic!("{}: {error}", editor.scripts.status);
+            }
             assert!(
                 std::time::Instant::now() < deadline,
                 "{}",
