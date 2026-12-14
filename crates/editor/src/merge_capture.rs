@@ -86,6 +86,8 @@ impl Editor {
                     let next = folder.join("b.json");
                     assert!(self.load_workflow(next), "Open B failed: {}", self.status);
                     assert_eq!(self.document.name, "B compatible copy");
+                    self.show_verification_view("history").expect("return to native History panel");
+                    self.merge_capture.apply = None;
                 } else {
                     panic!("Unknown Merge probe scenario");
                 }
