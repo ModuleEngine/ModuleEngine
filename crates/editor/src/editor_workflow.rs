@@ -2487,6 +2487,25 @@ pub(crate) mod workflow_tests {
             );
             (Self { owner, root, path }, editor)
         }
+        /// A stock authored Empty project, with its published source generation accepted.
+        /// Graph-only fixtures deliberately remain available to the existing decoder tests.
+        pub(crate) fn empty_game() -> (Self, Editor) {
+            let (fixture, mut editor) = Self::new(false);
+            let document = workspace_files::template_document(
+                &editor.document,
+                workspace_files::ProjectTemplate::Empty,
+                editor.distribution.as_ref().unwrap(),
+            )
+            .unwrap();
+            project::save(&fixture.path, &document).unwrap();
+            assert!(
+                editor.load_workflow(fixture.path.clone()),
+                "{}",
+                editor.status
+            );
+            assert!(editor.document.game.is_some());
+            (fixture, editor)
+        }
     }
     impl Drop for Fixture {
         fn drop(&mut self) {
@@ -4318,7 +4337,7 @@ pub(crate) mod workflow_tests {
     #[test]
     fn merge_revision_save_as_cancel_failure_and_success_use_normal_workflow() {
         for mode in ["cancel", "failure", "copy"] {
-            let (fixture, mut editor) = Fixture::new(false);
+            let (fixture, mut editor) = Fixture::empty_game();
             let ours = editor.document.clone();
             let mut theirs = ours.clone();
             theirs.name = "Contributor name".into();
