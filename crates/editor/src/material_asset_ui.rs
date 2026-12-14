@@ -139,11 +139,13 @@ impl MaterialDetails {
         }
 
         let hash = document.asset_manifest["assets"][&asset.id]["sha256"].as_str();
-        if let Some(draft) = self.drafts.get_mut(&asset.id) {
-            if !busy && !draft.dirty() && hash != Some(draft.hash.as_str()) {
-                self.drafts.remove(&asset.id);
-                self.preview = None;
-            }
+        if let Some(draft) = self.drafts.get(&asset.id)
+            && !busy
+            && !draft.dirty()
+            && hash != Some(draft.hash.as_str())
+        {
+            self.drafts.remove(&asset.id);
+            self.preview = None;
         }
         if !self.drafts.contains_key(&asset.id) && self.load_error.is_none() {
             match MaterialDraft::open(&self.root, document, &asset.id) {
