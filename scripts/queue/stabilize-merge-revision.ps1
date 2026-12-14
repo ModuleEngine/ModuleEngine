@@ -19,6 +19,8 @@ foreach ($scenario in 'edit','open','save-as','failed-open','failed-prepare','co
     if ($LASTEXITCODE -ne 0) { throw 'Creating isolated empty project failed' }
     $base = Get-Content -Raw -LiteralPath $a | ConvertFrom-Json -Depth 100
     $base.name = 'A original'
+    # Use an explicit, valid empty registry so Assets has no lazy null initialization.
+    $base.asset_manifest = @{ schema_version = 1; assets = @{} }
     $base | ConvertTo-Json -Depth 100 | Set-Content -Encoding utf8 $a
     Copy-Item -LiteralPath $a -Destination (Join-Path $folder 'base.json')
     $base.name = 'Other contributor'

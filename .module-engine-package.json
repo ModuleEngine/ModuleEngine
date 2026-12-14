@@ -445,7 +445,7 @@
     "crates/vendor/rfd/src/message_dialog.rs": "b62cccfa36fa93fa74a4395f753589c7b80eea0d0fd0e5ac56b1e7114a4bb804",
     "crates/vendor/rfd/src/oneshot.rs": "f67e6ad78652d8edb0596975196bcd0293986a83cabed2420b11c39f92195cd9",
     "engine-sdk.json": "4bd64f5cc1a61f4528836c46f1c2fca9864e27a0a9ff56e67b9c6f374ebf40f7",
-    "crates/editor/src/merge_capture.rs": "da4b894cd80d216ecb10b9939db5513f8a6cd404113f1a85234b0423978c79a8",
+    "crates/editor/src/merge_capture.rs": "fc9b2333c0533067786ca0ced45dabda9cb7106144a165b9ef5c5572a420ce31",
     "crates/editor/src/merge_workflow.rs": "2c49e1f9d26fda51cf35ff973c7f79dbcc192642110413cb18ee4fcd5710f7fa"
   },
   "module_sources": {
@@ -16076,6 +16076,6 @@
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
     "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
-    "scripts/queue/stabilize-merge-revision.ps1": "65ba3d8a6e894d43f4caba3737eea3d7029394356dacb3753ed3061022f14750"
+    "scripts/queue/stabilize-merge-revision.ps1": "72302bf8408eb216c093e8c3448cd716cdb2d757f853729cf462196b80ea7bed"
   }
 }
