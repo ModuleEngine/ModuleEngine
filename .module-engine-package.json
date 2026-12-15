@@ -16184,7 +16184,7 @@
     "scripts/queue/mf72_player_ab.py": "d306e52c2f14ff4fd3120438240c27e491e484aedbec4275376345c32f149e70",
     "scripts/queue/native-dialogs-wslg.ps1": "6bf0380d204b9a0f1b38c07ecaee1dba26fdaeb8a3e131f008ad64fb95700e2f",
     "scripts/queue/native-dialogs-wslg.sh": "026b91db6dfda579bca478c455edcc846ce63b8b830e5d9062d8b984ecb37277",
-    "scripts/queue/player_help.py": "e962105a3503a602bca9fe799ec9703da99460fb84f990cf05cc71e4d9b37d27",
+    "scripts/queue/player_help.py": "ede14156cc6c9c7768007d0cf42e85318fa6a038b853814f58c7b822dafbf761",
     "scripts/queue/player_report_provenance.py": "6e71234f8abb543385ecbf929a2d8b2119b302e16445219bf07a97c18ccd93f1",
     "scripts/queue/probe.ps1": "4549bbe1bc8da6b575d961b43fe2c390fed573905165fb2f27b4d92284020fdc",
     "scripts/queue/r5-materials.ps1": "3de1f15400419192c89ffebf7753dc07e71d4b4d1a9414cfd9c22d55047df4da",

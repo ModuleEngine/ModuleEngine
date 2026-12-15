@@ -183,6 +183,12 @@ def main():
         fixture=output/"fixtures"/game/"project.json"
         run([editor,"--new",game,fixture],source,env,output/f"{game}-new.log",240)
         audio=silence(fixture.parent)
+        document=read(fixture)
+        assets=(document.get("asset_manifest") or {}).get("assets", {})
+        for entry in assets.values():
+            if entry["path"] in audio:
+                entry["sha256"]=audio[entry["path"]]["silent"]
+        write(fixture,document)
         package=output/"packages"/game
         run([editor,"--export-game",fixture,package],source,env,output/f"{game}-export.log",1800)
         seal=verified_manifest(package)
