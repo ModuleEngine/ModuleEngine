@@ -531,6 +531,7 @@ pub fn run_benchmark_with_pacing(
     let arm_mode = benchmark_arm_mode(env_option("MODULE_ENGINE_BENCHMARK_ARM")?.as_deref())?;
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let folder = folder.canonicalize().map_err(|e| e.to_string())?;
+    let project_evidence = project_evidence(host.accepted_document())?;
     let model_paths: BTreeSet<_> = host.session.asset_bindings().into_values().collect();
     let outcome = Arc::new(Mutex::new(None));
     let returned = Arc::clone(&outcome);
@@ -568,6 +569,7 @@ pub fn run_benchmark_with_pacing(
                 host,
                 ctx,
                 Some(NativeBenchmark {
+                    project_evidence,
                     uncapped,
                     frame_profiling,
                     target_frames,
@@ -1209,7 +1211,114 @@ struct NativeFrameSample {
     had_error: bool,
 }
 
+/// Compare the accepted authored game with a pinned source reference. External assets,
+/// compiled workers and runtime state are outside this comparison.
+fn project_evidence(
+    document: &module_engine_core::GraphDocument,
+) -> Result<serde_json::Value, String> {
+    const REFERENCE: &str = include_str!("benchmark-reference.json");
+    let reference: module_engine_core::GraphDocument =
+        serde_json::from_str(REFERENCE).map_err(|error| error.to_string())?;
+    let accepted = serde_json::to_vec(document).map_err(|error| error.to_string())?;
+    let game_matches = document.game.is_some() && document.game == reference.game;
+    let custom_matches = document.custom_sources == reference.custom_sources;
+    Ok(serde_json::json!({
+        "project_id":document.name,
+        "accepted_document_sha256":module_engine_project::hash_bytes(&accepted),
+        "document_hash_scope":"serde JSON of accepted GraphDocument, before simulation",
+        "reference_id":"tracked game-project-v4.json",
+        "reference_sha256":module_engine_project::hash_bytes(REFERENCE.as_bytes()),
+        "authored_game_matches_reference":game_matches && custom_matches,
+        "game_matches_reference":game_matches,
+        "custom_sources_match_reference":custom_matches,
+        "comparison_scope":"Complete authored GameProject and Custom source text. Graph, assets, compiled worker and runtime state are outside this comparison.",
+        "whole_shipping_game_unmodified":null
+    }))
+}
+
+#[cfg(test)]
+mod project_evidence_tests {
+    use super::*;
+
+    #[test]
+    fn pinned_reference_matches_current_stock_template() {
+        let reference: module_engine_core::GraphDocument =
+            serde_json::from_str(include_str!("benchmark-reference.json")).unwrap();
+        let current = module_engine_two_arenas::document(reference.clone());
+        assert_eq!(reference.game, current.game);
+        assert_eq!(reference.custom_sources, current.custom_sources);
+    }
+
+    #[test]
+    fn stock_and_changed_authored_games_have_distinct_evidence() {
+        let stock: module_engine_core::GraphDocument =
+            serde_json::from_str(include_str!("benchmark-reference.json")).unwrap();
+        let baseline = project_evidence(&stock).unwrap();
+        assert_eq!(baseline["authored_game_matches_reference"], true);
+        assert!(baseline["whole_shipping_game_unmodified"].is_null());
+        let mut changed = stock.clone();
+        let scene = changed
+            .game
+            .as_mut()
+            .unwrap()
+            .scenes
+            .get_mut("arena")
+            .unwrap();
+        let count = scene.objects.len();
+        let player = scene
+            .objects
+            .iter_mut()
+            .find(|object| object.components.contains_key("health"))
+            .unwrap();
+        player.components.get_mut("health").unwrap()["current"] = serde_json::json!(5000);
+        assert_eq!(scene.objects.len(), count);
+        let other = project_evidence(&changed).unwrap();
+        assert_eq!(other["authored_game_matches_reference"], false);
+        assert_ne!(
+            baseline["accepted_document_sha256"],
+            other["accepted_document_sha256"]
+        );
+        let mut fifty = stock.clone();
+        let scene = fifty
+            .game
+            .as_mut()
+            .unwrap()
+            .scenes
+            .get_mut("arena")
+            .unwrap();
+        let enemy = scene
+            .objects
+            .iter()
+            .find(|object| object.prefab.is_some())
+            .unwrap()
+            .clone();
+        for index in 0..30 {
+            let mut object = enemy.clone();
+            object.object.id = 100_000 + index;
+            scene.objects.push(object);
+        }
+        assert_eq!(
+            project_evidence(&fifty).unwrap()["authored_game_matches_reference"],
+            false
+        );
+        changed.game = None;
+        assert_eq!(
+            project_evidence(&changed).unwrap()["authored_game_matches_reference"],
+            false
+        );
+        let mut script = stock.clone();
+        script
+            .custom_sources
+            .insert("unknown".into(), "fn main() {}".into());
+        assert_eq!(
+            project_evidence(&script).unwrap()["authored_game_matches_reference"],
+            false
+        );
+    }
+}
+
 struct NativeBenchmark {
+    project_evidence: serde_json::Value,
     uncapped: bool,
     frame_profiling: bool,
     target_frames: usize,
@@ -1606,7 +1715,9 @@ impl NativeBenchmark {
             && self.invalid_presentation_metadata == 0
             && self.repeated_frame_identities == 0
             && self.invalid_completion_timestamps == 0;
-        let target_met = physical_resolution_met
+        let criterion_applicable = self.project_evidence["authored_game_matches_reference"] == true;
+        let target_met = criterion_applicable
+            && physical_resolution_met
             && workload_met
             && timing_met
             && error.is_none()
@@ -1617,10 +1728,14 @@ impl NativeBenchmark {
             .as_ref()
             .and_then(|view| view.player_health);
         let mut report = serde_json::json!({
-            "schema_version":4,
+            "schema_version":5,
             "kind":"native-player-window",
-            "shipping_game_unmodified":true,
-            "input_mode":"normal Player input, no scripted actions and no health/stat overrides",
+            "project_evidence":self.project_evidence,
+            "shipping_game_unmodified":null,
+            "criterion_applicable":criterion_applicable,
+            "criterion_status":if !criterion_applicable { "not_applicable" } else if target_met { "passed" } else { "failed" },
+            "measurement_valid":complete && timing_data_valid && error.is_none() && self.samples.iter().all(|sample|sample.render_success && !sample.had_error),
+            "input_mode":"normal Player input; authored gameplay values are reported by project_evidence",
             "warmup_requested":BENCHMARK_WARMUP,"warmup_completed":self.completed.min(BENCHMARK_WARMUP),
             "measured_requested":self.target_frames,"measured_completed":self.samples.len(),"complete":complete,
             "completion_criterion":format!("At least {} UI callback samples and distinct completed Game frames after warmup; 45-second watchdog otherwise reports incomplete",self.target_frames),
@@ -2013,6 +2128,7 @@ mod timing_tests {
 
     fn benchmark() -> NativeBenchmark {
         NativeBenchmark {
+            project_evidence: serde_json::Value::Null,
             target_frames: BENCHMARK_FRAMES,
             uncapped: false,
             frame_profiling: false,
