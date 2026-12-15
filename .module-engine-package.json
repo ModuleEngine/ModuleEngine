@@ -227,7 +227,7 @@
     "crates/gameplay-arpg/Cargo.toml": "3bc15570f65315bcd3dddfdd7195e1171d7fa74c738afaa124ed1c22131d5325",
     "crates/gameplay-arpg/src/components.rs": "3381bccb97ab239bfcf02c7cdd1329e14de461166d92bdbb1651523f2e652fb4",
     "crates/gameplay-arpg/src/events.rs": "dd0fc43ff9812aa06bce435a306f0807a8290364ab779ae70bddd6f475dcd424",
-    "crates/gameplay-arpg/src/health_preservation_tests.rs": "a6a14e9ba7efdcf050713bbe3623fcbd012cca717d430d04fbf98e8c930bbbbb",
+    "crates/gameplay-arpg/src/health_preservation_tests.rs": "76a2bd564ba5ce91c32e1432d15362a6d4d33c743f8629a3d5420552f6b1ff0c",
     "crates/gameplay-arpg/src/lib.rs": "c20ac97e5c96dc5d1751dac559c5ae89fc57391365e32e036e619b35c061b2d9",
     "crates/gameplay-arpg/src/manifest.rs": "8340faa83d29546f3518f92b364ea9177abf4b59a44c00bfb8299d24ef59e5ab",
     "crates/gameplay-arpg/src/presentation.rs": "a9c93ee5a7e6b564ed5ff4da83dfb25edd9f848e46fb1691851a2cf63a250b63",

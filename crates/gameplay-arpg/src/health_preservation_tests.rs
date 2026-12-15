@@ -31,7 +31,7 @@ fn encounter(health: Value) -> GameProject {
     attacker.object.transform.translation = [0.; 3];
     attacker.components.insert(
         "melee".into(),
-        json!({"range":2.,"damage":1.,"cooldown":1.,"arc":6.28,"duration":1.,"windup":0.}),
+        json!({"range":2.,"damage":1.,"cooldown":1.,"arc":std::f32::consts::TAU,"duration":1.,"windup":0.}),
     );
     let mut target = attacker.clone();
     target.object.id = 2;
