@@ -3,14 +3,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{collections::BTreeSet, path::Path};
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DocumentChange {
     pub path: String,
     pub kind: String,
     pub before: Option<Value>,
     pub after: Option<Value>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MergeConflict {
     pub path: String,
     pub base: Option<Value>,
@@ -22,6 +22,75 @@ pub struct MergeResult {
     pub document: GraphDocument,
     pub conflicts: Vec<MergeConflict>,
 }
+// Versioned report values separate absent keys from explicit JSON null.
+#[derive(Serialize, Deserialize)]
+#[serde(
+    tag = "state",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+enum ReportValue {
+    Missing,
+    Present(Value),
+}
+impl From<&Option<Value>> for ReportValue {
+    fn from(value: &Option<Value>) -> Self {
+        match value {
+            None => Self::Missing,
+            Some(value) => Self::Present(value.clone()),
+        }
+    }
+}
+
+// Keep the public Option<Value> API; never guess what legacy null meant.
+macro_rules! report_record_serde {
+    ($record:ident, [$($plain:ident : $plain_type:ty),*], [$($value:ident),+]) => {
+        impl Serialize for $record {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeMap;
+                let mut map = serializer.serialize_map(None)?;
+                map.serialize_entry("schema_version", &1u32)?;
+                $(map.serialize_entry(stringify!($plain), &self.$plain)?;)*
+                $(map.serialize_entry(stringify!($value), &ReportValue::from(&self.$value))?;)+
+                map.end()
+            }
+        }
+        impl<'de> Deserialize<'de> for $record {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                use serde::de::Error;
+                let mut map = Map::<String, Value>::deserialize(deserializer)?;
+                let versioned = match map.remove("schema_version") {
+                    None => false,
+                    Some(Value::Number(n)) if n.as_u64() == Some(1) => true,
+                    Some(_) => return Err(D::Error::custom("Unsupported merge report schema_version")),
+                };
+                $(let $plain: $plain_type = serde_json::from_value(map.remove(stringify!($plain))
+                    .ok_or_else(|| D::Error::missing_field(stringify!($plain)))?)
+                    .map_err(D::Error::custom)?;)*
+                $(let raw = map.remove(stringify!($value))
+                    .ok_or_else(|| D::Error::missing_field(stringify!($value)))?;
+                let $value = if versioned {
+                    match serde_json::from_value::<ReportValue>(raw).map_err(D::Error::custom)? {
+                        ReportValue::Missing => None,
+                        ReportValue::Present(value) => Some(value),
+                    }
+                } else if raw.is_null() {
+                    return Err(D::Error::custom(concat!(
+                        "Ambiguous legacy merge report field '", stringify!($value),
+                        "': null may mean missing or explicit null; prepare a new report from original documents"
+                    )));
+                } else {
+                    Some(raw)
+                };)+
+                Ok(Self { $($plain,)* $($value,)+ })
+            }
+        }
+    };
+}
+report_record_serde!(DocumentChange, [path: String, kind: String], [before, after]);
+report_record_serde!(MergeConflict, [path: String], [base, ours, theirs]);
+
 pub enum ConflictChoice {
     Base,
     Ours,
