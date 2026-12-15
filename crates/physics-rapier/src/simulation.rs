@@ -49,6 +49,12 @@ enum TickProgress {
 }
 
 impl RapierStep {
+    #[cfg(any(test, feature = "verification"))]
+    pub(crate) fn body_linear_velocity(&self, id: u64) -> Option<[f32; 3]> {
+        let row = self.live.body_rows.get(&id)?;
+        Some(self.live.bodies[row.handle].linvel().to_array())
+    }
+
     pub fn new(params: &Value) -> Result<Self, String> {
         let settings = if params.is_null() {
             Settings::default()

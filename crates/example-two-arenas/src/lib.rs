@@ -336,3 +336,6 @@ pub mod authoring;
 
 #[cfg(feature = "verification")]
 pub mod verification;
+
+#[cfg(test)]
+mod motion_collisions;
