@@ -339,7 +339,11 @@ python scripts/bench.py --no-profiling --compare <baseline commit> --scenes S2,S
    median` of the baseline's runs in this session. The floor is 5 % for
    timings and 1 % for peak working set, so memory is compared almost
    strictly. A change above `+tolerance` is **worse**, below `−tolerance` is
-   **better**, otherwise **same**.
+   **better**. A positive change above the existing floor but within the noise
+   tolerance is **inconclusive**. Otherwise the verdict is **same**. The noise
+   tolerance remains recorded in full. An inconclusive blocking metric prevents
+   automatic acceptance without asserting a regression. A tracked metric keeps
+   its diagnostic role.
 4. **One automatic rerun on the border.** If a blocking metric's change is
    within 25 % of its tolerance on either side of the line
    (`|change − tolerance| ≤ 0.25 × tolerance`), the affected scenes are
@@ -356,7 +360,7 @@ A scene passes when every run on both sides completed, every run reports
 its vsync request, frame profiling setting and a known effective present mode,
 the scene signature (adapter, driver, present mode, profiling, resolution,
 workload counts) and fixture inventory match across all runs, and no blocking
-metric is worse or missing. A null present mode means the mode was unknown or
+metric is worse, inconclusive or missing. A null present mode means the mode was unknown or
 changed during that run, so the scene is incomparable even when both sides
 report it. A changed fixture is not comparable: record a new baseline instead.
 The series passes, and the command exits 0, only when every requested scene
@@ -381,6 +385,18 @@ MAD cutoff). That A/A run had two working-set bands on the same code. This is
 evidence of a false regression signal under the proposed cutoff, so the present
 rule and borderline rerun stay in force. The [recorded samples and calculation](evidence/rv-d-bench.json)
 identify each input report, its hash, the measured arrays and the excluded runs.
+
+**15 December 2026 — uncertain comparisons (stabilization item 12).** The owner
+approved `inconclusive` using the existing 5% timing and 1% memory floors.
+The range formula, worse/better cutoffs and single borderline rerun remain in
+force. This clarification applies to new comparisons. Archived arrays and
+published decisions retain their original interpretation. In particular, noisy
+A/A runs can be inconclusive when the positive median shift exceeds the floor.
+This outcome calls for adequate evidence before acceptance and does not identify
+a product regression. The same rule feeds the window, CPU, startup and typed
+column comparators through `judge_metric`; blocking consumers accept only
+`same` and `better` (the CPU A/A route accepts only `same`). A non-passing
+comparison retains its arrays and verdicts and exits 1.
 
 **Declared presentation change.** When the presentation path itself is the
 change under test (R2.6: the R0.6 WGPU path against the direct Vulkan

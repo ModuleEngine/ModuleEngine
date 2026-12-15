@@ -165,9 +165,32 @@ class NotWorseRuleTest(unittest.TestCase):
         row = bench.judge_metric("timing", baseline, [11.0] * 5, True)
         self.assertAlmostEqual(row["baseline_spread_percent"], 100 * 1.1 / 10.4)
         self.assertAlmostEqual(row["tolerance_percent"], 2 * 100 * 1.1 / 10.4)
-        self.assertEqual(row["verdict"], "same")
+        self.assertEqual(row["verdict"], "inconclusive")
         self.assertEqual(bench.judge_metric("timing", baseline, [13.5] * 5, True)["verdict"], "worse")
         self.assertEqual(bench.judge_metric("timing", baseline, [7.5] * 5, True)["verdict"], "better")
+
+    def test_noisy_baseline_cannot_hide_fifty_percent_slowdown(self):
+        candidate = [1.5] * 5
+        noisy = bench.judge_metric("timing", [1, 1, 1, 1, 1.6], candidate, True)
+        quiet = bench.judge_metric("timing", [1, 1, 1, 1, 1.01], candidate, True)
+        self.assertEqual(noisy["verdict"], "inconclusive")
+        self.assertAlmostEqual(noisy["tolerance_percent"], 120)
+        self.assertEqual(quiet["verdict"], "worse")
+        self.assertNotIn(noisy["verdict"], bench.PASSING)
+
+    def test_noisy_aa_and_memory_preserve_uncertainty(self):
+        baseline = [1, 1, 1, 1, 1.6]
+        self.assertEqual(bench.judge_metric("timing", baseline, baseline, True)["verdict"], "same")
+        self.assertEqual(bench.judge_metric("timing", baseline, [1.5] * 5, False)["verdict"], "inconclusive")
+        self.assertEqual(bench.judge_metric("memory", [100, 100, 100, 100, 110], [102] * 5, True)["verdict"], "inconclusive")
+        self.assertEqual(bench.judge_metric("timing", baseline, [0.9] * 5, True)["verdict"], "same")
+
+    def test_inconclusive_blocks_scene_and_is_visible_in_table(self):
+        runs = side_runs("baseline", [1, 1, 1, 1, 1.6]) + side_runs("candidate", [1.5] * 5)
+        item = bench.compare_sides(runs, ["S2"])["S2"]
+        self.assertTrue(item["comparable"])
+        self.assertFalse(item["passed"])
+        self.assertIn("INCONCLUSIVE", bench.render_table({"S2": item}))
 
     def test_memory_is_near_strict(self):
         baseline = [1000.0] * 5
@@ -308,6 +331,22 @@ class CompareSeriesTest(unittest.TestCase):
         self.assertEqual(report["rerun_scenes"], [])
         self.assertEqual([side for side, _, _ in calls],
                          ["baseline", "candidate"] + ["baseline", "candidate"] * 3)
+
+    def test_inconclusive_series_writes_failure_and_nonzero_exit(self):
+        original = side_runs
+
+        def noisy_runs(side, scales, scenes=("S2",), first=1, **kwargs):
+            if side == "baseline" and first == 3:
+                scales = [1.6]
+            return original(side, scales, scenes, first, **kwargs)
+
+        with patch(__name__ + ".side_runs", side_effect=noisy_runs):
+            code, report, _ = self.run_series(lambda number: 1.5)
+        self.assertEqual(code, 1)
+        self.assertFalse(report["accepted"])
+        self.assertEqual(report["rerun_scenes"], [])
+        self.assertTrue(any(row["verdict"] == "inconclusive"
+                            for row in report["scenes"]["S2"]["metrics"]))
 
     def test_borderline_scene_is_repeated_once_and_judged_on_both_sessions(self):
         # Session 1 is 5.5 % slower (borderline); the rerun shows 2 % slower.

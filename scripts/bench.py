@@ -560,9 +560,11 @@ def judge_metric(kind, baseline, candidate, blocking):
     tolerance = max(floor, SPREAD_FACTOR * spread)
     change = 100 * (cand - base) / base
     verdict = "worse" if change > tolerance else "better" if change < -tolerance else "same"
+    if verdict == "same" and change > floor:
+        verdict = "inconclusive"
     return {**row, "baseline_median": base, "candidate_median": cand,
             "baseline_spread_percent": spread, "tolerance_percent": tolerance,
-            "change_percent": change, "verdict": verdict,
+            "change_percent": change, "verdict": verdict, "floor_percent": floor,
             "borderline": abs(change - tolerance) <= BORDERLINE_FRACTION * tolerance}
 
 
@@ -809,6 +811,7 @@ def run_compare(series, baseline_ref, candidate_ref, rounds, scenes, vsync, prof
         }
         rule = {"rounds_per_side": rounds, "order": "interleaved ABAB…; a rerun starts with B",
                 "statistic": "median of per-run values",
+                "inconclusive": "positive change above floor but within noise tolerance",
                 "tolerance": "max(floor, 2 × baseline (max − min) / median)",
                 "timing_floor_percent": TIMING_FLOOR_PERCENT,
                 "memory_floor_percent": MEMORY_FLOOR_PERCENT, "spread_factor": SPREAD_FACTOR,
