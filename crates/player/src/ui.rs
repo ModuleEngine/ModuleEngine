@@ -1240,7 +1240,9 @@ fn project_evidence(
     let game_matches = document.game.is_some() && document.game == reference.game;
     let custom_matches = document.custom_sources == reference.custom_sources;
     Ok(serde_json::json!({
-        "project_id":document.name,
+        "project_id":null,
+        "project_name":document.name,
+        "project_identity_scope":"GraphDocument has no stable project UUID; name is display-only",
         "accepted_document_sha256":module_engine_project::hash_bytes(&accepted),
         "document_hash_scope":"serde JSON of accepted GraphDocument, before simulation",
         "reference_id":if index == 0 { "Two Arenas planar" } else { "Two Arenas Rapier" },
