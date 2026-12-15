@@ -21,10 +21,9 @@ def main():
     binary = queue / "results/629/artifacts/player-report/candidate/Editor.exe"
     expected = "3318feb48cb5af1b9599471a2833182759cec9efa540c66109c684754a3291ad"
     inputs = ["crates", "Cargo.toml", "Cargo.lock", "assets", "toolchain-manifest.json"]
-    if subprocess.check_output(["git", "diff", "--name-only", baseline, "HEAD", "--", *inputs]):
-        raise RuntimeError("Recorded Editor inputs differ from this source revision")
-    if not binary.is_file() or sha(binary) != expected:
-        target = queue / "work/docs-navigation-target"
+    same_inputs = not subprocess.check_output(["git", "diff", "--name-only", baseline, "HEAD", "--", *inputs])
+    if not same_inputs or not binary.is_file() or sha(binary) != expected:
+        target = Path(os.environ["LOCALAPPDATA"]) / "ModuleEngine/docs-nav-target"
         build_env = dict(os.environ, CARGO_TARGET_DIR=str(target))
         with (output / "build.log").open("wb") as log:
             subprocess.run(["cargo", "build", "--offline", "--locked", "--release",
@@ -39,6 +38,9 @@ def main():
     source = root / "game-project.json"
     occupied = root / "game-project-v4.json"
     before = {str(p): sha(p) for p in (source, occupied)}
+    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "assets", "game-project.json", "game-project-v4.json"])
+    source_files = [root / name.decode() for name in tracked.split(b"\0") if name]
+    source_tree_before = {p.relative_to(root).as_posix(): sha(p) for p in source_files}
     destination = output / "projects/migrated-arpg/project.json"
     commands = []
 
@@ -50,17 +52,27 @@ def main():
         commands.append({"arguments": list(map(str, args)), "exit_code": result.returncode})
         if (result.returncode == 0) != succeeds:
             raise RuntimeError("Unexpected command outcome: " + name)
+        if not succeeds and b"Destination project already exists" not in result.stderr:
+            raise RuntimeError("Command failed for a different reason: " + name)
 
     run(["--migrate-copy", source, occupied, "arpg"], False, "occupied")
     run(["--migrate-copy", source, destination, "arpg"], True, "new-copy")
     written = sha(destination)
+    migrated = json.loads(destination.read_bytes())
+    assert migrated.get("game") is not None
+    accepted_before = {p.relative_to(destination.parent).as_posix(): sha(p)
+                       for p in destination.parent.rglob("*") if p.is_file()}
     run(["--check", destination], True, "check-copy")
     run(["--migrate-copy", source, destination, "arpg"], False, "repeat")
     assert sha(destination) == written
     assert {str(p): sha(p) for p in (source, occupied)} == before
+    assert {p.relative_to(root).as_posix(): sha(p) for p in source_files} == source_tree_before
+    assert {p.relative_to(destination.parent).as_posix(): sha(p)
+            for p in destination.parent.rglob("*") if p.is_file()} == accepted_before
     receipt = {"head": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
                "editor_source": baseline, "editor_sha256": expected,
                "input_sha256": before, "new_project_sha256": written, "commands": commands,
+               "source_tree_sha256": source_tree_before, "accepted_tree_sha256": accepted_before,
                "preserved_originals": True, "duplicate_destination_rejected": True}
     (output / "summary.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
 

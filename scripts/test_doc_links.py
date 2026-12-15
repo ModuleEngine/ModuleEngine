@@ -8,6 +8,16 @@ from check_doc_links import forbidden_target, violations, document_anchors
 
 
 class DocumentationLinkTests(unittest.TestCase):
+    def test_emphasis_and_literal_underscores_in_headings(self):
+        self.assertEqual(document_anchors('# A _B_'), {'a-b'})
+        self.assertEqual(document_anchors('# A __B__'), {'a-b'})
+        self.assertEqual(document_anchors('# A snake_case and `_literal_`'), {'a-snake_case-and-_literal_'})
+
+    def test_fenced_heading_inside_list_cannot_satisfy_a_fragment(self):
+        text = '- ```md\n  # Hidden\n  ```\n\n[bad](#hidden)'
+        anchors = document_anchors(text)
+        self.assertNotIn('hidden', anchors)
+        self.assertEqual(len(list(violations('a.md', text, {'a.md'}, {'a.md': anchors}))), 1)
     def test_fragments_include_explicit_ids_and_duplicate_heading_slugs(self):
         text = '<a id="explicit"></a>\n# Hello, *World*!\n# Hello, World!\n## Русский заголовок\n```md\n# Hidden\n```\n'
         anchors = document_anchors(text)

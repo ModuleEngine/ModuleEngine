@@ -40,7 +40,7 @@ For a packaged Windows Editor, run `.\ModuleEngine.exe` from the package directo
 
 ## Editor areas
 
-Start with **File → New Project → Empty scene** or choose an example. **Scene**, **Hierarchy**, **Inspector** and **Assets** share the authored project and object selection. **Game** runs a separate Play copy. Crate Garden supplies a ten-level puzzle game. Two Arenas demonstrates ARPG gameplay and the Player route. See [editor workflow](docs/editor-workflow.md), [Scene and Assets](docs/scene-assets.md), [Crate Garden](docs/g1-game.md) and [game authoring](docs/editor-game.md).
+Start with **File → New Project → Crate Garden**. **Scene**, **Hierarchy**, **Inspector** and **Assets** share the authored project and object selection. **Game** runs a separate Play copy. Crate Garden supplies a ten-level puzzle game. Two Arenas demonstrates ARPG gameplay and the Player route. See [editor workflow](docs/editor-workflow.md), [Scene and Assets](docs/scene-assets.md), [Crate Garden](docs/g1-game.md) and [game authoring](docs/editor-game.md).
 
 <a id="cli-и-экспорт"></a>
 
