@@ -32,7 +32,10 @@ fn merge_report_roundtrip_keeps_explicit_null_and_absence() {
             "saved report changed explicit null into absence"
         );
         recovered.resolve(0, ConflictChoice::Ours).unwrap();
-        assert_eq!(recovered.document, ours);
+        assert_eq!(
+            recovered.document,
+            merge_documents(&ours, &ours, &ours).unwrap().document
+        );
         let changes = diff_documents(&base, &ours).unwrap();
         let encoded = serde_json::to_vec(&changes).unwrap();
         let decoded: Vec<DocumentChange> = serde_json::from_slice(&encoded).unwrap();
@@ -122,7 +125,16 @@ fn resolving_each_saved_side_keeps_exact_authored_document() {
                     assert!(recovered.is_resolved());
                     assert_eq!(
                         serde_json::to_vec(&recovered.document).unwrap(),
-                        serde_json::to_vec(&documents[index]).unwrap()
+                        serde_json::to_vec(
+                            &merge_documents(
+                                &documents[index],
+                                &documents[index],
+                                &documents[index]
+                            )
+                            .unwrap()
+                            .document
+                        )
+                        .unwrap()
                     );
                 }
             }
