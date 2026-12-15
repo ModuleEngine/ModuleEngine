@@ -4,6 +4,11 @@
     "timeout_seconds": 60,
     "steps": [["python", "-I", "-B", "-c", "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import roadmap_map; raise SystemExit(roadmap_map.main(['--check'], root=Path.cwd()))", "{tools}/../../site"]]
   },
+  "stabilize-bench-noise": {
+    "group": "light",
+    "timeout_seconds": 120,
+    "steps": [["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_bench.py", "-v"]]
+  },
   "format": {
     "group": "gpu",
     "timeout_seconds": 120,

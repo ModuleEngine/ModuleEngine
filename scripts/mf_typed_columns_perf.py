@@ -143,7 +143,7 @@ def compare(baseline, output):
             for name, root in roots.items():
                 if capture(root)["source_digest"] != sources[name]["source_digest"]:
                     raise ValueError(f"{name} sources changed during measurement")
-            passed = all(row["verdict"] not in ("worse", "missing") for row in rows.values() if row["blocking"])
+            passed = all(row["verdict"] in ("same", "better") for row in rows.values() if row["blocking"])
             for name, (_, executables) in sides.items():
                 for probe, exe in executables.items():
                     if sha256(exe.read_bytes()).hexdigest() != binary_hashes[name][probe]:
