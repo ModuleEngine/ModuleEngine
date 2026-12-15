@@ -213,10 +213,18 @@ impl Collector {
         }
     }
 
-    pub fn finish(mut self) -> BuildOutput {
+    // Include an unterminated last message in the cleanup inventory even
+    // when the command was cancelled and we skip dependency lookups.
+    pub(crate) fn end_messages(&mut self) -> &BTreeSet<PathBuf> {
         if !self.dropping_line && !self.line.is_empty() {
             self.parse_line();
+            self.line.clear();
         }
+        &self.output.products
+    }
+
+    pub fn finish(mut self) -> BuildOutput {
+        self.end_messages();
         for unit in &mut self.output.units {
             unit.dep_info = dependency_info_paths(&unit.artifacts, &unit.kinds);
             if unit.package_id == self.selector.package {
