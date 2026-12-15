@@ -64,7 +64,16 @@ def measure_player(package, measured, env, log, with_audio):
             if with_audio:
                 with mute_owned_player(process) as state:
                     receipt = state
-                    receipt["muted_before_first_window"] = not process_windows(process.pid)
+                    windows_at_mute = process_windows(process.pid)
+                    user.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+                    user.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+                    receipt["windows_at_mute"] = []
+                    for hwnd in windows_at_mute:
+                        title, kind = ctypes.create_unicode_buffer(512), ctypes.create_unicode_buffer(512)
+                        user.GetWindowTextW(hwnd, title, 512)
+                        user.GetClassNameW(hwnd, kind, 512)
+                        receipt["windows_at_mute"].append({"hwnd": hwnd, "title": title.value, "class": kind.value, "visible": bool(user.IsWindowVisible(hwnd))})
+                    receipt["muted_before_first_window"] = not windows_at_mute
                     require(receipt["muted_before_first_window"], "Player already created a window before mute")
                     arm()
                     require(process.wait(timeout=180) == 0, "Player measurement failed")
@@ -129,6 +138,15 @@ def authored_game(project):
 
 
 def main():
+    if sys.argv[1] == "--audio-probe":
+        output = Path(sys.argv[2]).resolve()
+        output.mkdir(parents=True, exist_ok=True)
+        package = Path("E:/ModuleEngine-queue/results/624/artifacts/player-report/base/packages/stock")
+        verified_manifest(package)
+        env = dict(os.environ, MODULE_ENGINE_GUI_VSYNC="off", MODULE_ENGINE_BENCHMARK_ARM="manual", MODULE_ENGINE_BENCHMARK_FRAMES="120", MODULE_ENGINE_BENCHMARK_PROFILING="off")
+        env.pop("MODULE_ENGINE_RESOURCE_ROOT", None)
+        measure_player(package, output, env, output / "player.log", True)
+        return
     output = Path(sys.argv[1]).resolve()
     output.mkdir(parents=True, exist_ok=True)
     checkout = Path.cwd()
