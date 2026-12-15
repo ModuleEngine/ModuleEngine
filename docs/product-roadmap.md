@@ -15,7 +15,7 @@
 
 [Stabilization evidence](#stabilization) · [Modular framework acceptance](#mf-p7-p8-status) · [Owner check cards](product-roadmap-checks.md)
 
-Recorded project roadmap and planning baseline, updated 17 November 2026.
+The planning baseline was recorded on 17 November 2026. Current status is dated above.
 
 For the final demonstration, a game author selects the required capabilities. A second developer reproduces the configuration from its description and changes a second game. The first game still builds and plays as before. A player receives only what their game needs.
 
