@@ -175,6 +175,7 @@ def main():
             if case == "stats20":
                 player = next(item for item in scene["objects"] if "health" in item["components"])
                 player["components"]["health"]["current"] = 5000
+                player["components"]["health"]["maximum"] = 5000
             else:
                 enemy = next(item for item in scene["objects"] if item.get("prefab"))
                 for index in range(30):
