@@ -43,6 +43,69 @@ impl From<&Option<Value>> for ReportValue {
     }
 }
 
+// Decode before Value/Map can discard duplicate keys, including nested envelopes.
+struct StrictReportJson(Value);
+impl<'de> Deserialize<'de> for StrictReportJson {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = StrictReportJson;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("JSON without duplicate object keys")
+            }
+            fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(StrictReportJson(v.into()))
+            }
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(StrictReportJson(v.into()))
+            }
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(StrictReportJson(v.into()))
+            }
+            fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Self::Value, E> {
+                Ok(StrictReportJson(v.into()))
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(StrictReportJson(v.into()))
+            }
+            fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(StrictReportJson(v.into()))
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                Ok(StrictReportJson(Value::Null))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut values = Vec::new();
+                while let Some(StrictReportJson(value)) = seq.next_element()? {
+                    values.push(value);
+                }
+                Ok(StrictReportJson(Value::Array(values)))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut input: A,
+            ) -> Result<Self::Value, A::Error> {
+                use serde::de::Error;
+                let mut values = Map::new();
+                while let Some(key) = input.next_key::<String>()? {
+                    if values.contains_key(&key) {
+                        return Err(A::Error::custom(format!(
+                            "Duplicate merge report key: {key}"
+                        )));
+                    }
+                    let StrictReportJson(value) = input.next_value()?;
+                    values.insert(key, value);
+                }
+                Ok(StrictReportJson(Value::Object(values)))
+            }
+        }
+        d.deserialize_any(Visitor)
+    }
+}
+
 // Keep the public Option<Value> API; never guess what legacy null meant.
 macro_rules! report_record_serde {
     ($record:ident, [$($plain:ident : $plain_type:ty),*], [$($value:ident),+]) => {
@@ -59,7 +122,8 @@ macro_rules! report_record_serde {
         impl<'de> Deserialize<'de> for $record {
             fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
                 use serde::de::Error;
-                let mut map = Map::<String, Value>::deserialize(deserializer)?;
+                let StrictReportJson(raw) = StrictReportJson::deserialize(deserializer)?;
+                let Value::Object(mut map) = raw else { return Err(D::Error::custom("Expected merge report object")); };
                 let versioned = match map.remove("schema_version") {
                     None => false,
                     Some(Value::Number(n)) if n.as_u64() == Some(1) => true,

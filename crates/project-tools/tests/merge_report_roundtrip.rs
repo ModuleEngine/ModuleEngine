@@ -178,3 +178,20 @@ fn legacy_reports_accept_only_unambiguous_values_and_unknown_versions_fail_close
     assert!(serde_json::from_value::<MergeResult>(report).is_err());
     assert_eq!(serde_json::to_vec(&doc).unwrap(), original);
 }
+
+#[test]
+fn raw_report_duplicate_keys_are_rejected_before_value_conversion() {
+    use module_engine_project::MergeConflict;
+    for raw in [
+        r#"{"schema_version":2,"schema_version":1,"path":"/p","base":{"state":"present","value":1},"ours":{"state":"missing"},"theirs":{"state":"present","value":2}}"#,
+        r#"{"path":"/p","path":"/q","base":1,"ours":2,"theirs":3}"#,
+        r#"{"path":"/p","base":1,"ours":2,"ours":3,"theirs":4}"#,
+        r#"{"schema_version":1,"path":"/p","base":{"state":"missing"},"ours":{"state":"present","state":"missing","value":null},"theirs":{"state":"missing"}}"#,
+        r#"{"schema_version":1,"path":"/p","base":{"state":"missing"},"ours":{"state":"present","value":null,"value":2},"theirs":{"state":"missing"}}"#,
+    ] {
+        assert!(serde_json::from_str::<MergeConflict>(raw).is_err(), "{raw}");
+        assert!(serde_json::from_slice::<MergeConflict>(raw.as_bytes()).is_err());
+    }
+    let raw = r#"{"path":"/p","kind":"project","before":1,"after":2,"after":null}"#;
+    assert!(serde_json::from_slice::<DocumentChange>(raw.as_bytes()).is_err());
+}
