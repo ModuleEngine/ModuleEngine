@@ -490,6 +490,79 @@
     "artifacts": ["replay/comparison.json"],
     "steps": [["python", "-B", "scripts/mf17_jobs_ab.py", "replay", "--baseline", "5ba4a8ec96603188a3e63551c3828cb2b77b7778", "--output", "{artifacts}/replay"]]
   },
+  "stabilize-motion-collisions": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-two-arenas",
+        "stabilize_motion_collisions",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "--lib",
+        "-p",
+        "module-engine-arpg",
+        "-p",
+        "module-engine-physics-rapier",
+        "-p",
+        "module-engine-two-arenas",
+        "--",
+        "--skip",
+        "stabilize_motion_collisions",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification",
+        "--bin",
+        "module-engine-editor",
+        "schedule_replay::r62_gameplay_collision_parity",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "pwsh",
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        "scripts/verify-r15.ps1",
+        "-OutputRoot",
+        "{artifacts}/r15"
+      ]
+    ],
+    "snapshot_artifacts": [
+      "outputs/r15"
+    ]
+  },
   "mf-physics-probe": {
     "group": "gpu",
     "timeout_seconds": 4500,

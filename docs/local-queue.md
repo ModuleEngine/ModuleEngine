@@ -94,6 +94,7 @@ Windows permissions as its daemon.
 | mf16-system-access-window | gpu | Paired normal Release benchmarks S1–S3 on Windows, with test-only audio mute. |
 | mf17-jobs-window | gpu | Five paired S1–S3 rounds against main. Both temporary builds mute test audio and remove the playing presentation deadline. Vulkan Immediate, fixed 60 Hz simulation, per-frame CPU/GPU and new-frame interval samples. |
 | mf17-jobs-replay | gpu | Offscreen idle and combat S2 replays against main with matched assets and hashes of the serialized world, system state and event trace. |
+| stabilize-motion-collisions | gpu | Native Release scheduled Movement/Rapier/Collisions gravity and rollback, and continuous fallback wall crossing/sliding regressions. No window or audio output. |
 | mf-physics-probe | gpu | MF-3b.3 Release CCD probe with body and collider read counts, checkpoint copies, calibrated timings and per-tick results. |
 | mf-rapier-acceptance | gpu | Ordinary Release physics tests, actual Custom Rust query and rollback acceptance, and the one-millisecond CCD gate. |
 | mf-authored-pose-probe | gpu | Offscreen S2 with a saved glTF clip and speed, pose controls, and separate read, pose and skinning timings. |
