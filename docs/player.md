@@ -157,3 +157,17 @@ The window requests a client area of 1920×1080 physical pixels accounting for D
 `target_met=true` requires a complete measurement, physical 1920×1080, twenty living enemies and Playing in every measured frame, no errors, and mean and p95 for both window and game periods no greater than 16.667 ms. Monitor refresh rate, vsync, and OS scheduling may limit the result even with a fast GameHost. If the stationary player dies, the measurement does not claim to meet the game-load criterion. Closing or hanging the window does not turn into success; a 45-second watchdog saves an incomplete report. Unknown window visibility is marked separately and does not prove actual display on screen.
 
 In Player, focus on Restart or the game viewport does not disable WASD. In the editor, input remains available after clicking the game viewport, and text-editor focus does not move the character. Left mouse button counts as an attack on press, not release.
+
+Native Player report schema 5 records the accepted document name and SHA-256 of
+its serialized `GraphDocument` before simulation in `project_evidence`. The
+embedded `benchmark-reference.json` is the pinned Two Arenas reference. Its
+complete authored `GameProject` and Custom source text are compared separately.
+The reference hash and comparison scope are explicit. External assets, compiled
+workers, engine graph settings and runtime mutations are outside that comparison,
+so `shipping_game_unmodified` remains null. `measurement_valid` describes usable
+samples independently of timing budgets and reference eligibility.
+`criterion_applicable` requires the compared authored payload to match;
+`criterion_status` reports passed, failed or not_applicable. `target_met` also
+requires that eligibility. `shipping_twenty_enemy_load_met` retains its existing
+meaning of a successful rendered twenty-enemy sample, for historical consumers.
+A different workload can still provide valid measurements.
