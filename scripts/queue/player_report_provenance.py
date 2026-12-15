@@ -119,6 +119,15 @@ def validate_report(report, side, case, profile):
             "scope": "CPU queue-present observations for distinct rendered frames; CPU/GPU costs from completed presentation metadata. Profiling is reported separately."}
 
 
+def authored_game(project):
+    document = read(project)
+    game = document["game"].copy()
+    bindings = game.pop("scene_assets", {})
+    if bindings:
+        game["scenes"] = {key: read(project.parent / value["path"])["scene"] for key, value in bindings.items()}
+    return game
+
+
 def main():
     output = Path(sys.argv[1]).resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -129,15 +138,26 @@ def main():
     for side, commit in (("base", BASE), ("candidate", candidate)):
         folder = output / side
         folder.mkdir()
-        source = folder / "source"
-        subprocess.run(["git", "worktree", "add", "--detach", str(source), commit], check=True)
+        reuse = Path(sys.argv[3]).resolve() if side == "base" and len(sys.argv) > 3 else None
+        source = reuse / "source" if reuse else folder / "source"
+        if reuse:
+            require(subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True).strip() == BASE, "Reused baseline source differs")
+            require(not subprocess.check_output(["git", "-C", source, "status", "--porcelain"], text=True).strip(), "Reused baseline source modified")
+            require(digest(reuse / "Editor.exe") == "425a1313820911f738c10e991db5226cd3679c5dd8a5428f4a61eb4dcd99cf2f", "Reused baseline EXE differs")
+        else:
+            subprocess.run(["git", "worktree", "add", "--detach", str(source), commit], check=True)
         target = build_root / side
         temp = folder / "temp"
         temp.mkdir()
         env = dict(os.environ, CARGO_TARGET_DIR=str(target), MODULE_ENGINE_RESOURCE_ROOT=str(source), TEMP=str(temp), TMP=str(temp))
-        run(["cargo", "build", "--offline", "--locked", "--release", "--target", TARGET, "-p", "module-engine-editor"], source, env, folder / "build.log", 3000)
         editor = folder / "Editor.exe"
-        shutil.copy2(target / TARGET / "release/module-engine-editor.exe", editor)
+        if reuse:
+            shutil.copy2(reuse / "Editor.exe", editor)
+            shutil.copy2(reuse / "build.log", folder / "build.log")
+            write(folder / "reused-build.json", {"original": str(reuse), "commit": BASE, "sha256": digest(editor)})
+        else:
+            run(["cargo", "build", "--offline", "--locked", "--release", "--target", TARGET, "-p", "module-engine-editor"], source, env, folder / "build.log", 3000)
+            shutil.copy2(target / TARGET / "release/module-engine-editor.exe", editor)
         fixtures = folder / "fixtures"
         fixtures.mkdir()
         stock = fixtures / "stock/project.json"
@@ -148,7 +168,10 @@ def main():
             shutil.copytree(stock.parent, fixtures / case)
             path = fixtures / case / "project.json"
             document = read(path)
-            scene = document["game"]["scenes"][document["game"]["entry_scene"]]
+            binding = document["game"].get("scene_assets", {}).get(document["game"]["entry_scene"])
+            scene_path = path.parent / binding["path"] if binding else path
+            envelope = read(scene_path) if binding else document
+            scene = envelope["scene"] if binding else document["game"]["scenes"][document["game"]["entry_scene"]]
             if case == "stats20":
                 player = next(item for item in scene["objects"] if "health" in item["components"])
                 player["components"]["health"]["current"] = 5000
@@ -158,7 +181,7 @@ def main():
                     item = json.loads(json.dumps(enemy))
                     item["object"]["id"] = 100000 + index
                     scene["objects"].append(item)
-            write(path, document)
+            write(scene_path, envelope)
         cases = {}
         for case in ("stock", "fifty", "stats20", "unrelated"):
             project = fixtures / case / "project.json"
@@ -185,7 +208,7 @@ def main():
             require(profile_report["effective_present_mode"] == "Immediate", "Profiling changed presentation mode")
             require(profile_report["frame_profiling"] is True, "Missing explicit profiling run")
             profile_metrics = validate_report(profile_report, side, case, True)
-            cases[case] = {"ordinary_metrics": ordinary_metrics, "profile_metrics": profile_metrics, "profile_report": profile_report, "project_json_sha256": digest(package / "project.json"), "player_sha256": digest(package / "Player.exe"), "seal": seal, "report": report, "authored_game": read(project)["game"], "custom_sources": read(project)["custom_sources"]}
+            cases[case] = {"ordinary_metrics": ordinary_metrics, "profile_metrics": profile_metrics, "profile_report": profile_report, "project_json_sha256": digest(package / "project.json"), "player_sha256": digest(package / "Player.exe"), "seal": seal, "report": report, "authored_game": authored_game(project), "custom_sources": read(project)["custom_sources"]}
         records[side] = {"commit": commit, "editor_sha256": digest(editor), "cases": cases}
     for case in ("stock", "fifty", "stats20", "unrelated"):
         for key in ("authored_game", "custom_sources"):
