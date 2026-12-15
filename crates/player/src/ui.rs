@@ -1216,9 +1216,26 @@ struct NativeFrameSample {
 fn project_evidence(
     document: &module_engine_core::GraphDocument,
 ) -> Result<serde_json::Value, String> {
-    const REFERENCE: &str = include_str!("benchmark-reference.json");
-    let reference: module_engine_core::GraphDocument =
-        serde_json::from_str(REFERENCE).map_err(|error| error.to_string())?;
+    const REFERENCES: [&str; 2] = [
+        include_str!("benchmark-reference.json"),
+        include_str!("benchmark-reference-rapier.json"),
+    ];
+    let references = REFERENCES
+        .iter()
+        .map(|text| {
+            serde_json::from_str::<module_engine_core::GraphDocument>(text)
+                .map_err(|error| error.to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let index = references
+        .iter()
+        .position(|reference| {
+            document.game.is_some()
+                && document.game == reference.game
+                && document.custom_sources == reference.custom_sources
+        })
+        .unwrap_or(0);
+    let reference = &references[index];
     let accepted = serde_json::to_vec(document).map_err(|error| error.to_string())?;
     let game_matches = document.game.is_some() && document.game == reference.game;
     let custom_matches = document.custom_sources == reference.custom_sources;
@@ -1226,8 +1243,8 @@ fn project_evidence(
         "project_id":document.name,
         "accepted_document_sha256":module_engine_project::hash_bytes(&accepted),
         "document_hash_scope":"serde JSON of accepted GraphDocument, before simulation",
-        "reference_id":"tracked game-project-v4.json",
-        "reference_sha256":module_engine_project::hash_bytes(REFERENCE.as_bytes()),
+        "reference_id":if index == 0 { "Two Arenas planar" } else { "Two Arenas Rapier" },
+        "reference_sha256":module_engine_project::hash_bytes(REFERENCES[index].as_bytes()),
         "authored_game_matches_reference":game_matches && custom_matches,
         "game_matches_reference":game_matches,
         "custom_sources_match_reference":custom_matches,
@@ -1247,6 +1264,15 @@ mod project_evidence_tests {
         let current = module_engine_two_arenas::document(reference.clone());
         assert_eq!(reference.game, current.game);
         assert_eq!(reference.custom_sources, current.custom_sources);
+        let rapier: module_engine_core::GraphDocument =
+            serde_json::from_str(include_str!("benchmark-reference-rapier.json")).unwrap();
+        let current = module_engine_two_arenas::document_with_rapier(reference);
+        assert_eq!(rapier.game, current.game);
+        assert_eq!(rapier.custom_sources, current.custom_sources);
+        assert_eq!(
+            project_evidence(&rapier).unwrap()["authored_game_matches_reference"],
+            true
+        );
     }
 
     #[test]
@@ -1826,6 +1852,17 @@ impl NativeBenchmark {
                 .filter(|frame| frame.new_game_frame)
                 .count()
                 >= 2;
+        let measurement_valid =
+            report["measurement_valid"] == true && (!self.uncapped || preset_output_valid);
+        report["measurement_valid"] = serde_json::json!(measurement_valid);
+        report["target_met"] = serde_json::json!(target_met && measurement_valid);
+        report["criterion_status"] = serde_json::json!(if !criterion_applicable {
+            "not_applicable"
+        } else if target_met && measurement_valid {
+            "passed"
+        } else {
+            "failed"
+        });
         report.as_object_mut().unwrap().extend(serde_json::json!({
             "cpu_identifier":std::env::var("PROCESSOR_IDENTIFIER").ok(),
             "effective_present_mode":present_mode.effective_present_mode,
