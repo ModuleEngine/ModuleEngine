@@ -69,38 +69,42 @@ def markdown_destination(document, start):
     return None
 
 
+def markdown_visible(document):
+    lines = []
+    fence = ""
+    fence_quote_level = 0
+    fence_list_indent = 0
+    for line in document.splitlines(keepends=True):
+        quote_level = 0
+        while (quote := QUOTE.match(line)) is not None:
+            quote_level += 1
+            line = line[quote.end():]
+        indent = len(line) - len(line.lstrip(" \t"))
+        if fence and (quote_level < fence_quote_level
+                      or (line.strip() and indent < fence_list_indent)):
+            fence = ""
+        if fence:
+            marker = FENCE.match(line[fence_list_indent:])
+            lines.append(re.sub(r"[^\n]", " ", line))
+            if (marker and quote_level == fence_quote_level
+                    and marker[1].startswith(fence) and not marker[2].strip()):
+                fence = ""
+            continue
+        prefix = LIST_PREFIX.match(line)
+        list_indent = prefix.end() if prefix else 0
+        marker = FENCE.match(line[list_indent:])
+        if marker:
+            fence, fence_quote_level, fence_list_indent = marker[1], quote_level, list_indent
+            line = re.sub(r"[^\n]", " ", line)
+        lines.append(line)
+    return "".join(lines)
+
+
 def link_targets(document, markdown=True):
     """Yield line numbers and destinations, keeping code samples out of the scan."""
     document = re.sub(r"<!--.*?-->", blank, document, flags=re.S)
     if markdown:
-        lines = []
-        fence = ""
-        fence_quote_level = 0
-        fence_list_indent = 0
-        for line in document.splitlines(keepends=True):
-            quote_level = 0
-            while (quote := QUOTE.match(line)) is not None:
-                quote_level += 1
-                line = line[quote.end():]
-            indent = len(line) - len(line.lstrip(" \t"))
-            if fence and (quote_level < fence_quote_level
-                          or (line.strip() and indent < fence_list_indent)):
-                fence = ""
-            if fence:
-                marker = FENCE.match(line[fence_list_indent:])
-                lines.append(re.sub(r"[^\n]", " ", line))
-                if (marker and quote_level == fence_quote_level
-                        and marker[1].startswith(fence) and not marker[2].strip()):
-                    fence = ""
-                continue
-            prefix = LIST_PREFIX.match(line)
-            list_indent = prefix.end() if prefix else 0
-            marker = FENCE.match(line[list_indent:])
-            if marker:
-                fence, fence_quote_level, fence_list_indent = marker[1], quote_level, list_indent
-                line = re.sub(r"[^\n]", " ", line)
-            lines.append(line)
-        document = INLINE_CODE.sub(blank, "".join(lines))
+        document = INLINE_CODE.sub(blank, markdown_visible(document))
         for link in MARKDOWN_LINK.finditer(document):
             dest = markdown_destination(document, link.end())
             if dest:
@@ -140,20 +144,9 @@ class AnchorIds(HTMLParser):
 
 def document_anchors(document, markdown=True):
     """Collect explicit IDs and GitHub heading IDs outside fenced examples."""
-    lines = []
-    fence = ""
-    for line in document.splitlines():
-        marker = FENCE.match(line)
-        if fence:
-            if marker and marker[1].startswith(fence) and not marker[2].strip():
-                fence = ""
-            lines.append("")
-        elif marker:
-            fence = marker[1]
-            lines.append("")
-        else:
-            lines.append(line)
-    clean = re.sub(r"<!--.*?-->", "", "\n".join(lines), flags=re.S)
+    clean = re.sub(r"<!--.*?-->", "", document, flags=re.S)
+    if markdown:
+        clean = markdown_visible(clean)
     parser = AnchorIds()
     parser.feed(clean)
     result = parser.ids
@@ -171,6 +164,14 @@ def document_anchors(document, markdown=True):
             continue
         text = re.sub(r"<[^>]+>", "", text)
         text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
+        code_spans = []
+        def retain_code(match):
+            code_spans.append(match.group().strip("`"))
+            return f"\x00{len(code_spans) - 1}\x00"
+        text = INLINE_CODE.sub(retain_code, text)
+        text = re.sub(r"(?<!\w)(_+)(?=\S)(.+?)(?<=\S)\1(?!\w)", r"\2", text)
+        for index, value in enumerate(code_spans):
+            text = text.replace(f"\x00{index}\x00", value)
         text = html.unescape(text).lower().strip()
         slug = "".join(char for char in text
                        if char in "-_ " or unicodedata.category(char)[0] in "LN").replace(" ", "-")

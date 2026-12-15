@@ -38,7 +38,7 @@ cargo run --locked -p module-engine-editor -- projects/first-game/project.json
 
 ## Области редактора
 
-Начните с **File → New Project → Empty scene** или выберите пример. **Scene**, **Hierarchy**, **Inspector** и **Assets** работают с одним авторским проектом и общим выбором объектов. **Game** запускает отдельную Play-копию. Crate Garden — головоломка из десяти уровней. Two Arenas показывает игровой процесс ARPG и путь до Player. См. [рабочий процесс](docs/ru/editor-workflow.md), [Scene и Assets](docs/ru/scene-assets.md), [Crate Garden](docs/ru/g1-game.md) и [создание игр](docs/ru/editor-game.md).
+Начните с **File → New Project → Crate Garden**. **Scene**, **Hierarchy**, **Inspector** и **Assets** работают с одним авторским проектом и общим выбором объектов. **Game** запускает отдельную Play-копию. Crate Garden — головоломка из десяти уровней. Two Arenas показывает игровой процесс ARPG и путь до Player. См. [рабочий процесс](docs/ru/editor-workflow.md), [Scene и Assets](docs/ru/scene-assets.md), [Crate Garden](docs/ru/g1-game.md) и [создание игр](docs/ru/editor-game.md).
 
 <a id="cli-and-export"></a>
 
