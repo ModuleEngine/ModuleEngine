@@ -756,5 +756,13 @@
     "group": "gpu",
     "timeout_seconds": 5400,
     "steps": [["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-player", "--features", "ui,arpg,vulkan", "project_evidence_tests", "--", "--nocapture", "--test-threads=1"]]
+  },
+  "player-report-provenance": {
+    "group": "gpu",
+    "timeout_seconds": 10800,
+    "interactive": true,
+    "render": "window",
+    "artifacts": ["player-report/summary.json"],
+    "steps": [["python", "-B", "scripts/queue/player_report_provenance.py", "{artifacts}/player-report", "C:/Users/MyJname/.codex/worktrees/stabilize-player-report/ModuleEngine/work/player-report-targets"]]
   }
 }
