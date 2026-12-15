@@ -1229,11 +1229,7 @@ fn project_evidence(
         .collect::<Result<Vec<_>, _>>()?;
     let index = references
         .iter()
-        .position(|reference| {
-            document.game.is_some()
-                && document.game == reference.game
-                && document.custom_sources == reference.custom_sources
-        })
+        .position(|reference| document.game.is_some() && document.game == reference.game)
         .unwrap_or(0);
     let reference = &references[index];
     let accepted = serde_json::to_vec(document).map_err(|error| error.to_string())?;
@@ -1275,6 +1271,14 @@ mod project_evidence_tests {
             project_evidence(&rapier).unwrap()["authored_game_matches_reference"],
             true
         );
+        let mut changed = rapier.clone();
+        changed
+            .custom_sources
+            .insert("game-controller".into(), "changed".into());
+        let evidence = project_evidence(&changed).unwrap();
+        assert_eq!(evidence["game_matches_reference"], true);
+        assert_eq!(evidence["custom_sources_match_reference"], false);
+        assert_eq!(evidence["authored_game_matches_reference"], false);
     }
 
     #[test]
@@ -1858,9 +1862,11 @@ impl NativeBenchmark {
             report["measurement_valid"] == true && (!self.uncapped || preset_output_valid);
         report["measurement_valid"] = serde_json::json!(measurement_valid);
         report["target_met"] = serde_json::json!(target_met && measurement_valid);
-        report["criterion_status"] = serde_json::json!(if !criterion_applicable {
+        report["criterion_status"] = serde_json::json!(if !measurement_valid {
+            "invalid_measurement"
+        } else if !criterion_applicable {
             "not_applicable"
-        } else if target_met && measurement_valid {
+        } else if target_met {
             "passed"
         } else {
             "failed"

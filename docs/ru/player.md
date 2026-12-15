@@ -152,14 +152,15 @@ worker и ошибки, наблюдавшиеся во время замера;
 
 Схема 5 нативного отчёта Player записывает имя принятого документа и SHA-256
 сериализованного `GraphDocument` до симуляции в `project_evidence`. Встроенный
-`benchmark-reference.json` содержит закреплённый эталон Two Arenas. Его полный
+`benchmark-reference.json` и `benchmark-reference-rapier.json` содержат
+закреплённые эталоны Two Arenas с плоской коллизией и Rapier. Его полный
 авторский `GameProject` и текст Custom сравниваются отдельно. Хеш эталона и
 область сравнения указаны явно. Внешние ресурсы, скомпилированные воркеры,
 настройки графа движка и изменения состояния во время игры вне этой области,
 поэтому `shipping_game_unmodified` остаётся null. `measurement_valid` описывает
 пригодность отсчётов независимо от бюджетов времени и соответствия эталону.
 `criterion_applicable` требует совпадения сравниваемых авторских данных;
-`criterion_status` принимает passed, failed или not_applicable. `target_met`
+`criterion_status` принимает passed, failed, invalid_measurement или not_applicable. `target_met`
 также требует применимости. `shipping_twenty_enemy_load_met` сохраняет прежний
 смысл успешного отрендеренного отсчёта с двадцатью противниками для исторических
 потребителей. Другая нагрузка тоже может дать валидные измерения.

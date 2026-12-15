@@ -160,14 +160,15 @@ In Player, focus on Restart or the game viewport does not disable WASD. In the e
 
 Native Player report schema 5 records the accepted document name and SHA-256 of
 its serialized `GraphDocument` before simulation in `project_evidence`. The
-embedded `benchmark-reference.json` is the pinned Two Arenas reference. Its
+embedded `benchmark-reference.json` and `benchmark-reference-rapier.json` are
+the pinned planar and Rapier Two Arenas references. Its
 complete authored `GameProject` and Custom source text are compared separately.
 The reference hash and comparison scope are explicit. External assets, compiled
 workers, engine graph settings and runtime mutations are outside that comparison,
 so `shipping_game_unmodified` remains null. `measurement_valid` describes usable
 samples independently of timing budgets and reference eligibility.
 `criterion_applicable` requires the compared authored payload to match;
-`criterion_status` reports passed, failed or not_applicable. `target_met` also
+`criterion_status` reports passed, failed, invalid_measurement or not_applicable. `target_met` also
 requires that eligibility. `shipping_twenty_enemy_load_met` retains its existing
 meaning of a successful rendered twenty-enemy sample, for historical consumers.
 A different workload can still provide valid measurements.
