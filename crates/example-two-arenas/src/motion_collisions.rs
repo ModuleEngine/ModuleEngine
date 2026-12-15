@@ -255,7 +255,16 @@ fn stabilize_motion_collisions_sweeps_thin_fallback_wall_and_slides() {
             Arc::default(),
         );
         reference.step(1. / 60., &input).unwrap();
-        assert_eq!(candidate.state(), reference.state());
+        // Lifetime tokens identify entities within one session; independent
+        // sessions intentionally allocate different tokens. Compare observable
+        // accepted data here; the rejected attempt above compares the full state.
+        assert_eq!(
+            candidate.state().world.entities_snapshot(),
+            reference.state().world.entities_snapshot()
+        );
+        assert_eq!(candidate.state().tick, reference.state().tick);
+        assert_eq!(candidate.state().time, reference.state().time);
+        assert_eq!(candidate.events(), reference.events());
     }
 }
 #[test]
