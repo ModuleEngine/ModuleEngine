@@ -74,16 +74,16 @@ class Input(ctypes.Structure):
     _fields_ = [("kind",w.DWORD),("value",InputUnion)]
 
 
-def send(hwnd, event):
+def send(hwnd, *events):
     foreground(hwnd)
     USER.SendInput.argtypes = [w.UINT,ctypes.POINTER(Input),ctypes.c_int]
-    require(USER.SendInput(1,ctypes.byref(event),ctypes.sizeof(Input))==1, "SendInput failed")
+    batch=(Input*len(events))(*events)
+    require(USER.SendInput(len(events),batch,ctypes.sizeof(Input))==len(events), "SendInput failed")
 
 
 def key(hwnd, value):
-    send(hwnd, Input(1,InputUnion(key=KeyInput(value,0,0,0,0))))
-    time.sleep(.1)
-    send(hwnd, Input(1,InputUnion(key=KeyInput(value,0,2,0,0))))
+    send(hwnd, Input(1,InputUnion(key=KeyInput(value,0,0,0,0))),
+         Input(1,InputUnion(key=KeyInput(value,0,2,0,0))))
     time.sleep(1)
 
 
@@ -101,9 +101,9 @@ def click(hwnd, x, y):
     require(USER.WindowFromPoint(point)==hwnd,"Click point covered by another window")
     require(USER.SetCursorPos(point.x,point.y),"Cannot place test pointer")
     foreground(hwnd)
-    send(hwnd, Input(0,InputUnion(mouse=MouseInput(0,0,0,2,0,0))))
-    time.sleep(.1)
-    send(hwnd, Input(0,InputUnion(mouse=MouseInput(0,0,0,4,0,0))))
+    require(USER.WindowFromPoint(point)==hwnd,"Click point was covered before injection")
+    send(hwnd, Input(0,InputUnion(mouse=MouseInput(0,0,0,2,0,0))),
+         Input(0,InputUnion(mouse=MouseInput(0,0,0,4,0,0))))
     time.sleep(1)
 
 
@@ -113,8 +113,9 @@ def capture(hwnd, target):
     require(USER.GetClientRect(hwnd, ctypes.byref(rect)), "Missing client rectangle")
     point = w.POINT(0, 0)
     require(USER.ClientToScreen(hwnd, ctypes.byref(point)), "Missing client position")
-    USER.SetForegroundWindow(hwnd)
+    foreground(hwnd)
     time.sleep(.3)
+    foreground(hwnd)
     ImageGrab.grab(window=int(hwnd)).save(target)
     return {"path": str(target), "sha256": digest(target), "width": rect.right, "height": rect.bottom}
 
@@ -138,6 +139,13 @@ def play(package, output, game, env):
                 time.sleep(.1)
             require(hwnd, "Player window did not open")
             USER.SetForegroundWindow(hwnd)
+            USER.GetForegroundWindow.restype=w.HWND
+            deadline=time.monotonic()+30
+            while process.poll() is None and time.monotonic()<deadline:
+                if USER.GetForegroundWindow()==hwnd:
+                    break
+                time.sleep(.05)
+            foreground(hwnd)
             time.sleep(5)
             foreground(hwnd)
             shots["initial"] = capture(hwnd, output/"initial.png")
@@ -204,6 +212,18 @@ def main():
     output.mkdir(parents=True)
     source=Path.cwd()
     head=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
+    if mode=="native":
+        packages=Path(sys.argv[4]).resolve()
+        cases={}
+        for game in ("g1","two-arenas"):
+            package=packages/game
+            seal=verified_manifest(package)
+            native_env=dict(os.environ)
+            native_env.pop("MODULE_ENGINE_RESOURCE_ROOT",None)
+            cases[game]={"seal":seal,"player_sha256":digest(package/"Player.exe"),
+                         "native":play(package,output/game,game,native_env)}
+        write(output/"summary.json",{"head":head,"mode":mode,"cases":cases})
+        return
     target=Path(os.environ["LOCALAPPDATA"])/"MEPlayerHelp"/mode
     temp=output/"temp"
     temp.mkdir()

@@ -89,7 +89,7 @@ The destination directory must be new or empty. Export creates Player.exe, proje
 The exported README describes launch requirements and directs players to the
 selected game's on-screen controls. Escape and restart actions belong to that
 game. Two Arenas uses Escape to close Player. In Crate Garden, Escape pauses or
-resumes play and returns from Settings to the preceding menu. The native window
+resumes play and returns from Settings to the main menu. The native window
 Close button exits either game.
 
 
