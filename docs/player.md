@@ -161,8 +161,9 @@ In Player, focus on Restart or the game viewport does not disable WASD. In the e
 Native Player report schema 5 records the accepted document name and SHA-256 of
 its serialized `GraphDocument` before simulation in `project_evidence`. The
 embedded `benchmark_reference.rs` PLANAR and RAPIER constants are
-the pinned planar and Rapier Two Arenas references. Its
-complete authored `GameProject` and Custom source text are compared separately.
+the pinned planar and Rapier Two Arenas references. The accepted document's
+complete authored `GameProject` and Custom source text are each compared with
+the selected reference.
 The reference hash and comparison scope are explicit. External assets, compiled
 workers, engine graph settings and runtime mutations are outside that comparison,
 so `shipping_game_unmodified` remains null. `measurement_valid` describes usable
