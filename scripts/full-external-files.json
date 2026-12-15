@@ -1,0 +1,42 @@
+{
+  "tools/dxc/bin/dxc": {
+    "source": "linux-dxc",
+    "sha256": "3dfc856b76291ffc7e45e21fd37ab80e85b34101de76a03253df6608785c92a0"
+  },
+  "tools/dxc/bin/dxv": {
+    "source": "linux-dxc",
+    "sha256": "33778294d67143d9f81526f4759c66d5a67a95ea9873448ef3595650a643cbd3"
+  },
+  "tools/dxc/bin/dxv-3.7": {
+    "source": "linux-dxc",
+    "sha256": "33778294d67143d9f81526f4759c66d5a67a95ea9873448ef3595650a643cbd3"
+  },
+  "tools/dxc/download-linux.json": {
+    "source": "download-receipt",
+    "sha256": "56a1cb3430106ce44222660ce757101052bb2f5de36e387a200de9e7cd941814"
+  },
+  "tools/dxc/download.json": {
+    "source": "download-receipt",
+    "sha256": "fa814cc872b80148e4755b14c65419d5025d4721599ef5ef49fe89c5603dfa40"
+  },
+  "tools/dxc/dxc.exe": {
+    "source": "windows-dxc",
+    "sha256": "aa7965b3763d9c710baaa5a28cedcc633449962a75d1391d161a85304a41b3e2"
+  },
+  "tools/dxc/dxcompiler.dll": {
+    "source": "windows-dxc",
+    "sha256": "0689e2fee0a1c9df8662a59680469f24e2a3ad7ce6bbbcc9284f7a83172bfc59"
+  },
+  "tools/dxc/dxil.dll": {
+    "source": "windows-dxc",
+    "sha256": "64be2368211d257a038a7d4ea6bb3e24c878eb8d588c7b8414fccf759b69c2ac"
+  },
+  "tools/dxc/lib/libdxcompiler.so": {
+    "source": "linux-dxc",
+    "sha256": "d40e4a7b3b46490313f4bfd08101946483a673831b3ea65c93d746de1c2f9216"
+  },
+  "tools/dxc/lib/libdxil.so": {
+    "source": "linux-dxc",
+    "sha256": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c"
+  }
+}
