@@ -183,11 +183,12 @@ def main():
                     item["object"]["id"] = 100000 + index
                     scene["objects"].append(item)
             write(scene_path, envelope)
+        export_env = dict(env, CARGO_TARGET_DIR=str(Path("E:/ModuleEngine-queue/work/player-report-export") / side))
         cases = {}
         for case in ("stock", "fifty", "stats20", "unrelated"):
             project = fixtures / case / "project.json"
             package = folder / "packages" / case
-            run([editor, "--export-game", project, package], source, env, folder / f"{case}-export.log", 1800)
+            run([editor, "--export-game", project, package], source, export_env, folder / f"{case}-export.log", 1800)
             seal = verified_manifest(package)
             measured = folder / "runs" / case
             measured.mkdir(parents=True)
