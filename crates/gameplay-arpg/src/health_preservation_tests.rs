@@ -1,6 +1,9 @@
 //! Real scheduled damage and publication rollback: preserve authored health payloads.
 use super::*;
-use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 struct ObserveHealth {
     observed: Arc<Mutex<Vec<Value>>>,
@@ -26,12 +29,18 @@ fn encounter(health: Value) -> GameProject {
     let mut project = demo_project();
     let mut attacker = project.scenes["arena"].objects[0].clone();
     attacker.object.transform.translation = [0.; 3];
-    attacker.components.insert("melee".into(), json!({"range":2.,"damage":1.,"cooldown":1.,"arc":6.28,"duration":1.,"windup":0.}));
+    attacker.components.insert(
+        "melee".into(),
+        json!({"range":2.,"damage":1.,"cooldown":1.,"arc":6.28,"duration":1.,"windup":0.}),
+    );
     let mut target = attacker.clone();
     target.object.id = 2;
-    target.object.transform.translation = [0.,0.,1.];
+    target.object.transform.translation = [0., 0., 1.];
     target.components = BTreeMap::from([
-        ("actor".into(), json!({"team":"enemy","radius":0.35,"speed":0.})),
+        (
+            "actor".into(),
+            json!({"team":"enemy","radius":0.35,"speed":0.}),
+        ),
         ("health".into(), health),
     ]);
     project.scenes.get_mut("arena").unwrap().objects = vec![attacker, target];
@@ -47,8 +56,11 @@ fn encounter(health: Value) -> GameProject {
     project.execution.stages.push(SystemStage {
         name: "Observe after health".into(),
         nodes: vec![SystemNode {
-            id: "fixture.observe-health".into(), module: "fixture.observe-health".into(),
-            params: Value::Null, bindings: BTreeMap::new(), after: vec![],
+            id: "fixture.observe-health".into(),
+            module: "fixture.observe-health".into(),
+            params: Value::Null,
+            bindings: BTreeMap::new(),
+            after: vec![],
         }],
     });
     project
@@ -65,28 +77,68 @@ fn combat_damage_preserves_authored_health_and_late_rejection() {
             let observed = Arc::new(Mutex::new(Vec::new()));
             let mut registry = registry();
             let (factory_reject, factory_observed) = (reject.clone(), observed.clone());
-            registry.register(SystemDescriptor {
-                id:"fixture.observe-health".into(), state_schema:"1".into(), components:vec![], ports:vec![], requires:vec![],
-            }, move |_| Ok(Box::new(ObserveHealth { observed:factory_observed.clone(), reject:factory_reject.clone() }))).unwrap();
-            let mut session = GameSession::new_with_registry(encounter(original.clone()), kind, registry).unwrap();
+            registry
+                .register(
+                    SystemDescriptor {
+                        id: "fixture.observe-health".into(),
+                        state_schema: "1".into(),
+                        components: vec![],
+                        ports: vec![],
+                        requires: vec![],
+                    },
+                    move |_| {
+                        Ok(Box::new(ObserveHealth {
+                            observed: factory_observed.clone(),
+                            reject: factory_reject.clone(),
+                        }))
+                    },
+                )
+                .unwrap();
+            let mut session =
+                GameSession::new_with_registry(encounter(original.clone()), kind, registry)
+                    .unwrap();
             let before = session.state().clone();
             let states = session.system_states();
             let snapshot = session.snapshot();
             let events = session.events().to_vec();
-            let input = ArpgInput { attack:true, aim_world:[0.,0.,1.], ..Default::default() }.into_input();
-            assert!(session.step(1./60., &input).unwrap_err().contains("fixture late health rejection"));
-            assert_eq!(session.state(), &before, "rejected world/frame/time must roll back");
+            let input = ArpgInput {
+                attack: true,
+                aim_world: [0., 0., 1.],
+                ..Default::default()
+            }
+            .into_input();
+            assert!(
+                session
+                    .step(1. / 60., &input)
+                    .unwrap_err()
+                    .contains("fixture late health rejection")
+            );
+            assert_eq!(
+                session.state(),
+                &before,
+                "rejected world/frame/time must roll back"
+            );
             assert_eq!(session.system_states(), states);
             assert_eq!(session.events(), events);
             assert_eq!(session.snapshot(), snapshot);
             let seen = observed.lock().unwrap()[0].clone();
-            println!("kind={kind:?} maximum={} downstream={seen}", original["maximum"]);
-            assert_eq!(serde_json::to_vec(&seen).unwrap(), serde_json::to_vec(&expected).unwrap(), "the next scheduled system must see only current changed");
+            println!(
+                "kind={kind:?} maximum={} downstream={seen}",
+                original["maximum"]
+            );
+            assert_eq!(
+                serde_json::to_vec(&seen).unwrap(),
+                serde_json::to_vec(&expected).unwrap(),
+                "the next scheduled system must see only current changed"
+            );
             reject.store(false, Ordering::SeqCst);
             assert_eq!(session.step_budget(0., &input, 1).unwrap(), 1);
             assert_eq!(observed.lock().unwrap().len(), 2);
             assert_eq!(observed.lock().unwrap()[1], expected);
-            assert_eq!(session.state().world.component(2,"health"), Some(&expected));
+            assert_eq!(
+                session.state().world.component(2, "health"),
+                Some(&expected)
+            );
             assert_eq!(session.events().iter().filter_map(|event| ArpgEvent::try_from(event).ok()).filter(|event| matches!(event, ArpgEvent::Hit { attacker:1,target:2,damage } if *damage == 1.)).count(), 1);
         }
     }
