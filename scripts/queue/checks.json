@@ -20,6 +20,14 @@
     "snapshot_artifacts": ["outputs/verification"],
     "steps": [["python", "-B", "scripts/verify.py", "--profile", "quick", "--output-root", "outputs/verification"]]
   },
+  "stabilize-merge-null": {
+    "group": "gpu",
+    "timeout_seconds": 1800,
+    "steps": [
+      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-project", "--test", "merge_report_roundtrip", "--", "--nocapture"],
+      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-project", "--lib", "merge::tests", "--", "--nocapture"]
+    ]
+  },
   "contracts": {
     "group": "gpu",
     "timeout_seconds": 5400,
@@ -370,6 +378,11 @@
       ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-hot-path.ps1", "-Artifacts", "{artifacts}"],
       ["python", "-I", "-B", "scripts/mf_hot_path.py", "--editor", "{artifacts}/module-engine-editor.exe", "--output", "{artifacts}"]
     ]
+  },
+  "stabilize-health-fields": {
+    "group": "gpu",
+    "timeout_seconds": 1800,
+    "steps": [["cargo", "test", "--offline", "--locked", "-p", "module-engine-arpg", "--lib", "health_preservation_tests", "--", "--nocapture"]]
   },
   "mf-arpg-frame-contracts": {
     "group": "gpu",

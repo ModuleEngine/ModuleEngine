@@ -32,6 +32,8 @@ Each conflict stores path, base, ours and theirs. The preliminary document retai
 
 Save result with conflicts creates a new merge-*.json with the document and conflicts. This is a MergeResult report, not an ordinary GraphDocument: do not open it as a project. The UI cannot yet reload the report; the library has a serde representation and resolve for a merge-continuation tool. Original files remain available.
 
+Persisted `MergeConflict` and `DocumentChange` records use `schema_version: 1`. Each optional JSON value is `{ "state": "missing" }` or `{ "state": "present", "value": ... }`; the latter preserves explicit `null`, empty objects and opaque payloads. Unversioned records are readable only when every value field is present and non-null. A legacy null is ambiguous and is rejected: prepare a fresh report from the original documents. Missing fields, malformed values and unsupported versions are rejected before a result can be resolved; no project is changed by report loading. The public `Option<Value>` API and project/checkpoint formats are unchanged.
+
 Library functions: diff_documents, merge_documents, MergeResult::resolve and ConflictChoice::Custom for a custom value. Duplicate IDs are rejected so normalization cannot lose nodes. After a merge, nodes-array order may change; IDs define connection semantics. Live coediting, locks, server synchronization and automatic asset merging are not implemented.
 
 <a id="ресурсы"></a>
