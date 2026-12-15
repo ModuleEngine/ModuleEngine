@@ -2,9 +2,11 @@
 
 [English](g1-modular-plan.md) | [Русский](ru/g1-modular-plan.md) | [Documentation](README.md)
 
+**Document scope.** The [product roadmap](product-roadmap.md#map) owns stage status and acceptance. The technical requirements, accepted decisions and historical estimates below are retained. Estimates and initial observations describe their recorded revision and do not schedule or launch new work. The [index](README.md) lists current contracts.
+
 ## Agreement and status
 
-The user approved implementation after the twelve-question G1 interview on 26 October 2026. Work has two sequential goals: first prepare and independently review reusable engine modules; then build and independently review the finished game using them. This document records the agreement and implementation boundaries, not a completed feature or acceptance result. Current source work is on `TechArt/g1-foundation`; no publication is authorized by this task.
+The 26 October 2026 interview established the two original implementation goals. Their delivered contracts are documented in [Crate Garden](g1-game.md) and [game services](../crates/host-services/README.md). Clean-Windows user acceptance is tracked as V0.5.4 in the [roadmap](product-roadmap.md#map). The requirements below remain the record of the agreed game.
 
 G1 is a Windows-first, English-language classic crate-pushing puzzle with ten manually authored levels of increasing difficulty. Several crates must reach their goals; no buttons, doors, combat or additional puzzle mechanics are required. Levels unlock in order and completed levels can be replayed. Successful moves count toward a best result, with no hard move limit. Unlimited attempt-local Undo restores positions and count; Restart resets the level. Autosave retains progress, records, settings and the current attempt including its Undo history. Continue restores that attempt.
 

@@ -2,6 +2,8 @@
 
 [English](bench.md) | [Русский](ru/bench.md) | [Documentation](README.md)
 
+The methods and limits below govern their stated checks. Historical series numbers retain their exact source revisions and conditions. Player preset headroom is measured uncapped with actual Immediate presentation. A report-correctness check does not establish a new speed baseline. The [roadmap](product-roadmap.md#map) owns acceptance status.
+
 Run from a full source checkout with Python 3.9+, the native Rust toolchain,
 DXC, and an interactive 1920×1080-capable desktop with a Vulkan 1.3 adapter
 supported by the [Player presentation bridge](player.md). On Windows,
