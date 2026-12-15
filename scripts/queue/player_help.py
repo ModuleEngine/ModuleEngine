@@ -45,6 +45,19 @@ def key(hwnd, value):
     time.sleep(1)
 
 
+def click(hwnd, x, y):
+    rect = w.RECT()
+    require(USER.GetClientRect(hwnd, ctypes.byref(rect)), "No click client")
+    scale = min(rect.right/1280, rect.bottom/720)
+    x = int((rect.right-1280*scale)/2+x*scale)
+    y = int((rect.bottom-720*scale)/2+y*scale)
+    USER.PostMessageW(hwnd, 0x200, 0, (y<<16)|x)
+    USER.PostMessageW(hwnd, 0x201, 1, (y<<16)|x)
+    time.sleep(.1)
+    USER.PostMessageW(hwnd, 0x202, 0, (y<<16)|x)
+    time.sleep(1)
+
+
 def capture(hwnd, target):
     rect = w.RECT()
     require(USER.GetClientRect(hwnd, ctypes.byref(rect)), "Missing client rectangle")
@@ -75,8 +88,8 @@ def play(package, output, game, env):
             time.sleep(5)
             shots["initial"] = capture(hwnd, output/"initial.png")
             if game == "g1":
-                # Enter activates Play in the stock menu.
-                key(hwnd, 13)
+                # Activate Play in the current stock menu.
+                click(hwnd, 219, 424)
                 shots["playing"] = capture(hwnd, output/"playing.png")
                 key(hwnd, 27)
                 require(process.poll() is None, "G1 Escape closed the Player")
@@ -86,14 +99,7 @@ def play(package, output, game, env):
                 shots["resumed"] = capture(hwnd, output/"resumed.png")
                 # Pause, then choose Back to menu in the stock 1280x720 canvas.
                 key(hwnd, 27)
-                rect=w.RECT()
-                USER.GetClientRect(hwnd, ctypes.byref(rect))
-                x,y=int(640*rect.right/1280),int(458*rect.bottom/720)
-                USER.PostMessageW(hwnd,0x200,0,(y<<16)|x)
-                USER.PostMessageW(hwnd,0x201,1,(y<<16)|x)
-                time.sleep(.1)
-                USER.PostMessageW(hwnd,0x202,0,(y<<16)|x)
-                time.sleep(1)
+                click(hwnd, 640, 458)
                 shots["returned"] = capture(hwnd, output/"returned.png")
                 USER.PostMessageW(hwnd,0x10,0,0)
             else:
