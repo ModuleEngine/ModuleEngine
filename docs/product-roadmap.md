@@ -2,6 +2,19 @@
 
 [English](product-roadmap.md) | [Русский](ru/product-roadmap.md) | [Documentation](README.md)
 
+<a id="current-position"></a>
+
+## Current position · 15 December 2026
+
+<!-- roadmap-overview -->
+- **Product.** 0.4.2 is the latest owner-accepted milestone. The principal modular framework work is accepted within its recorded scope.
+- **Active.** Stabilization wave 4 updates the documentation and roadmap. Findings 14–17 are still in progress. Across the audit, 9 of 17 findings are closed.
+- **Next.** Wave 5, findings 07–10 on graphics, normals, mipmaps, Hi-Z and TAA, has yet to start. After stabilization, option B pairs the minimum 0.5 scope established by the V0.5.0 audit with the first G2 cycle.
+- **Waiting.** V0.5.0 is ready for a separate audit. 0.5 implementation and the first G2 cycle have yet to start. G1/V0.5.4 awaits verification on clean Windows. V0.7.1 awaits an unaided run of both examples by a developer unfamiliar with them.
+<!-- /roadmap-overview -->
+
+[Stabilization evidence](#stabilization) · [Modular framework acceptance](#mf-p7-p8-status) · [Owner check cards](product-roadmap-checks.md)
+
 Recorded project roadmap and planning baseline, updated 17 November 2026.
 
 The final demonstration is concrete: you assemble the capabilities you need. A colleague reproduces that configuration from its description and changes a second game. The first game still builds and plays as before. A player receives only what their game needs.
@@ -33,7 +46,7 @@ This document records the reviewed sequence and its full acceptance expectations
 | [1.3](#real) | A game environment with PBR, lighting and controlled cost. | G5 breadth |
 | [1.3.x](#portfolio) | One common release and a separate decision for each game; games six to ten only answer a new question. | Portfolio |
 
-The work is not one long serial pipeline. After owner-accepted 0.4.2, the next planned editor milestone is 0.5; work will begin after a separate brief. Preserve three parallel results: understandable composition and update boundaries (0.5 → 0.6); safe standalone G1 delivery on a clean PC (start checking against the existing baseline); and the first G2 combat encounter (the 0.4.1 route and necessary navigation suffice; do not wait for all 0.5–0.8 tools). Combat needs determine which extension in 0.7 comes first. The complete campaign follows acceptance of G2's foundation. Before 1.0, tool readiness, full-environment handoff in 0.8 and real games converge. After 1.0, test breadth; do not postpone the first useful editor until all later games exist.
+The [current position](#current-position) records starts and open checks. G1 clean delivery has independent acceptance. The 0.5 composition route leads to 0.6; the first G2 cycle and full V0.9a acceptance have [separate prerequisites](#combat). Before 1.0, tool readiness, full-environment handoff in 0.8 and real games converge. After 1.0, test breadth without delaying the first useful editor.
 
 There are **two finish lines**. 1.0 answers “can a team work independently in the declared configurations?” The 1.3.x result answers “has that been demonstrated by five substantially different finished games on one foundation?” One answer does not establish the other. After 0.4.1, record actual days spent on tooling, game content and fixes before estimating later work. Without those observations, a calendar estimate for G2 or G5 would be speculation.
 
@@ -116,11 +129,11 @@ Disabling a button while retaining its service, resource requirement and Player 
 
 | ID | Action | Measurable criterion | Depends on | Effort / status |
 | --- | --- | --- | --- | --- |
-| V0.5.0 | Audit existing behavior: the Open/Recent, hidden-draft, Cancel and error transitions against 2A, and how an author finds input, audio and the other existing functions for the actual composition and rights. | Record the observed routes and confirmed gaps for both parts of the audit. Each failing route has an automated or scripted check. No new UI or 0.5 implementation is part of the audit. | 2A | 2–3 d |
+| V0.5.0 | Audit existing behavior: the Open/Recent, hidden-draft, Cancel and error transitions against 2A, and how an author finds input, audio and the other existing functions for the actual composition and rights. | Record the observed routes and confirmed gaps for both parts of the audit. Each failing route has an automated or scripted check. No new UI or 0.5 implementation is part of the audit. | 2A | Ready for a separate audit · not started |
 | V0.5.1 | Read-only map “who uses this / what stops working”, built from the Overview data. | For the two reference projects (with and without audio) the map matches the actual service requests; test. | R4.3 | Paused · 1 w |
 | V0.5.2 | Refuse removal of a needed capability with the consumer named; after the request is removed, apply as a whole with Undo; inactivation keeps values. | First attempt changes no file; Undo restores the previous values exactly; Full only. | V0.5.1 | Paused · 1–1.5 w |
 | V0.5.3 | Minimal package without an audio request. | The export has no operative audio settings, no service start, no optional audio feature and no unneeded WAV; checked in CI. | V0.5.2, R6.3 | Paused · 3–5 d |
-| V0.5.4 | Run the parallel [G1 clean-Windows card](product-roadmap-checks.md#g1--player--clean-windows). | Pass only when the delivered Player runs on clean Windows without the checkout, Editor or compiler, a level is completed with the expected sound, and progress is restored on relaunch after exit. Verify the changed wall from the card. “Not checked” leaves this result and acceptance that depends on it open. | none | Paused · 2–3 d |
+| V0.5.4 | Run the parallel [G1 clean-Windows card](product-roadmap-checks.md#g1--player--clean-windows). | Pass only when the delivered Player runs on clean Windows without the checkout, Editor or compiler, a level is completed with the expected sound, and progress is restored on relaunch after exit. Verify the changed wall from the card. “Not checked” leaves this result and acceptance that depends on it open. | none | Awaiting verification on clean Windows |
 
 R6.3 brought Kira to `main`. The tested audio scenario at `c199903` used the earlier WinMM mixer. Once 0.5 starts, verify that scenario against Kira. The numbered scope below stays as the description of intent.
 
@@ -171,7 +184,7 @@ Basis: [profiles and pins](engine-profiles.md), [scene sources](scene-files.md),
 
 The owner needs control beyond a catalogue of existing buttons. An external author tests that control without having to guess where the demonstration game is embedded.
 
-**Entry and dependencies.** Clear selection from 0.5 and a way to pin the starting variant. Work can begin with G2's first real consumer while environment restoration proceeds.
+**Entry and dependencies.** Clear selection from 0.5 and a way to pin the starting variant. After a separate G2 start, its first real consumer can exercise an extension while environment restoration proceeds.
 
 **Acceptance status.** The [one-page HLSL and Rust guide](extension-samples.md) and its technical checks are available. V0.7.1 still needs an unfamiliar developer to follow the guide unaided. The [minimum contract and registration work](#mf-p7-p8-status) and the accepted HDR replacement example provide separate evidence for V0.7.2 and V0.7.3. The deeper Deferred replacement remains a separate planned check under V0.7.4.
 
@@ -200,7 +213,7 @@ Basis: [source extensions](extending.md), [GPU graph and HLSL](gpu-hlsl.md), [pr
 
 Delivering Player is simpler than restoring an author's environment. This milestone separately tests both operations and replacement of the native implementation itself.
 
-**Entry and dependencies.** A/B passports from 0.6, a verified module and its build boundaries from 0.7. Begin the first clean-machine trial earlier against 0.4.
+**Entry and dependencies.** A/B passports from 0.6, a verified module and its build boundaries from 0.7. The [G1 clean-Windows delivery check](product-roadmap-checks.md#g1--player--clean-windows) can run independently.
 
 **Plan items (revised 27 November 2026).** `scripts/bootstrap.ps1` already checks (doctor) and restores pinned Rust and DXC with hashes ([toolchain](toolchain.md)). There is no configuration archive, no launcher and no check of MSVC, SDK or driver.
 
@@ -229,7 +242,7 @@ Basis: [tool restoration](toolchain.md), [Full/Team delivery](distribution.md), 
 
 Otherwise the editor could be polished for months before discovering that a real character cannot be imported or enemy behavior cannot be configured.
 
-**Entry and dependencies.** Start after the complete 0.4.1 route and necessary navigation fixes. Use 0.5–0.8 mechanisms as they become available; do not wait for every tool before the first encounter. This checks G2's first goal without changing its brief.
+**Entry and dependencies.** After stabilization, option B pairs the minimum 0.5 work identified by V0.5.0 with the first G2 cycle. A bounded G2 prototype can begin after a separate start decision while 0.5 proceeds. The 27 G2 decisions below remain in force. Full V0.9a acceptance requires all V0.9a criteria, including the second independent composition in V0.9a.5 with its V0.5.2 dependency. See the [current position](#current-position).
 
 **Plan items (revised 27 November 2026).** What exists: ARPG has `chase` and `boss` AI, melee combat, health, portals and audio events (`gameplay-arpg`, Two Arenas content), movement/collision on a horizontal plane, Rapier 3D physics (R6.1) and glTF skin/clip import with CPU playback (R7.1). Not in code: dash, projectile, a behavior graph editor, character animation in the game. The animation graph is tracked as R7.4 and weapon attachment as R7.5, not repeated here.
 
@@ -423,7 +436,7 @@ Basis: [portfolio gates](portfolio-roadmap.md), [independent review](review.md),
 
 **Status — the owner started this track on 21 November 2026. It remains the current priority.** The owner chose the high-end rendering route: stay on Vulkan through `ash`, render the editor through Vulkan as well, build the renderer GPU-driven from the start, and then add hybrid ray tracing, mesh shaders and other modern features on top of a solid rasterizer. Runtime pieces that are not this project's value (ECS storage, physics, audio, math) move to proven libraries; the editor, its authored-data rules and the render-graph/HLSL authoring model stay.
 
-Phase numbers R0–R10 are planning labels, not versions. Effort is a rough range for one full-time developer with Vulkan experience; it is speculation until R0 records real throughput (see the [complete route](#map) rule on estimates). The phases are ordered by dependency; independent phases can overlap when there is more than one developer.
+Phase numbers R0–R10 are planning labels, not versions. Historical effort estimates assume one full-time developer with Vulkan experience; it is speculation until R0 records real throughput (see the [complete route](#map) rule on estimates). The phases are ordered by dependency; independent phases can overlap when there is more than one developer.
 
 **Task status.** The last column records completion, active work, a pending estimate, or a paused estimate such as `Paused · 2–3 w`. Optional tasks keep their `Optional ·` prefix. Implementation chats hand over accepted results and evidence. The dedicated roadmap chat checks `main` and actual starts with the working chats, then records them together in one EN/RU pull request. The [visual roadmap](roadmap-map.md) uses these tables.
 
@@ -444,21 +457,36 @@ Phase numbers R0–R10 are planning labels, not versions. Effort is a rough rang
 - **R5.5–R5.6.** On the paired S4 fixture, TAA lowered temporal variation of edge error by about 1.79% in both paths. Spatial edge error stayed close to FXAA, which remains available. The owner changed DamagedHelmet roughness and confirmed the highlight in Game and the exported Player. The native R5.6 run also checked single-click material editing in Assets Details at 1280×960 and 640×1100, live lighting, seven pass timings, and byte-identical Game and Player images after Apply. [HDR and TAA #83](https://github.com/ModuleEngine/ModuleEngine/pull/83) · [Editor workflow #84](https://github.com/ModuleEngine/ModuleEngine/pull/84) (`6a55ea73`).
 - **R6.2–R6.4.** The replay covered all ten G1 levels and reached victory in Two Arenas at tick 921 with and without Rapier. Kira preserved cue bindings across WAV, OGG/Vorbis, MP3 and FLAC. All 16 warm loopback measurements per output stayed under 50 ms: 20.964–29.829 ms for Windows/WASAPI and 5.199–13.535 ms on the virtual WSLg PulseAudio output. **Open R6.3 coverage:** physical Linux output and acoustic speaker latency remain unverified. R6.4 native dialogs were checked on Windows and through Zenity on WSLg. [R6 verification #77](https://github.com/ModuleEngine/ModuleEngine/pull/77).
 
+<a id="stabilization"></a>
+
+### Stabilization after the December audit
+
+| Wave | Recorded result |
+| --- | --- |
+| 1 | Accepted. 01 [#164](https://github.com/ModuleEngine/ModuleEngine/pull/164) preserves material drafts. 02 [#165](https://github.com/ModuleEngine/ModuleEngine/pull/165) rejects a stale Merge. The related [#166](https://github.com/ModuleEngine/ModuleEngine/pull/166) drains Custom Rust build output channels. The game invocation still has its 150 ms limit. |
+| 2 | Accepted. 04 [#167](https://github.com/ModuleEngine/ModuleEngine/pull/167) preserves additional health fields. 03 [#168](https://github.com/ModuleEngine/ModuleEngine/pull/168) distinguishes a missing key from explicit null. 05–06 [#169](https://github.com/ModuleEngine/ModuleEngine/pull/169) cover Rapier falling and the thin-wall case. |
+| 3 | Accepted. 12 [#170](https://github.com/ModuleEngine/ModuleEngine/pull/170) makes an inconclusive noisy benchmark block acceptance. 13 [#171](https://github.com/ModuleEngine/ModuleEngine/pull/171) repairs Full pins and checks Git blobs in CI, with external DXC deliveries declared separately. 11 [#172](https://github.com/ModuleEngine/ModuleEngine/pull/172) separates measurement validity, reference match, applicability and outcome in Player report v5. Pueue #629 verified reporting and establishes no new speed reference. |
+| 4–5 | See the [current position](#current-position) for active and upcoming work. |
+
 <a id="mf-p7-p8-status"></a>
 
-### Modular framework P7–P8 status · 13 December 2026
+### Modular framework P7–P8 status · 15 December 2026
+
+**Accepted scope and remaining work.** MF-1.7 [#125](https://github.com/ModuleEngine/ModuleEngine/pull/125) supplies sequential `jobs.inline`. MF-3.5 [#141](https://github.com/ModuleEngine/ModuleEngine/pull/141) reuses identical deformation work and buffers. [#158](https://github.com/ModuleEngine/ModuleEngine/pull/158) uses GPU skinning where supported. A shared `Arc<Mesh>` and cross-frame palette caching remain outside the accepted result. MF-7.5 remains deferred.
+
+**MF-X and frame pacing.** [#91](https://github.com/ModuleEngine/ModuleEngine/pull/91) covers periodic Rapier checkpoints and typed body/collider reads (MF-X.1). [#92](https://github.com/ModuleEngine/ModuleEngine/pull/92) and [#145](https://github.com/ModuleEngine/ModuleEngine/pull/145) cover typed native frames and declared Custom ECS inputs (parts of MF-X.2 and MF-X.4). [#142](https://github.com/ModuleEngine/ModuleEngine/pull/142) short-circuits equality for shared textures (part of MF-X.3). [#121](https://github.com/ModuleEngine/ModuleEngine/pull/121) reuses retained shadow geometry (part of MF-X.5). These receipts leave general cache eviction and environment baking open. [#161](https://github.com/ModuleEngine/ModuleEngine/pull/161) declares explicit ECS inputs for stock Custom controllers in new projects. Existing projects retain their authored controllers. In Pueue #568, the 50 Fox test recorded 0 of 4,316 intervals above 6.944 ms in three clean series. The profiled series contained overruns. The result applies to this fixture and does not establish stable 144 FPS across scenes. The earlier #563 comparison below records its own candidate and remains historical evidence.
 
 The [modular framework plan](modular-framework-plan.md#mf-p7) defines the demonstrations. The table records accepted scope in `main` and work underway.
 
 | ID | Status | Evidence and boundary |
 | --- | --- | --- |
 | MF-7.1 | Done | [#156](https://github.com/ModuleEngine/ModuleEngine/pull/156) adds the optional AABB step and query provider. Pueue #552 passed 31 contract steps on Windows, including parity and rollback checks on the shared scene with Rapier, AABB and physics off. |
-| MF-7.2 / R7.2 | Done | [#158](https://github.com/ModuleEngine/ModuleEngine/pull/158) ships retained Vulkan compute deformation with current culling bounds and opaque shadow vertices. On RTX 4080 SUPER at 1080p, Windows Release Player Pueue #563 recorded 0 of 4,315 intervals above 16.667 ms with 50 Fox on S2. Across the three loads, 28–32% exceeded 6.944 ms. The measure is the interval between presents of distinct new game frames. Stable 144 FPS and physical scanout remain unverified. The ongoing tick investigation is separate from R7.3, which has yet to start. |
+| MF-7.2 / R7.2 | Done | [#158](https://github.com/ModuleEngine/ModuleEngine/pull/158) ships retained Vulkan compute deformation with current culling bounds and opaque shadow vertices. On RTX 4080 SUPER at 1080p, Windows Release Player Pueue #563 recorded 0 of 4,315 intervals above 16.667 ms with 50 Fox on S2. Across the three loads, 28–32% exceeded 6.944 ms. The measure is the interval between presents of distinct new game frames. Stable 144 FPS and physical scanout remain unverified. This measurement covers R7.2. R7.3 has yet to start. |
 | MF-7.3 | Done | [#155](https://github.com/ModuleEngine/ModuleEngine/pull/155) verifies Software3D through its registered render slot and GameHost. Diagnostic, Scene and Game CPU frames matched direct rasterization byte for byte. Pueue #548 covered rejection and preservation of the last accepted result. Pueue #549 preserved the matched self-check snapshots. |
 | MF-7.4 | Done for sample delivery | [#157](https://github.com/ModuleEngine/ModuleEngine/pull/157) delivers the [EN/RU sample instructions](extension-samples.md) with technical evidence from Pueue #557. V0.7.1 remains open until a developer unfamiliar with the examples can enable, observe, export and disable both unaided. |
 | MF-7.5 | Deferred | The general builder for third-party crates requires a separate plan. |
-| MF-8.1 | In progress | The documentation work links the [compute skinning](https://github.com/ModuleEngine/ModuleEngine/pull/158), [Software3D slot](https://github.com/ModuleEngine/ModuleEngine/pull/155) and [extension samples](https://github.com/ModuleEngine/ModuleEngine/pull/157) results to the technical contracts. The [second physics provider](https://github.com/ModuleEngine/ModuleEngine/pull/156) supplies another example of choosing a provider. |
-| MF-8.2 | Audit in progress | Inventory and callers are under review. Removing the legacy preview path still requires a separate decision. |
+| MF-8.1 | Done | [#160](https://github.com/ModuleEngine/ModuleEngine/pull/160) accepted the EN/RU technical documentation for the modular framework and the demonstrated provider boundaries. |
+| MF-8.2 | Audit and two removals accepted | [#162](https://github.com/ModuleEngine/ModuleEngine/pull/162) removed the `r31-spike` feature and preserved its history. [#163](https://github.com/ModuleEngine/ModuleEngine/pull/163) removed the user-facing launch of projects without `game` and kept internal preview. Moving Runtime/PreviewBuilder or scalar and removing register_module_tool remain separate decisions. |
 
 For V0.7.2, the [versioned Core contracts](https://github.com/ModuleEngine/ModuleEngine/pull/100), [role lookup](https://github.com/ModuleEngine/ModuleEngine/pull/101) and [static Rust pose-provider demonstration](https://github.com/ModuleEngine/ModuleEngine/pull/88) establish the minimum contract and actual registration for the tested examples. The full registration inventory and its game-name exclusion criterion remain open. For V0.7.3, the [HDR post-effect demonstration](https://github.com/ModuleEngine/ModuleEngine/pull/87) verified that a compatible replacement keeps neighbouring links and shared parameters, and an incompatible input is named while the old result survives. These are technical checks for the tested examples. The V0.7.1 handoff and V0.7.4 Deferred route retain their own criteria.
 
@@ -773,7 +801,7 @@ Each fix starts with a regression test that fails on the current code and runs i
 
 The first useful checkpoint is after R2 + R5: a GPU-driven renderer with PBR and shadows, about 4.5–7 months in (R0, R1, R2 and R5). 0.5 implementation resumes after R1, R3, R4 and R6 are accepted and the owner gives a separate go. R5 and later rendering work can continue in parallel with the version route, and R6–R7 should land before [0.9a](#combat) needs them. Replace these estimates with measured throughput after R0 and again after R2.
 
-**Version route.** The revised plan items add about 15 weeks of one developer's work for V0.5.0–V0.8.4 (0.5 about 4 w, 0.6 about 3 w, 0.7 about 4 w, 0.8 about 4 w) and about 36 weeks for V0.9a.1–V1.3.x.4 (0.9a 6 w, 0.9b 7 w, 1.0 5.5 w, 1.1 6 w, 1.2 3.5 w, 1.3 4 w, 1.3.x 4 w); these are rough guesses before measured throughput, and the 1.0 and 1.3.x items are mostly human work. Order: V0.5.0 → V0.5.1 → V0.5.2 in parallel with V0.6.1–V0.6.2; V0.5.3 after R6.3; V0.7.1 after R2.5; V0.8 after V0.6; V0.7.4 after R5.2. V0.5.0 may audit existing behavior before the owner's separate approval. 0.5 implementation remains paused pending that approval. V0.6.1–V0.6.2 do not require new UI.
+**Version route.** Historical estimates, not a delivery schedule. The revised plan items add about 15 weeks of one developer's work for V0.5.0–V0.8.4 (0.5 about 4 w, 0.6 about 3 w, 0.7 about 4 w, 0.8 about 4 w) and about 36 weeks for V0.9a.1–V1.3.x.4 (0.9a 6 w, 0.9b 7 w, 1.0 5.5 w, 1.1 6 w, 1.2 3.5 w, 1.3 4 w, 1.3.x 4 w); these are rough guesses before measured throughput, and the 1.0 and 1.3.x items are mostly human work. Order: V0.5.0 → V0.5.1 → V0.5.2 in parallel with V0.6.1–V0.6.2; V0.5.3 after R6.3; V0.7.1 after R2.5; V0.8 after V0.6; V0.7.4 after R5.2. V0.5.0 may audit existing behavior before the owner's separate approval. 0.5 implementation remains paused pending that approval. V0.6.1–V0.6.2 do not require new UI.
 
 **Stop conditions.** If an R1.1 or R3.1 spike misses its criterion, stop and record the alternative before migrating. If a phase breaks an S1/S2 gate or an authored-data invariant, it returns for correction while the previous path stays active. A modern feature without a consumer or that misses its cost budget is dropped rather than kept as an unused subsystem.
 
