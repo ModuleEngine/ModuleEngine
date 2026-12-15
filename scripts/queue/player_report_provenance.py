@@ -1,15 +1,12 @@
 """Short unmodified Release Player provenance controls, serialized by Pueue."""
 import json
-import ctypes
-from ctypes import wintypes
-import time
+import hashlib
+import struct
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
-
-from player_report_audio import mute_owned_player
 
 from mf72_player_ab import digest, read, require, run, write, verified_manifest, stats
 
@@ -17,82 +14,14 @@ BASE = "27d8137e5e6b07682e333211aab6f5e3f659e0ef"
 TARGET = "x86_64-pc-windows-msvc"
 
 
-def process_windows(pid):
-    user = ctypes.windll.user32
-    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-    user.GetWindowThreadProcessId.restype = wintypes.DWORD
-    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    user.EnumWindows.argtypes = [callback, wintypes.LPARAM]
-    user.EnumWindows.restype = wintypes.BOOL
-    windows = []
-    @callback
-    def visit(hwnd, _):
-        owner = wintypes.DWORD()
-        user.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if owner.value == pid:
-            windows.append(int(hwnd))
-        return True
-    if not user.EnumWindows(visit, 0):
-        raise ctypes.WinError()
-    return windows
-
-
-def measure_player(package, measured, env, log, with_audio):
-    user = ctypes.windll.user32
-    user.SetForegroundWindow.argtypes = [wintypes.HWND]
-    user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-    user.IsWindowVisible.argtypes = [wintypes.HWND]
-    user.IsWindowVisible.restype = wintypes.BOOL
-    with log.open("wb") as output:
-        process = subprocess.Popen([package / "Player.exe", "--benchmark-preset", measured,
-                                    "--state-root", measured / "state"], cwd=package, env=env,
-                                   stdout=output, stderr=subprocess.STDOUT)
-        receipt = {"pid": process.pid, "with_audio": with_audio}
-        def arm():
-            deadline = time.monotonic() + 90
-            while process.poll() is None and time.monotonic() < deadline:
-                windows = [hwnd for hwnd in process_windows(process.pid) if user.IsWindowVisible(hwnd)]
-                if windows:
-                    hwnd = windows[0]
-                    user.SetForegroundWindow(hwnd)
-                    user.PostMessageW(hwnd, 0x0100, 0x78, 1)
-                    user.PostMessageW(hwnd, 0x0101, 0x78, 0xC0000001)
-                    return
-                time.sleep(0.02)
-            raise RuntimeError("Player window unavailable before arming")
-        try:
-            if with_audio:
-                with mute_owned_player(process) as state:
-                    receipt = state
-                    windows_at_mute = process_windows(process.pid)
-                    user.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-                    user.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-                    receipt["windows_at_mute"] = []
-                    for hwnd in windows_at_mute:
-                        title, kind = ctypes.create_unicode_buffer(512), ctypes.create_unicode_buffer(512)
-                        user.GetWindowTextW(hwnd, title, 512)
-                        user.GetClassNameW(hwnd, kind, 512)
-                        receipt["windows_at_mute"].append({"hwnd": hwnd, "title": title.value, "class": kind.value, "visible": bool(user.IsWindowVisible(hwnd))})
-                    receipt["muted_before_first_window"] = not windows_at_mute
-                    require(receipt["muted_before_first_window"], "Player already created a window before mute")
-                    arm()
-                    require(process.wait(timeout=180) == 0, "Player measurement failed")
-                require(receipt["restored"], "Player audio session was not restored")
-            else:
-                receipt["no_audio_reason"] = "Puzzle has no installed audio service"
-                arm()
-                require(process.wait(timeout=180) == 0, "Player measurement failed")
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait(timeout=10)
-            write(measured / "audio-session.json", receipt)
-
-
 def validate_report(report, side, case, profile):
     for flag in ("complete", "preset_output_valid", "timing_data_valid", "physical_resolution_met"):
         require(report.get(flag) is True, f"Invalid {side}/{case}/{profile}: {flag}")
     require(report["effective_present_mode"] == "Immediate", "Actual Immediate required")
+    require(report["native_vsync_requested"] is False and report["presentation_pacing"] == "uncapped", "Uncapped no-vsync required")
+    require("RTX 4080 SUPER" in report.get("vulkan_device", ""), "Expected physical reference adapter")
+    visible = report.get("window_visible_samples", [])
+    require(bool(visible) and all(value is True for value in visible), "Actual visible window required")
     require(report["frame_profiling"] is profile, "Profiling state differs")
     expected_twenty = case in ("stock", "stats20")
     require(report["shipping_twenty_enemy_load_met"] is expected_twenty,
@@ -138,25 +67,18 @@ def authored_game(project):
 
 
 def main():
-    if sys.argv[1] == "--audio-probe":
-        output = Path(sys.argv[2]).resolve()
-        output.mkdir(parents=True, exist_ok=True)
-        package = Path("E:/ModuleEngine-queue/results/624/artifacts/player-report/base/packages/stock")
-        verified_manifest(package)
-        env = dict(os.environ, MODULE_ENGINE_GUI_VSYNC="off", MODULE_ENGINE_BENCHMARK_ARM="manual", MODULE_ENGINE_BENCHMARK_FRAMES="120", MODULE_ENGINE_BENCHMARK_PROFILING="off")
-        env.pop("MODULE_ENGINE_RESOURCE_ROOT", None)
-        measure_player(package, output, env, output / "player.log", True)
-        return
     output = Path(sys.argv[1]).resolve()
     output.mkdir(parents=True, exist_ok=True)
     checkout = Path.cwd()
-    build_root = Path(sys.argv[2]).resolve()
+    queue_root = Path(sys.argv[2]).resolve()
+    build_root = queue_root / "work/pr11"
     candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     records = {}
     for side, commit in (("base", BASE), ("candidate", candidate)):
         folder = output / side
         folder.mkdir()
-        reuse = Path(sys.argv[3]).resolve() if side == "base" and len(sys.argv) > 3 else None
+        legacy = queue_root / "results/620/artifacts/player-report/base"
+        reuse = legacy if side == "base" and (legacy / "Editor.exe").exists() else None
         source = reuse / "source" if reuse else folder / "source"
         if reuse:
             require(subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True).strip() == BASE, "Reused baseline source differs")
@@ -201,7 +123,27 @@ def main():
                     item["object"]["id"] = 100000 + index
                     scene["objects"].append(item)
             write(scene_path, envelope)
-        export_env = dict(env, CARGO_TARGET_DIR=str(Path("E:/ModuleEngine-queue/work/player-report-export") / side))
+        audio_inputs = {}
+        for wav in fixtures.rglob("*.wav"):
+            before = wav.read_bytes()
+            data = bytearray(before)
+            require(data[:4] == b"RIFF" and data[8:12] == b"WAVE", "Expected RIFF WAV fixture")
+            offset = 12
+            patched = False
+            while offset + 8 <= len(data):
+                length = struct.unpack_from("<I", data, offset + 4)[0]
+                require(offset + 8 + length <= len(data), "WAV chunk overflow")
+                if data[offset:offset + 4] == b"fmt ":
+                    require(struct.unpack_from("<H", data, offset + 8)[0] == 1 and struct.unpack_from("<H", data, offset + 22)[0] == 16, "Expected PCM16 fixture")
+                if data[offset:offset + 4] == b"data":
+                    data[offset + 8:offset + 8 + length] = bytes(length)
+                    patched = True
+                offset += 8 + length + length % 2
+            require(patched and len(data) == len(before), "Expected unchanged WAV size with silent data")
+            wav.write_bytes(data)
+            audio_inputs[wav.relative_to(fixtures).as_posix()] = {"original_sha256": hashlib.sha256(before).hexdigest(), "silent_sha256": digest(wav), "bytes": len(data)}
+        write(folder / "silent-audio-inputs.json", audio_inputs)
+        export_env = dict(env, CARGO_TARGET_DIR=str(queue_root / "work/pr11-export" / side))
         cases = {}
         for case in ("stock", "fifty", "stats20", "unrelated"):
             project = fixtures / case / "project.json"
@@ -210,9 +152,9 @@ def main():
             seal = verified_manifest(package)
             measured = folder / "runs" / case
             measured.mkdir(parents=True)
-            play_env = dict(env, MODULE_ENGINE_GUI_VSYNC="off", MODULE_ENGINE_BENCHMARK_ARM="manual", MODULE_ENGINE_BENCHMARK_FRAMES="120", MODULE_ENGINE_BENCHMARK_PROFILING="off", MODULE_ENGINE_DXC=str(folder / "absent/dxc.exe"))
+            play_env = dict(env, MODULE_ENGINE_GUI_VSYNC="off", MODULE_ENGINE_BENCHMARK_ARM="automatic", MODULE_ENGINE_BENCHMARK_FRAMES="120", MODULE_ENGINE_BENCHMARK_PROFILING="off", MODULE_ENGINE_DXC=str(folder / "absent/dxc.exe"))
             play_env.pop("MODULE_ENGINE_RESOURCE_ROOT", None)
-            measure_player(package, measured, play_env, folder / f"{case}-player.log", case != "unrelated")
+            run([package / "Player.exe", "--benchmark-preset", measured, "--state-root", measured / "state"], package, play_env, folder / f"{case}-player.log", 180)
             report = read(measured / "native-frame-report.json")
             require(report["effective_present_mode"] == "Immediate" and report["preset_output_valid"] is True, f"Invalid real presentation: {side}/{case}")
             if side == "candidate":
@@ -223,16 +165,18 @@ def main():
             profile_dir = folder / "profiles" / case
             profile_dir.mkdir(parents=True)
             profile_env = dict(play_env, MODULE_ENGINE_BENCHMARK_PROFILING="on")
-            measure_player(package, profile_dir, profile_env, folder / f"{case}-profile-player.log", case != "unrelated")
+            run([package / "Player.exe", "--benchmark-preset", profile_dir, "--state-root", profile_dir / "state"], package, profile_env, folder / f"{case}-profile-player.log", 180)
             profile_report = read(profile_dir / "native-frame-report.json")
             require(profile_report["effective_present_mode"] == "Immediate", "Profiling changed presentation mode")
             require(profile_report["frame_profiling"] is True, "Missing explicit profiling run")
             profile_metrics = validate_report(profile_report, side, case, True)
             cases[case] = {"ordinary_metrics": ordinary_metrics, "profile_metrics": profile_metrics, "profile_report": profile_report, "project_json_sha256": digest(package / "project.json"), "player_sha256": digest(package / "Player.exe"), "seal": seal, "report": report, "authored_game": authored_game(project), "custom_sources": read(project)["custom_sources"]}
-        records[side] = {"commit": commit, "editor_sha256": digest(editor), "cases": cases}
+        records[side] = {"silent_audio_inputs": audio_inputs, "commit": commit, "editor_sha256": digest(editor), "cases": cases}
+    require(records["base"]["silent_audio_inputs"] == records["candidate"]["silent_audio_inputs"], "Paired silent WAV inputs differ")
     for case in ("stock", "fifty", "stats20", "unrelated"):
         for key in ("authored_game", "custom_sources"):
             require(records["base"]["cases"][case][key] == records["candidate"]["cases"][case][key], f"Changed paired authored input: {case}/{key}")
+    records["measurement_scope"] = "Ordinary unmodified Release EXE and authored game/Custom. All fixture PCM16 WAV data chunks are silent with unchanged format, duration and byte size. These changed external audio inputs are hashed separately. CPU queue-present timing excludes physical scanout. Profiling runs are separate."
     write(output / "summary.json", records)
 
 
