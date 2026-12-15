@@ -2,467 +2,128 @@
   "stabilize-full-pins": {
     "group": "light",
     "timeout_seconds": 120,
-    "snapshot_artifacts": [
-      "outputs/reviews/full-pins"
-    ],
+    "snapshot_artifacts": ["outputs/reviews/full-pins"],
     "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/check_full_pins.py",
-        "--output",
-        "outputs/reviews/full-pins/audit.json"
-      ],
-      [
-        "python",
-        "-B",
-        "-m",
-        "unittest",
-        "discover",
-        "-s",
-        "scripts",
-        "-p",
-        "test_check_full_pins.py",
-        "-v"
-      ]
+      ["python", "-B", "scripts/check_full_pins.py", "--output", "outputs/reviews/full-pins/audit.json"],
+      ["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_check_full_pins.py", "-v"]
     ]
   },
   "roadmap": {
     "group": "light",
     "timeout_seconds": 60,
-    "steps": [
-      [
-        "python",
-        "-I",
-        "-B",
-        "-c",
-        "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import roadmap_map; raise SystemExit(roadmap_map.main(['--check'], root=Path.cwd()))",
-        "{tools}/../../site"
-      ]
-    ]
+    "steps": [["python", "-I", "-B", "-c", "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import roadmap_map; raise SystemExit(roadmap_map.main(['--check'], root=Path.cwd()))", "{tools}/../../site"]]
   },
   "stabilize-bench-noise": {
     "group": "light",
     "timeout_seconds": 120,
-    "steps": [
-      [
-        "python",
-        "-B",
-        "-m",
-        "unittest",
-        "discover",
-        "-s",
-        "scripts",
-        "-p",
-        "test_bench.py",
-        "-v"
-      ]
-    ]
+    "steps": [["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_bench.py", "-v"]]
   },
   "format": {
     "group": "gpu",
     "timeout_seconds": 120,
-    "steps": [
-      [
-        "cargo",
-        "fmt",
-        "--all",
-        "--",
-        "--check"
-      ]
-    ]
+    "steps": [["cargo", "fmt", "--all", "--", "--check"]]
   },
   "queue-probe": {
     "group": "gpu",
     "timeout_seconds": 60,
-    "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "{tools}/probe.ps1"
-      ]
-    ]
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/probe.ps1"]]
   },
   "quick": {
     "group": "gpu",
     "timeout_seconds": 3600,
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "quick",
-        "--output-root",
-        "outputs/verification"
-      ]
-    ]
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "quick", "--output-root", "outputs/verification"]]
   },
   "stabilize-merge-null": {
     "group": "gpu",
     "timeout_seconds": 1800,
     "steps": [
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "-p",
-        "module-engine-project",
-        "--test",
-        "merge_report_roundtrip",
-        "--",
-        "--nocapture"
-      ],
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "-p",
-        "module-engine-project",
-        "--lib",
-        "merge::tests",
-        "--",
-        "--nocapture"
-      ]
+      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-project", "--test", "merge_report_roundtrip", "--", "--nocapture"],
+      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-project", "--lib", "merge::tests", "--", "--nocapture"]
     ]
   },
   "contracts": {
     "group": "gpu",
     "timeout_seconds": 5400,
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "contracts",
-        "--output-root",
-        "outputs/verification"
-      ]
-    ]
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "contracts", "--output-root", "outputs/verification"]]
   },
   "clippy": {
     "group": "gpu",
     "timeout_seconds": 5400,
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "clippy",
-        "--output-root",
-        "outputs/verification"
-      ]
-    ]
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "clippy", "--output-root", "outputs/verification"]]
   },
   "mf44-cli": {
     "group": "gpu",
     "timeout_seconds": 5400,
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
+    "snapshot_artifacts": ["outputs/verification"],
     "render": "offscreen",
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/mf44_cli.py",
-        "--output",
-        "outputs/verification/mf44-cli",
-        "--legacy-profile-proof"
-      ]
-    ]
+    "steps": [["python", "-B", "scripts/mf44_cli.py", "--output", "outputs/verification/mf44-cli", "--legacy-profile-proof"]]
   },
   "feature-subsets": {
     "group": "gpu",
     "timeout_seconds": 5400,
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "feature-subsets",
-        "--output-root",
-        "outputs/verification"
-      ]
-    ]
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "feature-subsets", "--output-root", "outputs/verification"]]
   },
   "native": {
     "group": "gpu",
     "timeout_seconds": 5400,
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "native",
-        "--output-root",
-        "outputs/verification"
-      ]
-    ]
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "native", "--output-root", "outputs/verification"]]
   },
   "package": {
     "group": "gpu",
     "timeout_seconds": 5400,
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "package",
-        "--output-root",
-        "outputs/verification"
-      ]
-    ]
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "package", "--output-root", "outputs/verification"]]
   },
   "render": {
     "group": "gpu",
     "timeout_seconds": 5400,
     "render": "offscreen",
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "render",
-        "--require-capabilities",
-        "--output-root",
-        "outputs/verification"
-      ]
-    ]
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "render", "--require-capabilities", "--output-root", "outputs/verification"]]
   },
   "export-reproducibility": {
     "group": "gpu",
     "timeout_seconds": 5500,
     "render": "offscreen",
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "export-reproducibility",
-        "--output-root",
-        "outputs/verification"
-      ]
-    ]
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "export-reproducibility", "--output-root", "outputs/verification"]]
   },
   "world-selection": {
     "group": "gpu",
     "timeout_seconds": 5400,
     "render": "offscreen",
     "steps": [
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "verification",
-        "--bin",
-        "module-engine-editor",
-        "game_host::world_selection_tests::",
-        "--",
-        "--test-threads=1"
-      ],
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "verification",
-        "--bin",
-        "module-engine-editor",
-        "app::tests::world_switch_preserves_renderer_and_custom",
-        "--",
-        "--exact",
-        "--nocapture",
-        "--test-threads=1"
-      ],
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "verification",
-        "--bin",
-        "module-engine-editor",
-        "app::tests::scene_and_play_become_ready_with_the_connected_world",
-        "--",
-        "--exact",
-        "--test-threads=1"
-      ]
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "game_host::world_selection_tests::", "--", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "app::tests::world_switch_preserves_renderer_and_custom", "--", "--exact", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "app::tests::scene_and_play_become_ready_with_the_connected_world", "--", "--exact", "--test-threads=1"]
     ]
   },
   "world-bindings": {
     "group": "gpu",
     "timeout_seconds": 5400,
     "render": "offscreen",
-    "artifacts": [
-      "world-bindings/Objects-to-Ecs/unbound.json",
-      "world-bindings/Objects-to-Ecs/bound.json",
-      "world-bindings/Ecs-to-Objects/unbound.json",
-      "world-bindings/Ecs-to-Objects/bound.json",
-      "world-bindings/archived-format-4/before.json",
-      "world-bindings/archived-format-4/after.json"
-    ],
+    "artifacts": ["world-bindings/Objects-to-Ecs/unbound.json", "world-bindings/Objects-to-Ecs/bound.json", "world-bindings/Ecs-to-Objects/unbound.json", "world-bindings/Ecs-to-Objects/bound.json", "world-bindings/archived-format-4/before.json", "world-bindings/archived-format-4/after.json"],
     "steps": [
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-project",
-        "engine_profile::tests::explicit_world_binding_reuses_the_connected_node_and_exact_pin_map",
-        "--",
-        "--exact"
-      ],
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "verification",
-        "--bin",
-        "module-engine-editor",
-        "world_switch_preserves_renderer_and_custom",
-        "--",
-        "--nocapture",
-        "--test-threads=1"
-      ],
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "$env:MODULE_ENGINE_WORLD_BINDING_EVIDENCE = '{artifacts}/world-bindings'; cargo test --offline --locked --release --target x86_64-pc-windows-msvc -p module-engine-editor --features verification --bin module-engine-editor app::tests::world_binding_ -- --nocapture --test-threads=1; exit $LASTEXITCODE"
-      ]
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-project", "engine_profile::tests::explicit_world_binding_reuses_the_connected_node_and_exact_pin_map", "--", "--exact"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "world_switch_preserves_renderer_and_custom", "--", "--nocapture", "--test-threads=1"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-Command", "$env:MODULE_ENGINE_WORLD_BINDING_EVIDENCE = '{artifacts}/world-bindings'; cargo test --offline --locked --release --target x86_64-pc-windows-msvc -p module-engine-editor --features verification --bin module-engine-editor app::tests::world_binding_ -- --nocapture --test-threads=1; exit $LASTEXITCODE"]
     ]
   },
   "module-binding-validation": {
     "group": "gpu",
     "timeout_seconds": 5400,
     "render": "offscreen",
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
+    "snapshot_artifacts": ["outputs/verification"],
     "steps": [
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "verification",
-        "--bin",
-        "module-engine-editor",
-        "app::tests::file_apply_module_bindings_",
-        "--",
-        "--nocapture",
-        "--test-threads=1"
-      ],
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-core",
-        "systems::tests::the_schedule_selects_one_compatible_physics_provider",
-        "--",
-        "--exact"
-      ],
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-host",
-        "preferences_require_stable_identity_and_never_share_gameplay_storage_slot"
-      ],
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "scripts/verify-post-effect.ps1",
-        "-Target",
-        "x86_64-pc-windows-msvc",
-        "-Output",
-        "outputs/verification/mf42-post-effect-pose"
-      ]
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "app::tests::file_apply_module_bindings_", "--", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-core", "systems::tests::the_schedule_selects_one_compatible_physics_provider", "--", "--exact"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-host", "preferences_require_stable_identity_and_never_share_gameplay_storage_slot"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/verify-post-effect.ps1", "-Target", "x86_64-pc-windows-msvc", "-Output", "outputs/verification/mf42-post-effect-pose"]
     ]
   },
   "module-alternatives": {
@@ -470,265 +131,64 @@
     "timeout_seconds": 5400,
     "render": "offscreen",
     "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "$env:MODULE_ENGINE_VERIFY_SERIAL = '1'; cargo test --offline --locked --release --target x86_64-pc-windows-msvc -p module-engine-editor --features verification --bin module-engine-editor app::engine_overview::tests:: -- --nocapture --test-threads=1 2>&1 | Tee-Object -Variable overviewLog; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; if (-not ($overviewLog -like '*Reopened B 1.0.0 and animation.bone-sway:*')) { throw 'The native pass and pose scenario did not produce a reopened frame and pose evidence' }"
-      ],
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "verification",
-        "--bin",
-        "module-engine-editor",
-        "app::render_settings_ui::tests::",
-        "--",
-        "--nocapture",
-        "--test-threads=1"
-      ],
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "verification",
-        "--bin",
-        "module-engine-editor",
-        "app::tests::file_apply_module_bindings_",
-        "--",
-        "--nocapture",
-        "--test-threads=1"
-      ]
+      ["pwsh", "-NoProfile", "-NonInteractive", "-Command", "$env:MODULE_ENGINE_VERIFY_SERIAL = '1'; cargo test --offline --locked --release --target x86_64-pc-windows-msvc -p module-engine-editor --features verification --bin module-engine-editor app::engine_overview::tests:: -- --nocapture --test-threads=1 2>&1 | Tee-Object -Variable overviewLog; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; if (-not ($overviewLog -like '*Reopened B 1.0.0 and animation.bone-sway:*')) { throw 'The native pass and pose scenario did not produce a reopened frame and pose evidence' }"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "app::render_settings_ui::tests::", "--", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "app::tests::file_apply_module_bindings_", "--", "--nocapture", "--test-threads=1"]
     ]
   },
   "software3d-parity": {
     "group": "gpu",
     "timeout_seconds": 3600,
-    "artifacts": [
-      "software3d/objects-3d.png",
-      "software3d/ecs-3d.png",
-      "software3d/objects-world.json",
-      "software3d/ecs-world.json",
-      "software3d/report.json"
-    ],
-    "steps": [
-      [
-        "cargo",
-        "run",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "verification",
-        "--",
-        "--self-check",
-        "{artifacts}/software3d"
-      ]
-    ]
+    "artifacts": ["software3d/objects-3d.png", "software3d/ecs-3d.png", "software3d/objects-world.json", "software3d/ecs-world.json", "software3d/report.json"],
+    "steps": [["cargo", "run", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--", "--self-check", "{artifacts}/software3d"]]
   },
   "module-parity": {
     "group": "gpu",
     "timeout_seconds": 7200,
     "render": "offscreen",
-    "snapshot_artifacts": [
-      "outputs/verification",
-      "outputs/r15"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "module-parity",
-        "--output-root",
-        "outputs/verification"
-      ]
-    ]
+    "snapshot_artifacts": ["outputs/verification", "outputs/r15"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "module-parity", "--output-root", "outputs/verification"]]
   },
   "mf21-editor-no-physics": {
     "group": "gpu",
     "timeout_seconds": 3600,
-    "artifacts": [
-      "editor-no-physics/ModuleEngine.exe",
-      "editor-no-physics/build.json",
-      "editor-no-physics/two-arenas.json"
-    ],
+    "artifacts": ["editor-no-physics/ModuleEngine.exe", "editor-no-physics/build.json", "editor-no-physics/two-arenas.json"],
     "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/ci_workspace_tests.py",
-        "--check-physics-free-editor"
-      ],
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "scripts/queue/mf21-editor-no-physics.ps1",
-        "-Artifacts",
-        "{artifacts}"
-      ]
+      ["python", "-B", "scripts/ci_workspace_tests.py", "--check-physics-free-editor"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf21-editor-no-physics.ps1", "-Artifacts", "{artifacts}"]
     ]
   },
   "mf22-host-services": {
     "group": "gpu",
     "timeout_seconds": 7200,
     "render": "offscreen",
-    "artifacts": [
-      "services.log",
-      "legacy-audio.log",
-      "host-settings.log",
-      "audio-cargo-tree.txt",
-      "player-cargo-tree.txt",
-      "ModuleEngine.exe",
-      "sample/project.json",
-      "player/Player.exe",
-      "player/player.json",
-      "write/settings-report.json",
-      "reopen/settings-report.json",
-      "build.json"
-    ],
-    "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "scripts/queue/mf22-host-services.ps1",
-        "-Artifacts",
-        "{artifacts}"
-      ]
-    ]
+    "artifacts": ["services.log", "legacy-audio.log", "host-settings.log", "audio-cargo-tree.txt", "player-cargo-tree.txt", "ModuleEngine.exe", "sample/project.json", "player/Player.exe", "player/player.json", "write/settings-report.json", "reopen/settings-report.json", "build.json"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf22-host-services.ps1", "-Artifacts", "{artifacts}"]]
   },
   "mf24-gameplay-manifests": {
     "group": "gpu",
     "timeout_seconds": 7200,
-    "artifacts": [
-      "module-engine-physics-probe.exe",
-      "regressions.log",
-      "custom.log",
-      "physics.log"
-    ],
+    "artifacts": ["module-engine-physics-probe.exe", "regressions.log", "custom.log", "physics.log"],
     "steps": [
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-arpg",
-        "-p",
-        "module-engine-g1",
-        "-p",
-        "module-engine-project-puzzle",
-        "-p",
-        "module-engine-two-arenas",
-        "--features",
-        "module-engine-arpg/ui,module-engine-g1/ui,module-engine-project-puzzle/ui,module-engine-two-arenas/verification",
-        "--lib",
-        "--",
-        "--test-threads=1"
-      ],
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "scripts/queue/mf-physics-probe.ps1",
-        "-Artifacts",
-        "{artifacts}",
-        "-Acceptance"
-      ]
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-arpg", "-p", "module-engine-g1", "-p", "module-engine-project-puzzle", "-p", "module-engine-two-arenas", "--features", "module-engine-arpg/ui,module-engine-g1/ui,module-engine-project-puzzle/ui,module-engine-two-arenas/verification", "--lib", "--", "--test-threads=1"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-physics-probe.ps1", "-Artifacts", "{artifacts}", "-Acceptance"]
     ]
   },
   "mf23-delivery-parity": {
     "group": "gpu",
     "timeout_seconds": 9000,
     "render": "offscreen",
-    "artifacts": [
-      "parity.json",
-      "native-delivery.rs",
-      "team-sdk.rlib",
-      "team-sdk.json",
-      "before/team/.module-engine-package.json",
-      "after/team/.module-engine-package.json",
-      "before/player/player.json",
-      "after/player/player.json",
-      "fixture/project.json"
-    ],
-    "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        ".github/scripts/mf23-delivery-parity.ps1",
-        "-Artifacts",
-        "{artifacts}"
-      ]
-    ]
+    "artifacts": ["parity.json", "native-delivery.rs", "team-sdk.rlib", "team-sdk.json", "before/team/.module-engine-package.json", "after/team/.module-engine-package.json", "before/player/player.json", "after/player/player.json", "fixture/project.json"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", ".github/scripts/mf23-delivery-parity.ps1", "-Artifacts", "{artifacts}"]]
   },
   "r5-materials": {
     "group": "gpu",
     "timeout_seconds": 7200,
     "render": "offscreen",
-    "artifacts": [
-      "full/ModuleEngine.exe",
-      "material-check/material-report.json",
-      "material-check/before-player/Player.exe",
-      "material-check/after-player/Player.exe",
-      "material-binaries.json"
-    ],
+    "artifacts": ["full/ModuleEngine.exe", "material-check/material-report.json", "material-check/before-player/Player.exe", "material-check/after-player/Player.exe", "material-binaries.json"],
     "steps": [
-      [
-        "cargo",
-        "build",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "verification"
-      ],
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "{tools}/r5-materials.ps1",
-        "-Artifacts",
-        "{artifacts}",
-        "-FixtureRoot",
-        "{tools}/../../../../fixtures/khronos/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea"
-      ]
+      ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r5-materials.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/khronos/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea"]
     ]
   },
   "stabilize-material-drafts": {
@@ -736,114 +196,11 @@
     "timeout_seconds": 7200,
     "interactive": true,
     "render": "window",
-    "artifacts": [
-      "full/ModuleEngine.exe",
-      "material-binaries.json",
-      "draft-report.json",
-      "material-details/edit.png",
-      "material-details/transition.png",
-      "material-details/edit.stdout.log",
-      "material-details/edit.stderr.log",
-      "material-details/transition.stdout.log",
-      "material-details/transition.stderr.log",
-      "material-details/matrix-open-cancel.png",
-      "material-details/matrix-open-cancel.json",
-      "material-details/matrix-open-cancel.stdout.log",
-      "material-details/matrix-open-cancel.stderr.log",
-      "material-details/matrix-recent.png",
-      "material-details/matrix-recent.json",
-      "material-details/matrix-recent.stdout.log",
-      "material-details/matrix-recent.stderr.log",
-      "material-details/matrix-hidden-open.png",
-      "material-details/matrix-hidden-open.json",
-      "material-details/matrix-hidden-open.stdout.log",
-      "material-details/matrix-hidden-open.stderr.log",
-      "material-details/matrix-new.png",
-      "material-details/matrix-new.json",
-      "material-details/matrix-new.stdout.log",
-      "material-details/matrix-new.stderr.log",
-      "material-details/matrix-close.png",
-      "material-details/matrix-close.json",
-      "material-details/matrix-close.stdout.log",
-      "material-details/matrix-close.stderr.log",
-      "material-details/matrix-save-as.png",
-      "material-details/matrix-save-as.json",
-      "material-details/matrix-save-as.stdout.log",
-      "material-details/matrix-save-as.stderr.log",
-      "material-details/matrix-apply-cancel.png",
-      "material-details/matrix-apply-cancel.json",
-      "material-details/matrix-apply-cancel.stdout.log",
-      "material-details/matrix-apply-cancel.stderr.log",
-      "material-details/matrix-apply-success.png",
-      "material-details/matrix-apply-success.json",
-      "material-details/matrix-apply-success.stdout.log",
-      "material-details/matrix-apply-success.stderr.log",
-      "material-details/matrix-apply-discard.png",
-      "material-details/matrix-apply-discard.json",
-      "material-details/matrix-apply-discard.stdout.log",
-      "material-details/matrix-apply-discard.stderr.log",
-      "material-details/matrix-apply-failure.png",
-      "material-details/matrix-apply-failure.json",
-      "material-details/matrix-apply-failure.stdout.log",
-      "material-details/matrix-apply-failure.stderr.log",
-      "material-details/matrix-open-failure.png",
-      "material-details/matrix-open-failure.json",
-      "material-details/matrix-open-failure.stdout.log",
-      "material-details/matrix-open-failure.stderr.log",
-      "material-details/matrix-write-failure.png",
-      "material-details/matrix-write-failure.json",
-      "material-details/matrix-write-failure.stdout.log",
-      "material-details/matrix-write-failure.stderr.log",
-      "material-details/matrix-picker-cancel.png",
-      "material-details/matrix-picker-cancel.json",
-      "material-details/matrix-picker-cancel.stdout.log",
-      "material-details/matrix-picker-cancel.stderr.log"
-    ],
+    "artifacts": ["full/ModuleEngine.exe", "material-binaries.json", "draft-report.json", "material-details/edit.png", "material-details/transition.png", "material-details/edit.stdout.log", "material-details/edit.stderr.log", "material-details/transition.stdout.log", "material-details/transition.stderr.log", "material-details/matrix-open-cancel.png", "material-details/matrix-open-cancel.json", "material-details/matrix-open-cancel.stdout.log", "material-details/matrix-open-cancel.stderr.log", "material-details/matrix-recent.png", "material-details/matrix-recent.json", "material-details/matrix-recent.stdout.log", "material-details/matrix-recent.stderr.log", "material-details/matrix-hidden-open.png", "material-details/matrix-hidden-open.json", "material-details/matrix-hidden-open.stdout.log", "material-details/matrix-hidden-open.stderr.log", "material-details/matrix-new.png", "material-details/matrix-new.json", "material-details/matrix-new.stdout.log", "material-details/matrix-new.stderr.log", "material-details/matrix-close.png", "material-details/matrix-close.json", "material-details/matrix-close.stdout.log", "material-details/matrix-close.stderr.log", "material-details/matrix-save-as.png", "material-details/matrix-save-as.json", "material-details/matrix-save-as.stdout.log", "material-details/matrix-save-as.stderr.log", "material-details/matrix-apply-cancel.png", "material-details/matrix-apply-cancel.json", "material-details/matrix-apply-cancel.stdout.log", "material-details/matrix-apply-cancel.stderr.log", "material-details/matrix-apply-success.png", "material-details/matrix-apply-success.json", "material-details/matrix-apply-success.stdout.log", "material-details/matrix-apply-success.stderr.log", "material-details/matrix-apply-discard.png", "material-details/matrix-apply-discard.json", "material-details/matrix-apply-discard.stdout.log", "material-details/matrix-apply-discard.stderr.log", "material-details/matrix-apply-failure.png", "material-details/matrix-apply-failure.json", "material-details/matrix-apply-failure.stdout.log", "material-details/matrix-apply-failure.stderr.log", "material-details/matrix-open-failure.png", "material-details/matrix-open-failure.json", "material-details/matrix-open-failure.stdout.log", "material-details/matrix-open-failure.stderr.log", "material-details/matrix-write-failure.png", "material-details/matrix-write-failure.json", "material-details/matrix-write-failure.stdout.log", "material-details/matrix-write-failure.stderr.log", "material-details/matrix-picker-cancel.png", "material-details/matrix-picker-cancel.json", "material-details/matrix-picker-cancel.stdout.log", "material-details/matrix-picker-cancel.stderr.log"],
     "steps": [
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "verification",
-        "--bin",
-        "module-engine-editor",
-        "material_drafts_",
-        "--",
-        "--nocapture",
-        "--test-threads=1"
-      ],
-      [
-        "cargo",
-        "build",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "verification"
-      ],
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "{tools}/stabilize-material-drafts.ps1",
-        "-Artifacts",
-        "{artifacts}",
-        "-FixtureRoot",
-        "{tools}/../../../../fixtures/khronos/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea",
-        "-ExpectProtected"
-      ]
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "material_drafts_", "--", "--nocapture", "--test-threads=1"],
+      ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/stabilize-material-drafts.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/khronos/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "-ExpectProtected"]
     ]
   },
   "r56-material-details": {
@@ -851,117 +208,30 @@
     "timeout_seconds": 7200,
     "interactive": true,
     "render": "window",
-    "artifacts": [
-      "full/ModuleEngine.exe",
-      "material-binaries.json",
-      "material-details/before.png",
-      "material-details/open.png",
-      "material-details/compact.png",
-      "material-details/edit.png",
-      "material-details/apply.png",
-      "material-details/saved/applied-report.json",
-      "material-details/saved/applied-player/Player.exe"
-    ],
+    "artifacts": ["full/ModuleEngine.exe", "material-binaries.json", "material-details/before.png", "material-details/open.png", "material-details/compact.png", "material-details/edit.png", "material-details/apply.png", "material-details/saved/applied-report.json", "material-details/saved/applied-player/Player.exe"],
     "steps": [
-      [
-        "cargo",
-        "build",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "verification"
-      ],
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "{tools}/r5-materials.ps1",
-        "-Artifacts",
-        "{artifacts}",
-        "-FixtureRoot",
-        "{tools}/../../../../fixtures/khronos/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea",
-        "-MaterialDetails"
-      ]
+      ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r5-materials.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/khronos/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "-MaterialDetails"]
     ]
   },
   "r52-lighting": {
     "group": "gpu",
     "timeout_seconds": 7200,
     "render": "offscreen",
-    "artifacts": [
-      "ModuleEngine.exe",
-      "lighting-binary.json",
-      "r52/lighting-report.json"
-    ],
+    "artifacts": ["ModuleEngine.exe", "lighting-binary.json", "r52/lighting-report.json"],
     "steps": [
-      [
-        "cargo",
-        "build",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "bench"
-      ],
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "{tools}/r52-lighting.ps1",
-        "-Artifacts",
-        "{artifacts}",
-        "-FixtureRoot",
-        "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea"
-      ]
+      ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "bench"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r52-lighting.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea"]
     ]
   },
   "r53-shadows": {
     "group": "gpu",
     "timeout_seconds": 7200,
     "render": "offscreen",
-    "artifacts": [
-      "ModuleEngine.exe",
-      "lighting-binary.json",
-      "r53/shadows-report.json"
-    ],
+    "artifacts": ["ModuleEngine.exe", "lighting-binary.json", "r53/shadows-report.json"],
     "steps": [
-      [
-        "cargo",
-        "build",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "bench"
-      ],
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "{tools}/r52-lighting.ps1",
-        "-Artifacts",
-        "{artifacts}",
-        "-FixtureRoot",
-        "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea",
-        "-Benchmark",
-        "R53-shadows"
-      ]
+      ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "bench"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r52-lighting.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "-Benchmark", "R53-shadows"]
     ]
   },
   "mf06-renderer-baseline": {
@@ -969,65 +239,11 @@
     "timeout_seconds": 7200,
     "render": "window",
     "interactive": true,
-    "artifacts": [
-      "ModuleEngine.exe",
-      "gpu_benchmark.exe",
-      "renderer-baseline.json",
-      "lighting-binary.json",
-      "run-1/s4/scene.json",
-      "run-1/r52/lighting-report.json",
-      "run-1/r53/shadows-report.json",
-      "run-1/gpu-benchmark.json",
-      "run-2/s4/scene.json",
-      "run-2/r52/lighting-report.json",
-      "run-2/r53/shadows-report.json",
-      "run-2/gpu-benchmark.json",
-      "run-3/s4/scene.json",
-      "run-3/r52/lighting-report.json",
-      "run-3/r53/shadows-report.json",
-      "run-3/gpu-benchmark.json"
-    ],
+    "artifacts": ["ModuleEngine.exe", "gpu_benchmark.exe", "renderer-baseline.json", "lighting-binary.json", "run-1/s4/scene.json", "run-1/r52/lighting-report.json", "run-1/r53/shadows-report.json", "run-1/gpu-benchmark.json", "run-2/s4/scene.json", "run-2/r52/lighting-report.json", "run-2/r53/shadows-report.json", "run-2/gpu-benchmark.json", "run-3/s4/scene.json", "run-3/r52/lighting-report.json", "run-3/r53/shadows-report.json", "run-3/gpu-benchmark.json"],
     "steps": [
-      [
-        "cargo",
-        "build",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "bench"
-      ],
-      [
-        "cargo",
-        "build",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-vulkan",
-        "--features",
-        "bench",
-        "--example",
-        "gpu_benchmark"
-      ],
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "{tools}/r52-lighting.ps1",
-        "-Artifacts",
-        "{artifacts}",
-        "-FixtureRoot",
-        "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea",
-        "-RendererBaseline"
-      ]
+      ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "bench"],
+      ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-vulkan", "--features", "bench", "--example", "gpu_benchmark"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r52-lighting.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "-RendererBaseline"]
     ]
   },
   "mf59-renderer-ab": {
@@ -1035,38 +251,10 @@
     "timeout_seconds": 7200,
     "render": "window",
     "interactive": true,
-    "artifacts": [
-      "comparison.json",
-      "baseline/ModuleEngine.exe",
-      "baseline/gpu_benchmark.exe",
-      "candidate/ModuleEngine.exe",
-      "candidate/gpu_benchmark.exe",
-      "baseline/s4-floor/capture.json",
-      "candidate/s4-floor/capture.json"
-    ],
+    "artifacts": ["comparison.json", "baseline/ModuleEngine.exe", "baseline/gpu_benchmark.exe", "candidate/ModuleEngine.exe", "candidate/gpu_benchmark.exe", "baseline/s4-floor/capture.json", "candidate/s4-floor/capture.json"],
     "steps": [
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-vulkan",
-        "--lib",
-        "--",
-        "--test-threads=1"
-      ],
-      [
-        "python",
-        "-B",
-        "scripts/queue/mf59_vulkan_ab.py",
-        "3fcfb6349d90ec36a9ccdce083fcd7ce746f7c06",
-        "{artifacts}",
-        "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea"
-      ]
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-vulkan", "--lib", "--", "--test-threads=1"],
+      ["python", "-B", "scripts/queue/mf59_vulkan_ab.py", "3fcfb6349d90ec36a9ccdce083fcd7ce746f7c06", "{artifacts}", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea"]
     ]
   },
   "mf51-renderer-ab": {
@@ -1074,158 +262,45 @@
     "timeout_seconds": 7200,
     "render": "window",
     "interactive": true,
-    "artifacts": [
-      "comparison.json",
-      "baseline/stock-plans.json",
-      "candidate/stock-plans.json",
-      "baseline/ModuleEngine.exe",
-      "baseline/gpu_benchmark.exe",
-      "candidate/ModuleEngine.exe",
-      "candidate/gpu_benchmark.exe",
-      "baseline/s4-floor/capture.json",
-      "candidate/s4-floor/capture.json"
-    ],
+    "artifacts": ["comparison.json", "baseline/stock-plans.json", "candidate/stock-plans.json", "baseline/ModuleEngine.exe", "baseline/gpu_benchmark.exe", "candidate/ModuleEngine.exe", "candidate/gpu_benchmark.exe", "baseline/s4-floor/capture.json", "candidate/s4-floor/capture.json"],
     "steps": [
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-vulkan",
-        "--lib",
-        "--",
-        "--test-threads=1"
-      ],
-      [
-        "python",
-        "-B",
-        "scripts/queue/mf59_vulkan_ab.py",
-        "e1ba241d3ca72cde460bdfd0933b097e782763d3",
-        "{artifacts}",
-        "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea",
-        "--compare-stock-plans"
-      ]
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-vulkan", "--lib", "--", "--test-threads=1"],
+      ["python", "-B", "scripts/queue/mf59_vulkan_ab.py", "e1ba241d3ca72cde460bdfd0933b097e782763d3", "{artifacts}", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "--compare-stock-plans"]
     ]
   },
   "mf52-pass-roles": {
     "group": "gpu",
     "timeout_seconds": 3600,
     "render": "offscreen",
-    "artifacts": [
-      "comparison.json",
-      "baseline/bin/gpu_selfcheck.exe",
-      "baseline/bin/image_quality_check.exe",
-      "candidate/bin/gpu_selfcheck.exe",
-      "candidate/bin/image_quality_check.exe"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/queue/mf52_pass_roles.py",
-        "5ba4a8ec96603188a3e63551c3828cb2b77b7778",
-        "{artifacts}"
-      ]
-    ]
+    "artifacts": ["comparison.json", "baseline/bin/gpu_selfcheck.exe", "baseline/bin/image_quality_check.exe", "candidate/bin/gpu_selfcheck.exe", "candidate/bin/image_quality_check.exe"],
+    "steps": [["python", "-B", "scripts/queue/mf52_pass_roles.py", "5ba4a8ec96603188a3e63551c3828cb2b77b7778", "{artifacts}"]]
   },
   "mf53-shader-library": {
     "group": "gpu",
     "timeout_seconds": 5400,
     "render": "offscreen",
-    "artifacts": [
-      "comparison.json",
-      "baseline.exe",
-      "candidate.exe",
-      "delivery/binaries.json",
-      "delivery/milestone/milestone.json",
-      "delivery/milestone/player-b-v1/Player.exe",
-      "delivery/milestone/player-evidence/player-frame.png"
-    ],
+    "artifacts": ["comparison.json", "baseline.exe", "candidate.exe", "delivery/binaries.json", "delivery/milestone/milestone.json", "delivery/milestone/player-b-v1/Player.exe", "delivery/milestone/player-evidence/player-frame.png"],
     "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/queue/mf53_shader_library.py",
-        "589fd992a235d4dde5099947ffd4ab65f1c4ead7",
-        "{artifacts}"
-      ],
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "scripts/verify-post-effect.ps1",
-        "-Target",
-        "x86_64-pc-windows-msvc",
-        "-Output",
-        "{artifacts}/delivery"
-      ]
+      ["python", "-B", "scripts/queue/mf53_shader_library.py", "589fd992a235d4dde5099947ffd4ab65f1c4ead7", "{artifacts}"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/verify-post-effect.ps1", "-Target", "x86_64-pc-windows-msvc", "-Output", "{artifacts}/delivery"]
     ]
   },
   "mf54-derived-variants": {
     "group": "gpu",
     "timeout_seconds": 5400,
     "render": "offscreen",
-    "artifacts": [
-      "comparison.json",
-      "baseline.exe",
-      "candidate.exe",
-      "delivery/binaries.json",
-      "delivery/milestone/milestone.json",
-      "delivery/milestone/player-b-v1/Player.exe",
-      "delivery/milestone/player-evidence/player-frame.png"
-    ],
+    "artifacts": ["comparison.json", "baseline.exe", "candidate.exe", "delivery/binaries.json", "delivery/milestone/milestone.json", "delivery/milestone/player-b-v1/Player.exe", "delivery/milestone/player-evidence/player-frame.png"],
     "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/queue/mf53_shader_library.py",
-        "91f8c2a7d0773fae3b0b14c39b1e55606e0e70de",
-        "{artifacts}",
-        "--derived-variants"
-      ],
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "scripts/verify-post-effect.ps1",
-        "-Target",
-        "x86_64-pc-windows-msvc",
-        "-Output",
-        "{artifacts}/delivery"
-      ]
+      ["python", "-B", "scripts/queue/mf53_shader_library.py", "91f8c2a7d0773fae3b0b14c39b1e55606e0e70de", "{artifacts}", "--derived-variants"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/verify-post-effect.ps1", "-Target", "x86_64-pc-windows-msvc", "-Output", "{artifacts}/delivery"]
     ]
   },
   "mf55-shader-compilers": {
     "group": "gpu",
     "timeout_seconds": 5400,
     "render": "offscreen",
-    "artifacts": [
-      "comparison.json",
-      "toolchains.json",
-      "full/ModuleEngine.exe",
-      "package-a/Player.exe",
-      "Player-rustc-b.exe",
-      "control-a/player-frame.png",
-      "cross-b/player-frame.png",
-      "legacy-control/player-frame.png",
-      "legacy-v1-rejected/stderr.txt"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/queue/mf55_shader_compilers.py",
-        "{artifacts}",
-        "{tools}/../../../../fixtures/mf55-compiler-pair",
-        "{tools}/../../../../fixtures/mf55-legacy/61b536e1b50e28a79a854b1866c7fe7fdfe945836b1654cb5cc6370173bdb661"
-      ]
-    ]
+    "artifacts": ["comparison.json", "toolchains.json", "full/ModuleEngine.exe", "package-a/Player.exe", "Player-rustc-b.exe", "control-a/player-frame.png", "cross-b/player-frame.png", "legacy-control/player-frame.png", "legacy-v1-rejected/stderr.txt"],
+    "steps": [["python", "-B", "scripts/queue/mf55_shader_compilers.py", "{artifacts}", "{tools}/../../../../fixtures/mf55-compiler-pair", "{tools}/../../../../fixtures/mf55-legacy/61b536e1b50e28a79a854b1866c7fe7fdfe945836b1654cb5cc6370173bdb661"]]
   },
   "mf56-post-effect-versions": {
     "group": "gpu",
@@ -1241,158 +316,43 @@
       "delivery/milestone/project-before-refusal.json",
       "delivery/milestone/project-after-refusal.json"
     ],
-    "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "scripts/verify-post-effect.ps1",
-        "-Target",
-        "x86_64-pc-windows-msvc",
-        "-Output",
-        "{artifacts}/delivery"
-      ]
-    ]
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/verify-post-effect.ps1", "-Target", "x86_64-pc-windows-msvc", "-Output", "{artifacts}/delivery"]]
   },
   "mf57-pass-state": {
     "group": "gpu",
     "timeout_seconds": 5400,
     "render": "offscreen",
-    "artifacts": [
-      "comparison.json",
-      "old-exe/pass_state_check.exe",
-      "new-exe/pass_state_check.exe",
-      "old/report.json",
-      "new/report.json",
-      "sealed/report.json"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/queue/mf57_pass_state.py",
-        "4ad03bc5c7f3dc7e7493a30792cf5ef0b26e6685",
-        "{artifacts}"
-      ]
-    ]
+    "artifacts": ["comparison.json", "old-exe/pass_state_check.exe", "new-exe/pass_state_check.exe", "old/report.json", "new/report.json", "sealed/report.json"],
+    "steps": [["python", "-B", "scripts/queue/mf57_pass_state.py", "4ad03bc5c7f3dc7e7493a30792cf5ef0b26e6685", "{artifacts}"]]
   },
   "mf58-lighting-policy": {
     "group": "gpu",
     "timeout_seconds": 5400,
     "render": "offscreen",
-    "artifacts": [
-      "comparison.json",
-      "old-exe/lighting_policy_check.exe",
-      "new-exe/lighting_policy_check.exe",
-      "old/report.json",
-      "new/report.json",
-      "sealed-old/report.json",
-      "sealed-new/report.json"
-    ],
+    "artifacts": ["comparison.json", "old-exe/lighting_policy_check.exe", "new-exe/lighting_policy_check.exe", "old/report.json", "new/report.json", "sealed-old/report.json", "sealed-new/report.json"],
     "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/queue/mf58_lighting_policy.py",
-        "9973b254837c42d12981bef6273092a82602ce97",
-        "{artifacts}"
-      ],
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--bin",
-        "module-engine-editor",
-        "--",
-        "app::tests::lighting_choices_are_validated_before_editor_save",
-        "--exact",
-        "--nocapture"
-      ]
+      ["python", "-B", "scripts/queue/mf58_lighting_policy.py", "9973b254837c42d12981bef6273092a82602ce97", "{artifacts}"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--bin", "module-engine-editor", "--", "app::tests::lighting_choices_are_validated_before_editor_save", "--exact", "--nocapture"]
     ]
   },
   "r54-environment": {
     "group": "gpu",
     "timeout_seconds": 7200,
     "render": "offscreen",
-    "artifacts": [
-      "ModuleEngine.exe",
-      "environment-binary.json",
-      "r54/comparison-report.json"
-    ],
+    "artifacts": ["ModuleEngine.exe", "environment-binary.json", "r54/comparison-report.json"],
     "steps": [
-      [
-        "cargo",
-        "build",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "bench"
-      ],
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "{tools}/r54-environment.ps1",
-        "-Artifacts",
-        "{artifacts}",
-        "-ModelFixture",
-        "{tools}/../../../../fixtures/khronos/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea",
-        "-ReferenceFixture",
-        "{tools}/../../../../fixtures/khronos-ibl/35f36a9a5469c6da73dc639fa3f013b11f8398d1",
-        "-MaxOutsideFraction",
-        "0.04"
-      ]
+      ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "bench"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r54-environment.ps1", "-Artifacts", "{artifacts}", "-ModelFixture", "{tools}/../../../../fixtures/khronos/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "-ReferenceFixture", "{tools}/../../../../fixtures/khronos-ibl/35f36a9a5469c6da73dc639fa3f013b11f8398d1", "-MaxOutsideFraction", "0.04"]
     ]
   },
   "r55-temporal": {
     "group": "gpu",
     "timeout_seconds": 7200,
     "render": "offscreen",
-    "artifacts": [
-      "ModuleEngine.exe",
-      "lighting-binary.json",
-      "r55/temporal-report.json"
-    ],
+    "artifacts": ["ModuleEngine.exe", "lighting-binary.json", "r55/temporal-report.json"],
     "steps": [
-      [
-        "cargo",
-        "build",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "bench"
-      ],
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "{tools}/r52-lighting.ps1",
-        "-Artifacts",
-        "{artifacts}",
-        "-FixtureRoot",
-        "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea",
-        "-Benchmark",
-        "R55-temporal"
-      ]
+      ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "bench"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/r52-lighting.ps1", "-Artifacts", "{artifacts}", "-FixtureRoot", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "-Benchmark", "R55-temporal"]
     ]
   },
   "mf-post-effect-window": {
@@ -1400,377 +360,125 @@
     "timeout_seconds": 900,
     "interactive": true,
     "render": "window",
-    "artifacts": [
-      "post-effect-window.json"
-    ],
-    "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "scripts/queue/mf-post-effect-window.ps1",
-        "-Artifacts",
-        "{artifacts}"
-      ]
-    ]
+    "artifacts": ["post-effect-window.json"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-post-effect-window.ps1", "-Artifacts", "{artifacts}"]]
   },
   "mf-typed-columns": {
     "group": "gpu",
     "timeout_seconds": 2700,
-    "artifacts": [
-      "core.log",
-      "actor.log",
-      "examples.log"
-    ],
-    "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "scripts/queue/mf-typed-columns.ps1",
-        "-Artifacts",
-        "{artifacts}"
-      ]
-    ]
+    "artifacts": ["core.log", "actor.log", "examples.log"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-typed-columns.ps1", "-Artifacts", "{artifacts}"]]
   },
   "mf-typed-columns-s3": {
     "group": "gpu",
     "timeout_seconds": 5400,
     "interactive": true,
     "render": "window",
-    "snapshot_artifacts": [
-      "outputs/bench"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/bench.py",
-        "--no-profiling",
-        "--compare",
-        "70bc0eeeb42a94070b9b194044aa6013b27231fd",
-        "--scenes",
-        "S3"
-      ]
-    ]
+    "snapshot_artifacts": ["outputs/bench"],
+    "steps": [["python", "-B", "scripts/bench.py", "--no-profiling", "--compare", "70bc0eeeb42a94070b9b194044aa6013b27231fd", "--scenes", "S3"]]
   },
   "mf-typed-columns-cpu": {
     "group": "gpu",
     "timeout_seconds": 3600,
-    "artifacts": [
-      "cpu/comparison.json"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/mf_typed_columns_perf.py",
-        "--baseline",
-        "70bc0eeeb42a94070b9b194044aa6013b27231fd",
-        "--output",
-        "{artifacts}/cpu"
-      ]
-    ]
+    "artifacts": ["cpu/comparison.json"],
+    "steps": [["python", "-B", "scripts/mf_typed_columns_perf.py", "--baseline", "70bc0eeeb42a94070b9b194044aa6013b27231fd", "--output", "{artifacts}/cpu"]]
   },
   "mf-hot-path": {
     "group": "gpu",
     "timeout_seconds": 5400,
     "render": "offscreen",
-    "artifacts": [
-      "module-engine-editor.exe",
-      "protocol.json",
-      "summary.json"
-    ],
+    "artifacts": ["module-engine-editor.exe", "protocol.json", "summary.json"],
     "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "scripts/queue/mf-hot-path.ps1",
-        "-Artifacts",
-        "{artifacts}"
-      ],
-      [
-        "python",
-        "-I",
-        "-B",
-        "scripts/mf_hot_path.py",
-        "--editor",
-        "{artifacts}/module-engine-editor.exe",
-        "--output",
-        "{artifacts}"
-      ]
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-hot-path.ps1", "-Artifacts", "{artifacts}"],
+      ["python", "-I", "-B", "scripts/mf_hot_path.py", "--editor", "{artifacts}/module-engine-editor.exe", "--output", "{artifacts}"]
     ]
   },
   "stabilize-health-fields": {
     "group": "gpu",
     "timeout_seconds": 1800,
-    "steps": [
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "-p",
-        "module-engine-arpg",
-        "--lib",
-        "health_preservation_tests",
-        "--",
-        "--nocapture"
-      ]
-    ]
+    "steps": [["cargo", "test", "--offline", "--locked", "-p", "module-engine-arpg", "--lib", "health_preservation_tests", "--", "--nocapture"]]
   },
   "mf-arpg-frame-contracts": {
     "group": "gpu",
     "timeout_seconds": 2700,
-    "artifacts": [
-      "core.log",
-      "arpg.log",
-      "bridge.log"
-    ],
-    "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "scripts/queue/mf-arpg-frame-contracts.ps1",
-        "-Artifacts",
-        "{artifacts}"
-      ]
-    ]
+    "artifacts": ["core.log", "arpg.log", "bridge.log"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-arpg-frame-contracts.ps1", "-Artifacts", "{artifacts}"]]
   },
   "mf-arpg-frame-ab": {
     "group": "gpu",
     "timeout_seconds": 6200,
     "render": "offscreen",
-    "artifacts": [
-      "ab/comparison.json"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/mf_arpg_frame_ab.py",
-        "--baseline",
-        "6f111a86f9faf9274f55818e1d8b1094c8276e1e",
-        "--output",
-        "{artifacts}/ab"
-      ]
-    ]
+    "artifacts": ["ab/comparison.json"],
+    "steps": [["python", "-B", "scripts/mf_arpg_frame_ab.py", "--baseline", "6f111a86f9faf9274f55818e1d8b1094c8276e1e", "--output", "{artifacts}/ab"]]
   },
   "mf-arpg-frame-s2": {
     "group": "gpu",
     "timeout_seconds": 6200,
     "interactive": true,
     "render": "window",
-    "artifacts": [
-      "window/compare.json"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/mf_arpg_frame_s2.py",
-        "--baseline",
-        "6f111a86f9faf9274f55818e1d8b1094c8276e1e",
-        "--output",
-        "{artifacts}/window"
-      ]
-    ]
+    "artifacts": ["window/compare.json"],
+    "steps": [["python", "-B", "scripts/mf_arpg_frame_s2.py", "--baseline", "6f111a86f9faf9274f55818e1d8b1094c8276e1e", "--output", "{artifacts}/window"]]
   },
   "script-runtime": {
     "group": "gpu",
     "timeout_seconds": 5400,
     "render": "offscreen",
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "script-runtime"
-      ]
-    ]
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "script-runtime"]]
   },
   "mf25-script-cpu": {
     "group": "gpu",
     "timeout_seconds": 5400,
-    "artifacts": [
-      "cpu/comparison.json"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/perf_cpu.py",
-        "--profile",
-        "perf-cpu-custom",
-        "--compare",
-        "c3d2ca8619f883fee5369802db14eeb679358896",
-        "--output",
-        "{artifacts}/cpu"
-      ]
-    ]
+    "artifacts": ["cpu/comparison.json"],
+    "steps": [["python", "-B", "scripts/perf_cpu.py", "--profile", "perf-cpu-custom", "--compare", "c3d2ca8619f883fee5369802db14eeb679358896", "--output", "{artifacts}/cpu"]]
   },
   "perf-cpu": {
     "group": "gpu",
     "timeout_seconds": 4500,
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "perf-cpu"
-      ]
-    ]
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "perf-cpu"]]
   },
   "perf-cpu-module-boundary": {
     "group": "gpu",
     "timeout_seconds": 3600,
-    "artifacts": [
-      "machine.txt"
-    ],
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
+    "artifacts": ["machine.txt"],
+    "snapshot_artifacts": ["outputs/verification"],
     "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "$ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true; Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors | Format-List | Out-String | Set-Content -LiteralPath '{artifacts}/machine.txt'; powercfg /getactivescheme | Add-Content -LiteralPath '{artifacts}/machine.txt'; rustc -vV | Add-Content -LiteralPath '{artifacts}/machine.txt'"
-      ],
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "perf-cpu-module-boundary",
-        "--output-root",
-        "outputs/verification/module-boundary"
-      ]
+      ["pwsh", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true; Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors | Format-List | Out-String | Set-Content -LiteralPath '{artifacts}/machine.txt'; powercfg /getactivescheme | Add-Content -LiteralPath '{artifacts}/machine.txt'; rustc -vV | Add-Content -LiteralPath '{artifacts}/machine.txt'"],
+      ["python", "-B", "scripts/verify.py", "--profile", "perf-cpu-module-boundary", "--output-root", "outputs/verification/module-boundary"]
     ]
   },
   "perf-cpu-aa": {
     "group": "gpu",
     "timeout_seconds": 4500,
-    "artifacts": [
-      "cpu/comparison.json"
-    ],
-    "snapshot_artifacts": [
-      "outputs/verification"
-    ],
+    "artifacts": ["cpu/comparison.json"],
+    "snapshot_artifacts": ["outputs/verification"],
     "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/verify.py",
-        "--profile",
-        "perf-cpu"
-      ],
-      [
-        "python",
-        "-B",
-        "scripts/perf_cpu.py",
-        "--same-build",
-        "--output",
-        "{artifacts}/cpu"
-      ]
+      ["python", "-B", "scripts/verify.py", "--profile", "perf-cpu"],
+      ["python", "-B", "scripts/perf_cpu.py", "--same-build", "--output", "{artifacts}/cpu"]
     ]
   },
   "mf-3b-package-cpu": {
     "group": "gpu",
     "timeout_seconds": 5400,
-    "artifacts": [
-      "cpu/comparison.json"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/perf_cpu.py",
-        "--compare",
-        "70bc0eeeb42a94070b9b194044aa6013b27231fd",
-        "--candidate",
-        "29810cb4815f5789f526a3c6e1caf7f5a8055923",
-        "--instrument-from",
-        "29810cb4815f5789f526a3c6e1caf7f5a8055923",
-        "--output",
-        "{artifacts}/cpu"
-      ]
-    ]
+    "artifacts": ["cpu/comparison.json"],
+    "steps": [["python", "-B", "scripts/perf_cpu.py", "--compare", "70bc0eeeb42a94070b9b194044aa6013b27231fd", "--candidate", "29810cb4815f5789f526a3c6e1caf7f5a8055923", "--instrument-from", "29810cb4815f5789f526a3c6e1caf7f5a8055923", "--output", "{artifacts}/cpu"]]
   },
   "mf-3b-package-window": {
     "group": "gpu",
     "timeout_seconds": 6200,
     "interactive": true,
     "render": "window",
-    "artifacts": [
-      "window/compare.json"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/mf_arpg_frame_s2.py",
-        "--baseline",
-        "70bc0eeeb42a94070b9b194044aa6013b27231fd",
-        "--candidate",
-        "29810cb4815f5789f526a3c6e1caf7f5a8055923",
-        "--scenes",
-        "S2,S3",
-        "--output",
-        "{artifacts}/window"
-      ]
-    ]
+    "artifacts": ["window/compare.json"],
+    "steps": [["python", "-B", "scripts/mf_arpg_frame_s2.py", "--baseline", "70bc0eeeb42a94070b9b194044aa6013b27231fd", "--candidate", "29810cb4815f5789f526a3c6e1caf7f5a8055923", "--scenes", "S2,S3", "--output", "{artifacts}/window"]]
   },
   "mf16-system-access": {
     "group": "gpu",
     "timeout_seconds": 5400,
-    "artifacts": [
-      "legacy-system.json"
-    ],
+    "artifacts": ["legacy-system.json"],
     "steps": [
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "-p",
-        "module-engine-core",
-        "-p",
-        "module-engine-arpg",
-        "-p",
-        "module-engine-physics-rapier",
-        "-p",
-        "module-engine-project-puzzle",
-        "-p",
-        "module-engine-project",
-        "--features",
-        "module-engine-core/system-access-checks,module-engine-arpg/system-access-checks,module-engine-physics-rapier/system-access-checks,module-engine-project-puzzle/system-access-checks",
-        "--lib",
-        "--",
-        "--test-threads=1"
-      ],
-      [
-        "python",
-        "-B",
-        "scripts/queue/mf16_legacy_source.py",
-        "649d66a83fb0bfc65eb2596d656316cc3fd67999",
-        "{artifacts}"
-      ]
+      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-core", "-p", "module-engine-arpg", "-p", "module-engine-physics-rapier", "-p", "module-engine-project-puzzle", "-p", "module-engine-project", "--features", "module-engine-core/system-access-checks,module-engine-arpg/system-access-checks,module-engine-physics-rapier/system-access-checks,module-engine-project-puzzle/system-access-checks", "--lib", "--", "--test-threads=1"],
+      ["python", "-B", "scripts/queue/mf16_legacy_source.py", "649d66a83fb0bfc65eb2596d656316cc3fd67999", "{artifacts}"]
     ]
   },
   "mf16-system-access-window": {
@@ -1778,64 +486,23 @@
     "timeout_seconds": 6200,
     "interactive": true,
     "render": "window",
-    "artifacts": [
-      "window/compare.json"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/mf_arpg_frame_s2.py",
-        "--baseline",
-        "649d66a83fb0bfc65eb2596d656316cc3fd67999",
-        "--scenes",
-        "S1,S2,S3",
-        "--output",
-        "{artifacts}/window"
-      ]
-    ]
+    "artifacts": ["window/compare.json"],
+    "steps": [["python", "-B", "scripts/mf_arpg_frame_s2.py", "--baseline", "649d66a83fb0bfc65eb2596d656316cc3fd67999", "--scenes", "S1,S2,S3", "--output", "{artifacts}/window"]]
   },
   "mf17-jobs-window": {
     "group": "gpu",
     "timeout_seconds": 6600,
     "interactive": true,
     "render": "window",
-    "artifacts": [
-      "window/compare.json",
-      "window/window-capacity.json"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/mf17_jobs_ab.py",
-        "window",
-        "--baseline",
-        "5ba4a8ec96603188a3e63551c3828cb2b77b7778",
-        "--output",
-        "{artifacts}/window"
-      ]
-    ]
+    "artifacts": ["window/compare.json", "window/window-capacity.json"],
+    "steps": [["python", "-B", "scripts/mf17_jobs_ab.py", "window", "--baseline", "5ba4a8ec96603188a3e63551c3828cb2b77b7778", "--output", "{artifacts}/window"]]
   },
   "mf17-jobs-replay": {
     "group": "gpu",
     "timeout_seconds": 6600,
     "render": "offscreen",
-    "artifacts": [
-      "replay/comparison.json"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/mf17_jobs_ab.py",
-        "replay",
-        "--baseline",
-        "5ba4a8ec96603188a3e63551c3828cb2b77b7778",
-        "--output",
-        "{artifacts}/replay"
-      ]
-    ]
+    "artifacts": ["replay/comparison.json"],
+    "steps": [["python", "-B", "scripts/mf17_jobs_ab.py", "replay", "--baseline", "5ba4a8ec96603188a3e63551c3828cb2b77b7778", "--output", "{artifacts}/replay"]]
   },
   "stabilize-motion-collisions": {
     "group": "gpu",
@@ -1913,165 +580,45 @@
   "mf-physics-probe": {
     "group": "gpu",
     "timeout_seconds": 4500,
-    "artifacts": [
-      "module-engine-physics-probe.exe",
-      "physics.log",
-      "fixture.json",
-      "summary.json"
-    ],
+    "artifacts": ["module-engine-physics-probe.exe", "physics.log", "fixture.json", "summary.json"],
     "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "scripts/queue/mf-physics-probe.ps1",
-        "-Artifacts",
-        "{artifacts}"
-      ],
-      [
-        "python",
-        "-B",
-        "scripts/mf_physics_probe.py",
-        "--output",
-        "{artifacts}",
-        "--optimized"
-      ]
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-physics-probe.ps1", "-Artifacts", "{artifacts}"],
+      ["python", "-B", "scripts/mf_physics_probe.py", "--output", "{artifacts}", "--optimized"]
     ]
   },
   "mf-rapier-acceptance": {
     "group": "gpu",
     "timeout_seconds": 4500,
-    "artifacts": [
-      "module-engine-physics-probe.exe",
-      "regressions.log",
-      "custom.log",
-      "physics.log"
-    ],
-    "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "scripts/queue/mf-physics-probe.ps1",
-        "-Artifacts",
-        "{artifacts}",
-        "-Acceptance"
-      ]
-    ]
+    "artifacts": ["module-engine-physics-probe.exe", "regressions.log", "custom.log", "physics.log"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-physics-probe.ps1", "-Artifacts", "{artifacts}", "-Acceptance"]]
   },
   "mf-authored-pose-probe": {
     "group": "gpu",
     "timeout_seconds": 4500,
     "render": "offscreen",
-    "artifacts": [
-      "module-engine-editor.exe",
-      "protocol.json",
-      "summary.json"
-    ],
+    "artifacts": ["module-engine-editor.exe", "protocol.json", "summary.json"],
     "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "scripts/queue/mf-hot-path.ps1",
-        "-Artifacts",
-        "{artifacts}"
-      ],
-      [
-        "python",
-        "-I",
-        "-B",
-        "scripts/mf_hot_path.py",
-        "--editor",
-        "{artifacts}/module-engine-editor.exe",
-        "--output",
-        "{artifacts}",
-        "--workload",
-        "authored_pose"
-      ]
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-hot-path.ps1", "-Artifacts", "{artifacts}"],
+      ["python", "-I", "-B", "scripts/mf_hot_path.py", "--editor", "{artifacts}/module-engine-editor.exe", "--output", "{artifacts}", "--workload", "authored_pose"]
     ]
   },
   "mf-animation-ab": {
     "group": "gpu",
     "timeout_seconds": 2400,
     "render": "offscreen",
-    "artifacts": [
-      "protocol.json",
-      "pair1-base/load.json",
-      "pair1-candidate/load.json",
-      "pair1-comparison.json"
-    ],
-    "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "scripts/queue/mf-animation-ab.ps1",
-        "-Artifacts",
-        "{artifacts}",
-        "-QueueRoot",
-        "{tools}/../../../.."
-      ]
-    ]
+    "artifacts": ["protocol.json", "pair1-base/load.json", "pair1-candidate/load.json", "pair1-comparison.json"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-animation-ab.ps1", "-Artifacts", "{artifacts}", "-QueueRoot", "{tools}/../../../.."]]
   },
   "mf35-animation-load": {
     "group": "gpu",
     "timeout_seconds": 7200,
     "interactive": true,
     "render": "window",
-    "artifacts": [
-      "build.json",
-      "ModuleEngine.exe",
-      "offscreen-20/load.json",
-      "offscreen-50/load.json",
-      "window-20-3/native-frame-report.json",
-      "window-50-3/native-frame-report.json",
-      "micro-20/micro.json",
-      "micro-50/micro.json"
-    ],
+    "artifacts": ["build.json", "ModuleEngine.exe", "offscreen-20/load.json", "offscreen-50/load.json", "window-20-3/native-frame-report.json", "window-50-3/native-frame-report.json", "micro-20/micro.json", "micro-50/micro.json"],
     "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "scripts/queue/mf35-animation-load.ps1",
-        "-Artifacts",
-        "{artifacts}"
-      ],
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-content",
-        "--lib",
-        "shared_pose_preserves_per_owner_transforms_and_distinct_settings"
-      ],
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-host",
-        "--lib",
-        "render_extraction_tests::",
-        "--",
-        "--nocapture",
-        "--test-threads=1"
-      ]
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf35-animation-load.ps1", "-Artifacts", "{artifacts}"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-content", "--lib", "shared_pose_preserves_per_owner_transforms_and_distinct_settings"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-host", "--lib", "render_extraction_tests::", "--", "--nocapture", "--test-threads=1"]
     ]
   },
   "mf-animation-window": {
@@ -2079,20 +626,8 @@
     "timeout_seconds": 1200,
     "interactive": true,
     "render": "window",
-    "artifacts": [
-      "animation-window.json"
-    ],
-    "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "scripts/queue/mf-animation-window.ps1",
-        "-Artifacts",
-        "{artifacts}"
-      ]
-    ]
+    "artifacts": ["animation-window.json"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-animation-window.ps1", "-Artifacts", "{artifacts}"]]
   },
   "stabilize-merge-revision": {
     "group": "gpu",
@@ -2158,267 +693,91 @@
     "timeout_seconds": 5400,
     "interactive": true,
     "render": "window",
-    "artifacts": [
-      "window.json"
-    ],
+    "artifacts": ["window.json"],
     "steps": [
-      [
-        "cargo",
-        "build",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-player",
-        "--example",
-        "gpu_presentation_check",
-        "--features",
-        "ui,vulkan"
-      ],
-      [
-        "window-probe",
-        "{artifacts}/window.json",
-        "--window"
-      ]
+      ["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-player", "--example", "gpu_presentation_check", "--features", "ui,vulkan"],
+      ["window-probe", "{artifacts}/window.json", "--window"]
     ]
   },
   "audio-loopback": {
     "group": "gpu",
     "timeout_seconds": 3600,
     "interactive": true,
-    "artifacts": [
-      "capture.f32le",
-      "capture.sha256",
-      "audio-loopback-probe.exe",
-      "probe.sha256"
-    ],
-    "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "{tools}/audio-loopback.ps1",
-        "-Endpoint",
-        "wasapi",
-        "-Artifacts",
-        "{artifacts}"
-      ]
-    ]
+    "artifacts": ["capture.f32le", "capture.sha256", "audio-loopback-probe.exe", "probe.sha256"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/audio-loopback.ps1", "-Endpoint", "wasapi", "-Artifacts", "{artifacts}"]]
   },
   "audio-loopback-wslg": {
     "group": "gpu",
     "timeout_seconds": 3600,
     "interactive": true,
-    "artifacts": [
-      "capture.f32le",
-      "capture.sha256",
-      "audio-loopback-probe",
-      "probe.sha256",
-      "cargo.jsonl"
-    ],
-    "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "{tools}/audio-loopback.ps1",
-        "-Endpoint",
-        "wslg",
-        "-Artifacts",
-        "{artifacts}"
-      ]
-    ]
+    "artifacts": ["capture.f32le", "capture.sha256", "audio-loopback-probe", "probe.sha256", "cargo.jsonl"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/audio-loopback.ps1", "-Endpoint", "wslg", "-Artifacts", "{artifacts}"]]
   },
   "native-dialogs": {
     "group": "gpu",
     "timeout_seconds": 3600,
     "interactive": true,
-    "steps": [
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-editor",
-        "--features",
-        "verification",
-        "--bin",
-        "module-engine-editor",
-        "native_dialogs::tests::native_dialogs_choose_and_cancel",
-        "--",
-        "--exact",
-        "--ignored",
-        "--nocapture",
-        "--test-threads=1"
-      ]
-    ]
+    "steps": [["cargo", "test", "--offline", "--locked", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "native_dialogs::tests::native_dialogs_choose_and_cancel", "--", "--exact", "--ignored", "--nocapture", "--test-threads=1"]]
   },
   "native-dialogs-wslg": {
     "group": "gpu",
     "timeout_seconds": 5400,
     "interactive": true,
-    "artifacts": [
-      "native-dialogs-probe",
-      "probe.sha256",
-      "cargo.jsonl"
-    ],
-    "steps": [
-      [
-        "pwsh",
-        "-NoProfile",
-        "-NonInteractive",
-        "-File",
-        "{tools}/native-dialogs-wslg.ps1",
-        "-Artifacts",
-        "{artifacts}"
-      ]
-    ]
+    "artifacts": ["native-dialogs-probe", "probe.sha256", "cargo.jsonl"],
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/native-dialogs-wslg.ps1", "-Artifacts", "{artifacts}"]]
   },
   "mf66-bench-ab": {
     "group": "gpu",
     "timeout_seconds": 7200,
     "interactive": true,
     "render": "window",
-    "artifacts": [
-      "bench/compare.json",
-      "bench/controls/comparison.json"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "{tools}/mf66_bench_ab.py",
-        "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea",
-        "{artifacts}/bench"
-      ]
-    ]
+    "artifacts": ["bench/compare.json", "bench/controls/comparison.json"],
+    "steps": [["python", "-B", "{tools}/mf66_bench_ab.py", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "{artifacts}/bench"]]
   },
   "mf67-authoring-ab": {
     "group": "gpu",
     "timeout_seconds": 7200,
     "interactive": true,
     "render": "window",
-    "artifacts": [
-      "authoring/comparison.json",
-      "authoring/baseline-Editor.exe",
-      "authoring/candidate-Editor.exe"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/queue/mf67_authoring_ab.py",
-        "707a894b65dd4be91174e85beb28be0d887cf478",
-        "{artifacts}/authoring"
-      ]
-    ]
+    "artifacts": ["authoring/comparison.json", "authoring/baseline-Editor.exe", "authoring/candidate-Editor.exe"],
+    "steps": [["python", "-B", "scripts/queue/mf67_authoring_ab.py", "707a894b65dd4be91174e85beb28be0d887cf478", "{artifacts}/authoring"]]
   },
   "mf72-player-ab": {
     "group": "gpu",
     "timeout_seconds": 10800,
     "interactive": true,
     "render": "window",
-    "artifacts": [
-      "protocol.json",
-      "comparison.json"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/queue/mf72_player_ab.py",
-        "{artifacts}",
-        "{tools}/../../../.."
-      ]
-    ]
+    "artifacts": ["protocol.json", "comparison.json"],
+    "steps": [["python", "-B", "scripts/queue/mf72_player_ab.py", "{artifacts}", "{tools}/../../../.."]]
   },
   "stock-controller-inputs-ab": {
     "group": "gpu",
     "timeout_seconds": 10800,
     "interactive": true,
     "render": "window",
-    "artifacts": [
-      "provenance.json",
-      "builds.json",
-      "package-parity.json",
-      "replay/parity.json",
-      "comparison.json"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/queue/stock_controller_inputs_ab.py",
-        "{artifacts}",
-        "{tools}/../../../..",
-        "origin/main"
-      ]
-    ]
+    "artifacts": ["provenance.json", "builds.json", "package-parity.json", "replay/parity.json", "comparison.json"],
+    "steps": [["python", "-B", "scripts/queue/stock_controller_inputs_ab.py", "{artifacts}", "{tools}/../../../..", "origin/main"]]
   },
   "bench-once": {
     "group": "gpu",
     "timeout_seconds": 7200,
     "interactive": true,
     "render": "window",
-    "snapshot_artifacts": [
-      "outputs/bench"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/bench.py",
-        "--once"
-      ]
-    ]
+    "snapshot_artifacts": ["outputs/bench"],
+    "steps": [["python", "-B", "scripts/bench.py", "--once"]]
   },
   "player-report-contracts": {
     "group": "gpu",
     "timeout_seconds": 5400,
-    "steps": [
-      [
-        "cargo",
-        "test",
-        "--offline",
-        "--locked",
-        "--release",
-        "--target",
-        "x86_64-pc-windows-msvc",
-        "-p",
-        "module-engine-player",
-        "--features",
-        "ui,arpg,vulkan",
-        "project_evidence_tests",
-        "--",
-        "--nocapture",
-        "--test-threads=1"
-      ]
-    ]
+    "steps": [["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-player", "--features", "ui,arpg,vulkan", "project_evidence_tests", "--", "--nocapture", "--test-threads=1"]]
   },
   "player-report-provenance": {
     "group": "gpu",
     "timeout_seconds": 10800,
     "interactive": true,
     "render": "window",
-    "artifacts": [
-      "player-report/summary.json"
-    ],
-    "steps": [
-      [
-        "python",
-        "-B",
-        "scripts/queue/player_report_provenance.py",
-        "{artifacts}/player-report",
-        "{tools}/../../../.."
-      ]
-    ]
+    "artifacts": ["player-report/summary.json"],
+    "steps": [["python", "-B", "scripts/queue/player_report_provenance.py", "{artifacts}/player-report", "{tools}/../../../.."]]
   },
   "player-help-before": {
     "group": "gpu",
