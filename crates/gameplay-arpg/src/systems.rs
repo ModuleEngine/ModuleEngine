@@ -642,8 +642,15 @@ fn combat_system(
             else {
                 continue;
             };
-            *health = sample(Site::ArpgHealthWrite, || serde_json::to_value(hp))
-                .map_err(|e| e.to_string())?;
+            // Damage owns only current; retain untouched authored fields exactly.
+            let health = health
+                .as_object_mut()
+                .ok_or_else(|| format!("Object {target} health must be an object"))?;
+            health.insert(
+                "current".into(),
+                sample(Site::ArpgHealthWrite, || serde_json::to_value(hp.current))
+                    .map_err(|e| e.to_string())?,
+            );
             swing.hit.push(target);
             swing.hit_lifetimes.insert(target, lifetime);
             frame.hit_visuals.push(HitVisual {
