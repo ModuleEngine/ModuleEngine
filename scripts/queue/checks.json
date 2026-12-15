@@ -764,5 +764,9 @@
     "render": "window",
     "artifacts": ["player-report/summary.json"],
     "steps": [["python", "-B", "scripts/queue/player_report_provenance.py", "{artifacts}/player-report", "C:/Users/MyJname/.codex/worktrees/stabilize-player-report/ModuleEngine/work/player-report-targets", "E:/ModuleEngine-queue/results/620/artifacts/player-report/base"]]
+  },
+  "player-report-audio-probe": {
+    "group": "gpu", "timeout_seconds": 300, "interactive": true, "render": "window",
+    "steps": [["python", "-B", "scripts/queue/player_report_provenance.py", "--audio-probe", "{artifacts}/audio-probe"]]
   }
 }
