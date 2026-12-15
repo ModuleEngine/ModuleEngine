@@ -813,7 +813,8 @@
         "scripts/queue/player_help.py",
         "{artifacts}/player-help",
         "{tools}/../../../..",
-        "after"
+        "after",
+        "--exports-only"
       ]
     ]
   }
