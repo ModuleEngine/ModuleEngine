@@ -151,6 +151,13 @@ therefore stays typed across both systems while their world/event changes
 remain visible to later nodes. Final presentation still reads the accepted
 frame as portable data, with deserialization borrowing the JSON value.
 
+<a id="arpg-health-payload"></a>
+
+ARPG melee damage updates only `health.current`. It preserves the exact JSON
+of `maximum`, unknown fields and nested values, including `null`. Subsequent
+systems in the same tick observe that payload. A rejected tick restores the
+previous world, events and system state before a retry.
+
 ## Fixed simulation and interpolated presentation
 
 Interactive gameplay keeps its authoritative fixed 1/60-second step. Host retains

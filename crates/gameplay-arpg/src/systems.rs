@@ -642,7 +642,8 @@ fn combat_system(
             else {
                 continue;
             };
-            *health = sample(Site::ArpgHealthWrite, || serde_json::to_value(hp))
+            // Damage owns only current; retain untouched authored fields exactly.
+            health["current"] = sample(Site::ArpgHealthWrite, || serde_json::to_value(hp.current))
                 .map_err(|e| e.to_string())?;
             swing.hit.push(target);
             swing.hit_lifetimes.insert(target, lifetime);
