@@ -55,7 +55,7 @@ explicitly specifying the target profile `neutral`, `arpg` or `puzzle`:
 Commands are shown for the repository root; in a Team delivery, the EXE is at its root.
 
 ```powershell
-.\outputs\ModuleEngine.exe --migrate-copy .\game-project.json .\game-project-v4.json arpg
+.\outputs\ModuleEngine.exe --migrate-copy .\game-project.json projects/migrated-arpg/project.json arpg
 ```
 
 Migration compares known source contracts against the shipped snapshot of target
@@ -88,7 +88,7 @@ the project selects the victory condition. Unknown inactive versions are not int
 Use **File → Export → Windows Player…** or the command:
 
 ```powershell
-.\outputs\ModuleEngine.exe --export-game .\game-project-v4.json .\outputs\my-game
+.\outputs\ModuleEngine.exe --export-game projects/migrated-arpg/project.json .\outputs\my-game
 .\outputs\my-game\Player.exe
 ```
 

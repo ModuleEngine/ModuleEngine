@@ -18,10 +18,11 @@ ModuleEngine — движок на Rust с нативным редактором
 
 ~~~powershell
 .\scripts\bootstrap.ps1 -Json
-cargo run --locked -p module-engine-editor
+cargo run --locked -p module-engine-editor -- --new g1 projects/first-game/project.json
+cargo run --locked -p module-engine-editor -- projects/first-game/project.json
 ~~~
 
-В готовом Windows-пакете запустите `ModuleEngine.exe` из его каталога. Выберите **File → New Project → Empty scene** и пустую папку. Сохраните проект и откройте его `project.json` повторно. Для автоматизации используйте `ModuleEngine.exe --new empty <path-to-project.json>` в Full. [Первый проект и варианты запуска](editor-workflow.md#первый-рабочий-маршрут)
+В готовом Windows-пакете запустите `ModuleEngine.exe` из его каталога. Выберите **File → New Project → Crate Garden** и пустую папку. Сохраните проект и откройте его `project.json` повторно. Для автоматизации используйте `ModuleEngine.exe --new g1 projects/first-game/project.json` в Full. [Первый проект и варианты запуска](editor-workflow.md#первый-рабочий-маршрут)
 
 <a id="module-authors"></a>
 <a id="runtime-modules-and-rendering"></a>
