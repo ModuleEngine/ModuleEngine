@@ -46,7 +46,7 @@ This document records the reviewed sequence and its full acceptance expectations
 | [1.3](#real) | A game environment with PBR, lighting and controlled cost. | G5 breadth |
 | [1.3.x](#portfolio) | One common release and a separate decision for each game; games six to ten only answer a new question. | Portfolio |
 
-The [current position](#current-position) records starts and open checks. G1 clean delivery has independent acceptance. The 0.5 composition route leads to 0.6; the first G2 cycle and full V0.9a acceptance have [separate prerequisites](#combat). Before 1.0, tool readiness, full-environment handoff in 0.8 and real games converge. After 1.0, test breadth without delaying the first useful editor.
+The [current position](#current-position) records starts and open checks. G1 clean delivery has a separate acceptance check. The 0.5 composition route leads to 0.6; the first G2 cycle and full V0.9a acceptance have [separate prerequisites](#combat). Before 1.0, tool readiness, full-environment handoff in 0.8 and real games converge. After 1.0, test breadth without delaying the first useful editor.
 
 There are **two finish lines**. 1.0 answers “can a team work independently in the declared configurations?” The 1.3.x result answers “has that been demonstrated by five substantially different finished games on one foundation?” One answer does not establish the other. After 0.4.1, record actual days spent on tooling, game content and fixes before estimating later work. Without those observations, a calendar estimate for G2 or G5 would be speculation.
 
