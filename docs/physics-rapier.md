@@ -92,10 +92,19 @@ walls fixed box colliders when Rapier is installed. For an `obstacle` object,
 geometry in this tick. Rapier uses its existing non-sensor classification.
 A collider without `obstacle` does not block this character controller.
 Author collision shapes tall enough to cover the intended range of actor heights.
+The controller corrects X/Z only and retains the current Y published by the
+preceding physics step, including a dynamic root actor falling under gravity.
+Its position history is not an authoritative copy of the full physics pose.
 
 Existing graphs without a preceding physics step and obstacles without a solid
 collider use the planar `obstacle.half_extents` rule. The same fallback applies
-to actor radii outside the physics query range. Combat hit regions, target
+to actor radii outside the physics query range. Each planar axis uses the
+circle/rectangle contact interval to prevent a segment from passing completely
+through a fallback obstacle, even when the bounded axis increments are longer
+than its thickness. Exact tangency, ordinary endpoint-overlap rejection and
+X-before-Z sliding are retained. This does not add vertical collision geometry
+to the planar fallback or change the provider's overlap-based controller path.
+Combat hit regions, target
 eligibility, portal conditions, and game events stay under ARPG rules. Export
 selects Rapier for the new template and omits it for graphs without the step.
 
