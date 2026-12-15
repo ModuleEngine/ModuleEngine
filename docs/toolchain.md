@@ -34,6 +34,22 @@ removes its own fixture directory. It covers matching `rustc` with missing,
 broken or mismatched required tools, restoration and subsequent doctor, and
 manifest-driven environment selection.
 
+The source Full manifest is checked on every CI event, including `merge_group`,
+by `python scripts/check_full_pins.py`. It hashes raw Git blobs at `HEAD` for every
+`files` and `backend_files` entry. Working-tree newline conversion does not affect
+this check. Missing Git files and incorrect hashes fail the required CI gate.
+`--revision <commit>` audits another committed tree; `--output <file>` saves the report.
+Run `python -B -m unittest discover -s scripts -p test_check_full_pins.py -v` for
+isolated negative scenarios.
+
+The exact ten external DXC entries are declared in
+`scripts/full-external-files.json`. Eight binary pins also match the Windows and
+Linux toolchain manifests. Two download receipt hashes describe external delivery
+metadata. CI checks these declarations and requires their exact backend pins.
+It does not download or validate installed external bytes. The two tracked DXC
+license files are checked as Git blobs. New missing files receive no implicit
+DXC exemption. Actual delivery checks remain responsible for supplied tool bytes.
+
 Historical test/build artifact cleanup is an explicit maintenance operation;
 see [artifact-maintenance.md](artifact-maintenance.md). The cleanup script defaults
 to a dry run, requires a native process inventory, and preserves ordinary Cargo
