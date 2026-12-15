@@ -143,3 +143,72 @@ fn combat_damage_preserves_authored_health_and_late_rejection() {
         }
     }
 }
+
+#[test]
+fn combat_damage_preserves_accepted_tick_when_staged_health_is_an_array() {
+    struct StageArray;
+    impl ExecutableSystem for StageArray {
+        fn step(&mut self, ctx: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String> {
+            *ctx.game.world.component_mut(2, "health").unwrap() = json!([10, 10]);
+            *state = json!({"attempted":true});
+            Ok(())
+        }
+    }
+    for kind in [WorldKind::Objects, WorldKind::Ecs] {
+        let mut project = encounter(json!({"maximum":10,"current":10,"shield":{"charges":3}}));
+        let combat = project
+            .execution
+            .stages
+            .iter()
+            .position(|stage| stage.nodes.iter().any(|node| node.module == "game.combat"))
+            .unwrap();
+        project.execution.stages.insert(
+            combat,
+            SystemStage {
+                name: "Stage malformed health".into(),
+                nodes: vec![SystemNode {
+                    id: "fixture.stage-array".into(),
+                    module: "fixture.stage-array".into(),
+                    params: Value::Null,
+                    bindings: BTreeMap::new(),
+                    after: vec![],
+                }],
+            },
+        );
+        // The observer is not needed: Combat must return an error before reaching it.
+        project.execution.stages.pop();
+        let mut registry = registry();
+        registry
+            .register(
+                SystemDescriptor {
+                    id: "fixture.stage-array".into(),
+                    state_schema: "1".into(),
+                    components: vec![],
+                    ports: vec![],
+                    requires: vec![],
+                },
+                |_| Ok(Box::new(StageArray)),
+            )
+            .unwrap();
+        let mut session = GameSession::new_with_registry(project, kind, registry).unwrap();
+        let before = session.state().clone();
+        let states = session.system_states();
+        let events = session.events().to_vec();
+        let snapshot = session.snapshot();
+        let input = ArpgInput {
+            attack: true,
+            aim_world: [0., 0., 1.],
+            ..Default::default()
+        }
+        .into_input();
+        let error = session.step(1. / 60., &input).unwrap_err();
+        assert!(
+            error.contains("Object 2 health must be an object"),
+            "{error}"
+        );
+        assert_eq!(session.state(), &before);
+        assert_eq!(session.system_states(), states);
+        assert_eq!(session.events(), events);
+        assert_eq!(session.snapshot(), snapshot);
+    }
+}
