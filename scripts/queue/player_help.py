@@ -38,10 +38,22 @@ def windows(pid):
     return result
 
 
+def owned(hwnd):
+    owner = w.DWORD()
+    USER.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+    require(owner.value == ACTIVE_PROCESS.pid and ACTIVE_PROCESS.poll() is None,
+            "Native handle no longer belongs to the live Player")
+
+
+def post(hwnd, message, first, second):
+    owned(hwnd)
+    require(USER.PostMessageW(hwnd, message, first, second), "PostMessage failed")
+
+
 def key(hwnd, value):
-    USER.PostMessageW(hwnd, 0x100, value, 1)
+    post(hwnd, 0x100, value, 1)
     time.sleep(.1)
-    USER.PostMessageW(hwnd, 0x101, value, 0xC0000001)
+    post(hwnd, 0x101, value, 0xC0000001)
     time.sleep(1)
 
 
@@ -51,30 +63,33 @@ def click(hwnd, x, y):
     scale = min(rect.right/1280, rect.bottom/720)
     x = int((rect.right-1280*scale)/2+x*scale)
     y = int((rect.bottom-720*scale)/2+y*scale)
-    USER.PostMessageW(hwnd, 0x200, 0, (y<<16)|x)
-    USER.PostMessageW(hwnd, 0x201, 1, (y<<16)|x)
+    post(hwnd, 0x200, 0, (y<<16)|x)
+    post(hwnd, 0x201, 1, (y<<16)|x)
     time.sleep(.1)
-    USER.PostMessageW(hwnd, 0x202, 0, (y<<16)|x)
+    post(hwnd, 0x202, 0, (y<<16)|x)
     time.sleep(1)
 
 
 def capture(hwnd, target):
+    owned(hwnd)
     rect = w.RECT()
     require(USER.GetClientRect(hwnd, ctypes.byref(rect)), "Missing client rectangle")
     point = w.POINT(0, 0)
     require(USER.ClientToScreen(hwnd, ctypes.byref(point)), "Missing client position")
     USER.SetForegroundWindow(hwnd)
     time.sleep(.3)
-    ImageGrab.grab(bbox=(point.x, point.y, point.x+rect.right, point.y+rect.bottom)).save(target)
+    ImageGrab.grab(window=int(hwnd)).save(target)
     return {"path": str(target), "sha256": digest(target), "width": rect.right, "height": rect.bottom}
 
 
 def play(package, output, game, env):
+    global ACTIVE_PROCESS
     output.mkdir()
     shots = {}
     with (output/"player.log").open("wb") as log:
         process = subprocess.Popen([package/"Player.exe", "--state-root", output/"state"],
                                    cwd=package, env=env, stdout=log, stderr=subprocess.STDOUT)
+        ACTIVE_PROCESS = process
         try:
             deadline = time.monotonic()+90
             hwnd = None
@@ -88,6 +103,10 @@ def play(package, output, game, env):
             time.sleep(5)
             shots["initial"] = capture(hwnd, output/"initial.png")
             if game == "g1":
+                click(hwnd, 219, 556)
+                shots["settings"] = capture(hwnd, output/"settings.png")
+                key(hwnd, 27)
+                shots["settings_return"] = capture(hwnd, output/"settings-return.png")
                 # Activate Play in the current stock menu.
                 click(hwnd, 219, 424)
                 shots["playing"] = capture(hwnd, output/"playing.png")
@@ -101,7 +120,7 @@ def play(package, output, game, env):
                 key(hwnd, 27)
                 click(hwnd, 640, 458)
                 shots["returned"] = capture(hwnd, output/"returned.png")
-                USER.PostMessageW(hwnd,0x10,0,0)
+                post(hwnd,0x10,0,0)
             else:
                 key(hwnd,27)
             require(process.wait(timeout=20)==0,"Player did not close normally")
@@ -119,12 +138,21 @@ def silence(fixtures):
         data=bytearray(old)
         require(data[:4]==b"RIFF" and data[8:12]==b"WAVE","Unexpected test audio")
         offset=12
+        pcm16=False
+        payload=False
         while offset+8<=len(data):
             length=struct.unpack_from("<I",data,offset+4)[0]
             require(offset+8+length<=len(data),"Invalid WAV chunk")
+            if data[offset:offset+4]==b"fmt ":
+                require(length >= 16, "Incomplete WAV format")
+                require(struct.unpack_from("<H",data,offset+8)[0]==1 and
+                        struct.unpack_from("<H",data,offset+22)[0]==16, "Expected PCM16")
+                pcm16=True
             if data[offset:offset+4]==b"data":
+                payload=True
                 data[offset+8:offset+8+length]=bytes(length)
             offset+=8+length+length%2
+        require(pcm16 and payload and len(data)==len(old), "Unproven silent WAV")
         wav.write_bytes(data)
         records[wav.relative_to(fixtures).as_posix()]={"original":__import__("hashlib").sha256(old).hexdigest(),"silent":digest(wav)}
     return records
