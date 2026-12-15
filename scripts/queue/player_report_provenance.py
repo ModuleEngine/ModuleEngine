@@ -2,6 +2,9 @@
 import json
 import hashlib
 import struct
+import ctypes
+from ctypes import wintypes
+import time
 import os
 from pathlib import Path
 import shutil
@@ -14,14 +17,51 @@ BASE = "27d8137e5e6b07682e333211aab6f5e3f659e0ef"
 TARGET = "x86_64-pc-windows-msvc"
 
 
-def validate_report(report, side, case, profile):
+def run_window(package, measured, env, log):
+    user = ctypes.windll.user32
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user.EnumWindows.argtypes = [callback, wintypes.LPARAM]
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.IsWindowVisible.argtypes = [wintypes.HWND]
+    user.IsIconic.argtypes = [wintypes.HWND]
+    user.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    observed = []
+    with log.open("wb") as output:
+        process = subprocess.Popen([package / "Player.exe", "--benchmark-preset", measured,
+                                    "--state-root", measured / "state"], cwd=package, env=env,
+                                   stdout=output, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 180
+        @callback
+        def visit(hwnd, _):
+            owner = wintypes.DWORD()
+            user.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if owner.value == process.pid and user.IsWindowVisible(hwnd) and not user.IsIconic(hwnd):
+                rect = wintypes.RECT()
+                if user.GetClientRect(hwnd, ctypes.byref(rect)) and rect.right > 0 and rect.bottom > 0:
+                    observed.append({"pid": process.pid, "hwnd": int(hwnd), "client": [rect.right, rect.bottom]})
+            return True
+        try:
+            while process.poll() is None and time.monotonic() < deadline:
+                require(bool(user.EnumWindows(visit, 0)), "EnumWindows failed")
+                time.sleep(0.005)
+            require(process.poll() == 0, "Player failed or exceeded deadline")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=10)
+            write(measured / "window-observation.json", {"observations": observed, "exit_code": process.returncode})
+    require(any(item["client"] == [1920, 1080] for item in observed), "No visible 1920x1080 Player HWND witnessed")
+    return observed
+
+
+def validate_report(report, side, case, profile, window_observations):
     for flag in ("complete", "preset_output_valid", "timing_data_valid", "physical_resolution_met"):
         require(report.get(flag) is True, f"Invalid {side}/{case}/{profile}: {flag}")
     require(report["effective_present_mode"] == "Immediate", "Actual Immediate required")
     require(report["native_vsync_requested"] is False and report["presentation_pacing"] == "uncapped", "Uncapped no-vsync required")
     require("RTX 4080 SUPER" in report.get("vulkan_device", ""), "Expected physical reference adapter")
     visible = report.get("window_visible_samples", [])
-    require(bool(visible) and all(value is True for value in visible), "Actual visible window required")
+    require(bool(visible) and all(value is not False for value in visible) and bool(window_observations), "Actual visible window required")
     require(report["frame_profiling"] is profile, "Profiling state differs")
     expected_twenty = case in ("stock", "stats20")
     require(report["shipping_twenty_enemy_load_met"] is expected_twenty,
@@ -148,28 +188,39 @@ def main():
         for case in ("stock", "fifty", "stats20", "unrelated"):
             project = fixtures / case / "project.json"
             package = folder / "packages" / case
-            run([editor, "--export-game", project, package], source, export_env, folder / f"{case}-export.log", 1800)
+            retained_stock = queue_root / "results/626/artifacts/player-report/base/packages/stock"
+            if side == "base" and case == "stock" and retained_stock.exists():
+                verified_manifest(retained_stock)
+                require(digest(retained_stock / "Player.exe") == "7a0b72977d0e4fe159120a847462252fceeafc5ba3eea5d109686d10205923fc", "Retained baseline Player differs")
+                sealed_game = read(retained_stock / "project.json")["game"]
+                sealed_game.pop("scene_assets", None)
+                require(sealed_game == authored_game(project), "Retained baseline authored game differs")
+                require(read(retained_stock / "project.json")["custom_sources"] == read(project)["custom_sources"], "Retained baseline Custom differs")
+                shutil.copytree(retained_stock, package)
+                write(folder / "reused-stock.json", {"original": str(retained_stock), "player_sha256": digest(package / "Player.exe")})
+            else:
+                run([editor, "--export-game", project, package], source, export_env, folder / f"{case}-export.log", 1800)
             seal = verified_manifest(package)
             measured = folder / "runs" / case
             measured.mkdir(parents=True)
             play_env = dict(env, MODULE_ENGINE_GUI_VSYNC="off", MODULE_ENGINE_BENCHMARK_ARM="automatic", MODULE_ENGINE_BENCHMARK_FRAMES="120", MODULE_ENGINE_BENCHMARK_PROFILING="off", MODULE_ENGINE_DXC=str(folder / "absent/dxc.exe"))
             play_env.pop("MODULE_ENGINE_RESOURCE_ROOT", None)
-            run([package / "Player.exe", "--benchmark-preset", measured, "--state-root", measured / "state"], package, play_env, folder / f"{case}-player.log", 180)
+            ordinary_windows = run_window(package, measured, play_env, folder / f"{case}-player.log")
             report = read(measured / "native-frame-report.json")
             require(report["effective_present_mode"] == "Immediate" and report["preset_output_valid"] is True, f"Invalid real presentation: {side}/{case}")
             if side == "candidate":
                 require(report["measurement_valid"] is True, f"Invalid measurement: {case}")
                 require(report["shipping_game_unmodified"] is None, "Unproven whole-project identity")
                 require(report["criterion_applicable"] is (case == "stock"), f"Wrong applicability: {case}")
-            ordinary_metrics = validate_report(report, side, case, False)
+            ordinary_metrics = validate_report(report, side, case, False, ordinary_windows)
             profile_dir = folder / "profiles" / case
             profile_dir.mkdir(parents=True)
             profile_env = dict(play_env, MODULE_ENGINE_BENCHMARK_PROFILING="on")
-            run([package / "Player.exe", "--benchmark-preset", profile_dir, "--state-root", profile_dir / "state"], package, profile_env, folder / f"{case}-profile-player.log", 180)
+            profile_windows = run_window(package, profile_dir, profile_env, folder / f"{case}-profile-player.log")
             profile_report = read(profile_dir / "native-frame-report.json")
             require(profile_report["effective_present_mode"] == "Immediate", "Profiling changed presentation mode")
             require(profile_report["frame_profiling"] is True, "Missing explicit profiling run")
-            profile_metrics = validate_report(profile_report, side, case, True)
+            profile_metrics = validate_report(profile_report, side, case, True, profile_windows)
             cases[case] = {"ordinary_metrics": ordinary_metrics, "profile_metrics": profile_metrics, "profile_report": profile_report, "project_json_sha256": digest(package / "project.json"), "player_sha256": digest(package / "Player.exe"), "seal": seal, "report": report, "authored_game": authored_game(project), "custom_sources": read(project)["custom_sources"]}
         records[side] = {"silent_audio_inputs": audio_inputs, "commit": commit, "editor_sha256": digest(editor), "cases": cases}
     require(records["base"]["silent_audio_inputs"] == records["candidate"]["silent_audio_inputs"], "Paired silent WAV inputs differ")
