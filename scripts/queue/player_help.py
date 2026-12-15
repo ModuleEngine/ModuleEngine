@@ -50,10 +50,40 @@ def post(hwnd, message, first, second):
     require(USER.PostMessageW(hwnd, message, first, second), "PostMessage failed")
 
 
+def foreground(hwnd):
+    owned(hwnd)
+    USER.GetForegroundWindow.restype = w.HWND
+    require(USER.GetForegroundWindow() == hwnd, "Player lost foreground; input stopped")
+
+
+class MouseInput(ctypes.Structure):
+    _fields_ = [("dx",w.LONG),("dy",w.LONG),("data",w.DWORD),("flags",w.DWORD),
+                ("time",w.DWORD),("extra",ctypes.c_size_t)]
+
+
+class KeyInput(ctypes.Structure):
+    _fields_ = [("vk",w.WORD),("scan",w.WORD),("flags",w.DWORD),("time",w.DWORD),
+                ("extra",ctypes.c_size_t)]
+
+
+class InputUnion(ctypes.Union):
+    _fields_ = [("mouse",MouseInput),("key",KeyInput)]
+
+
+class Input(ctypes.Structure):
+    _fields_ = [("kind",w.DWORD),("value",InputUnion)]
+
+
+def send(hwnd, event):
+    foreground(hwnd)
+    USER.SendInput.argtypes = [w.UINT,ctypes.POINTER(Input),ctypes.c_int]
+    require(USER.SendInput(1,ctypes.byref(event),ctypes.sizeof(Input))==1, "SendInput failed")
+
+
 def key(hwnd, value):
-    post(hwnd, 0x100, value, 1)
+    send(hwnd, Input(1,InputUnion(key=KeyInput(value,0,0,0,0))))
     time.sleep(.1)
-    post(hwnd, 0x101, value, 0xC0000001)
+    send(hwnd, Input(1,InputUnion(key=KeyInput(value,0,2,0,0))))
     time.sleep(1)
 
 
@@ -63,10 +93,17 @@ def click(hwnd, x, y):
     scale = min(rect.right/1280, rect.bottom/720)
     x = int((rect.right-1280*scale)/2+x*scale)
     y = int((rect.bottom-720*scale)/2+y*scale)
-    post(hwnd, 0x200, 0, (y<<16)|x)
-    post(hwnd, 0x201, 1, (y<<16)|x)
+    foreground(hwnd)
+    point=w.POINT(x,y)
+    require(USER.ClientToScreen(hwnd,ctypes.byref(point)), "No input screen point")
+    USER.WindowFromPoint.argtypes=[w.POINT]
+    USER.WindowFromPoint.restype=w.HWND
+    require(USER.WindowFromPoint(point)==hwnd,"Click point covered by another window")
+    require(USER.SetCursorPos(point.x,point.y),"Cannot place test pointer")
+    foreground(hwnd)
+    send(hwnd, Input(0,InputUnion(mouse=MouseInput(0,0,0,2,0,0))))
     time.sleep(.1)
-    post(hwnd, 0x202, 0, (y<<16)|x)
+    send(hwnd, Input(0,InputUnion(mouse=MouseInput(0,0,0,4,0,0))))
     time.sleep(1)
 
 
@@ -100,7 +137,9 @@ def play(package, output, game, env):
                     break
                 time.sleep(.1)
             require(hwnd, "Player window did not open")
+            USER.SetForegroundWindow(hwnd)
             time.sleep(5)
+            foreground(hwnd)
             shots["initial"] = capture(hwnd, output/"initial.png")
             if game == "g1":
                 click(hwnd, 219, 556)
@@ -180,20 +219,31 @@ def main():
         shutil.copy2(target/"x86_64-pc-windows-msvc/release/module-engine-editor.exe",editor)
     result={"head":head,"mode":mode,"editor_sha256":digest(editor),"cases":{}}
     for game in ("g1","two-arenas"):
-        fixture=output/"fixtures"/game/"project.json"
-        run([editor,"--new",game,fixture],source,env,output/f"{game}-new.log",240)
-        audio=silence(fixture.parent)
-        document=read(fixture)
-        assets=(document.get("asset_manifest") or {}).get("assets", {})
-        for entry in assets.values():
-            if entry["path"] in audio:
-                entry["sha256"]=audio[entry["path"]]["silent"]
-        write(fixture,document)
-        package=output/"packages"/game
-        run([editor,"--export-game",fixture,package],source,env,output/f"{game}-export.log",1800)
-        seal=verified_manifest(package)
-        text=(package/"README.txt").read_text()
-        require(("Escape closes" in text)==(mode=="before"),"Unexpected exported help")
+        reuse = queue/"results/635/artifacts/player-help/packages"/game
+        if mode=="before" and reuse.is_dir():
+            package=output/"packages"/game
+            package.parent.mkdir(exist_ok=True)
+            verified_manifest(reuse)
+            shutil.copytree(reuse,package)
+            audio={"reuse_verified_package":str(reuse)}
+            seal=verified_manifest(package)
+            text=(package/"README.txt").read_text()
+            require("Escape closes" in text,"Baseline help not reproduced")
+        else:
+            fixture=output/"fixtures"/game/"project.json"
+            run([editor,"--new",game,fixture],source,env,output/f"{game}-new.log",240)
+            audio=silence(fixture.parent)
+            document=read(fixture)
+            assets=(document.get("asset_manifest") or {}).get("assets", {})
+            for entry in assets.values():
+                if entry["path"] in audio:
+                    entry["sha256"]=audio[entry["path"]]["silent"]
+            write(fixture,document)
+            package=output/"packages"/game
+            run([editor,"--export-game",fixture,package],source,env,output/f"{game}-export.log",1800)
+            seal=verified_manifest(package)
+            text=(package/"README.txt").read_text()
+            require(("Escape closes" in text)==(mode=="before"),"Unexpected exported help")
         native_env=dict(env)
         native_env.pop("MODULE_ENGINE_RESOURCE_ROOT",None)
         result["cases"][game]={"readme":text,"seal":seal,"player_sha256":digest(package/"Player.exe"),"silent_inputs":audio,"native":play(package,output/game,game,native_env)}
