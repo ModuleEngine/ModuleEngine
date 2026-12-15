@@ -1,8 +1,22 @@
 {
+  "stabilize-full-pins": {
+    "group": "light",
+    "timeout_seconds": 120,
+    "snapshot_artifacts": ["outputs/reviews/full-pins"],
+    "steps": [
+      ["python", "-B", "scripts/check_full_pins.py", "--output", "outputs/reviews/full-pins/audit.json"],
+      ["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_check_full_pins.py", "-v"]
+    ]
+  },
   "roadmap": {
     "group": "light",
     "timeout_seconds": 60,
     "steps": [["python", "-I", "-B", "-c", "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import roadmap_map; raise SystemExit(roadmap_map.main(['--check'], root=Path.cwd()))", "{tools}/../../site"]]
+  },
+  "stabilize-bench-noise": {
+    "group": "light",
+    "timeout_seconds": 120,
+    "steps": [["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_bench.py", "-v"]]
   },
   "format": {
     "group": "gpu",
