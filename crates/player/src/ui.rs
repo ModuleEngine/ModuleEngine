@@ -21,6 +21,9 @@ const BENCHMARK_WARMUP: usize = 30;
 const BENCHMARK_FRAMES: usize = 120;
 const FRAME_BUDGET_MS: f64 = 1000. / 60.;
 
+#[path = "benchmark_reference.rs"]
+mod benchmark_reference;
+
 #[path = "image_trace.rs"]
 mod image_trace;
 #[path = "present_mode.rs"]
@@ -1216,10 +1219,7 @@ struct NativeFrameSample {
 fn project_evidence(
     document: &module_engine_core::GraphDocument,
 ) -> Result<serde_json::Value, String> {
-    const REFERENCES: [&str; 2] = [
-        include_str!("benchmark-reference.json"),
-        include_str!("benchmark-reference-rapier.json"),
-    ];
+    const REFERENCES: [&str; 2] = [benchmark_reference::PLANAR, benchmark_reference::RAPIER];
     let references = REFERENCES
         .iter()
         .map(|text| {
@@ -1258,12 +1258,12 @@ mod project_evidence_tests {
     #[test]
     fn pinned_reference_matches_current_stock_template() {
         let reference: module_engine_core::GraphDocument =
-            serde_json::from_str(include_str!("benchmark-reference.json")).unwrap();
+            serde_json::from_str(benchmark_reference::PLANAR).unwrap();
         let current = module_engine_two_arenas::document(reference.clone());
         assert_eq!(reference.game, current.game);
         assert_eq!(reference.custom_sources, current.custom_sources);
         let rapier: module_engine_core::GraphDocument =
-            serde_json::from_str(include_str!("benchmark-reference-rapier.json")).unwrap();
+            serde_json::from_str(benchmark_reference::RAPIER).unwrap();
         let current = module_engine_two_arenas::document_with_rapier(reference);
         assert_eq!(rapier.game, current.game);
         assert_eq!(rapier.custom_sources, current.custom_sources);
@@ -1284,7 +1284,7 @@ mod project_evidence_tests {
     #[test]
     fn stock_and_changed_authored_games_have_distinct_evidence() {
         let stock: module_engine_core::GraphDocument =
-            serde_json::from_str(include_str!("benchmark-reference.json")).unwrap();
+            serde_json::from_str(benchmark_reference::PLANAR).unwrap();
         let baseline = project_evidence(&stock).unwrap();
         assert_eq!(baseline["authored_game_matches_reference"], true);
         assert!(baseline["whole_shipping_game_unmodified"].is_null());

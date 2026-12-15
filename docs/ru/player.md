@@ -152,7 +152,7 @@ worker и ошибки, наблюдавшиеся во время замера;
 
 Схема 5 нативного отчёта Player записывает имя принятого документа и SHA-256
 сериализованного `GraphDocument` до симуляции в `project_evidence`. Встроенный
-`benchmark-reference.json` и `benchmark-reference-rapier.json` содержат
+константы PLANAR и RAPIER в `benchmark_reference.rs` содержат
 закреплённые эталоны Two Arenas с плоской коллизией и Rapier. Его полный
 авторский `GameProject` и текст Custom сравниваются отдельно. Хеш эталона и
 область сравнения указаны явно. Внешние ресурсы, скомпилированные воркеры,
