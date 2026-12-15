@@ -51,7 +51,7 @@ Game execution runs in a [persistent background GameWorker](game-worker.md). The
 # Game window without editor panels.
 ```
 
-WASD moves the player. Left mouse button attacks toward the point under the cursor on the horizontal plane. R restarts the game; Esc closes Player. E demonstrates a Rust Custom action: changing the player color and sending an audio event. Dodging uses movement; there is no separate dash yet.
+In the Two Arenas example, WASD moves the player. Left mouse button attacks toward the point under the cursor on the horizontal plane. R restarts the game; Esc closes Player. E demonstrates a Rust Custom action: changing the player color and sending an audio event. Dodging uses movement; there is no separate dash yet.
 
 The first scene contains twenty monsters. Defeat them and enter the green passage at the far side of the arena. The second scene contains the boss; the red area shows attack preparation. Scene objects, components, and behavior parameters are edited as ordinary data.
 
@@ -85,6 +85,13 @@ Player and Team share working-graph preparation. Before selecting native feature
 The Engine profile, exact locks, and explicitly selected enabled modules are not rewritten. Explicitly enabled Vulkan may therefore remain a native capability with an active software renderer; that capability alone does not trigger Vulkan compilation of the software-renderer graph. The package is checked with the actual selected native feature set before building; runtime does not repair an incomplete distribution during loading.
 
 The destination directory must be new or empty. Export creates Player.exe, project.json, player.json with checksums, model/material/audio dependencies, and `.spirv` for the selected graphs. The installed renderer declares the sealed shader cache and texture baking it needs. Vulkan provides SPIR-V and the material mip chains stored under `.textures`. Rust workers are in scripts/<source-id>. The copied package launches from its own files on another Windows machine. [Material export](content.md#surface-materials).
+
+The exported README describes launch requirements and directs players to the
+selected game's on-screen controls. Escape and restart actions belong to that
+game. Two Arenas uses Escape to close Player. In Crate Garden, Escape pauses or
+resumes play and returns from Settings to the preceding menu. The native window
+Close button exits either game.
+
 
 The build is prepared in its own temporary directory beside the destination. Copying, Rust/HLSL compilation, package verification, and a trial render must finish before publication. On error, the temporary directory is removed, and the selected empty directory remains usable for another attempt. Publication on Windows does not replace a file or nonempty directory that appeared at the destination during the build. If temporary-directory cleanup also fails, the error reports its path; export does not attempt to delete other content at the destination.
 

@@ -246,7 +246,7 @@ def main():
             require(("Escape closes" in text)==(mode=="before"),"Unexpected exported help")
         native_env=dict(env)
         native_env.pop("MODULE_ENGINE_RESOURCE_ROOT",None)
-        result["cases"][game]={"readme":text,"seal":seal,"player_sha256":digest(package/"Player.exe"),"silent_inputs":audio,"native":play(package,output/game,game,native_env)}
+        result["cases"][game]={"readme":text,"seal":seal,"player_sha256":digest(package/"Player.exe"),"silent_inputs":audio,"native": None if "--exports-only" in sys.argv[4:] else play(package,output/game,game,native_env)}
         verified_manifest(package)
     write(output/"summary.json",result)
 
