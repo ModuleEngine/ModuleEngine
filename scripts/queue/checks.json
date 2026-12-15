@@ -1,4 +1,13 @@
 {
+  "stabilize-full-pins": {
+    "group": "light",
+    "timeout_seconds": 120,
+    "snapshot_artifacts": ["outputs/reviews/full-pins"],
+    "steps": [
+      ["python", "-B", "scripts/check_full_pins.py", "--output", "outputs/reviews/full-pins/audit.json"],
+      ["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_check_full_pins.py", "-v"]
+    ]
+  },
   "roadmap": {
     "group": "light",
     "timeout_seconds": 60,
