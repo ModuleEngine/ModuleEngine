@@ -20,6 +20,14 @@
     "snapshot_artifacts": ["outputs/verification"],
     "steps": [["python", "-B", "scripts/verify.py", "--profile", "quick", "--output-root", "outputs/verification"]]
   },
+  "stabilize-merge-null": {
+    "group": "gpu",
+    "timeout_seconds": 1800,
+    "steps": [
+      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-project", "--test", "merge_report_roundtrip", "--", "--nocapture"],
+      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-project", "--lib", "merge::tests", "--", "--nocapture"]
+    ]
+  },
   "contracts": {
     "group": "gpu",
     "timeout_seconds": 5400,
