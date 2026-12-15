@@ -13,7 +13,6 @@ import time
 from PIL import ImageGrab
 from mf72_player_ab import digest, read, require, run, write, verified_manifest
 
-BASE = "cdbac7ee50b05ac11a786f7128caa522e425c183"
 USER = ctypes.windll.user32
 ENUM = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
 USER.EnumWindows.argtypes = [ENUM, w.LPARAM]
@@ -209,6 +208,7 @@ def main():
     output=Path(sys.argv[1]).resolve()
     queue=Path(sys.argv[2]).resolve()
     mode=sys.argv[3]
+    require(mode in ("after", "native"), "Expected current export or explicit native packages")
     output.mkdir(parents=True)
     source=Path.cwd()
     head=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
@@ -229,41 +229,24 @@ def main():
     temp.mkdir()
     env=dict(os.environ,CARGO_TARGET_DIR=str(target),MODULE_ENGINE_RESOURCE_ROOT=str(source),TEMP=str(temp),TMP=str(temp))
     editor=output/"Editor.exe"
-    if mode=="before":
-        cached=queue/"results/629/artifacts/player-report/candidate/Editor.exe"
-        require(digest(cached)=="3318feb48cb5af1b9599471a2833182759cec9efa540c66109c684754a3291ad","Wrong baseline Editor")
-        require(not subprocess.check_output(["git","diff","--name-only","292db98d",BASE,"--","crates","Cargo.toml","Cargo.lock"]),"Baseline compilation inputs differ")
-        shutil.copy2(cached,editor)
-    else:
-        run(["cargo","build","--offline","--locked","--release","--target","x86_64-pc-windows-msvc","-p","module-engine-editor"],source,env,output/"build.log",3600)
-        shutil.copy2(target/"x86_64-pc-windows-msvc/release/module-engine-editor.exe",editor)
+    run(["cargo","build","--offline","--locked","--release","--target","x86_64-pc-windows-msvc","-p","module-engine-editor"],source,env,output/"build.log",3600)
+    shutil.copy2(target/"x86_64-pc-windows-msvc/release/module-engine-editor.exe",editor)
     result={"head":head,"mode":mode,"editor_sha256":digest(editor),"cases":{}}
     for game in ("g1","two-arenas"):
-        reuse = queue/"results/635/artifacts/player-help/packages"/game
-        if mode=="before" and reuse.is_dir():
-            package=output/"packages"/game
-            package.parent.mkdir(exist_ok=True)
-            verified_manifest(reuse)
-            shutil.copytree(reuse,package)
-            audio={"reuse_verified_package":str(reuse)}
-            seal=verified_manifest(package)
-            text=(package/"README.txt").read_text()
-            require("Escape closes" in text,"Baseline help not reproduced")
-        else:
-            fixture=output/"fixtures"/game/"project.json"
-            run([editor,"--new",game,fixture],source,env,output/f"{game}-new.log",240)
-            audio=silence(fixture.parent)
-            document=read(fixture)
-            assets=(document.get("asset_manifest") or {}).get("assets", {})
-            for entry in assets.values():
-                if entry["path"] in audio:
-                    entry["sha256"]=audio[entry["path"]]["silent"]
-            write(fixture,document)
-            package=output/"packages"/game
-            run([editor,"--export-game",fixture,package],source,env,output/f"{game}-export.log",1800)
-            seal=verified_manifest(package)
-            text=(package/"README.txt").read_text()
-            require(("Escape closes" in text)==(mode=="before"),"Unexpected exported help")
+        fixture=output/"fixtures"/game/"project.json"
+        run([editor,"--new",game,fixture],source,env,output/f"{game}-new.log",240)
+        audio=silence(fixture.parent)
+        document=read(fixture)
+        assets=(document.get("asset_manifest") or {}).get("assets", {})
+        for entry in assets.values():
+            if entry["path"] in audio:
+                entry["sha256"]=audio[entry["path"]]["silent"]
+        write(fixture,document)
+        package=output/"packages"/game
+        run([editor,"--export-game",fixture,package],source,env,output/f"{game}-export.log",1800)
+        seal=verified_manifest(package)
+        text=(package/"README.txt").read_text()
+        require("Escape closes" not in text and "R restarts" not in text,"Unexpected exported help")
         native_env=dict(env)
         native_env.pop("MODULE_ENGINE_RESOURCE_ROOT",None)
         result["cases"][game]={"readme":text,"seal":seal,"player_sha256":digest(package/"Player.exe"),"silent_inputs":audio,"native": None if "--exports-only" in sys.argv[4:] else play(package,output/game,game,native_env)}
