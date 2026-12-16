@@ -1,4 +1,10 @@
 {
+  "stabilize-material-filtering": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [["python", "-B", "scripts/queue/material_filtering.py", "{artifacts}/material-filtering"]]
+  },
   "stabilize-full-pins": {
     "group": "light",
     "timeout_seconds": 120,

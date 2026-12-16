@@ -108,6 +108,7 @@ SceneVarying mainVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID
     float3 coX = cross(y, z);
     bool mirrored = dot(x, coX) < 0.0;
     float modelSign = mirrored ? -1.0 : 1.0;
+    o.normal *= modelSign;
     if (frame.x != 0) {
         float3 n = unpackDirection(frame.x);
         n = (coX * n.x + cross(z, x) * n.y + cross(x, y) * n.z) * modelSign;
