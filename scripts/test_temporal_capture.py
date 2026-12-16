@@ -64,11 +64,46 @@ class TemporalCaptureTests(unittest.TestCase):
                 (target/"tick-060.rgba").write_bytes(b"same")
                 state=json.dumps({"serial":1,"rows_sha256":str(index)})
                 image=json.dumps({"serial":1,"resource":"history-current","sha256":"same"})
-                skin=json.dumps({"serial":1,"resource":"skin-000","sha256":"same"})
-                (target/"probe.log").write_text("ME_TEMPORAL_STATE "+state+"\nME_TEMPORAL_IMAGE "+image+"\nME_TEMPORAL_IMAGE "+skin+"\n")
+                resources=[{"resource":name,"bytes":4} for name in ("history-current","skin-000","bounds-000","color")]
+                images="".join("ME_TEMPORAL_IMAGE "+json.dumps(dict(v,serial=1,sha256="same"))+"\n" for v in resources)
+                layouts="".join("ME_TEMPORAL_INVENTORY "+json.dumps({"serial":1,"domain":domain,"resources":entries})+"\n" for domain,entries in (("graph",resources[-1:]),("gpu",resources[:-1])))
+                (target/"probe.log").write_text("ME_TEMPORAL_STATE "+state+"\n"+images+layouts)
             result=run.compare(left,right,True)
             self.assertFalse(result["strict_temporal_state_pass"])
             self.assertTrue(result["strict_frames_pass"])
+
+    def test_inventory_rejects_identically_omitted_graph_and_bounds(self):
+        images={(1,name):{"bytes":4,"sha256":"same"} for name in ("history-current","skin-000")}
+        inventory={(1,"graph"):{"depth":4,"color":16},(1,"gpu"):{"history-current":16,"skin-000":28,"bounds-000":32}}
+        with self.assertRaises(ValueError): run.validate_inventory(images,{1:{}},inventory)
+        complete={(1,name):{"bytes":size,"sha256":"same"} for domain in ("graph","gpu") for name,size in inventory[1,domain].items()}
+        run.validate_inventory(complete,{1:{}},inventory)
+        complete[1,"depth"]["bytes"]=8
+        with self.assertRaises(ValueError): run.validate_inventory(complete,{1:{}},inventory)
+
+    def test_resume_rejects_changed_exe_and_unpatched_source(self):
+        import json,hashlib
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);repository=root/"git";repository.mkdir()
+            def git(*args): return subprocess.check_output(["git","-C",str(repository),*args])
+            git("init");(repository/"untouched.txt").write_text("original")
+            git("add",".");git("-c","user.name=test","-c","user.email=test@example.test","commit","-m","fixture")
+            commit=git("rev-parse","HEAD").decode().strip()
+            source=root/"source";run.archive(repository,commit,source)
+            generated=source/"driver.rs";generated.write_text("probe")
+            executable=root/"probe.exe";executable.write_bytes(b"executable")
+            proof={"commit":commit,"repo":str(source),"executable":str(executable),"executable_sha256":run.fox.sha(executable),"patch":{"after":{"driver.rs":run.fox.sha(generated)},"temporal_capture":{"after":{}}}}
+            frozen=json.dumps(proof)
+            run.validate_resume(repository,commit,source,executable,proof)
+            executable.write_bytes(b"tampered")
+            with self.assertRaises(ValueError): run.validate_resume(repository,commit,source,executable,proof)
+            executable.write_bytes(b"executable")
+            (source/"untouched.txt").write_text("tampered")
+            with self.assertRaises(ValueError): run.validate_resume(repository,commit,source,executable,proof)
+            (source/"untouched.txt").write_text("original")
+            (source/"unexpected.hlsl").write_text("injected")
+            with self.assertRaises(ValueError): run.validate_resume(repository,commit,source,executable,proof)
+            self.assertEqual(json.dumps(proof),frozen)
 
     def test_python_sources_parse(self):
         for path in (Path(__file__).parent/"queue/temporal_replay").glob("*.py"):
