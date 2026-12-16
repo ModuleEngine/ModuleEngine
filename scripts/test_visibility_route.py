@@ -31,6 +31,32 @@ def evidence():
 
 
 class RouteEvidenceTests(unittest.TestCase):
+    def test_reserve_defaults_to_sixteen_plus_unchanged_stage_allowance(self):
+        self.assertEqual(MODULE.required_space_reserve({}, 0),26*1024**3)
+        self.assertEqual(MODULE.required_space_reserve({},3*1024**3),23*1024**3)
+
+    def test_isolated_reserve_twelve_keeps_fixed_stage_allowance(self):
+        config={"other_tasks_reserve_gib":12}
+        self.assertEqual(MODULE.required_space_reserve(config,0),22*1024**3)
+        self.assertEqual(MODULE.required_space_reserve(config,3*1024**3),19*1024**3)
+        self.assertEqual(MODULE.required_space_reserve(config,10*1024**3),12*1024**3)
+
+    def test_reserve_cannot_be_disabled_or_coerced_below_bound(self):
+        for value in [0,-1,11,False,True,None,12.0,"12"]:
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError,"at least 12"):
+                MODULE.required_space_reserve({"other_tasks_reserve_gib":value},0)
+
+    def test_measured_additional_reserve_covers_shared_cas_and_overhead(self):
+        config={"other_tasks_reserve_gib":12,"additional_stage_reserve_bytes":4*1024**3}
+        self.assertEqual(MODULE.required_space_reserve(config,2*1024**3),16*1024**3)
+        config["additional_stage_reserve_bytes"]=3*1024**3
+        self.assertEqual(MODULE.required_space_reserve(config,2*1024**3,1024**3),15*1024**3)
+
+    def test_additional_reserve_cannot_drop_overhead_or_exceed_stage(self):
+        for estimate in [0,True,None,"4294967296",3*1024**3,9*1024**3]:
+            with self.subTest(estimate=estimate),self.assertRaisesRegex(ValueError,"CAS plus 1 GiB"):
+                MODULE.required_space_reserve({"additional_stage_reserve_bytes":estimate},2*1024**3)
+
     def test_fallback_does_not_claim_occlusion_benefit(self):
         result = MODULE.summarize(evidence())
         mixed = [r for r in result["rows"] if r["variant"] == "mixed" and r["requested_mode"] == "hi_z"]
