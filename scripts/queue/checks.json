@@ -1,4 +1,10 @@
 {
+  "graphics-temporal-occlusion": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "steps": [["python", "-B", "scripts/queue/temporal_replay/motion_run.py", "{artifacts}/motion", "{tools}/inputs/temporal-occlusion.json"]]
+  },
   "graphics-temporal-capture": {
     "group": "gpu",
     "render": "offscreen",
