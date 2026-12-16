@@ -712,6 +712,15 @@ mod tests {
                     if frame == 5 {
                         assert!(work.temporal_geometry_hashed_vertices > 0);
                     }
+                    eprintln!(
+                        "TAA-CULLING-ASSERTED adapter={} path={path:?} frame={frame} mode={:?} candidates={:?} history_sequence={} hashed_vertices={} reused={}",
+                        culled.device_name(),
+                        work.culling_mode,
+                        work.culling_stats,
+                        culled.temporal_history.as_ref().unwrap().sequence,
+                        work.temporal_geometry_hashed_vertices,
+                        work.temporal_identity_reused
+                    );
                     if frame == 0 || frame == 11 || frame == 14 || frame == 18 {
                         assert_eq!(culled.temporal_history.as_ref().unwrap().sequence, 0);
                     }
