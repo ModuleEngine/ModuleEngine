@@ -1,4 +1,10 @@
 {
+  "graphics-temporal-capture": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 10800,
+    "steps": [["python", "-B", "scripts/queue/temporal_replay/queue_entry.py", "{artifacts}/temporal", "{tools}/inputs/temporal-replay.json"]]
+  },
   "stabilize-material-filtering": {
     "group": "gpu",
     "render": "offscreen",
