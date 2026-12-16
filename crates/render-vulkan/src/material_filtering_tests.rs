@@ -103,7 +103,16 @@ fn draw(
             .as_ref()
             .is_some_and(|p| p.alpha_mode == module_engine_core::AlphaMode::Blend)
     });
-    assert_eq!(work.resident_scene, route == "resident" && !blend);
+    if route == "resident" && blend {
+        // Blend uses expanded vertices even when opaque scene resources remain resident.
+        // resident_scene describes scene retention, not this transparent draw's sampler.
+        assert!(
+            work.vertex_write_bytes > 0,
+            "Blend must submit expanded vertices"
+        );
+    } else {
+        assert_eq!(work.resident_scene, route == "resident");
+    }
     if route == "atlas" {
         assert_eq!(work.material_images, 0);
     } else {
