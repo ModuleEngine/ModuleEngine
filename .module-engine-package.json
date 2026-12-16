@@ -453,7 +453,7 @@
     "crates/vendor/rfd/src/oneshot.rs": "f67e6ad78652d8edb0596975196bcd0293986a83cabed2420b11c39f92195cd9",
     "engine-sdk.json": "4bd64f5cc1a61f4528836c46f1c2fca9864e27a0a9ff56e67b9c6f374ebf40f7",
     "crates/render-vulkan/src/material_filtering_tests.rs": "844c9cb952551c7da98bbfada8f2ceee5f46b485c4e7fa643e2b4c9af23421e6",
-    "scripts/queue/checks.json": "eeba7a87adb57664d663b730e8e333b61ad98b37b35df714ee719708abd1b7fd",
+    "scripts/queue/checks.json": "c0e0e6567574059a23310485d0e698d268d6b79b3e10568f694f6991bc1fe85a",
     "scripts/queue/material_filtering.py": "7ba16c2a3616c93121fcda36063ba7d0b4d521d5f68e9a069539dd38d78805a9",
     "scripts/verification.json": "e6d2c4b1c2d4f7fd08ce7efeb6f9cb4492d123d2feef1a02c2cb58d9b4401778",
     "docs/content.md": "1ea5b04899f34e1481fd94010f86f4a7485b6a019bb275d8d51b224bde69d3bf",
@@ -463,7 +463,7 @@
     "docs/evidence/v050-practical/README.md": "43ae6dce9461c8515fa5b405e864cac8e02478940f899d39bf79b4ce1812622d",
     "docs/ru/evidence/v050-practical/README.md": "1dd13f9f08f274b2347a8683f12d47683451d718669a84983d1e81cd1a978a0e",
     "scripts/test_v050_practical.py": "cf20838c95a2ec0de0154388b36f0d63b3c936b209bd5360f3538d492a3982a7",
-    "scripts/queue/v050_startup.py": "5a92c9264a82475d06c3b8761eb2ae6d8d5401af86b64bc17be496d77a97b501"
+    "scripts/queue/v050_startup.py": "b9202858d7bdb0222771c4930bd1a3a2e50df858b2242e9ac05ecab0c731774e"
   },
   "module_sources": {
     "clock.time": [
@@ -16212,7 +16212,7 @@
     "scripts/queue/JobProcess.cs": "2cfbb9f381875fc3b7aaa006406aca670bc714a01539b24243917f89c7eeef35",
     "scripts/queue/audio-loopback-wslg.sh": "d78606769327df531007670bef3d81bcf556fb5a1b3e3dfa3aa37e8e217fe846",
     "scripts/queue/audio-loopback.ps1": "b28afe8db87fdeffccd8674877482530db89e3aee2c2e9d4ac8dfe62060cf91a",
-    "scripts/queue/checks.json": "eeba7a87adb57664d663b730e8e333b61ad98b37b35df714ee719708abd1b7fd",
+    "scripts/queue/checks.json": "c0e0e6567574059a23310485d0e698d268d6b79b3e10568f694f6991bc1fe85a",
     "scripts/queue/common.ps1": "d23d7a81280981a3752262c3434f2c20ac177408adee04be428cf8fc694b4a35",
     "scripts/queue/docs_navigation.py": "71a51637774a137fb32bcf20bcdacc8725d2485b59bb1f5cb7c6069c809d0589",
     "scripts/queue/mf-animation-ab.ps1": "27d14c357c45d8c3922332950d87ca6b553c84235910691b10e1b26436d46585",
