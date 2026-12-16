@@ -72,6 +72,15 @@ def compare(left, right, captured):
         ri, rt = parse_capture(right / "probe.log")
         if not li or li.keys() != ri.keys() or lt.keys() != rt.keys() or len(lt) != len(ls):
             raise ValueError("Incomplete capture coverage")
+        if set(lt) != {row["tick"] for row in ls}:
+            raise ValueError("Temporal capture serials do not match accepted game ticks")
+        if {key[0] for key in li} != set(lt):
+            raise ValueError("Missing captured frame even though both sides omitted it")
+        first_resources={resource for serial,resource in li if serial==min(lt)}
+        if "history-current" not in first_resources or not any(r.startswith("skin-") for r in first_resources):
+            raise ValueError("Missing actual TAA history or posed GPU vertex ranges")
+        if any({resource for serial,resource in li if serial==tick}!=first_resources for tick in lt):
+            raise ValueError("Per-frame resource capture set changed")
         if any(lt[t] != rt[t] for t in lt):
             result["first_cpu_temporal_difference"] = next(t for t in sorted(lt) if lt[t] != rt[t])
         else:
@@ -190,6 +199,14 @@ def main():
         fox.write(args.output/f"{side}-source.json",dict(commit=commit,repo=str(repo),executable=str(exe),source_variant=table[side]["source_variant"],patch=patch,executable_sha256=fox.sha(exe),package={k:v for k,v in info.items() if k!="document"}))
     if args.build_only:
         return
+    left,right=table["A"]["info"],table["B"]["info"]
+    authored=lambda info:{name:sha for name,sha in info["files"].items()
+                          if name.startswith(("assets/","scripts/")) or name=="project.json"}
+    if authored(left)!=authored(right) or left["features"]!=right["features"] or left["project_sha256"]!=right["project_sha256"]:
+        raise ValueError("Authored assets, packaged worker or native feature inputs differ")
+    fox.write(args.output/"input-equivalence.json",{"same_authored_files":authored(left),"features":left["features"],
+        "project_sha256":left["project_sha256"],"worker_sha256":left["worker_sha256"],
+        "worker_source_json_sha256":left["worker_source_json_sha256"]})
     for side,label in ORDER:
         row = table[side]
         folder = args.output/f"{side}-{label}"
@@ -219,6 +236,9 @@ def main():
     fox.write(args.output/"comparison.json",{"strict_pass":strict_pass,"comparisons":comparisons,"instrumentation_controls":controls,
         "verdict":"diagnostic; any failed exact comparison remains failed; causal interpretation requires independent review"})
 
+    fox.write(args.output/"evidence.json",{"source_revisions":{"A":A,"B":B},"files":{
+        p.relative_to(args.output).as_posix():fox.sha(p) for p in args.output.rglob("*")
+        if p.is_file() and p.name!="evidence.json"}})
     if not strict_pass: raise SystemExit("Strict equality failed; evidence retained, no acceptance claim")
 
 if __name__ == "__main__":
