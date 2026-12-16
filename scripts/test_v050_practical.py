@@ -12,7 +12,7 @@ class RetainedPayload(unittest.TestCase):
     def test_failed_case_is_retained_without_stopping_next_independent_case(self):
         import tempfile
         from unittest.mock import patch
-        with tempfile.TemporaryDirectory(dir=Path.cwd()/"work") as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             with patch.object(route,"_captured",side_effect=RuntimeError("fixture panic")):
                 result=route.captured(None,None,Path(tmp)/"failed",{})
                 self.assertFalse(result["report"]["passed"])
