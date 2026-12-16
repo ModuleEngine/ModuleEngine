@@ -72,7 +72,7 @@
     "crates/editor/src/activity.rs": "2ffdc2c035623dbc21ee91206be37adaf2895990e0322b9d8f7783a204808ab3",
     "crates/editor/src/animation_bench.rs": "3f879b1353972c393436ff607060fb5a5f8ccd674cb4a92d11ce5b6879a319da",
     "crates/editor/src/animation_verification.rs": "5f256451d96547c68cd87374bf7fe39ff4e755e2082e51fdd1dbebbbbe7c9784",
-    "crates/editor/src/app.rs": "7519cf414bbf75910bf88ecf1b5d2e3ab8bdaab61f4eb38902dd094780859d67",
+    "crates/editor/src/app.rs": "d5ba983626f4c538b78634512cefd82ec51b17b9da0c2ad6f2b20d0691a902a6",
     "crates/editor/src/app_icon.rs": "214fa9373f27c33ab68072b43dca5f06d40815b6494bfd3d0148641e1b0dd406",
     "crates/editor/src/area_drag.rs": "462d2a5eabe5b1e8d2f50724ec736a566ca5fbe8b62ad35a2d0956fca5542034",
     "crates/editor/src/assets_ui.rs": "23eca0ee602a4c23820b892dd986bc66586b5010d0d024ca0629b3e14d739d2e",
@@ -94,7 +94,7 @@
     "crates/editor/src/editor_benchmark.rs": "4d2471b6691556b936b841f7da2f995d20438fe8b02d4118f17a9999279e9b2d",
     "crates/editor/src/editor_ui.rs": "3b1a918c5945a20b702919e915bb3b1db24134a44076e4a344374a99d4e675a9",
     "crates/editor/src/editor_workflow.rs": "7edbb814763d1848aa1c72a6bf8e08d694f16ce28bc1f59f00a958ec6cb442bd",
-    "crates/editor/src/engine_overview.rs": "f49e6d6b7a86e4b4bc303338e5499a4fc36bd14ac85e398d1a04d3886d9611c9",
+    "crates/editor/src/engine_overview.rs": "fea0fca20d45307795ba7827f70ea7ad9f47a2a7755f3adf4b5ffbaa61f454ca",
     "crates/editor/src/engine_profile_verification.rs": "80e0385dfa9ef7f9777ffa4bcc671734c5d8f80c76776e9d39003d9fca409749",
     "crates/editor/src/engine_profiles.rs": "62532fe8de9972110ccdba43123ba717a565921ee67774af356d5b53f9584733",
     "crates/editor/src/g1_verification.rs": "b50c00d9cb8c8d4f1f392df300177938184842f0d533e40e72983e4f0a068374",
@@ -123,7 +123,7 @@
     "crates/editor/src/native_windows.rs": "086a0b92ac121e6e686afdcd019f006ad6b50d3653a7d1a03982f3a785399951",
     "crates/editor/src/node_drafts.rs": "1e56428f1521445db4aa0b2a51e6c2c4b15e00c1662bc808287330d6047ea997",
     "crates/editor/src/panels.rs": "ba1cdf1dd5771f51ce3cdcd7c0d04605599bfae4887b305d1f208c2993fc4c2f",
-    "crates/editor/src/panes.rs": "679b3d852eadef84d6117b201f12339bf3c7580700047e9d32300bcea9df13d0",
+    "crates/editor/src/panes.rs": "1417e8a6b98f0b03ff75dcdfa51359d812a44c68ee960c3fdac1edd540de7f9f",
     "crates/editor/src/player.rs": "3c98e3c92d15409c3113951e333b2eb72d62b6996591101d426eaf17f704d7a6",
     "crates/editor/src/player_settings_verification.rs": "946aab891902922c15ac0b7d2c871c9dde05944ca9d04d4c2101739bb3c281e8",
     "crates/editor/src/post_effect_milestone.rs": "650f514dc8ce111c50d32e2296f5515fb4618bc5338c8b6db11a2b775374f69c",
@@ -453,16 +453,17 @@
     "crates/vendor/rfd/src/oneshot.rs": "f67e6ad78652d8edb0596975196bcd0293986a83cabed2420b11c39f92195cd9",
     "engine-sdk.json": "4bd64f5cc1a61f4528836c46f1c2fca9864e27a0a9ff56e67b9c6f374ebf40f7",
     "crates/render-vulkan/src/material_filtering_tests.rs": "844c9cb952551c7da98bbfada8f2ceee5f46b485c4e7fa643e2b4c9af23421e6",
-    "scripts/queue/checks.json": "122fcaba4d0e3bf7014c64f7172f49786e07b0ffb26fc7745992d32afb77db97",
+    "scripts/queue/checks.json": "eeba7a87adb57664d663b730e8e333b61ad98b37b35df714ee719708abd1b7fd",
     "scripts/queue/material_filtering.py": "7ba16c2a3616c93121fcda36063ba7d0b4d521d5f68e9a069539dd38d78805a9",
     "scripts/verification.json": "e6d2c4b1c2d4f7fd08ce7efeb6f9cb4492d123d2feef1a02c2cb58d9b4401778",
     "docs/content.md": "1ea5b04899f34e1481fd94010f86f4a7485b6a019bb275d8d51b224bde69d3bf",
     "docs/ru/content.md": "226d24e4507b5d908dc18d7ccb523fbd805f721b99cb293d2297082c7ab85496",
-    "crates/editor/src/v050_capture.rs": "d1bfad5f4bf96ee2fe3699d24f96c4cd16af32142dac2fa7e17576c13576eda3",
-    "scripts/queue/v050_practical.py": "54914ae7a98eca029392c5b3d650d35ed090039c51345d3efced77f8e16e95d2",
-    "docs/evidence/v050-practical/README.md": "f94e11032417ae3efe088f159e353462cf25d1348fbdc83e53880a6eba0685db",
-    "docs/ru/evidence/v050-practical/README.md": "530587fbb6b116bf03d3a953b15d143d390d81be2574a42ca171652ffa98c57a",
-    "scripts/test_v050_practical.py": "cf20838c95a2ec0de0154388b36f0d63b3c936b209bd5360f3538d492a3982a7"
+    "crates/editor/src/v050_capture.rs": "876e79c93897890c8636848a756cd72f001b0d2f29540fda5f7fe0797341da95",
+    "scripts/queue/v050_practical.py": "46fead31e3cb703f97b4fb0a90856543f2bf5ad067d058195bfc660502744f1a",
+    "docs/evidence/v050-practical/README.md": "43ae6dce9461c8515fa5b405e864cac8e02478940f899d39bf79b4ce1812622d",
+    "docs/ru/evidence/v050-practical/README.md": "1dd13f9f08f274b2347a8683f12d47683451d718669a84983d1e81cd1a978a0e",
+    "scripts/test_v050_practical.py": "cf20838c95a2ec0de0154388b36f0d63b3c936b209bd5360f3538d492a3982a7",
+    "scripts/queue/v050_startup.py": "5a92c9264a82475d06c3b8761eb2ae6d8d5401af86b64bc17be496d77a97b501"
   },
   "module_sources": {
     "clock.time": [
@@ -16211,7 +16212,7 @@
     "scripts/queue/JobProcess.cs": "2cfbb9f381875fc3b7aaa006406aca670bc714a01539b24243917f89c7eeef35",
     "scripts/queue/audio-loopback-wslg.sh": "d78606769327df531007670bef3d81bcf556fb5a1b3e3dfa3aa37e8e217fe846",
     "scripts/queue/audio-loopback.ps1": "b28afe8db87fdeffccd8674877482530db89e3aee2c2e9d4ac8dfe62060cf91a",
-    "scripts/queue/checks.json": "122fcaba4d0e3bf7014c64f7172f49786e07b0ffb26fc7745992d32afb77db97",
+    "scripts/queue/checks.json": "eeba7a87adb57664d663b730e8e333b61ad98b37b35df714ee719708abd1b7fd",
     "scripts/queue/common.ps1": "d23d7a81280981a3752262c3434f2c20ac177408adee04be428cf8fc694b4a35",
     "scripts/queue/docs_navigation.py": "71a51637774a137fb32bcf20bcdacc8725d2485b59bb1f5cb7c6069c809d0589",
     "scripts/queue/mf-animation-ab.ps1": "27d14c357c45d8c3922332950d87ca6b553c84235910691b10e1b26436d46585",
@@ -16300,6 +16301,6 @@
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
     "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
-    "crates/editor/src/v050_capture.rs": "d1bfad5f4bf96ee2fe3699d24f96c4cd16af32142dac2fa7e17576c13576eda3"
+    "crates/editor/src/v050_capture.rs": "876e79c93897890c8636848a756cd72f001b0d2f29540fda5f7fe0797341da95"
   }
 }

@@ -243,7 +243,7 @@ def main():
                             expected=other_engine if scenario in ("open-other","recent-other") else profile=="full")
             cases.append(result)
     cases.append(captured(editor,material/"project.json",work/"discovery-no-ARPG",env,case="discovery"))
-    for label in ("Audio playback service","ARPG player input","ARPG sound events","ARPG host integration"):
+    for label in ("Audio playback service","ARPG player intentions","ARPG sound events","ARPG host integration"):
         cases.append(captured(editor,full/"v050-arpg.json",work/("discovery-"+label.replace(" ","-")),env,
                               case="discovery",capability=label))
     cases.append(captured(team/"ModuleEngine.exe",team/"project.json",work/"discovery-Team",env,case="discovery",expected=False))
@@ -254,12 +254,12 @@ def main():
             if not discovery: continue
             require(discovery["internal_inventory_is_not_author_visibility"] is True,"Ambiguous visibility claim")
             labels={item["record"]["metadata"]["label"] for item in discovery["records"]}
-            require(labels=={"Audio playback service","ARPG player input","ARPG sound events","ARPG host integration"},"Incomplete discovery inventory (not a visibility claim)")
+            require(labels=={"Audio playback service","ARPG player intentions","ARPG sound events","ARPG host integration"},"Incomplete discovery inventory (not a visibility claim)")
             cues=discovery["audio_cues"]
             audio=[r for r in discovery["requests"] if r["id"]=="audio.wav"]
             if row["directory"].endswith("discovery-no-ARPG"):
                 require(not cues and not audio,"Non-ARPG control unexpectedly requests ARPG audio")
-            elif row["directory"].split("discovery-")[-1] in ("Audio-playback-service","ARPG-player-input","ARPG-sound-events","ARPG-host-integration","Team"):
+            elif row["directory"].split("discovery-")[-1] in ("Audio-playback-service","ARPG-player-intentions","ARPG-sound-events","ARPG-host-integration","Team"):
                 require(len(cues)==4,"ARPG discovery requires four nonempty real cues")
                 require(len(audio)==1,"Missing unique active audio request")
                 config=audio[0]["config"]

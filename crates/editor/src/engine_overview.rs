@@ -1146,7 +1146,7 @@ impl Editor {
         self.refresh_overview();
         let inventory = self.overview.inventory.as_ref().unwrap().clone();
         let records = inventory.records.iter().filter(|r| {
-            matches!(r.metadata.label.as_str(), "Audio playback service" | "ARPG player input" | "ARPG sound events" | "ARPG host integration")
+            r.id=="game.input" || matches!(r.metadata.label.as_str(), "Audio playback service" | "ARPG sound events" | "ARPG host integration")
         }).map(|record| {
             let (actions,notes)=self.overview_actions(record);
             serde_json::json!({"record":record,"live_actions":actions.into_iter().map(|(label,_)|label).collect::<Vec<_>>(),"notes":notes})

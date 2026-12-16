@@ -1119,9 +1119,9 @@ impl Editor {
                             self.camera = memory.scene_view.camera;
                         }
                         EditorType::Hierarchy => self.scene_hierarchy_panel(ui),
-                        EditorType::Inspector => self.scene_inspector_panel(ui),
+                        EditorType::Inspector => { self.scene_inspector_panel(ui); #[cfg(feature = "verification")] self.v050_observe_startup("after-Inspector-panel"); },
                         EditorType::Assets => self.assets_panel(ui, area.id),
-                        EditorType::GameSystems => self.game_systems_panel(ui),
+                        EditorType::GameSystems => { self.game_systems_panel(ui); #[cfg(feature = "verification")] self.v050_observe_startup("after-Gameplay-Systems-panel"); },
                         EditorType::ObjectTree => {
                             self.object_tree_panel(ui, &mut selected)
                         }
