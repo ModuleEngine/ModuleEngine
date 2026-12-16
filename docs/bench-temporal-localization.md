@@ -97,3 +97,5 @@ Install `inputs/temporal-occlusion.json` with `baseline`, `candidate`, `work`,
 revisions are explicit machine inputs. Preserve sources, EXE, every PNG, accepted
 matrices, physical adapter, actual culling work, scoped history events and hashes.
 Compilation or applicability failures remain open checks.
+
+Resume with a reused candidate requires the original external proof path and exact proof bytes, source tree, executable and package. The local binding records the proof SHA-256 and is not overwritten on resume. Changing either proof path, executable, source or package is rejected before protocol updates. Existing owned temporary files are retained; symlink temporary paths are rejected. Work paths must be absolute before normalization.
