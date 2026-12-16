@@ -1,0 +1,189 @@
+"""Fresh V0.5.0 native Full/Team audit. Run only in the Pueue gpu slot.
+
+Uses production workflow handlers inside native Editor frames. Dialog completion
+callbacks are controlled: this route does not claim OS picker input or novice UX.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+BASE = "ce36a49079d04f40f57092738a229db577fbd154"
+ROOT = Path("C:/Users/MyJname/AppData/Local/MEG5/V")
+MATERIAL = Path("E:/ModuleEngine-queue/results/593/artifacts/material-check/author")
+MATRIX = ("open-cancel", "recent", "hidden-open", "new", "close", "save-as",
+          "apply-cancel", "apply-success", "apply-discard", "apply-failure",
+          "open-failure", "write-failure", "picker-cancel")
+BUDGET = 12 * 1024**3
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for block in iter(lambda: stream.read(1024*1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def read(path):
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+
+
+def write(path, value):
+    Path(path).write_text(json.dumps(value, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
+
+
+def run(args, cwd, env, log, timeout=180):
+    with Path(log).open("wb") as stream:
+        print("V050:", " ".join(map(str,args)), flush=True)
+        result = subprocess.run(list(map(str,args)), cwd=cwd, env=env,
+                                stdout=stream, stderr=subprocess.STDOUT, timeout=timeout)
+    require(result.returncode == 0, f"Command failed ({result.returncode}); see {log}")
+
+
+def inventory(root):
+    return {str(path.relative_to(root)).replace("\\", "/"):digest(path)
+            for path in sorted(root.rglob("*")) if path.is_file() and ".user" not in path.parts}
+
+
+def captured(editor, project, out, env, *, case=None, material=None,
+             expected=True, target=None, capability=None):
+    out.mkdir()
+    personal = out/"personal"
+    personal.mkdir()
+    local = dict(env, MODULE_ENGINE_DIAGNOSTIC_USER_ROOT=str(personal),
+                 MODULE_ENGINE_UI_SCREENSHOT_TO=str(out/"window.png"),
+                 MODULE_ENGINE_CAPTURE_SIZE="1280x960", MODULE_ENGINE_UI_SETTLE_MS="500",
+                 MODULE_ENGINE_CAPTURE_WAIT_READY="1", MODULE_ENGINE_CAPTURE_VIEW="assets" if material else "settings")
+    for key in ("MODULE_ENGINE_V050_CASE", "MODULE_ENGINE_CAPTURE_MATERIAL",
+                "MODULE_ENGINE_V050_TARGET", "MODULE_ENGINE_V050_CAPABILITY"):
+        local.pop(key, None)
+    if material:
+        local["MODULE_ENGINE_CAPTURE_MATERIAL"] = "matrix-"+material
+    if case:
+        local.update(MODULE_ENGINE_V050_CASE=case,
+                     MODULE_ENGINE_V050_EXPECT_ENGINE="true" if expected else "false")
+    if target:
+        local["MODULE_ENGINE_V050_TARGET"] = str(target)
+    if capability:
+        local["MODULE_ENGINE_V050_CAPABILITY"] = capability
+    before = inventory(project.parent)
+    started = time.time()
+    run([editor, project], editor.parent, local, out/"editor.log", 150)
+    require((out/"window.png").is_file(), "Missing real native window capture")
+    report = read(out/"window.json")
+    require(report["passed"], "Callback did not pass")
+    if material:
+        require(report["scenario"] == material, "Wrong material scenario")
+    else:
+        require(report["case"] == case, "Wrong workflow scenario")
+    write(out/"execution.json", {"editor":str(editor),"editor_sha256":digest(editor),
+          "project":str(project),"started_unix":started,"finished_unix":time.time(),
+          "before":before,"after":inventory(project.parent),"environment":{
+              key:value for key,value in local.items() if key.startswith("MODULE_ENGINE_")},
+          "scope":"Native window, real frame callback, controlled dialog outcomes. No OS picker selection."})
+    return {"directory":str(out),"png":digest(out/"window.png"),"report":report}
+
+
+def main():
+    artifacts = Path(sys.argv[1]).resolve()
+    mode=sys.argv[2]
+    require(mode in ("prepare","windows"),"Unknown route phase")
+    artifacts.mkdir(parents=True, exist_ok=True)
+    repo = Path.cwd()
+    job = artifacts.parents[1].name
+    require(job.isdigit(), "Expected queue results/<id>/artifacts/v050 destination")
+    work = ROOT/job
+    require(not work.exists(), "Owned work root already exists; do not overwrite evidence")
+    work.mkdir(parents=True)
+    logs = work/"logs"
+    logs.mkdir()
+    require(shutil.disk_usage(ROOT).free > BUDGET+2*1024**3, "Insufficient C space for isolated 12 GiB budget and reserve")
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    require(subprocess.run(["git", "merge-base", "--is-ancestor", BASE, commit],cwd=repo).returncode == 0,
+            "Verification candidate does not descend from accepted main")
+    env = dict(os.environ, CARGO_TARGET_DIR=str(ROOT/"target"), CARGO_PROFILE_RELEASE_DEBUG="0",
+               CARGO_INCREMENTAL="0", TEMP=str(work/"temp"), TMP=str(work/"temp"))
+    (work/"temp").mkdir()
+    if mode=="prepare":
+        full = work/"full"
+        full.mkdir()
+        archive = work/"source.tar"
+        run(["git", "archive", "--format=tar", "--output", archive, commit], repo, os.environ, logs/"archive.log")
+        run(["tar.exe", "-xf", archive, "-C", full], repo, os.environ, logs/"extract.log")
+        run(["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc",
+             "-p", "module-engine-editor", "--features", "verification"], repo, env, logs/"build.log", 3600)
+        used = sum(p.stat().st_size for p in ROOT.rglob("*") if p.is_file())
+        require(used <= BUDGET, f"Owned V050 budget exceeded: {used}")
+        built = ROOT/"target/x86_64-pc-windows-msvc/release/module-engine-editor.exe"
+        editor = full/"ModuleEngine.exe"
+        shutil.copy2(built,editor)
+        dxc = Path(env["MODULE_ENGINE_DXC"])
+        for name in (dxc.name,"dxcompiler.dll","dxil.dll"):
+            shutil.copy2(dxc.parent/name, full/"tools/dxc"/name)
+        run([editor,"--seal-source-project",full],full,env,logs/"seal.log")
+        run([editor,"--new-game",full/"v050-arpg.json"],full,env,logs/"new.log")
+        # Historical assets are input fixtures only; current sources/EXE/Full rights
+        # and fresh Team are checked, no historical executable is run.
+        material = full/"v050-material"
+        shutil.copytree(MATERIAL,material)
+        run([editor,"--check",material/"project.json"],full,env,logs/"check-material.log")
+        team = work/"team"
+        run([editor,"--export-team",full/"v050-arpg.json",team],full,env,logs/"export-team.log",600)
+        require(read(team/".module-engine-package.json")["profile"] == "team", "Not an actual exported Team")
+        team_material = work/"team-material"
+        run([editor,"--export-team",material/"project.json",team_material],full,env,logs/"export-team-material.log",600)
+        proof={"commit":commit,"root":str(work),"editor":str(editor),"editor_sha256":digest(editor),"full":str(full),"material":str(material),"team":str(team),"team_material":str(team_material),"target_bytes":used}
+        write(ROOT/"prepared.json",proof)
+        write(artifacts/"receipt.json",proof)
+        return
+    prepared=read(ROOT/"prepared.json")
+    require(prepared["commit"]==commit,"Prepared source does not match submitted SHA")
+    editor=Path(prepared["editor"])
+    require(digest(editor)==prepared["editor_sha256"],"Prepared Editor changed")
+    full,material,team,team_material=(Path(prepared[key]) for key in ("full","material","team","team_material"))
+    used=prepared["target_bytes"]
+    cases=[]
+    for profile, source, app in (("full",material,editor),("team",team_material,team_material/"ModuleEngine.exe")):
+        for scenario in MATRIX:
+            copy = work/f"{profile}-material-{scenario}"
+            shutil.copytree(source,copy)
+            # Full project must retain checked source root, so fixture copies
+            # stay below Full. Team copies carry their real sealed package.
+            if profile == "full":
+                relocated=full/f"case-{scenario}"
+                shutil.move(str(copy),relocated)
+                copy=relocated
+            result=captured(app,copy/"project.json",work/f"{profile}-matrix-{scenario}",env,material=scenario)
+            cases.append(result)
+    for profile, project, app, target, other_engine in (
+        ("full",full/"v050-arpg.json",editor,team/"project.json",False),
+        ("team",team/"project.json",team/"ModuleEngine.exe",full/"v050-arpg.json",True)):
+        for scenario in ("cancel-open","hidden-json-cancel","picker-cancel","open-failure","save-failure","open-other","recent-other"):
+            # Every process has an isolated Recent/layout root. Cases mutate only
+            # in-memory names, except the owned blocked directory used for IO failure.
+            result=captured(app,project,work/f"{profile}-{scenario}",env,case=scenario,target=target,
+                            expected=other_engine if scenario in ("open-other","recent-other") else profile=="full")
+            cases.append(result)
+    for label in ("Audio playback service","ARPG player input","ARPG sound events","ARPG host integration"):
+        cases.append(captured(editor,full/"v050-arpg.json",work/("discovery-"+label.replace(" ","-")),env,
+                              case="discovery",capability=label))
+    cases.append(captured(team/"ModuleEngine.exe",team/"project.json",work/"discovery-Team",env,case="discovery",expected=False))
+    write(work/"result.json",{"schema_version":1,"base":BASE,"commit":commit,"editor_sha256":digest(editor),
+          "cases":cases,"limitations":["Controlled callbacks, not OS picker selection", "No unfamiliar participant",
+          "No performance or physical audio measurement", "Explicit Team Custom Deny; no permission escalation"]})
+    write(artifacts/"receipt.json",{"root":str(work),"result_sha256":digest(work/"result.json"),"commit":commit,
+          "editor_sha256":digest(editor),"case_count":len(cases),"target_bytes_after_build":used})
+
+
+if __name__ == "__main__":
+    main()

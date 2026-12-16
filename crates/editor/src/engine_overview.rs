@@ -2097,3 +2097,45 @@ mod tests {
         assert!(!editor.dirty);
     }
 }
+
+// Native diagnostic reads the same inventory/routes as the visible Overview.
+// It never grants Engine rights or opens an otherwise unavailable window.
+#[cfg(feature = "verification")]
+impl Editor {
+    pub(super) fn v050_discovery(&mut self) -> serde_json::Value {
+        self.refresh_overview();
+        let inventory = self.overview.inventory.as_ref().unwrap().clone();
+        let records = inventory.records.iter().filter(|r| {
+            matches!(r.metadata.label.as_str(), "Audio playback service" | "ARPG player input" | "ARPG sound events" | "ARPG host integration")
+        }).map(|record| {
+            let (actions,notes)=self.overview_actions(record);
+            serde_json::json!({"record":record,"live_actions":actions.into_iter().map(|(label,_)|label).collect::<Vec<_>>(),"notes":notes})
+        }).collect::<Vec<_>>();
+        if self.can_author_engine() {
+            if let Ok(label) = std::env::var("MODULE_ENGINE_V050_CAPABILITY") {
+                let record = inventory
+                    .records
+                    .iter()
+                    .find(|r| r.metadata.label == label)
+                    .expect("Requested real capability");
+                self.workspace = WorkspaceKind::Engine;
+                self.reveal_editor(EditorType::EngineOverview);
+                if let Some(id) = self.active_window() {
+                    let pane = &mut self
+                        .engine_panes
+                        .get_mut(&id)
+                        .expect("Overview pane")
+                        .snapshot
+                        .overview;
+                    pane.selected = Some(CapabilityKey::from(record));
+                    pane.owner = record.metadata.owner;
+                    pane.detail_open = true;
+                }
+            }
+        } else {
+            self.workspace = WorkspaceKind::Project;
+            self.reveal_editor(EditorType::ProjectSettings);
+        }
+        serde_json::json!({"records":records,"diagnostics":inventory.diagnostics,"audio_cues":self.document.game.as_ref().map(|g|&g.audio_cues)})
+    }
+}

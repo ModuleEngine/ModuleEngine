@@ -1,4 +1,38 @@
 {
+  "v050-practical-prepare": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "artifacts": [
+      "v050/receipt.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/v050_practical.py",
+        "{artifacts}/v050",
+        "prepare"
+      ]
+    ]
+  },
+  "v050-practical-windows": {
+    "group": "gpu",
+    "render": "window",
+    "timeout_seconds": 7200,
+    "artifacts": [
+      "v050/receipt.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/v050_practical.py",
+        "{artifacts}/v050",
+        "windows"
+      ]
+    ]
+  },
   "stabilize-material-filtering": {
     "group": "gpu",
     "render": "offscreen",

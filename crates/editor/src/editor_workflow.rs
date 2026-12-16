@@ -25,6 +25,10 @@ pub(crate) mod material_verification;
 #[path = "material_draft_capture.rs"]
 mod material_draft_capture;
 
+#[cfg(feature = "verification")]
+#[path = "v050_capture.rs"]
+mod v050_capture;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     NewEmpty,
@@ -147,6 +151,8 @@ pub struct Workflow {
     capture_roughness_apply: bool,
     #[cfg(feature = "verification")]
     material_matrix: Option<material_draft_capture::MaterialMatrix>,
+    #[cfg(feature = "verification")]
+    v050: Option<v050_capture::Capture>,
     asset_history: BTreeMap<u64, AssetOperationRecord>,
     #[cfg(test)]
     picker_result: Option<Result<Option<PathBuf>, String>>,
@@ -223,6 +229,8 @@ impl Workflow {
                 == Ok("apply"),
             #[cfg(feature = "verification")]
             material_matrix: material_draft_capture::MaterialMatrix::from_env(),
+            #[cfg(feature = "verification")]
+            v050: v050_capture::Capture::from_env(),
             asset_history: BTreeMap::new(),
             #[cfg(test)]
             picker_result: None,
@@ -1105,12 +1113,18 @@ impl Editor {
         #[cfg(feature = "verification")]
         {
             self.material_matrix_tick(ctx);
+            self.v050_tick(ctx);
             let capture_ready = (std::env::var_os("MODULE_ENGINE_CAPTURE_WAIT_READY").is_none()
                 || !self.game_workbench.has_pending_preparation())
                 && (!self.ui_capture.requires_game_timings()
                     || self.game_workbench.has_displayed_play_timings())
                 && self.material_capture_ready(ctx)
                 && self.material_matrix_done()
+                && self
+                    .workflow
+                    .v050
+                    .as_ref()
+                    .is_none_or(|capture| capture.done)
                 && self.merge_capture.done();
             match self.ui_capture.tick(ctx, capture_ready) {
                 Ok(true) => {
