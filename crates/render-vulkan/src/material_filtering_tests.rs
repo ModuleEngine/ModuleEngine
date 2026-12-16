@@ -159,36 +159,43 @@ fn material_filtering_probe() {
         let mut renderer = renderer(route);
         for path in [RenderPath::Forward, RenderPath::Deferred] {
             for mirror in [1., -1.] {
-                let material = Material {
-                    pbr: Some(MetallicRoughness {
+                for basis in ["plain", "derived-tangent", "authored-tangent"] {
+                    let mut surface = MetallicRoughness {
                         metallic: 0.,
                         roughness: 0.7,
                         ..Default::default()
-                    }),
-                    ..Default::default()
-                };
-                let (a, wa) = draw(
-                    &mut renderer,
-                    &scene(item(true, mirror, material.clone(), 1.)),
-                    path,
-                    route,
-                );
-                let (b, wb) = draw(
-                    &mut renderer,
-                    &scene(item(false, mirror, material, 1.)),
-                    path,
-                    route,
-                );
-                assert!(a.stats.shaded_pixels > 100, "explicit face disappeared");
-                assert!(b.stats.shaded_pixels > 100, "fallback face disappeared");
-                assert_eq!(
-                    a.rgba, b.rgba,
-                    "generated normal differs from authored flat normal: {route} {path:?} mirror={mirror}"
-                );
-                let name = format!("normal-{route}-{path:?}-{mirror}");
-                save(&output.join(format!("{name}-explicit.png")), &a);
-                save(&output.join(format!("{name}-fallback.png")), &b);
-                normals.push(json!({"adapter":renderer.device_name(),"route":route,"path":format!("{path:?}"),"mirror":mirror,"difference":difference(&a,&b),"explicit_work":wa,"fallback_work":wb}));
+                    };
+                    if basis != "plain" {
+                        surface.normal_texture = Some(Arc::new(module_engine_core::TextureImage {
+                            width: 1,
+                            height: 1,
+                            rgba8: vec![210, 160, 220, 255],
+                            blocks: None,
+                        }));
+                    }
+                    let material = Material {
+                        pbr: Some(surface),
+                        ..Default::default()
+                    };
+                    let mut explicit = item(true, mirror, material.clone(), 1.);
+                    let mut implicit = item(false, mirror, material, 1.);
+                    if basis == "authored-tangent" {
+                        explicit.mesh.tangents = vec![[1., 0., 0., 1.]; 4];
+                        implicit.mesh.tangents = explicit.mesh.tangents.clone();
+                    }
+                    let (a, wa) = draw(&mut renderer, &scene(explicit), path, route);
+                    let (b, wb) = draw(&mut renderer, &scene(implicit), path, route);
+                    assert!(a.stats.shaded_pixels > 100, "explicit face disappeared");
+                    assert!(b.stats.shaded_pixels > 100, "fallback face disappeared");
+                    assert_eq!(
+                        a.rgba, b.rgba,
+                        "generated normal differs from authored flat normal: {route} {path:?} mirror={mirror} {basis}"
+                    );
+                    let name = format!("normal-{route}-{path:?}-{mirror}-{basis}");
+                    save(&output.join(format!("{name}-explicit.png")), &a);
+                    save(&output.join(format!("{name}-fallback.png")), &b);
+                    normals.push(json!({"basis":basis,"adapter":renderer.device_name(),"route":route,"path":format!("{path:?}"),"mirror":mirror,"difference":difference(&a,&b),"explicit_work":wa,"fallback_work":wb}));
+                }
             }
         }
     }
