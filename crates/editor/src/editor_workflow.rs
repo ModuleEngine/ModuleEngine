@@ -1109,6 +1109,14 @@ impl Editor {
         self.workflow.report = error;
         self.workflow.show_report = true;
     }
+    #[cfg(feature = "verification")]
+    pub(super) fn v050_completed(&self) -> bool {
+        self.workflow
+            .v050
+            .as_ref()
+            .is_some_and(|capture| capture.done)
+    }
+
     pub(super) fn workflow_frame(&mut self, ctx: &egui::Context) {
         #[cfg(feature = "verification")]
         {
