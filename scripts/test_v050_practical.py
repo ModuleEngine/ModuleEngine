@@ -9,6 +9,13 @@ spec=importlib.util.spec_from_file_location("v050_practical",Path(__file__).pare
 route=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(route)
 class RetainedPayload(unittest.TestCase):
+    def test_stock_null_manifest_is_only_materialized_for_fixture(self):
+        doc={"asset_manifest":None,"unknown":{"kept":None}}
+        self.assertEqual(route.fixture_manifest(doc),{"schema_version":1,"assets":{}})
+        self.assertEqual(doc["unknown"],{"kept":None})
+        manifest={"schema_version":1,"assets":{"existing":{"path":"a"}}}
+        self.assertIs(route.fixture_manifest({"asset_manifest":manifest}),manifest)
+
     def test_recent_fixture_requires_disk_memory_consistency(self):
         route.validate_recent({"paths":["current","target"]},["current","target"])
         with self.assertRaisesRegex(RuntimeError,"Persisted Recent"):

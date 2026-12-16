@@ -25,7 +25,7 @@ impl GameWorkbench {
             let object = objects.first().expect("Fixture object");
             let base = object.components.clone();
             self.inspector_drafts.activate(
-                (game.entry_scene.clone(), object.id),
+                (game.entry_scene.clone(), object.object.id),
                 base,
                 BTreeMap::new(),
                 "{}".into(),

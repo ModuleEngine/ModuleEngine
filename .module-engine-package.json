@@ -94,7 +94,7 @@
     "crates/editor/src/editor_benchmark.rs": "4d2471b6691556b936b841f7da2f995d20438fe8b02d4118f17a9999279e9b2d",
     "crates/editor/src/editor_ui.rs": "3b1a918c5945a20b702919e915bb3b1db24134a44076e4a344374a99d4e675a9",
     "crates/editor/src/editor_workflow.rs": "7edbb814763d1848aa1c72a6bf8e08d694f16ce28bc1f59f00a958ec6cb442bd",
-    "crates/editor/src/engine_overview.rs": "e0f38d1132514234f9aad186d89272c2719b4fc67f11357e4830099cf9767c68",
+    "crates/editor/src/engine_overview.rs": "f49e6d6b7a86e4b4bc303338e5499a4fc36bd14ac85e398d1a04d3886d9611c9",
     "crates/editor/src/engine_profile_verification.rs": "80e0385dfa9ef7f9777ffa4bcc671734c5d8f80c76776e9d39003d9fca409749",
     "crates/editor/src/engine_profiles.rs": "62532fe8de9972110ccdba43123ba717a565921ee67774af356d5b53f9584733",
     "crates/editor/src/g1_verification.rs": "b50c00d9cb8c8d4f1f392df300177938184842f0d533e40e72983e4f0a068374",
@@ -102,7 +102,7 @@
     "crates/editor/src/game_package.rs": "2a2ccd059a6502f145d38b7ee315d56f7f5681366595eb1f253c7546e2cd3d72",
     "crates/editor/src/game_templates.rs": "070d2454dafcbdc475723ebe92d2d92ee5bdd8a9df6574fccb2fface3edbaab1",
     "crates/editor/src/game_timing_overlay.rs": "a0ca523bfe34282ad72703676df0d20d2df96ab31acf05fde6600dd96446734b",
-    "crates/editor/src/game_ui.rs": "3f4a1e56e4dd279a27c4a772d2a16460423a77d5e63a62df6664c3bfc1800db6",
+    "crates/editor/src/game_ui.rs": "e72598135802a7a0b6a09a32beaf15e5dc8956f2621bf3d8164e39d342d89884",
     "crates/editor/src/game_verification.rs": "40cefd7f35cf5e46d2c81c24900903fc7bbeba3e9595676eaa582c8461660981",
     "crates/editor/src/game_worker.rs": "ee671f7d4d62f0948e4b372ab491bd64b338b23c56c28b34ac86c9053e6eb57d",
     "crates/editor/src/game_worker_verification.rs": "a7172628f3a3adce930095ae3810a20b7a10932b12f8e00d9dd9f8d755c99ccb",
@@ -459,10 +459,10 @@
     "docs/content.md": "1ea5b04899f34e1481fd94010f86f4a7485b6a019bb275d8d51b224bde69d3bf",
     "docs/ru/content.md": "226d24e4507b5d908dc18d7ccb523fbd805f721b99cb293d2297082c7ab85496",
     "crates/editor/src/v050_capture.rs": "5d180a54f4c7493b3372932820742895b92705e00e2b81a4aec8f7bace4bac43",
-    "scripts/queue/v050_practical.py": "ba424cdb1120f0751d1c914eec4c214d21fbcc2f3848e38d807ed14cd30b80a5",
+    "scripts/queue/v050_practical.py": "4289aa74b09b7f1c5b744114816f6625f0dabb6525273299cebfd903f5e8acd7",
     "docs/evidence/v050-practical/README.md": "f94e11032417ae3efe088f159e353462cf25d1348fbdc83e53880a6eba0685db",
     "docs/ru/evidence/v050-practical/README.md": "530587fbb6b116bf03d3a953b15d143d390d81be2574a42ca171652ffa98c57a",
-    "scripts/test_v050_practical.py": "6140a70efdfa25fe0e688361b10ece1c5e3ed34e7c4b849d0a79822920786b46"
+    "scripts/test_v050_practical.py": "36c3ff71fc34709665cfe0c91c55a18d108ade5eddd546821e332100e63c0511"
   },
   "module_sources": {
     "clock.time": [
