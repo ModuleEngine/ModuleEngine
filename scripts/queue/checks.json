@@ -1,5 +1,5 @@
 {
-  "v050-startup-prepare": {"group":"gpu","render":"offscreen","timeout_seconds":5400,"artifacts":["startup/prepared.json"],"steps":[["python","-B","scripts/queue/v050_startup.py","{artifacts}/startup","prepare"]]},
+  "v050-startup-prepare": {"group":"gpu","render":"offscreen","timeout_seconds":5400,"artifacts":["startup/prepared.json"],"steps":[["python","-B","scripts/queue/v050_startup.py","{artifacts}/startup","prepare","{tools}/../../../../fixtures/v050-startup/input.json"]]},
   "v050-practical-prepare": {
     "group": "gpu",
     "render": "offscreen",
