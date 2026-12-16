@@ -9,6 +9,11 @@ spec=importlib.util.spec_from_file_location("v050_practical",Path(__file__).pare
 route=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(route)
 class RetainedPayload(unittest.TestCase):
+    def test_recent_fixture_requires_disk_memory_consistency(self):
+        route.validate_recent({"paths":["current","target"]},["current","target"])
+        with self.assertRaisesRegex(RuntimeError,"Persisted Recent"):
+            route.validate_recent({"paths":["current"]},["target","current"])
+
     def test_same_ids_and_count_do_not_hide_reverted_value(self):
         before=[{"id":"a","value":{"roughness":0.92}},{"id":"b","value":{"roughness":0.81}}]
         report=dict(scenario="open-cancel",drafts_before=before,drafts_after=copy.deepcopy(before))

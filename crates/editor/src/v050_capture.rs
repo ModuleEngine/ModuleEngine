@@ -96,7 +96,8 @@ impl Editor {
                 self.finish_custom_permission(crate::team_custom_consent::Choice::Deny);
             }
             assert!(!self.has_unsaved_work());
-            let target = std::env::var_os("MODULE_ENGINE_V050_TARGET").map(PathBuf::from);
+            let target = std::env::var_os("MODULE_ENGINE_V050_TARGET")
+                .map(|p| PathBuf::from(p).canonicalize().unwrap());
             if matches!(
                 capture.scenario.as_str(),
                 "cancel-open" | "picker-cancel" | "save-failure"
@@ -113,10 +114,26 @@ impl Editor {
                 self.reveal_editor(EditorType::ProjectSettings);
             }
             if capture.scenario == "recent-other" || capture.scenario.ends_with("-recent") {
-                self.workflow
-                    .recent
-                    .remember(target.as_deref().expect("Recent target"));
+                // Prepare real persisted Recent by successful ordinary opens,
+                // before creating pending stores or taking the before snapshot.
+                let original = PathBuf::from(&self.path);
+                let original_document = self.document.clone();
+                assert!(self.load_workflow(target.clone().expect("Recent target")));
+                if self.workflow.review_custom_permission {
+                    self.finish_custom_permission(crate::team_custom_consent::Choice::Deny);
+                }
+                assert!(self.load_workflow(original));
+                if self.workflow.review_custom_permission {
+                    self.finish_custom_permission(crate::team_custom_consent::Choice::Deny);
+                }
+                assert_eq!(self.document, original_document);
+                let persisted: RecentProjects = serde_json::from_slice(
+                    &fs::read(self.workflow.recent_path.as_ref().unwrap()).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(persisted.paths, self.workflow.recent.paths);
             }
+
             if capture.scenario.starts_with("hidden-inspector-")
                 || capture.scenario.starts_with("hidden-gameplay-")
             {
@@ -149,7 +166,15 @@ impl Editor {
                 }
                 "recent-other" => {
                     // Same selected-path branch as the File > Recent menu.
-                    let path = self.workflow.recent.paths[0].clone();
+                    let target = target.as_ref().unwrap();
+                    let path = self
+                        .workflow
+                        .recent
+                        .paths
+                        .iter()
+                        .find(|p| same_path(p, target))
+                        .expect("Persisted target in Recent")
+                        .clone();
                     self.request_action(Action::OpenPath(path), ctx);
                 }
                 "open-failure" => self.request_action(
@@ -171,7 +196,13 @@ impl Editor {
                         self.dispatch_command(Command::Save, ctx);
                     } else {
                         let path = if other.ends_with("-recent") {
-                            self.workflow.recent.paths[0].clone()
+                            self.workflow
+                                .recent
+                                .paths
+                                .iter()
+                                .find(|p| same_path(p, target.as_ref().unwrap()))
+                                .expect("Persisted target in Recent")
+                                .clone()
                         } else {
                             target.expect("Open target")
                         };
@@ -218,7 +249,10 @@ impl Editor {
                         PathBuf::from(std::env::var_os("MODULE_ENGINE_V050_TARGET").unwrap())
                             .canonicalize()
                             .unwrap();
-                    assert!(same_path(Path::new(&self.path), &target));
+                    assert!(same_path(
+                        &PathBuf::from(&self.path).canonicalize().unwrap(),
+                        &target
+                    ));
                     assert_eq!(self.document, project::open(&target).unwrap());
                     assert!(same_path(&self.workflow.recent.paths[0], &target));
                     assert_eq!(self.workflow.saved, self.document);
