@@ -2,6 +2,8 @@
 
 [English](bench.md) | [Русский](ru/bench.md) | [Documentation](README.md)
 
+The methods and limits below govern their stated checks. Historical series numbers retain their exact source revisions and conditions. Player preset headroom is measured uncapped with actual Immediate presentation. A report-correctness check does not establish a new speed baseline. The [roadmap](product-roadmap.md#map) owns acceptance status.
+
 Run from a full source checkout with Python 3.9+, the native Rust toolchain,
 DXC, and an interactive 1920×1080-capable desktop with a Vulkan 1.3 adapter
 supported by the [Player presentation bridge](player.md). On Windows,
@@ -270,10 +272,10 @@ per UI callback and refills available requests in that callback. The timing
 includes window scheduling. S3 records the producer slot count, observed
 maximum pending tickets and allocator totals in the raw scene report.
 The launcher requests `MODULE_ENGINE_GUI_VSYNC=off` for every scene.
-WGPU can fall back to display pacing when an unsynchronized mode is unavailable.
+The native Vulkan shell can fall back to display pacing when an unsynchronized mode is unavailable.
 `--vsync` explicitly requests the display-paced mode. Each scene records the
 request separately from `effective_present_mode`, the concrete mode selected by
-wgpu when configuring the benchmark window. If the selection is unavailable
+the native Vulkan shell when configuring the benchmark window. If the selection is unavailable
 or changes during the run, the effective mode is null and the report gives a
 reason. This reports swapchain configuration. It does not measure compositor
 behavior, scanout, or time spent waiting for presentation. `comparison.json` also lists

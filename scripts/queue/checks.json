@@ -28,6 +28,16 @@
     "timeout_seconds": 60,
     "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/probe.ps1"]]
   },
+  "docs-navigation": {
+    "group": "light",
+    "timeout_seconds": 300,
+    "steps": [["python", "-B", "scripts/check_doc_links.py"], ["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_doc_links.py", "-v"], ["python", "-B", "site/roadmap_map.py", "--out", "{artifacts}/roadmap/index.html"]]
+  },
+  "docs-migration": {
+    "group": "gpu",
+    "timeout_seconds": 3600,
+    "steps": [["python", "-B", "scripts/queue/docs_navigation.py", "{artifacts}/migration", "{tools}/../../../.."]]
+  },
   "quick": {
     "group": "gpu",
     "timeout_seconds": 3600,
@@ -778,5 +788,24 @@
     "render": "window",
     "artifacts": ["player-report/summary.json"],
     "steps": [["python", "-B", "scripts/queue/player_report_provenance.py", "{artifacts}/player-report", "{tools}/../../../.."]]
+  },
+  "player-help-after": {
+    "group": "gpu",
+    "timeout_seconds": 10800,
+    "render": "offscreen",
+    "artifacts": [
+      "player-help/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/player_help.py",
+        "{artifacts}/player-help",
+        "{tools}/../../../..",
+        "after",
+        "--exports-only"
+      ]
+    ]
   }
 }
