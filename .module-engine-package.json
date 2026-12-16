@@ -453,7 +453,7 @@
     "crates/vendor/rfd/src/oneshot.rs": "f67e6ad78652d8edb0596975196bcd0293986a83cabed2420b11c39f92195cd9",
     "engine-sdk.json": "4bd64f5cc1a61f4528836c46f1c2fca9864e27a0a9ff56e67b9c6f374ebf40f7",
     "crates/render-vulkan/src/material_filtering_tests.rs": "844c9cb952551c7da98bbfada8f2ceee5f46b485c4e7fa643e2b4c9af23421e6",
-    "scripts/queue/checks.json": "ed7b9b12e4bc1782e8f858124ab8b41957ce665ea5af673b6e8509921876c9ac",
+    "scripts/queue/checks.json": "bf8ddebdac24f0e414dd458bf16ed42d73635f6d7b73f54c178dc5ec1dcff526",
     "scripts/queue/material_filtering.py": "7ba16c2a3616c93121fcda36063ba7d0b4d521d5f68e9a069539dd38d78805a9",
     "scripts/verification.json": "e6d2c4b1c2d4f7fd08ce7efeb6f9cb4492d123d2feef1a02c2cb58d9b4401778",
     "docs/content.md": "1ea5b04899f34e1481fd94010f86f4a7485b6a019bb275d8d51b224bde69d3bf",
@@ -465,9 +465,11 @@
     "scripts/queue/temporal_replay/queue_entry.py": "277544406fcb10e10df595392f4f1d1c2bab32398fb915bcbd730b5ba4c8bd5c",
     "scripts/queue/temporal_replay/run.py": "84c10751cd789b4ebb7b3d316432c504c4b53eb118053fb169389f52a253b67a",
     "scripts/queue/temporal_replay/gpu_capture.rs": "7822129799a59d3e7df6a05e32ae442e12ff84badeb5eb8d8f3208563ff1b7c6",
-    "scripts/test_temporal_capture.py": "13b3061da15fe95c3f1d4ff1e590bb71da2fc9d8772b6234b6e27c82fcaa396a",
-    "docs/bench-temporal-localization.md": "487ec840a99d13eb4db4ef86520f7ab52cccf5f3e90f81105140efe48784458c",
-    "docs/ru/bench-temporal-localization.md": "e22828f955afbdb071e9c2f93d46f17ed44f0f8164673881ddc44fbb4b702ee1"
+    "scripts/test_temporal_capture.py": "b980c477fa6655742bfe67e5b222bacdcc891220fcf2bdd71319660052dece5c",
+    "docs/bench-temporal-localization.md": "42057ca1c3c164b899a0503c276f2fb1876f379aa8df6a979edddd9466a2a831",
+    "docs/ru/bench-temporal-localization.md": "ac6f36b6701f77772a5938092c7127bb58d807f5d5aa2d6bc048896a73dc2d61",
+    "scripts/queue/temporal_replay/motion_probe.rs": "9e51bec7630193821891379e09ad4d47feacf7ec61b93f82bd3fc869e22d9731",
+    "scripts/queue/temporal_replay/motion_run.py": "d6a3be289df7dbe618c22bc4f046bcf9e4a5878afcae4cc88ef94941919882c4"
   },
   "module_sources": {
     "clock.time": [
@@ -16176,7 +16178,7 @@
     "scripts/queue/JobProcess.cs": "2cfbb9f381875fc3b7aaa006406aca670bc714a01539b24243917f89c7eeef35",
     "scripts/queue/audio-loopback-wslg.sh": "d78606769327df531007670bef3d81bcf556fb5a1b3e3dfa3aa37e8e217fe846",
     "scripts/queue/audio-loopback.ps1": "b28afe8db87fdeffccd8674877482530db89e3aee2c2e9d4ac8dfe62060cf91a",
-    "scripts/queue/checks.json": "ed7b9b12e4bc1782e8f858124ab8b41957ce665ea5af673b6e8509921876c9ac",
+    "scripts/queue/checks.json": "bf8ddebdac24f0e414dd458bf16ed42d73635f6d7b73f54c178dc5ec1dcff526",
     "scripts/queue/common.ps1": "d23d7a81280981a3752262c3434f2c20ac177408adee04be428cf8fc694b4a35",
     "scripts/queue/docs_navigation.py": "71a51637774a137fb32bcf20bcdacc8725d2485b59bb1f5cb7c6069c809d0589",
     "scripts/queue/mf-animation-ab.ps1": "27d14c357c45d8c3922332950d87ca6b553c84235910691b10e1b26436d46585",
@@ -16272,8 +16274,10 @@
     "scripts/queue/temporal_replay/queue_entry.py": "277544406fcb10e10df595392f4f1d1c2bab32398fb915bcbd730b5ba4c8bd5c",
     "scripts/queue/temporal_replay/run.py": "84c10751cd789b4ebb7b3d316432c504c4b53eb118053fb169389f52a253b67a",
     "scripts/queue/temporal_replay/gpu_capture.rs": "7822129799a59d3e7df6a05e32ae442e12ff84badeb5eb8d8f3208563ff1b7c6",
-    "scripts/test_temporal_capture.py": "13b3061da15fe95c3f1d4ff1e590bb71da2fc9d8772b6234b6e27c82fcaa396a",
-    "docs/bench-temporal-localization.md": "487ec840a99d13eb4db4ef86520f7ab52cccf5f3e90f81105140efe48784458c",
-    "docs/ru/bench-temporal-localization.md": "e22828f955afbdb071e9c2f93d46f17ed44f0f8164673881ddc44fbb4b702ee1"
+    "scripts/test_temporal_capture.py": "b980c477fa6655742bfe67e5b222bacdcc891220fcf2bdd71319660052dece5c",
+    "docs/bench-temporal-localization.md": "42057ca1c3c164b899a0503c276f2fb1876f379aa8df6a979edddd9466a2a831",
+    "docs/ru/bench-temporal-localization.md": "ac6f36b6701f77772a5938092c7127bb58d807f5d5aa2d6bc048896a73dc2d61",
+    "scripts/queue/temporal_replay/motion_probe.rs": "9e51bec7630193821891379e09ad4d47feacf7ec61b93f82bd3fc869e22d9731",
+    "scripts/queue/temporal_replay/motion_run.py": "d6a3be289df7dbe618c22bc4f046bcf9e4a5878afcae4cc88ef94941919882c4"
   }
 }

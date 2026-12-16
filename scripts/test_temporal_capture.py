@@ -7,6 +7,7 @@ import unittest
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent / "queue/temporal_replay"))
 import capture_patch
+import motion_run
 import run
 
 
@@ -110,6 +111,13 @@ class TemporalCaptureTests(unittest.TestCase):
         for pins in ({r"a\b":"a","a/b":"a"},{"A/b":"a","a/b":"a"},
                      {"../a":"a"},{r"C:\a":"a"},{r"\\host\a":"a"},{"a//b":"a"},{"a/CON":"a"}):
             with self.assertRaises(ValueError):run.normalize_pins(pins)
+
+    def test_motion_probe_rejects_completed_but_empty_matrix(self):
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            target=Path(folder)
+            (target/"frames.jsonl").write_text(json.dumps({"kind":"complete","frames":64,"paths":2,"tracks":4})+"\n")
+            with self.assertRaises(ValueError):motion_run.validate(target)
 
     def test_python_sources_parse(self):
         for path in (Path(__file__).parent/"queue/temporal_replay").glob("*.py"):

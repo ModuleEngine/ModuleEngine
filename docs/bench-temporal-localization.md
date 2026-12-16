@@ -68,3 +68,32 @@ the comparison report. Diagnose the first differing step before deciding whether
 a change caused it. If the candidate includes another pending change, isolate that
 change or explicitly retain the attribution limitation. No tolerance is inferred
 from the size or visibility of an error.
+
+## Opt-in rigid-object history fixture
+
+The separate `graphics-temporal-occlusion` route uses box ID `9001`, an opaque
+screen and a floor. Its 64-step root trajectory moves left, fully behind the
+screen, right, then back behind it. The camera is fixed. This is a 640x360
+correctness fixture, not skeletal animation, GameHost gameplay or performance.
+AO is disabled identically on both sides to isolate this history control from
+known AO variation. The original Fox inputs and eleven checkpoints are unchanged.
+
+Each render path has four persistent sequences: temporal with/without the selected
+object, and fresh spatial with/without it. Removing only that object preserves the
+other IDs and conditions. A projected rectangle bounds the fresh counterfactual
+difference. Visible phases must contribute pixels; the fully hidden phase must
+have zero fresh footprint. Accepted root matrices and renderer-received matrices
+establish movement independently of the camera.
+
+Differences in previously occupied pixels outside the current fresh footprint
+are diagnostic trace metrics, not an automatic ghost defect or new tolerance.
+Strict D/B equality uses the same path, sequence and step. Fresh/spatial and
+temporal have different histories/jitter and are not one equality criterion.
+Step 48 bypasses TAA through the existing graph; actual state must report fresh
+on step 49 and reuse afterwards.
+
+Install `inputs/temporal-occlusion.json` with `baseline`, `candidate`, `work`,
+`dxc`, per-side `targets` (`D`/`B`) and agreed `minimum_free_bytes`. Paths and
+revisions are explicit machine inputs. Preserve sources, EXE, every PNG, accepted
+matrices, physical adapter, actual culling work, scoped history events and hashes.
+Compilation or applicability failures remain open checks.
