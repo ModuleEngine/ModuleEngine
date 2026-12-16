@@ -81,7 +81,7 @@ def instrument(repo):
     if (repo / '.git').exists():
         raise ValueError('Only a disposable Git archive may be instrumented')
     paths = [repo / 'crates/render-vulkan/src/vulkan.rs', repo / 'crates/render-vulkan/src/temporal.rs', repo / 'crates/render-vulkan/src/skinning.rs']
-    before = {str(p.relative_to(repo)):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+    before = {p.relative_to(repo).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     vk = paths[0].read_text(encoding='utf-8')
     vk = once(vk, '        let previous = self.slots[index].last_serial;', r'''        if std::env::var_os("ME_TEMPORAL_CAPTURE").is_some() && std::env::var("ME_TEMPORAL_RESET_SERIALS").ok().is_some_and(|value|
             value.split(',').any(|s|s.parse::<u64>().ok()==Some(serial))) {
@@ -106,4 +106,4 @@ def instrument(repo):
     skin=once(skin,"    geometry: Arc<dyn SkinGeometry>,","    pub(super) geometry: Arc<dyn SkinGeometry>,")
     skin=once(skin,"    vertex: u32,","    pub(super) vertex: u32,")
     with paths[2].open('w',encoding='utf-8',newline='\n') as stream: stream.write(skin)
-    return {'before':before,'after':{str(p.relative_to(repo)):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
+    return {'before':before,'after':{p.relative_to(repo).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}

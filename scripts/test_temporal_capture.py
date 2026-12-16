@@ -90,9 +90,9 @@ class TemporalCaptureTests(unittest.TestCase):
             git("add",".");git("-c","user.name=test","-c","user.email=test@example.test","commit","-m","fixture")
             commit=git("rev-parse","HEAD").decode().strip()
             source=root/"source";run.archive(repository,commit,source)
-            generated=source/"driver.rs";generated.write_text("probe")
+            generated=source/"examples/driver.rs";generated.parent.mkdir();generated.write_text("probe")
             executable=root/"probe.exe";executable.write_bytes(b"executable")
-            proof={"commit":commit,"repo":str(source),"executable":str(executable),"executable_sha256":run.fox.sha(executable),"patch":{"after":{"driver.rs":run.fox.sha(generated)},"temporal_capture":{"after":{}}}}
+            proof={"commit":commit,"repo":str(source),"executable":str(executable),"executable_sha256":run.fox.sha(executable),"patch":{"before":{},"after":{r"examples\driver.rs":run.fox.sha(generated)},"temporal_capture":{"before":{},"after":{}}}}
             frozen=json.dumps(proof)
             run.validate_resume(repository,commit,source,executable,proof)
             executable.write_bytes(b"tampered")
@@ -104,6 +104,12 @@ class TemporalCaptureTests(unittest.TestCase):
             (source/"unexpected.hlsl").write_text("injected")
             with self.assertRaises(ValueError): run.validate_resume(repository,commit,source,executable,proof)
             self.assertEqual(json.dumps(proof),frozen)
+
+    def test_windows_proof_paths_and_ambiguous_or_unsafe_keys(self):
+        self.assertEqual(run.normalize_pins({r"crates\content\lib.rs":"a"}),{"crates/content/lib.rs":"a"})
+        for pins in ({r"a\b":"a","a/b":"a"},{"A/b":"a","a/b":"a"},
+                     {"../a":"a"},{r"C:\a":"a"},{r"\\host\a":"a"},{"a//b":"a"},{"a/CON":"a"}):
+            with self.assertRaises(ValueError):run.normalize_pins(pins)
 
     def test_python_sources_parse(self):
         for path in (Path(__file__).parent/"queue/temporal_replay").glob("*.py"):
