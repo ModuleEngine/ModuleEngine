@@ -70,6 +70,7 @@ fn state(editor: &Editor) -> Value {
         "package_root": editor.distribution.as_ref().unwrap().package_root,
         "drafts": editor.assets.diagnostic_material_drafts(),
         "node_drafts":editor.node_drafts.diagnostic_snapshot(),
+        "registered_tool_state":editor.v050_tool_state(),
         "gameplay_drafts":editor.game_workbench.diagnostic_pending_snapshot(),
         "project_sha256": module_engine_project::hash_file(Path::new(&editor.path)).unwrap(),
     })
