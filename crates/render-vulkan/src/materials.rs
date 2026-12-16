@@ -3,7 +3,7 @@ use crate::capabilities::MATERIAL_IMAGE_COUNT;
 use ash::vk;
 use module_engine_core::{
     AlphaMode, Material, SceneSnapshot, TextureEncoding, TextureImage, texture_block_mip_bytes,
-    texture_mip_extents,
+    texture_downsample_rgba8, texture_mip_extents,
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -175,6 +175,7 @@ struct MaterialTexture {
     image: Image,
     source: Option<Arc<TextureImage>>,
     blocks: Option<TextureEncoding>,
+    rgba_mips: Vec<u8>,
 }
 
 impl MaterialTexture {
@@ -183,13 +184,11 @@ impl MaterialTexture {
     }
 
     fn pixels(&self) -> &[u8] {
-        self.source.as_ref().map_or(&[255; 4], |texture| {
-            if self.blocks.is_some() {
-                &texture.blocks.as_ref().unwrap().bytes
-            } else {
-                &texture.rgba8
-            }
-        })
+        if self.blocks.is_some() {
+            &self.source.as_ref().unwrap().blocks.as_ref().unwrap().bytes
+        } else {
+            &self.rgba_mips
+        }
     }
 }
 
@@ -636,6 +635,20 @@ impl VulkanRenderer {
                                     .sum::<u64>()
                     })
             });
+        let mut rgba_mips = Vec::new();
+        if blocks.is_none() {
+            let mut level = source
+                .as_ref()
+                .map_or_else(|| vec![255; 4], |image| image.rgba8.clone());
+            for [w, h] in texture_mip_extents(width, height) {
+                rgba_mips.extend_from_slice(&level);
+                if w != 1 || h != 1 {
+                    level = texture_downsample_rgba8(&level, w, h, encoding).ok_or_else(|| {
+                        VulkanError::Resource("Malformed decoded mip level".into())
+                    })?;
+                }
+            }
+        }
         let format = match blocks {
             Some(TextureEncoding::Srgb | TextureEncoding::SrgbOpaque) => vk::Format::BC7_SRGB_BLOCK,
             Some(TextureEncoding::Linear) => vk::Format::BC7_UNORM_BLOCK,
@@ -649,10 +662,7 @@ impl VulkanRenderer {
             }
             None => LINEAR,
         };
-        let mut usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
-        if blocks.is_none() {
-            usage |= vk::ImageUsageFlags::TRANSFER_SRC;
-        }
+        let usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
         let info = vk::ImageCreateInfo::default()
             .image_type(vk::ImageType::TYPE_2D)
             .format(format)
@@ -679,6 +689,7 @@ impl VulkanRenderer {
             image,
             source,
             blocks,
+            rgba_mips,
         })
     }
 }
@@ -707,9 +718,7 @@ fn record_mip_upload(
     let all_levels = range(color).level_count(levels);
     let transfer = vk::PipelineStageFlags2::TRANSFER;
     let write = vk::AccessFlags2::TRANSFER_WRITE;
-    let read = vk::AccessFlags2::TRANSFER_READ;
     let dst = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
-    let src = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
     let barrier = |levels,
                    old,
                    new,
@@ -742,88 +751,34 @@ fn record_mip_upload(
         (vk::PipelineStageFlags2::NONE, vk::AccessFlags2::NONE),
         (transfer, write),
     );
-    if texture.blocks.is_some() {
-        let mut cursor = offset;
-        let regions = texture_mip_extents(width, height)
-            .enumerate()
-            .map(|(level, [width, height])| {
-                let region = vk::BufferImageCopy::default()
-                    .buffer_offset(cursor)
-                    .image_subresource(subresource(level as u32))
-                    .image_extent(vk::Extent3D {
-                        width,
-                        height,
-                        depth: 1,
-                    });
-                cursor += texture_block_mip_bytes(width, height);
-                region
-            })
-            .collect::<Vec<_>>();
-        // SAFETY: The staging slice is aligned to a BC block and includes every
-        // mip. All copied image subresources were transitioned to TRANSFER_DST.
-        unsafe { device.cmd_copy_buffer_to_image(command, staging, image, dst, &regions) };
-        barrier(
-            all_levels,
-            dst,
-            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            (transfer, write),
-            (
-                vk::PipelineStageFlags2::FRAGMENT_SHADER,
-                vk::AccessFlags2::SHADER_SAMPLED_READ,
-            ),
-        );
-        return;
-    }
-    let region = vk::BufferImageCopy::default()
-        .buffer_offset(offset)
-        .image_subresource(subresource(0))
-        .image_extent(vk::Extent3D {
-            width,
-            height,
-            depth: 1,
-        });
-    // SAFETY: The staging range contains the full RGBA base mip. The image has transfer-destination
-    // usage and was transitioned to the requested layout.
-    unsafe { device.cmd_copy_buffer_to_image(command, staging, image, dst, &[region]) };
-    let end = |mip: u32| vk::Offset3D {
-        x: (width >> mip).max(1u32) as i32,
-        y: (height >> mip).max(1u32) as i32,
-        z: 1,
-    };
-    for level in 0..levels {
-        barrier(
-            range(color).base_mip_level(level),
-            dst,
-            src,
-            (transfer, write),
-            (transfer, read),
-        );
-        if level + 1 < levels {
-            let region = vk::ImageBlit::default()
-                .src_subresource(subresource(level))
-                .src_offsets([vk::Offset3D::default(), end(level)])
-                .dst_subresource(subresource(level + 1))
-                .dst_offsets([vk::Offset3D::default(), end(level + 1)]);
-            // SAFETY: Linear blitting support was checked when selecting this path. Consecutive
-            // mips are disjoint, fit the image, and are in their required transfer layouts.
-            unsafe {
-                device.cmd_blit_image(
-                    command,
-                    image,
-                    src,
-                    image,
-                    dst,
-                    &[region],
-                    vk::Filter::LINEAR,
-                )
+    let mut cursor = offset;
+    let regions = texture_mip_extents(width, height)
+        .enumerate()
+        .map(|(level, [width, height])| {
+            let region = vk::BufferImageCopy::default()
+                .buffer_offset(cursor)
+                .image_subresource(subresource(level as u32))
+                .image_extent(vk::Extent3D {
+                    width,
+                    height,
+                    depth: 1,
+                });
+            cursor += if texture.blocks.is_some() {
+                texture_block_mip_bytes(width, height)
+            } else {
+                u64::from(width) * u64::from(height) * 4
             };
-        }
-    }
+            region
+        })
+        .collect::<Vec<_>>();
+    // SAFETY: The validated staging slice includes every BC or semantic RGBA mip.
+    // All image subresources were transitioned to TRANSFER_DST.
+    unsafe { device.cmd_copy_buffer_to_image(command, staging, image, dst, &regions) };
     barrier(
         all_levels,
-        src,
+        dst,
         vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-        (transfer, read | write),
+        (transfer, write),
         (
             vk::PipelineStageFlags2::FRAGMENT_SHADER,
             vk::AccessFlags2::SHADER_SAMPLED_READ,
