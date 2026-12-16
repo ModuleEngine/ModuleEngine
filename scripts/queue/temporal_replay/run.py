@@ -36,6 +36,39 @@ def archive(repository, commit, destination):
 
 
 
+
+def normalize_pins(values):
+    result={};aliases=set()
+    for raw,digest in values.items():
+        name=raw.replace("\\","/")
+        parts=name.split("/")
+        reserved={"CON","PRN","AUX","NUL"}|{f"{prefix}{n}" for prefix in ("COM","LPT") for n in range(1,10)}
+        if (not raw or any(ord(c)<32 for c in raw) or ":" in name
+            or any(not p or p in (".","..") or p.endswith(("."," ")) or p.split(".")[0].upper() in reserved for p in parts)):
+            raise ValueError("Unsafe proof path: "+repr(raw))
+        if name.casefold() in aliases: raise ValueError("Ambiguous proof path collision: "+repr(raw))
+        aliases.add(name.casefold());result[name]=digest
+    return result
+
+
+def patch_pins(proof):
+    patch=proof["patch"]
+    # Validate all layers, including before maps, before selecting final bytes.
+    initial_before=normalize_pins(patch["before"])
+    expected=normalize_pins(patch["after"])
+    temporal=patch["temporal_capture"]
+    before=normalize_pins(temporal["before"]);after=normalize_pins(temporal["after"])
+    names={}
+    for layer in (initial_before,expected,before,after):
+        for name in layer:
+            old=names.setdefault(name.casefold(),name)
+            if old!=name: raise ValueError("Ambiguous cross-layer proof spelling")
+    for name,digest in before.items():
+        if name in expected and expected[name]!=digest: raise ValueError("Broken instrumentation proof chain")
+    expected.update(after)
+    return expected
+
+
 def validate_resume(repository, commit, repo, executable, proof, package=None):
     """Verify existing evidence without updating it; streamed raw Git archive."""
     if proof["commit"] != commit: raise ValueError("Resume source commit changed")
@@ -44,8 +77,7 @@ def validate_resume(repository, commit, repo, executable, proof, package=None):
     if fox.sha(executable)!=proof["executable_sha256"]: raise ValueError("Resume executable modified")
     if package is not None and {k:v for k,v in fox.package_check(package).items() if k!="document"}!=proof["package"]:
         raise ValueError("Resume package changed")
-    expected=dict(proof["patch"]["after"])
-    expected.update(proof["patch"]["temporal_capture"]["after"])
+    expected=patch_pins(proof)
     process=subprocess.Popen(["git","-C",str(repository),"archive",commit],stdout=subprocess.PIPE)
     allowed=set(expected)
     try:
@@ -223,7 +255,7 @@ def main():
             repo=Path(proof["repo"])
             executable=Path(proof["executable"])
             validate_resume(args.repository,commit,repo,executable,proof,package)
-            expected=dict(proof["patch"]["after"]);expected.update(proof["patch"]["temporal_capture"]["after"])
+            expected=patch_pins(proof)
             for name,wanted in expected.items():
                 if fox.sha(repo/name)!=wanted: raise ValueError("Reused candidate source modified")
             info=fox.package_check(package)
@@ -240,8 +272,7 @@ def main():
             previous=fox.read(args.output/f"{side}-source.json")
             if previous["commit"] != commit: raise ValueError("Resume source commit changed")
             shutil.copy2(args.output/f"{side}-source.json",args.output/f"{side}-source-before-{int(time.time())}.json")
-            expected=dict(previous["patch"]["after"])
-            expected.update(previous["patch"]["temporal_capture"]["after"])
+            expected=patch_pins(previous)
             for name,wanted in expected.items():
                 if fox.sha(repo/name)!=wanted: raise ValueError(f"Preserve unexpected disposable-source edit: {name}")
             # Restore only the known instrumented files in our disposable source.

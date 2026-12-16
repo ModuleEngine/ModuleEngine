@@ -131,7 +131,7 @@ CULLING_TRACE = '''        if std::env::var_os("MODULE_ENGINE_FOX_PROBE").is_som
 def instrument(repo):
     """Only the caller's disposable source archive; byte hashes before/after recorded."""
     paths = (repo / "crates/render-vulkan/src/vulkan.rs", repo / "crates/engine-content/src/lib.rs")
-    before = {str(p.relative_to(repo)): sha(p) for p in paths}
+    before = {p.relative_to(repo).as_posix(): sha(p) for p in paths}
     vk = paths[0].read_text(encoding="utf-8")
     variant = "candidate_b" if "pub hiz_fallback_reason:" in vk else "legacy_a"
     vk = once(vk, "                culling_stats: false,",
@@ -145,7 +145,7 @@ def instrument(repo):
     driver = repo / f"crates/player/examples/{EXAMPLE}.rs"
     require(not driver.exists(), "Refuse to replace an existing diagnostic example")
     shutil.copyfile(HERE / "fox_probe_driver.rs", driver)
-    after = {str(p.relative_to(repo)): sha(p) for p in (*paths, driver)}
+    after = {p.relative_to(repo).as_posix(): sha(p) for p in (*paths, driver)}
     return {"before": before, "after": after, "source_variant":variant, "driver_sha256": sha(driver),
             "patch_scope": "only diagnostic trace/counters plus separate example; never production timing executable"}
 
