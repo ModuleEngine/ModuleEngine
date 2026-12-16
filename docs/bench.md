@@ -786,6 +786,74 @@ TAA must reduce the latter relative to FXAA in both graphs and stay within
 5% of the FXAA spatial error. The JSON report and the frame pairs retain
 both results and the active pass costs.
 
+<a id="taa-retained-geometry-diagnostic"></a>
+
+### Retained TAA geometry and culling diagnostic
+
+The `stabilize-taa-probe`, `stabilize-taa-contracts` and `stabilize-taa-pairs`
+queue routes record a separate Windows x64 MSVC Release offscreen diagnostic.
+This is not an uncapped Player presentation or scanout measurement: there is no
+swapchain or Immediate mode, and the synchronous call includes GPU waiting and
+readback. It does not establish a preset frame-rate target.
+
+The static mesh has 20,736 vertices and 6,912 triangles. The probe uses one or 48
+instances and twenty animated one-bone meshes, the same scripted camera, palette
+and model trajectory in Forward/Deferred with FXAA/TAA and culling controls at
+480 × 270. Eight frames warm each case; twelve static or sixteen animated frames
+are retained. Pueue 656 alternates five pairs of exact test executables. Its
+baseline `d8005a14` has production code from `4512bec2`; the measured candidate
+is `c4048b9e`. All 44 fixture/shader input files match. All 760 PNG
+pairs are byte-identical, including all animated samples; actual GPU skinning
+writes 25,920 vertices. The runtime reports NVIDIA GeForce RTX 4080 SUPER.
+[Change and validation](https://github.com/ModuleEngine/ModuleEngine/pull/178).
+
+The following numbers are medians of five run statistics, before → after, for
+TAA with requested Frustum. The baseline disables culling under TAA; the candidate
+uses conservative frustum rejection. In the 48-instance scene it submits 32
+visible instances. Every measured steady static frame hashes zero vertices and
+indices. The standalone original full-hash probe in Pueue 645 measured 0.41966 ms
+for one mesh and 26.00265 ms for 64 repeated instances.
+
+| Scene / path | CPU prepare p50, ms | CPU prepare p95, ms |
+| --- | --- | --- |
+| 1 static / Forward | 0.461900 → 0.120450 | 0.495700 → 0.202400 |
+| 1 static / Deferred | 0.464250 → 0.109250 | 0.576800 → 0.196100 |
+| 48 static / Forward | 18.135100 → 0.135050 | 19.159100 → 0.280800 |
+| 48 static / Deferred | 17.857600 → 0.141200 | 18.478100 → 0.215400 |
+| 20 animated / Forward | 0.134550 → 0.133050 | 0.190900 → 0.184300 |
+| 20 animated / Deferred | 0.136600 → 0.133550 | 0.178600 → 0.218100 |
+
+| Scene / path | GPU graph p50, ms | GPU graph p95, ms | Offscreen call p50, ms | Offscreen call p95, ms |
+| --- | --- | --- | --- | --- |
+| 1 static / Forward | 0.050112 → 0.061552 | 0.057056 → 0.072160 | 2.166000 → 1.985150 | 2.839300 → 2.414000 |
+| 1 static / Deferred | 0.054480 → 0.067760 | 0.060256 → 0.073344 | 2.203000 → 1.925500 | 2.622700 → 3.000100 |
+| 48 static / Forward | 0.102960 → 0.097760 | 0.110368 → 0.107072 | 21.444550 → 3.266750 | 22.480400 → 4.433400 |
+| 48 static / Deferred | 0.093232 → 0.097152 | 0.098016 → 0.109184 | 20.977600 → 3.200450 | 21.817500 → 4.382600 |
+| 20 animated / Forward | 0.099264 → 0.109568 | 0.108448 → 0.124928 | 2.482700 → 2.540350 | 3.713200 → 3.166400 |
+| 20 animated / Deferred | 0.101216 → 0.114576 | 0.111616 → 0.122880 | 2.511450 → 2.540650 | 3.182300 → 3.515000 |
+
+The CPU preparation reduction is established for this retained static workload.
+Restored frustum dispatch and indirect submission have a cost when all objects
+are visible: the single-mesh and animated GPU graph times include measured
+increases of roughly 0.01–0.014 ms. This is not a claim that culling accelerates
+every scene. Of 256 tracked p50/p95 comparisons using the existing Bench rule,
+155 are `same`, 35 `better`, 54 `inconclusive` and 12 `worse`. The route's successful
+exit certifies completed runs, fixed inputs and image parity; these diagnostic
+timing rows are not a blanket performance pass. No threshold was changed.
+
+Pueue 655 also executed seven temporal/plan regressions, with 46 actual RTX
+assertion records across both paths: mesh edits, receiver replacement, removal
+and readdition, movement, bypass/re-enable, rewind and camera cuts. The separate
+ignored probe is intentionally not run by this ordinary test invocation and is
+executed by the probe/pair routes. First frames and history-scope resets still fingerprint
+geometry; raw snapshots still traverse their meshes. A pose change rejects
+rigid-only history rather than adding deformation motion vectors. Temporal Hi-Z
+remains disabled; the static fixture has no positive occlusion result, so it does
+not isolate Hi-Z savings. Hardware Linux, long Player intervals, p99, scanout and
+ARPG throughput require their own checks. Reports, raw per-frame data, logs,
+exact executables and all image pairs are retained under queue IDs 645, 648,
+652–653 and 655–656.
+
 ## MF-6.7 Editor authoring frames
 
 Submit the Windows queue route `mf67-authoring-ab` for the candidate. It runs the same verification-only probe on the recorded main baseline and the candidate, in Full Release with separate personal roots and one generated copy of the stock Two Arenas template. Both runs open the same document, scene IDs and assets, and the runner checks the fixture hashes again after the pair. The native editor draws Module Graph and Inspector at 1280 × 720 while stopped. Each trial warms 60 presentations, then samples 540 unchanged frames and 60 frames immediately after an in-memory authoring commit. The probe verifies that the raw Inspector source shows each committed value and that project bytes stay unchanged. It requests continuous redraws and requires the Vulkan swapchain to use Immediate presentation.
