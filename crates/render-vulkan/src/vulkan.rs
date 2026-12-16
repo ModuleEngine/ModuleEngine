@@ -619,6 +619,18 @@ pub struct VertexAllocation {
 
 const VERTEX_BUFFER_MULTIPLIER: u64 = 2;
 
+fn reported_hiz_fallback(
+    requested: SceneCulling,
+    temporal: bool,
+    frame_reason: Option<&'static str>,
+) -> Option<&'static str> {
+    if requested == SceneCulling::HiZ && temporal {
+        Some("temporal_sample_alignment")
+    } else {
+        frame_reason
+    }
+}
+
 #[derive(Clone)]
 struct RenderDevice {
     meshlets: bool,
@@ -3329,22 +3341,26 @@ impl VulkanRenderer {
             meshlets: meshlets.map(MeshletScene::work),
             culling_mode: scene_culling.as_ref().map(culling::Frame::mode),
             depth_seed_eligible_objects,
-            hiz_fallback_reason: scene_culling.as_ref().map_or_else(
-                || {
-                    if self.culling_mode == SceneCulling::Off {
-                        Some("culling_disabled")
-                    } else if temporal_frame.is_some() {
-                        Some("temporal_sample_alignment")
-                    } else if resident
-                        .as_ref()
-                        .is_none_or(|r| r.buffers.culling.is_none())
-                    {
-                        Some("resident_culling_unavailable")
-                    } else {
-                        Some("indirect_or_storage_capacity")
-                    }
-                },
-                culling::Frame::hiz_fallback_reason,
+            hiz_fallback_reason: reported_hiz_fallback(
+                self.culling_mode,
+                temporal_frame.is_some(),
+                scene_culling.as_ref().map_or_else(
+                    || {
+                        if self.culling_mode == SceneCulling::Off {
+                            Some("culling_disabled")
+                        } else if temporal_frame.is_some() {
+                            Some("temporal_sample_alignment")
+                        } else if resident
+                            .as_ref()
+                            .is_none_or(|r| r.buffers.culling.is_none())
+                        {
+                            Some("resident_culling_unavailable")
+                        } else {
+                            Some("indirect_or_storage_capacity")
+                        }
+                    },
+                    culling::Frame::hiz_fallback_reason,
+                ),
             ),
             atlas_upload_bytes: if atlas_needs_upload {
                 atlas.as_ref().unwrap().atlas.rgba.len()
@@ -6787,6 +6803,28 @@ impl RenderGraphValidator {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn temporal_hiz_reason_preserves_the_requested_mode_and_underlying_reasons() {
+        use super::{SceneCulling, reported_hiz_fallback};
+        assert_eq!(
+            reported_hiz_fallback(SceneCulling::HiZ, true, Some("no_eligible_depth_seed")),
+            Some("temporal_sample_alignment")
+        );
+        assert_eq!(
+            reported_hiz_fallback(SceneCulling::HiZ, false, Some("no_eligible_depth_seed")),
+            Some("no_eligible_depth_seed")
+        );
+        assert_eq!(
+            reported_hiz_fallback(SceneCulling::Frustum, true, Some("frustum_requested")),
+            Some("frustum_requested")
+        );
+        assert_eq!(
+            reported_hiz_fallback(SceneCulling::Off, true, Some("culling_disabled")),
+            Some("culling_disabled")
+        );
+        assert_eq!(reported_hiz_fallback(SceneCulling::HiZ, false, None), None);
+    }
+
     #[test]
     fn window_frame_budget_counts_held_images_and_pending_writes() {
         let pool: Vec<_> = (0..4).map(std::sync::Arc::new).collect();
