@@ -50,7 +50,7 @@ Engine заморожена поставкой. Это правила автор
 Команды приведены для корня репозитория; в Team-поставке EXE лежит в её корне.
 
 ```powershell
-.\outputs\ModuleEngine.exe --migrate-copy .\game-project.json .\game-project-v4.json arpg
+.\outputs\ModuleEngine.exe --migrate-copy .\game-project.json projects/migrated-arpg/project.json arpg
 ```
 
 Миграция сверяет известные исходные контракты с поставляемым снимком целевых
@@ -82,7 +82,7 @@ Engine заморожена поставкой. Это правила автор
 Используйте **File → Export → Windows Player…** либо команду:
 
 ```powershell
-.\outputs\ModuleEngine.exe --export-game .\game-project-v4.json .\outputs\my-game
+.\outputs\ModuleEngine.exe --export-game projects/migrated-arpg/project.json .\outputs\my-game
 .\outputs\my-game\Player.exe
 ```
 

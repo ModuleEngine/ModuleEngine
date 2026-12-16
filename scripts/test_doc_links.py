@@ -4,10 +4,30 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_doc_links import forbidden_target, violations
+from check_doc_links import forbidden_target, violations, document_anchors
 
 
 class DocumentationLinkTests(unittest.TestCase):
+    def test_emphasis_and_literal_underscores_in_headings(self):
+        self.assertEqual(document_anchors('# A _B_'), {'a-b'})
+        self.assertEqual(document_anchors('# A __B__'), {'a-b'})
+        self.assertEqual(document_anchors('# A snake_case and `_literal_`'), {'a-snake_case-and-_literal_'})
+
+    def test_fenced_heading_inside_list_cannot_satisfy_a_fragment(self):
+        text = '- ```md\n  # Hidden\n  ```\n\n[bad](#hidden)'
+        anchors = document_anchors(text)
+        self.assertNotIn('hidden', anchors)
+        self.assertEqual(len(list(violations('a.md', text, {'a.md'}, {'a.md': anchors}))), 1)
+    def test_fragments_include_explicit_ids_and_duplicate_heading_slugs(self):
+        text = '<a id="explicit"></a>\n# Hello, *World*!\n# Hello, World!\n## Русский заголовок\n```md\n# Hidden\n```\n'
+        anchors = document_anchors(text)
+        self.assertTrue({"explicit", "hello-world", "hello-world-1", "русский-заголовок"} <= anchors)
+        self.assertNotIn("hidden", anchors)
+        tree = {"docs/a.md"}
+        self.assertEqual(list(violations("docs/a.md", "[ok](#explicit)", tree, {"docs/a.md": anchors})), [])
+        problem = list(violations("docs/a.md", "[bad](#missing)", tree, {"docs/a.md": anchors}))
+        self.assertEqual(problem[0][2], "fragment missing from Git document")
+
     def test_local_path_resolution(self):
         doc = "docs/evidence/r24/README.md"
         tree = {"docs/hardware-tiers.md", "docs/evidence/work/example", "docs/evidence/r24/outputs/example"}
@@ -68,9 +88,12 @@ class DocumentationLinkTests(unittest.TestCase):
             run_git("init", "-q")
             doc = root / "docs/report.md"
             doc.parent.mkdir()
-            good = "[evidence](report.md#result) and [docs](./)\n"
+            good = '[evidence](report.md#result) and [docs](./) <a id="result"></a>\n'
             commit(good)
             self.assertEqual(run_check().returncode, 0)
+            commit(good.replace("#result", "#absent"))
+            self.assertEqual(run_check().returncode, 1)
+            self.assertIn("fragment missing from Git document", run_check().stderr)
             (root / "outputs").mkdir()
             (root / "outputs/new").touch()
             (root / "docs/untracked.txt").touch()
