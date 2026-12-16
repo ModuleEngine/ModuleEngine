@@ -83,7 +83,10 @@ fn temporal_gpu_capture(renderer: &VulkanRenderer, flight: &ProducerFlight) -> R
             vk::PipelineStageFlags::HOST,vk::DependencyFlags::empty(),&host,&[],&[]);
         renderer.device.end_command_buffer(command).map_err(VulkanError::api("end temporal GPU capture"))?;
     }
-    completion.submit(renderer.queue,command,None).map_err(VulkanError::api("submit temporal GPU capture"))?;
+    if let Err(error)=completion.submit(renderer.queue,command,None) {
+        std::mem::forget((owners,staging,pool,completion));
+        return Err(VulkanError::api("submit temporal GPU capture")(error));
+    }
     if let Err(error)=completion.wait() {
         std::mem::forget((owners,staging,pool,completion));
         return Err(VulkanError::api("wait temporal GPU capture")(error));

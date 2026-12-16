@@ -95,13 +95,13 @@ def instrument(repo):
     vk = once(vk,"struct Buffer {\n", "struct Buffer {\n    diagnostic_usage: vk::BufferUsageFlags,\n")
     vk = once(vk,"            let mut allocated = Buffer {\n", "            let mut allocated = Buffer {\n                diagnostic_usage: usage,\n")
     vk += "\n" + Path(__file__).with_name("gpu_capture.rs").read_text(encoding="utf-8")
-    paths[0].write_text(vk,encoding='utf-8',newline='\n')
+    with paths[0].open('w',encoding='utf-8',newline='\n') as stream: stream.write(vk)
     temporal = paths[1].read_text(encoding='utf-8')
     temporal = once(temporal,'        let records = renderer.write_host_storage(&rows)?;',TEMPORAL+'\n        let records = renderer.write_host_storage(&rows)?;')
     temporal += "\nimpl State { pub(super) fn diagnostic_current(&self) -> (&Image,[usize;2]) { (&self.images.images[self.last],self.scope.size) } }\n"
-    paths[1].write_text(temporal,encoding='utf-8',newline='\n')
+    with paths[1].open('w',encoding='utf-8',newline='\n') as stream: stream.write(temporal)
     skin=paths[2].read_text(encoding='utf-8')
     skin=once(skin,"    geometry: Arc<dyn SkinGeometry>,","    pub(super) geometry: Arc<dyn SkinGeometry>,")
     skin=once(skin,"    vertex: u32,","    pub(super) vertex: u32,")
-    paths[2].write_text(skin,encoding='utf-8',newline='\n')
+    with paths[2].open('w',encoding='utf-8',newline='\n') as stream: stream.write(skin)
     return {'before':before,'after':{str(p.relative_to(repo)):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
