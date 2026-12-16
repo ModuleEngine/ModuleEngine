@@ -1138,6 +1138,81 @@ fn show_implementation(ui: &mut egui::Ui, record: &CapabilityRecord, chosen: boo
     ));
 }
 
+// Native diagnostic reads the same inventory/routes as the visible Overview.
+// It never grants Engine rights or opens an otherwise unavailable window.
+#[cfg(feature = "verification")]
+impl Editor {
+    pub(super) fn v050_discovery(&mut self) -> serde_json::Value {
+        self.refresh_overview();
+        let inventory = self.overview.inventory.as_ref().unwrap().clone();
+        let records = inventory.records.iter().filter(|r| {
+            matches!(r.metadata.label.as_str(), "Audio playback service" | "ARPG player input" | "ARPG sound events" | "ARPG host integration")
+        }).map(|record| {
+            let (actions,notes)=self.overview_actions(record);
+            serde_json::json!({"record":record,"live_actions":actions.into_iter().map(|(label,_)|label).collect::<Vec<_>>(),"notes":notes})
+        }).collect::<Vec<_>>();
+        let mut denied = None;
+        match (
+            self.can_author_engine(),
+            std::env::var("MODULE_ENGINE_V050_CAPABILITY"),
+        ) {
+            (true, Ok(label)) => {
+                let record = inventory
+                    .records
+                    .iter()
+                    .find(|r| r.metadata.label == label)
+                    .expect("Requested real capability");
+                self.workspace = WorkspaceKind::Engine;
+                self.reveal_editor(EditorType::EngineOverview);
+                self.seed_capture_pane();
+                if let Some(id) = self.active_window() {
+                    let pane = &mut self
+                        .engine_panes
+                        .get_mut(&id)
+                        .expect("Overview pane")
+                        .snapshot
+                        .overview;
+                    pane.selected = Some(CapabilityKey::from(record));
+                    pane.owner = record.metadata.owner;
+                    pane.detail_open = true;
+                }
+            }
+            (false, _) => {
+                self.reveal_editor(EditorType::EngineOverview);
+                assert_eq!(
+                    self.status,
+                    "Engine editor unavailable in this distribution"
+                );
+                denied = Some(self.status.clone());
+                self.workspace = WorkspaceKind::Project;
+                self.reveal_editor(EditorType::ProjectSettings);
+            }
+            _ => {}
+        }
+        let cues=self.document.game.as_ref().map(|game| game.audio_cues.iter().map(|(event,path)| {
+            let resource=self.project_asset_root().join(path);
+            serde_json::json!({"event":event,"cue_path":path,"resource_sha256":module_engine_project::hash_file(&resource),"resource":resource})
+        }).collect::<Vec<_>>()).unwrap_or_default();
+        let requests = self
+            .document
+            .game
+            .as_ref()
+            .map(|game| {
+                let root = self.distribution.as_ref().unwrap().package_root.clone();
+                let composition = crate::host::composition_at(&root).unwrap();
+                composition
+                    .systems
+                    .active_game_contributions(&game.execution)
+                    .unwrap()
+                    .into_iter()
+                    .flat_map(|c| (c.service_requests)(game).unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        serde_json::json!({"denied_overview_attempt":denied,"internal_inventory_is_not_author_visibility":true,"author_can_open_overview":self.can_author_engine(),"requests":requests,"records":records,"diagnostics":inventory.diagnostics,"audio_cues":cues,"scope":"Authored event-to-cue resources and declared service routes; no audio playback claim"})
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{
@@ -2095,80 +2170,5 @@ mod tests {
         assert_eq!(editor.engine_layout.panes().len(), 2);
         assert_eq!(editor.document, document);
         assert!(!editor.dirty);
-    }
-}
-
-// Native diagnostic reads the same inventory/routes as the visible Overview.
-// It never grants Engine rights or opens an otherwise unavailable window.
-#[cfg(feature = "verification")]
-impl Editor {
-    pub(super) fn v050_discovery(&mut self) -> serde_json::Value {
-        self.refresh_overview();
-        let inventory = self.overview.inventory.as_ref().unwrap().clone();
-        let records = inventory.records.iter().filter(|r| {
-            matches!(r.metadata.label.as_str(), "Audio playback service" | "ARPG player input" | "ARPG sound events" | "ARPG host integration")
-        }).map(|record| {
-            let (actions,notes)=self.overview_actions(record);
-            serde_json::json!({"record":record,"live_actions":actions.into_iter().map(|(label,_)|label).collect::<Vec<_>>(),"notes":notes})
-        }).collect::<Vec<_>>();
-        let mut denied = None;
-        match (
-            self.can_author_engine(),
-            std::env::var("MODULE_ENGINE_V050_CAPABILITY"),
-        ) {
-            (true, Ok(label)) => {
-                let record = inventory
-                    .records
-                    .iter()
-                    .find(|r| r.metadata.label == label)
-                    .expect("Requested real capability");
-                self.workspace = WorkspaceKind::Engine;
-                self.reveal_editor(EditorType::EngineOverview);
-                self.seed_capture_pane();
-                if let Some(id) = self.active_window() {
-                    let pane = &mut self
-                        .engine_panes
-                        .get_mut(&id)
-                        .expect("Overview pane")
-                        .snapshot
-                        .overview;
-                    pane.selected = Some(CapabilityKey::from(record));
-                    pane.owner = record.metadata.owner;
-                    pane.detail_open = true;
-                }
-            }
-            (false, _) => {
-                self.reveal_editor(EditorType::EngineOverview);
-                assert_eq!(
-                    self.status,
-                    "Engine editor unavailable in this distribution"
-                );
-                denied = Some(self.status.clone());
-                self.workspace = WorkspaceKind::Project;
-                self.reveal_editor(EditorType::ProjectSettings);
-            }
-            _ => {}
-        }
-        let cues=self.document.game.as_ref().map(|game| game.audio_cues.iter().map(|(event,path)| {
-            let resource=self.project_asset_root().join(path);
-            serde_json::json!({"event":event,"cue_path":path,"resource_sha256":module_engine_project::hash_file(&resource),"resource":resource})
-        }).collect::<Vec<_>>()).unwrap_or_default();
-        let requests = self
-            .document
-            .game
-            .as_ref()
-            .map(|game| {
-                let root = self.distribution.as_ref().unwrap().package_root.clone();
-                let composition = crate::host::composition_at(&root).unwrap();
-                composition
-                    .systems
-                    .active_game_contributions(&game.execution)
-                    .unwrap()
-                    .into_iter()
-                    .flat_map(|c| (c.service_requests)(game).unwrap())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        serde_json::json!({"denied_overview_attempt":denied,"internal_inventory_is_not_author_visibility":true,"author_can_open_overview":self.can_author_engine(),"requests":requests,"records":records,"diagnostics":inventory.diagnostics,"audio_cues":cues,"scope":"Authored event-to-cue resources and declared service routes; no audio playback claim"})
     }
 }
