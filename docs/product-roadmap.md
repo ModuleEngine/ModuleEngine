@@ -4,11 +4,11 @@
 
 <a id="current-position"></a>
 
-## Current position · 15 December 2026
+## Current position · 16 December 2026
 
 <!-- roadmap-overview -->
 - **Product.** 0.4.2 is the latest owner-accepted milestone. The principal modular framework work is accepted within its recorded scope.
-- **Active.** Stabilization wave 4 updates the documentation and roadmap. Findings 14–17 are still in progress. Across the audit, 9 of 17 findings are closed.
+- **Stabilization.** Waves 1–4 are accepted. Findings 14–17 are closed, bringing the audit to 13 of 17 findings closed. Stabilization remains open for findings 07–10.
 - **Next.** Wave 5, findings 07–10 on graphics, normals, mipmaps, Hi-Z and TAA, has yet to start. After stabilization, option B pairs the minimum 0.5 scope established by the V0.5.0 audit with the first G2 cycle.
 - **Waiting.** V0.5.0 is ready for a separate audit. 0.5 implementation and the first G2 cycle have yet to start. G1/V0.5.4 awaits verification on clean Windows. V0.7.1 awaits an unaided run of both examples by a developer unfamiliar with them.
 <!-- /roadmap-overview -->
@@ -466,7 +466,8 @@ Phase numbers R0–R10 are planning labels, not versions. Historical effort esti
 | 1 | Accepted. 01 [#164](https://github.com/ModuleEngine/ModuleEngine/pull/164) preserves material drafts. 02 [#165](https://github.com/ModuleEngine/ModuleEngine/pull/165) rejects a stale Merge. The related [#166](https://github.com/ModuleEngine/ModuleEngine/pull/166) drains Custom Rust build output channels. The game invocation still has its 150 ms limit. |
 | 2 | Accepted. 04 [#167](https://github.com/ModuleEngine/ModuleEngine/pull/167) preserves additional health fields. 03 [#168](https://github.com/ModuleEngine/ModuleEngine/pull/168) distinguishes a missing key from explicit null. 05–06 [#169](https://github.com/ModuleEngine/ModuleEngine/pull/169) cover Rapier falling and the thin-wall case. |
 | 3 | Accepted. 12 [#170](https://github.com/ModuleEngine/ModuleEngine/pull/170) makes an inconclusive noisy benchmark block acceptance. 13 [#171](https://github.com/ModuleEngine/ModuleEngine/pull/171) repairs Full pins and checks Git blobs in CI, with external DXC deliveries declared separately. 11 [#172](https://github.com/ModuleEngine/ModuleEngine/pull/172) separates measurement validity, reference match, applicability and outcome in Player report v5. Pueue #629 verified reporting and establishes no new speed reference. |
-| 4–5 | See the [current position](#current-position) for active and upcoming work. |
+| 4 | Accepted. 16 [#174](https://github.com/ModuleEngine/ModuleEngine/pull/174) corrects the exported Player controls guide. Pueue #637 checked the Crate Garden and Two Arenas exports, and #641 checked their Windows controls. 14, 15 and 17 [#175](https://github.com/ModuleEngine/ModuleEngine/pull/175) update Vulkan UI guidance, document migration into a free path on a copy, and validate documentation fragments and links in CI. Pueue #638 and #639 covered links and migration. The Windows controls check leaves G1/V0.5.4 clean-machine and sound acceptance open. |
+| 5 | Pending. See the [current position](#current-position) for findings 07–10. |
 
 <a id="mf-p7-p8-status"></a>
 
