@@ -6,9 +6,38 @@ import unittest
 from unittest.mock import patch
 
 import bench
+import check_player_replay
 
 
-class CargoArtifactTest(unittest.TestCase):
+class PlayerReplayTest(unittest.TestCase):
+    def test_compare_recorded_input_requires_a_matching_committed_prefix(self):
+        import copy
+        import hashlib
+
+        tape = (Path(__file__).parents[1] / "examples/bench/playing-replay.json").read_bytes()
+        segments = json.loads(tape)["segments"]
+        indices = [i for i, s in enumerate(segments) for _ in range(s["ticks"])]
+        rows = [dict(tick=t, segment=i, position=[t, 0, 0], events=[], halted=False)
+                for t, i in enumerate(indices[:430], 1)]
+        receipt = dict(entity=1, version=1, sha256=hashlib.sha256(tape).hexdigest(),
+                       through_tick=len(rows), available_ticks=len(indices),
+                       complete_prefix=True, committed=rows)
+        report = dict(measurement_valid=True, complete=True, frame_profiling=False,
+                      criterion_applicable=False, criterion_status="not_applicable", target_met=False,
+                      project_evidence={"accepted_document_sha256": "a"}, input_replay=receipt)
+        other = copy.deepcopy(report)
+        other["input_replay"]["committed"][420]["position"][0] = 0
+        self.assertEqual(check_player_replay.compare(report, other, tape, 420)["position_changes"], 419)
+        with self.assertRaisesRegex(ValueError, "tick 421"):
+            check_player_replay.compare(report, other, tape, 421)
+        with self.assertRaisesRegex(ValueError, "identity"):
+            check_player_replay.compare(report, report, tape + b" ", 420)
+        with self.assertRaisesRegex(ValueError, "coverage"):
+            check_player_replay.compare(report, report, tape, 431)
+        rows[329]["segment"] -= 1
+        with self.assertRaisesRegex(ValueError, "segment"):
+            check_player_replay.compare(report, report, tape, 420)
+
     def test_fixed_tick_recording_is_not_idle_player_evidence(self):
         raw = dict(complete=True, timing_data_valid=True, physical_resolution_met=True,
                    user_input_frames=0, error_frames=0, game_status_samples=["Playing"],
@@ -18,6 +47,8 @@ class CargoArtifactTest(unittest.TestCase):
             moving = dict(raw, input_replay={"complete_prefix": True})
             self.assertEqual(bench.summarize_scene(scene, moving)[0], "incomplete")
 
+
+class CargoArtifactTest(unittest.TestCase):
     def test_compare_builds_each_side_in_its_own_target_and_rejects_foreign_artifacts(self):
         host = "x86_64-pc-windows-msvc"
         with tempfile.TemporaryDirectory() as folder:
