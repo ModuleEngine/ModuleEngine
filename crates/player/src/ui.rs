@@ -1792,7 +1792,7 @@ impl NativeBenchmark {
             "criterion_applicable":criterion_applicable,
             "criterion_status":if !criterion_applicable { "not_applicable" } else if target_met { "passed" } else { "failed" },
             "measurement_valid":complete && timing_data_valid && error.is_none() && self.samples.iter().all(|sample|sample.render_success && !sample.had_error),
-            "input_mode":"normal Player input; authored gameplay values are reported by project_evidence",
+            "input_mode":if self.replay.is_some() { "recorded fixed-tick gameplay input" } else { "normal Player input; authored gameplay values are reported by project_evidence" },
             "warmup_requested":BENCHMARK_WARMUP,"warmup_completed":self.completed.min(BENCHMARK_WARMUP),
             "measured_requested":self.target_frames,"measured_completed":self.samples.len(),"complete":complete,
             "completion_criterion":format!("At least {} UI callback samples and distinct completed Game frames after warmup; 45-second watchdog otherwise reports incomplete",self.target_frames),
@@ -2477,8 +2477,32 @@ mod timing_tests {
         assert_eq!(report["measured_completed"], 0);
         assert_eq!(report["warmup_completed"], 0);
         assert_eq!(report["target_met"], false);
+        assert!(report.get("input_replay").is_none());
         assert!(benchmark.outcome.lock().unwrap().as_ref().unwrap().is_err());
         assert!(!benchmark.arm(now));
+        // A failed recording should still identify the actual source of game input.
+        let mut recorded = super::timing_tests::benchmark();
+        recorded.uncapped = true;
+        recorded.folder = root.join("replay");
+        std::fs::create_dir_all(&recorded.folder).unwrap();
+        let track = recorded.folder.join("track.json");
+        std::fs::write(
+            &track,
+            br#"{"version":1,"entity":1,"segments":[{"ticks":5}]}"#,
+        )
+        .unwrap();
+        recorded.replay = Some(Arc::new(
+            benchmark_replay::Replay::read(track.to_str().unwrap()).unwrap(),
+        ));
+        recorded.finish(None, None, Some(reason));
+        let report: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(recorded.folder.join("native-frame-report.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(report["input_mode"], "recorded fixed-tick gameplay input");
+        assert_eq!(report["input_replay"]["complete_prefix"], false);
+        assert_eq!(report["measurement_valid"], false);
+        assert_eq!(report["criterion_applicable"], false);
         let mut active = super::timing_tests::benchmark();
         active.arm_mode = BenchmarkArmMode::Manual;
         active.armed = false;

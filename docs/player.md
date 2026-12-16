@@ -203,7 +203,8 @@ recording is capped at 1 MiB and 36,000 ticks. It replaces gameplay input while
 window controls remain available. A missing tick stops the worker with an error.
 Loss of the observed entity makes the replay evidence incomplete.
 
-In schema 5, `input_replay` records the SHA-256 of the file and the committed
+In schema 5, `input_mode` identifies `recorded fixed-tick gameplay input` even if
+the run stops early. `input_replay` records the SHA-256 of the file and the committed
 prefix through the last observed game snapshot. Each row contains a tick,
 zero-based segment, local position, halted flag and ordered event names.
 `user_input_frames` continues to describe live controls. The stock criterion
