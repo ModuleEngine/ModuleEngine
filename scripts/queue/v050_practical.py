@@ -54,6 +54,19 @@ def inventory(root):
             for path in sorted(root.rglob("*")) if path.is_file() and ".user" not in path.parts}
 
 
+def validate_material(report):
+    before=report["drafts_before"]
+    after=report["drafts_after"]
+    scenario=report["scenario"]
+    require(len(before)==2,"Expected two actual material draft payloads")
+    expected=before
+    if scenario in ("apply-success","apply-discard"):
+        expected=[d for d in before if d["id"]!=report["applied_id"]]
+    elif scenario in ("open-failure","write-failure","picker-cancel"):
+        expected=[]
+    require(after==expected,"Material draft values changed despite retained identity/count")
+
+
 def captured(editor, project, out, env, *, case=None, material=None,
              expected=True, target=None, capability=None):
     out.mkdir()
@@ -83,8 +96,14 @@ def captured(editor, project, out, env, *, case=None, material=None,
     require(report["passed"], "Callback did not pass")
     if material:
         require(report["scenario"] == material, "Wrong material scenario")
+        validate_material(report)
     else:
         require(report["case"] == case, "Wrong workflow scenario")
+    if not material:
+        recent=personal/"editor-recent-projects.json"
+        require(recent.is_file(),"Missing persisted isolated Recent")
+        require(read(recent)["paths"]==report["after"]["recent"],"Persisted Recent differs from accepted state")
+        write(out/"personal-files.json",inventory(personal))
     write(out/"execution.json", {"editor":str(editor),"editor_sha256":digest(editor),
           "project":str(project),"started_unix":started,"finished_unix":time.time(),
           "before":before,"after":inventory(project.parent),"environment":{
@@ -174,15 +193,33 @@ def main():
     for profile, project, app, target, other_engine in (
         ("full",full/"v050-arpg.json",editor,team/"project.json",False),
         ("team",team/"project.json",team/"ModuleEngine.exe",full/"v050-arpg.json",True)):
-        for scenario in ("cancel-open","hidden-json-cancel","picker-cancel","open-failure","save-failure","open-other","recent-other"):
+        for scenario in ("cancel-open","hidden-json-cancel","hidden-inspector-cancel","hidden-inspector-recent","hidden-inspector-failure","hidden-gameplay-cancel","hidden-gameplay-recent","hidden-gameplay-failure","hidden-tool-cancel","hidden-tool-recent","hidden-tool-failure","picker-cancel","open-failure","save-failure","open-other","recent-other"):
             # Every process has an isolated Recent/layout root. Cases mutate only
             # in-memory names, except the owned blocked directory used for IO failure.
             result=captured(app,project,work/f"{profile}-{scenario}",env,case=scenario,target=target,
                             expected=other_engine if scenario in ("open-other","recent-other") else profile=="full")
             cases.append(result)
+    cases.append(captured(editor,material/"project.json",work/"discovery-no-ARPG",env,case="discovery"))
     for label in ("Audio playback service","ARPG player input","ARPG sound events","ARPG host integration"):
         cases.append(captured(editor,full/"v050-arpg.json",work/("discovery-"+label.replace(" ","-")),env,
                               case="discovery",capability=label))
+    for row in cases:
+        discovery=row["report"].get("discovery")
+        if not discovery: continue
+        require(discovery["internal_inventory_is_not_author_visibility"] is True,"Ambiguous visibility claim")
+        cues=discovery["audio_cues"]
+        audio=[r for r in discovery["requests"] if r["id"]=="audio.wav"]
+        if row["directory"].endswith("discovery-no-ARPG"):
+            require(not cues and not audio,"Non-ARPG control unexpectedly requests ARPG audio")
+        elif cues:
+            require(len(audio)==1,"Missing unique active audio request")
+            config=audio[0]["config"]
+            require(config["event"]=="Sound" and config["cue_field"]=="cue","Wrong event-to-cue contract")
+            for cue in cues:
+                require(isinstance(cue["resource_sha256"].get("Ok"),str),"Unresolved cue resource")
+                require(config["cues"][cue["event"]]==cue["cue_path"] and cue["cue_path"] in audio[0]["asset_references"],"Cue/resource request mismatch")
+        if not discovery["author_can_open_overview"]:
+            require(discovery["denied_overview_attempt"]=="Engine editor unavailable in this distribution","Team access not exercised")
     cases.append(captured(team/"ModuleEngine.exe",team/"project.json",work/"discovery-Team",env,case="discovery",expected=False))
     write(work/"result.json",{"schema_version":1,"base":BASE,"commit":commit,"editor_sha256":digest(editor),
           "cases":cases,"limitations":["Controlled callbacks, not OS picker selection", "No unfamiliar participant",

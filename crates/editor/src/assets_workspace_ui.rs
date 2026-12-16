@@ -102,6 +102,16 @@ impl AssetsWorkbench {
         self.materials.values().any(MaterialDetails::has_drafts)
     }
 
+    #[cfg(feature = "verification")]
+    pub(super) fn diagnostic_material_drafts(&self) -> serde_json::Value {
+        serde_json::json!(
+            self.materials
+                .values()
+                .flat_map(MaterialDetails::diagnostic_drafts)
+                .collect::<Vec<_>>()
+        )
+    }
+
     pub(super) fn material_draft_labels(&self) -> Vec<String> {
         self.materials
             .values()

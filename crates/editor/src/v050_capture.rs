@@ -25,19 +25,48 @@ impl Capture {
         })
     }
 }
+pub(super) fn files(root: &Path) -> Value {
+    fn visit(root: &Path, at: &Path, out: &mut BTreeMap<String, String>) {
+        for entry in fs::read_dir(at).unwrap() {
+            let path = entry.unwrap().path();
+            let relative = path.strip_prefix(root).unwrap();
+            if relative
+                .components()
+                .any(|c| matches!(c.as_os_str().to_str(), Some(".work" | ".user")))
+            {
+                continue;
+            }
+            if path.is_dir() {
+                visit(root, &path, out);
+            } else {
+                out.insert(
+                    relative.to_string_lossy().replace('\\', "/"),
+                    module_engine_project::hash_file(&path).unwrap(),
+                );
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    visit(root, root, &mut out);
+    json!(out)
+}
 fn state(editor: &Editor) -> Value {
     json!({
+        "files_excluding_declared_cache_namespaces":files(&editor.project_asset_root()),
         "document": editor.document,
         "path": editor.path,
         "history_cursor": editor.history.cursor(),
         "history": editor.history.entries().iter().map(|entry| json!({"id":entry.id,"label":entry.label,"document":entry.document})).collect::<Vec<_>>(),
         "recent": editor.workflow.recent.paths,
+        "recent_file":editor.workflow.recent_path.as_ref().map(|p|fs::read(p).map_err(|e|e.to_string())),
         "saved": editor.workflow.saved,
         "json_draft":editor.json_draft, "json_dirty":editor.json_dirty,
         "can_author_engine": editor.can_author_engine(),
         "profile": format!("{:?}",editor.distribution.as_ref().unwrap().profile),
         "package_root": editor.distribution.as_ref().unwrap().package_root,
-        "drafts": editor.assets.material_draft_labels(),
+        "drafts": editor.assets.diagnostic_material_drafts(),
+        "node_drafts":editor.node_drafts.diagnostic_snapshot(),
+        "gameplay_drafts":editor.game_workbench.diagnostic_pending_snapshot(),
         "project_sha256": module_engine_project::hash_file(Path::new(&editor.path)).unwrap(),
     })
 }
@@ -83,10 +112,32 @@ impl Editor {
                 self.json_dirty = true;
                 self.reveal_editor(EditorType::ProjectSettings);
             }
-            if capture.scenario == "recent-other" {
+            if capture.scenario == "recent-other" || capture.scenario.ends_with("-recent") {
                 self.workflow
                     .recent
                     .remember(target.as_deref().expect("Recent target"));
+            }
+            if capture.scenario.starts_with("hidden-inspector-")
+                || capture.scenario.starts_with("hidden-gameplay-")
+            {
+                let kind = if capture.scenario.starts_with("hidden-inspector-") {
+                    "inspector"
+                } else {
+                    "gameplay"
+                };
+                self.game_workbench.diagnostic_pending(&self.document, kind);
+                self.reveal_editor(EditorType::ProjectSettings);
+            }
+            if capture.scenario.starts_with("hidden-tool-") {
+                let node = self.document.root.nodes.first().unwrap();
+                self.node_drafts.update(
+                    vec![node.id.clone()],
+                    &node.module,
+                    &node.params,
+                    "{\"v050_pending\":0.731}".into(),
+                );
+                assert!(self.has_non_material_tool_drafts());
+                self.reveal_editor(EditorType::ProjectSettings);
             }
             capture.before = state(self);
             match capture.scenario.as_str() {
@@ -115,6 +166,18 @@ impl Editor {
                     self.complete_dialog(DialogPurpose::SaveAs, Some(blocked), ctx);
                 }
                 "discovery" => {}
+                other if other.starts_with("hidden-") => {
+                    if other.ends_with("-failure") {
+                        self.dispatch_command(Command::Save, ctx);
+                    } else {
+                        let path = if other.ends_with("-recent") {
+                            self.workflow.recent.paths[0].clone()
+                        } else {
+                            target.expect("Open target")
+                        };
+                        self.request_action(Action::OpenPath(path), ctx);
+                    }
+                }
                 other => panic!("Unknown V050 scenario {other}"),
             }
             capture.stage = 1;
@@ -127,7 +190,18 @@ impl Editor {
                 assert!(self.workflow.guard.is_some());
                 self.resolve_guard(2, ctx);
             }
+            if capture.scenario.starts_with("hidden-") && capture.scenario != "hidden-json-cancel" {
+                if capture.scenario.ends_with("-failure") {
+                    assert!(self.workflow.show_report);
+                } else {
+                    assert!(self.workflow.guard.is_some());
+                    self.resolve_guard(2, ctx);
+                }
+            }
             let after = state(self);
+            if capture.scenario.starts_with("hidden-") {
+                assert_eq!(capture.before, after, "Hidden pending values changed");
+            }
             match capture.scenario.as_str() {
                 "cancel-open" | "hidden-json-cancel" | "picker-cancel" | "open-failure"
                 | "save-failure" => {
@@ -150,6 +224,7 @@ impl Editor {
                     assert_eq!(self.workflow.saved, self.document);
                 }
                 "discovery" => {}
+                other if other.starts_with("hidden-") => {}
                 _ => unreachable!(),
             }
             if self.workflow.review_custom_permission {

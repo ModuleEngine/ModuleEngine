@@ -2111,8 +2111,12 @@ impl Editor {
             let (actions,notes)=self.overview_actions(record);
             serde_json::json!({"record":record,"live_actions":actions.into_iter().map(|(label,_)|label).collect::<Vec<_>>(),"notes":notes})
         }).collect::<Vec<_>>();
-        if self.can_author_engine() {
-            if let Ok(label) = std::env::var("MODULE_ENGINE_V050_CAPABILITY") {
+        let mut denied = None;
+        match (
+            self.can_author_engine(),
+            std::env::var("MODULE_ENGINE_V050_CAPABILITY"),
+        ) {
+            (true, Ok(label)) => {
                 let record = inventory
                     .records
                     .iter()
@@ -2133,14 +2137,38 @@ impl Editor {
                     pane.detail_open = true;
                 }
             }
-        } else {
-            self.workspace = WorkspaceKind::Project;
-            self.reveal_editor(EditorType::ProjectSettings);
+            (false, _) => {
+                self.reveal_editor(EditorType::EngineOverview);
+                assert_eq!(
+                    self.status,
+                    "Engine editor unavailable in this distribution"
+                );
+                denied = Some(self.status.clone());
+                self.workspace = WorkspaceKind::Project;
+                self.reveal_editor(EditorType::ProjectSettings);
+            }
+            _ => {}
         }
         let cues=self.document.game.as_ref().map(|game| game.audio_cues.iter().map(|(event,path)| {
             let resource=self.project_asset_root().join(path);
             serde_json::json!({"event":event,"cue_path":path,"resource_sha256":module_engine_project::hash_file(&resource),"resource":resource})
         }).collect::<Vec<_>>()).unwrap_or_default();
-        serde_json::json!({"records":records,"diagnostics":inventory.diagnostics,"audio_cues":cues,"scope":"Authored event-to-cue resources and declared service routes; no audio playback claim"})
+        let requests = self
+            .document
+            .game
+            .as_ref()
+            .map(|game| {
+                let root = self.distribution.as_ref().unwrap().package_root.clone();
+                let composition = crate::host::composition_at(&root).unwrap();
+                composition
+                    .systems
+                    .active_game_contributions(&game.execution)
+                    .unwrap()
+                    .into_iter()
+                    .flat_map(|c| (c.service_requests)(game).unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        serde_json::json!({"denied_overview_attempt":denied,"internal_inventory_is_not_author_visibility":true,"author_can_open_overview":self.can_author_engine(),"requests":requests,"records":records,"diagnostics":inventory.diagnostics,"audio_cues":cues,"scope":"Authored event-to-cue resources and declared service routes; no audio playback claim"})
     }
 }
