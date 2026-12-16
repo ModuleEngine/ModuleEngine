@@ -21,6 +21,7 @@ import re
 import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
+from html import escape
 from pathlib import Path
 
 import roadmap_events
@@ -249,9 +250,36 @@ def unplaced(template: str, phases: list[Phase]) -> list[str]:
     return [p.id for p in phases if f"id: '{p.id}'" not in template]
 
 
+def with_product_overview(page: str, en: str, ru: str) -> str:
+    """Render the marked roadmap summary in both languages on each map."""
+    marker = r"<!-- roadmap-overview -->\s*(.*?)\s*<!-- /roadmap-overview -->"
+    content = []
+    for lang, label, source in (("ru", "Текущее положение продукта", ru),
+                                ("en", "Current product position", en)):
+        blocks = re.findall(marker, source, flags=re.S)
+        if not blocks:
+            continue
+        if len(blocks) != 1:
+            raise ValueError(f"Expected one {lang} roadmap overview")
+        rows = blocks[0].splitlines()
+        if len(rows) != 4 or any(not row.startswith("- ") or not plain(row[2:]) for row in rows):
+            raise ValueError(f"Malformed {lang} roadmap overview: expected four bullet points")
+        items = "".join(f"<li>{escape(plain(row[2:]))}</li>" for row in rows)
+        opened = " open" if lang == "ru" else ""
+        content.append(f'<details lang="{lang}"{opened}><summary>{label}</summary><ul>{items}</ul></details>')
+    if not content and "roadmap-overview" not in en and "roadmap-overview" not in ru:
+        return page
+    if len(content) != 2 or page.count("<body>") != 1:
+        raise ValueError("The product overview requires both languages and one HTML body")
+    overview = '<section id="product-overview" style="max-width:72rem;margin:1rem auto;padding:0 1.25rem">' + "".join(content) + "</section>"
+    return page.replace("<body>", "<body>\n" + overview, 1)
+
+
 def build(root: Path) -> tuple[str, list[str], list[str]]:
-    en = parse((root / EN_PATH).read_text(encoding="utf-8"), "en")
-    ru = parse((root / RU_PATH).read_text(encoding="utf-8"), "ru")
+    en_text = (root / EN_PATH).read_text(encoding="utf-8")
+    ru_text = (root / RU_PATH).read_text(encoding="utf-8")
+    en = parse(en_text, "en")
+    ru = parse(ru_text, "ru")
     errors = compare(en, ru)
     if not en:
         errors.append(f"no phase task tables found in {EN_PATH}")
@@ -261,7 +289,7 @@ def build(root: Path) -> tuple[str, list[str], list[str]]:
     generated = dt.datetime.now(dt.timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
     world = (root / WORLD_TEMPLATE_PATH).read_text(encoding="utf-8")
     page = render(template, merge(en, ru), source_commit(root), generated, task_deps(world))
-    return page, errors, warnings
+    return with_product_overview(page, en_text, ru_text), errors, warnings
 
 
 TASK_DEPS = re.compile(r"const TASK_DEPS = \{(?P<body>[^}]*)\};")
@@ -299,8 +327,10 @@ def inject_events(page: str, payload: dict | None) -> str:
 
 def build_world(root: Path, events_path: Path | None = None, repo: str = "") -> tuple[str, list[str], list[str]]:
     """The campaign map page, errors and warnings; statuses come from the same tables as the table page."""
-    en = parse((root / EN_PATH).read_text(encoding="utf-8"), "en")
-    ru = parse((root / RU_PATH).read_text(encoding="utf-8"), "ru")
+    en_text = (root / EN_PATH).read_text(encoding="utf-8")
+    ru_text = (root / RU_PATH).read_text(encoding="utf-8")
+    en = parse(en_text, "en")
+    ru = parse(ru_text, "ru")
     template = (root / WORLD_TEMPLATE_PATH).read_text(encoding="utf-8")
     warnings = [f"phase {pid} has no region on the campaign map in {WORLD_TEMPLATE_PATH}; its tasks are not shown"
                 for pid in unplaced(template, en)]
@@ -312,7 +342,7 @@ def build_world(root: Path, events_path: Path | None = None, repo: str = "") -> 
         payload, event_warnings = roadmap_events.load_events(
             events_path, repo, {t.id for p in en for t in p.tasks}, {p.id for p in en})
         warnings += event_warnings
-    return inject_events(page, payload), errors, warnings
+    return with_product_overview(inject_events(page, payload), en_text, ru_text), errors, warnings
 
 
 def main(argv: list[str] | None = None, *, root: Path | None = None) -> int:
