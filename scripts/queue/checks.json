@@ -782,6 +782,14 @@
     "snapshot_artifacts": ["outputs/bench"],
     "steps": [["python", "-B", "scripts/bench.py", "--once"]]
   },
+  "player-replay-contracts": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "steps": [
+      ["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_bench.py", "-k", "PlayerReplayTest"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-player", "--lib", "--features", "ui,arpg", "benchmark_replay"]
+    ]
+  },
   "player-report-contracts": {
     "group": "gpu",
     "timeout_seconds": 5400,
