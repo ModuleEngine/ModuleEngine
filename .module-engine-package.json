@@ -328,7 +328,7 @@
     "crates/project-tools/src/merge.rs": "cd384ede4a01ce8d50a3490a76d0a91227194366cb1028f547e4746014a70887",
     "crates/project-tools/src/scene_files.rs": "ff9ee8630c9072b4fb6c2bd3846e583166cf02a76da8c7b96b9bc14de66b14d8",
     "crates/project-tools/tests/merge_report_roundtrip.rs": "69f250373034c5a3020b77006b41cf0bdf569328a082f186ec3765006ce42354",
-    "crates/render-vulkan/Cargo.toml": "b895fc4621f04468912e8c252c65b929a137c8c4dfd2c8e5e2e3e51510815a0a",
+    "crates/render-vulkan/Cargo.toml": "d25364dc44add0ba2f83450e3c86f0b48122ed61f8167176f568402f505b17d3",
     "crates/render-vulkan/examples/gpu_benchmark.rs": "79bdfe1cdc407bffd624dbc8cb313d8a16cb2babbdc702a96423ba361c5b5605",
     "crates/render-vulkan/examples/gpu_selfcheck.rs": "cb89287fa052c61773ca3f6a05a5112f5684a4768d71028213f55973b4359a8b",
     "crates/render-vulkan/examples/image_quality_check.rs": "9c291c8dd4d20d250e23a202f71e2a3051a2165e3f12860814c1a1b1b445054d",
@@ -367,7 +367,7 @@
     "crates/render-vulkan/src/stock_plan_tests.rs": "9370d815d1e211af6482c5a0d00e17bae1096064afbe66b64836bf666e626f4a",
     "crates/render-vulkan/src/temporal.rs": "79cf4ae2d28a3db29885501bd3fe17c2bc656ab6e6c63718314ef3bcf5662e97",
     "crates/render-vulkan/src/transfer.rs": "9d98264bc1f7f4400d4a013f6bd98bba6be8798ae79acbcd2a5c2079b270737e",
-    "crates/render-vulkan/src/vulkan.rs": "79190783777d9e4b8d8d305aeb17a0b713dee196480b00cfd4939fd5585ef157",
+    "crates/render-vulkan/src/vulkan.rs": "027c48363f89e9a4911182c94b4a6ad0aa9b74313695f5c74d093950a23091d8",
     "crates/render-vulkan/src/window_diagnostic.rs": "bd0bd3cd7bd8b2516dafb4c4640446fa2de4cf50454a19f380b0dc3db52701d1",
     "crates/runtime-script/Cargo.toml": "218cd7a1b0129895951094339fdf9239fb9acef0c9b8c1708fd54c09719381d8",
     "crates/runtime-script/src/cache_context.rs": "dd3c54d0d59a56cd5a03f61cbb9137ffbd902e28a4e974a1e41b05416f0af45e",
@@ -451,7 +451,10 @@
     "crates/vendor/rfd/src/lib.rs": "66bb7d09c8b622549330d30b3470a0e496a1a3e3c8169917f0984680f52231bc",
     "crates/vendor/rfd/src/message_dialog.rs": "b62cccfa36fa93fa74a4395f753589c7b80eea0d0fd0e5ac56b1e7114a4bb804",
     "crates/vendor/rfd/src/oneshot.rs": "f67e6ad78652d8edb0596975196bcd0293986a83cabed2420b11c39f92195cd9",
-    "engine-sdk.json": "4bd64f5cc1a61f4528836c46f1c2fca9864e27a0a9ff56e67b9c6f374ebf40f7"
+    "engine-sdk.json": "4bd64f5cc1a61f4528836c46f1c2fca9864e27a0a9ff56e67b9c6f374ebf40f7",
+    "crates/render-vulkan/src/material_filtering_tests.rs": "c97ce6d3f4b3c64bcd402685584a1cb3b9c2ed36208a9cd2f24f6fb22d16fbaf",
+    "scripts/queue/checks.json": "c799d680f264a978f4665dabc9529c0b239de0dc189b03771568aa5d7a5b2862",
+    "scripts/queue/material_filtering.py": "413ad1f150edb71bcce5189e8c4fbfda55a9069e1ceac0e6d43c8716214cde7d"
   },
   "module_sources": {
     "clock.time": [
@@ -16160,7 +16163,7 @@
     "scripts/queue/JobProcess.cs": "2cfbb9f381875fc3b7aaa006406aca670bc714a01539b24243917f89c7eeef35",
     "scripts/queue/audio-loopback-wslg.sh": "d78606769327df531007670bef3d81bcf556fb5a1b3e3dfa3aa37e8e217fe846",
     "scripts/queue/audio-loopback.ps1": "b28afe8db87fdeffccd8674877482530db89e3aee2c2e9d4ac8dfe62060cf91a",
-    "scripts/queue/checks.json": "433fd4a72a4f020ead179d3cabe80dedc85f52a84d1a8d215ec48a0fb31c2cf3",
+    "scripts/queue/checks.json": "c799d680f264a978f4665dabc9529c0b239de0dc189b03771568aa5d7a5b2862",
     "scripts/queue/common.ps1": "d23d7a81280981a3752262c3434f2c20ac177408adee04be428cf8fc694b4a35",
     "scripts/queue/docs_navigation.py": "71a51637774a137fb32bcf20bcdacc8725d2485b59bb1f5cb7c6069c809d0589",
     "scripts/queue/mf-animation-ab.ps1": "27d14c357c45d8c3922332950d87ca6b553c84235910691b10e1b26436d46585",
