@@ -467,6 +467,10 @@ struct ProducerFlight {
     _upload: Option<StagingUpload>,
     materials: Option<Arc<MaterialSet>>,
     _material_upload: Option<Buffer>,
+    // Expanded transparency uses logical material rows; resident opaque draws
+    // use physical slots. Both descriptor generations and uploads stay live.
+    _expanded_materials: Option<Arc<MaterialSet>>,
+    _expanded_material_upload: Option<Buffer>,
     _scene_buffers: Option<(resident::Buffers, Option<resident::Buffers>)>,
     _skin_frame: Option<Arc<skinning::SkinFrame>>,
     _skin_pipeline: Option<Arc<skinning::Pipeline>>,
@@ -549,6 +553,10 @@ pub struct FrameWork {
     pub scene_draw_calls: usize,
     pub occluder_draw_calls: usize,
     pub culling_mode: Option<SceneCulling>,
+    /// Material eligibility before frustum/size selection; excluded surfaces
+    /// remain draw candidates but cannot write the position-only depth seed.
+    pub depth_seed_eligible_objects: usize,
+    pub hiz_fallback_reason: Option<&'static str>,
     /// A small diagnostic readback, populated only after submission completion.
     pub culling_stats: Option<CullingStats>,
     #[cfg(feature = "bench")]
@@ -2816,7 +2824,7 @@ impl VulkanRenderer {
         let scene = input.snapshot()?;
         let mut has_surfaces = false;
         let mut has_blend = false;
-        let mut opaque_depth_seed = true;
+        let opaque_depth_seed = scene.items.iter().any(resident::depth_seed_eligible);
         for surface in scene
             .items
             .iter()
@@ -2824,9 +2832,6 @@ impl VulkanRenderer {
         {
             has_surfaces = true;
             has_blend |= surface.alpha_mode == module_engine_core::AlphaMode::Blend;
-            // The position-only depth seed cannot reject alpha cuts or single-sided backfaces.
-            opaque_depth_seed &=
-                surface.alpha_mode == module_engine_core::AlphaMode::Opaque && surface.double_sided;
         }
         let prepared = self.prepared.as_ref().unwrap();
         #[cfg(feature = "bench")]
@@ -3029,7 +3034,7 @@ impl VulkanRenderer {
                     && active_passes().any(Pass::geometry)
                     && active_passes()
                         .filter(|pass| pass.geometry())
-                        .all(Pass::resident_geometry) =>
+                        .all(|pass| pass.resident_geometry() || pass.transparency()) =>
             {
                 match self.gpu_scene.prepare(self, source) {
                     Err(VulkanError::SceneBufferLimit) => None,
@@ -3043,21 +3048,26 @@ impl VulkanRenderer {
         if skin_frame.is_some() && self.skin_pipeline.is_none() {
             self.skin_pipeline = Some(Arc::new(skinning::Pipeline::new(self)?));
         }
-        let cpu_scene =
-            if resident.is_none() && scene.items.iter().any(|item| item.mesh.skin_pose.is_some()) {
-                let mut resolved = scene.clone();
-                for item in &mut resolved.items {
-                    item.mesh.resolve_skin().map_err(VulkanError::Resource)?;
-                }
-                Some(resolved)
-            } else {
-                None
-            };
+        let expanded_transparency = resident.is_some() && active_passes().any(Pass::transparency);
+        let cpu_scene = if (resident.is_none() || expanded_transparency)
+            && scene.items.iter().any(|item| item.mesh.skin_pose.is_some())
+        {
+            let mut resolved = scene.clone();
+            for item in &mut resolved.items {
+                item.mesh.resolve_skin().map_err(VulkanError::Resource)?;
+            }
+            Some(resolved)
+        } else {
+            None
+        };
         let scene = cpu_scene.as_ref().unwrap_or(scene);
         let objects = scene.items.len();
         let wants_indexed =
             self.material_layout.is_some() && active_passes().any(Pass::has_bindless_variant);
-        let indexed = if resident.is_none() && wants_indexed && (!clustered || indexed_lights) {
+        let indexed = if (resident.is_none() || expanded_transparency)
+            && wants_indexed
+            && (!clustered || indexed_lights)
+        {
             self.prepare_materials(scene)?
         } else {
             None
@@ -3067,10 +3077,12 @@ impl VulkanRenderer {
                 "R8.1 could not bind the indexed Forward materials".into(),
             ));
         }
-        let atlas_overflow_fallback = resident.is_none() && wants_indexed && indexed.is_none();
+        let atlas_overflow_fallback =
+            (resident.is_none() || expanded_transparency) && wants_indexed && indexed.is_none();
         let needs_atlas = active_passes().any(|pass| {
             pass.manifest.scene_materials
-                && (indexed.is_none() && resident.is_none() || !pass.has_bindless_variant())
+                && (indexed.is_none() && (resident.is_none() || expanded_transparency)
+                    || !pass.has_bindless_variant())
         });
         let (materials, material_uploads) = indexed.map_or_else(
             || (None, materials::MaterialUploads::default()),
@@ -3129,14 +3141,16 @@ impl VulkanRenderer {
         let no_rects = BTreeMap::new();
         let rects = atlas.as_ref().map_or(&no_rects, |a| &a.atlas.rects);
         let (vertex_bytes, submitted, blend_draws) = match &resident {
-            Some(resident) => (Vec::new(), resident.triangles, Vec::new()),
+            Some(resident) if !expanded_transparency => {
+                (Vec::new(), resident.triangles, Vec::new())
+            }
             #[cfg(feature = "bench")]
             None if meshlet_frame => (
                 Vec::new(),
                 meshlets.unwrap().build_report().source_triangles,
                 Vec::new(),
             ),
-            None => {
+            _ => {
                 let camera = geometry::camera_constants(camera, width, height);
                 geometry::legacy_vertices(scene, rects, [camera[12], camera[13], camera[14]])
             }
@@ -3218,7 +3232,7 @@ impl VulkanRenderer {
         } else {
             None
         };
-        if resident.is_none() && !meshlet_frame {
+        if (resident.is_none() || expanded_transparency) && !meshlet_frame {
             if vertex
                 .as_ref()
                 .is_none_or(|buffer| buffer.size < vertex_bytes.len() as u64)
@@ -3314,6 +3328,28 @@ impl VulkanRenderer {
             #[cfg(feature = "bench")]
             meshlets: meshlets.map(MeshletScene::work),
             culling_mode: scene_culling.as_ref().map(culling::Frame::mode),
+            depth_seed_eligible_objects: scene
+                .items
+                .iter()
+                .filter(|item| resident::depth_seed_eligible(item))
+                .count(),
+            hiz_fallback_reason: scene_culling.as_ref().map_or_else(
+                || {
+                    if self.culling_mode == SceneCulling::Off {
+                        Some("culling_disabled")
+                    } else if temporal_frame.is_some() {
+                        Some("temporal_sample_alignment")
+                    } else if resident
+                        .as_ref()
+                        .is_none_or(|r| r.buffers.culling.is_none())
+                    {
+                        Some("resident_culling_unavailable")
+                    } else {
+                        Some("indirect_or_storage_capacity")
+                    }
+                },
+                culling::Frame::hiz_fallback_reason,
+            ),
             atlas_upload_bytes: if atlas_needs_upload {
                 atlas.as_ref().unwrap().atlas.rgba.len()
             } else {
@@ -3339,6 +3375,13 @@ impl VulkanRenderer {
         frame_work.material_uploaded_images = uploads.image_count();
         frame_work.material_upload_bytes = uploads.bytes;
         let material_upload = uploads.stage(self)?;
+        let expanded_material_upload = if expanded_transparency {
+            frame_work.material_uploaded_images += material_uploads.image_count();
+            frame_work.material_upload_bytes += material_uploads.bytes;
+            material_uploads.stage(self)?
+        } else {
+            None
+        };
         let skin_scope = u32::from(skin_frame.is_some());
         let culling_scope = skin_scope + u32::from(scene_culling.is_some());
         let has_grid = frame_lighting
@@ -3409,6 +3452,9 @@ impl VulkanRenderer {
         }
         if let Some(staging) = &material_upload {
             uploads.record(&self.device, command, staging);
+        }
+        if let Some(staging) = &expanded_material_upload {
+            material_uploads.record(&self.device, command, staging);
         }
         if let Some(environment) = &mut frame_environment {
             environment.record(&self.device, command);
@@ -3600,6 +3646,11 @@ impl VulkanRenderer {
                 key
             };
             let pipeline = &self.pipelines[key.as_ref()];
+            let pass_materials = if expanded_transparency && pass.transparency() {
+                materials.as_ref()
+            } else {
+                bound_materials
+            };
             let compute = pipeline.compute;
             let stage = if compute {
                 vk::PipelineStageFlags::COMPUTE_SHADER
@@ -3973,7 +4024,7 @@ impl VulkanRenderer {
                             bind_point,
                             pipeline.layout,
                             1,
-                            &[bound_materials.unwrap().set],
+                            &[pass_materials.unwrap().set],
                             &[],
                         );
                     }
@@ -4344,6 +4395,8 @@ impl VulkanRenderer {
             _upload: atlas_upload,
             materials: bound_materials.cloned(),
             _material_upload: material_upload,
+            _expanded_materials: expanded_transparency.then(|| materials.clone()).flatten(),
+            _expanded_material_upload: expanded_material_upload,
             _skin_frame: skin_frame,
             _skin_pipeline: self.skin_pipeline.clone(),
             _scene_buffers: resident
@@ -4439,6 +4492,9 @@ impl VulkanRenderer {
                 unreachable!()
             };
             self.gpu_scene.commit(resident, source);
+            if expanded_transparency {
+                self.materials = materials;
+            }
         } else {
             if let SceneInput::Retained(source) = &mut input {
                 // A compatibility draw leaves the resident buffers untouched.

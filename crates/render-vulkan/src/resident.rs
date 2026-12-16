@@ -499,6 +499,15 @@ fn model(row: &mut Instance, item: &RenderItem) {
     }
 }
 
+/// The position-only, uncullled depth seed cannot reproduce alpha rejection or
+/// material back-face rejection. Excluding one item must not disable other seeds.
+pub(super) fn depth_seed_eligible(item: &RenderItem) -> bool {
+    item.material
+        .pbr
+        .as_ref()
+        .is_none_or(|surface| surface.alpha_mode == AlphaMode::Opaque && surface.double_sided)
+}
+
 // Stable within an accepted object group. R1.6 replacements preserve the
 // published order of primitives even when their number changes.
 type Drawable = (u64, usize);
@@ -933,6 +942,7 @@ impl GpuScene {
             row[12] = (triangle_origin + 1).wrapping_sub(mesh.first / 3);
             row[13] = slot as u32;
             row[14] = mesh.bounds;
+            row[15] = u32::from(depth_seed_eligible(item));
             rows.triangles += mesh.count as usize / 3;
             rows.instances[slot] = row;
             rows.colors[slot] = std::array::from_fn(|c| {
