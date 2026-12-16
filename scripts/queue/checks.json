@@ -28,6 +28,12 @@
     "timeout_seconds": 60,
     "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/probe.ps1"]]
   },
+  "stabilize-hiz": {
+    "group": "gpu",
+    "timeout_seconds": 3600,
+    "render": "offscreen",
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/stabilize-hiz.ps1", "-Artifacts", "{artifacts}"]]
+  },
   "docs-navigation": {
     "group": "light",
     "timeout_seconds": 300,
