@@ -18,6 +18,12 @@ MATRIX = ("open-cancel", "recent", "hidden-open", "new", "close", "save-as",
           "apply-cancel", "apply-success", "apply-discard", "apply-failure",
           "open-failure", "write-failure", "picker-cancel")
 BUDGET = 12 * 1024**3
+RESERVE = 12 * 1024**3
+
+
+def headroom():
+    require(shutil.disk_usage(ROOT).free >= RESERVE, "Preserve 12 GiB C reserve for other tasks")
+    require(shutil.disk_usage(Path.cwd().anchor).free >= .8*1024**3, "Preserve 0.8 GiB queue drive reserve")
 
 
 def require(condition, message):
@@ -73,6 +79,7 @@ def validate_material(report):
 
 def captured(editor, project, out, env, *, case=None, material=None,
              expected=True, target=None, capability=None):
+    headroom()
     out.mkdir()
     personal = out/"personal"
     personal.mkdir()
@@ -129,7 +136,8 @@ def main():
     work.mkdir(parents=True)
     logs = work/"logs"
     logs.mkdir()
-    require(shutil.disk_usage(ROOT).free > BUDGET+2*1024**3, "Insufficient C space for isolated 12 GiB budget and reserve")
+    headroom()
+    require(shutil.disk_usage(ROOT).free > BUDGET+RESERVE, "Insufficient C space for isolated 12 GiB budget and 12 GiB reserve")
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
     require(subprocess.run(["git", "merge-base", "--is-ancestor", BASE, commit],cwd=repo).returncode == 0,
             "Verification candidate does not descend from accepted main")
@@ -147,6 +155,7 @@ def main():
         run(["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc",
              "-p", "module-engine-editor", "--features", "verification"], repo, env, logs/"build.log", 3600)
         used = sum(p.stat().st_size for p in ROOT.rglob("*") if p.is_file())
+        headroom()
         require(used <= BUDGET, f"Owned V050 budget exceeded: {used}")
         built = ROOT/"target/x86_64-pc-windows-msvc/release/module-engine-editor.exe"
         editor = full/"ModuleEngine.exe"
