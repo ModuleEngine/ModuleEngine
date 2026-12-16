@@ -18,7 +18,7 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def summarize(result):
+def summarize(result, allow_visual_failure=False):
     """Missing evidence remains inapplicable; no timing threshold is introduced."""
     if result.get("schema") != "visibility-route-v1":
         raise ValueError("unknown result schema")
@@ -33,7 +33,7 @@ def summarize(result):
         samples = record["samples"]
         differences = record.get("different_pixel_samples")
         if (len(samples) != 12 or not isinstance(differences, list) or len(differences) != 12
-                or any(value != 0 for value in differences) or record["different_pixels_from_off"] != 0):
+                or (not allow_visual_failure and (any(value != 0 for value in differences) or record["different_pixels_from_off"] != 0))):
             raise ValueError("missing timing rows or pixel mismatch")
         work = samples[-1]["work"]
         stats = work.get("culling_stats")
@@ -133,7 +133,13 @@ def main():
                 "camera_route_sha256": hashlib.sha256(route_bytes).hexdigest(),
                 "fox_sha256": expected_fox, "free_before": free, "runs": []}
     completed = []
+    visual_failed=False
     for item in config["runs"]:
+        used=sum(p.stat().st_size for p in stage.rglob("*") if p.is_file())
+        reserve=16*1024**3+max(0,10*1024**3-used)
+        available=shutil.disk_usage(stage).free
+        if available<reserve:
+            raise RuntimeError(f"insufficient C: reserve before build: available={available}, required={reserve}")
         label = item["label"]
         if not label.isascii() or not label.isalnum():
             raise ValueError("run label must be ASCII alphanumeric")
@@ -170,12 +176,12 @@ def main():
         if digest(exe) != digest(saved):
             raise RuntimeError("saved EXE mismatch")
         result_dir = run / label / "results"
-        command = [str(saved), str(result_dir), str(fox)]
+        command = [str(saved), str(result_dir), str(fox), str(stage / "images")]
         with (run / label / "execution.log").open("w", encoding="utf-8") as log:
             status = subprocess.run(command, cwd=source, env=env, stdout=log, stderr=subprocess.STDOUT).returncode
         entry.update(exe=str(saved), exe_sha256=digest(saved), command=command, exit_code=status, results=str(result_dir))
         (out / "evidence.json").write_text(json.dumps(evidence, indent=2))
-        if status:
+        if status and not (result_dir / "result.json").exists():
             raise RuntimeError(f"{label} probe failed, exact logs retained at {run / label}")
         refusal = subprocess.run(command, cwd=source, env=env, capture_output=True, text=True)
         (run / label / "existing-output-refusal.log").write_text(refusal.stdout + refusal.stderr)
@@ -183,13 +189,17 @@ def main():
             raise RuntimeError("existing output directory was not rejected before rendering")
         entry["existing_output_refused"] = True
         result = json.loads((result_dir / "result.json").read_text())
+        if status and (status!=1 or result.get("pixels_equal") is not False):
+            raise RuntimeError("nonvisual probe failure; stop invalid execution")
+        visual_failed |= result.get("pixels_equal") is not True
         if digest(fox) != expected_fox:
             raise RuntimeError("actual Fox input changed during run")
         entry.update(adapter=result["adapter"], resolution=result["size"], result_sha256=digest(result_dir / "result.json"))
         (out / "evidence.json").write_text(json.dumps(evidence, indent=2))
         if config.get("expected_adapter") and config["expected_adapter"] not in result["adapter"]:
             raise RuntimeError("actual Vulkan adapter differs from configured expectation")
-        summary = summarize(result)
+        summary = summarize(result, allow_visual_failure=True)
+        summary["visual_passed"]=result.get("pixels_equal") is True
         completed.append(result)
         (out / f"{label}-summary.json").write_text(json.dumps(summary, indent=2))
         used = sum(p.stat().st_size for p in stage.rglob("*") if p.is_file())
@@ -207,8 +217,19 @@ def main():
             raise ValueError("paired output index differs")
         differences = [{"key": key, "before": value, "after": after[key]} for key, value in before.items() if value != after[key]]
         (out / "paired-images.json").write_text(json.dumps({"comparisons": len(before), "differences": differences}, indent=2))
-        if differences:
-            raise ValueError("paired images differ; no visual correctness claim")
+        visual_failed |= bool(differences)
+        def sets(result):
+            values={}
+            for row in result["records"]:
+                key=f"{row['variant']}:{row['sample']['sample_index']}:{row['requested_mode']}"
+                values.setdefault(key,set()).update(row["frame_images"])
+            return values
+        left,right=map(sets,completed)
+        (out / "image-sets.json").write_text(json.dumps({key:{"a":sorted(left[key]),"b":sorted(right[key]),
+            "a_only":sorted(left[key]-right[key]),"b_only":sorted(right[key]-left[key]),
+            "a_stable":len(left[key])==1,"b_stable":len(right[key])==1} for key in left},indent=2))
+    if visual_failed:
+        raise ValueError("visual criterion failed; both valid executions and timing/counters retained")
 
 
 if __name__ == "__main__":

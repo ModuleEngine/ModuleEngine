@@ -25,6 +25,12 @@ retains PNGs, raw RGBA hashes, requested and actual culling modes, candidate/see
 visible counters, draw calls, CPU recording and GPU profile timings. Every measured output is
 compared exactly to Off at the same camera and pose time. Failure retains evidence.
 Completed mode blocks are also flushed to `records.jsonl` before the final report.
+Each measured image and its first Off reference are stored by raw RGBA identity in
+a shared content-addressed PNG archive on the isolated stage. Per-frame indices and
+PNG checksums retain transient differences without writing duplicate images. The
+archive has a 3 GiB cap. A visual failure retains timings/counters and permits the
+second valid execution; the combined result still fails. Execution/IO failures stop
+the route. Per-view image sets distinguish A/A, B/B and A/B differences.
 The output directory must not already exist.
 
 This is a synchronous renderer diagnostic at 1920×1080. It does not measure a
