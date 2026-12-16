@@ -1,7 +1,7 @@
 //! Offscreen GPU correctness probe; timings here are not Player performance evidence.
 use module_engine_core::{
     AlphaMode, Camera, Frame, Material, Mesh, MetallicRoughness, RenderItem, RenderOverrides,
-    SceneSnapshot, SceneUpdate, Transform,
+    SceneChange, SceneChangeKind, SceneSnapshot, SceneUpdate, Transform,
 };
 use module_engine_vulkan::{
     RenderPath, ResidentScene, SceneCulling, SceneInput, VulkanRenderer, default_graph,
@@ -51,7 +51,7 @@ fn fixture(case: &str) -> SceneSnapshot {
             "one-sided" => material.double_sided = false,
             "mask" => material.alpha_mode = AlphaMode::Mask,
             "blend" | "blend-overlap" => material.alpha_mode = AlphaMode::Blend,
-            "opaque" => {}
+            "opaque" | "low-wall" | "thin-wall" => {}
             "excluded-only" => {
                 material.alpha_mode = AlphaMode::Blend;
                 items.remove(0);
@@ -99,6 +99,17 @@ fn fixture(case: &str) -> SceneSnapshot {
             item.material.pbr.as_mut().unwrap().double_sided = false;
         }
     }
+    if case == "low-wall" {
+        items[0].model = Transform {
+            translation: [-1.5, -1.6, 1.],
+            scale: [1.5, 0.4, 0.05],
+            ..Default::default()
+        }
+        .matrix();
+    }
+    if case == "thin-wall" {
+        items[0].model[2][2] = 0.00001;
+    }
     SceneSnapshot {
         items,
         ..Default::default()
@@ -141,6 +152,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "excluded-only",
             "blend-overlap",
             "no-seed",
+            "low-wall",
+            "thin-wall",
         ] {
             let snapshot = fixture(case);
             let dir = out.join(format!("{path:?}-{case}"));
@@ -214,6 +227,104 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 images[0], reference.rgba,
                 "expanded compatibility pixels {case}"
             );
+        }
+    }
+    // Reuse one scene and its physical slots. Material edits must refresh the
+    // seed bit; moved/removed seeds must not leave stale depth. Inserting after
+    // removal also separates physical material slots from logical draw order.
+    for path in [RenderPath::Forward, RenderPath::Deferred] {
+        let mut source = ResidentScene::default();
+        let initial = fixture("blend-overlap");
+        let wall = initial.items[0].clone();
+        source.apply(SceneUpdate::Reset {
+            revision: 0,
+            snapshot: initial,
+        })?;
+        let camera = Camera {
+            yaw: 0.,
+            pitch: 0.,
+            distance: 10.,
+            target: [0.; 3],
+        };
+        for (revision, phase) in ["initial", "move", "mask", "restore", "remove", "insert"]
+            .into_iter()
+            .enumerate()
+        {
+            if revision > 0 {
+                let mut changed = wall.clone();
+                let kind = match phase {
+                    "move" => {
+                        changed.model[0][3] = -100.;
+                        SceneChangeKind::Edited {
+                            moved: true,
+                            mesh_changed: false,
+                            material_changed: false,
+                        }
+                    }
+                    "mask" => {
+                        changed.material.pbr.as_mut().unwrap().alpha_mode = AlphaMode::Mask;
+                        changed.material.base_color[3] = 0.;
+                        SceneChangeKind::Edited {
+                            moved: true,
+                            mesh_changed: false,
+                            material_changed: true,
+                        }
+                    }
+                    "restore" => SceneChangeKind::Edited {
+                        moved: false,
+                        mesh_changed: false,
+                        material_changed: true,
+                    },
+                    "remove" => SceneChangeKind::Removed,
+                    "insert" => {
+                        changed.id = 201;
+                        SceneChangeKind::Spawned
+                    }
+                    _ => unreachable!(),
+                };
+                source.apply(SceneUpdate::Delta {
+                    base: revision as u64 - 1,
+                    revision: revision as u64,
+                    time: 0.,
+                    lights: &[],
+                    environment: None,
+                    changes: &[SceneChange {
+                        id: changed.id,
+                        kind,
+                        items: if phase == "remove" {
+                            &[]
+                        } else {
+                            std::slice::from_ref(&changed)
+                        },
+                    }],
+                })?;
+            }
+            renderer.set_scene_culling(SceneCulling::HiZ);
+            let actual = renderer.render_scene(
+                SceneInput::Retained(&mut source),
+                camera,
+                640,
+                480,
+                &default_graph(path),
+                &BTreeMap::new(),
+                &RenderOverrides::default(),
+            )?;
+            let work = renderer.last_frame_work().unwrap();
+            let expected = renderer.render_scene(
+                SceneInput::Snapshot(source.snapshot()?),
+                camera,
+                640,
+                480,
+                &default_graph(path),
+                &BTreeMap::new(),
+                &RenderOverrides::default(),
+            )?;
+            let dir = out.join(format!("{path:?}-delta-{phase}"));
+            fs::create_dir_all(&dir)?;
+            save(&dir.join("HiZ.png"), &actual)?;
+            save(&dir.join("expanded.png"), &expected)?;
+            assert_eq!(actual.rgba, expected.rgba, "{path:?} delta {phase}");
+            report.push(json!({"path":format!("{path:?}"),"case":format!("delta-{phase}"),"requested":SceneCulling::HiZ,"work":work}));
         }
     }
     fs::write(
