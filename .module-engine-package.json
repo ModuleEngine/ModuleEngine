@@ -452,7 +452,7 @@
     "crates/vendor/rfd/src/message_dialog.rs": "b62cccfa36fa93fa74a4395f753589c7b80eea0d0fd0e5ac56b1e7114a4bb804",
     "crates/vendor/rfd/src/oneshot.rs": "f67e6ad78652d8edb0596975196bcd0293986a83cabed2420b11c39f92195cd9",
     "engine-sdk.json": "4bd64f5cc1a61f4528836c46f1c2fca9864e27a0a9ff56e67b9c6f374ebf40f7",
-    "crates/render-vulkan/src/material_filtering_tests.rs": "3edc25f561f402eea1d9375980ef71a8439c63380b2a0bff7d26b92b33f82da3",
+    "crates/render-vulkan/src/material_filtering_tests.rs": "e319ce36419fbfd45dfe2d7cf1e1a6cf664b693f0e5781091f728c32a33ac473",
     "scripts/queue/checks.json": "c799d680f264a978f4665dabc9529c0b239de0dc189b03771568aa5d7a5b2862",
     "scripts/queue/material_filtering.py": "7ba16c2a3616c93121fcda36063ba7d0b4d521d5f68e9a069539dd38d78805a9",
     "scripts/verification.json": "7147696a0b956b344f06999b11a91c5f8ed6d6858afee5fd98e5a02611467495",
