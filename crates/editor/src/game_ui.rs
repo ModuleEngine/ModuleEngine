@@ -16,6 +16,43 @@ use crate::{
 use eframe::egui::{self, Color32, Vec2};
 pub use hierarchy_ui::{HierarchyAction, SceneMenuAction};
 use module_engine_core::*;
+#[cfg(feature = "verification")]
+impl GameWorkbench {
+    pub(super) fn diagnostic_pending(&mut self, document: &GraphDocument, kind: &str) {
+        let game = document.game.as_ref().unwrap();
+        if kind == "inspector" {
+            let objects = game.resolve_scene(&game.entry_scene).unwrap();
+            let object = objects.first().expect("Fixture object");
+            let base = object.components.clone();
+            self.inspector_drafts.activate(
+                (game.entry_scene.clone(), object.id),
+                base,
+                BTreeMap::new(),
+                "{}".into(),
+                &mut self.component_drafts,
+                &mut self.advanced,
+            );
+            let key = self.component_drafts.keys().next().unwrap().clone();
+            self.component_drafts.get_mut(&key).unwrap()["v050_pending"] = serde_json::json!(0.731);
+            assert!(self.has_inspector_drafts());
+        } else {
+            self.graph_base = Some(game.execution.clone());
+            let mut graph = game.execution.clone();
+            graph
+                .stages
+                .first_mut()
+                .unwrap()
+                .name
+                .push_str(" pending V050");
+            self.graph_draft = Some(graph);
+            assert!(self.has_graph_draft());
+        }
+    }
+    pub(super) fn diagnostic_pending_snapshot(&self) -> Value {
+        serde_json::json!({"inspector":self.inspector_drafts.diagnostic_snapshot(&self.component_drafts,&self.advanced),"graph":self.graph_draft,"base":self.graph_base,"text":self.graph_text,"text_dirty":self.graph_text_dirty})
+    }
+}
+
 #[cfg(test)]
 use module_engine_editor_composition::arpg::{ArpgInput, ExecutionGraphExt, GameInputExt};
 #[cfg(test)]
@@ -8357,42 +8394,5 @@ pub fn update(ctx: &mut ScriptContext) {
                 .bindings
                 .is_empty()
         );
-    }
-}
-
-#[cfg(feature = "verification")]
-impl GameWorkbench {
-    pub(super) fn diagnostic_pending(&mut self, document: &GraphDocument, kind: &str) {
-        let game = document.game.as_ref().unwrap();
-        if kind == "inspector" {
-            let objects = game.resolve_scene(&game.entry_scene).unwrap();
-            let object = objects.first().expect("Fixture object");
-            let base = object.components.clone();
-            self.inspector_drafts.activate(
-                (game.entry_scene.clone(), object.id),
-                base,
-                BTreeMap::new(),
-                "{}".into(),
-                &mut self.component_drafts,
-                &mut self.advanced,
-            );
-            let key = self.component_drafts.keys().next().unwrap().clone();
-            self.component_drafts.get_mut(&key).unwrap()["v050_pending"] = serde_json::json!(0.731);
-            assert!(self.has_inspector_drafts());
-        } else {
-            self.graph_base = Some(game.execution.clone());
-            let mut graph = game.execution.clone();
-            graph
-                .stages
-                .first_mut()
-                .unwrap()
-                .name
-                .push_str(" pending V050");
-            self.graph_draft = Some(graph);
-            assert!(self.has_graph_draft());
-        }
-    }
-    pub(super) fn diagnostic_pending_snapshot(&self) -> Value {
-        serde_json::json!({"inspector":self.inspector_drafts.diagnostic_snapshot(&self.component_drafts,&self.advanced),"graph":self.graph_draft,"base":self.graph_base,"text":self.graph_text,"text_dirty":self.graph_text_dirty})
     }
 }

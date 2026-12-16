@@ -203,10 +203,13 @@ def main():
     for label in ("Audio playback service","ARPG player input","ARPG sound events","ARPG host integration"):
         cases.append(captured(editor,full/"v050-arpg.json",work/("discovery-"+label.replace(" ","-")),env,
                               case="discovery",capability=label))
+    cases.append(captured(team/"ModuleEngine.exe",team/"project.json",work/"discovery-Team",env,case="discovery",expected=False))
     for row in cases:
         discovery=row["report"].get("discovery")
         if not discovery: continue
         require(discovery["internal_inventory_is_not_author_visibility"] is True,"Ambiguous visibility claim")
+        labels={item["record"]["metadata"]["label"] for item in discovery["records"]}
+        require(labels=={"Audio playback service","ARPG player input","ARPG sound events","ARPG host integration"},"Incomplete discovery inventory (not a visibility claim)")
         cues=discovery["audio_cues"]
         audio=[r for r in discovery["requests"] if r["id"]=="audio.wav"]
         if row["directory"].endswith("discovery-no-ARPG"):
@@ -220,7 +223,6 @@ def main():
                 require(config["cues"][cue["event"]]==cue["cue_path"] and cue["cue_path"] in audio[0]["asset_references"],"Cue/resource request mismatch")
         if not discovery["author_can_open_overview"]:
             require(discovery["denied_overview_attempt"]=="Engine editor unavailable in this distribution","Team access not exercised")
-    cases.append(captured(team/"ModuleEngine.exe",team/"project.json",work/"discovery-Team",env,case="discovery",expected=False))
     write(work/"result.json",{"schema_version":1,"base":BASE,"commit":commit,"editor_sha256":digest(editor),
           "cases":cases,"limitations":["Controlled callbacks, not OS picker selection", "No unfamiliar participant",
           "No performance or physical audio measurement", "Explicit Team Custom Deny; no permission escalation"]})
