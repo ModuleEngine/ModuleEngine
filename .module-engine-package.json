@@ -464,7 +464,7 @@
     "docs/ru/evidence/v050-practical/README.md": "6f08703ce7713c75dcc579e1eb89ce6e0d5ea1686910feb1480dacf522b121f0",
     "scripts/test_v050_practical.py": "cf20838c95a2ec0de0154388b36f0d63b3c936b209bd5360f3538d492a3982a7",
     "scripts/queue/v050_startup.py": "6708b945c112e705afc2a665bbd69b0d2667dd8e197d4d09e63608333fbcec10",
-    "scripts/queue/v050_workflow_followup.py": "4fac37949b43ecea3fb3ad85057c28705c65fbf34396f6ce242983d2491262e6",
+    "scripts/queue/v050_workflow_followup.py": "89d20457857cf21bd9faeec48bb5786a986b75cc7bada0b22406d58f7dc9d126",
     "scripts/test_v050_workflow_followup.py": "80290f6bb953302fbffcbd97f4b6ded0f1cb16c44bf260b5916b8029be52464e"
   },
   "module_sources": {

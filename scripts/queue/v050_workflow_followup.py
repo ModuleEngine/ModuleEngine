@@ -86,9 +86,9 @@ def windows(out):
       'hidden-inspector-cancel','hidden-inspector-recent','hidden-inspector-failure','hidden-gameplay-cancel',
       'hidden-gameplay-recent','hidden-gameplay-failure','hidden-tool-cancel','hidden-tool-recent','hidden-tool-failure',
       'picker-cancel','open-failure','save-failure')
-    for profile in ('full','team'):
-        project=Path(p['projects'][profile]);target=Path(p['projects']['team' if profile=='full' else 'full'])
-        for case in scenarios:
+    for case in scenarios:
+        for profile in ('full','team'):
+            project=Path(p['projects'][profile]);target=Path(p['projects']['team' if profile=='full' else 'full'])
             rows.append(v.captured(editor,project,root/(profile+'-'+case),os.environ,case=case,target=target,
                      expected=(profile!='full') if case in ('open-other','recent-other') else profile=='full'))
             v.write(root/'result.json',dict(provenance=p,cases=rows))
