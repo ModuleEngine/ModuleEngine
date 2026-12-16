@@ -366,7 +366,7 @@
     "crates/render-vulkan/src/staging.rs": "3ae4ce9c49e625154a1f97318e87c9360cdeb01caa36ed28ba3bc8edc5ed2e3e",
     "crates/render-vulkan/src/stock_plan_tests.rs": "9370d815d1e211af6482c5a0d00e17bae1096064afbe66b64836bf666e626f4a",
     "crates/render-vulkan/src/temporal.rs": "65b416ec1fb7973ac6d803cf87f00ec2fc3590a32f9548fed0567fd5f2ce7657",
-    "crates/render-vulkan/src/temporal_probe.rs": "e0ca163dee15dddfd4a9e9c499570af595763ca302a3c9c3c06b4d3f43c70581",
+    "crates/render-vulkan/src/temporal_probe.rs": "fc11c88e425881a660686c721407b3659ba8822b740dd42373ac41bfec0889d7",
     "crates/render-vulkan/src/transfer.rs": "9d98264bc1f7f4400d4a013f6bd98bba6be8798ae79acbcd2a5c2079b270737e",
     "crates/render-vulkan/src/vulkan.rs": "79190783777d9e4b8d8d305aeb17a0b713dee196480b00cfd4939fd5585ef157",
     "crates/render-vulkan/src/window_diagnostic.rs": "bd0bd3cd7bd8b2516dafb4c4640446fa2de4cf50454a19f380b0dc3db52701d1",
