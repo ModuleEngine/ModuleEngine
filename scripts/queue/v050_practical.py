@@ -141,7 +141,7 @@ def _captured(editor, project, out, env, *, case=None, material=None,
 def captured(editor, project, out, env, **kwargs):
     try:
         return _captured(editor,project,out,env,**kwargs)
-    except (PermissionError, KeyboardInterrupt):
+    except (PermissionError, KeyboardInterrupt, subprocess.TimeoutExpired):
         raise
     except Exception as error:
         # The native child has already exited, or run() timed it out. Keep the
