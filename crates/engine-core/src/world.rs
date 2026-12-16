@@ -255,55 +255,6 @@ pub fn texture_downsample_rgba8(
     Some(output)
 }
 
-#[cfg(test)]
-mod texture_mip_tests {
-    use super::*;
-    #[test]
-    fn semantic_texture_mip_preserves_alpha_weight_and_opaque_control() {
-        let pixels = [
-            [255, 0, 0, 255],
-            [0, 0, 255, 0],
-            [255, 0, 0, 255],
-            [0, 255, 0, 128],
-        ]
-        .concat();
-        assert_eq!(
-            texture_downsample_rgba8(&pixels, 2, 2, TextureEncoding::Srgb).unwrap(),
-            [231, 124, 0, 160]
-        );
-        assert_eq!(
-            texture_downsample_rgba8(&pixels, 2, 2, TextureEncoding::SrgbOpaque).unwrap(),
-            [188, 137, 137, 255]
-        );
-    }
-    #[test]
-    fn semantic_texture_mip_normalizes_directions_and_covers_odd_extents() {
-        let pixels = [
-            [242, 128, 184, 255],
-            [242, 128, 184, 255],
-            [242, 128, 184, 255],
-            [13, 128, 184, 255],
-        ]
-        .concat();
-        assert_eq!(
-            texture_downsample_rgba8(&pixels, 2, 2, TextureEncoding::Normal).unwrap(),
-            [219, 128, 217, 255]
-        );
-        assert_eq!(
-            texture_downsample_rgba8(
-                &[0, 0, 0, 0, 127, 127, 127, 127, 255, 255, 255, 255],
-                3,
-                1,
-                TextureEncoding::Linear
-            )
-            .unwrap(),
-            [127; 4]
-        );
-        assert!(texture_downsample_rgba8(&[], 0, 1, TextureEncoding::Linear).is_none());
-        assert!(texture_downsample_rgba8(&[0; 3], 1, 1, TextureEncoding::Linear).is_none());
-    }
-}
-
 /// A legacy base-color material or a metallic/roughness surface. Factors are linear.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Material {
@@ -3285,5 +3236,50 @@ mod tests {
             Transform::default()
         );
         assert_eq!(objects.snapshot(), ecs.snapshot());
+    }
+
+    #[test]
+    fn semantic_texture_mip_preserves_alpha_weight_and_opaque_control() {
+        let pixels = [
+            [255, 0, 0, 255],
+            [0, 0, 255, 0],
+            [255, 0, 0, 255],
+            [0, 255, 0, 128],
+        ]
+        .concat();
+        assert_eq!(
+            texture_downsample_rgba8(&pixels, 2, 2, TextureEncoding::Srgb).unwrap(),
+            [231, 124, 0, 160]
+        );
+        assert_eq!(
+            texture_downsample_rgba8(&pixels, 2, 2, TextureEncoding::SrgbOpaque).unwrap(),
+            [188, 137, 137, 255]
+        );
+    }
+    #[test]
+    fn semantic_texture_mip_normalizes_directions_and_covers_odd_extents() {
+        let pixels = [
+            [242, 128, 184, 255],
+            [242, 128, 184, 255],
+            [242, 128, 184, 255],
+            [13, 128, 184, 255],
+        ]
+        .concat();
+        assert_eq!(
+            texture_downsample_rgba8(&pixels, 2, 2, TextureEncoding::Normal).unwrap(),
+            [219, 128, 217, 255]
+        );
+        assert_eq!(
+            texture_downsample_rgba8(
+                &[0, 0, 0, 0, 127, 127, 127, 127, 255, 255, 255, 255],
+                3,
+                1,
+                TextureEncoding::Linear
+            )
+            .unwrap(),
+            [127; 4]
+        );
+        assert!(texture_downsample_rgba8(&[], 0, 1, TextureEncoding::Linear).is_none());
+        assert!(texture_downsample_rgba8(&[0; 3], 1, 1, TextureEncoding::Linear).is_none());
     }
 }
