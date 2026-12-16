@@ -97,7 +97,13 @@ fn draw(
         )
         .unwrap();
     let work = renderer.last_frame_work().unwrap();
-    assert_eq!(work.resident_scene, route == "resident");
+    let blend = scene.items.iter().any(|item| {
+        item.material
+            .pbr
+            .as_ref()
+            .is_some_and(|p| p.alpha_mode == module_engine_core::AlphaMode::Blend)
+    });
+    assert_eq!(work.resident_scene, route == "resident" && !blend);
     if route == "atlas" {
         assert_eq!(work.material_images, 0);
     } else {
