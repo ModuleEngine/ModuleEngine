@@ -351,7 +351,7 @@
     "crates/render-vulkan/src/graph_record.rs": "6cfc620f30c4962c32a1c3842ffe996a43e733d56fae1c7011a1faeb8af51085",
     "crates/render-vulkan/src/lib.rs": "4374f62460565108eb16e8b3905707a18ba248af18d35edcc8ca1f80c8023040",
     "crates/render-vulkan/src/lighting.rs": "147c2fa265b934c5b1c8be2ab25145ad1e0f8e812e3587bda9288e0574439197",
-    "crates/render-vulkan/src/materials.rs": "8f7d242aebdfb8a152c5ff446752680d150d40796b0a1fc0486fe4b402b10b15",
+    "crates/render-vulkan/src/materials.rs": "c61a940ce268623e7a0caf9414a9c5ff303869eb56ab6a5118fe7ddb7f20fb6e",
     "crates/render-vulkan/src/memory.rs": "aa80895b5573c4351977cedd54c41058ae60ea5a67068ee2ce5df4a86461a29e",
     "crates/render-vulkan/src/meshlet_probe.hlsl": "bf701ccc4c9a439dcef1f0fdd08c3309b5022e0cba81e1c60f5e97195fcfcee3",
     "crates/render-vulkan/src/meshlet_probe.rs": "4cb5739df95bb875563c9deae47c33ca23e04291f73a5ab72154f681fd7d334e",
@@ -452,9 +452,10 @@
     "crates/vendor/rfd/src/message_dialog.rs": "b62cccfa36fa93fa74a4395f753589c7b80eea0d0fd0e5ac56b1e7114a4bb804",
     "crates/vendor/rfd/src/oneshot.rs": "f67e6ad78652d8edb0596975196bcd0293986a83cabed2420b11c39f92195cd9",
     "engine-sdk.json": "4bd64f5cc1a61f4528836c46f1c2fca9864e27a0a9ff56e67b9c6f374ebf40f7",
-    "crates/render-vulkan/src/material_filtering_tests.rs": "c97ce6d3f4b3c64bcd402685584a1cb3b9c2ed36208a9cd2f24f6fb22d16fbaf",
+    "crates/render-vulkan/src/material_filtering_tests.rs": "9326500e5e040910e14b7b989c5345c0770f3e576dd7baee714c1f808f968216",
     "scripts/queue/checks.json": "c799d680f264a978f4665dabc9529c0b239de0dc189b03771568aa5d7a5b2862",
-    "scripts/queue/material_filtering.py": "413ad1f150edb71bcce5189e8c4fbfda55a9069e1ceac0e6d43c8716214cde7d"
+    "scripts/queue/material_filtering.py": "465cbf5b294950490532dde604b91d6d16df9dd3201bb1351b8c8f38b6145e15",
+    "scripts/verification.json": "7147696a0b956b344f06999b11a91c5f8ed6d6858afee5fd98e5a02611467495"
   },
   "module_sources": {
     "clock.time": [
@@ -16222,7 +16223,7 @@
     "scripts/test_third_party_licenses.py": "b8816f0abd765624058129d7c0dbe3d0ec392835e44f9d378a0f72a081da6c93",
     "scripts/test_verify.py": "8d48f5686f8191ed1d9266357afad0faf396f2b69de5d376899b20a080387724",
     "scripts/third_party_licenses.py": "c8e8dd370de0710525f7482cab5a253bb7048f2a0151bf48233c2bcc468fa7df",
-    "scripts/verification.json": "4e9a45a40acc647f8f83b4c08ea8be78b6456ad844687fdc8de567fd5dcdb424",
+    "scripts/verification.json": "7147696a0b956b344f06999b11a91c5f8ed6d6858afee5fd98e5a02611467495",
     "scripts/verify-animation-load.ps1": "0f6206e9f037c8a246c789e56570e2c8c12b2831f2c38de9ae15712b6799a779",
     "scripts/verify-export-reproducibility.ps1": "bfe933be6c7d703f126ffede83ccfbb8d650b6595329ca51524f9e91b4cd15da",
     "scripts/verify-post-effect.ps1": "5721044350afb95241f59843063150428341b8140c2a03931c93d9a97ef55b9e",

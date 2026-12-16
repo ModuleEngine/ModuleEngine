@@ -667,6 +667,13 @@ impl VulkanRenderer {
             .tiling(vk::ImageTiling::OPTIMAL)
             .usage(usage)
             .initial_layout(vk::ImageLayout::UNDEFINED);
+        #[cfg(test)]
+        if std::env::var_os("ME_MATERIAL_FILTERING_OUT").is_some() {
+            eprintln!(
+                "MATERIAL_FILTERING_GPU_IMAGE format={format:?} extent={width}x{height} mip_levels={} blocks={blocks:?}",
+                mip_count(width, height)
+            );
+        }
         let image = self.allocate_image(&info, vk::ImageAspectFlags::COLOR)?;
         Ok(MaterialTexture {
             image,
