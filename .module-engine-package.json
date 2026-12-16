@@ -453,17 +453,19 @@
     "crates/vendor/rfd/src/oneshot.rs": "f67e6ad78652d8edb0596975196bcd0293986a83cabed2420b11c39f92195cd9",
     "engine-sdk.json": "4bd64f5cc1a61f4528836c46f1c2fca9864e27a0a9ff56e67b9c6f374ebf40f7",
     "crates/render-vulkan/src/material_filtering_tests.rs": "844c9cb952551c7da98bbfada8f2ceee5f46b485c4e7fa643e2b4c9af23421e6",
-    "scripts/queue/checks.json": "c0e0e6567574059a23310485d0e698d268d6b79b3e10568f694f6991bc1fe85a",
+    "scripts/queue/checks.json": "6680845b56ee4e9349a0e6d4395065ae3db86957ef49071642f4b28d5dbe3779",
     "scripts/queue/material_filtering.py": "7ba16c2a3616c93121fcda36063ba7d0b4d521d5f68e9a069539dd38d78805a9",
     "scripts/verification.json": "e6d2c4b1c2d4f7fd08ce7efeb6f9cb4492d123d2feef1a02c2cb58d9b4401778",
     "docs/content.md": "1ea5b04899f34e1481fd94010f86f4a7485b6a019bb275d8d51b224bde69d3bf",
     "docs/ru/content.md": "226d24e4507b5d908dc18d7ccb523fbd805f721b99cb293d2297082c7ab85496",
     "crates/editor/src/v050_capture.rs": "353947abdf6c4e7b27c6a40d8632d5517843ebc70ae5ee25c22c79f9da803138",
-    "scripts/queue/v050_practical.py": "46fead31e3cb703f97b4fb0a90856543f2bf5ad067d058195bfc660502744f1a",
-    "docs/evidence/v050-practical/README.md": "07750af8330da961603cbd170d15b41fb5fac0f79ba35f2f71f73dcfe393ff93",
-    "docs/ru/evidence/v050-practical/README.md": "7d5b4b5a409a2ef76a52733c007c79116b5db4c238938fb04433d09887e8e5ae",
+    "scripts/queue/v050_practical.py": "23412d3ce9fa7a128bd4534398d9516fc3677dd5ba1fdaf3bf43b3f2d764c0dc",
+    "docs/evidence/v050-practical/README.md": "7924b4cf68309ab1f71d53c50b0f85566b69038c115974644ef6b461b66ec71e",
+    "docs/ru/evidence/v050-practical/README.md": "6f08703ce7713c75dcc579e1eb89ce6e0d5ea1686910feb1480dacf522b121f0",
     "scripts/test_v050_practical.py": "cf20838c95a2ec0de0154388b36f0d63b3c936b209bd5360f3538d492a3982a7",
-    "scripts/queue/v050_startup.py": "6708b945c112e705afc2a665bbd69b0d2667dd8e197d4d09e63608333fbcec10"
+    "scripts/queue/v050_startup.py": "6708b945c112e705afc2a665bbd69b0d2667dd8e197d4d09e63608333fbcec10",
+    "scripts/queue/v050_workflow_followup.py": "4fac37949b43ecea3fb3ad85057c28705c65fbf34396f6ce242983d2491262e6",
+    "scripts/test_v050_workflow_followup.py": "80290f6bb953302fbffcbd97f4b6ded0f1cb16c44bf260b5916b8029be52464e"
   },
   "module_sources": {
     "clock.time": [
