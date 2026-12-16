@@ -286,6 +286,7 @@ module-engine-physics-rapier = [
 module-engine-player = [
     "build.rs",
     "examples/gpu_presentation_check.rs",
+    "src/benchmark_replay.rs",
     "src/capabilities.rs",
     "src/composition.rs",
     "src/gpu_presentation.rs",

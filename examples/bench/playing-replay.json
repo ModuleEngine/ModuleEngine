@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "entity": 1,
+  "segments": [
+    {"ticks": 179},
+    {"ticks": 60, "values": {"movement": [1, 0]}},
+    {"ticks": 1, "values": {"movement": [0, -1]}, "actions": ["attack"], "action_values": {"aim_world": [0, 0, 0]}},
+    {"ticks": 44, "values": {"movement": [0, -1]}},
+    {"ticks": 1, "values": {"movement": [-1, 0]}, "actions": ["interact"]},
+    {"ticks": 44, "values": {"movement": [-1, 0]}},
+    {"ticks": 1, "values": {"movement": [0, 1]}, "actions": ["attack"], "action_values": {"aim_world": [0, 0, 0]}},
+    {"ticks": 44, "values": {"movement": [0, 1]}},
+    {"ticks": 1, "values": {"movement": [1, 0]}, "actions": ["interact"]},
+    {"ticks": 44, "values": {"movement": [1, 0]}},
+    {"ticks": 1, "actions": ["attack"], "action_values": {"aim_world": [0, 0, 0]}},
+    {"ticks": 60, "values": {"movement": [-1, 0]}},
+    {"ticks": 3120}
+  ]
+}

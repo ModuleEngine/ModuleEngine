@@ -248,7 +248,7 @@ def summarize_scene(scene, raw):
         player_valid = (
             raw.get("complete") is True and raw.get("timing_data_valid") is True
             and raw.get("physical_resolution_met") is True and raw.get("error_frames") == 0
-            and raw.get("user_input_frames") == 0 and bool(statuses)
+            and raw.get("user_input_frames") == 0 and "input_replay" not in raw and bool(statuses)
             and set(statuses) == {"Playing"}
             and all(value is not False for value in raw.get("window_visible_samples", []))
             and (scene != "S2" or raw.get("shipping_twenty_enemy_load_met") is True)

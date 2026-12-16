@@ -9,6 +9,15 @@ import bench
 
 
 class CargoArtifactTest(unittest.TestCase):
+    def test_fixed_tick_recording_is_not_idle_player_evidence(self):
+        raw = dict(complete=True, timing_data_valid=True, physical_resolution_met=True,
+                   user_input_frames=0, error_frames=0, game_status_samples=["Playing"],
+                   shipping_twenty_enemy_load_met=True)
+        for scene in ("S1", "S2"):
+            self.assertEqual(bench.summarize_scene(scene, raw)[0], "complete")
+            moving = dict(raw, input_replay={"complete_prefix": True})
+            self.assertEqual(bench.summarize_scene(scene, moving)[0], "incomplete")
+
     def test_compare_builds_each_side_in_its_own_target_and_rejects_foreign_artifacts(self):
         host = "x86_64-pc-windows-msvc"
         with tempfile.TemporaryDirectory() as folder:
