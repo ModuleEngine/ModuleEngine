@@ -156,6 +156,27 @@ class LiveRoadmapTest(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertNotIn(roadmap_map.PLACEHOLDER, page)
 
+    def test_both_maps_show_the_same_bilingual_product_overview(self):
+        en, ru = live()
+        expected = roadmap_map.with_product_overview("<body>", en, ru)
+        section = expected.removeprefix("<body>\n")
+        self.assertIn('<details lang="ru" open>', section)
+        self.assertIn('<details lang="en">', section)
+        self.assertEqual(section.count("<li>"), 8)
+        for builder in (roadmap_map.build, roadmap_map.build_world):
+            with self.subTest(builder=builder.__name__):
+                page, errors, _warnings = builder(ROOT)
+                self.assertEqual(errors, [])
+                self.assertEqual(page.count(section), 1)
+
+    def test_product_overview_escapes_markup_and_requires_both_languages(self):
+        source = "<!-- roadmap-overview -->\n" + "- <example>\n" * 4 + "<!-- /roadmap-overview -->"
+        rendered = roadmap_map.with_product_overview("<body>", source, source)
+        self.assertIn("&lt;example&gt;", rendered)
+        self.assertNotIn("<example>", rendered)
+        with self.assertRaisesRegex(ValueError, "both languages"):
+            roadmap_map.with_product_overview("<body>", source, "")
+
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is needed to run the page model")
 class PageModelTest(unittest.TestCase):
