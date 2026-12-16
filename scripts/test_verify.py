@@ -108,7 +108,7 @@ class RegistryTests(Fixture):
         render = verify.plan(self.data, self.steps, "render")["steps"]
         self.assertEqual([s["id"] for s in render if s.get("ignored")], ["r23-host-vulkan"])
         self.assertEqual({s["id"] for s in ignored if s.get("excluded")}, {
-            "fixture-emitter", "catchup-diagnostic", "g1-team-palette", "audio-loopback", "native-dialogs",
+            "taa-cost-diagnostic", "fixture-emitter", "catchup-diagnostic", "g1-team-palette", "audio-loopback", "native-dialogs",
             "render-settings-history",
             "native-window-icons", "native-window-z-order", "native-window-acquire-recovery",
             "r12-player-stable-id-ipc",

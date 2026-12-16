@@ -1,4 +1,5 @@
 use super::*;
+use crate::RenderPath;
 use module_engine_core::{RenderItem, SceneUpdate, identity_matrix};
 use serde_json::json;
 use std::{hint::black_box, time::Instant};
@@ -78,6 +79,7 @@ fn taa_cost_probe() {
                 for culling in [SceneCulling::Off, SceneCulling::Frustum, SceneCulling::HiZ] {
                     let mut renderer = VulkanRenderer::new().unwrap();
                     renderer.set_detailed_stats(true);
+                    renderer.set_culling_stats(true);
                     renderer.set_frame_profiling(true);
                     renderer.set_scene_culling(culling);
                     let mut retained = resident::ResidentScene::default();
