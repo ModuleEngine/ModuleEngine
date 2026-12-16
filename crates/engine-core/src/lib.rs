@@ -156,3 +156,6 @@ pub use world::{
     WorldRenderChanges, identity_matrix, matrix_from_rows, matrix_to_rows, multiply_matrices,
     texture_block_mip_bytes, texture_mip_extents, transform_point,
 };
+
+mod texture_mips;
+pub use texture_mips::texture_downsample_rgba8;

@@ -47,6 +47,17 @@ if digest != hashlib.sha256(source.read_bytes()).hexdigest():
     raise RuntimeError('Executable copy differs')
 run = [str(saved), 'material_filtering_', '--ignored', '--nocapture', '--test-threads=1']
 print(json.dumps({'test_command': run, 'test_exe_sha256': digest}), flush=True)
+for package, name, features in [
+        ('module-engine-core', 'semantic_texture_mip', []),
+        ('module-engine-content', 'mips', ['--features', 'texture-bake'])]:
+    check = ['cargo', 'test', '--offline', '--locked', '--release', '--target',
+             'x86_64-pc-windows-msvc', '-p', package, *features, '--lib', name,
+             '--', '--nocapture', '--test-threads=1']
+    print(json.dumps({'regression_command': check}), flush=True)
+    subprocess.run(check, env=env, check=True)
+regular = [str(saved), '--nocapture', '--test-threads=1']
+print(json.dumps({'neighbor_command': regular}), flush=True)
+subprocess.run(regular, env=env, check=True)
 result = subprocess.run(run, env=env, check=False)
 (out / 'execution.json').write_text(json.dumps({
     'build_command': command, 'test_command': run, 'exit_code': result.returncode,

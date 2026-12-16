@@ -181,6 +181,10 @@ fn material_filtering_probe() {
                 );
                 assert!(a.stats.shaded_pixels > 100, "explicit face disappeared");
                 assert!(b.stats.shaded_pixels > 100, "fallback face disappeared");
+                assert_eq!(
+                    a.rgba, b.rgba,
+                    "generated normal differs from authored flat normal: {route} {path:?} mirror={mirror}"
+                );
                 let name = format!("normal-{route}-{path:?}-{mirror}");
                 save(&output.join(format!("{name}-explicit.png")), &a);
                 save(&output.join(format!("{name}-fallback.png")), &b);
@@ -198,6 +202,7 @@ fn material_filtering_mip_probe() {
     let output = Path::new(&output).join("mips");
     fs::create_dir_all(&output).unwrap();
     let mut results = vec![];
+    let mut compression = vec![];
     for role in ["blend", "mask", "opaque", "normal"] {
         let fixture = output.join(role);
         fs::create_dir_all(&fixture).unwrap();
@@ -260,9 +265,72 @@ fn material_filtering_mip_probe() {
         };
         assert!(!selected(&rgba));
         assert!(selected(&bc));
+        // Independent analytic 2x2 controls. All semantic mips after the first are
+        // uniform for this repeated input. These literals do not call the filter.
+        let expected = match role {
+            "normal" => [219, 128, 217, 255],
+            "opaque" => [188, 137, 137, 255],
+            _ => [231, 124, 0, 160],
+        };
+        let mut oracle = rgba.clone();
+        replace_map(
+            &mut oracle,
+            role,
+            module_engine_core::TextureImage {
+                width: 1,
+                height: 1,
+                rgba8: expected.to_vec(),
+                blocks: None,
+            },
+        );
+
         for route in ["resident", "indexed"] {
             let mut renderer = renderer(route);
             for path in [RenderPath::Forward, RenderPath::Deferred] {
+                for level in [1usize, 2, 4, 6] {
+                    let source = if role == "normal" {
+                        bc.pbr.as_ref().unwrap().normal_texture.as_ref().unwrap()
+                    } else {
+                        bc.base_color_texture.as_ref().unwrap()
+                    };
+                    let offset = module_engine_core::texture_mip_extents(64, 64)
+                        .take(level)
+                        .map(|[w, h]| module_engine_core::texture_block_mip_bytes(w, h) as usize)
+                        .sum::<usize>();
+                    let [w, h] = module_engine_core::texture_mip_extents(64, 64)
+                        .nth(level)
+                        .unwrap();
+                    let mut decoded_control = bc.clone();
+                    replace_map(
+                        &mut decoded_control,
+                        role,
+                        module_engine_core::TextureImage {
+                            width: w,
+                            height: h,
+                            rgba8: expected.repeat((w * h) as usize),
+                            blocks: Some(module_engine_core::TextureBlockChain {
+                                encoding: source.blocks.as_ref().unwrap().encoding,
+                                bytes: source.blocks.as_ref().unwrap().bytes[offset..].to_vec(),
+                            }),
+                        },
+                    );
+                    let (decoded, work) = draw(
+                        &mut renderer,
+                        &scene(item(true, 1., decoded_control, 1.)),
+                        path,
+                        route,
+                    );
+                    let (reference, _) = draw(
+                        &mut renderer,
+                        &scene(item(true, 1., oracle.clone(), 1.)),
+                        path,
+                        route,
+                    );
+                    let name = format!("decode-{route}-{path:?}-level{level}");
+                    save(&fixture.join(format!("{name}-bc.png")), &decoded);
+                    save(&fixture.join(format!("{name}-analytic.png")), &reference);
+                    compression.push(json!({"role":role,"route":route,"path":format!("{path:?}"),"source_mip":level,"extent":[w,h],"analytic_rgba":expected,"bc_decode_residual":difference(&decoded,&reference),"actual_work":work}));
+                }
                 for repeat in [1., 4., 16.] {
                     let (a, wa) = draw(
                         &mut renderer,
@@ -279,14 +347,44 @@ fn material_filtering_mip_probe() {
                     let name = format!("{route}-{path:?}-{repeat}");
                     save(&fixture.join(format!("{name}-rgba.png")), &a);
                     save(&fixture.join(format!("{name}-bc.png")), &b);
-                    results.push(json!({"role":role,"adapter":renderer.device_name(),"route":route,"path":format!("{path:?}"),"uv_repeats":repeat,"difference":difference(&a,&b),"rgba_work":wa,"bc_work":wb}));
+                    let oracle_difference = if repeat >= 4. {
+                        let (reference, _) = draw(
+                            &mut renderer,
+                            &scene(item(true, 1., oracle.clone(), repeat)),
+                            path,
+                            route,
+                        );
+                        let delta = difference(&a, &reference);
+                        assert_eq!(
+                            a.rgba, reference.rgba,
+                            "semantic RGBA mip differs from analytic control: {role} {route} {path:?} UV={repeat}"
+                        );
+                        Some(delta)
+                    } else {
+                        None
+                    };
+                    results.push(json!({"role":role,"adapter":renderer.device_name(),"route":route,"path":format!("{path:?}"),"uv_repeats":repeat,"difference":difference(&a,&b),"rgba_vs_analytic_mip":oracle_difference,"rgba_work":wa,"bc_work":wb}));
                 }
             }
         }
     }
     fs::write(
+        output.join("compression-only.json"),
+        serde_json::to_vec_pretty(&compression).unwrap(),
+    )
+    .unwrap();
+    fs::write(
         output.join("report.json"),
         serde_json::to_vec_pretty(&results).unwrap(),
     )
     .unwrap();
+}
+
+fn replace_map(material: &mut Material, role: &str, texture: module_engine_core::TextureImage) {
+    let texture = Arc::new(texture);
+    if role == "normal" {
+        material.pbr.as_mut().unwrap().normal_texture = Some(texture);
+    } else {
+        material.base_color_texture = Some(texture);
+    }
 }
