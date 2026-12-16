@@ -76,6 +76,39 @@ def fixture_manifest(document):
     return document["asset_manifest"]
 
 
+def recent_peer(project):
+    return project.with_name(project.stem+'-recent-peer'+project.suffix)
+
+def prepare_recent_peer(project):
+    peer=recent_peer(project)
+    require(not peer.exists(),'Never replace an existing Recent peer fixture')
+    shutil.copy2(project,peer)
+    require(digest(peer)==digest(project),'Recent peer differs from source')
+    return peer
+
+def scenario_target(profile, scenario, project, other):
+    if (scenario.startswith('hidden-') and scenario.endswith('-recent')) or (profile=='full' and scenario=='recent-other'):
+        peer=recent_peer(project)
+        require(peer.is_file() and peer.parent==project.parent,'Missing same-package Recent peer')
+        return peer
+    return other
+
+def profile_expectation(profile, scenario):
+    before='Full' if profile=='full' else 'Team'
+    after='Team' if profile=='team' or scenario=='open-other' else 'Full'
+    return {'before':before,'after':after}
+
+def validate_profile_evidence(row, profile, scenario):
+    if not row['report']['passed']:return
+    expected=profile_expectation(profile,scenario)
+    try:
+        for phase in ('before','after'):
+            actual=row['report'][phase]
+            require(actual['profile']==expected[phase],f'{phase} actual session profile differs from fixture expectation')
+            require(actual['can_author_engine']==(expected[phase]=='Full'),f'{phase} effective Engine permission differs')
+    except (KeyError,RuntimeError) as error:
+        row['report']['passed']=False;row['profile_evidence_error']=str(error)
+
 def validate_recent(persisted, accepted):
     require(persisted["paths"]==accepted,"Persisted Recent differs from accepted state")
 
@@ -91,6 +124,12 @@ def validate_material(report):
     elif scenario in ("open-failure","write-failure","picker-cancel"):
         expected=[]
     require(after==expected,"Material draft values changed despite retained identity/count")
+
+
+def validate_rendered_capability(witness, capability, records):
+    require(witness['origin']=='actual overview_detail UI rendering after callback completion' and witness['visible'] is True and witness['sizing_pass'] is False and witness['discarded_pass'] is False,'Missing actual rendered capability detail')
+    require(witness['label']==capability and witness['can_author_engine'] is True,'Wrong capability/permission in actual UI')
+    require(any(r['record']['id']==witness['id'] and r['record']['metadata']['label']==capability for r in records),'Rendered capability ID mismatch')
 
 
 def _captured(editor, project, out, env, *, case=None, material=None,
@@ -125,6 +164,10 @@ def _captured(editor, project, out, env, *, case=None, material=None,
     require((out/"window.png").is_file(), "Missing real native window capture")
     report = read(out/"window.json")
     require(report["passed"], "Callback did not pass")
+    if capability:
+        witness=read(out/'window.capability.json')
+        validate_rendered_capability(witness,capability,report['discovery']['records'])
+        report['rendered_capability']=witness
     if material:
         require(report["scenario"] == material, "Wrong material scenario")
         validate_material(report)
@@ -215,6 +258,8 @@ def main():
         require(read(team/".module-engine-package.json")["profile"] == "team", "Not an actual exported Team")
         team_material = work/"team-material"
         run([editor,"--export-team",material/"project.json",team_material],full,env,logs/"export-team-material.log",600)
+        prepare_recent_peer(full/"v050-arpg.json")
+        prepare_recent_peer(team/"project.json")
         proof={"commit":commit,"root":str(work),"editor":str(editor),"editor_sha256":digest(editor),"full":str(full),"material":str(material),"team":str(team),"team_material":str(team_material),"target_bytes":used}
         write(ROOT/"prepared.json",proof)
         write(artifacts/"receipt.json",proof)
@@ -238,14 +283,16 @@ def main():
                 copy=relocated
             result=captured(app,copy/"project.json",work/f"{profile}-matrix-{scenario}",env,material=scenario)
             cases.append(result)
-    for profile, project, app, target, other_engine in (
-        ("full",full/"v050-arpg.json",editor,team/"project.json",False),
-        ("team",team/"project.json",team/"ModuleEngine.exe",full/"v050-arpg.json",True)):
+    for profile, project, app, target in (
+        ("full",full/"v050-arpg.json",editor,team/"project.json"),
+        ("team",team/"project.json",team/"ModuleEngine.exe",full/"v050-arpg.json")):
         for scenario in ("cancel-open","hidden-json-cancel","hidden-inspector-cancel","hidden-inspector-recent","hidden-inspector-failure","hidden-gameplay-cancel","hidden-gameplay-recent","hidden-gameplay-failure","hidden-tool-cancel","hidden-tool-recent","hidden-tool-failure","picker-cancel","open-failure","save-failure","open-other","recent-other"):
             # Every process has an isolated Recent/layout root. Cases mutate only
             # in-memory names, except the owned blocked directory used for IO failure.
-            result=captured(app,project,work/f"{profile}-{scenario}",env,case=scenario,target=target,
-                            expected=other_engine if scenario in ("open-other","recent-other") else profile=="full")
+            result=captured(app,project,work/f"{profile}-{scenario}",env,case=scenario,
+                            target=scenario_target(profile,scenario,project,target),
+                            expected=profile_expectation(profile,scenario)["after"]=="Full")
+            validate_profile_evidence(result,profile,scenario)
             cases.append(result)
     cases.append(captured(editor,material/"project.json",work/"discovery-no-ARPG",env,case="discovery"))
     for label in ("Audio playback service","ARPG player intentions","ARPG sound events","ARPG host integration"):

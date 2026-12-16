@@ -495,6 +495,32 @@ impl Editor {
     }
 
     fn overview_detail(&mut self, ui: &mut egui::Ui, record: &CapabilityRecord) {
+        #[cfg(feature = "verification")]
+        if let Ok(expected) = std::env::var("MODULE_ENGINE_V050_CAPABILITY")
+            && self.v050_completed()
+            && ui.is_visible()
+            && !ui.is_sizing_pass()
+            && !ui.ctx().will_discard()
+        {
+            assert!(
+                ui.is_visible(),
+                "Requested capability detail is not visible"
+            );
+            assert_eq!(
+                record.metadata.label, expected,
+                "Wrong live capability detail"
+            );
+            let output = std::path::PathBuf::from(
+                std::env::var_os("MODULE_ENGINE_UI_SCREENSHOT_TO").unwrap(),
+            )
+            .with_extension("capability.json");
+            std::fs::write(output, serde_json::to_vec_pretty(&serde_json::json!({
+                "origin":"actual overview_detail UI rendering after callback completion",
+                "id":record.id,"label":record.metadata.label,"kind":record.metadata.kind,
+                "visible":ui.is_visible(),"sizing_pass":ui.is_sizing_pass(),"discarded_pass":ui.ctx().will_discard(),"frame":ui.ctx().cumulative_frame_nr(),"clip_rect":[ui.clip_rect().min.x,ui.clip_rect().min.y,ui.clip_rect().max.x,ui.clip_rect().max.y],
+                "can_author_engine":self.can_author_engine(),"active_window":self.active_window(),
+            })).unwrap()).unwrap();
+        }
         ui.heading(&record.metadata.label);
         ui.monospace(&record.id);
         ui.label(&record.metadata.purpose);
@@ -1170,7 +1196,6 @@ impl Editor {
                         .engine_panes
                         .get_mut(&id)
                         .expect("Overview pane")
-                        .snapshot
                         .overview;
                     pane.selected = Some(CapabilityKey::from(record));
                     pane.owner = record.metadata.owner;

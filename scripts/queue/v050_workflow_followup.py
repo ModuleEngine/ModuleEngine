@@ -56,21 +56,34 @@ def prepare(out,config):
     shutil.copytree(p['full'],full);shutil.copytree(p['team'],team)
     editor=full/Path(p['editor']).name
     v.require(v.digest(editor)==p['editor_sha256'],'Copied executable differs')
+    native_source=p['source']
+    env=dict(os.environ,MODULE_ENGINE_DIAGNOSTIC_USER_ROOT=str(root/'cli-personal'),
+             CARGO_TARGET_DIR=str(v.ROOT/'target'),CARGO_INCREMENTAL='0',CARGO_PROFILE_RELEASE_DEBUG='0',
+             TEMP=str(root/'temp'),TMP=str(root/'temp'))
+    (root/'cli-personal').mkdir();(root/'temp').mkdir()
+    if config.get('rebuild_native'):
+        native_source=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+        v.run(['cargo','build','--offline','--locked','--release','--target','x86_64-pc-windows-msvc',
+               '-p','module-engine-editor','--features','verification'],Path.cwd(),env,root/'build.log',3600)
+        archive=root/'current-source.tar'
+        v.run(['git','archive','--format=tar','--output',archive,native_source],Path.cwd(),env,root/'archive.log')
+        v.run(['tar.exe','-xf',archive,'-C',full],Path.cwd(),env,root/'extract.log')
+        shutil.copy2(v.ROOT/'target/x86_64-pc-windows-msvc/release/module-engine-editor.exe',editor)
+        v.run([editor,'--seal-source-project',full],full,env,root/'seal.log')
     projects={'full':full/Path(p['full_project']).name,'team':team/Path(p['team_project']).name}
     initialized={profile:clean_fixture(project,observations,profile) for profile,project in projects.items()}
+    peers={profile:str(v.prepare_recent_peer(project)) for profile,project in projects.items()}
     marker=v.read(team/'.module-engine-package.json');v.require(marker['profile']=='team','Real Team required')
     for field in ('sdk_files','backend_files'):
         for name,expected in marker[field].items():v.require(v.digest(team/name)==expected,'Team pin '+name)
     v.require(v.digest(team/'ModuleEngine.exe')==p['team_packaged_editor_sha256'],'Team packaged executable changed')
-    env=dict(os.environ,MODULE_ENGINE_DIAGNOSTIC_USER_ROOT=str(root/'cli-personal'))
-    (root/'cli-personal').mkdir()
     control=full/'control-no-arpg';control.mkdir()
     v.run([editor,'--new-puzzle',control/'project.json'],full,env,root/'new-control.log')
     d=v.read(control/'project.json');v.fixture_manifest(d);v.write(control/'project.json',d)
     proof=dict(driver_source=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
-               executable_source=p['source'],editor_sha256=p['editor_sha256'],root=str(root),full=str(full),team=str(team),
+               executable_source=native_source,index_observation_source=p['source'],editor_sha256=v.digest(editor),root=str(root),full=str(full),team=str(team),
                editor=str(editor),projects={k:str(val) for k,val in projects.items()},control=str(control/'project.json'),
-               initialized=initialized,team_manifest_sha256=v.digest(team/'.module-engine-package.json'),
+               initialized=initialized,recent_peers=peers,selected_cases=config.get('cases'),selected_capabilities=config.get('capabilities'),team_manifest_sha256=v.digest(team/'.module-engine-package.json'),
                team_packaged_editor_sha256=v.digest(team/'ModuleEngine.exe'),
                input_prepared_sha256=v.digest(config['prepared']),input_observations_sha256=v.digest(config['observations']),
                scope='Diagnostic Full Editor opens genuine Team copy under detected Team permissions; packaged Team executable not replaced or executed')
@@ -115,14 +128,23 @@ def windows(out):
       'hidden-inspector-cancel','hidden-inspector-recent','hidden-inspector-failure','hidden-gameplay-cancel',
       'hidden-gameplay-recent','hidden-gameplay-failure','hidden-tool-cancel','hidden-tool-recent','hidden-tool-failure',
       'picker-cancel','open-failure','save-failure')
-    for case in scenarios:
-        for profile in ('full','team'):
-            project=Path(p['projects'][profile]);target=Path(p['projects']['team' if profile=='full' else 'full'])
-            rows.append(capture_unchanged(roots,baseline,editor,project,root/(profile+'-'+case),os.environ,case=case,target=target,
-                     expected=(profile!='full') if case in ('open-other','recent-other') else profile=='full'))
-            v.write(root/'result.json',dict(provenance=p,cases=rows))
-    rows.append(capture_unchanged(roots,baseline,editor,Path(p['control']),root/'discovery-no-ARPG',os.environ,case='discovery'))
-    for label in ('Audio playback service','ARPG player intentions','ARPG sound events','ARPG host integration'):
+    selected=p.get('selected_cases')
+    if selected is None:selected=[(profile,case) for case in scenarios for profile in ('full','team')]
+    v.require(isinstance(selected,list) and selected and all(isinstance(pair,(list,tuple)) and len(pair)==2 and pair[0] in ('full','team') and pair[1] in scenarios for pair in selected),'Invalid explicit cases')
+    v.require(len({tuple(pair) for pair in selected})==len(selected),'Duplicate explicit cases')
+    for profile,case in selected:
+        project=Path(p['projects'][profile]);target=Path(p['projects']['team' if profile=='full' else 'full'])
+        row=capture_unchanged(roots,baseline,editor,project,root/(profile+'-'+case),os.environ,case=case,
+                 target=v.scenario_target(profile,case,project,target),
+                 expected=v.profile_expectation(profile,case)['after']=='Full')
+        v.validate_profile_evidence(row,profile,case);rows.append(row)
+        v.write(root/'result.json',dict(provenance=p,cases=rows))
+    if p.get('selected_cases') is None:
+        rows.append(capture_unchanged(roots,baseline,editor,Path(p['control']),root/'discovery-no-ARPG',os.environ,case='discovery'))
+    capabilities=p.get('selected_capabilities')
+    if capabilities is None:capabilities=('Audio playback service','ARPG player intentions','ARPG sound events','ARPG host integration') if p.get('selected_cases') is None else ()
+    v.require(len(set(capabilities))==len(capabilities) and all(label in ('Audio playback service','ARPG player intentions','ARPG sound events','ARPG host integration') for label in capabilities),'Invalid capability selection')
+    for label in capabilities:
         rows.append(capture_unchanged(roots,baseline,editor,Path(p['projects']['full']),root/('discovery-'+label.replace(' ','-')),
                       os.environ,case='discovery',capability=label))
     for row in rows:
