@@ -2824,15 +2824,15 @@ impl VulkanRenderer {
         let scene = input.snapshot()?;
         let mut has_surfaces = false;
         let mut has_blend = false;
-        let opaque_depth_seed = scene.items.iter().any(resident::depth_seed_eligible);
-        for surface in scene
-            .items
-            .iter()
-            .filter_map(|item| item.material.pbr.as_ref())
-        {
-            has_surfaces = true;
-            has_blend |= surface.alpha_mode == module_engine_core::AlphaMode::Blend;
+        let mut depth_seed_eligible_objects = 0;
+        for item in &scene.items {
+            depth_seed_eligible_objects += usize::from(resident::depth_seed_eligible(item));
+            if let Some(surface) = &item.material.pbr {
+                has_surfaces = true;
+                has_blend |= surface.alpha_mode == module_engine_core::AlphaMode::Blend;
+            }
         }
+        let opaque_depth_seed = depth_seed_eligible_objects > 0;
         let prepared = self.prepared.as_ref().unwrap();
         #[cfg(feature = "bench")]
         let accepts_lighting = !matches!(input, SceneInput::Meshlets(_));
@@ -3328,11 +3328,7 @@ impl VulkanRenderer {
             #[cfg(feature = "bench")]
             meshlets: meshlets.map(MeshletScene::work),
             culling_mode: scene_culling.as_ref().map(culling::Frame::mode),
-            depth_seed_eligible_objects: scene
-                .items
-                .iter()
-                .filter(|item| resident::depth_seed_eligible(item))
-                .count(),
+            depth_seed_eligible_objects,
             hiz_fallback_reason: scene_culling.as_ref().map_or_else(
                 || {
                     if self.culling_mode == SceneCulling::Off {

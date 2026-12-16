@@ -213,7 +213,7 @@ pool. This preserves flat face normals, published object and triangle IDs,
 and the first surface at equal depth. Custom pass bindings stay compatible.
 
 `hiz_occlusion_culling` also requires a sampled D32 depth attachment.
-The first phase renders a depth-only seed of opaque candidates whose
+The first phase renders a depth-only seed of eligible candidates whose
 padded screen bounds are at least 32 pixels wide and tall. The second phase
 compares the remaining candidates with a max-depth pyramid of this seed.
 Uncovered samples contribute far depth, odd image edges are included, and
@@ -222,6 +222,28 @@ strict depth separation across the entire projected bound. The pyramid uses
 the current camera and transforms on every frame, so a moved or removed
 occluder cannot leave stale depth behind. When the sampled image or the
 pyramid exceeds the frame's limits, the renderer uses frustum culling alone.
+
+Eligibility is per drawable: legacy surfaces and double-sided Opaque PBR
+surfaces may seed depth; one-sided PBR, Mask and Blend surfaces never do.
+An excluded surface does not disable eligible walls elsewhere in the frame.
+Excluded drawables can still be conservatively tested against the seed.
+If no eligible drawable exists, the effective path is frustum-only.
+With Blend, opaque passes retain resident culling while transparency keeps
+the existing expanded, depth-sorted stream and its logical material indices.
+Both descriptor sets and uploads remain alive until submission completion.
+Temporal sampling keeps the existing Hi-Z restriction.
+
+`FrameWork.culling_mode` reports the effective path. The diagnostic
+`hiz_fallback_reason` distinguishes explicit disabling, unavailable resident
+inputs, temporal sample alignment, indirect/storage capacity, missing seed
+eligibility, device depth capability and depth-image limits.
+`depth_seed_eligible_objects` counts material eligibility before frustum and
+size selection. `CullingStats.occluders` counts actual seed draws;
+`frustum_candidates - visible` counts occlusion rejections, not frustum rejects.
+The `stabilize-hiz` offscreen route compares mixed-material Forward/Deferred
+with culling off and the unchanged expanded reference, including transparent
+ordering, thin/low walls and retained edits. It is a correctness probe and
+does not establish windowed Player throughput or hardware Linux support.
 
 The graphics queue orders both phases with the resident uploads and graph
 draws. Scratch commands and depth belong to each completed producer slot,
