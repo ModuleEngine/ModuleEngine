@@ -835,7 +835,7 @@ fn export_into_staging(
         .map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    fs::write(destination.join("README.txt"),format!("ModuleEngine standalone Player\nLaunch ./{PLAYER_EXECUTABLE}. Rust, Cargo, DXC and engine sources are not required.\nNative platform: {}. Packages are not cross-platform binaries.\nSelected native features: {}\nR restarts; Escape closes. Gameplay controls are shown by the selected project.\nAn installed compatible GPU driver is required for GPU rendering; Linux GUI also requires a working Wayland or X11 session and the system runtime libraries used by this native build.\nLicenses: ModuleEngine is MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE); bundled third-party notices are in THIRD-PARTY-LICENSES.txt.\n",native_platform(),features.iter().cloned().collect::<Vec<_>>().join(", "))).map_err(|e|e.to_string())?;
+    fs::write(destination.join("README.txt"),format!("ModuleEngine standalone Player\nLaunch ./{PLAYER_EXECUTABLE}. Rust, Cargo, DXC and engine sources are not required.\nNative platform: {}. Packages are not cross-platform binaries.\nSelected native features: {}\nGameplay and window shortcuts are defined by the selected game. Follow its on-screen controls; use the window Close button to exit.\nAn installed compatible GPU driver is required for GPU rendering; Linux GUI also requires a working Wayland or X11 session and the system runtime libraries used by this native build.\nLicenses: ModuleEngine is MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE); bundled third-party notices are in THIRD-PARTY-LICENSES.txt.\n",native_platform(),features.iter().cloned().collect::<Vec<_>>().join(", "))).map_err(|e|e.to_string())?;
     let mut files = BTreeSet::new();
     collect_files(&destination, &destination, &mut files)?;
     let hashes = files
@@ -1702,6 +1702,10 @@ mod tests {
             &folder.join("player"),
         )
         .unwrap();
+        let help = fs::read_to_string(exported.join("README.txt")).unwrap();
+        assert!(help.contains("Gameplay and window shortcuts are defined by the selected game"));
+        assert!(!help.contains("Escape closes"));
+        assert!(!help.contains("R restarts"));
         let result = std::process::Command::new(exported.join(PLAYER_EXECUTABLE))
             .arg("--headless-check")
             .arg(&exported)

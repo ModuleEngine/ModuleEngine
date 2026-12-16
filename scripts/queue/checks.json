@@ -788,5 +788,24 @@
     "render": "window",
     "artifacts": ["player-report/summary.json"],
     "steps": [["python", "-B", "scripts/queue/player_report_provenance.py", "{artifacts}/player-report", "{tools}/../../../.."]]
+  },
+  "player-help-after": {
+    "group": "gpu",
+    "timeout_seconds": 10800,
+    "render": "offscreen",
+    "artifacts": [
+      "player-help/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/player_help.py",
+        "{artifacts}/player-help",
+        "{tools}/../../../..",
+        "after",
+        "--exports-only"
+      ]
+    ]
   }
 }
