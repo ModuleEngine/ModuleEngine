@@ -2,6 +2,8 @@
 
 [English](editor-clarity-plan.md) | [Русский](ru/editor-clarity-plan.md) | [Documentation](README.md)
 
+**Document scope.** The [product roadmap](product-roadmap.md#map) owns stage status and acceptance. The technical requirements, accepted decisions and historical estimates below are retained. Estimates and initial observations describe their recorded revision and do not schedule or launch new work. The [index](README.md) lists current contracts.
+
 ## Scope and order
 
 On 13 November 2026 the user requested this plan to be saved and authorized

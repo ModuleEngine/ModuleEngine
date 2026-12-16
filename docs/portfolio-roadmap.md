@@ -2,6 +2,8 @@
 
 [English](portfolio-roadmap.md) | [Русский](ru/portfolio-roadmap.md) | [Documentation](README.md)
 
+**Document scope.** The [product roadmap](product-roadmap.md#map) owns stage status and acceptance. The technical requirements, accepted decisions and historical estimates below are retained. Estimates and initial observations describe their recorded revision and do not schedule or launch new work. The [index](README.md) lists current contracts.
+
 ## Accepted goal and scope
 
 The long-term product goal, accepted on 17 October 2026, is to develop **5–10

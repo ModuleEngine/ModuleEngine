@@ -17,10 +17,11 @@ On Windows, use PowerShell, compatible Python, MSVC with the Windows SDK, and a 
 
 ~~~powershell
 .\scripts\bootstrap.ps1 -Json
-cargo run --locked -p module-engine-editor
+cargo run --locked -p module-engine-editor -- --new g1 projects/first-game/project.json
+cargo run --locked -p module-engine-editor -- projects/first-game/project.json
 ~~~
 
-For a packaged Windows Editor, run `ModuleEngine.exe` from its directory. Choose **File → New Project → Empty scene** and an empty folder. Save and reopen its `project.json`. In Full, `ModuleEngine.exe --new empty <path-to-project.json>` creates the same template from the CLI. [First project and launch routes](editor-workflow.md#первый-рабочий-маршрут)
+For a packaged Windows Editor, run `ModuleEngine.exe` from its directory. Choose **File → New Project → Crate Garden** and an empty folder. Save and reopen its `project.json`. In Full, `ModuleEngine.exe --new g1 projects/first-game/project.json` creates the same template from the CLI. [First project and launch routes](editor-workflow.md#первый-рабочий-маршрут)
 
 <a id="runtime-modules-and-rendering"></a>
 <a id="runtime-модули-и-рендеринг"></a>
