@@ -617,6 +617,8 @@ impl Editor {
             project_library_graph: None,
             module_search: String::new(),
         };
+        #[cfg(feature = "verification")]
+        editor.v050_observe_startup("constructor-before-rebuild");
         if cfg!(feature = "verification")
             && std::env::var_os("EFRAME_SCREENSHOT_TO").is_some()
             && editor.gpu_bridge.is_none()
@@ -656,17 +658,27 @@ impl Editor {
             "Participating Modules", "Inspect the actual participating module contracts; this panel does not activate them.",
             module_engine_core::CapabilityOwner::Engine, module_engine_core::CapabilityKind::EditorTool, env!("CARGO_PKG_NAME"),
         ).configured_by([module_engine_core::CapabilityConfiguration::ModuleTool]));
+        #[cfg(feature = "verification")]
+        editor.v050_observe_startup("after-authoring-tools");
         editor.load_personal_layouts();
         if let Err(error) = editor.scripts.set_asset_root(&editor.project_asset_root()) {
             editor.status = error;
         }
+        #[cfg(feature = "verification")]
+        editor.v050_observe_startup("after-personal-layouts");
         editor.parse_custom();
+        #[cfg(feature = "verification")]
+        editor.v050_observe_startup("after-parse-custom");
         editor.restore_code_positions();
         editor.compile_connected_scripts();
         if editor.document.game.is_some() {
             editor.playing = false;
         }
+        #[cfg(feature = "verification")]
+        editor.v050_observe_startup("before-initialize-workflow");
         editor.initialize_workflow();
+        #[cfg(feature = "verification")]
+        editor.v050_observe_startup("constructor-complete");
         editor
     }
 

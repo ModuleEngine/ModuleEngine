@@ -9,6 +9,8 @@ pub(super) struct Capture {
     frames: u8,
     before: Value,
     pub(super) done: bool,
+    startup: Vec<Value>,
+    startup_flags: Option<Value>,
 }
 impl Capture {
     pub(super) fn from_env() -> Option<Self> {
@@ -22,6 +24,8 @@ impl Capture {
             frames: 0,
             before: Value::Null,
             done: false,
+            startup: Vec::new(),
+            startup_flags: None,
         })
     }
 }
@@ -71,7 +75,27 @@ fn state(editor: &Editor) -> Value {
     })
 }
 impl Editor {
+    pub(crate) fn v050_observe_startup(&mut self, phase: &str) {
+        let Some(mut capture) = self.workflow.v050.take() else {
+            return;
+        };
+        if !capture.done {
+            let flags = json!({"json":self.json_dirty,"material":self.assets.has_material_drafts(),"module_tool":self.has_non_material_tool_drafts(),"node":self.node_drafts.has_pending(),"inspector":self.game_workbench.has_inspector_drafts(),"gameplay":self.game_workbench.has_graph_draft(),"document_differs_saved":self.document!=self.workflow.saved,"engine_permission":self.can_author_engine(),"custom_permission_prompt":self.workflow.review_custom_permission,"playing":self.playing});
+            if capture.startup_flags.as_ref() != Some(&flags) {
+                capture
+                    .startup
+                    .push(json!({"phase":phase,"flags":flags,"state":state(self)}));
+                capture.startup_flags = Some(flags);
+                let path =
+                    PathBuf::from(std::env::var_os("MODULE_ENGINE_UI_SCREENSHOT_TO").unwrap())
+                        .with_extension("startup.json");
+                fs::write(path,serde_json::to_vec_pretty(&json!({"scenario":capture.scenario,"observations":capture.startup,"scope":"Diagnostic state only; no implicit Save, Apply, Discard or permission elevation"})).unwrap()).unwrap();
+            }
+        }
+        self.workflow.v050 = Some(capture);
+    }
     pub(super) fn v050_tick(&mut self, ctx: &egui::Context) {
+        self.v050_observe_startup("workflow-frame-before-actions");
         let Some(mut capture) = self.workflow.v050.take() else {
             return;
         };
@@ -218,7 +242,7 @@ impl Editor {
                     fs::create_dir(&blocked).unwrap();
                     self.complete_dialog(DialogPurpose::SaveAs, Some(blocked), ctx);
                 }
-                "discovery" => {}
+                "discovery" | "startup-only" => {}
                 other if other.starts_with("hidden-") => {
                     if other.ends_with("-failure") {
                         self.dispatch_command(Command::Save, ctx);
@@ -285,7 +309,7 @@ impl Editor {
                     assert!(same_path(&self.workflow.recent.paths[0], &target));
                     assert_eq!(self.workflow.saved, self.document);
                 }
-                "discovery" => {}
+                "discovery" | "startup-only" => {}
                 other if other.starts_with("hidden-") => {}
                 _ => unreachable!(),
             }
