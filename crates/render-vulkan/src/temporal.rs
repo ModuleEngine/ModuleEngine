@@ -307,3 +307,7 @@ mod tests {
         assert!(previous_from_current(singular, previous).is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "temporal_probe.rs"]
+mod probe;
