@@ -81,6 +81,13 @@ fn draw(
             snapshot: scene.clone(),
         })
         .unwrap();
+    let blend = scene.items.iter().any(|item| {
+        item.material
+            .pbr
+            .as_ref()
+            .is_some_and(|p| p.alpha_mode == module_engine_core::AlphaMode::Blend)
+    });
+    renderer.set_frame_profiling(route == "resident" && blend);
     let frame = renderer
         .render_scene(
             if route == "resident" {
@@ -97,28 +104,26 @@ fn draw(
         )
         .unwrap();
     let work = renderer.last_frame_work().unwrap();
-    let blend = scene.items.iter().any(|item| {
-        item.material
-            .pbr
+    let blend_pass_executed = if route == "resident" && blend {
+        let gpu = frame
+            .timings
             .as_ref()
-            .is_some_and(|p| p.alpha_mode == module_engine_core::AlphaMode::Blend)
-    });
-    if route == "resident" && blend {
-        // Blend uses expanded vertices even when opaque scene resources remain resident.
-        // resident_scene describes scene retention, not this transparent draw's sampler.
-        assert!(
-            work.vertex_write_bytes > 0,
-            "Blend must submit expanded vertices"
-        );
+            .and_then(|timings| timings.gpu.as_ref());
+        let executed = matches!(gpu, Some(module_engine_core::GpuTimings::Available {passes,..}) if passes.iter().any(|pass| pass.id.ends_with(".blend") && !pass.bypassed));
+        assert!(executed, "No completed GPU Blend pass witness: {gpu:?}");
+        true
     } else {
         assert_eq!(work.resident_scene, route == "resident");
-    }
+        false
+    };
     if route == "atlas" {
         assert_eq!(work.material_images, 0);
     } else {
         assert!(renderer.material_layout.is_some());
     }
-    (frame, serde_json::to_value(work).unwrap())
+    let mut evidence = serde_json::to_value(work).unwrap();
+    evidence["blend_pass_executed"] = json!(blend_pass_executed);
+    (frame, evidence)
 }
 fn renderer(route: &str) -> VulkanRenderer {
     let mut renderer = VulkanRenderer::new().unwrap();
