@@ -54,6 +54,10 @@ def inventory(root):
             for path in sorted(root.rglob("*")) if path.is_file() and ".user" not in path.parts}
 
 
+def validate_recent(persisted, accepted):
+    require(persisted["paths"]==accepted,"Persisted Recent differs from accepted state")
+
+
 def validate_material(report):
     before=report["drafts_before"]
     after=report["drafts_after"]
@@ -102,7 +106,7 @@ def captured(editor, project, out, env, *, case=None, material=None,
     if not material:
         recent=personal/"editor-recent-projects.json"
         require(recent.is_file(),"Missing persisted isolated Recent")
-        require(read(recent)["paths"]==report["after"]["recent"],"Persisted Recent differs from accepted state")
+        validate_recent(read(recent),report["after"]["recent"])
         write(out/"personal-files.json",inventory(personal))
     write(out/"execution.json", {"editor":str(editor),"editor_sha256":digest(editor),
           "project":str(project),"started_unix":started,"finished_unix":time.time(),
@@ -214,7 +218,8 @@ def main():
         audio=[r for r in discovery["requests"] if r["id"]=="audio.wav"]
         if row["directory"].endswith("discovery-no-ARPG"):
             require(not cues and not audio,"Non-ARPG control unexpectedly requests ARPG audio")
-        elif cues:
+        elif row["directory"].split("discovery-")[-1] in ("Audio-playback-service","ARPG-player-input","ARPG-sound-events","ARPG-host-integration","Team"):
+            require(len(cues)==4,"ARPG discovery requires four nonempty real cues")
             require(len(audio)==1,"Missing unique active audio request")
             config=audio[0]["config"]
             require(config["event"]=="Sound" and config["cue_field"]=="cue","Wrong event-to-cue contract")
