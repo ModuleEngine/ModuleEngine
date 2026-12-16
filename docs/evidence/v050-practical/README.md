@@ -13,3 +13,15 @@ These are native windows with controlled command, guard and picker completion ca
 Additional controls compare actual hidden Inspector payloads, pending module parameter text and Gameplay Systems drafts after Cancel, selected Recent and refused Save, including persisted isolated Recent. Material checks re-read both payloads and include a negative value-mutation test. File snapshots include authored data, bindings and history; `.work`/`.user` cache namespaces are explicitly excluded. Only successful Apply permits declared project/material/asset-history changes. A fresh Puzzle control has no ARPG audio request. Internal inventory, actual Full card captures and attempted Team access denial are separate evidence; metadata does not prove author visibility.
 
 Startup diagnostics record the first observed changes of individual dirty stores, saved/document differences and permissions during construction and native panels. The initial clean-state assertion remains enabled. A diagnostic Editor may open a genuine copied Team package using its ordinary profile detection; the packaged Team executable and its seal remain unchanged and are recorded separately. These observations do not establish completed workflow acceptance.
+
+For a clean stand, use a fixed reviewed queue release containing `v050-startup-prepare`. Place a fixed `input.json` in the stand's `fixtures/v050-startup/` directory with `full_input_project` (absolute path to the disposable Full ARPG JSON), `team_input_root` (absolute path to its genuine exported Team), and `e_job_reserve_bytes` (output/log allowance after accounting separately for the queue snapshot and other stand users). Keep those inputs immutable until the task finishes. Native observations and command logs are retained on the owned C work root; only small receipts and the session journal go to queue results. This output allowance is not a performance acceptance threshold.
+
+```powershell
+$sha = git rev-parse HEAD
+# Choose an independently reviewed, installed release. Do not change active-release.
+$queue = 'E:/ModuleEngine-queue/releases/<reviewed-release>/scripts/queue'
+$id = & "$queue/submit.ps1" -Worktree (Get-Location).Path -Commit $sha -Check v050-startup-prepare -Author V050
+& "$queue/result.ps1" -Id $id -FullLog
+```
+
+That public preparation route opens no native windows. Initial/repeated Full/Team window observations additionally require a separately reviewed local passive-session wrapper and operator Start audit; never run the windows phase over another user's session. The wrapper must bind the source, diagnostic EXE and packages explicitly. A Full diagnostic EXE opening an actual Team package must report the detected Team rights and unchanged Team seal separately from the EXE's own identity.

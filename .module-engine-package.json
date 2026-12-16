@@ -123,7 +123,7 @@
     "crates/editor/src/native_windows.rs": "086a0b92ac121e6e686afdcd019f006ad6b50d3653a7d1a03982f3a785399951",
     "crates/editor/src/node_drafts.rs": "1e56428f1521445db4aa0b2a51e6c2c4b15e00c1662bc808287330d6047ea997",
     "crates/editor/src/panels.rs": "ba1cdf1dd5771f51ce3cdcd7c0d04605599bfae4887b305d1f208c2993fc4c2f",
-    "crates/editor/src/panes.rs": "1417e8a6b98f0b03ff75dcdfa51359d812a44c68ee960c3fdac1edd540de7f9f",
+    "crates/editor/src/panes.rs": "5e7f992684bc3cdd07f5f5728cdc02937f117708e22adb804167ae9819e50b20",
     "crates/editor/src/player.rs": "3c98e3c92d15409c3113951e333b2eb72d62b6996591101d426eaf17f704d7a6",
     "crates/editor/src/player_settings_verification.rs": "946aab891902922c15ac0b7d2c871c9dde05944ca9d04d4c2101739bb3c281e8",
     "crates/editor/src/post_effect_milestone.rs": "650f514dc8ce111c50d32e2296f5515fb4618bc5338c8b6db11a2b775374f69c",
@@ -458,12 +458,12 @@
     "scripts/verification.json": "e6d2c4b1c2d4f7fd08ce7efeb6f9cb4492d123d2feef1a02c2cb58d9b4401778",
     "docs/content.md": "1ea5b04899f34e1481fd94010f86f4a7485b6a019bb275d8d51b224bde69d3bf",
     "docs/ru/content.md": "226d24e4507b5d908dc18d7ccb523fbd805f721b99cb293d2297082c7ab85496",
-    "crates/editor/src/v050_capture.rs": "876e79c93897890c8636848a756cd72f001b0d2f29540fda5f7fe0797341da95",
+    "crates/editor/src/v050_capture.rs": "353947abdf6c4e7b27c6a40d8632d5517843ebc70ae5ee25c22c79f9da803138",
     "scripts/queue/v050_practical.py": "46fead31e3cb703f97b4fb0a90856543f2bf5ad067d058195bfc660502744f1a",
-    "docs/evidence/v050-practical/README.md": "43ae6dce9461c8515fa5b405e864cac8e02478940f899d39bf79b4ce1812622d",
-    "docs/ru/evidence/v050-practical/README.md": "1dd13f9f08f274b2347a8683f12d47683451d718669a84983d1e81cd1a978a0e",
+    "docs/evidence/v050-practical/README.md": "07750af8330da961603cbd170d15b41fb5fac0f79ba35f2f71f73dcfe393ff93",
+    "docs/ru/evidence/v050-practical/README.md": "7d5b4b5a409a2ef76a52733c007c79116b5db4c238938fb04433d09887e8e5ae",
     "scripts/test_v050_practical.py": "cf20838c95a2ec0de0154388b36f0d63b3c936b209bd5360f3538d492a3982a7",
-    "scripts/queue/v050_startup.py": "b9202858d7bdb0222771c4930bd1a3a2e50df858b2242e9ac05ecab0c731774e"
+    "scripts/queue/v050_startup.py": "6708b945c112e705afc2a665bbd69b0d2667dd8e197d4d09e63608333fbcec10"
   },
   "module_sources": {
     "clock.time": [
@@ -16301,6 +16301,6 @@
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
     "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
-    "crates/editor/src/v050_capture.rs": "876e79c93897890c8636848a756cd72f001b0d2f29540fda5f7fe0797341da95"
+    "crates/editor/src/v050_capture.rs": "353947abdf6c4e7b27c6a40d8632d5517843ebc70ae5ee25c22c79f9da803138"
   }
 }

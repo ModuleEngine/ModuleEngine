@@ -13,6 +13,13 @@ def run(args,env,log,timeout):
         result=subprocess.run(list(map(str,args)),env=env,stdout=f,stderr=subprocess.STDOUT,timeout=timeout)
     return result.returncode
 
+def owned_relative(root, relative):
+    rel=Path(relative)
+    require(not rel.is_absolute() and not rel.drive and '..' not in rel.parts,'Non-relative fixture resource')
+    target=(root/rel).resolve()
+    require(target.is_relative_to(root.resolve()),'Fixture resource escapes its root')
+    return target
+
 def prepare(out):
     config_path=Path(sys.argv[3]).resolve();config=read(config_path)
     original_project=Path(config["full_input_project"]).resolve();original_full=original_project.parent
@@ -35,6 +42,8 @@ def prepare(out):
     for name in ('dxc.exe','dxcompiler.dll','dxil.dll'):shutil.copy2(dxc.parent/name,full/'tools/dxc'/name)
     require(run([editor,'--seal-source-project',full],env,work/'logs/seal.log',120)==0,'Seal')
     project=full/'startup-arpg.json';shutil.copy2(original_project,project)
+    for item in (original_full/'assets').rglob('*'):
+        require(not item.is_symlink() and item.resolve().is_relative_to(original_full),'Unsupported source resource link')
     shutil.copytree(original_full/'assets',full/'assets',dirs_exist_ok=True)
     assets={}
     for file in (original_full/'assets').rglob('*'):
@@ -42,7 +51,8 @@ def prepare(out):
             relative=file.relative_to(original_full);require(sha(file)==sha(full/relative),'Copied resource mismatch '+str(relative));assets[str(relative)]=sha(file)
     document=read(project)
     for binding in document['game']['scene_assets'].values():
-        dst=full/binding['path'];dst.parent.mkdir(parents=True,exist_ok=True);source=(original_full/binding['path']).resolve();require(source.is_relative_to(original_full),'Scene escapes input root');shutil.copy2(source,dst)
+        source=owned_relative(original_full,binding['path']);dst=owned_relative(full,binding['path'])
+        require(source.is_file(),'Scene input missing');dst.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,dst)
     references=[]
     def refs(value):
         if isinstance(value,dict):
