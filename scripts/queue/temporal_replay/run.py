@@ -35,6 +35,70 @@ def archive(repository, commit, destination):
         path.unlink(missing_ok=True)
 
 
+
+def validate_resume(repository, commit, repo, executable, proof, package=None):
+    """Verify existing evidence without updating it; streamed raw Git archive."""
+    if proof["commit"] != commit: raise ValueError("Resume source commit changed")
+    if "repo" in proof and Path(proof["repo"]).resolve()!=repo.resolve(): raise ValueError("Resume source path changed")
+    if "executable" in proof and Path(proof["executable"]).resolve()!=executable.resolve(): raise ValueError("Resume executable path changed")
+    if fox.sha(executable)!=proof["executable_sha256"]: raise ValueError("Resume executable modified")
+    if package is not None and {k:v for k,v in fox.package_check(package).items() if k!="document"}!=proof["package"]:
+        raise ValueError("Resume package changed")
+    expected=dict(proof["patch"]["after"])
+    expected.update(proof["patch"]["temporal_capture"]["after"])
+    process=subprocess.Popen(["git","-C",str(repository),"archive",commit],stdout=subprocess.PIPE)
+    allowed=set(expected)
+    try:
+        with tarfile.open(fileobj=process.stdout,mode="r|") as stream:
+            for member in stream:
+                if member.isdir(): continue
+                if not member.isfile(): raise ValueError("Unsupported source archive entry")
+                allowed.add(member.name)
+                if (repo/member.name).is_symlink(): raise ValueError("Resume source symlink changed")
+                data=stream.extractfile(member)
+                digest=hashlib.sha256()
+                for block in iter(lambda:data.read(1024*1024),b""): digest.update(block)
+                wanted=expected.pop(member.name,digest.hexdigest())
+                if fox.sha(repo/member.name)!=wanted: raise ValueError("Resume source modified: "+member.name)
+        if process.wait()!=0: raise ValueError("Cannot validate source archive")
+    finally:
+        if process.poll() is None: process.kill()
+        process.wait()
+        process.stdout.close()
+    actual={p.relative_to(repo).as_posix() for p in repo.rglob("*") if p.is_file() or p.is_symlink()}
+    if actual!=allowed: raise ValueError("Resume archive contains missing or unexpected source files")
+    for name,wanted in expected.items():
+        if (repo/name).is_symlink() or fox.sha(repo/name)!=wanted: raise ValueError("Resume generated source modified: "+name)
+
+
+def parse_inventory(path):
+    result={}
+    with Path(path).open(encoding="utf-8",errors="replace") as stream:
+        for line in stream:
+            if not line.startswith("ME_TEMPORAL_INVENTORY "): continue
+            row=json.loads(line.split(" ",1)[1]);key=(row["serial"],row["domain"])
+            if key in result: raise ValueError("Duplicate expected inventory")
+            entries=row["resources"]
+            names=[v["resource"] for v in entries]
+            if not entries or len(set(names))!=len(names) or any(not isinstance(v["bytes"],int) or v["bytes"]<=0 for v in entries):
+                raise ValueError("Invalid expected inventory")
+            result[key]={v["resource"]:v["bytes"] for v in entries}
+    return result
+
+
+def validate_inventory(images,states,inventory):
+    if set(inventory)!={(tick,domain) for tick in states for domain in ("graph","gpu")}:
+        raise ValueError("Missing plan/skin inventory for a frame")
+    for tick in states:
+        graph,gpu=inventory[tick,"graph"],inventory[tick,"gpu"]
+        if set(graph)&set(gpu): raise ValueError("Overlapping capture inventories")
+        if "history-current" not in gpu or not any(r.startswith("skin-") for r in gpu) or not any(r.startswith("bounds-") for r in gpu):
+            raise ValueError("Incomplete GPU skin/history inventory")
+        expected=dict(graph,**gpu)
+        actual={resource:row["bytes"] for (serial,resource),row in images.items() if serial==tick}
+        if expected!=actual: raise ValueError("Captured resources differ from actual plan/skin inventory")
+
+
 def parse_capture(path):
     images, states = {}, {}
     with Path(path).open(encoding="utf-8", errors="replace") as stream:
@@ -81,6 +145,9 @@ def compare(left, right, captured):
             raise ValueError("Missing actual TAA history or posed GPU vertex ranges")
         if any({resource for serial,resource in li if serial==tick}!=first_resources for tick in lt):
             raise ValueError("Per-frame resource capture set changed")
+        linv,rinv=parse_inventory(left/"probe.log"),parse_inventory(right/"probe.log")
+        validate_inventory(li,lt,linv);validate_inventory(ri,rt,rinv)
+        if linv!=rinv: raise ValueError("Expected capture layouts differ")
         if any(lt[t] != rt[t] for t in lt):
             result["first_cpu_temporal_difference"] = next(t for t in sorted(lt) if lt[t] != rt[t])
         else:
@@ -124,6 +191,14 @@ def main():
         raise ValueError("Need 16 GiB free on C before two isolated Release builds")
     args.output.mkdir(parents=True,exist_ok=args.resume)
     work.mkdir(parents=True, exist_ok=args.resume)
+    if args.resume:
+        previous_protocol=fox.read(args.output/"protocol.json")
+        if previous_protocol["A"]!=A or previous_protocol["B"]!=B: raise ValueError("Resume protocol source identity changed")
+        wanted_assignments={"owners":fox.read(args.assignments)["assignments"],"model_sha256":fox.FOX_SHA}
+        if fox.read(args.output/"assignments.json")!=wanted_assignments: raise ValueError("Resume assignments changed")
+        for side,commit,package in (("A",A,args.baseline_package),("B",B,args.candidate_package)):
+            proof=fox.read(args.output/f"{side}-source.json")
+            validate_resume(args.repository,commit,work/side/"src",args.output/f"{side}-probe.exe",proof,package)
     if args.resume and (args.output/"protocol.json").exists():
         shutil.copy2(args.output/"protocol.json",args.output/f"protocol-before-{int(time.time())}.json")
     fox.write(args.output / "protocol.json", {"schema":1,"A":A,"B":B,"order":ORDER,
@@ -147,7 +222,7 @@ def main():
             if proof["commit"]!=commit: raise ValueError("Reused candidate source mismatch")
             repo=Path(proof["repo"])
             executable=Path(proof["executable"])
-            if fox.sha(executable)!=proof["executable_sha256"]: raise ValueError("Reused candidate EXE mismatch")
+            validate_resume(args.repository,commit,repo,executable,proof,package)
             expected=dict(proof["patch"]["after"]);expected.update(proof["patch"]["temporal_capture"]["after"])
             for name,wanted in expected.items():
                 if fox.sha(repo/name)!=wanted: raise ValueError("Reused candidate source modified")
@@ -196,7 +271,8 @@ def main():
         if not args.resume or args.rebuild:
             shutil.copy2(work/side/"target"/fox.TARGET/"release/examples"/(fox.EXAMPLE+".exe"),exe)
         table[side] = dict(exe=exe,env=env,package=package,info=info,source_variant=patch.get("source_variant","legacy_a" if side=="A" else "candidate_b"))
-        fox.write(args.output/f"{side}-source.json",dict(commit=commit,repo=str(repo),executable=str(exe),source_variant=table[side]["source_variant"],patch=patch,executable_sha256=fox.sha(exe),package={k:v for k,v in info.items() if k!="document"}))
+        if not args.resume or args.rebuild:
+            fox.write(args.output/f"{side}-source.json",dict(commit=commit,repo=str(repo),executable=str(exe),source_variant=table[side]["source_variant"],patch=patch,executable_sha256=fox.sha(exe),package={k:v for k,v in info.items() if k!="document"}))
     if args.build_only:
         return
     left,right=table["A"]["info"],table["B"]["info"]

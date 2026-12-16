@@ -38,6 +38,8 @@ DUMP = r"""
             let dump = std::env::var("ME_TEMPORAL_DUMP_SERIAL").ok()
                 .and_then(|s| s.parse::<u64>().ok()) == Some(serial);
             let output = std::path::PathBuf::from(std::env::var_os("ME_TEMPORAL_CAPTURE").unwrap());
+            eprintln!("ME_TEMPORAL_INVENTORY {}",serde_json::json!({"serial":serial,"domain":"graph",
+                "resources":readback.iter().map(|p|serde_json::json!({"resource":p.resource,"bytes":p.size})).collect::<Vec<_>>()}));
             for plane in &readback {
                 let bytes = &data[plane.offset..plane.end()];
                 eprintln!("ME_TEMPORAL_IMAGE {}", serde_json::json!({

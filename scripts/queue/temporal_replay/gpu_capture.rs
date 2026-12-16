@@ -96,6 +96,9 @@ fn temporal_gpu_capture(renderer: &VulkanRenderer, flight: &ProducerFlight) -> R
     unsafe { staging.memory.as_ref().unwrap().access(staging.size,|mapped| {
         std::ptr::copy_nonoverlapping(mapped,data.as_mut_ptr(),data.len());
     })?; }
+    let mut inventory=regions.iter().map(|(name,_,_,size)|serde_json::json!({"resource":name,"bytes":size})).collect::<Vec<_>>();
+    if history.is_some() { inventory.push(serde_json::json!({"resource":"history-current","bytes":history_bytes})); }
+    eprintln!("ME_TEMPORAL_INVENTORY {}",serde_json::json!({"serial":flight.serial,"domain":"gpu","resources":inventory}));
     let mut offset=0;
     let dump=std::env::var("ME_TEMPORAL_DUMP_SERIAL").ok().and_then(|s|s.parse::<u64>().ok())==Some(flight.serial);
     let output=std::path::PathBuf::from(output);
