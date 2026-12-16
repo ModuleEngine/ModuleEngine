@@ -459,8 +459,8 @@
     "docs/content.md": "1ea5b04899f34e1481fd94010f86f4a7485b6a019bb275d8d51b224bde69d3bf",
     "docs/ru/content.md": "226d24e4507b5d908dc18d7ccb523fbd805f721b99cb293d2297082c7ab85496",
     "examples/bench/visibility/camera-route-v1.json": "c8fa25a2b6f473dd0a7b9e979fdc7452e6adc72c5d574e3e4047aa1b2cbd31e9",
-    "scripts/queue/visibility_route.py": "25968cb1d1a7b92912dc274e1901522a9f805562443ca45665484b0b1e3df825",
-    "scripts/queue/visibility_probe.rs": "412b19cb69c8c14b96dd87ea1ed546ada8e482c27923dff0283f94d7020308b3"
+    "scripts/queue/visibility_route.py": "799319247344cd4eb8cc17c549c37bf2c9934b93f2b877b9d7c5cdc04ade7b2b",
+    "scripts/queue/visibility_probe.rs": "abcd82382bec017331e38a789d16c909a84a50aed8d243d5131713b5c52ef99b"
   },
   "module_sources": {
     "clock.time": [
@@ -16258,8 +16258,8 @@
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
     "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
-    "docs/ru/visibility-route.md": "a098a755bd840e9d90370e5d634d8b768c31137134092387bd8d3d793621d1dc",
-    "docs/visibility-route.md": "8bb749bb922daa75331b9761fa1cdf1f0ca391b5d36f4cda0a1326165fc26ca9",
-    "scripts/test_visibility_route.py": "a1be97b34cef01850040e598918b8bd8d0ae1b875014e28a83c833a965064d3f"
+    "docs/ru/visibility-route.md": "30f93bca4b6a1706d2f7c694f59431c785273fa5575b92b8f1a8895eea408465",
+    "docs/visibility-route.md": "cd5083a8ee17a21b301decbd279f043232d3b4807305b575df1e7b9c035a47c5",
+    "scripts/test_visibility_route.py": "73b5687385b4815f68d96717b3f4698cf587b11f74eeef2eeed15382f5366f19"
   }
 }

@@ -299,6 +299,40 @@ fn write_png(path: &Path, rgba: &[u8], size: [usize; 2]) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+fn capture(archive: &Path, rgba: &[u8], size: [usize; 2]) -> Result<String, String> {
+    let raw = format!("{:x}", Sha256::digest(rgba));
+    let name = format!("{}x{}-{raw}.png", size[0], size[1]);
+    let path = archive.join(&name);
+    let receipt = archive.join(format!("{name}.sha256"));
+    if !path.exists() {
+        let bytes: u64 = std::fs::read_dir(archive)
+            .map_err(|e| e.to_string())?
+            .map(|e| e.and_then(|v| v.metadata()).map(|m| m.len()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .sum();
+        if bytes + rgba.len() as u64 * 2 > 3 * 1024 * 1024 * 1024 {
+            return Err("capture archive budget exceeded".into());
+        }
+        write_png(&path, rgba, size)?;
+        let hash = format!(
+            "{:x}",
+            Sha256::digest(std::fs::read(&path).map_err(|e| e.to_string())?)
+        );
+        std::fs::write(&receipt, hash).map_err(|e| e.to_string())?;
+    }
+    let expected = std::fs::read_to_string(receipt).map_err(|e| e.to_string())?;
+    let actual = format!(
+        "{:x}",
+        Sha256::digest(std::fs::read(path).map_err(|e| e.to_string())?)
+    );
+    if expected != actual {
+        return Err("capture archive checksum differs".into());
+    }
+    Ok(name)
+}
+
 fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().collect();
     let out = Path::new(args.get(1).ok_or("output directory required")?);
@@ -306,6 +340,8 @@ fn main() -> Result<(), String> {
         return Err("output must be a new directory".into());
     }
     let fox = args.get(2).ok_or("project-relative Fox.glb required")?;
+    let archive = Path::new(args.get(3).ok_or("capture archive required")?);
+    std::fs::create_dir_all(archive).map_err(|e| e.to_string())?;
     let root = std::env::var_os("MODULE_ENGINE_RESOURCE_ROOT")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
@@ -402,6 +438,7 @@ fn main() -> Result<(), String> {
                 })
                 .map_err(|e| e.to_string())?;
             let mut reference = None;
+            let mut reference_image = None;
             for round in 0..3 {
                 let mut modes = vec![
                     ("off", SceneCulling::Off),
@@ -429,6 +466,7 @@ fn main() -> Result<(), String> {
                     let mut rows = Vec::new();
                     let mut last = None;
                     let mut different_samples = Vec::new();
+                    let mut frame_images = Vec::new();
                     for _ in 0..12 {
                         let start = Instant::now();
                         let frame = renderer
@@ -443,9 +481,12 @@ fn main() -> Result<(), String> {
                             )
                             .map_err(|e| e.to_string())?;
                         let synchronous_ms = start.elapsed().as_secs_f64() * 1000.;
+                        let captured = capture(archive, &frame.rgba, size)?;
                         if reference.is_none() {
                             reference = Some(frame.rgba.clone());
+                            reference_image = Some(captured.clone());
                         }
+                        frame_images.push(captured);
                         let different = reference
                             .as_ref()
                             .unwrap()
@@ -459,11 +500,9 @@ fn main() -> Result<(), String> {
                         last = Some(frame.rgba);
                     }
                     let rgba = last.unwrap();
-                    let image =
-                        format!("{variant}-{}-{round}-{mode_name}.png", sample.sample_index);
-                    write_png(&out.join(&image), &rgba, size)?;
+                    let image = capture(archive, &rgba, size)?;
                     let hash = format!("{:x}", Sha256::digest(&rgba));
-                    records.push(serde_json::json!({"variant":variant,"sample":sample,"actual_camera":camera,"scene_time_seconds":scene_time_seconds,"pose_hashes":pose_hashes,"round":round,"requested_mode":mode_name,"scene_objects":scene_objects,"eligible_depth_seed_objects":eligible_depth_seed_objects,"triangles_before_culling":triangles,"image":image,"rgba_sha256":hash,"different_pixels_from_off":different_samples.iter().max(),"different_pixel_samples":different_samples,"samples":rows}));
+                    records.push(serde_json::json!({"variant":variant,"sample":sample,"actual_camera":camera,"scene_time_seconds":scene_time_seconds,"pose_hashes":pose_hashes,"round":round,"requested_mode":mode_name,"scene_objects":scene_objects,"eligible_depth_seed_objects":eligible_depth_seed_objects,"triangles_before_culling":triangles,"image":image,"reference_image":reference_image,"frame_images":frame_images,"rgba_sha256":hash,"different_pixels_from_off":different_samples.iter().max(),"different_pixel_samples":different_samples,"samples":rows}));
                     serde_json::to_writer(&mut trace, records.last().unwrap())
                         .map_err(|e| e.to_string())?;
                     writeln!(&mut trace).map_err(|e| e.to_string())?;
@@ -523,8 +562,7 @@ fn main() -> Result<(), String> {
             let frame = last.unwrap();
             let key = format!("{}-{mode_name}", if removed { "removed" } else { "full" });
             let work = renderer.last_frame_work().unwrap();
-            let image = format!("ablation-{key}.png");
-            write_png(&out.join(&image), &frame.rgba, size)?;
+            let image = capture(archive, &frame.rgba, size)?;
             ablation_rows.push(serde_json::json!({"key":key,"image":image,"rgba_sha256":format!("{:x}",Sha256::digest(&frame.rgba)),"work":work,"timings":frame.timings}));
             captures.insert(key, (frame.rgba, work));
         }
@@ -563,7 +601,7 @@ fn main() -> Result<(), String> {
         serde_json::to_vec_pretty(&ablation_report).unwrap(),
     )
     .map_err(|e| e.to_string())?;
-    let report = serde_json::json!({"schema":"visibility-route-v1","scope":"synchronous renderer-only, no Player/presentation/FPS acceptance","adapter":renderer.device_name(),"capabilities":format!("{:?}",renderer.capabilities()),"size":size,"fox":fox,"records":records,"pixels_equal":correct,"seed_ablation":ablation_report});
+    let report = serde_json::json!({"schema":"visibility-route-v1","image_archive":archive,"scope":"synchronous renderer-only, no Player/presentation/FPS acceptance","adapter":renderer.device_name(),"capabilities":format!("{:?}",renderer.capabilities()),"size":size,"fox":fox,"records":records,"pixels_equal":correct,"seed_ablation":ablation_report});
     std::fs::write(
         out.join("result.json"),
         serde_json::to_vec_pretty(&report).unwrap(),

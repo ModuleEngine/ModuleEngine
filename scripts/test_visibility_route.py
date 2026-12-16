@@ -68,6 +68,14 @@ class RouteEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pixel mismatch"):
             MODULE.summarize(result)
 
+    def test_visual_failure_keeps_metric_rows_in_diagnostic_mode(self):
+        result=evidence()
+        result["records"][0]["different_pixel_samples"][1]=2
+        result["records"][0]["different_pixels_from_off"]=2
+        summary=MODULE.summarize(result,allow_visual_failure=True)
+        self.assertEqual(len(summary["rows"]),351)
+        self.assertIn("cpu_record_ms",summary["rows"][0])
+
     def test_zero_removal_control_rejects_a_hidden_object(self):
         result = evidence()
         result["records"][-1]["samples"][0]["work"]["culling_stats"]["visible"] = 9
