@@ -637,12 +637,22 @@ mod tests {
                         .iter()
                         .map(|item| SceneChange {
                             id: item.id,
-                            kind: SceneChangeKind::Edited {
-                                moved: true,
-                                material_changed: false,
-                                mesh_changed,
+                            kind: if item.id == 3 && frame == 20 {
+                                SceneChangeKind::Removed
+                            } else if item.id == 3 && frame == 21 {
+                                SceneChangeKind::Spawned
+                            } else {
+                                SceneChangeKind::Edited {
+                                    moved: true,
+                                    material_changed: false,
+                                    mesh_changed,
+                                }
                             },
-                            items: std::slice::from_ref(item),
+                            items: if item.id == 3 && frame == 20 {
+                                &[]
+                            } else {
+                                std::slice::from_ref(item)
+                            },
                         })
                         .collect::<Vec<_>>();
                     for scene in [&mut left, &mut right] {
@@ -658,6 +668,24 @@ mod tests {
                                 lights: &[],
                                 environment: None,
                                 changes: &changes,
+                            })
+                            .unwrap();
+                    }
+                }
+                if frame == 7 {
+                    // A different retained receiver can reuse every authored ID,
+                    // public revision and allocation size; it is a different scope.
+                    left = resident::ResidentScene::default();
+                    right = resident::ResidentScene::default();
+                    for scene in [&mut left, &mut right] {
+                        scene
+                            .apply(SceneUpdate::Reset {
+                                revision: frame,
+                                snapshot: SceneSnapshot {
+                                    items: items.clone(),
+                                    time: frame as f32 / 60.,
+                                    ..Default::default()
+                                },
                             })
                             .unwrap();
                     }
@@ -709,7 +737,7 @@ mod tests {
                         assert_eq!(work.temporal_geometry_hashed_vertices, 0);
                         assert_eq!(work.temporal_identity_reused, 4);
                     }
-                    if frame == 5 {
+                    if frame == 5 || frame == 21 {
                         assert!(work.temporal_geometry_hashed_vertices > 0);
                     }
                     eprintln!(
@@ -721,7 +749,7 @@ mod tests {
                         work.temporal_geometry_hashed_vertices,
                         work.temporal_identity_reused
                     );
-                    if frame == 0 || frame == 11 || frame == 14 || frame == 18 {
+                    if frame == 0 || frame == 7 || frame == 11 || frame == 14 || frame == 18 {
                         assert_eq!(culled.temporal_history.as_ref().unwrap().sequence, 0);
                     }
                 } else {
