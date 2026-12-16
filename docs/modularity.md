@@ -2,6 +2,8 @@
 
 [English](modularity.md) | [Русский](ru/modularity.md) | [Documentation](README.md)
 
+The methods and limits below govern their stated checks. Historical series numbers retain their exact source revisions and conditions. Player preset headroom is measured uncapped with actual Immediate presentation. A report-correctness check does not establish a new speed baseline. The [roadmap](product-roadmap.md#map) owns acceptance status.
+
 ModuleEngine lets a project choose implementations through shared contracts. A compatible post effect can come from a folder. A world provider or animation solver can switch among installed native options. Adding a native implementation requires building an application with that implementation. The saved project records the selection.
 
 ## What you can replace
