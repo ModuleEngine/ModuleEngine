@@ -807,5 +807,21 @@
         "--exports-only"
       ]
     ]
+  },
+  "stabilize-taa-probe": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "render": "offscreen",
+    "artifacts": [
+      "taa/probe.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/taa_probe.py",
+        "{artifacts}/taa"
+      ]
+    ]
   }
 }
