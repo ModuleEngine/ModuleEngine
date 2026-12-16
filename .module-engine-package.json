@@ -453,11 +453,21 @@
     "crates/vendor/rfd/src/oneshot.rs": "f67e6ad78652d8edb0596975196bcd0293986a83cabed2420b11c39f92195cd9",
     "engine-sdk.json": "4bd64f5cc1a61f4528836c46f1c2fca9864e27a0a9ff56e67b9c6f374ebf40f7",
     "crates/render-vulkan/src/material_filtering_tests.rs": "844c9cb952551c7da98bbfada8f2ceee5f46b485c4e7fa643e2b4c9af23421e6",
-    "scripts/queue/checks.json": "c799d680f264a978f4665dabc9529c0b239de0dc189b03771568aa5d7a5b2862",
+    "scripts/queue/checks.json": "ed7b9b12e4bc1782e8f858124ab8b41957ce665ea5af673b6e8509921876c9ac",
     "scripts/queue/material_filtering.py": "7ba16c2a3616c93121fcda36063ba7d0b4d521d5f68e9a069539dd38d78805a9",
     "scripts/verification.json": "e6d2c4b1c2d4f7fd08ce7efeb6f9cb4492d123d2feef1a02c2cb58d9b4401778",
     "docs/content.md": "1ea5b04899f34e1481fd94010f86f4a7485b6a019bb275d8d51b224bde69d3bf",
-    "docs/ru/content.md": "226d24e4507b5d908dc18d7ccb523fbd805f721b99cb293d2297082c7ab85496"
+    "docs/ru/content.md": "226d24e4507b5d908dc18d7ccb523fbd805f721b99cb293d2297082c7ab85496",
+    "scripts/queue/temporal_replay/archive-audit.json": "3daae2a248a4ab79fe8927137a66931eef9f1a7e2fb0b335a7d82e904d8c5930",
+    "scripts/queue/temporal_replay/capture_patch.py": "bd9194e896df7af9cf1df32f42c35fc657091c963b5f600f657f5b6582e2ac1c",
+    "scripts/queue/temporal_replay/fox_probe.py": "554d1cfff9907fcace3397ad8e078568b6fc7eb497156aa50a680320acab2c2d",
+    "scripts/queue/temporal_replay/fox_probe_driver.rs": "c692482a03f9ab2b4629f84f1e331e3ace7be9407e73ecf192a75838c0d37a67",
+    "scripts/queue/temporal_replay/queue_entry.py": "277544406fcb10e10df595392f4f1d1c2bab32398fb915bcbd730b5ba4c8bd5c",
+    "scripts/queue/temporal_replay/run.py": "3a4241c493c4ab4c1f34bfdb287744e38d25d76b679781f6406fb64813348d1f",
+    "scripts/queue/temporal_replay/gpu_capture.rs": "b71974994fb9d08502f572377a7b01a344170fcf055ec62c64b209404eb93e0a",
+    "scripts/test_temporal_capture.py": "e6f88e6b4aea03efdb66e9b57bd01bf13e64c0dd1f819b8f345f270d0938cf09",
+    "docs/bench-temporal-localization.md": "487ec840a99d13eb4db4ef86520f7ab52cccf5f3e90f81105140efe48784458c",
+    "docs/ru/bench-temporal-localization.md": "e22828f955afbdb071e9c2f93d46f17ed44f0f8164673881ddc44fbb4b702ee1"
   },
   "module_sources": {
     "clock.time": [
@@ -16166,7 +16176,7 @@
     "scripts/queue/JobProcess.cs": "2cfbb9f381875fc3b7aaa006406aca670bc714a01539b24243917f89c7eeef35",
     "scripts/queue/audio-loopback-wslg.sh": "d78606769327df531007670bef3d81bcf556fb5a1b3e3dfa3aa37e8e217fe846",
     "scripts/queue/audio-loopback.ps1": "b28afe8db87fdeffccd8674877482530db89e3aee2c2e9d4ac8dfe62060cf91a",
-    "scripts/queue/checks.json": "c799d680f264a978f4665dabc9529c0b239de0dc189b03771568aa5d7a5b2862",
+    "scripts/queue/checks.json": "ed7b9b12e4bc1782e8f858124ab8b41957ce665ea5af673b6e8509921876c9ac",
     "scripts/queue/common.ps1": "d23d7a81280981a3752262c3434f2c20ac177408adee04be428cf8fc694b4a35",
     "scripts/queue/docs_navigation.py": "71a51637774a137fb32bcf20bcdacc8725d2485b59bb1f5cb7c6069c809d0589",
     "scripts/queue/mf-animation-ab.ps1": "27d14c357c45d8c3922332950d87ca6b553c84235910691b10e1b26436d46585",
@@ -16254,6 +16264,16 @@
     "tools/dxc/lib/libdxcompiler.so": "d40e4a7b3b46490313f4bfd08101946483a673831b3ea65c93d746de1c2f9216",
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
-    "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca"
+    "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
+    "scripts/queue/temporal_replay/archive-audit.json": "3daae2a248a4ab79fe8927137a66931eef9f1a7e2fb0b335a7d82e904d8c5930",
+    "scripts/queue/temporal_replay/capture_patch.py": "bd9194e896df7af9cf1df32f42c35fc657091c963b5f600f657f5b6582e2ac1c",
+    "scripts/queue/temporal_replay/fox_probe.py": "554d1cfff9907fcace3397ad8e078568b6fc7eb497156aa50a680320acab2c2d",
+    "scripts/queue/temporal_replay/fox_probe_driver.rs": "c692482a03f9ab2b4629f84f1e331e3ace7be9407e73ecf192a75838c0d37a67",
+    "scripts/queue/temporal_replay/queue_entry.py": "277544406fcb10e10df595392f4f1d1c2bab32398fb915bcbd730b5ba4c8bd5c",
+    "scripts/queue/temporal_replay/run.py": "3a4241c493c4ab4c1f34bfdb287744e38d25d76b679781f6406fb64813348d1f",
+    "scripts/queue/temporal_replay/gpu_capture.rs": "b71974994fb9d08502f572377a7b01a344170fcf055ec62c64b209404eb93e0a",
+    "scripts/test_temporal_capture.py": "e6f88e6b4aea03efdb66e9b57bd01bf13e64c0dd1f819b8f345f270d0938cf09",
+    "docs/bench-temporal-localization.md": "487ec840a99d13eb4db4ef86520f7ab52cccf5f3e90f81105140efe48784458c",
+    "docs/ru/bench-temporal-localization.md": "e22828f955afbdb071e9c2f93d46f17ed44f0f8164673881ddc44fbb4b702ee1"
   }
 }
