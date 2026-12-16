@@ -54,6 +54,14 @@ def inventory(root):
             for path in sorted(root.rglob("*")) if path.is_file() and ".user" not in path.parts}
 
 
+def fixture_manifest(document):
+    # Stock new Puzzle legitimately has asset_manifest:null. Only this owned
+    # fixture is materialized; authored user projects are never rewritten.
+    if document["asset_manifest"] is None:
+        document["asset_manifest"]={"schema_version":1,"assets":{}}
+    return document["asset_manifest"]
+
+
 def validate_recent(persisted, accepted):
     require(persisted["paths"]==accepted,"Persisted Recent differs from accepted state")
 
@@ -163,7 +171,7 @@ def main():
         surface.parent.mkdir(exist_ok=True)
         write(surface,{"schema_version":1,"roughness":0.35})
         document=read(material/"project.json")
-        document["asset_manifest"].setdefault("assets",{})["v050-material"]={"path":"assets/Helmet surface.material","sha256":digest(surface),"dependencies":[]}
+        fixture_manifest(document).setdefault("assets",{})["v050-material"]={"path":"assets/Helmet surface.material","sha256":digest(surface),"dependencies":[]}
         write(material/"project.json",document)
         run([editor,"--check",material/"project.json"],full,env,logs/"check-material.log")
         team = work/"team"

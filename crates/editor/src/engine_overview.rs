@@ -1203,7 +1203,6 @@ impl Editor {
                 composition
                     .systems
                     .active_game_contributions(&game.execution)
-                    .unwrap()
                     .into_iter()
                     .flat_map(|c| (c.service_requests)(game).unwrap())
                     .collect::<Vec<_>>()
