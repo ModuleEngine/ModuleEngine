@@ -28,9 +28,9 @@ def archive(repository, commit, destination):
             subprocess.run(["git", "-C", str(repository), "archive", commit], stdout=stream, check=True)
         with tarfile.open(path) as stream:
             for member in stream.getmembers():
-                if member.name.startswith("/") or ".." in Path(member.name).parts or member.issym() or member.islnk():
+                if Path(member.name).drive or member.name.startswith("/") or ".." in Path(member.name).parts or not (member.isfile() or member.isdir()):
                     raise ValueError("Unsafe archive member")
-            stream.extractall(destination, filter="data")
+            stream.extractall(destination)
     finally:
         path.unlink(missing_ok=True)
 

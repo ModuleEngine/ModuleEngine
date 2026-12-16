@@ -40,8 +40,10 @@ def write(path, data):
 
 
 def sha(path):
+    result = hashlib.sha256()
     with Path(path).open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        for block in iter(lambda: stream.read(1024 * 1024), b""): result.update(block)
+    return result.hexdigest()
 
 
 def once(text, old, new):
@@ -138,8 +140,8 @@ def instrument(repo):
     vk = once(vk, COMPLETE_OLD, COMPLETE_NEW)
     vk = once(vk, CULLING_ANCHOR, CULLING_TRACE.replace("@VARIANT@",variant)+CULLING_ANCHOR)
     content = once(paths[1].read_text(encoding="utf-8"), POSE_OLD, POSE_NEW)
-    paths[0].write_text(vk, encoding="utf-8", newline="\n")
-    paths[1].write_text(content, encoding="utf-8", newline="\n")
+    with paths[0].open("w",encoding="utf-8",newline="\n") as stream: stream.write(vk)
+    with paths[1].open("w",encoding="utf-8",newline="\n") as stream: stream.write(content)
     driver = repo / f"crates/player/examples/{EXAMPLE}.rs"
     require(not driver.exists(), "Refuse to replace an existing diagnostic example")
     shutil.copyfile(HERE / "fox_probe_driver.rs", driver)
