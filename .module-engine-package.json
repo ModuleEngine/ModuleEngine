@@ -460,12 +460,12 @@
     "docs/ru/content.md": "226d24e4507b5d908dc18d7ccb523fbd805f721b99cb293d2297082c7ab85496",
     "crates/editor/src/v050_capture.rs": "353947abdf6c4e7b27c6a40d8632d5517843ebc70ae5ee25c22c79f9da803138",
     "scripts/queue/v050_practical.py": "23412d3ce9fa7a128bd4534398d9516fc3677dd5ba1fdaf3bf43b3f2d764c0dc",
-    "docs/evidence/v050-practical/README.md": "7924b4cf68309ab1f71d53c50b0f85566b69038c115974644ef6b461b66ec71e",
-    "docs/ru/evidence/v050-practical/README.md": "6f08703ce7713c75dcc579e1eb89ce6e0d5ea1686910feb1480dacf522b121f0",
+    "docs/evidence/v050-practical/README.md": "4ee5f8097914891f24db6a94b6efdda33a7cebf696f45db6c887b95dae731668",
+    "docs/ru/evidence/v050-practical/README.md": "8128320024f3c20e3e925df5927c37803628b933c607e6a3931fb9b7aa5f991e",
     "scripts/test_v050_practical.py": "cf20838c95a2ec0de0154388b36f0d63b3c936b209bd5360f3538d492a3982a7",
     "scripts/queue/v050_startup.py": "6708b945c112e705afc2a665bbd69b0d2667dd8e197d4d09e63608333fbcec10",
-    "scripts/queue/v050_workflow_followup.py": "89d20457857cf21bd9faeec48bb5786a986b75cc7bada0b22406d58f7dc9d126",
-    "scripts/test_v050_workflow_followup.py": "80290f6bb953302fbffcbd97f4b6ded0f1cb16c44bf260b5916b8029be52464e"
+    "scripts/queue/v050_workflow_followup.py": "cd8cf23ebb7771722548447b07122875ed70dd25c7e166bbd7b461105818745a",
+    "scripts/test_v050_workflow_followup.py": "ab673b0f6862192584d88f800cca2bbab5e1b7d7b742b721e31a6ed456967e40"
   },
   "module_sources": {
     "clock.time": [
