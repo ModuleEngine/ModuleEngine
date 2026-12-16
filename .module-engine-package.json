@@ -459,7 +459,7 @@
     "docs/content.md": "1ea5b04899f34e1481fd94010f86f4a7485b6a019bb275d8d51b224bde69d3bf",
     "docs/ru/content.md": "226d24e4507b5d908dc18d7ccb523fbd805f721b99cb293d2297082c7ab85496",
     "crates/editor/src/v050_capture.rs": "5d180a54f4c7493b3372932820742895b92705e00e2b81a4aec8f7bace4bac43",
-    "scripts/queue/v050_practical.py": "ba424cdb1120f0751d1c914eec4c214d21fbcc2f3848e38d807ed14cd30b80a5",
+    "scripts/queue/v050_practical.py": "2d9745ea5097222e22960aff3b7fdf5f6b7fb3c5b3466cad775840a027d294bd",
     "docs/evidence/v050-practical/README.md": "f94e11032417ae3efe088f159e353462cf25d1348fbdc83e53880a6eba0685db",
     "docs/ru/evidence/v050-practical/README.md": "530587fbb6b116bf03d3a953b15d143d390d81be2574a42ca171652ffa98c57a",
     "scripts/test_v050_practical.py": "6140a70efdfa25fe0e688361b10ece1c5e3ed34e7c4b849d0a79822920786b46"
