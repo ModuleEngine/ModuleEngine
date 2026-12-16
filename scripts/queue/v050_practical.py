@@ -101,7 +101,12 @@ def _captured(editor, project, out, env, *, case=None, material=None,
     local = dict(env, MODULE_ENGINE_DIAGNOSTIC_USER_ROOT=str(personal),
                  MODULE_ENGINE_UI_SCREENSHOT_TO=str(out/"window.png"),
                  MODULE_ENGINE_CAPTURE_SIZE="1280x960", MODULE_ENGINE_UI_SETTLE_MS="500",
-                 MODULE_ENGINE_CAPTURE_WAIT_READY="1", MODULE_ENGINE_CAPTURE_VIEW="assets" if material else "settings")
+                 MODULE_ENGINE_CAPTURE_VIEW="assets" if material else "settings")
+    # Settings readiness is callback completion plus UI settle, not hidden Game preparation.
+    if material:
+        local["MODULE_ENGINE_CAPTURE_WAIT_READY"] = "1"
+    else:
+        local.pop("MODULE_ENGINE_CAPTURE_WAIT_READY", None)
     for key in ("MODULE_ENGINE_V050_CASE", "MODULE_ENGINE_CAPTURE_MATERIAL",
                 "MODULE_ENGINE_V050_TARGET", "MODULE_ENGINE_V050_CAPABILITY"):
         local.pop(key, None)
