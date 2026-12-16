@@ -2137,6 +2137,10 @@ impl Editor {
             self.workspace = WorkspaceKind::Project;
             self.reveal_editor(EditorType::ProjectSettings);
         }
-        serde_json::json!({"records":records,"diagnostics":inventory.diagnostics,"audio_cues":self.document.game.as_ref().map(|g|&g.audio_cues)})
+        let cues=self.document.game.as_ref().map(|game| game.audio_cues.iter().map(|(event,path)| {
+            let resource=self.project_asset_root().join(path);
+            serde_json::json!({"event":event,"cue_path":path,"resource_sha256":module_engine_project::hash_file(&resource),"resource":resource})
+        }).collect::<Vec<_>>()).unwrap_or_default();
+        serde_json::json!({"records":records,"diagnostics":inventory.diagnostics,"audio_cues":cues,"scope":"Authored event-to-cue resources and declared service routes; no audio playback claim"})
     }
 }
