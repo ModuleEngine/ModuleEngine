@@ -199,6 +199,61 @@ fn material_filtering_probe() {
             }
         }
     }
+    let mut backfaces = vec![];
+    for route in ["resident", "indexed", "atlas"] {
+        let mut renderer = renderer(route);
+        for path in [RenderPath::Forward, RenderPath::Deferred] {
+            for mirror in [1., -1.] {
+                let material = Material {
+                    pbr: Some(MetallicRoughness {
+                        metallic: 0.,
+                        roughness: 0.7,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                let (front, _) = draw(
+                    &mut renderer,
+                    &scene(item(true, mirror, material.clone(), 1.)),
+                    path,
+                    route,
+                );
+                let mut reversed = item(true, mirror, material, 1.);
+                for triangle in &mut reversed.mesh.triangles {
+                    triangle.swap(1, 2);
+                }
+                reversed.mesh.normals = vec![[0., 0., -1.]; 4];
+                let (culled, _) = draw(&mut renderer, &scene(reversed.clone()), path, route);
+                assert_eq!(
+                    culled.stats.shaded_pixels, 0,
+                    "single-sided backface visible {route} {path:?} {mirror}"
+                );
+                reversed.material.pbr.as_mut().unwrap().double_sided = true;
+                let (explicit, work) = draw(&mut renderer, &scene(reversed.clone()), path, route);
+                reversed.mesh.normals.clear();
+                let (implicit, _) = draw(&mut renderer, &scene(reversed), path, route);
+                assert!(explicit.stats.shaded_pixels > 100);
+                assert_eq!(
+                    explicit.rgba, implicit.rgba,
+                    "double-sided implicit normal gets double sign {route} {path:?} {mirror}"
+                );
+                assert_eq!(
+                    front.rgba, explicit.rgba,
+                    "backface flip differs from front illumination {route} {path:?} {mirror}"
+                );
+                let name = format!("backface-{route}-{path:?}-{mirror}");
+                save(&output.join(format!("{name}-explicit.png")), &explicit);
+                save(&output.join(format!("{name}-implicit.png")), &implicit);
+                save(&output.join(format!("{name}-culled.png")), &culled);
+                backfaces.push(json!({"route":route,"path":format!("{path:?}"),"mirror":mirror,"single_sided_shaded":culled.stats.shaded_pixels,"double_sided_shaded":explicit.stats.shaded_pixels,"explicit_vs_implicit":difference(&explicit,&implicit),"front_vs_back":difference(&front,&explicit),"work":work}));
+            }
+        }
+    }
+    fs::write(
+        output.join("backface-report.json"),
+        serde_json::to_vec_pretty(&backfaces).unwrap(),
+    )
+    .unwrap();
     fs::write(output.join("normal-report.json"),serde_json::to_vec_pretty(&json!({"scope":"offscreen GPU with CPU readback; no presentation/FPS", "pairs":normals})).unwrap()).unwrap();
 }
 
