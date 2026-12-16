@@ -575,6 +575,10 @@ pub struct FrameWork {
     /// The trailing compute graph batch was submitted to a second queue.
     pub asynchronous_compute: bool,
     pub cpu_prepare_ms: f64,
+    pub cpu_temporal_identity_ms: f64,
+    pub temporal_geometry_hashed_vertices: usize,
+    pub temporal_geometry_hashed_triangles: usize,
+    pub temporal_identity_reused: usize,
     pub cpu_record_ms: f64,
     pub cpu_queue_submit_ms: f64,
     /// Synchronous diagnostic GPU wait. Native submissions do not block here.
@@ -2942,7 +2946,7 @@ impl VulkanRenderer {
                     light_camera,
                     camera,
                     scene,
-                    shadow_source.map(|source| source.shadow_key().0),
+                    shadow_source,
                 )
             })
             .transpose()?;
@@ -3200,11 +3204,11 @@ impl VulkanRenderer {
         } else {
             None
         };
-        // The resident Hi-Z path assumes integer-aligned viewport samples.
-        let mut scene_culling = if temporal_frame.is_none()
-            && resident
-                .as_ref()
-                .is_some_and(|r| r.buffers.culling.is_some())
+        // Hi-Z still requires integer-aligned samples. Frustum rejection uses
+        // a conservative jitter footprint and keeps source logical ordinals.
+        let mut scene_culling = if resident
+            .as_ref()
+            .is_some_and(|r| r.buffers.culling.is_some())
         {
             culling::Frame::prepare(
                 self,
@@ -3213,7 +3217,7 @@ impl VulkanRenderer {
                     .and_then(|resources| resources.culling.take()),
                 [width as u32, height as u32],
                 objects,
-                opaque_depth_seed,
+                opaque_depth_seed && temporal_frame.is_none(),
             )?
         } else {
             None
@@ -3340,6 +3344,12 @@ impl VulkanRenderer {
         frame_work.material_upload_bytes = uploads.bytes;
         let material_upload = uploads.stage(self)?;
         let skin_scope = u32::from(skin_frame.is_some());
+        if let Some(frame) = &temporal_frame {
+            frame_work.cpu_temporal_identity_ms = frame.identity_ms;
+            frame_work.temporal_geometry_hashed_vertices = frame.identity_work.vertices;
+            frame_work.temporal_geometry_hashed_triangles = frame.identity_work.triangles;
+            frame_work.temporal_identity_reused = frame.identity_work.reused;
+        }
         let culling_scope = skin_scope + u32::from(scene_culling.is_some());
         let has_grid = frame_lighting
             .as_ref()
@@ -3504,7 +3514,11 @@ impl VulkanRenderer {
                 descriptor_pool,
                 self.culling_pipelines.as_ref().unwrap(),
                 resident.as_ref().unwrap(),
-                geometry::camera_constants(camera, width, height),
+                temporal::conservative_culling_view(
+                    geometry::camera_constants(camera, width, height),
+                    [width, height],
+                    jitter,
+                ),
                 [width as u32, height as u32],
                 objects as u32,
             )?;

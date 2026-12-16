@@ -9,6 +9,7 @@ import subprocess
 
 p = argparse.ArgumentParser()
 p.add_argument('output', type=Path)
+p.add_argument('--contracts', action='store_true')
 a = p.parse_args()
 a.output.mkdir(parents=True, exist_ok=True)
 owned = Path(os.environ['LOCALAPPDATA']) / 'MEP5' / 'taa'
@@ -22,6 +23,8 @@ env['TEMP'] = env['TMP'] = str(owned / 'tmp')
 Path(env['TEMP']).mkdir(exist_ok=True)
 env['ME_TAA_PROBE_OUTPUT'] = str(a.output.resolve())
 command = ['cargo', 'test', '--offline', '--locked', '--release', '--target', 'x86_64-pc-windows-msvc', '-p', 'module-engine-vulkan', '--message-format=json', '--lib', 'taa_cost_probe', '--', '--ignored', '--nocapture', '--test-threads=1']
+if a.contracts:
+    command = command[:command.index('taa_cost_probe')] + ['temporal::tests::', '--', '--nocapture', '--test-threads=1']
 (a.output / 'invocation.json').write_text(json.dumps({'command': command, 'target': env['CARGO_TARGET_DIR'], 'free_before': free}, indent=2))
 result = subprocess.run(command, env=env, capture_output=True, text=True)
 (a.output / 'cargo.stdout.log').write_text(result.stdout)

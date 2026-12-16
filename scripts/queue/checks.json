@@ -823,5 +823,10 @@
         "{artifacts}/taa"
       ]
     ]
+  },
+  "stabilize-taa-contracts": {
+    "group":"gpu", "timeout_seconds":7200, "render":"offscreen",
+    "artifacts":["taa-contracts/test-binary.json"],
+    "steps":[["python","-B","scripts/queue/taa_probe.py","{artifacts}/taa-contracts","--contracts"]]
   }
 }
