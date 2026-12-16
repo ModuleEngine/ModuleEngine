@@ -50,12 +50,13 @@ fn fixture(case: &str) -> SceneSnapshot {
         match case {
             "one-sided" => material.double_sided = false,
             "mask" => material.alpha_mode = AlphaMode::Mask,
-            "blend" => material.alpha_mode = AlphaMode::Blend,
+            "blend" | "blend-overlap" => material.alpha_mode = AlphaMode::Blend,
             "opaque" => {}
             "excluded-only" => {
                 material.alpha_mode = AlphaMode::Blend;
                 items.remove(0);
             }
+            "no-seed" => material.double_sided = false,
             _ => panic!("unknown case"),
         }
         let mut object = cube(101, [2., 0., 1.], [1., 2., 0.015], Some(material));
@@ -71,9 +72,33 @@ fn fixture(case: &str) -> SceneSnapshot {
             };
         }
         items.push(object);
+        if case == "blend-overlap" {
+            for (id, z, color, alpha) in [
+                (102, 2., [230, 40, 60, 255], 0.35),
+                (103, 0., [30, 180, 250, 255], 0.65),
+            ] {
+                let mut surface = cube(
+                    id,
+                    [0.5, 0., z],
+                    [2.0, 1.2, 0.03],
+                    Some(MetallicRoughness {
+                        alpha_mode: AlphaMode::Blend,
+                        ..opaque()
+                    }),
+                );
+                surface.color = color;
+                surface.material.base_color[3] = alpha;
+                items.push(surface);
+            }
+        }
     }
     // Always include a frustum rejection control.
     items.push(cube(200, [10000., 0., 0.], [0.1; 3], Some(opaque())));
+    if case == "no-seed" {
+        for item in &mut items {
+            item.material.pbr.as_mut().unwrap().double_sided = false;
+        }
+    }
     SceneSnapshot {
         items,
         ..Default::default()
@@ -114,6 +139,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "blend",
             "opaque",
             "excluded-only",
+            "blend-overlap",
+            "no-seed",
         ] {
             let snapshot = fixture(case);
             let dir = out.join(format!("{path:?}-{case}"));
@@ -123,6 +150,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 serde_json::to_vec_pretty(&snapshot)?,
             )?;
             let mut images = vec![];
+            // Snapshot is the unchanged expanded submission/reference path,
+            // including the original sorted transparency and logical material rows.
+            let reference = renderer.render_scene(
+                SceneInput::Snapshot(&snapshot),
+                Camera {
+                    yaw: 0.,
+                    pitch: 0.,
+                    distance: 10.,
+                    target: [0.; 3],
+                },
+                640,
+                480,
+                &default_graph(path),
+                &BTreeMap::new(),
+                &RenderOverrides::default(),
+            )?;
+            save(&dir.join("expanded.png"), &reference)?;
             for mode in [SceneCulling::Off, SceneCulling::Frustum, SceneCulling::HiZ] {
                 let mut scene = ResidentScene::default();
                 scene.apply(SceneUpdate::Reset {
@@ -147,10 +191,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let work = renderer.last_frame_work().unwrap();
                 save(&dir.join(format!("{mode:?}.png")), &frame)?;
                 images.push(frame.rgba);
+                if mode == SceneCulling::HiZ {
+                    if case == "no-seed" {
+                        assert_eq!(work.culling_mode, Some(SceneCulling::Frustum));
+                        assert_eq!(work.hiz_fallback_reason, Some("no_eligible_depth_seed"));
+                    } else {
+                        assert_eq!(work.culling_mode, Some(SceneCulling::HiZ), "{case}");
+                        if !matches!(case, "excluded-only") {
+                            let stats = work.culling_stats.unwrap();
+                            assert!(
+                                stats.occluders > 0 && stats.visible < stats.frustum_candidates,
+                                "positive occlusion control {case}"
+                            );
+                        }
+                    }
+                }
                 report.push(json!({"path": format!("{path:?}"), "case": case, "requested": mode, "work": work}));
             }
             assert_eq!(images[0], images[1], "frustum pixels {case}");
             assert_eq!(images[0], images[2], "Hi-Z pixels {case}");
+            assert_eq!(
+                images[0], reference.rgba,
+                "expanded compatibility pixels {case}"
+            );
         }
     }
     fs::write(

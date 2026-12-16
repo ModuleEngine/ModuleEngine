@@ -401,6 +401,7 @@ pub(super) struct Frame {
     scratch: Scratch,
     pyramid: Option<Pyramid>,
     counters: Option<Buffer>,
+    hiz_fallback_reason: Option<&'static str>,
 }
 
 impl Frame {
@@ -420,10 +421,18 @@ impl Frame {
             return Ok(None);
         }
         let objects = objects as u32;
-        let mut want_hiz = opaque_depth_seed
-            && renderer.culling_mode == SceneCulling::HiZ
-            && renderer.capabilities.hiz_occlusion_culling
-            && Scratch::size(objects, true) <= renderer.storage_buffer_limit;
+        let mut hiz_fallback_reason = if renderer.culling_mode != SceneCulling::HiZ {
+            Some("frustum_requested")
+        } else if !opaque_depth_seed {
+            Some("no_eligible_depth_seed")
+        } else if !renderer.capabilities.hiz_occlusion_culling {
+            Some("device_depth_capability")
+        } else if Scratch::size(objects, true) > renderer.storage_buffer_limit {
+            Some("hiz_storage_limit")
+        } else {
+            None
+        };
+        let mut want_hiz = hiz_fallback_reason.is_none();
         let (old_scratch, old_pyramid, old_counters) = previous
             .map(|previous| (Some(previous.scratch), previous.pyramid, previous.counters))
             .unwrap_or_default();
@@ -437,6 +446,9 @@ impl Frame {
             None
         };
         want_hiz = pyramid.is_some();
+        if hiz_fallback_reason.is_none() && !want_hiz {
+            hiz_fallback_reason = Some("sampled_depth_image_limit");
+        }
         let scratch = match old_scratch
             .filter(|s| s.capacity >= objects && (!want_hiz || s.with_bounds))
         {
@@ -469,7 +481,12 @@ impl Frame {
             scratch,
             pyramid,
             counters,
+            hiz_fallback_reason,
         }))
+    }
+
+    pub(super) fn hiz_fallback_reason(&self) -> Option<&'static str> {
+        self.hiz_fallback_reason
     }
 
     pub(super) fn mode(&self) -> SceneCulling {

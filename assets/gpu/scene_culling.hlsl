@@ -9,7 +9,7 @@ struct Config {
 
 struct Instance {
     float4 x, y, z;
-    uint triangleBias, material, bounds, padding;
+    uint triangleBias, material, bounds, depthSeedEligible;
 };
 struct Bounds {
     float4 low, high;
@@ -140,7 +140,8 @@ void classify(uint3 thread : SV_DispatchThreadID, uint3 group : SV_GroupID, uint
             if (useHiZ) {
                 uint4 rectangle;
                 float nearest = screenBounds(low, high, rectangle);
-                if (nearest > 0.0 && all(rectangle.zw - rectangle.xy >= 31)) {
+                if (instances[slot].depthSeedEligible != 0
+                    && nearest > 0.0 && all(rectangle.zw - rectangle.xy >= 31)) {
                     // Only the minimum depth is used. The seed order need
                     // not be stable and its vertex stage can share vertices.
                     uint index;
