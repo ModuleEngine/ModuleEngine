@@ -1,0 +1,22 @@
+"""Negative controls for retained-payload evidence, without native windows."""
+import copy
+import importlib.util
+import os
+from pathlib import Path
+import unittest
+os.environ.setdefault("LOCALAPPDATA",str(Path.cwd()/"work"))
+spec=importlib.util.spec_from_file_location("v050_practical",Path(__file__).parent/"queue/v050_practical.py")
+route=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(route)
+class RetainedPayload(unittest.TestCase):
+    def test_same_ids_and_count_do_not_hide_reverted_value(self):
+        before=[{"id":"a","value":{"roughness":0.92}},{"id":"b","value":{"roughness":0.81}}]
+        report=dict(scenario="open-cancel",drafts_before=before,drafts_after=copy.deepcopy(before))
+        route.validate_material(report)
+        report["drafts_after"][0]["value"]["roughness"]=0.35
+        with self.assertRaisesRegex(RuntimeError,"values changed"):
+            route.validate_material(report)
+    def test_apply_preserves_other_payload(self):
+        before=[{"id":"a","value":{"roughness":0.92}},{"id":"b","value":{"roughness":0.81}}]
+        route.validate_material(dict(scenario="apply-success",drafts_before=before,drafts_after=before[1:],applied_id="a"))
+if __name__=="__main__":unittest.main()

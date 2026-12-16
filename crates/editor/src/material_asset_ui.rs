@@ -53,6 +53,15 @@ impl MaterialDetails {
         self.root == root && self.backend == backend
     }
 
+    #[cfg(feature = "verification")]
+    pub(crate) fn diagnostic_drafts(&self) -> Vec<Value> {
+        self.drafts
+            .iter()
+            .filter(|(_, d)| d.dirty())
+            .map(|(id, d)| json!({"id":id,"path":d.path,"value":d.value}))
+            .collect()
+    }
+
     pub(crate) fn has_drafts(&self) -> bool {
         self.drafts.values().any(MaterialDraft::dirty)
     }

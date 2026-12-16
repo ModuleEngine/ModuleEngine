@@ -76,7 +76,7 @@
     "crates/editor/src/app_icon.rs": "214fa9373f27c33ab68072b43dca5f06d40815b6494bfd3d0148641e1b0dd406",
     "crates/editor/src/area_drag.rs": "462d2a5eabe5b1e8d2f50724ec736a566ca5fbe8b62ad35a2d0956fca5542034",
     "crates/editor/src/assets_ui.rs": "23eca0ee602a4c23820b892dd986bc66586b5010d0d024ca0629b3e14d739d2e",
-    "crates/editor/src/assets_workspace_ui.rs": "ba4995d0573a7a746c0ce8c5218172ad3531c1428ffbaad14144146d8ff4ed92",
+    "crates/editor/src/assets_workspace_ui.rs": "040584aa50b4c0017bdafe22fc443ce354a011c111968100592130b187df6598",
     "crates/editor/src/authoring.rs": "9859ad31ba3794b912a7b362efe97b274024c37fb86e5181b0114da1e1c73175",
     "crates/editor/src/bench/environment.rs": "e955dc9d2e918236e628206bbbd85344f41bc9f9de3aecf63ed459727b7416af",
     "crates/editor/src/bench/fixtures.rs": "b2aa9691adc569b91541c0186e5742a54092c999d69df2adad4f4598e17ebe02",
@@ -94,7 +94,7 @@
     "crates/editor/src/editor_benchmark.rs": "4d2471b6691556b936b841f7da2f995d20438fe8b02d4118f17a9999279e9b2d",
     "crates/editor/src/editor_ui.rs": "3b1a918c5945a20b702919e915bb3b1db24134a44076e4a344374a99d4e675a9",
     "crates/editor/src/editor_workflow.rs": "7edbb814763d1848aa1c72a6bf8e08d694f16ce28bc1f59f00a958ec6cb442bd",
-    "crates/editor/src/engine_overview.rs": "06dd1107cb9038ad8b9dc630ece56e47c91f3efcdaa7ae242ee4c310000510b6",
+    "crates/editor/src/engine_overview.rs": "4426553e3b8718a018b80b61af394508dd7a3c4e6e2aa23aa1ea4026354f7951",
     "crates/editor/src/engine_profile_verification.rs": "80e0385dfa9ef7f9777ffa4bcc671734c5d8f80c76776e9d39003d9fca409749",
     "crates/editor/src/engine_profiles.rs": "62532fe8de9972110ccdba43123ba717a565921ee67774af356d5b53f9584733",
     "crates/editor/src/g1_verification.rs": "b50c00d9cb8c8d4f1f392df300177938184842f0d533e40e72983e4f0a068374",
@@ -102,18 +102,18 @@
     "crates/editor/src/game_package.rs": "2a2ccd059a6502f145d38b7ee315d56f7f5681366595eb1f253c7546e2cd3d72",
     "crates/editor/src/game_templates.rs": "070d2454dafcbdc475723ebe92d2d92ee5bdd8a9df6574fccb2fface3edbaab1",
     "crates/editor/src/game_timing_overlay.rs": "a0ca523bfe34282ad72703676df0d20d2df96ab31acf05fde6600dd96446734b",
-    "crates/editor/src/game_ui.rs": "ea14c2b6ddb81d9e05a40b9f010ffede39c06d97e4fd5e75db59b5d7a71c9771",
+    "crates/editor/src/game_ui.rs": "18493077a9ae8ee187d9df8c9ec774fdc8d905586ef37a29ab41124cdc5fe959",
     "crates/editor/src/game_verification.rs": "40cefd7f35cf5e46d2c81c24900903fc7bbeba3e9595676eaa582c8461660981",
     "crates/editor/src/game_worker.rs": "ee671f7d4d62f0948e4b372ab491bd64b338b23c56c28b34ac86c9053e6eb57d",
     "crates/editor/src/game_worker_verification.rs": "a7172628f3a3adce930095ae3810a20b7a10932b12f8e00d9dd9f8d755c99ccb",
     "crates/editor/src/hierarchy_ui.rs": "e67ff641ec9f4c2ddd7916550bf3acd9d418d14949db5c6526738db7af7ac007",
     "crates/editor/src/host.rs": "f705cb06a15569f07624cdb8986a5416c1c0157caa2a77f306da2218fcc52e2e",
     "crates/editor/src/hot_path_bench.rs": "92ecba2ff1c062471929c56b6c226d9c3cab8fc5b41c05ea164b2e12087a21a4",
-    "crates/editor/src/inspector_drafts.rs": "03659e627db19140068bae12cf777d63942069c13854b64478f85f40522217a5",
+    "crates/editor/src/inspector_drafts.rs": "7fb7b405564979842085619bd70f1ad4f32d41bd128fd8d4dddc64383b6d7c58",
     "crates/editor/src/layout.rs": "e13d508a961064393937d9705e184b3af904b5919b3b6e7293ffd700092e0a87",
     "crates/editor/src/main.rs": "a23eb1bcbbe0912450da334b5e72ace2ad6476a535eea9e97a5a86872c169966",
-    "crates/editor/src/material_asset_ui.rs": "a0a11b2223c03a7b28b93828a9cc482a7cd5139337b58efc5b21906f51535ebc",
-    "crates/editor/src/material_draft_capture.rs": "4199ce08449c0d6d3c74b37ccd5c7d607c0fecea9011647506c1b2e7ded528f8",
+    "crates/editor/src/material_asset_ui.rs": "e54e72592f83dd7aec29437aab8420071ad3d8222f2e5a89e06f0dffc065a66f",
+    "crates/editor/src/material_draft_capture.rs": "0d038b4aabc6d58e67cd3db826274cb35da6cb4cc85da4b384f4b4aa3b34a664",
     "crates/editor/src/material_khronos_sha256.txt": "67c3e30cfe2835bff1b2b834d1758915b2d443bbce1dad50a359b54d38ff327e",
     "crates/editor/src/material_preview.rs": "e2bddd7be759c65eaac187962ffec7df0ec6d42fa5a8f38a95afafb550907763",
     "crates/editor/src/material_verification.rs": "2fb27db1e10c19f5d4aa2b2c859167c95b271a4da22a93a14082726aca7223ab",
@@ -121,7 +121,7 @@
     "crates/editor/src/merge_workflow.rs": "2c49e1f9d26fda51cf35ff973c7f79dbcc192642110413cb18ee4fcd5710f7fa",
     "crates/editor/src/native_dialogs.rs": "5b14061a189a523542acf3b3538a7513b40f1f2db08edf854d87907fefec61c3",
     "crates/editor/src/native_windows.rs": "086a0b92ac121e6e686afdcd019f006ad6b50d3653a7d1a03982f3a785399951",
-    "crates/editor/src/node_drafts.rs": "08f18a5954aa05b18012537c1aad3049e9d718b570f73fc9f20fe945a5143474",
+    "crates/editor/src/node_drafts.rs": "1e56428f1521445db4aa0b2a51e6c2c4b15e00c1662bc808287330d6047ea997",
     "crates/editor/src/panels.rs": "ba1cdf1dd5771f51ce3cdcd7c0d04605599bfae4887b305d1f208c2993fc4c2f",
     "crates/editor/src/panes.rs": "679b3d852eadef84d6117b201f12339bf3c7580700047e9d32300bcea9df13d0",
     "crates/editor/src/player.rs": "3c98e3c92d15409c3113951e333b2eb72d62b6996591101d426eaf17f704d7a6",
@@ -458,10 +458,11 @@
     "scripts/verification.json": "e6d2c4b1c2d4f7fd08ce7efeb6f9cb4492d123d2feef1a02c2cb58d9b4401778",
     "docs/content.md": "1ea5b04899f34e1481fd94010f86f4a7485b6a019bb275d8d51b224bde69d3bf",
     "docs/ru/content.md": "226d24e4507b5d908dc18d7ccb523fbd805f721b99cb293d2297082c7ab85496",
-    "crates/editor/src/v050_capture.rs": "9d02a1eb900d1a80ced90d4404aeae0191814b771cf4cd7abb4d6fb90ae81630",
-    "scripts/queue/v050_practical.py": "1cc199e98cfeb77d5dcf01eda5c10e782ee2bcebc29742f1aa299d42a1f1a015",
+    "crates/editor/src/v050_capture.rs": "c94f29bf7ce1fa4b8f6445708443afb1f7cca9fbe51da78cd8cb08e87439d4aa",
+    "scripts/queue/v050_practical.py": "be65444a1e29a35b959020b58e1a82cd66e096fe5a055362a47fec01f9b11602",
     "docs/evidence/v050-practical/README.md": "3ada32a1fcf705dc1ad3f07bb24de2d582b35c7101ae2dfe0036bb09b96b7d3f",
-    "docs/ru/evidence/v050-practical/README.md": "c3c1220f0f59e74f2e91199f0a7cc86403855513f1a03827915f37ebd8cb83f5"
+    "docs/ru/evidence/v050-practical/README.md": "c3c1220f0f59e74f2e91199f0a7cc86403855513f1a03827915f37ebd8cb83f5",
+    "scripts/test_v050_practical.py": "285b88b6c9dbb2e733362eaa1873eb4c58a3e220063369441a367bdbc12a93fc"
   },
   "module_sources": {
     "clock.time": [
@@ -16299,6 +16300,6 @@
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
     "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
-    "crates/editor/src/v050_capture.rs": "9d02a1eb900d1a80ced90d4404aeae0191814b771cf4cd7abb4d6fb90ae81630"
+    "crates/editor/src/v050_capture.rs": "c94f29bf7ce1fa4b8f6445708443afb1f7cca9fbe51da78cd8cb08e87439d4aa"
   }
 }
