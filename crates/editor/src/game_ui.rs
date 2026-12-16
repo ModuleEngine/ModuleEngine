@@ -22,7 +22,16 @@ impl GameWorkbench {
         let game = document.game.as_ref().unwrap();
         if kind == "inspector" {
             let objects = game.resolve_scene(&game.entry_scene).unwrap();
-            let object = objects.first().expect("Fixture object");
+            let object = objects
+                .iter()
+                .find(|o| {
+                    o.object.id == 1
+                        && o.components
+                            .get("actor")
+                            .is_some_and(|a| a["team"] == "player")
+                })
+                .expect("Real stock player actor");
+            assert_eq!(object.components["actor"]["speed"], serde_json::json!(6.0));
             let base = object.components.clone();
             self.inspector_drafts.activate(
                 (game.entry_scene.clone(), object.object.id),
@@ -32,8 +41,7 @@ impl GameWorkbench {
                 &mut self.component_drafts,
                 &mut self.advanced,
             );
-            let key = self.component_drafts.keys().next().unwrap().clone();
-            self.component_drafts.get_mut(&key).unwrap()["v050_pending"] = serde_json::json!(0.731);
+            self.component_drafts.get_mut("actor").unwrap()["speed"] = serde_json::json!(6.731);
             assert!(self.has_inspector_drafts());
         } else {
             self.graph_base = Some(game.execution.clone());

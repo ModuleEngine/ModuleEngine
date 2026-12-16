@@ -54,6 +54,20 @@ def inventory(root):
             for path in sorted(root.rglob("*")) if path.is_file() and ".user" not in path.parts}
 
 
+def input_preflight(project):
+    document=read(project)
+    game=document["game"]
+    binding=game["scene_assets"][game["entry_scene"]]
+    scene=read(project.parent/binding["path"])["scene"]
+    players=[o for o in scene["objects"] if o["object"]["id"]==1 and o["components"].get("actor",{}).get("team")=="player"]
+    require(len(players)==1,"Expected concrete stock player actor, not empty first ground")
+    actor=players[0]["components"]["actor"]
+    require(actor=={"radius":.35,"speed":6.0,"team":"player"},"Unexpected actor preflight data")
+    require(game["execution"]["stages"] and document["root"]["nodes"],"Missing real pending-store targets")
+    require(set(game["audio_cues"])=={"attack","death","hit","victory"},"Missing real cue inputs")
+    return {"player_id":1,"component":"actor","base":actor,"scene":binding,"cue_hashes":{k:digest(project.parent/v) for k,v in game["audio_cues"].items()},"project_sha256":digest(project)}
+
+
 def fixture_manifest(document):
     # Stock new Puzzle legitimately has asset_manifest:null. Only this owned
     # fixture is materialized; authored user projects are never rewritten.
@@ -79,7 +93,7 @@ def validate_material(report):
     require(after==expected,"Material draft values changed despite retained identity/count")
 
 
-def captured(editor, project, out, env, *, case=None, material=None,
+def _captured(editor, project, out, env, *, case=None, material=None,
              expected=True, target=None, capability=None):
     out.mkdir()
     personal = out/"personal"
@@ -124,6 +138,22 @@ def captured(editor, project, out, env, *, case=None, material=None,
     return {"directory":str(out),"png":digest(out/"window.png"),"report":report}
 
 
+def captured(editor, project, out, env, **kwargs):
+    try:
+        return _captured(editor,project,out,env,**kwargs)
+    except (PermissionError, KeyboardInterrupt):
+        raise
+    except Exception as error:
+        # The native child has already exited, or run() timed it out. Keep the
+        # independent case and proceed; safety/resource/provenance errors abort.
+        if any(word in str(error).lower() for word in ("space", "budget", "permission", "wrong source", "changed editor")):
+            raise
+        out.mkdir(exist_ok=True)
+        failure={"directory":str(out),"report":{"passed":False},"error":str(error)}
+        write(out/"failure.json",failure)
+        return failure
+
+
 def main():
     artifacts = Path(sys.argv[1]).resolve()
     mode=sys.argv[2]
@@ -164,6 +194,7 @@ def main():
             shutil.copy2(dxc.parent/name, full/"tools/dxc"/name)
         run([editor,"--seal-source-project",full],full,env,logs/"seal.log")
         run([editor,"--new-game",full/"v050-arpg.json"],full,env,logs/"new.log")
+        write(work/"input-preflight.json",input_preflight(full/"v050-arpg.json"))
         material = full/"v050-material"
         material.mkdir()
         run([editor,"--new-puzzle",material/"project.json"],full,env,logs/"new-material.log")
@@ -217,30 +248,36 @@ def main():
                               case="discovery",capability=label))
     cases.append(captured(team/"ModuleEngine.exe",team/"project.json",work/"discovery-Team",env,case="discovery",expected=False))
     for row in cases:
-        discovery=row["report"].get("discovery")
-        if not discovery: continue
-        require(discovery["internal_inventory_is_not_author_visibility"] is True,"Ambiguous visibility claim")
-        labels={item["record"]["metadata"]["label"] for item in discovery["records"]}
-        require(labels=={"Audio playback service","ARPG player input","ARPG sound events","ARPG host integration"},"Incomplete discovery inventory (not a visibility claim)")
-        cues=discovery["audio_cues"]
-        audio=[r for r in discovery["requests"] if r["id"]=="audio.wav"]
-        if row["directory"].endswith("discovery-no-ARPG"):
-            require(not cues and not audio,"Non-ARPG control unexpectedly requests ARPG audio")
-        elif row["directory"].split("discovery-")[-1] in ("Audio-playback-service","ARPG-player-input","ARPG-sound-events","ARPG-host-integration","Team"):
-            require(len(cues)==4,"ARPG discovery requires four nonempty real cues")
-            require(len(audio)==1,"Missing unique active audio request")
-            config=audio[0]["config"]
-            require(config["event"]=="Sound" and config["cue_field"]=="cue","Wrong event-to-cue contract")
-            for cue in cues:
-                require(isinstance(cue["resource_sha256"].get("Ok"),str),"Unresolved cue resource")
-                require(config["cues"][cue["event"]]==cue["cue_path"] and cue["cue_path"] in audio[0]["asset_references"],"Cue/resource request mismatch")
-        if not discovery["author_can_open_overview"]:
-            require(discovery["denied_overview_attempt"]=="Engine editor unavailable in this distribution","Team access not exercised")
+        if not row["report"]["passed"]: continue
+        try:
+            discovery=row["report"].get("discovery")
+            if not discovery: continue
+            require(discovery["internal_inventory_is_not_author_visibility"] is True,"Ambiguous visibility claim")
+            labels={item["record"]["metadata"]["label"] for item in discovery["records"]}
+            require(labels=={"Audio playback service","ARPG player input","ARPG sound events","ARPG host integration"},"Incomplete discovery inventory (not a visibility claim)")
+            cues=discovery["audio_cues"]
+            audio=[r for r in discovery["requests"] if r["id"]=="audio.wav"]
+            if row["directory"].endswith("discovery-no-ARPG"):
+                require(not cues and not audio,"Non-ARPG control unexpectedly requests ARPG audio")
+            elif row["directory"].split("discovery-")[-1] in ("Audio-playback-service","ARPG-player-input","ARPG-sound-events","ARPG-host-integration","Team"):
+                require(len(cues)==4,"ARPG discovery requires four nonempty real cues")
+                require(len(audio)==1,"Missing unique active audio request")
+                config=audio[0]["config"]
+                require(config["event"]=="Sound" and config["cue_field"]=="cue","Wrong event-to-cue contract")
+                for cue in cues:
+                    require(isinstance(cue["resource_sha256"].get("Ok"),str),"Unresolved cue resource")
+                    require(config["cues"][cue["event"]]==cue["cue_path"] and cue["cue_path"] in audio[0]["asset_references"],"Cue/resource request mismatch")
+            if not discovery["author_can_open_overview"]:
+                require(discovery["denied_overview_attempt"]=="Engine editor unavailable in this distribution","Team access not exercised")
+        except (KeyError,ValueError,TypeError,RuntimeError) as error:
+            row["report"]["passed"]=False
+            row["discovery_validation_error"]=str(error)
     write(work/"result.json",{"schema_version":1,"base":BASE,"commit":commit,"editor_sha256":digest(editor),
           "cases":cases,"limitations":["Controlled callbacks, not OS picker selection", "No unfamiliar participant",
           "No performance or physical audio measurement", "Explicit Team Custom Deny; no permission escalation"]})
     write(artifacts/"receipt.json",{"root":str(work),"result_sha256":digest(work/"result.json"),"commit":commit,
           "editor_sha256":digest(editor),"case_count":len(cases),"target_bytes_after_build":used})
+    require(all(c["report"]["passed"] for c in cases),"Native audit FAILED; all independent case evidence retained")
 
 
 if __name__ == "__main__":

@@ -102,7 +102,7 @@
     "crates/editor/src/game_package.rs": "2a2ccd059a6502f145d38b7ee315d56f7f5681366595eb1f253c7546e2cd3d72",
     "crates/editor/src/game_templates.rs": "070d2454dafcbdc475723ebe92d2d92ee5bdd8a9df6574fccb2fface3edbaab1",
     "crates/editor/src/game_timing_overlay.rs": "a0ca523bfe34282ad72703676df0d20d2df96ab31acf05fde6600dd96446734b",
-    "crates/editor/src/game_ui.rs": "e72598135802a7a0b6a09a32beaf15e5dc8956f2621bf3d8164e39d342d89884",
+    "crates/editor/src/game_ui.rs": "664f306a7569bb9d137734248156fd8743b4cd2c7150f2549f9769e89f7a0ea9",
     "crates/editor/src/game_verification.rs": "40cefd7f35cf5e46d2c81c24900903fc7bbeba3e9595676eaa582c8461660981",
     "crates/editor/src/game_worker.rs": "ee671f7d4d62f0948e4b372ab491bd64b338b23c56c28b34ac86c9053e6eb57d",
     "crates/editor/src/game_worker_verification.rs": "a7172628f3a3adce930095ae3810a20b7a10932b12f8e00d9dd9f8d755c99ccb",
@@ -458,11 +458,11 @@
     "scripts/verification.json": "e6d2c4b1c2d4f7fd08ce7efeb6f9cb4492d123d2feef1a02c2cb58d9b4401778",
     "docs/content.md": "1ea5b04899f34e1481fd94010f86f4a7485b6a019bb275d8d51b224bde69d3bf",
     "docs/ru/content.md": "226d24e4507b5d908dc18d7ccb523fbd805f721b99cb293d2297082c7ab85496",
-    "crates/editor/src/v050_capture.rs": "5d180a54f4c7493b3372932820742895b92705e00e2b81a4aec8f7bace4bac43",
-    "scripts/queue/v050_practical.py": "4289aa74b09b7f1c5b744114816f6625f0dabb6525273299cebfd903f5e8acd7",
+    "crates/editor/src/v050_capture.rs": "d1bfad5f4bf96ee2fe3699d24f96c4cd16af32142dac2fa7e17576c13576eda3",
+    "scripts/queue/v050_practical.py": "ee8b1742fffe59b5fce9ecd2c081d9b25f31601f86426bc0225f3bace9fcc683",
     "docs/evidence/v050-practical/README.md": "f94e11032417ae3efe088f159e353462cf25d1348fbdc83e53880a6eba0685db",
     "docs/ru/evidence/v050-practical/README.md": "530587fbb6b116bf03d3a953b15d143d390d81be2574a42ca171652ffa98c57a",
-    "scripts/test_v050_practical.py": "36c3ff71fc34709665cfe0c91c55a18d108ade5eddd546821e332100e63c0511"
+    "scripts/test_v050_practical.py": "45f80e30e845567962aa6a20c707c3bf3a32f5df2f90fc25c55df05354f915a8"
   },
   "module_sources": {
     "clock.time": [
@@ -16300,6 +16300,6 @@
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
     "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
-    "crates/editor/src/v050_capture.rs": "5d180a54f4c7493b3372932820742895b92705e00e2b81a4aec8f7bace4bac43"
+    "crates/editor/src/v050_capture.rs": "d1bfad5f4bf96ee2fe3699d24f96c4cd16af32142dac2fa7e17576c13576eda3"
   }
 }

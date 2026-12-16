@@ -156,6 +156,34 @@ impl Editor {
                 assert!(self.has_non_material_tool_drafts());
                 self.reveal_editor(EditorType::ProjectSettings);
             }
+            if capture.scenario.starts_with("hidden-") {
+                for layout in [&mut self.engine_layout, &mut self.project_layout] {
+                    let hidden: Vec<_> = layout
+                        .panes()
+                        .into_iter()
+                        .filter(|(_, kind)| {
+                            matches!(
+                                kind,
+                                EditorType::Inspector
+                                    | EditorType::GameSystems
+                                    | EditorType::ModuleGraph
+                                    | EditorType::ProjectFile
+                            )
+                        })
+                        .map(|(id, _)| id)
+                        .collect();
+                    for id in hidden {
+                        assert!(layout.close(id));
+                    }
+                    assert!(!layout.panes().into_iter().any(|(_, kind)| matches!(
+                        kind,
+                        EditorType::Inspector
+                            | EditorType::GameSystems
+                            | EditorType::ModuleGraph
+                            | EditorType::ProjectFile
+                    )));
+                }
+            }
             capture.before = state(self);
             match capture.scenario.as_str() {
                 "cancel-open" | "hidden-json-cancel" => {

@@ -9,6 +9,14 @@ spec=importlib.util.spec_from_file_location("v050_practical",Path(__file__).pare
 route=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(route)
 class RetainedPayload(unittest.TestCase):
+    def test_failed_case_is_retained_without_stopping_next_independent_case(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory(dir=Path.cwd()/"work") as tmp:
+            with patch.object(route,"_captured",side_effect=RuntimeError("fixture panic")):
+                result=route.captured(None,None,Path(tmp)/"failed",{})
+                self.assertFalse(result["report"]["passed"])
+                self.assertTrue((Path(tmp)/"failed/failure.json").is_file())
     def test_stock_null_manifest_is_only_materialized_for_fixture(self):
         doc={"asset_manifest":None,"unknown":{"kept":None}}
         self.assertEqual(route.fixture_manifest(doc),{"schema_version":1,"assets":{}})
