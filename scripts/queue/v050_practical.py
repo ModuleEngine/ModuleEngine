@@ -13,8 +13,7 @@ import sys
 import time
 
 BASE = "ce36a49079d04f40f57092738a229db577fbd154"
-ROOT = Path("C:/Users/MyJname/AppData/Local/MEG5/V")
-MATERIAL = Path("E:/ModuleEngine-queue/results/593/artifacts/material-check/author")
+ROOT = Path(os.environ["LOCALAPPDATA"])/"MEG5"/"V"
 MATRIX = ("open-cancel", "recent", "hidden-open", "new", "close", "save-as",
           "apply-cancel", "apply-success", "apply-discard", "apply-failure",
           "open-failure", "write-failure", "picker-cancel")
@@ -114,6 +113,8 @@ def main():
     env = dict(os.environ, CARGO_TARGET_DIR=str(ROOT/"target"), CARGO_PROFILE_RELEASE_DEBUG="0",
                CARGO_INCREMENTAL="0", TEMP=str(work/"temp"), TMP=str(work/"temp"))
     (work/"temp").mkdir()
+    (work/"cli-personal").mkdir()
+    env["MODULE_ENGINE_DIAGNOSTIC_USER_ROOT"]=str(work/"cli-personal")
     if mode=="prepare":
         full = work/"full"
         full.mkdir()
@@ -132,10 +133,15 @@ def main():
             shutil.copy2(dxc.parent/name, full/"tools/dxc"/name)
         run([editor,"--seal-source-project",full],full,env,logs/"seal.log")
         run([editor,"--new-game",full/"v050-arpg.json"],full,env,logs/"new.log")
-        # Historical assets are input fixtures only; current sources/EXE/Full rights
-        # and fresh Team are checked, no historical executable is run.
         material = full/"v050-material"
-        shutil.copytree(MATERIAL,material)
+        material.mkdir()
+        run([editor,"--new-puzzle",material/"project.json"],full,env,logs/"new-material.log")
+        surface=material/"assets/Helmet surface.material"
+        surface.parent.mkdir(exist_ok=True)
+        write(surface,{"schema_version":1,"roughness":0.35})
+        document=read(material/"project.json")
+        document["asset_manifest"].setdefault("assets",{})["v050-material"]={"path":"assets/Helmet surface.material","sha256":digest(surface),"dependencies":[]}
+        write(material/"project.json",document)
         run([editor,"--check",material/"project.json"],full,env,logs/"check-material.log")
         team = work/"team"
         run([editor,"--export-team",full/"v050-arpg.json",team],full,env,logs/"export-team.log",600)

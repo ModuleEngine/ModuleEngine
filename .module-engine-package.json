@@ -459,9 +459,9 @@
     "docs/content.md": "1ea5b04899f34e1481fd94010f86f4a7485b6a019bb275d8d51b224bde69d3bf",
     "docs/ru/content.md": "226d24e4507b5d908dc18d7ccb523fbd805f721b99cb293d2297082c7ab85496",
     "crates/editor/src/v050_capture.rs": "9d02a1eb900d1a80ced90d4404aeae0191814b771cf4cd7abb4d6fb90ae81630",
-    "scripts/queue/v050_practical.py": "208f49b9199c0c6825cff89340764046a74929f8527ce17883ddd04065917bf7",
-    "docs/evidence/v050-practical/README.md": "417c37cec51a8b0889c399cc75d16a7dcd8ba7a8df4d916534b848e423f2378d",
-    "docs/ru/evidence/v050-practical/README.md": "17221366736786d588a314d0280f338c93a16ec2753648ca9fbe1a6246c555b9"
+    "scripts/queue/v050_practical.py": "1cc199e98cfeb77d5dcf01eda5c10e782ee2bcebc29742f1aa299d42a1f1a015",
+    "docs/evidence/v050-practical/README.md": "3ada32a1fcf705dc1ad3f07bb24de2d582b35c7101ae2dfe0036bb09b96b7d3f",
+    "docs/ru/evidence/v050-practical/README.md": "c3c1220f0f59e74f2e91199f0a7cc86403855513f1a03827915f37ebd8cb83f5"
   },
   "module_sources": {
     "clock.time": [
