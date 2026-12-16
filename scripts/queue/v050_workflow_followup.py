@@ -76,10 +76,39 @@ def prepare(out,config):
                scope='Diagnostic Full Editor opens genuine Team copy under detected Team permissions; packaged Team executable not replaced or executed')
     v.write(out/'prepared.json',proof)
 
+def authored_inventory(root):
+    # Match the declared native cache namespaces; history, bindings and seals stay in scope.
+    return {file.relative_to(root).as_posix():v.digest(file) for file in sorted(root.rglob('*'))
+            if file.is_file() and not {'.work','.user'}.intersection(file.relative_to(root).parts)}
+
+def capture_unchanged(roots, baseline, editor, project, out, env, **kwargs):
+    before={name:authored_inventory(root) for name,root in roots.items()}
+    personal=out/'personal'
+    evidence={'excluded_cache_namespaces':['.work','.user'],'roots':{k:str(v) for k,v in roots.items()},
+              'baseline':baseline,'before':before,'personal_before':v.inventory(personal) if personal.exists() else {}}
+    if before!=baseline:
+        evidence['after']=before;evidence['personal_after']=evidence['personal_before']
+        out.mkdir();v.write(out/'both-roots.json',evidence)
+        return {'directory':str(out),'report':{'passed':False},'error':'Not launched: authored roots differ from immutable baseline','both_roots_evidence':str(out/'both-roots.json')}
+    try:
+        row=v.captured(editor,project,out,env,**kwargs)
+    finally:
+        evidence['after']={name:authored_inventory(root) for name,root in roots.items()}
+        evidence['personal_after']=v.inventory(personal) if personal.exists() else {}
+        out.mkdir(exist_ok=True);v.write(out/'both-roots.json',evidence)
+    row['both_roots_evidence']=str(out/'both-roots.json')
+    if evidence['after']!=before:
+        row['report']['passed']=False
+        row['authored_roots_error']='Source or target authored files/history/binding changed'
+    return row
+
 def windows(out):
     p=v.read(out/'prepared.json');root=Path(p['root']);editor=Path(p['editor'])
     v.require(p['driver_source']==subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),'Driver source changed')
     v.require(v.digest(editor)==p['editor_sha256'],'Native executable changed')
+    roots={name:Path(p[name]) for name in ('full','team')}
+    baseline={name:authored_inventory(root) for name,root in roots.items()}
+    v.write(root/'authored-baseline.json',baseline)
     rows=[]
     # Controls precede the independent scenarios. Material26 are deliberately not rerun.
     scenarios=('startup-only','discovery','open-other','recent-other','cancel-open','hidden-json-cancel',
@@ -89,12 +118,12 @@ def windows(out):
     for case in scenarios:
         for profile in ('full','team'):
             project=Path(p['projects'][profile]);target=Path(p['projects']['team' if profile=='full' else 'full'])
-            rows.append(v.captured(editor,project,root/(profile+'-'+case),os.environ,case=case,target=target,
+            rows.append(capture_unchanged(roots,baseline,editor,project,root/(profile+'-'+case),os.environ,case=case,target=target,
                      expected=(profile!='full') if case in ('open-other','recent-other') else profile=='full'))
             v.write(root/'result.json',dict(provenance=p,cases=rows))
-    rows.append(v.captured(editor,Path(p['control']),root/'discovery-no-ARPG',os.environ,case='discovery'))
+    rows.append(capture_unchanged(roots,baseline,editor,Path(p['control']),root/'discovery-no-ARPG',os.environ,case='discovery'))
     for label in ('Audio playback service','ARPG player intentions','ARPG sound events','ARPG host integration'):
-        rows.append(v.captured(editor,Path(p['projects']['full']),root/('discovery-'+label.replace(' ','-')),
+        rows.append(capture_unchanged(roots,baseline,editor,Path(p['projects']['full']),root/('discovery-'+label.replace(' ','-')),
                       os.environ,case='discovery',capability=label))
     for row in rows:
         if not row['report']['passed']:continue

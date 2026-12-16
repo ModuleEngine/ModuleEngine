@@ -34,4 +34,29 @@ class FixtureIndex(unittest.TestCase):
    current={'asset_manifest':{'schema_version':1,'assets':{'new':asset}}}
    row={'profile':'full','repeat':'initial','project_sha256_before':v.v.digest(p),'project_sha256_after':v.v.digest(p),'observations':{'observations':[{'state':{'saved':saved,'document':current,'history':[],'history_cursor':0}}]}}
    with self.assertRaisesRegex(RuntimeError,'Unsafe indexed'):v.clean_fixture(p,[row],'full')
+ def test_target_only_history_or_binding_change_cannot_pass(self):
+  from unittest.mock import patch
+  for changed in ('project.json','.module-engine-history/record.json','.module-engine-project.json'):
+   with self.subTest(changed=changed), tempfile.TemporaryDirectory() as t:
+    root=Path(t);source=root/'source';target=root/'target';source.mkdir();target.mkdir()
+    (source/'project.json').write_text('{}');(target/'project.json').write_text('{}')
+    roots={'source':source,'target':target};baseline={k:v.authored_inventory(r) for k,r in roots.items()}
+    def mutation(*args,**kwargs):
+     file=target/changed;file.parent.mkdir(parents=True,exist_ok=True);file.write_text('{"changed":true}')
+     args[2].mkdir();return {'report':{'passed':True}}
+    with patch.object(v.v,'captured',side_effect=mutation):
+     result=v.capture_unchanged(roots,baseline,None,source/'project.json',root/'case',{})
+    self.assertFalse(result['report']['passed'])
+    evidence=v.v.read(root/'case/both-roots.json')
+    self.assertEqual(evidence['before']['source'],evidence['after']['source'])
+    self.assertNotEqual(evidence['before']['target'],evidence['after']['target'])
+    with patch.object(v.v,'captured') as child:
+     result=v.capture_unchanged(roots,baseline,None,source/'project.json',root/'next',{})
+     child.assert_not_called();self.assertFalse(result['report']['passed'])
+ def test_only_declared_cache_namespaces_are_excluded(self):
+  with tempfile.TemporaryDirectory() as t:
+   root=Path(t)
+   for name in ('.work/cache','.user/cache','.module-engine-history/record','.module-engine-project.json'):
+    p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text('kept')
+   self.assertEqual(set(v.authored_inventory(root)),{'.module-engine-history/record','.module-engine-project.json'})
 if __name__=='__main__':unittest.main()
