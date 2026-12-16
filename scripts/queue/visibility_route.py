@@ -18,6 +18,26 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def other_reserve_bytes(config):
+    gib = config.get("other_tasks_reserve_gib", 16)
+    if type(gib) is not int or gib < 12:
+        raise ValueError("other_tasks_reserve_gib must be an integer of at least 12")
+    return gib * 1024**3
+
+
+def required_space_reserve(config, used_bytes, image_bytes=0):
+    """Default to the full stage allowance; explicit estimates retain CAS+overhead."""
+    other = other_reserve_bytes(config)
+    remaining = max(0, 10 * 1024**3 - used_bytes)
+    estimate = config.get("additional_stage_reserve_bytes")
+    if "additional_stage_reserve_bytes" in config:
+        minimum = max(0, 3 * 1024**3 - image_bytes) + 1024**3
+        if type(estimate) is not int or estimate < minimum or estimate > remaining:
+            raise ValueError("additional_stage_reserve_bytes must cover remaining shared CAS plus 1 GiB overhead and fit stage limit")
+        remaining = estimate
+    return other + remaining
+
+
 def summarize(result, allow_visual_failure=False):
     """Missing evidence remains inapplicable; no timing threshold is introduced."""
     if result.get("schema") != "visibility-route-v1":
@@ -108,6 +128,7 @@ def main():
         config = {"runs": [{"label": "current", "revision": "HEAD"}], "fox_sha256": FOX_SHA}
         fox = out.parents[3] / "fixtures/visibility-route/Fox.glb"
     expected_fox = config["fox_sha256"]
+    configured_reserve = other_reserve_bytes(config)
     stage = Path(os.environ["LOCALAPPDATA"]) / "MEG5" / "H"
     run = stage / "runs" / out.parent.parent.name
     if run.exists():
@@ -131,13 +152,19 @@ def main():
     env = dict(os.environ, TEMP=str(temp), TMP=str(temp), CARGO_INCREMENTAL="0")
     evidence = {"probe_sha256": hashlib.sha256(probe_bytes).hexdigest(),
                 "camera_route_sha256": hashlib.sha256(route_bytes).hexdigest(),
-                "fox_sha256": expected_fox, "free_before": free, "runs": []}
+                "fox_sha256": expected_fox, "free_before": free,
+                "other_tasks_reserve_bytes": configured_reserve, "stage_limit_bytes": 10 * 1024**3, "runs": []}
+    evidence.update(image_archive=str(stage / "images"), image_limit_bytes=3*1024**3,
+                    additional_stage_reserve_bytes=config.get("additional_stage_reserve_bytes"),space_checks=[])
     completed = []
     visual_failed=False
     for item in config["runs"]:
         used=sum(p.stat().st_size for p in stage.rglob("*") if p.is_file())
-        reserve=16*1024**3+max(0,10*1024**3-used)
+        image_used=sum(p.stat().st_size for p in (stage/"images").rglob("*") if p.is_file())
+        reserve=required_space_reserve(config, used, image_used)
         available=shutil.disk_usage(stage).free
+        evidence["space_checks"].append(dict(used_bytes=used,image_bytes=image_used,required_bytes=reserve,available_bytes=available))
+        (out / "evidence.json").write_text(json.dumps(evidence, indent=2))
         if available<reserve:
             raise RuntimeError(f"insufficient C: reserve before build: available={available}, required={reserve}")
         label = item["label"]

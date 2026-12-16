@@ -51,3 +51,15 @@ It records source revisions and trees, the
 probe hash, Fox input hash, exact executable hashes and full logs. Large build and
 image artifacts use an isolated external stage; the queue report indexes them.
 Strict conclusions apply only to those revisions, inputs and the recorded adapter.
+An isolated fixture configuration may set integer `other_tasks_reserve_gib` for
+other work on the verification disk. The default remains 16 GiB and the lower
+bound is 12 GiB; the reserve cannot be disabled. The fixed 10 GiB stage allowance
+and 3 GiB image cap do not change. The effective reserve is recorded as evidence.
+An explicit `additional_stage_reserve_bytes` may replace the unused part of the
+stage allowance in the free-space estimate. It must cover the unused shared
+3 GiB image archive plus at least 1 GiB for both new source/build/executable sides,
+and fit the remaining 10 GiB stage limit. The archive is shared by both sides,
+not allocated once per side. Without this field the former full-allowance guard
+is unchanged. `visibility-route-budgeted` reads its own isolated fixture
+configuration; it does not replace a previously installed route configuration.
+This storage estimate changes no rendering, visual comparison or timing criteria.
