@@ -1292,6 +1292,7 @@ mod delivery_tests {
         for required in [
             "assets/gpu/passes/fxaa.json",
             "crates/engine-content/src/animation.rs",
+            "crates/engine-core/src/texture_mips.rs",
             "crates/runtime-script/src/worker_stdio.rs",
             "crates/editor/src/team_custom_consent.rs",
             "crates/editor/tests/verification_cli.rs",

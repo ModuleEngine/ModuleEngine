@@ -116,6 +116,7 @@ module-engine-core = [
     "src/settings.rs",
     "src/system_access.rs",
     "src/systems.rs",
+    "src/texture_mips.rs",
     "src/tick_data.rs",
     "src/tick_data_tests.rs",
     "src/world.rs",
