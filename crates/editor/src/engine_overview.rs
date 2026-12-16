@@ -2120,6 +2120,7 @@ impl Editor {
                     .expect("Requested real capability");
                 self.workspace = WorkspaceKind::Engine;
                 self.reveal_editor(EditorType::EngineOverview);
+                self.seed_capture_pane();
                 if let Some(id) = self.active_window() {
                     let pane = &mut self
                         .engine_panes
