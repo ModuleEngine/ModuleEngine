@@ -119,6 +119,29 @@ class TemporalCaptureTests(unittest.TestCase):
             (target/"frames.jsonl").write_text(json.dumps({"kind":"complete","frames":64,"paths":2,"tracks":4})+"\n")
             with self.assertRaises(ValueError):motion_run.validate(target)
 
+    def test_reused_proof_binding_and_safe_temp(self):
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);proof_path=root/"proof.json"
+            proof={"commit":"a"*40,"repo":str(root/"external"),"executable":str(root/"saved.exe")}
+            proof_path.write_text(json.dumps(proof))
+            external,bound=run.reused_proof(proof_path,"a"*40)
+            self.assertEqual(external,proof)
+            self.assertEqual(run.reused_proof(proof_path,"a"*40,bound)[0],proof)
+            original=proof_path.read_bytes()
+            with self.assertRaises(ValueError):run.reused_proof(proof_path,"b"*40,bound)
+            other=root/"other.json";other.write_bytes(original)
+            with self.assertRaises(ValueError):run.reused_proof(other,"a"*40,bound)
+            proof_path.write_text(json.dumps(dict(proof,executable="substituted")))
+            with self.assertRaises(ValueError):run.reused_proof(proof_path,"a"*40,bound)
+            with self.assertRaises(ValueError):run.isolated_work_path(Path("relative"))
+            self.assertEqual(run.isolated_work_path(root),root.resolve())
+            temp=run.reuse_temp(root/"work");(temp/"retained").write_text("keep")
+            self.assertEqual(run.reuse_temp(root/"work"),temp)
+            self.assertEqual((temp/"retained").read_text(),"keep")
+            bad=root/"bad"; (bad/"B").mkdir(parents=True);(bad/"B/tmp").write_text("file")
+            with self.assertRaises(ValueError):run.reuse_temp(bad)
+
     def test_python_sources_parse(self):
         for path in (Path(__file__).parent/"queue/temporal_replay").glob("*.py"):
             ast.parse(path.read_text(encoding="utf-8"),filename=str(path))

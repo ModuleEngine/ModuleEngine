@@ -103,6 +103,31 @@ def validate_resume(repository, commit, repo, executable, proof, package=None):
         if (repo/name).is_symlink() or fox.sha(repo/name)!=wanted: raise ValueError("Resume generated source modified: "+name)
 
 
+def reused_proof(path, commit, stored=None):
+    path=path.resolve()
+    proof=fox.read(path)
+    if proof["commit"]!=commit: raise ValueError("Reused candidate source mismatch")
+    bound=dict(proof,reused_from=str(path),reused_proof_sha256=fox.sha(path))
+    if stored is not None and stored!=bound:
+        raise ValueError("Reused candidate proof or binding changed")
+    return proof,bound
+
+
+def isolated_work_path(path):
+    if not path.is_absolute(): raise ValueError("Need absolute isolated work path")
+    return path.resolve()
+
+
+def reuse_temp(work):
+    temp=work/"B"/"tmp"
+    for parent in (work,work/"B",temp):
+        if parent.is_symlink(): raise ValueError("Refuse symlink in reused temporary path")
+    if temp.exists() and (not temp.is_dir() or any(p.is_symlink() for p in temp.rglob("*"))):
+        raise ValueError("Unsafe reused temporary directory")
+    temp.mkdir(parents=True,exist_ok=True)
+    return temp
+
+
 def parse_inventory(path):
     result={}
     with Path(path).open(encoding="utf-8",errors="replace") as stream:
@@ -210,8 +235,8 @@ def main():
     parser.add_argument("--dump-serial", type=int, default=0)
     parser.add_argument("--build-only", action="store_true")
     args = parser.parse_args()
-    work = args.work.resolve()
-    if not work.is_absolute() or (args.output.exists() and not args.resume):
+    work = isolated_work_path(args.work)
+    if args.output.exists() and not args.resume:
         raise ValueError("Need absolute isolated work and new output paths (or explicit --resume)")
     A, B = args.baseline, args.candidate
     for revision in (A, B):
@@ -220,7 +245,7 @@ def main():
     if not args.dxc.is_file(): raise ValueError("Missing pinned DXC")
     # A build pair needs at most the agreed 14 GiB reservation; never clear caches.
     if shutil.disk_usage(work.anchor).free < 16 * 1024**3:
-        raise ValueError("Need 16 GiB free on C before two isolated Release builds")
+        raise ValueError(f"Need 16 GiB free on {work.anchor} before two isolated Release builds")
     args.output.mkdir(parents=True,exist_ok=args.resume)
     work.mkdir(parents=True, exist_ok=args.resume)
     if args.resume:
@@ -230,7 +255,12 @@ def main():
         if fox.read(args.output/"assignments.json")!=wanted_assignments: raise ValueError("Resume assignments changed")
         for side,commit,package in (("A",A,args.baseline_package),("B",B,args.candidate_package)):
             proof=fox.read(args.output/f"{side}-source.json")
-            validate_resume(args.repository,commit,work/side/"src",args.output/f"{side}-probe.exe",proof,package)
+            if side=="B" and args.reuse_candidate_proof:
+                external,_=reused_proof(args.reuse_candidate_proof,commit,proof)
+                validate_resume(args.repository,commit,Path(external["repo"]),Path(external["executable"]),external,package)
+            else:
+                if "reused_from" in proof: raise ValueError("Resume requires original reused candidate proof")
+                validate_resume(args.repository,commit,work/side/"src",args.output/f"{side}-probe.exe",proof,package)
     if args.resume and (args.output/"protocol.json").exists():
         shutil.copy2(args.output/"protocol.json",args.output/f"protocol-before-{int(time.time())}.json")
     fox.write(args.output / "protocol.json", {"schema":1,"A":A,"B":B,"order":ORDER,
@@ -250,8 +280,7 @@ def main():
     for side,commit,package in (("A",A,args.baseline_package),("B",B,args.candidate_package)):
         repo = work/side/"src"
         if side=="B" and args.reuse_candidate_proof:
-            proof=fox.read(args.reuse_candidate_proof)
-            if proof["commit"]!=commit: raise ValueError("Reused candidate source mismatch")
+            proof,bound=reused_proof(args.reuse_candidate_proof,commit,fox.read(args.output/"B-source.json") if args.resume else None)
             repo=Path(proof["repo"])
             executable=Path(proof["executable"])
             validate_resume(args.repository,commit,repo,executable,proof,package)
@@ -260,11 +289,11 @@ def main():
                 if fox.sha(repo/name)!=wanted: raise ValueError("Reused candidate source modified")
             info=fox.package_check(package)
             if {k:v for k,v in info.items() if k!="document"}!=proof["package"]: raise ValueError("Reused candidate package mismatch")
-            temp=work/side/"tmp";temp.mkdir(parents=True)
+            temp=reuse_temp(work)
             env=dict(os.environ,CARGO_TARGET_DIR=str(work/side/"unused-target"),TEMP=str(temp),TMP=str(temp),
                      MODULE_ENGINE_RESOURCE_ROOT=str(repo),MODULE_ENGINE_DXC=str(args.dxc.resolve()),MODULE_ENGINE_FOX_PROBE="1")
             table[side]=dict(exe=executable,env=env,package=package,info=info,source_variant=proof["source_variant"])
-            fox.write(args.output/f"{side}-source.json",dict(proof,reused_from=str(args.reuse_candidate_proof)))
+            if not args.resume: fox.write(args.output/f"{side}-source.json",bound)
             continue
         if not args.resume:
             archive(args.repository,commit,repo)
