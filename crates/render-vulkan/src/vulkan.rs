@@ -626,6 +626,8 @@ fn reported_hiz_fallback(
 ) -> Option<&'static str> {
     if requested == SceneCulling::HiZ && temporal {
         Some("temporal_sample_alignment")
+    } else if requested == SceneCulling::Frustum && temporal {
+        Some("frustum_requested")
     } else {
         frame_reason
     }
@@ -6823,6 +6825,36 @@ mod tests {
             Some("culling_disabled")
         );
         assert_eq!(reported_hiz_fallback(SceneCulling::HiZ, false, None), None);
+    }
+
+    #[test]
+    fn temporal_reason_distinguishes_explicit_frustum_with_and_without_a_culling_frame() {
+        // No Frame on the standalone temporal path, and a frustum Frame on
+        // the combined temporal path, must describe the same explicit request.
+        for frame_reason in [
+            None,
+            Some("temporal_sample_alignment"),
+            Some("frustum_requested"),
+        ] {
+            assert_eq!(
+                reported_hiz_fallback(SceneCulling::Frustum, true, frame_reason),
+                Some("frustum_requested")
+            );
+            assert_eq!(
+                reported_hiz_fallback(SceneCulling::HiZ, true, frame_reason),
+                Some("temporal_sample_alignment")
+            );
+        }
+        for reason in [
+            None,
+            Some("resident_culling_unavailable"),
+            Some("no_eligible_depth_seed"),
+        ] {
+            assert_eq!(
+                reported_hiz_fallback(SceneCulling::Frustum, false, reason),
+                reason
+            );
+        }
     }
 
     #[test]
