@@ -297,16 +297,26 @@ def prepare(root, ours_value, theirs_value, output, historical=False, expected_t
     registry = registry_merge(*registries)
     manifest = merge_manifest(*manifests)
     canonicalized_modules = []
+    module_source_gaps = {}
     if canonicalize_module_sources:
         modules = manifest.get('module_sources', {})
         if not isinstance(modules, dict):
             raise Refused('Invalid module_sources')
+        expected_manifest = load_json(blob(root, tree(root, expected_oid), MANIFEST), 'expected manifest')
+        expected_modules = expected_manifest.get('module_sources', {})
+        if set(modules) != set(expected_modules):
+            raise Refused('Historical module IDs differ from expected tree')
         generated_sources = {p for p in manifest['files'] if p.startswith('crates/') and p.endswith(('.rs', 'Cargo.toml'))}
         for key, paths in modules.items():
             if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths) or len(set(paths)) != len(paths):
                 raise Refused('Module sources must be unique path sets: ' + key)
+            expected_paths = expected_modules[key]
+            if not isinstance(expected_paths, list) or not all(isinstance(p, str) for p in expected_paths) or len(set(expected_paths)) != len(expected_paths) or set(paths) != set(expected_paths):
+                raise Refused('Historical module source membership differs from expected tree: ' + key)
             if set(paths) != generated_sources:
-                raise Refused('Module sources differ from generated native source set: ' + key)
+                module_source_gaps[key] = {'declared_count': len(paths), 'full_native_count': len(generated_sources),
+                                           'missing_from_full_native_set': sorted(generated_sources - set(paths)),
+                                           'matches_full_native_set': False}
             for path in paths:
                 safe_path(path)
                 if path not in manifest['files'] or not path.startswith('crates/') or not path.endswith(('.rs', 'Cargo.toml')):
@@ -391,7 +401,7 @@ def prepare(root, ours_value, theirs_value, output, historical=False, expected_t
               'tree': oid, 'object_directory': str(objects), 'alternate_objects': env['GIT_ALTERNATE_OBJECT_DIRECTORIES'], 'ready_for_review': not historical and not final_errors,
               'historical_diagnostic': historical, 'expected_tree': expected_oid,
               'matches_expected_tree': oid == expected_oid if expected_oid else None,
-              'canonicalized_module_sources': canonicalized_modules, 'input_pin_errors': errors,
+              'canonicalized_module_sources': canonicalized_modules, 'module_source_gaps': module_source_gaps, 'input_pin_errors': errors,
               'integrated_pin_errors': final_errors, 'changed_paths': [sorted(p) for p in changed],
               'registry_keys': list(registry), 'inventory_changes': inventory_changes,
               'metadata_changes': metadata_changes, 'registry_layout': 'preserve raw entries; expand additions sharing one base-key gap', 'note': 'Tree preparation is not review, CI or merge authorization.'}
