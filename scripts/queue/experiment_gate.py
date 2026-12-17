@@ -67,11 +67,21 @@ def space(plan):
     return list(volumes.values())
 
 
+def exact(left, right):
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(exact(left[k], right[k]) for k in left)
+    if isinstance(left, list):
+        return len(left) == len(right) and all(exact(a, b) for a, b in zip(left, right))
+    return left == right
+
+
 def classify(plan, observed):
     require(isinstance(observed, dict), "Control must write a JSON object")
     # Exact conditions describe branch/mode/input eligibility. Numeric stimulus
     # minima are declared by the experiment, never inferred from timing noise.
-    if any(key not in observed or type(observed[key]) is not type(value) or observed[key] != value
+    if any(key not in observed or not exact(observed[key], value)
            for key, value in plan["expected"].items()):
         return "unexpected-result"
     for key, minimum in plan["stimulus_minimum"].items():
@@ -116,8 +126,8 @@ def execute(plan, output):
                     for v in plan["stimulus_minimum"].values()), "Positive stimulus minima required")
         report["identity"] = snapshot(plan)
         report["storage_before"] = space(plan)
-        observation = output.resolve() / "short-observation.json"
         for stage in ("short", "long"):
+            observation = output.resolve() / (stage + "-observation.json")
             seconds = plan[stage + "_timeout_seconds"]
             require(type(seconds) in (int, float) and math.isfinite(seconds) and seconds > 0,
                     f"Invalid {stage} timeout")
@@ -145,6 +155,11 @@ def execute(plan, output):
                 if report["status"] != "eligible":
                     break
             else:
+                # Zero exit without the requested result is not a completed series.
+                long_observed = json.loads(observation.read_bytes())
+                require(isinstance(long_observed, dict), "Long command must write a JSON object")
+                report["long_observed"] = long_observed
+                report["long_observation_sha256"] = sha(observation)
                 report["status"] = "completed"
     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as error:
         report["status"] = "invalid"

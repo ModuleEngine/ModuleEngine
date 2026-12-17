@@ -97,6 +97,28 @@ class ExperimentGate(unittest.TestCase):
         self.assertEqual(gate.classify({"expected": {"ready": 1}, "stimulus_minimum": {"work": 1}},
                                        {"ready": True, "work": 4}), "unexpected-result")
 
+    def test_nested_object_boolean_mismatch_blocks_long_phase(self):
+        self.plan["expected"]["readiness"] = {"eligible": 1}
+        self.script.write_text(self.script.read_text().replace("'changed':changed", "'changed':changed,'readiness':{'eligible':True}"))
+        self.plan["tools"][str(self.script)] = gate.sha(self.script)
+        result = self.run_gate()
+        self.assertEqual(result["status"], "unexpected-result")
+        self.assertFalse(result["long_started"])
+
+    def test_nested_array_boolean_mismatch(self):
+        self.assertFalse(gate.exact({"value": [1, {"nested": [False]}]},
+                                    {"value": [True, {"nested": [0]}]}))
+        self.assertTrue(gate.exact({"value": [1, {"nested": [False]}]},
+                                   {"value": [1, {"nested": [False]}]}))
+
+    def test_zero_exit_missing_long_output_is_invalid(self):
+        self.script.write_text(self.script.read_text().replace("pathlib.Path(a.output).write_text", "if a.ticks==1: pathlib.Path(a.output).write_text"))
+        self.plan["tools"][str(self.script)] = gate.sha(self.script)
+        result = self.run_gate()
+        self.assertEqual(result["status"], "invalid")
+        self.assertTrue(result["long_started"])
+        self.assertEqual(result["long_exit_code"], 0)
+
     def test_budget_sums_same_volume_and_counts_reserve_once(self):
         from unittest.mock import patch
         second = self.root / "second"
