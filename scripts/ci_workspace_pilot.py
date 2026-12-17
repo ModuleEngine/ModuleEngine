@@ -19,18 +19,36 @@ import xml.etree.ElementTree as ET
 
 
 SCOPES = {
-    "full": ["--workspace"],
-    "editor": ["-p", "module-engine-editor"],
-    "rest": ["--workspace", "--exclude", "module-engine-editor"],
-    "health": ["-p", "module-engine-arpg"],
-    "merge": ["-p", "module-engine-project"],
-    "motion": ["-p", "module-engine-arpg", "-p", "module-engine-physics-rapier"],
+    "full": None,
+    "editor": {"module-engine-editor"},
+    "rest": "rest",
+    "health": {"module-engine-arpg"},
+    "merge": {"module-engine-project"},
+    "motion": {"module-engine-arpg", "module-engine-physics-rapier", "module-engine-two-arenas"},
+}
+REQUIRED = {
+    "health": {"combat_damage_preserves_authored_health_and_late_rejection",
+               "combat_damage_preserves_accepted_tick_when_staged_health_is_an_array"},
+    "merge": {"merge_report_roundtrip_keeps_explicit_null_and_absence",
+              "report_roundtrip_preserves_every_side_and_change_value",
+              "resolving_each_saved_side_keeps_exact_authored_document",
+              "legacy_reports_accept_only_unambiguous_values_and_unknown_versions_fail_closed",
+              "raw_report_duplicate_keys_are_rejected_before_value_conversion"},
+    "motion": {"stabilize_motion_collisions_preserves_falling_actor_and_replays",
+               "stabilize_motion_collisions_sweeps_thin_fallback_wall_and_slides",
+               "stabilize_motion_collisions_retains_reverse_contact_and_rounded_corner"},
 }
 
 
-def inventory(payload):
+def inventory(payload, scope="full"):
     result = {}
     for binary, suite in payload["rust-suites"].items():
+        package = suite["package-name"]
+        selected = SCOPES[scope]
+        if selected == "rest" and package == "module-engine-editor":
+            continue
+        if isinstance(selected, set) and package not in selected:
+            continue
         for name, case in suite["testcases"].items():
             key = binary + "/" + name
             if key in result:
@@ -39,6 +57,19 @@ def inventory(payload):
     if not result:
         raise ValueError("empty test inventory")
     return result
+
+
+def test_filter(scope):
+    if scope == "rest":
+        return "not package(=module-engine-editor)"
+    return " or ".join(f"package(={name})" for name in sorted(SCOPES[scope]))
+
+
+def required_executed(scope, executed):
+    names = {name.rsplit("::", 1)[-1] for _, name in executed}
+    missing = REQUIRED.get(scope, set()) - names
+    if missing:
+        raise ValueError(f"historical regression cases did not execute: {sorted(missing)}")
 
 
 def audit_union(full, editor, rest):
@@ -95,10 +126,10 @@ def run(args):
         proof["nextest"] = command("nextest-version", ["cargo", "nextest", "--version"], True)
         linker = ('target.x86_64-pc-windows-msvc.linker="rust-lld"' if os.name == "nt"
                   else 'target.x86_64-unknown-linux-gnu.rustflags=["-C","link-arg=-fuse-ld=lld"]')
-        options = [*SCOPES[args.scope], "--locked", "--features", "module-engine-editor/verification",
+        options = ["--workspace", "--locked", "--features", "module-engine-editor/verification",
                    "--config", "profile.test.debug=0", "--config", linker]
         listed = command("build-list", ["cargo", "nextest", "list", *options, "--message-format", "json"], True)
-        selected = inventory(json.loads(listed))
+        selected = inventory(json.loads(listed), args.scope)
         (output / "inventory.json").write_text(json.dumps(selected, indent=2)+"\n", encoding="utf-8")
         if args.scope == "full":
             # Keep the production runner and every capability/required-case audit.
@@ -108,7 +139,8 @@ def run(args):
         else:
             junit = Path(env["CARGO_TARGET_DIR"]) / "nextest/ci/workspace.xml"
             junit.unlink(missing_ok=True)
-            command("tests", ["cargo", "nextest", "run", "--profile", "ci", *options])
+            command("tests", ["cargo", "nextest", "run", "--profile", "ci", *options,
+                              "-E", test_filter(args.scope)])
             shutil.copyfile(junit, output / "workspace.xml")
             command("docs", ["cargo", "test", "--doc", "--no-fail-fast", *options,
                              "--message-format=json-render-diagnostics", "--", "--show-output"], combined=True)
@@ -118,6 +150,7 @@ def run(args):
             doc_lines = (output / "docs.stdout.log").read_text().splitlines() + (output / "docs.stderr.log").read_text().splitlines()
             counts, executed = helper.report(doc_lines, names)
             helper.nextest_results(output / "workspace.xml", counts, executed)
+            required_executed(args.scope, executed)
             if not executed:
                 raise ValueError("no executed tests")
             if any(reason.startswith("Custom SDK:") for row in counts.values() for reason in row["capability_skips"].values()):

@@ -19,6 +19,10 @@ This single pilot is not a statistical estimate of long-term CI speed.
 
 Before any timing comparison, full and disjoint shard inventories must match,
 including ignored tests; actual JUnit identities must match the planned inventory.
+Compilation always uses the complete workspace and identical features. Nextest
+filters only execution by package, including Two Arenas' motion regressions.
+Each executor runs all doc-tests; this deliberately duplicated work is included
+in its cost and must not be represented as a disjoint doc-test partition.
 Doc-tests remain included. Missing offline SDKs and required Linux regressions
 remain failures. Test failures are preserved and never silently retried.
 Compilation/listing, regular tests and doc-tests have raw logs and timestamps.

@@ -3,6 +3,9 @@ name: Isolated workspace pilot
 on:
   push:
     branches: [TechArt/workflow-ci-pilot]
+    paths:
+      - .github/workflows/workspace-pilot.yml
+      - scripts/ci_workspace_pilot.py
 
 permissions:
   contents: read
@@ -69,6 +72,8 @@ jobs:
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: pilot-${{ matrix.os }}-${{ matrix.case.scope }}-${{ github.run_attempt }}
-          path: outputs/
+          path: |
+            outputs/pilot/
+            outputs/verification/ci-workspace/
           if-no-files-found: error
           retention-days: 14
