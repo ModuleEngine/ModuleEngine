@@ -14,6 +14,8 @@ import subprocess
 import sys
 import time
 
+STAND_DRIVE = "E:"
+
 
 def sha(path):
     with Path(path).open("rb") as stream:
@@ -40,6 +42,11 @@ def snapshot(plan):
     return actual
 
 
+def require_stand_volume(path):
+    if os.name == "nt":
+        require(path.drive.upper() == STAND_DRIVE, f"Queue scratch must remain on {STAND_DRIVE} {path}")
+
+
 def space(plan):
     volumes = {}
     seen = set()
@@ -47,8 +54,7 @@ def space(plan):
         path = Path(item["path"])
         require(path.is_absolute() and path.is_dir(), f"Missing storage path: {path}")
         path = path.resolve(strict=True)
-        if os.name == "nt":
-            require(path.drive.upper() == "E:", f"Queue scratch must remain on E: {path}")
+        require_stand_volume(path)
         require(path not in seen, "Duplicate storage allocation")
         seen.add(path)
         # These paths are supplied by the route; inspect their actual filesystems.
