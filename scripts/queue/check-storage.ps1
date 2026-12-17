@@ -18,6 +18,14 @@ if ($report.id -ne $Id -or $request.id -ne $Id -or !$report.finished_at -or
     throw "No complete, source-bound build inventory for job $Id."
 }
 
+if ($report.storage.cleanup.state -eq 'retired') {
+    $manifest = Join-Path $directory 'retained-builds.json'
+    $archive = Join-Path $directory 'retained-builds.zip'
+    if ((Get-FileHash -LiteralPath $manifest).Hash -ne $report.storage.cleanup.manifest_sha256 -or
+        (Get-FileHash -LiteralPath $archive).Hash -ne $report.storage.cleanup.archive_sha256) {
+        throw "Job $Id retention hashes do not match."
+    }
+}
 $roots = @((Join-Path $QueueRoot "snapshots/$($report.token)"),
            (Join-Path $QueueRoot "work/$Id"), $directory)
 $remaining = @(Find-QueueBuildDirectory ($roots + $report.storage.extra_roots))

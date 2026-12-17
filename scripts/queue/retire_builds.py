@@ -1,0 +1,204 @@
+"""Retire private Cargo output while the Windows queue runner still owns the heavy slot."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+from zipfile import ZIP_DEFLATED, ZipFile
+
+
+def sha(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def require(value, context):
+    if not value:
+        raise ValueError(str(context))
+
+
+def plain(path):
+    s = path.lstat()
+    require(not stat.S_ISLNK(s.st_mode) and not (getattr(s, "st_file_attributes", 0) & 1024), path)
+    return s
+
+
+def anchored(path, root):
+    require(path.is_absolute() and path.is_relative_to(root) and ".." not in path.parts, path)
+    require(path.resolve(strict=True) == path, path)
+    for parent in (path, *path.parents):
+        plain(parent)
+        if parent == root:
+            break
+
+
+def collect(root):
+    files, dirs = {}, []
+
+    def visit(folder):
+        plain(folder)
+        dirs.append(folder)
+        for path in folder.iterdir():
+            info = plain(path)
+            require(path.name.lower() not in (".git", ".module-engine-package.json", "cargo.toml"), path)
+            if stat.S_ISDIR(info.st_mode):
+                visit(path)
+            else:
+                require(stat.S_ISREG(info.st_mode), path)
+                files[path] = (info.st_size, info.st_mtime_ns, info.st_ino)
+    visit(root)
+    return files, sorted(dirs)
+
+
+def disposable(rel):
+    # Keep binaries, debug info, build-script outputs and anything unfamiliar.
+    return (rel.parent.name == "deps" and
+            re.fullmatch(r"lib[\w-]+-[0-9a-f]{16}\.(rlib|rmeta)", rel.name) is not None) or (
+        "incremental" in rel.parts and
+        (rel.name in ("dep-graph.bin", "query-cache.bin", "work-products.bin") or
+         rel.suffix in (".o", ".obj")))
+
+
+def cargo_tree(path):
+    if not (path / ".rustc_info.json").is_file():
+        return False
+    profiles = [prefix / name for prefix in (path, path / "x86_64-pc-windows-msvc")
+                for name in ("debug", "release")]
+    return any((p / ".fingerprint").is_dir() and (p / "deps").is_dir() for p in profiles)
+
+
+def select(roots, snapshot, work):
+    # Inventory is broader than permission to delete. No result, package, named
+    # replay root or other job may enter through a recorded extra path.
+    chosen = []
+    for path in sorted(set(map(Path, roots)), key=lambda p: (len(p.parts), str(p))):
+        if any(path.is_relative_to(parent) for parent in chosen):
+            continue
+        if path.is_relative_to(snapshot):
+            base = snapshot
+            local = path.relative_to(base)
+            if not local.parts or local.parts[0] not in ("target", ".work", "work"):
+                continue
+        elif path.is_relative_to(work) and path != work:
+            base = work
+            local = path.relative_to(base)
+        else:
+            continue
+        if any(name.lower() in ("packages", "package", "artifacts", "results", "outputs",
+                                 "full", "team", "player", "inputs", "fixtures", ".git")
+               for name in local.parts):
+            continue
+        anchored(path, base)
+        if not cargo_tree(path):
+            continue
+        layout = {".rustc_info.json", "CACHEDIR.TAG", "debug", "release", "tmp",
+                  "custom-workers", "x86_64-pc-windows-msvc"}
+        if any(p.name not in layout for p in path.iterdir()):
+            continue
+        if any((p / ".module-engine-package.json").exists() for p in path.parents
+               if p.is_relative_to(base) and p != base):
+            continue
+        if base == snapshot:
+            tracked = subprocess.check_output(["git", "-C", str(base), "--literal-pathspecs",
+                                               "ls-files", "-z", "--", local.as_posix()])
+            require(not tracked, f"Tracked output at {path}")
+        chosen.append(path)
+    return chosen
+
+
+def retained_archive(result, files, roots, reserve):
+    archive = result / "retained-builds.zip"
+    retained = {}
+    seen = set()
+    with ZipFile(archive, "x", ZIP_DEFLATED, compresslevel=1) as z:
+        for path in files:
+            rel = path.relative_to(next(p for p in roots if path.is_relative_to(p)))
+            if disposable(rel):
+                continue
+            key = sha(path)
+            retained[str(path)] = key
+            if key not in seen:
+                require(shutil.disk_usage(result).free > reserve + files[path][0] + 1048576,
+                        "Insufficient space for safe retention")
+                z.write(path, key)
+                seen.add(key)
+
+    with ZipFile(archive) as z:
+        for key in seen:
+            with z.open(key) as stream:
+                require(hashlib.file_digest(stream, "sha256").hexdigest() == key, key)
+    return retained, sha(archive)
+
+
+def finish(queue, job, token, reserve):
+    require(re.fullmatch(r"[0-9a-f]{32}", token) and job > 0, "Invalid run identity")
+    result = queue / "results" / str(job)
+    snapshot = queue / "snapshots" / token
+    work = queue / "work" / str(job)
+    for path in (result, snapshot, work):
+        anchored(path, queue)
+    require(not (result / "report.json").exists(), "Already finalized")
+    proof = {name: sha(result / name) for name in ("request.json", "source.json", "log.txt", "completed-check.json")}
+    report = read(result / "completed-check.json")
+    req = read(result / "request.json")
+    source = read(result / "source.json")
+    require(report["status"] == "passed" and report["group"] == "gpu" and report["exit_code"] == 0
+            and not req.get("keep_build") and not req["check"].endswith("-prepare")
+            and report["check"] == req["check"] and report["check_finished_at"] and report["storage"]["inventory_complete"]
+            and report["id"] == req["id"] == job and report["token"] == req["token"] == token
+            and report["commit"] == req["commit"] == source["head"]
+            and report["source_digest_before"] == report["source_digest_after"] == source["source_digest"]
+            and Path(report["snapshot"]) == snapshot and Path(report["storage"]["work"]) == work,
+            "Incomplete or mismatched check")
+    roots = select(report["storage"]["build_directories"], snapshot, work)
+    if not roots:
+        return {"state": "no-private-targets"}
+    before = shutil.disk_usage(queue).free
+    inventory = {p: collect(p) for p in roots}
+    files = {name: meta for entries, _ in inventory.values() for name, meta in entries.items()}
+    retained, zip_sha = retained_archive(result, files, roots, reserve)
+    receipt = {"id": job, "token": token, "commit": req["commit"], "proof": proof,
+               "archive_sha256": zip_sha, "retained": retained, "roots": list(map(str, roots)),
+               "files": len(files), "logical_bytes": sum(v[0] for v in files.values())}
+    manifest = result / "retained-builds.json"
+    with manifest.open("x", encoding="utf-8") as stream:
+        json.dump(receipt, stream, indent=2)
+    require(read(manifest) == receipt, manifest)
+    for name, expected in proof.items():
+        require(sha(result / name) == expected, name)
+    for root in roots:
+        anchored(root, queue)
+        require(collect(root) == inventory[root], root)
+    for path, digest in retained.items():
+        require(sha(Path(path)) == digest, path)
+
+    # The job object has drained. Delete only enumerated entries, never recurse
+    # into newly created children. Interruptions leave the verified map intact.
+    for root, (entries, directories) in inventory.items():
+        anchored(root, queue)
+        for folder in directories:
+            plain(folder)
+        for path, metadata in entries.items():
+            info = plain(path)
+            require((info.st_size, info.st_mtime_ns, info.st_ino) == metadata, path)
+            path.unlink()
+        for folder in reversed(directories):
+            folder.rmdir()
+    return {"state": "retired", "manifest": str(manifest), "manifest_sha256": sha(manifest),
+            "archive_sha256": zip_sha, "roots": receipt["roots"], "files": len(files),
+            "retained": len(retained), "logical_bytes": receipt["logical_bytes"],
+            "free_delta": shutil.disk_usage(queue).free - before}
+
+
+if __name__ == "__main__":
+    root = Path(sys.argv[1])
+    require(root.drive.upper() == "E:" and root.resolve(strict=True) == root, root)
+    print(json.dumps(finish(root, int(sys.argv[2]), sys.argv[3], int(sys.argv[4]))))

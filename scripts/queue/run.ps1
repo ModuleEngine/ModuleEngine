@@ -130,6 +130,7 @@ try {
     }
     Write-QueueJson (Join-Path $directory 'source.json') $before
     $report.source_digest_before = $before.source_digest
+    $env:MODULE_ENGINE_QUEUE_SOURCE = $before.source_digest
 
     Add-Type -Path "$PSScriptRoot/JobProcess.cs"
     $report.environment.input_desktop_at_start = [QueueJob]::HasInputDesktop()
@@ -189,6 +190,13 @@ try {
             if (-not (Test-Path -LiteralPath (Join-Path $artifacts $required) -PathType Leaf)) {
                 throw "Required artifact '$required' is missing."
             }
+        }
+        $editorProof = switch ($request.check) {
+            'docs-migration' { 'migration/editor-build.json' }
+            'player-help-after' { 'player-help/editor-build.json' }
+        }
+        if ($editorProof -and (Test-Path -LiteralPath (Join-Path $artifacts $editorProof) -PathType Leaf)) {
+            $report.editor_build_sha256 = (Get-FileHash -LiteralPath (Join-Path $artifacts $editorProof)).Hash.ToLowerInvariant()
         }
         $report.status = 'passed'
     } finally {
@@ -279,6 +287,25 @@ try {
                 if ($report.status -eq 'passed') { $report.status = 'failed' }
                 $report.detail = (@($report.detail, "Build inventory: $_") | Where-Object { $_ }) -join ' | '
                 Add-Content -LiteralPath $log "Build inventory failed: $_"
+            }
+        }
+        # QueueJob has drained all children. Retire only a completed check's
+        # private Cargo output, before releasing the heavy slot or publishing.
+        $report.storage.cleanup = @{ state = 'preserved' }
+        if ($ownsMutex -and $report.status -eq 'passed' -and !$report.detail -and
+            !$request.keep_build -and $request.check -notlike '*-prepare' -and
+            $report.storage.build_directories.Count) {
+            try {
+                Write-QueueJson (Join-Path $directory 'completed-check.json') $report
+                $summary = & $runtime.python -I -B -X utf8 "$PSScriptRoot/retire_builds.py" $QueueRoot $id $Token $QueueReserveBytes
+                if ($LASTEXITCODE -ne 0) { throw "Build retention exited $LASTEXITCODE. Inspect the Pueue log and private paths." }
+                $report.storage.cleanup = $summary | ConvertFrom-Json -AsHashtable
+                $report.storage.build_directories = @(Find-QueueBuildDirectory $roots)
+                $report.storage.free_after = [IO.DriveInfo]::new('E').AvailableFreeSpace
+            } catch {
+                # Keep the functional check outcome distinct from incomplete cleanup.
+                $report.storage.cleanup = @{ state = 'needs-review'; detail = $_.Exception.Message }
+                $report.storage.inventory_complete = $false
             }
         }
         $report.finished_at = [DateTimeOffset]::UtcNow.ToString('o')

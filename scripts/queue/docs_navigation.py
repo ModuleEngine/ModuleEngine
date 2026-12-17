@@ -3,9 +3,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
+
+from verified_editor import prepare_editor
 
 
 def sha(path):
@@ -17,23 +18,8 @@ def main():
     queue = Path(sys.argv[2]).resolve()
     root = Path.cwd()
     output.mkdir(parents=True)
-    baseline = "292db98d7a11b1cb07a9fa4c29fc1a6d46f09b7f"
-    binary = queue / "results/629/artifacts/player-report/candidate/Editor.exe"
-    expected = "3318feb48cb5af1b9599471a2833182759cec9efa540c66109c684754a3291ad"
-    inputs = ["crates", "Cargo.toml", "Cargo.lock", "assets", "toolchain-manifest.json"]
-    same_inputs = not subprocess.check_output(["git", "diff", "--name-only", baseline, "HEAD", "--", *inputs])
-    if not same_inputs or not binary.is_file() or sha(binary) != expected:
-        target = Path(os.environ["MODULE_ENGINE_QUEUE_WORK"]) / "docs-nav-target"
-        build_env = dict(os.environ, CARGO_TARGET_DIR=str(target))
-        with (output / "build.log").open("wb") as log:
-            subprocess.run(["cargo", "build", "--offline", "--locked", "--release",
-                            "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor"],
-                           cwd=root, env=build_env, stdout=log, stderr=subprocess.STDOUT, check=True)
-        binary = target / "x86_64-pc-windows-msvc/release/module-engine-editor.exe"
-        expected = sha(binary)
-        baseline = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    editor = output / "Editor.exe"
-    shutil.copy2(binary, editor)
+    target = Path(os.environ["MODULE_ENGINE_QUEUE_WORK"]) / "docs-nav-target"
+    editor, baseline, expected = prepare_editor(queue, output, dict(os.environ, CARGO_TARGET_DIR=str(target)))
     env = dict(os.environ, MODULE_ENGINE_RESOURCE_ROOT=str(root))
     source = root / "game-project.json"
     occupied = root / "game-project-v4.json"

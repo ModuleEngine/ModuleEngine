@@ -76,4 +76,12 @@ Write-QueueJson "$out/report.json" $report
 [IO.Directory]::CreateDirectory("$out/work/Full/.work/player-native-target") | Out-Null
 try { & "$PSScriptRoot/check-storage.ps1" -Id 2 -QueueRoot $stand; throw 'Accepted nested target' }
 catch { if ($_.Exception.Message -notlike 'Job 2 still has build*') { throw } }
+# Remove only the empty fixture leaves and the one byte-checked fake marker.
+$marker = Join-Path $other '.rustc_info.json'
+if ([IO.File]::ReadAllText($marker) -cne '{}') { throw 'Changed fixture marker' }
+[IO.File]::Delete($marker)
+foreach ($path in @("$out/work/Full/.work/player-native-target", $other, $nested,
+                     "$outer/Full/.work", "$outer/Full", $outer)) {
+    [IO.Directory]::Delete($path, $false)
+}
 Write-Output 'Queue storage checks passed.'
