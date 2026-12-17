@@ -16,6 +16,8 @@ pub(super) struct MaterialMatrix {
     first_value: f64,
     second_value: f64,
     document: Option<GraphDocument>,
+    drafts: serde_json::Value,
+    tree: serde_json::Value,
     path: String,
     files: Vec<(PathBuf, String)>,
 }
@@ -37,6 +39,8 @@ impl MaterialMatrix {
             first_value: 0.,
             second_value: 0.,
             document: None,
+            drafts: serde_json::Value::Null,
+            tree: serde_json::Value::Null,
             path: String::new(),
             files: Vec::new(),
         })
@@ -52,8 +56,54 @@ impl MaterialMatrix {
         }
     }
     fn finish(&mut self, editor: &Editor) {
+        let tree = super::v050_capture::files(&editor.project_asset_root());
+        if self.scenario != "apply-success" {
+            assert_eq!(
+                tree, self.tree,
+                "Unexpected authored/binding/history/file delta"
+            );
+        } else {
+            for (path, sha) in self.tree.as_object().unwrap() {
+                if path == "project.json"
+                    || path == "project.json.module-engine-project.json"
+                    || path == "assets/Helmet surface.material"
+                    || path.starts_with(".asset-history/")
+                {
+                    continue;
+                }
+                assert_eq!(tree.get(path), Some(sha), "Unrelated Apply file changed");
+            }
+            for path in tree.as_object().unwrap().keys() {
+                assert!(
+                    self.tree.get(path).is_some() || path.starts_with(".asset-history/"),
+                    "Unexpected new Apply file {path}"
+                );
+            }
+        }
+        let retained = editor.assets.diagnostic_material_drafts();
+        match self.scenario.as_str() {
+            "apply-success" | "apply-discard" => {
+                let expected: Vec<_> = self
+                    .drafts
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|d| d["id"] != self.first)
+                    .cloned()
+                    .collect();
+                assert_eq!(
+                    retained,
+                    json!(expected),
+                    "Second material draft value changed"
+                );
+            }
+            "open-failure" | "write-failure" | "picker-cancel" => {
+                assert_eq!(retained, json!([]), "Explicit Discard left a draft")
+            }
+            _ => assert_eq!(retained, self.drafts, "Retained material content changed"),
+        }
         let screenshot = PathBuf::from(std::env::var_os("MODULE_ENGINE_UI_SCREENSHOT_TO").unwrap());
-        let report = json!({"passed":true,"scenario":self.scenario,"scope":"Real Release native Editor window. Both DragValues receive egui pointer events; selection, command, guard and picker outcomes use ordinary callbacks. Native close uses a real viewport Close request. No OS picker selection is claimed.","first_draft":self.first_value,"second_draft":self.second_value,"remaining_drafts":editor.assets.material_draft_labels(),"guard":editor.workflow.guard.is_some(),"operation_report":editor.workflow.report,"project_path":editor.path,"input_files":self.files,"current_document_equal":self.document.as_ref()==Some(&editor.document)});
+        let report = json!({"passed":true,"scenario":self.scenario,"files_before":self.tree,"files_after":tree,"excluded_cache_namespaces":[".work",".user"],"applied_id":self.first,"drafts_before":self.drafts,"drafts_after":retained,"scope":"Real Release native Editor window. Both DragValues receive egui pointer events; selection, command, guard and picker outcomes use ordinary callbacks. Native close uses a real viewport Close request. No OS picker selection is claimed.","first_draft":self.first_value,"second_draft":self.second_value,"remaining_drafts":editor.assets.material_draft_labels(),"guard":editor.workflow.guard.is_some(),"operation_report":editor.workflow.report,"project_path":editor.path,"input_files":self.files,"current_document_equal":self.document.as_ref()==Some(&editor.document)});
         fs::write(
             screenshot.with_extension("json"),
             serde_json::to_vec_pretty(&report).unwrap(),
@@ -192,6 +242,8 @@ impl Editor {
             4 => {
                 matrix.second_value = value;
                 assert_eq!(self.assets.material_draft_labels().len(), 2);
+                matrix.tree = super::v050_capture::files(&self.project_asset_root());
+                matrix.drafts = self.assets.diagnostic_material_drafts();
                 matrix.document = Some(self.document.clone());
                 matrix.path = self.path.clone();
                 matrix.files = [

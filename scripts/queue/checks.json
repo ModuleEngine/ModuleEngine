@@ -3,19 +3,174 @@
     "group": "gpu",
     "render": "offscreen",
     "timeout_seconds": 5400,
-    "steps": [["python", "-B", "scripts/queue/visibility_route.py", "{artifacts}/visibility", "{tools}/../../../../fixtures/visibility-route-budgeted/config.json"]]
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/visibility_route.py",
+        "{artifacts}/visibility",
+        "{tools}/../../../../fixtures/visibility-route-budgeted/config.json"
+      ]
+    ]
   },
   "visibility-route": {
     "group": "gpu",
     "render": "offscreen",
     "timeout_seconds": 5400,
-    "steps": [["python", "-B", "scripts/queue/visibility_route.py", "{artifacts}/visibility"]]
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/visibility_route.py",
+        "{artifacts}/visibility"
+      ]
+    ]
   },
   "visibility-route-paired": {
     "group": "gpu",
     "render": "offscreen",
     "timeout_seconds": 5400,
-    "steps": [["python", "-B", "scripts/queue/visibility_route.py", "{artifacts}/visibility", "{tools}/../../../../fixtures/visibility-route/config.json"]]
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/visibility_route.py",
+        "{artifacts}/visibility",
+        "{tools}/../../../../fixtures/visibility-route/config.json"
+      ]
+    ]
+  },
+  "graphics-temporal-occlusion": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/temporal_replay/motion_run.py",
+        "{artifacts}/motion",
+        "{tools}/inputs/temporal-occlusion.json"
+      ]
+    ]
+  },
+  "graphics-temporal-capture": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 10800,
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/temporal_replay/queue_entry.py",
+        "{artifacts}/temporal",
+        "{tools}/inputs/temporal-replay.json"
+      ]
+    ]
+  },
+  "player-replay-contracts": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "steps": [
+      [
+        "python",
+        "-B",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "scripts",
+        "-p",
+        "test_bench.py",
+        "-k",
+        "PlayerReplayTest"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-player",
+        "--lib",
+        "--features",
+        "ui,arpg",
+        "benchmark_replay"
+      ]
+    ]
+  },
+  "v050-workflow-followup-prepare": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 1800,
+    "artifacts": [
+      "workflow/prepared.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/v050_workflow_followup.py",
+        "{artifacts}/workflow",
+        "prepare",
+        "{tools}/../../../../fixtures/v050-workflow/input.json"
+      ]
+    ]
+  },
+  "v050-startup-prepare": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "artifacts": [
+      "startup/prepared.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/v050_startup.py",
+        "{artifacts}/startup",
+        "prepare",
+        "{tools}/../../../../fixtures/v050-startup/input.json"
+      ]
+    ]
+  },
+  "v050-practical-prepare": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "artifacts": [
+      "v050/receipt.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/v050_practical.py",
+        "{artifacts}/v050",
+        "prepare"
+      ]
+    ]
+  },
+  "v050-practical-windows": {
+    "group": "gpu",
+    "render": "window",
+    "timeout_seconds": 7200,
+    "artifacts": [
+      "v050/receipt.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/v050_practical.py",
+        "{artifacts}/v050",
+        "windows"
+      ]
+    ]
   },
   "stabilize-material-filtering": {
     "group": "gpu",

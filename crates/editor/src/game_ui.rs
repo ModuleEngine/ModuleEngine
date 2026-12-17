@@ -16,6 +16,51 @@ use crate::{
 use eframe::egui::{self, Color32, Vec2};
 pub use hierarchy_ui::{HierarchyAction, SceneMenuAction};
 use module_engine_core::*;
+#[cfg(feature = "verification")]
+impl GameWorkbench {
+    pub(super) fn diagnostic_pending(&mut self, document: &GraphDocument, kind: &str) {
+        let game = document.game.as_ref().unwrap();
+        if kind == "inspector" {
+            let objects = game.resolve_scene(&game.entry_scene).unwrap();
+            let object = objects
+                .iter()
+                .find(|o| {
+                    o.object.id == 1
+                        && o.components
+                            .get("actor")
+                            .is_some_and(|a| a["team"] == "player")
+                })
+                .expect("Real stock player actor");
+            assert_eq!(object.components["actor"]["speed"], serde_json::json!(6.0));
+            let base = object.components.clone();
+            self.inspector_drafts.activate(
+                (game.entry_scene.clone(), object.object.id),
+                base,
+                BTreeMap::new(),
+                "{}".into(),
+                &mut self.component_drafts,
+                &mut self.advanced,
+            );
+            self.component_drafts.get_mut("actor").unwrap()["speed"] = serde_json::json!(6.731);
+            assert!(self.has_inspector_drafts());
+        } else {
+            self.graph_base = Some(game.execution.clone());
+            let mut graph = game.execution.clone();
+            graph
+                .stages
+                .first_mut()
+                .unwrap()
+                .name
+                .push_str(" pending V050");
+            self.graph_draft = Some(graph);
+            assert!(self.has_graph_draft());
+        }
+    }
+    pub(super) fn diagnostic_pending_snapshot(&self) -> Value {
+        serde_json::json!({"inspector":self.inspector_drafts.diagnostic_snapshot(&self.component_drafts,&self.advanced),"graph":self.graph_draft,"base":self.graph_base,"text":self.graph_text,"text_dirty":self.graph_text_dirty})
+    }
+}
+
 #[cfg(test)]
 use module_engine_editor_composition::arpg::{ArpgInput, ExecutionGraphExt, GameInputExt};
 #[cfg(test)]

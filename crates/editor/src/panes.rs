@@ -517,6 +517,10 @@ impl Editor {
         Ok(())
     }
 
+    #[cfg(feature = "verification")]
+    pub(crate) fn v050_tool_state(&self) -> serde_json::Value {
+        serde_json::json!(self.module_tool_states.iter().map(|(id,s)|serde_json::json!({"id":id,"label":s.label,"dirty":s.dirty,"storage_id":s.context.storage_id,"document_instance":s.context.document_instance,"revision":s.context.revision})).collect::<Vec<_>>())
+    }
     pub(super) fn has_module_tool_drafts(&self) -> bool {
         self.assets.has_material_drafts() || self.has_non_material_tool_drafts()
     }
@@ -1119,9 +1123,9 @@ impl Editor {
                             self.camera = memory.scene_view.camera;
                         }
                         EditorType::Hierarchy => self.scene_hierarchy_panel(ui),
-                        EditorType::Inspector => self.scene_inspector_panel(ui),
+                        EditorType::Inspector => { self.scene_inspector_panel(ui); #[cfg(feature = "verification")] self.v050_observe_startup("after-Inspector-panel"); },
                         EditorType::Assets => self.assets_panel(ui, area.id),
-                        EditorType::GameSystems => self.game_systems_panel(ui),
+                        EditorType::GameSystems => { self.game_systems_panel(ui); #[cfg(feature = "verification")] self.v050_observe_startup("after-Gameplay-Systems-panel"); },
                         EditorType::ObjectTree => {
                             self.object_tree_panel(ui, &mut selected)
                         }
