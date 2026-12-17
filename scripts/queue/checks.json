@@ -202,6 +202,12 @@
     "timeout_seconds": 120,
     "steps": [["cargo", "fmt", "--all", "--", "--check"]]
   },
+  "queue-reuse": {
+    "group": "gpu",
+    "timeout_seconds": 180,
+    "artifacts": ["reuse.json"],
+    "steps": [["python", "-I", "-B", "{tools}/probe_reuse.py", "{artifacts}"]]
+  },
   "queue-storage": {
     "group": "gpu",
     "timeout_seconds": 120,
