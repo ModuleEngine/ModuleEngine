@@ -1408,6 +1408,9 @@ mod tests {
         assert_eq!(work.scene_draw_calls, objects);
         assert_eq!(fallback.rgba, culled.rgba);
         assert_eq!(fallback.stats, culled.stats);
+        // The queue requires this positive receipt: an unsupported GPU may
+        // still return above for ordinary CI, but has not exercised this body.
+        eprintln!("\nMODULEENGINE_NATIVE_BODY_OK gpu_culling_zero_visible_and_indirect_limit");
     }
 
     #[test]
