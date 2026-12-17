@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 from v050_practical import run, read, write, require, digest, _captured
 from v050_workflow_followup import clean_fixture
 
@@ -14,7 +15,7 @@ def full_inventory(root):
     return {p.relative_to(root).as_posix(): digest(p) for p in sorted(root.rglob("*")) if p.is_file()}
 
 
-def verify_operation_files(before, after, root, process_id, started, finished, source_hashes):
+def verify_operation_files(before, after, root, process_id, started, finished, source_hashes, shader_reference=None):
     removed = sorted(before.keys() - after.keys())
     changed = sorted(k for k in before.keys() & after.keys() if before[k] != after[k])
     added = sorted(after.keys() - before.keys())
@@ -22,7 +23,11 @@ def verify_operation_files(before, after, root, process_id, started, finished, s
                "src/user_program.rs", "Cargo.lock", "src/main.rs", "source.rs", "build.rs"}
     unexpected = []
     candidates = {}
+    shader_copies = []
     for name in added:
+        if re.fullmatch(r"\.work/shader-cache/v1-[0-9a-f]{64}\.spv", name) and (shader_reference or {}).get(name) == after[name]:
+            shader_copies.append({"path": name, "sha256": after[name], "proof": "Equal key and bytes in pre-process Full control"})
+            continue
         match = re.fullmatch(r"(\.work/game-scripts/module_engine_worker_([0-9a-f]+)_([0-9a-f]+)_([0-9a-f]+))/(.+)", name)
         if not match or int(match.group(2), 16) != process_id or match.group(5) not in allowed:
             unexpected.append(name)
@@ -43,7 +48,30 @@ def verify_operation_files(before, after, root, process_id, started, finished, s
             unexpected.extend(directory + "/" + name for name in files)
     return {"removed": removed, "changed": changed, "added_operation_files": added,
             "candidate_ownership": ownership,
+            "shader_control_matches": shader_copies,
             "unexpected_additions": unexpected, "passed": not (removed or changed or unexpected)}
+
+
+def shader_reference_before(full, source):
+    """Only already existing artifacts from the same owned Full shader inputs."""
+    inputs = {}
+    manifest = read(source / ".module-engine-package.json")
+    for relative, expected in manifest["backend_files"].items():
+        if relative.startswith("assets/gpu/") and Path(relative).suffix in (".hlsl", ".hlsli", ".json"):
+            require(digest(source / relative) == digest(full / relative) == expected, "Shader control inputs differ from verified package")
+            inputs[relative] = expected
+    require(inputs, "No verified shader control inputs")
+    artifacts = {}
+    for path in (full / ".work/shader-cache").glob("v1-*.spv"):
+        require(re.fullmatch(r"v1-[0-9a-f]{64}\.spv", path.name), "Unexpected Full control cache key")
+        data = path.read_bytes()
+        require(len(data) >= 20 and len(data) % 4 == 0 and data[:4] == b"\x03\x02\x23\x07", "Invalid Full control SPIR-V")
+        artifacts[path.relative_to(full).as_posix()] = hashlib.sha256(data).hexdigest()
+    return {"source_root": str(full), "package_root": str(source),
+            "full_manifest_sha256": digest(full / ".module-engine-package.json"),
+            "package_manifest_sha256": digest(source / ".module-engine-package.json"),
+            "full_editor_sha256": digest(full / "ModuleEngine.exe"),
+            "recorded_unix": time.time(), "inputs": inputs, "artifacts": artifacts}
 
 
 def verify_detail(capture, audio):
@@ -135,6 +163,8 @@ def main():
         for profile, app, source in (("full", editor, project), ("team", team / "ModuleEngine.exe", team / "project.json")):
             index_fixture(app, source, artifacts / (name + "-" + profile + "-index"), env, profile)
             output = artifacts / (name + "-" + profile)
+            shader_control = shader_reference_before(full, app.parent)
+            write(artifacts / (name + "-" + profile + "-shader-control.json"), shader_control)
             before = full_inventory(source.parent)
             row = _captured(app, source, output, env, case="discovery", expected=profile == "full")
             after = full_inventory(source.parent)
@@ -142,8 +172,9 @@ def main():
             execution = read(output / "execution.json")
             preservation = verify_operation_files(before, after, source.parent, capture["process_id"],
                                                   execution["started_unix"], execution["finished_unix"],
-                                                  {hashlib.sha256(code.encode()).hexdigest() for code in capture["map"]["document"]["custom_sources"].values()})
-            write(output / "complete-files.json", {"before": before, "after": after, "operation": preservation})
+                                                  {hashlib.sha256(code.encode()).hexdigest() for code in capture["map"]["document"]["custom_sources"].values()},
+                                                  shader_control["artifacts"])
+            write(output / "complete-files.json", {"before": before, "after": after, "operation": preservation, "pre_process_shader_control": shader_control})
             require(preservation["passed"], "Existing files changed or unexpected operation files appeared")
             witness = capture["map"]
             require(witness["origin"] == "live read-only usage panel", "Not a live usage panel")
