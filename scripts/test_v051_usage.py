@@ -10,6 +10,15 @@ import v051_usage as usage
 
 
 class OperationEvidenceTests(unittest.TestCase):
+    def test_shader_additions_require_exact_prior_control_key_and_bytes(self):
+        key = ".work/shader-cache/v1-" + "a" * 64 + ".spv"
+        check = lambda after, reference: usage.verify_operation_files({}, after, Path("."), 42, 1, 3, set(), reference)["passed"]
+        self.assertTrue(check({key: "correct-bytes"}, {key: "correct-bytes"}))
+        self.assertFalse(check({key: "one-wrong-byte"}, {key: "correct-bytes"}))
+        self.assertFalse(check({key: "correct-bytes"}, {key.replace("v1-a", "v1-b"): "correct-bytes"}))
+        self.assertFalse(check({key: "correct-bytes", ".work/unexpected": "extra"}, {key: "correct-bytes"}))
+        self.assertFalse(check({key: "correct-bytes"}, {}))
+
     def test_hex_pid_requires_complete_owned_candidate_and_matching_source(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

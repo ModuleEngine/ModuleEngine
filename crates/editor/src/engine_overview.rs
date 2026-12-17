@@ -272,7 +272,7 @@ impl Editor {
         {
             ui.label("Authored sound cue resources (not playback evidence)");
             for (cue, path) in &game.audio_cues {
-                ui.label(format!("Sound.cue = {cue} → {path}"));
+                ui.label(format!("Sound.cue = {cue} -> {path}"));
             }
         }
     }
