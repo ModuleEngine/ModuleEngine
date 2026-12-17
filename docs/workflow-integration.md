@@ -1,6 +1,6 @@
 # Preparing independent branch integrations
 
-[English](workflow-integration.md) | [Р СѓСЃСЃРєРёР№](ru/workflow-integration.md) | [Documentation](README.md)
+[English](workflow-integration.md) | [Русский](ru/workflow-integration.md) | [Documentation](README.md)
 
 [`scripts/prepare_integration.py`](../scripts/prepare_integration.py) prepares a reviewable Git tree from two committed branches. It does not install a merge driver, edit a checkout, real index, refs, repository settings or queue release, or publish a commit. Its private index and new Git objects live in a new output directory. The original object database is read through an alternate. Preserve that directory and the original repository while inspecting the result.
 
