@@ -56,10 +56,14 @@ def shader_reference_before(full, source):
     """Only already existing artifacts from the same owned Full shader inputs."""
     inputs = {}
     manifest = read(source / ".module-engine-package.json")
-    for relative, expected in manifest["backend_files"].items():
-        if relative.startswith("assets/gpu/") and Path(relative).suffix in (".hlsl", ".hlsli", ".json"):
-            require(digest(source / relative) == digest(full / relative) == expected, "Shader control inputs differ from verified package")
-            inputs[relative] = expected
+    # Source Full and exported Team assign these inputs to different inventories.
+    # Neither inventory overrides the other when both mention the same path.
+    for section in ("files", "backend_files"):
+        for relative, expected in manifest[section].items():
+            if relative.startswith("assets/gpu/") and Path(relative).suffix in (".hlsl", ".hlsli", ".json"):
+                require(relative not in inputs or inputs[relative] == expected, "Conflicting shader inventory hashes")
+                require(digest(source / relative) == digest(full / relative) == expected, "Shader control inputs differ from verified package")
+                inputs[relative] = expected
     require(inputs, "No verified shader control inputs")
     artifacts = {}
     for path in (full / ".work/shader-cache").glob("v1-*.spv"):

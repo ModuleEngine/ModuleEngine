@@ -482,8 +482,8 @@
     "scripts/test_v050_practical.py": "70a550f2af3c98b7c66e3e4e2768c01537d4971aa1a381c90cb646721af60826",
     "scripts/test_v050_workflow_followup.py": "ab673b0f6862192584d88f800cca2bbab5e1b7d7b742b721e31a6ed456967e40",
     "scripts/verification.json": "e6d2c4b1c2d4f7fd08ce7efeb6f9cb4492d123d2feef1a02c2cb58d9b4401778",
-    "scripts/queue/v051_usage.py": "5e4dffe79126146f0a547a97cef617529a72da12e9ccf44945a8126823cbdd0d",
-    "scripts/test_v051_usage.py": "08cd7ab3a5ae7a9e6910c66f727f61f57ca04570254a9caf4f80ed1bb5bef51a"
+    "scripts/queue/v051_usage.py": "b0665a54badcf20f51a3956ab5e6c036bc4f7e6962f19d1d5543d8b982385be3",
+    "scripts/test_v051_usage.py": "c09deb2ceab755b904ab9c3e1a3c30fc4b3ddf9ab66ae99f7243af1319acde34"
   },
   "module_sources": {
     "clock.time": [
@@ -16379,7 +16379,7 @@
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
     "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
-    "scripts/queue/v051_usage.py": "5e4dffe79126146f0a547a97cef617529a72da12e9ccf44945a8126823cbdd0d",
-    "scripts/test_v051_usage.py": "08cd7ab3a5ae7a9e6910c66f727f61f57ca04570254a9caf4f80ed1bb5bef51a"
+    "scripts/queue/v051_usage.py": "b0665a54badcf20f51a3956ab5e6c036bc4f7e6962f19d1d5543d8b982385be3",
+    "scripts/test_v051_usage.py": "c09deb2ceab755b904ab9c3e1a3c30fc4b3ddf9ab66ae99f7243af1319acde34"
   }
 }
