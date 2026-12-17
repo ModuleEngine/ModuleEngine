@@ -1436,7 +1436,8 @@ mod dependency_tests {
 
     #[test]
     fn ssao_compilation_preserves_precise_arithmetic() {
-        let Some(_guard) = crate::verification::requires(&[crate::verification::Capability::Dxc]) else {
+        let Some(_guard) = crate::verification::requires(&[crate::verification::Capability::Dxc])
+        else {
             return;
         };
         let source = Source::Ssao.text();
@@ -1462,7 +1463,10 @@ mod dependency_tests {
         }
         assert!(!arithmetic.is_empty(), "SSAO must contain arithmetic");
         for result in arithmetic {
-            assert!(protected.contains(&result), "SSAO result %{result} allows contraction");
+            assert!(
+                protected.contains(&result),
+                "SSAO result %{result} allows contraction"
+            );
         }
     }
 
