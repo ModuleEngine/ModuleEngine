@@ -94,7 +94,7 @@
     "crates/editor/src/editor_benchmark.rs": "4d2471b6691556b936b841f7da2f995d20438fe8b02d4118f17a9999279e9b2d",
     "crates/editor/src/editor_ui.rs": "3b1a918c5945a20b702919e915bb3b1db24134a44076e4a344374a99d4e675a9",
     "crates/editor/src/editor_workflow.rs": "7e4713c7be8b411355ac4c0d0fcf552aae573f6b9b35dfa382a20d9b8aa6b9f9",
-    "crates/editor/src/engine_overview.rs": "0bcfbf7628561d98cc52717e90f294704a7886bcc53ac6b6542af776ee3af633",
+    "crates/editor/src/engine_overview.rs": "621ef04e9ccb9525500e1a03dd5ede7b84f14882be7ecaa91e0fb7bcbb904255",
     "crates/editor/src/engine_profile_verification.rs": "80e0385dfa9ef7f9777ffa4bcc671734c5d8f80c76776e9d39003d9fca409749",
     "crates/editor/src/engine_profiles.rs": "62532fe8de9972110ccdba43123ba717a565921ee67774af356d5b53f9584733",
     "crates/editor/src/g1_verification.rs": "b50c00d9cb8c8d4f1f392df300177938184842f0d533e40e72983e4f0a068374",
@@ -482,7 +482,7 @@
     "scripts/test_v050_practical.py": "70a550f2af3c98b7c66e3e4e2768c01537d4971aa1a381c90cb646721af60826",
     "scripts/test_v050_workflow_followup.py": "ab673b0f6862192584d88f800cca2bbab5e1b7d7b742b721e31a6ed456967e40",
     "scripts/verification.json": "e6d2c4b1c2d4f7fd08ce7efeb6f9cb4492d123d2feef1a02c2cb58d9b4401778",
-    "scripts/queue/v051_usage.py": "a1179e2b0901dcb7de6551c7415402e146f3b3b8858f5f0bbc49d31baeba74c8"
+    "scripts/queue/v051_usage.py": "ed5381468bb6e9629a4438efef8237128a1888572940807c1dbf4a557adf00e0"
   },
   "module_sources": {
     "clock.time": [
@@ -15761,7 +15761,7 @@
     "docs/combat-feedback.md": "2793392ba6e0e31ef6237629b8e4db9005c515292f1f523855fc6e513c65a8d5",
     "docs/component-schemas.md": "9da893cc91df24dc044ef89afc027e68fb7e7b527781d8a4deb53c2e5d8dd24f",
     "docs/content.md": "1ea5b04899f34e1481fd94010f86f4a7485b6a019bb275d8d51b224bde69d3bf",
-    "docs/current-status.md": "8b6b6ad6235f7f23695ed35bd144a6c97ef4cd251130b40e28e109569af29f6b",
+    "docs/current-status.md": "caaef18bab1b06ecb1c62e0f7cfa5cbfa93022092dd5534b56ba4e2d92d73643",
     "docs/custom-program-store.md": "9adb2f79a2285cd2bf16abe8d2a6eb74ea40317accb7aa43825a7f6d0bed0300",
     "docs/custom-rust.md": "0295bed730135f5c1a7232c595b57371f575c7b85e141579db5fee209b7b0f5d",
     "docs/custom-state.md": "e6c9591529974ba8b3c9f08f005a53c3b8337d7e155142510d653fc4ef9c3759",
@@ -15790,7 +15790,7 @@
     "docs/editor-workflow.md": "fa9151798d23df7ba99e93a97ee666f0161ae980be7d428c1c2a27e607306168",
     "docs/engine-capabilities.md": "f267681555dbe4d1ed7aa87b1296ffaa988f5a16a257da1f7571232f059830ea",
     "docs/engine-composition-direction.md": "c2df1d4e7eaa0dbabde37efe2be329f405708d7c38abf4b6df399c3b00214d68",
-    "docs/engine-overview.md": "fb2ac1966ede3180e48453a8ef82a1eb859cfa89c2290c34e23aa3744ab6a292",
+    "docs/engine-overview.md": "50ca70e715b1bca634abaaf8adf539f7ef5df7013d121885e929487252179ada",
     "docs/engine-profiles.md": "66545eb173c104a07ed037b47925a6229764385ef03def4460ac2260c32631d1",
     "docs/evidence/desktop-stalls-20261015.json": "bc4353372c3cbc6b8f7215c4783d2faad114d3c1066aa3bc118f6c4ceb0a6323",
     "docs/evidence/mf-3b.1/README.md": "6c7309d477695efaa65058bc45ec5d1fbd3638f35b38563b78d38354b9ce3728",
@@ -16098,7 +16098,7 @@
     "docs/ru/combat-feedback.md": "f5e9222dda210bb164c103b0c779bd0235ad891e0a14d1ebc15871ecd61d213a",
     "docs/ru/component-schemas.md": "8a8fd9163cca18ad3d53e6c2de60fc48fe334d163380ee4d836eb08040cfaad7",
     "docs/ru/content.md": "226d24e4507b5d908dc18d7ccb523fbd805f721b99cb293d2297082c7ab85496",
-    "docs/ru/current-status.md": "a828701ae3e12d049e740e9c5f943a0f1f0a5cd75b9fbe2bc68b1fab3912f22a",
+    "docs/ru/current-status.md": "5f164963b23b27f0da05284912e7e65694beaf97c1580ed726c2cf6e369a54a8",
     "docs/ru/custom-program-store.md": "d0e16783a8f678c9b9fda07360b46b63b932f818392c2826eeab9e98c1394853",
     "docs/ru/custom-rust.md": "48a754fbacb2d7e777af80f71bbde9d41ef71d1331b149bc1eb576358a3f890a",
     "docs/ru/custom-state.md": "86873778e9f4c7787370ba6c6c914bccbbd2b6d2a699dba177aef0e87de3a8ff",
@@ -16126,7 +16126,7 @@
     "docs/ru/editor-workflow.md": "762a37ae3f0dc2556c60db0cc3955e71377e514f5e62087482fd8fd6179bee71",
     "docs/ru/engine-capabilities.md": "92a412c37c962ff77b01f860d80757741d5326f57c953b2c456d04f7a466bfe8",
     "docs/ru/engine-composition-direction.md": "2f1a6611f98e1484221c454cf4645441ade620e3473e123c28de093e5e4a665c",
-    "docs/ru/engine-overview.md": "44e3c39b8cf9bd7289074884c0829cccca081881e307b61adb24042a7f00c169",
+    "docs/ru/engine-overview.md": "799de8b249321dad9f3df198b86f2a90655519c5cff35f125a333b083c688d61",
     "docs/ru/engine-profiles.md": "232df32d67d7742ca9772648b0fafee8aac4aacf141a54f71b72cdbc74c88c84",
     "docs/ru/evidence/mf-3b.1/README.md": "3c25fcf5b7ec399103527db41f8e1ddf4528f2590ca086c178786d8d9ced383c",
     "docs/ru/evidence/mf-3b.3/README.md": "04271fff00efc2e4a181125a5d6288ab31a831975123571a70cee88e2831fc6b",
@@ -16378,6 +16378,6 @@
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
     "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
-    "scripts/queue/v051_usage.py": "a1179e2b0901dcb7de6551c7415402e146f3b3b8858f5f0bbc49d31baeba74c8"
+    "scripts/queue/v051_usage.py": "ed5381468bb6e9629a4438efef8237128a1888572940807c1dbf4a557adf00e0"
   }
 }

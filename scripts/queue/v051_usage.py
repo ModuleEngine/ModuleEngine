@@ -6,6 +6,37 @@ import shutil
 import subprocess
 import sys
 from v050_practical import run, read, write, require, digest, _captured
+from v050_workflow_followup import clean_fixture
+
+
+def index_fixture(editor, project, output, env, profile):
+    """Explicit fixture preparation from ordinary native indexing, before baseline."""
+    output.mkdir()
+    personal = output / "personal"
+    personal.mkdir()
+    local = dict(env, MODULE_ENGINE_DIAGNOSTIC_USER_ROOT=str(personal),
+                 MODULE_ENGINE_UI_SCREENSHOT_TO=str(output / "window.png"),
+                 MODULE_ENGINE_CAPTURE_SIZE="1280x960", MODULE_ENGINE_UI_SETTLE_MS="500",
+                 MODULE_ENGINE_CAPTURE_VIEW="settings", MODULE_ENGINE_V050_CASE="startup-only",
+                 MODULE_ENGINE_V050_EXPECT_ENGINE="true" if profile == "full" else "false")
+    before = digest(project)
+    with (output / "editor.log").open("wb") as log:
+        process = subprocess.run([str(editor), str(project)], cwd=editor.parent,
+                                 env=local, stdout=log, stderr=subprocess.STDOUT, timeout=150)
+    require(digest(project) == before, "Native indexing unexpectedly published project data")
+    observed = read(output / "window.startup.json")
+    if process.returncode:
+        require(process.returncode == 101 and "assertion failed: !self.has_unsaved_work()" in
+                (output / "editor.log").read_text(errors="replace"), "Unexpected startup failure")
+    final = observed["observations"][-1]["state"]
+    if final["document"] == final["saved"]:
+        require(process.returncode == 0, "Clean startup unexpectedly failed")
+        receipt = {"unchanged": True, "project_sha256": before}
+    else:
+        receipt = clean_fixture(project, [{"profile": profile, "repeat": "initial",
+            "project_sha256_before": before, "project_sha256_after": digest(project),
+            "observations": observed}], profile)
+    write(output / "index-preparation.json", receipt)
 
 
 def main():
@@ -53,6 +84,7 @@ def main():
         team = work / ("team-" + name)
         run([editor, "--export-team", project, team], full, env, logs / (name + "-team.log"), 600)
         for profile, app, source in (("full", editor, project), ("team", team / "ModuleEngine.exe", team / "project.json")):
+            index_fixture(app, source, artifacts / (name + "-" + profile + "-index"), env, profile)
             output = artifacts / (name + "-" + profile)
             row = _captured(app, source, output, env, case="discovery", expected=profile == "full")
             witness = read(output / "window.usage.json")
