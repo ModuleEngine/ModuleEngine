@@ -207,9 +207,13 @@ class IntegrationTests(unittest.TestCase):
 
     def test_raw_blobs_and_executable_modes(self):
         ours = self.branch('a', b'ours\r\n', 'ours')
+        if os.name != 'nt':
+            source = self.root / 'a'
+            source.chmod(source.stat().st_mode | 0o111)
         git(self.root, 'update-index', '--chmod=+x', 'a')
         git(self.root, 'commit', '-qm', 'executable')
         ours = git(self.root, 'rev-parse', 'HEAD').decode().strip()
+        self.assertEqual(git(self.root, 'status', '--porcelain'), b'')
         self.checkout_base()
         theirs = self.branch('b', b'theirs\n', 'theirs')
         result = self.run_prepare(ours, theirs)

@@ -16343,7 +16343,7 @@
     "scripts/test_claude_pr_review.py": "dcbc1a800d32c759c197af1ba10e2ebcc987f893cbcef4775a70e09380a47513",
     "scripts/test_doc_links.py": "29d0c71a9747e00981e6289872455805586d8c4d73aea4f29e0befa3229664da",
     "scripts/test_editor_diagnostics.py": "72d1eeb39fc5a985ebea473f858c197c96f43a12be32752ddaa10a51bb89ba85",
-    "scripts/test_prepare_integration.py": "5025332bc398ad14089243e45ad29d03ff3eddc566ddd2423e6133b65e944a96",
+    "scripts/test_prepare_integration.py": "55f8b4c1c30468928916bbc160f0f1bad08b22587ebd087fb75da83e86326757",
     "scripts/test_review_snapshot.py": "5b34aef2db1d1010de24089c09803f79f236effcbdbaff5cabd8b564d68059cf",
     "scripts/test_summarize_verification.py": "5142c3aa0f209b697deb311b5a6479dd3df2efd46e3fbb46e2571157fd8aed84",
     "scripts/test_temporal_capture.py": "fc4d9bcce277372eee803fd9ce7187bfd07f23f80b019c96dad58feeef0119b4",
