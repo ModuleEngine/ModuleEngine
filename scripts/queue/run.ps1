@@ -7,6 +7,8 @@ param(
 
 . "$PSScriptRoot/common.ps1"
 $QueueRoot = Get-QueueRoot $QueueRoot
+. "$PSScriptRoot/storage.ps1"
+Assert-QueueStoragePath $QueueRoot
 $task = Read-QueueJson (Join-Path $QueueRoot "requests/$Token/task.json")
 $id = [uint64]$task.id
 $directory = Join-Path $QueueRoot "results/$id"
@@ -23,6 +25,7 @@ if ($request.token -cne $Token -or $request.id -ne $id -or
 
 $snapshot = Join-Path $QueueRoot "snapshots/$Token"
 $artifacts = Join-Path $directory 'artifacts'
+Assert-QueueStoragePath $artifacts
 $log = Join-Path $directory 'log.txt'
 $reportPath = Join-Path $directory 'report.json'
 [IO.File]::Open($log, 'CreateNew').Dispose()
@@ -86,6 +89,7 @@ try {
         catch [Threading.AbandonedMutexException] { $ownsMutex = $true }
         if (-not $ownsMutex) { throw 'Another ModuleEngine queue runner owns the shared heavy slot.' }
     }
+    $report.storage = Initialize-QueueStorage $QueueRoot $snapshot $id
     $gitEntry = Join-Path $snapshot '.git'
     if (-not (Test-Path -LiteralPath $gitEntry -PathType Leaf) -or
         (Invoke-QueueGit -C $snapshot rev-parse --verify HEAD) -cne $request.commit -or
@@ -113,7 +117,6 @@ try {
     $env:PYTHONUTF8 = '1'
     $env:PYTHONUNBUFFERED = '1'
     $env:CARGO_NET_OFFLINE = 'true'
-    $env:CARGO_TARGET_DIR = Join-Path $snapshot 'target'
     $dxc = Join-Path $QueueRoot 'bin/dxc.exe'
     if ($spec.render -and (Test-Path -LiteralPath $dxc -PathType Leaf)) {
         $env:MODULE_ENGINE_DXC = $dxc
@@ -146,6 +149,7 @@ try {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     try {
         foreach ($step in $spec.steps) {
+            Assert-QueueSpace ([IO.DriveInfo]::new('E').AvailableFreeSpace)
             $exe = switch ($step[0]) {
                 'python' { $runtime.python }
                 'pwsh' { (Get-Process -Id $PID).Path }
@@ -167,7 +171,7 @@ try {
             Add-Content -LiteralPath $log ("Running " + (($report.executed_commands[-1]) | ConvertTo-Json -Compress))
             $remaining = [TimeSpan]::FromSeconds($spec.timeout_seconds) - $timer.Elapsed
             if ($remaining -gt [TimeSpan]::Zero) {
-                $report.exit_code = [QueueJob]::Run($exe, $stepArgs, $snapshot, $log, $remaining)
+                $report.exit_code = [QueueJob]::Run($exe, $stepArgs, $snapshot, $log, $remaining, $QueueReserveBytes)
             } else { $report.exit_code = $null }
             if ($null -eq $report.exit_code) {
                 $report.status = 'timeout'
@@ -196,6 +200,9 @@ try {
         }
     }
 } catch {
+    if ($_.Exception.GetBaseException().Message -like 'Insufficient space on *') {
+        $report.status = 'insufficient-space'
+    }
     $report.detail = $_.Exception.Message
     Add-Content -LiteralPath $log ("ERROR: " + $_)
 } finally {
@@ -258,6 +265,20 @@ try {
         $report.detail = (@($report.detail, "Artifact collection: $_") | Where-Object { $_ }) -join ' | '
         Add-Content -LiteralPath $log "Artifact collection: $_"
     } finally {
+        if ($report.storage) {
+            try {
+                $report.storage.extra_roots = @(Get-QueueExtraRoot $report.storage.work)
+                $roots = @($snapshot, $artifacts, $report.storage.work) + $report.storage.extra_roots
+                $report.storage.build_directories = @(Find-QueueBuildDirectory $roots)
+                $report.storage.free_after = [IO.DriveInfo]::new('E').AvailableFreeSpace
+                $report.storage.inventory_complete = $true
+            } catch {
+                $report.storage.inventory_complete = $false
+                if ($report.status -eq 'passed') { $report.status = 'failed' }
+                $report.detail = (@($report.detail, "Build inventory: $_") | Where-Object { $_ }) -join ' | '
+                Add-Content -LiteralPath $log "Build inventory failed: $_"
+            }
+        }
         $report.finished_at = [DateTimeOffset]::UtcNow.ToString('o')
         Write-QueueJson $reportPath $report
         if ($ownsMutex) { $mutex.ReleaseMutex() }

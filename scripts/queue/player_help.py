@@ -224,7 +224,7 @@ def main():
                          "native":play(package,output/game,game,native_env)}
         write(output/"summary.json",{"head":head,"mode":mode,"cases":cases})
         return
-    target=Path(os.environ["LOCALAPPDATA"])/"MEPlayerHelp"/mode
+    target=Path(os.environ["MODULE_ENGINE_QUEUE_WORK"])/mode/"target"
     temp=output/"temp"
     temp.mkdir()
     env=dict(os.environ,CARGO_TARGET_DIR=str(target),MODULE_ENGINE_RESOURCE_ROOT=str(source),TEMP=str(temp),TMP=str(temp))

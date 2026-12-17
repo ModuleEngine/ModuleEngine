@@ -50,15 +50,16 @@ def prepare(out,config):
     v.require(p['source']==config['executable_source'],'Incorrect native source')
     v.require(p['editor_sha256']==config['editor_sha256']==v.digest(p['editor']),'Incorrect diagnostic native executable')
     ident=out.parent.parent.name;v.require(ident.isdecimal(),'Queue ID required')
-    root=v.ROOT/('workflow-'+ident);v.require(not root.exists(),'Never overwrite evidence')
-    v.require(shutil.disk_usage('C:/').free>12*1024**3,'Insufficient isolated fixture headroom')
+    job=Path(os.environ['MODULE_ENGINE_QUEUE_WORK'])
+    root=job/('workflow-'+ident);v.require(not root.exists(),'Never overwrite evidence')
+    v.require(shutil.disk_usage(job).free>12*1024**3,'Insufficient isolated fixture headroom')
     root.mkdir();full=root/'full';team=root/'team'
     shutil.copytree(p['full'],full);shutil.copytree(p['team'],team)
     editor=full/Path(p['editor']).name
     v.require(v.digest(editor)==p['editor_sha256'],'Copied executable differs')
     native_source=p['source']
     env=dict(os.environ,MODULE_ENGINE_DIAGNOSTIC_USER_ROOT=str(root/'cli-personal'),
-             CARGO_TARGET_DIR=str(v.ROOT/'target'),CARGO_INCREMENTAL='0',CARGO_PROFILE_RELEASE_DEBUG='0',
+             CARGO_TARGET_DIR=str(job/'target'),CARGO_INCREMENTAL='0',CARGO_PROFILE_RELEASE_DEBUG='0',
              TEMP=str(root/'temp'),TMP=str(root/'temp'))
     (root/'cli-personal').mkdir();(root/'temp').mkdir()
     if config.get('rebuild_native'):
@@ -68,7 +69,7 @@ def prepare(out,config):
         archive=root/'current-source.tar'
         v.run(['git','archive','--format=tar','--output',archive,native_source],Path.cwd(),env,root/'archive.log')
         v.run(['tar.exe','-xf',archive,'-C',full],Path.cwd(),env,root/'extract.log')
-        shutil.copy2(v.ROOT/'target/x86_64-pc-windows-msvc/release/module-engine-editor.exe',editor)
+        shutil.copy2(job/'target/x86_64-pc-windows-msvc/release/module-engine-editor.exe',editor)
         v.run([editor,'--seal-source-project',full],full,env,root/'seal.log')
     projects={'full':full/Path(p['full_project']).name,'team':team/Path(p['team_project']).name}
     initialized={profile:clean_fixture(project,observations,profile) for profile,project in projects.items()}

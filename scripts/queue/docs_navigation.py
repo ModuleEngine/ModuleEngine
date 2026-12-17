@@ -23,7 +23,7 @@ def main():
     inputs = ["crates", "Cargo.toml", "Cargo.lock", "assets", "toolchain-manifest.json"]
     same_inputs = not subprocess.check_output(["git", "diff", "--name-only", baseline, "HEAD", "--", *inputs])
     if not same_inputs or not binary.is_file() or sha(binary) != expected:
-        target = Path(os.environ["LOCALAPPDATA"]) / "ModuleEngine/docs-nav-target"
+        target = Path(os.environ["MODULE_ENGINE_QUEUE_WORK"]) / "docs-nav-target"
         build_env = dict(os.environ, CARGO_TARGET_DIR=str(target))
         with (output / "build.log").open("wb") as log:
             subprocess.run(["cargo", "build", "--offline", "--locked", "--release",

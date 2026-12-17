@@ -1,4 +1,4 @@
-"""Immutable, sequential renderer route; large sources/builds/artifacts stay on C:."""
+"""Immutable, sequential renderer route; large sources/builds/artifacts stay on E:."""
 import hashlib
 import io
 import json
@@ -129,7 +129,7 @@ def main():
         fox = out.parents[3] / "fixtures/visibility-route/Fox.glb"
     expected_fox = config["fox_sha256"]
     configured_reserve = other_reserve_bytes(config)
-    stage = Path(os.environ["LOCALAPPDATA"]) / "MEG5" / "H"
+    stage = Path(os.environ["MODULE_ENGINE_QUEUE_WORK"]) / "visibility"
     run = stage / "runs" / out.parent.parent.name
     if run.exists():
         raise RuntimeError("stage already exists; preserve prior evidence")
@@ -166,7 +166,7 @@ def main():
         evidence["space_checks"].append(dict(used_bytes=used,image_bytes=image_used,required_bytes=reserve,available_bytes=available))
         (out / "evidence.json").write_text(json.dumps(evidence, indent=2))
         if available<reserve:
-            raise RuntimeError(f"insufficient C: reserve before build: available={available}, required={reserve}")
+            raise RuntimeError(f"insufficient E: reserve before build: available={available}, required={reserve}")
         label = item["label"]
         if not label.isascii() or not label.isalnum():
             raise ValueError("run label must be ASCII alphanumeric")

@@ -11,6 +11,12 @@ param(
 
 . "$PSScriptRoot/common.ps1"
 $QueueRoot = Get-QueueRoot $QueueRoot
+. "$PSScriptRoot/storage.ps1"
+Assert-QueueStoragePath $QueueRoot
+Assert-QueueSpace ([IO.DriveInfo]::new('E').AvailableFreeSpace)
+foreach ($folder in @('snapshots', 'requests', 'results', 'work')) {
+    Assert-QueueStoragePath (Join-Path $QueueRoot $folder)
+}
 $spec = Get-QueueCheck $Check
 if (-not $Group) { $Group = $spec.group }
 if ($Group -eq 'light' -and $spec.group -ne 'light') { throw "'$Check' requires the gpu group." }
