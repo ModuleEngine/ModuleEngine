@@ -14,11 +14,24 @@ ROUTES = {"docs-migration": "migration", "player-help-after": "player-help"}
 
 def sha(path):
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        value = hashlib.sha256()
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            value.update(block)
+        return value.hexdigest()
 
 
 def read(path):
     return json.loads(path.read_bytes())
+
+
+def build_settings(env):
+    # Hash the complete process environment except for queue metadata and
+    # relocated private scratch. Never publish environment values.
+    transient = {"CARGO_TARGET_DIR", "TEMP", "TMP", "TMPDIR", "MODULE_ENGINE_QUEUE_WORK",
+                 "MODULE_ENGINE_RESOURCE_ROOT", "MODULE_ENGINE_QUEUE_SOURCE", "PWD", "OLDPWD"}
+    values = {k: v for k, v in env.items() if k.upper() not in transient
+              and not k.upper().startswith("PUEUE_")}
+    return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
 def identity(root, env):
@@ -39,10 +52,7 @@ def identity(root, env):
             "dxc": sha(Path(dxc)) if dxc else None,
             "rustc": subprocess.check_output(["rustc", "-vV"], text=True),
             "cargo": subprocess.check_output(["cargo", "-vV"], text=True),
-            "settings_sha256": hashlib.sha256(json.dumps(
-                {k: v for k, v in env.items() if k.startswith(
-                    ("CARGO_", "RUST", "CC_", "CXX_", "VCTools", "WindowsSDK", "PATH"))
-                 and k != "CARGO_TARGET_DIR"}, sort_keys=True).encode()).hexdigest()}
+            "settings_sha256": build_settings(env)}
 
 
 def previous(results, job, key):
