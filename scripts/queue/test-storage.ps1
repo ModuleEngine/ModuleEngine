@@ -11,6 +11,11 @@ foreach ($path in @('C:\build', 'E:relative', '\\server\share')) {
     try { Assert-QueueStoragePath $path; throw "Accepted $path" }
     catch { if ($_.Exception.Message -notlike 'Queue builds require*') { throw } }
 }
+$migrated = @('python', '-B', 'scripts/queue/visibility_route.py')
+try { Assert-QueueStorageRoute $work $migrated; throw 'Accepted an old build route' }
+catch { if ($_.Exception.Message -notlike 'Legacy build route*') { throw } }
+Assert-QueueStorageRoute (Get-Location).Path $migrated
+Assert-QueueStorageRoute $work @('cargo', 'test')
 try { Assert-QueueSpace 2GB; throw 'Accepted exhausted volume' }
 catch [IO.IOException] { Write-Output $_.Exception.Message }
 Assert-QueueSpace (2GB + 1)

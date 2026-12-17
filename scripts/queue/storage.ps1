@@ -41,6 +41,24 @@ function Initialize-QueueStorage($Storage) {
     $env:TEMP = $env:TMP = $env:TMPDIR = $Storage.temp
 }
 
+# These routes execute sources from the submitted commit. Earlier versions
+# used LOCALAPPDATA directly or accepted an unchecked replay config.
+function Assert-QueueStorageRoute([string]$Snapshot, [string[]]$Step) {
+    $migrated = @(
+        'scripts/queue/docs_navigation.py', 'scripts/queue/material_filtering.py',
+        'scripts/queue/player_help.py', 'scripts/queue/visibility_route.py',
+        'scripts/queue/v050_practical.py', 'scripts/queue/v050_startup.py',
+        'scripts/queue/v050_workflow_followup.py', 'scripts/queue/temporal_replay/queue_entry.py',
+        'scripts/queue/temporal_replay/motion_run.py'
+    )
+    foreach ($argument in $Step) {
+        if ($argument -in $migrated -and
+            !(Test-Path -LiteralPath (Join-Path $Snapshot 'scripts/queue/storage.ps1') -PathType Leaf)) {
+            throw "Legacy build route $argument lacks E: storage controls. Update the submitted source before running."
+        }
+    }
+}
+
 function Find-QueueBuildDirectory([string[]]$Roots) {
     # Read-only. A Full export may contain .work/player-native-target at any depth.
     $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
