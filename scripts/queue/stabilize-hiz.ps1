@@ -60,7 +60,15 @@ foreach ($test in @('gpu_culling_draws_zero_visible_items_and_respects_the_indir
     if ($text -match 'MODULEENGINE_TEST_SKIP' -or $text -notmatch '(?m)^running 1 test\r?$' -or $text -notmatch '(?m)^test result: ok\. 1 passed; 0 failed; 0 ignored;') {
         throw "Native regression failed, skipped or did not execute exactly one test: $qualified"
     }
-    $protocol.tests += @{ name = $qualified; passed = 1; failed = 0; ignored = 0; log = "$test.log" }
+    $receipt = $null
+    if ($test -eq 'gpu_culling_draws_zero_visible_items_and_respects_the_indirect_limit') {
+        $receipt = 'MODULEENGINE_NATIVE_BODY_OK gpu_culling_zero_visible_and_indirect_limit'
+        $receiptPattern = '(?m)^' + [regex]::Escape($receipt) + '\r?$'
+        if ([regex]::Matches($text, $receiptPattern).Count -ne 1) {
+            throw "Native GPU test did not confirm completion of its assertions: $qualified"
+        }
+    }
+    $protocol.tests += @{ name = $qualified; passed = 1; failed = 0; ignored = 0; log = "$test.log"; body_receipt = $receipt }
     Save-Protocol
 }
 Assert-StageSpace
