@@ -232,7 +232,10 @@ The runner sets process-local `TEMP`, `TMP` and `TMPDIR` below
 `work/<id>` and keeps the default Cargo target in the pinned snapshot.
 Custom routes use `MODULE_ENGINE_QUEUE_WORK` for private build trees.
 Keep explicit temporal replay work and target paths under the queue's
-`work` directory on E. Update old machine-specific fixtures before use.
+`work` directory on E. Numeric subdirectories belong to their respective
+jobs. Use fresh motion targets and a dedicated named directory for capture
+across build and resume requests. Update old machine-specific fixtures before
+use. The runner refuses migrated scripts in snapshots predating these controls.
 Read-only inputs can stay at their original paths. Leave shared caches,
 the user profile and existing releases intact.
 

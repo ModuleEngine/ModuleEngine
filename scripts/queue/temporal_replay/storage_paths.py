@@ -15,6 +15,12 @@ def register_build_roots(*paths):
         if (not path.is_absolute() or ".." in path.parts or path == parent
                 or not path.is_relative_to(parent) or path.resolve() != path):
             raise ValueError(f"Build directory must be below {parent} without redirects: {path}")
+        # Numeric children of work are reserved for individual queue jobs.
+        # Named directories can span the explicit build and resume requests.
+        if path.relative_to(parent).parts[0].isdecimal():
+            if not path.is_relative_to(job):
+                raise ValueError(f"Replay path belongs to another queue job: {path}")
+            continue  # the runner already inventories this job
         owned.append(str(path))
     with (job / "build-roots.json").open("x", encoding="utf-8") as record:
         json.dump(owned, record, indent=2)

@@ -151,6 +151,7 @@ try {
     try {
         foreach ($step in $spec.steps) {
             Assert-QueueSpace ([IO.DriveInfo]::new('E').AvailableFreeSpace)
+            Assert-QueueStorageRoute $snapshot $step
             $exe = switch ($step[0]) {
                 'python' { $runtime.python }
                 'pwsh' { (Get-Process -Id $PID).Path }
