@@ -13,6 +13,16 @@ import experiment_gate as gate
 class ExperimentGate(unittest.TestCase):
     def setUp(self):
         base = os.environ.get("MODULE_ENGINE_QUEUE_WORK")
+        self.volume_patch = None
+        # Hosted CI has no E: stand. Algorithm tests still execute real commands
+        # on its temporary filesystem; only the stand's drive-letter policy is
+        # configured to its actual drive. The path-resolution/comparison checks
+        # stay active. Queue runs exercise the unchanged E: production policy.
+        if os.name == "nt" and not base:
+            from unittest.mock import patch
+            self.volume_patch = patch.object(gate, "STAND_DRIVE", Path(tempfile.gettempdir()).resolve().drive.upper())
+            self.volume_patch.start()
+            self.addCleanup(self.volume_patch.stop)
         self.temp = tempfile.TemporaryDirectory(dir=base)
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
@@ -144,6 +154,8 @@ class ExperimentGate(unittest.TestCase):
     def test_storage_junction_uses_destination_volume(self):
         if os.name != "nt":
             self.skipTest("Windows drive isolation")
+        if self.volume_patch:
+            self.volume_patch.stop()
         import subprocess
         link = self.root / "junction"
         destination = Path(sys.executable).resolve().parent
@@ -156,6 +168,15 @@ class ExperimentGate(unittest.TestCase):
         self.plan["storage"] = [{"path": str(link), "required_bytes": 1}]
         with self.assertRaisesRegex(ValueError, "must remain on E"):
             gate.space(self.plan)
+
+    def test_real_windows_volume_policy(self):
+        if os.name != "nt":
+            self.skipTest("Windows drive isolation")
+        if self.volume_patch:
+            self.volume_patch.stop()
+        gate.require_stand_volume(Path("E:/owned-fixture"))
+        with self.assertRaisesRegex(ValueError, "must remain on E"):
+            gate.require_stand_volume(Path("C:/owned-fixture"))
 
     def test_input_or_executable_change_between_phases_stops(self):
         from unittest.mock import patch
