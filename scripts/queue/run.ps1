@@ -32,6 +32,7 @@ $reportPath = Join-Path $directory 'report.json'
 New-Item -ItemType Directory -Path $artifacts | Out-Null
 $report = [ordered]@{
     schema_version = 1
+    storage = Get-QueueStorageInfo $QueueRoot $snapshot $id
     id = $id
     token = $Token
     author = $request.author
@@ -89,7 +90,7 @@ try {
         catch [Threading.AbandonedMutexException] { $ownsMutex = $true }
         if (-not $ownsMutex) { throw 'Another ModuleEngine queue runner owns the shared heavy slot.' }
     }
-    $report.storage = Initialize-QueueStorage $QueueRoot $snapshot $id
+    Initialize-QueueStorage $report.storage
     $gitEntry = Join-Path $snapshot '.git'
     if (-not (Test-Path -LiteralPath $gitEntry -PathType Leaf) -or
         (Invoke-QueueGit -C $snapshot rev-parse --verify HEAD) -cne $request.commit -or
@@ -268,7 +269,7 @@ try {
         if ($report.storage) {
             try {
                 $report.storage.extra_roots = @(Get-QueueExtraRoot $report.storage.work)
-                $roots = @($snapshot, $artifacts, $report.storage.work) + $report.storage.extra_roots
+                $roots = @($snapshot, $directory, $report.storage.work) + $report.storage.extra_roots
                 $report.storage.build_directories = @(Find-QueueBuildDirectory $roots)
                 $report.storage.free_after = [IO.DriveInfo]::new('E').AvailableFreeSpace
                 $report.storage.inventory_complete = $true
