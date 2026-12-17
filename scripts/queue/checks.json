@@ -1,4 +1,45 @@
 {
+  "visibility-route-budgeted": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/visibility_route.py",
+        "{artifacts}/visibility",
+        "{tools}/../../../../fixtures/visibility-route-budgeted/config.json"
+      ]
+    ]
+  },
+  "visibility-route": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/visibility_route.py",
+        "{artifacts}/visibility"
+      ]
+    ]
+  },
+  "visibility-route-paired": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/visibility_route.py",
+        "{artifacts}/visibility",
+        "{tools}/../../../../fixtures/visibility-route/config.json"
+      ]
+    ]
+  },
   "graphics-temporal-occlusion": {
     "group": "gpu",
     "render": "offscreen",
