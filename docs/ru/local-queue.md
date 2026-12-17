@@ -87,6 +87,7 @@ checkout. Сначала закоммитьте необходимые исхо�
 | mf-arpg-frame-s2 | gpu | Штатное сравнение оконного S2 в пяти парных раундах. Обе временные сборки приглушают общий выход тестового звука. |
 | mf-arpg-frame-contracts | gpu | Контракты Core и ARPG, headless-проверка связки Custom Rust и Rapier с переносимым контролем, поздним откатом и повтором. |
 | world-selection | gpu | Выбор мира в Host и Editor через реестр, включая сохранённые примеры Objects и ECS и запуск Scene/Play с зарегистрированным провайдером. |
+| player-replay-contracts | gpu | Проверка [записи ввода по тикам Player](player.md#recorded-input), сверки отчётов и отделения замера в покое. Замер в окне проводят отдельно. |
 | perf-cpu | gpu | Один запуск нативного Release-профиля CPU со штатным отчётом и исходными измерениями. |
 | perf-cpu-module-boundary | gpu | [Замер на нейтральных узлах](verification.md#perf-cpu-module-boundary) с данными стенда и штатным отчётом. |
 | script-runtime | gpu | Совместимость настоящего Custom worker и Editor, представление и откат, запечатанные права авторства Team. |

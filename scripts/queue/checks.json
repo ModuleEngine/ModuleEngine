@@ -27,6 +27,40 @@
       ]
     ]
   },
+  "player-replay-contracts": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "steps": [
+      [
+        "python",
+        "-B",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "scripts",
+        "-p",
+        "test_bench.py",
+        "-k",
+        "PlayerReplayTest"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-player",
+        "--lib",
+        "--features",
+        "ui,arpg",
+        "benchmark_replay"
+      ]
+    ]
+  },
   "v050-workflow-followup-prepare": {
     "group": "gpu",
     "render": "offscreen",

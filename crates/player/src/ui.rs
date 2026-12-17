@@ -23,6 +23,8 @@ const FRAME_BUDGET_MS: f64 = 1000. / 60.;
 
 #[path = "benchmark_reference.rs"]
 mod benchmark_reference;
+#[path = "benchmark_replay.rs"]
+mod benchmark_replay;
 
 #[path = "image_trace.rs"]
 mod image_trace;
@@ -532,6 +534,15 @@ pub fn run_benchmark_with_pacing(
     let target_frames =
         benchmark_frame_count(env_option("MODULE_ENGINE_BENCHMARK_FRAMES")?.as_deref())?;
     let arm_mode = benchmark_arm_mode(env_option("MODULE_ENGINE_BENCHMARK_ARM")?.as_deref())?;
+    let replay = if uncapped {
+        env_option("MODULE_ENGINE_BENCHMARK_REPLAY")?
+            .as_deref()
+            .map(benchmark_replay::Replay::read)
+            .transpose()?
+            .map(Arc::new)
+    } else {
+        None
+    };
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let folder = folder.canonicalize().map_err(|e| e.to_string())?;
     let project_evidence = project_evidence(host.accepted_document())?;
@@ -572,6 +583,7 @@ pub fn run_benchmark_with_pacing(
                 host,
                 ctx,
                 Some(NativeBenchmark {
+                    replay,
                     project_evidence,
                     uncapped,
                     frame_profiling,
@@ -684,13 +696,19 @@ impl Player {
     ) -> Self {
         Self {
             previous_ui_seconds: None,
-            worker: GameWorker::spawn_with_presentation_target(
+            worker: GameWorker::spawn_with_input_replay(
                 host,
                 target,
                 Some({
                     let ctx = ctx.clone();
                     std::sync::Arc::new(move || ctx.request_repaint())
                 }),
+                benchmark
+                    .as_ref()
+                    .and_then(|b| b.replay.clone())
+                    .map(|track| {
+                        track as Arc<dyn module_engine_host::game_worker::FixedInputReplay>
+                    }),
             ),
             snapshot: None,
             texture: None,
@@ -711,6 +729,11 @@ impl Player {
     }
 
     fn dispatch(&mut self, input: GameInput) {
+        let input = if self.benchmark.as_ref().is_some_and(|b| b.replay.is_some()) {
+            GameInput::default()
+        } else {
+            input
+        };
         // Retain edge inputs while the bounded actor mailbox is full. Held
         // movement is always sent after the retained edges with its latest value.
         if input.restart {
@@ -1350,6 +1373,7 @@ mod project_evidence_tests {
 }
 
 struct NativeBenchmark {
+    replay: Option<Arc<benchmark_replay::Replay>>,
     project_evidence: serde_json::Value,
     uncapped: bool,
     frame_profiling: bool,
@@ -1747,7 +1771,8 @@ impl NativeBenchmark {
             && self.invalid_presentation_metadata == 0
             && self.repeated_frame_identities == 0
             && self.invalid_completion_timestamps == 0;
-        let criterion_applicable = self.project_evidence["authored_game_matches_reference"] == true;
+        let criterion_applicable = self.replay.is_none()
+            && self.project_evidence["authored_game_matches_reference"] == true;
         let target_met = criterion_applicable
             && physical_resolution_met
             && workload_met
@@ -1767,7 +1792,7 @@ impl NativeBenchmark {
             "criterion_applicable":criterion_applicable,
             "criterion_status":if !criterion_applicable { "not_applicable" } else if target_met { "passed" } else { "failed" },
             "measurement_valid":complete && timing_data_valid && error.is_none() && self.samples.iter().all(|sample|sample.render_success && !sample.had_error),
-            "input_mode":"normal Player input; authored gameplay values are reported by project_evidence",
+            "input_mode":if self.replay.is_some() { "recorded fixed-tick gameplay input" } else { "normal Player input; authored gameplay values are reported by project_evidence" },
             "warmup_requested":BENCHMARK_WARMUP,"warmup_completed":self.completed.min(BENCHMARK_WARMUP),
             "measured_requested":self.target_frames,"measured_completed":self.samples.len(),"complete":complete,
             "completion_criterion":format!("At least {} UI callback samples and distinct completed Game frames after warmup; 45-second watchdog otherwise reports incomplete",self.target_frames),
@@ -1858,8 +1883,14 @@ impl NativeBenchmark {
                 .filter(|frame| frame.new_game_frame)
                 .count()
                 >= 2;
-        let measurement_valid =
-            report["measurement_valid"] == true && (!self.uncapped || preset_output_valid);
+        let replay_valid = self.replay.as_ref().is_none_or(|track| {
+            let (receipt, valid) = track.report(snapshot.map_or(0, |s| s.state.tick));
+            report["input_replay"] = receipt;
+            valid
+        });
+        let measurement_valid = report["measurement_valid"] == true
+            && (!self.uncapped || preset_output_valid)
+            && replay_valid;
         report["measurement_valid"] = serde_json::json!(measurement_valid);
         report["target_met"] = serde_json::json!(target_met && measurement_valid);
         report["criterion_status"] = serde_json::json!(if !measurement_valid {
@@ -1901,7 +1932,9 @@ impl NativeBenchmark {
                     .map_err(|e| e.to_string())
             })
             .and_then(|()| {
-                if self.uncapped && !preset_output_valid {
+                if !replay_valid {
+                    Err("Missing benchmark replay observations".into())
+                } else if self.uncapped && !preset_output_valid {
                     Err("Preset benchmark requires Immediate and at least two distinct game frames presented to the window".into())
                 } else if complete {
                     Ok(())
@@ -2173,6 +2206,7 @@ mod timing_tests {
 
     fn benchmark() -> NativeBenchmark {
         NativeBenchmark {
+            replay: None,
             project_evidence: serde_json::Value::Null,
             target_frames: BENCHMARK_FRAMES,
             uncapped: false,
@@ -2443,8 +2477,32 @@ mod timing_tests {
         assert_eq!(report["measured_completed"], 0);
         assert_eq!(report["warmup_completed"], 0);
         assert_eq!(report["target_met"], false);
+        assert!(report.get("input_replay").is_none());
         assert!(benchmark.outcome.lock().unwrap().as_ref().unwrap().is_err());
         assert!(!benchmark.arm(now));
+        // A failed recording should still identify the actual source of game input.
+        let mut recorded = super::timing_tests::benchmark();
+        recorded.uncapped = true;
+        recorded.folder = root.join("replay");
+        std::fs::create_dir_all(&recorded.folder).unwrap();
+        let track = recorded.folder.join("track.json");
+        std::fs::write(
+            &track,
+            br#"{"version":1,"entity":1,"segments":[{"ticks":5}]}"#,
+        )
+        .unwrap();
+        recorded.replay = Some(Arc::new(
+            benchmark_replay::Replay::read(track.to_str().unwrap()).unwrap(),
+        ));
+        recorded.finish(None, None, Some(reason));
+        let report: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(recorded.folder.join("native-frame-report.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(report["input_mode"], "recorded fixed-tick gameplay input");
+        assert_eq!(report["input_replay"]["complete_prefix"], false);
+        assert_eq!(report["measurement_valid"], false);
+        assert_eq!(report["criterion_applicable"], false);
         let mut active = super::timing_tests::benchmark();
         active.arm_mode = BenchmarkArmMode::Manual;
         active.armed = false;
