@@ -111,7 +111,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     checkout = Path.cwd()
     queue_root = Path(sys.argv[2]).resolve()
-    build_root = queue_root / "work/pr11"
+    build_root = Path(os.environ["MODULE_ENGINE_QUEUE_WORK"]) / "pr11"
     candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     records = {}
     for side, commit in (("base", BASE), ("candidate", candidate)):
@@ -183,7 +183,7 @@ def main():
             wav.write_bytes(data)
             audio_inputs[wav.relative_to(fixtures).as_posix()] = {"original_sha256": hashlib.sha256(before).hexdigest(), "silent_sha256": digest(wav), "bytes": len(data)}
         write(folder / "silent-audio-inputs.json", audio_inputs)
-        export_env = dict(env, CARGO_TARGET_DIR=str(queue_root / "work/pr11-export" / side))
+        export_env = dict(env, CARGO_TARGET_DIR=str(build_root.parent / "pr11-export" / side))
         cases = {}
         for case in ("stock", "fifty", "stats20", "unrelated"):
             project = fixtures / case / "project.json"

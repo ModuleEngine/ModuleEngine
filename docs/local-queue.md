@@ -225,13 +225,40 @@ request for an interrupted job so the old number and evidence remain available.
 Avoid **pueue restart**, **reset** and **clean** on this queue; the wrapper
 binds each ID to its original request.
 
-Keep result directories and the exact executables or packages referenced by
-accepted evidence. Build intermediates live in the queue-owned snapshot,
-including its Cargo target directory. After acceptance, save and hash required
-artifacts outside the snapshot, ensure its processes have finished, verify the
-exact registered path against the report and remove only that snapshot through
-**git worktree remove** from its owning repository. An unfinished job still
-needs its registered checkout. Preserve failure material needed for diagnosis.
+## Build storage and acceptance
+
+On this Windows stand submit builds only under `E:\ModuleEngine-queue`.
+The runner sets process-local `TEMP`, `TMP` and `TMPDIR` below
+`work/<id>` and keeps the default Cargo target in the pinned snapshot.
+Custom routes use `MODULE_ENGINE_QUEUE_WORK` for private build trees.
+Keep explicit temporal replay work and target paths under the queue's
+`work` directory on E. Update old machine-specific fixtures before use.
+Read-only inputs can stay at their original paths. Leave shared caches,
+the user profile and existing releases intact.
+
+The wrapper checks space before submission, at startup and before each
+step. The running job also checks once a second. The emergency reserve
+is 2 GiB, in addition to any stricter preflight required by a route.
+At the reserve the wrapper refuses the request or stops the affected
+job tree and reports `insufficient-space` in its log and result.
+Tell the owner the task ID, drive, available space and required reserve.
+After space is restored, submit a fresh ID. Never redirect builds to C.
+
+Check `report.json` → `storage` even for failed jobs. The read-only inventory
+covers the snapshot, private work area, artifacts and declared replay roots.
+Before removing anything, save and verify exact binaries, packages, logs,
+reports and their dependencies outside the candidate directories. Preserve
+unresolved failures, shared caches, source inputs and other jobs. Confirm
+acceptance, process exit, ownership and exact paths. Remove only verified
+disposable builds, including nested `.work/player-native-target` directories.
+Use **git worktree remove** from the owning repository for a registered
+snapshot once it is no longer needed. Record the actual disk delta.
+
+Finish with `& "$queue/check-storage.ps1" -Id $id` using the same release.
+This command deletes nothing. It reports leftovers and exits unsuccessfully
+for remaining builds or an incomplete inventory. Record any retained
+exceptions and why cleanup is still open. The `queue-storage` check exercises
+nested discovery and low-space refusal without filling the drive.
 
 For `r52-lighting`, `r53-shadows`, `r55-temporal`, `mf06-renderer-baseline`, `mf59-renderer-ab` and `mf51-renderer-ab`, populate
 `fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea`

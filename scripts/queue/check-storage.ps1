@@ -1,0 +1,28 @@
+#Requires -Version 7.5
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][uint64]$Id,
+    [string]$QueueRoot = 'E:\ModuleEngine-queue'
+)
+. "$PSScriptRoot/common.ps1"
+. "$PSScriptRoot/storage.ps1"
+
+$QueueRoot = Get-QueueRoot $QueueRoot
+$directory = Join-Path $QueueRoot "results/$Id"
+Assert-QueueStoragePath $directory
+$request = Read-QueueJson (Join-Path $directory 'request.json')
+$report = Read-QueueJson (Join-Path $directory 'report.json')
+if ($report.id -ne $Id -or $request.id -ne $Id -or !$report.finished_at -or
+    $request.token -cnotmatch '^[a-f0-9]{32}$' -or $report.token -cne $request.token -or
+    $report.commit -cne $request.commit -or !$report.storage.inventory_complete) {
+    throw "No complete, source-bound build inventory for job $Id."
+}
+
+$roots = @((Join-Path $QueueRoot "snapshots/$($report.token)"),
+           (Join-Path $QueueRoot "work/$Id"), (Join-Path $directory 'artifacts'))
+$remaining = @(Find-QueueBuildDirectory ($roots + $report.storage.extra_roots))
+if ($remaining.Count) {
+    $remaining
+    throw "Job $Id still has build directories. Preserve verified artifacts and review ownership before removal."
+}
+"Job $Id has no remaining build directories in its recorded roots."

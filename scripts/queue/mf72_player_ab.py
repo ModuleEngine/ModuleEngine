@@ -403,7 +403,7 @@ def main():
 
     # Keep both nested MSVC targets and their subprocess TEMP paths short.
     # Archive exact commits into equal-length, private directories for this job.
-    jobs = queue_root / "work"
+    jobs = Path(os.environ["MODULE_ENGINE_QUEUE_WORK"])
     jobs.mkdir(exist_ok=True)
     work = Path(mkdtemp(prefix="mf72-", dir=jobs))
     sources = {}

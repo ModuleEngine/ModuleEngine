@@ -202,6 +202,11 @@
     "timeout_seconds": 120,
     "steps": [["cargo", "fmt", "--all", "--", "--check"]]
   },
+  "queue-storage": {
+    "group": "gpu",
+    "timeout_seconds": 120,
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/test-storage.ps1"]]
+  },
   "queue-probe": {
     "group": "gpu",
     "timeout_seconds": 60,
