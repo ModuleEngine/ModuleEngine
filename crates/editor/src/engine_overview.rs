@@ -1248,10 +1248,10 @@ fn usage_detail(ui: &mut egui::Ui, inventory: &CapabilityInventory, provider: &C
             }
             CapabilityDependencyKind::Library => "Its implementation requires this helper library",
             CapabilityDependencyKind::PrecedingSystem => {
-                "Its declared ordering references this system; not a hard dependency"
+                "Its ordering references this system. This is not a required capability."
             }
             CapabilityDependencyKind::ActivatedByAny => {
-                "One activation alternative would be absent; other alternatives may remain"
+                "One activation alternative would be absent. Other alternatives may remain."
             }
         };
         ui.label(format!(

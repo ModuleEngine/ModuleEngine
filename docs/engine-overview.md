@@ -63,7 +63,7 @@ and a participating helper library is not an executable graph node.
 Team. It uses the same cached source inventory as Overview without granting
 Engine access. Expand a capability to see its direct consumers, their authored
 participation and the consequence of losing the declared dependency. The same
-explanation appears in Overview details. Refresh updates the current document;
+explanation appears in Overview details. Refresh updates the current document.
 pending refresh is explicitly marked. Reading the map never changes the project,
 schedule, history, permissions or active Play copy.
 
@@ -77,8 +77,8 @@ project without a request is distinct from a requested one.
 Required modules, services and libraries are distinguished from ordering and
 “activated by any” alternatives. The latter do not assert that losing a single
 alternative breaks a consumer. Unknown participation and inspection diagnostics
-remain visible. No declared consumer is not proof that removal is safe: this is
-a direct source relationship map, not a transitive removal validator, runtime
+remain visible. A missing declared consumer does not prove that removal is safe.
+This is a direct source relationship map, not a transitive removal validator, runtime
 trace or capability-removal command. Engine changes remain Full-only.
 
 ## Alternatives
