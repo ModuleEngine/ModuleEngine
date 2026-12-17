@@ -37,3 +37,13 @@ comparison of workspace execution.
 
 Results, failures, omissions and remaining uncertainty are added after execution.
 No deployment of a replacement CI design is authorized by this experiment.
+
+Recalculate downloaded artifacts with
+`python scripts/ci_workspace_pilot_report.py <artifact-directory> --jobs <jobs.json> --output <summary.json>`.
+The report checks the exact historical head and tree for every scope on both
+platforms, and compares reported counts with JUnit and raw Nextest verdicts.
+A missing or failed scope blocks the comparison; completed job costs remain
+reportable. Identical execution bounds and steps returned under different job
+IDs count once. Actual reruns remain separate costs. The critical path computed
+from command durations is a model; observed matrix scheduling is reported
+separately. Native slow-UI instability is outside the workspace experiment.
