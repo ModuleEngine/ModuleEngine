@@ -288,7 +288,7 @@ class IntegrationTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, 'requires an existing expected'):
             prepare(self.root, ours, theirs, Path(self.tmp.name) / 'result', historical=True)
 
-    def test_canonicalization_is_diagnostic_and_exact_generated_set_only(self):
+    def test_canonicalization_is_diagnostic_and_same_declared_set_only(self):
         for path in ('crates/x/src/a.rs', 'crates/x/src/z.rs'):
             self.write(path, b'native')
             self.manifest['files'][path] = hashlib.sha256(b'native').hexdigest()
@@ -308,7 +308,7 @@ class IntegrationTests(unittest.TestCase):
         self.manifest['module_sources']['sample'] = ['crates/x/src/z.rs']
         self.refresh()
         theirs = self.commit()
-        with self.assertRaisesRegex(Refused, 'differ from generated native source set'):
+        with self.assertRaisesRegex(Refused, 'membership differs from expected tree'):
             prepare(self.root, ours, theirs, Path(self.tmp.name) / 'result-invalid', historical=True,
                     expected_tree=ours, canonicalize_module_sources=True)
 
