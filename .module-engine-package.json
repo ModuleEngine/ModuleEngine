@@ -476,14 +476,14 @@
     "scripts/queue/v050_practical.py": "8d066f9f9f7740b904386bd6db302552696c20d67ed0db45f586db2e2c01cf88",
     "scripts/queue/v050_startup.py": "6708b945c112e705afc2a665bbd69b0d2667dd8e197d4d09e63608333fbcec10",
     "scripts/queue/v050_workflow_followup.py": "f312ef2eacd7564319ea25faa4d8d0a4e37f1954414eaf7a0d1559730221b38b",
+    "scripts/queue/v051_usage.py": "b0665a54badcf20f51a3956ab5e6c036bc4f7e6962f19d1d5543d8b982385be3",
     "scripts/queue/visibility_probe.rs": "abcd82382bec017331e38a789d16c909a84a50aed8d243d5131713b5c52ef99b",
     "scripts/queue/visibility_route.py": "9156a9fbab6684fbd81ca5afd927a9537bbe6486962f6e45d26eebbc052eba4a",
     "scripts/test_temporal_capture.py": "fc4d9bcce277372eee803fd9ce7187bfd07f23f80b019c96dad58feeef0119b4",
     "scripts/test_v050_practical.py": "70a550f2af3c98b7c66e3e4e2768c01537d4971aa1a381c90cb646721af60826",
     "scripts/test_v050_workflow_followup.py": "ab673b0f6862192584d88f800cca2bbab5e1b7d7b742b721e31a6ed456967e40",
-    "scripts/verification.json": "e6d2c4b1c2d4f7fd08ce7efeb6f9cb4492d123d2feef1a02c2cb58d9b4401778",
-    "scripts/queue/v051_usage.py": "b0665a54badcf20f51a3956ab5e6c036bc4f7e6962f19d1d5543d8b982385be3",
-    "scripts/test_v051_usage.py": "c09deb2ceab755b904ab9c3e1a3c30fc4b3ddf9ab66ae99f7243af1319acde34"
+    "scripts/test_v051_usage.py": "c09deb2ceab755b904ab9c3e1a3c30fc4b3ddf9ab66ae99f7243af1319acde34",
+    "scripts/verification.json": "e6d2c4b1c2d4f7fd08ce7efeb6f9cb4492d123d2feef1a02c2cb58d9b4401778"
   },
   "module_sources": {
     "clock.time": [
@@ -16127,7 +16127,7 @@
     "docs/ru/editor-workflow.md": "762a37ae3f0dc2556c60db0cc3955e71377e514f5e62087482fd8fd6179bee71",
     "docs/ru/engine-capabilities.md": "92a412c37c962ff77b01f860d80757741d5326f57c953b2c456d04f7a466bfe8",
     "docs/ru/engine-composition-direction.md": "2f1a6611f98e1484221c454cf4645441ade620e3473e123c28de093e5e4a665c",
-    "docs/ru/engine-overview.md": "1177dfc78e01b592f0bdc1a356ce1fea0abca4eb5aaac7c5054f7d96de30c4fe",
+    "docs/ru/engine-overview.md": "1d706f2aa6dc5bb966fb332e2c81d0badfa7f9dfb67ba259043b91f5d824e73a",
     "docs/ru/engine-profiles.md": "232df32d67d7742ca9772648b0fafee8aac4aacf141a54f71b72cdbc74c88c84",
     "docs/ru/evidence/mf-3b.1/README.md": "3c25fcf5b7ec399103527db41f8e1ddf4528f2590ca086c178786d8d9ced383c",
     "docs/ru/evidence/mf-3b.3/README.md": "04271fff00efc2e4a181125a5d6288ab31a831975123571a70cee88e2831fc6b",
@@ -16327,6 +16327,7 @@
     "scripts/queue/temporal_replay/motion_run.py": "d6a3be289df7dbe618c22bc4f046bcf9e4a5878afcae4cc88ef94941919882c4",
     "scripts/queue/temporal_replay/queue_entry.py": "277544406fcb10e10df595392f4f1d1c2bab32398fb915bcbd730b5ba4c8bd5c",
     "scripts/queue/temporal_replay/run.py": "7f789ddb96f21a624c0bde09677ac99381ccfd6dd8e1136a2d5acbe0edaa4e73",
+    "scripts/queue/v051_usage.py": "b0665a54badcf20f51a3956ab5e6c036bc4f7e6962f19d1d5543d8b982385be3",
     "scripts/r15-replay-baseline.json": "04cfb7c8ad8245e26bdbb8cab5ff8fcc914413faca9ef6bb92babe2bc5a2e201",
     "scripts/review_snapshot.py": "e3115ef741d0e097d2c6dbceac237054b19f27cbbd80b0f8e651cd29bd5587d5",
     "scripts/s4_graph_memory.py": "a354398007e0391f3bd7b134b304259326ed18b56a78278cf6f53186ed4dadac",
@@ -16346,6 +16347,7 @@
     "scripts/test_summarize_verification.py": "5142c3aa0f209b697deb311b5a6479dd3df2efd46e3fbb46e2571157fd8aed84",
     "scripts/test_temporal_capture.py": "fc4d9bcce277372eee803fd9ce7187bfd07f23f80b019c96dad58feeef0119b4",
     "scripts/test_third_party_licenses.py": "b8816f0abd765624058129d7c0dbe3d0ec392835e44f9d378a0f72a081da6c93",
+    "scripts/test_v051_usage.py": "c09deb2ceab755b904ab9c3e1a3c30fc4b3ddf9ab66ae99f7243af1319acde34",
     "scripts/test_verify.py": "fc243225cd2468a3f69ae63de70c9bf64ebe9f921afdd88d5696eb75fbea2ce4",
     "scripts/test_visibility_route.py": "9cfc7bdf34571a45262f5d139ef4a3e84dfc5ece2998462fc148f38163156efa",
     "scripts/third_party_licenses.py": "c8e8dd370de0710525f7482cab5a253bb7048f2a0151bf48233c2bcc468fa7df",
@@ -16378,8 +16380,6 @@
     "tools/dxc/lib/libdxcompiler.so": "d40e4a7b3b46490313f4bfd08101946483a673831b3ea65c93d746de1c2f9216",
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
-    "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
-    "scripts/queue/v051_usage.py": "b0665a54badcf20f51a3956ab5e6c036bc4f7e6962f19d1d5543d8b982385be3",
-    "scripts/test_v051_usage.py": "c09deb2ceab755b904ab9c3e1a3c30fc4b3ddf9ab66ae99f7243af1319acde34"
+    "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca"
   }
 }
