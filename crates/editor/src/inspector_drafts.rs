@@ -21,6 +21,11 @@ pub struct InspectorDrafts {
     entries: BTreeMap<Key, Entry>,
 }
 impl InspectorDrafts {
+    #[cfg(feature = "verification")]
+    pub fn diagnostic_snapshot(&self, values: &Values, raw: &str) -> Value {
+        serde_json::json!({"active":self.active,"values":values,"raw":raw,"entries":self.entries.iter().map(|(key,e)|serde_json::json!({"key":key,"base":e.base,"values":e.values,"raw":e.raw,"raw_base":e.raw_base})).collect::<Vec<_>>()})
+    }
+
     /// Reconcile clean values with Undo/source updates while retaining local
     /// edits. A conflicting candidate remains visible until explicit Discard.
     pub fn activate(

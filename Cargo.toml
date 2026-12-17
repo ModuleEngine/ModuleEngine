@@ -194,6 +194,7 @@ module-engine-editor = [
     "src/source_modules.rs",
     "src/team_custom_consent.rs",
     "src/ui_capture.rs",
+    "src/v050_capture.rs",
     "src/verification.rs",
     "src/window_navigation.rs",
     "src/workspace_files.rs",
