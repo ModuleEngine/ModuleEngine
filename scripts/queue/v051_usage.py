@@ -1,5 +1,6 @@
 """V0.5.1 native read-only usage map: real Full/Team, ARPG/Puzzle."""
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -27,6 +28,8 @@ def main():
                           ("module-engine-editor", ["--bin", "module-engine-editor", "--features", "verification", "app::engine_overview::tests::"])):
         run(["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", package, *args,
              "--", "--nocapture", "--test-threads=1"], repo, env, logs / (package + ".log"), 5400)
+        counts = re.findall(r"test result: ok\. (\d+) passed", (logs / (package + ".log")).read_text(encoding="utf-8", errors="replace"))
+        require(sum(map(int, counts)) > 0, "Cargo filter executed no successful tests: " + package)
     run(["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc",
          "-p", "module-engine-editor", "--features", "verification"], repo, env, logs / "build.log", 5400)
     full = work / "full"
@@ -57,6 +60,13 @@ def main():
             wanted = any(r["id"] == "audio.wav" for r in requests)
             require(wanted == (name == "arpg"), "Wrong real game audio request")
             require(bool(audio["consumers"]) == wanted, "Usage map differs from actual requests")
+            require(not witness["diagnostics"], "Usage inventory has unresolved diagnostics")
+            service_rows = [r for r in witness["rows"] if r["provider"]["metadata"]["kind"] == "service"]
+            requested_ids = {r["id"] for r in requests}
+            for service in service_rows:
+                selected = service["provider"]["participation"]["value"]
+                require(selected == (service["provider"]["id"] in requested_ids), "Service selection differs from requests")
+                require(bool(service["consumers"]) == selected, "Missing or spurious service consumer")
             execution = read(output / "execution.json")
             require(execution["before"] == execution["after"], "Authored files changed")
             rows.append({"game": name, "profile": profile, "audio": audio, "execution": execution})
