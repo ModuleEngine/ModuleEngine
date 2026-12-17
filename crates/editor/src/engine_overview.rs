@@ -213,6 +213,7 @@ impl Editor {
             })).collect::<Vec<_>>();
             std::fs::write(output, serde_json::to_vec_pretty(&serde_json::json!({
                 "origin":"live read-only usage panel", "can_author_engine":self.can_author_engine(),
+                "frame":ui.ctx().cumulative_frame_nr(),"process_id":std::process::id(),
                 "rows":rows,"diagnostics":inventory.diagnostics,"document":self.document,
             })).unwrap()).unwrap();
         }
@@ -243,7 +244,8 @@ impl Editor {
                         let clip = ui.clip_rect();
                         std::fs::write(path, serde_json::to_vec_pretty(&serde_json::json!({
                             "provider":provider,"can_author_engine":self.can_author_engine(),
-                            "origin":"actual expanded audio usage body", "frame":ui.ctx().cumulative_frame_nr(),
+                            "origin":"actual expanded audio usage body", "frame":ui.ctx().cumulative_frame_nr(),"process_id":std::process::id(),
+                            "consumers":module_engine_player::capabilities::capability_consumers(&inventory, provider).into_iter().map(|(record,relation)|serde_json::json!({"record":record,"relation":relation})).collect::<Vec<_>>(),
                             "content_rect":[rect.min.x,rect.min.y,rect.max.x,rect.max.y],
                             "clip_rect":[clip.min.x,clip.min.y,clip.max.x,clip.max.y],
                         })).unwrap()).unwrap();
