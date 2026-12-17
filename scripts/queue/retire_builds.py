@@ -81,6 +81,41 @@ def cargo_tree(path):
     return any((p / ".fingerprint").is_dir() and (p / "deps").is_dir() for p in profiles)
 
 
+CARGO_LAYOUT = {".rustc_info.json", "CACHEDIR.TAG", "debug", "release", "tmp", "x86_64-pc-windows-msvc"}
+
+
+def private_workers(path):
+    # A check can build Editor elsewhere and leave ONLY Custom's SDK under
+    # snapshot/target. Validate every versioned namespace as a single unit.
+    plain(path)
+    if not cargo_tree(path) or any(p.name not in CARGO_LAYOUT | {"sdk-v3"} for p in path.iterdir()):
+        return False
+    sdk = path / "sdk-v3"
+    if not sdk.exists():
+        return True
+    plain(sdk)
+    allowed = CARGO_LAYOUT | {"module-engine-sdk-cache.txt", "module-engine-sdk-outputs.json",
+                              "module-engine-sdk.lock"}
+    for folder in sdk.iterdir():
+        plain(folder)
+        if not cargo_tree(folder) or any(p.name not in allowed for p in folder.iterdir()):
+            return False
+        marker = folder / "module-engine-sdk-cache.txt"
+        receipt = folder / "module-engine-sdk-outputs.json"
+        if not marker.is_file() or not receipt.is_file():
+            return False
+        if plain(marker).st_size > 256 or plain(receipt).st_size > 2 * 1024 * 1024:
+            return False
+        item = read(receipt)
+        key = item.get("sdk_key", "")
+        if (item.get("schema") != 1 or not re.fullmatch("[a-f0-9]{64}", key)
+                or folder.name != key[:16]
+                or Path(item.get("target", "").removeprefix("\\\\?\\")) != folder
+                or marker.read_bytes() != f"ModuleEngine SDK dependency cache v1\n{key}\n".encode()):
+            return False
+    return True
+
+
 def select(roots, snapshot, work):
     # Inventory is broader than permission to delete. No result, package, named
     # replay root or other job may enter through a recorded extra path.
@@ -103,12 +138,15 @@ def select(roots, snapshot, work):
                for name in local.parts):
             continue
         anchored(path, base)
-        if not cargo_tree(path):
+        # Never bypass a failed ownership check by selecting a child.
+        if "custom-workers" in (part.lower() for part in local.parts):
             continue
-        layout = {".rustc_info.json", "CACHEDIR.TAG", "debug", "release", "tmp",
-                  "custom-workers", "x86_64-pc-windows-msvc"}
-        if any(p.name not in layout for p in path.iterdir()):
+        names = {p.name for p in path.iterdir()}
+        if "custom-workers" in names and not private_workers(path / "custom-workers"):
             continue
+        if not (path == snapshot / "target" and names == {"custom-workers"}):
+            if not cargo_tree(path) or not names.issubset(CARGO_LAYOUT | {"custom-workers"}):
+                continue
         if any((p / ".module-engine-package.json").exists() for p in path.parents
                if p.is_relative_to(base) and p != base):
             continue
