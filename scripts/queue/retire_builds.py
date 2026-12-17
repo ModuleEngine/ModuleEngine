@@ -1,7 +1,6 @@
 """Retire private Cargo output while the Windows queue runner still owns the heavy slot."""
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -11,9 +10,16 @@ import sys
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
+def digest(stream):
+    value = hashlib.sha256()
+    for block in iter(lambda: stream.read(1024 * 1024), b""):
+        value.update(block)
+    return value.hexdigest()
+
+
 def sha(path):
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        return digest(stream)
 
 
 def read(path):
@@ -134,7 +140,7 @@ def retained_archive(result, files, roots, reserve):
     with ZipFile(archive) as z:
         for key in seen:
             with z.open(key) as stream:
-                require(hashlib.file_digest(stream, "sha256").hexdigest() == key, key)
+                require(digest(stream) == key, key)
     return retained, sha(archive)
 
 

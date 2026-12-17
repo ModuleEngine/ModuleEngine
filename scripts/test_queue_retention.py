@@ -125,6 +125,14 @@ class Retention(unittest.TestCase):
             self.finish()
         self.assertTrue(self.target.exists())
 
+    def test_editor_identity_includes_native_overrides_but_not_private_work_paths(self):
+        baseline = editor.build_settings({"TEMP": "first"})
+        self.assertEqual(baseline, editor.build_settings({"TEMP": "next", "PUEUE_TASK_ID": "5"}))
+        for key in ("CL", "_CL_", "LINK", "LIB", "INCLUDE", "LIBPATH", "CC", "CXX",
+                    "RUSTFLAGS", "CARGO_PROFILE_RELEASE_LTO", "custom_build_variable"):
+            with self.subTest(override=key):
+                self.assertNotEqual(editor.build_settings({key: "one"}), editor.build_settings({key: "two"}))
+
     def test_reuse_requires_matching_successful_report_and_both_hashes(self):
         out = self.out / "artifacts/migration"
         out.mkdir(parents=True)
