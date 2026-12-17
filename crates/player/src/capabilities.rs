@@ -66,16 +66,55 @@ pub fn capability_inventory(
                 .systems
                 .active_game_contributions(&game.execution)
             {
-                result.extend((contribution.service_requests)(game)?);
+                let declared = (contribution.service_requests)(game)?;
+                if let Some(record) = inventory.records.iter_mut().find(|r| {
+                    r.id == contribution.id && r.metadata.kind == CapabilityKind::HostContribution
+                }) {
+                    record.dependencies.extend(declared.iter().map(|request| {
+                        CapabilityDependency {
+                            kind: CapabilityDependencyKind::Service,
+                            id: request.id.clone(),
+                        }
+                    }));
+                }
+                result.extend(declared);
             }
             match services.preferences_request(game) {
-                Ok(Some(request))
+                Ok(Some(request)) => {
+                    // Preferences have their own owner; join participation by registered ID.
+                    inventory.records.push(CapabilityRecord {
+                        id: "player.preferences".into(),
+                        metadata: CapabilityMetadata::new(
+                            "Player preferences",
+                            "Retain the explicitly configured Player preferences namespace",
+                            CapabilityOwner::Project,
+                            CapabilityKind::SourceContract,
+                            env!("CARGO_PKG_NAME"),
+                        ),
+                        version: None,
+                        installed: true,
+                        available: CapabilityFact::known(
+                            true,
+                            "Explicit player_preferences configuration",
+                        ),
+                        participation: CapabilityFact::known(
+                            true,
+                            "preferences_request returned a storage request",
+                        ),
+                        dependencies: [CapabilityDependency {
+                            kind: CapabilityDependencyKind::Service,
+                            id: request.id.clone(),
+                        }]
+                        .into(),
+                        provided_components: BTreeSet::new(),
+                        consumed_components: BTreeSet::new(),
+                    });
                     if !result
                         .iter()
-                        .any(|existing| services.canonical_id(&existing.id) == request.id) =>
-                {
-                    // Preferences have their own owner; join participation by registered ID.
-                    result.push(request);
+                        .any(|existing| services.canonical_id(&existing.id) == request.id)
+                    {
+                        result.push(request);
+                    }
                 }
                 Ok(_) => {}
                 Err(error) => inventory.diagnostics.push(error),
@@ -131,6 +170,23 @@ pub fn capability_inventory(
     inventory.diagnostics.sort();
     inventory.diagnostics.dedup();
     inventory
+}
+
+/// Direct source-declared consumers only. This is an explanation, not a removal
+/// validator: activation alternatives and ordering do not imply hard failure.
+pub fn capability_consumers<'a>(
+    inventory: &'a CapabilityInventory,
+    provider: &CapabilityRecord,
+) -> Vec<(&'a CapabilityRecord, CapabilityDependencyKind)> {
+    inventory
+        .records
+        .iter()
+        .flat_map(|consumer| {
+            consumer.dependencies.iter().filter_map(move |dependency| {
+                (dependency.id == provider.id).then_some((consumer, dependency.kind))
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -399,5 +455,48 @@ mod tests {
                 .iter()
                 .all(|r| r.participation.value.is_none())
         );
+    }
+
+    #[cfg(all(feature = "arpg", feature = "puzzle", feature = "audio"))]
+    #[test]
+    fn usage_map_matches_real_game_service_requests_without_mutating_documents() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let composition = crate::composition_at(&root).unwrap();
+        let services = crate::service_registry_at(root.join(".work/unused-usage-map")).unwrap();
+        for game in [
+            module_engine_two_arenas::demo_project(),
+            module_engine_project_puzzle::project(),
+        ] {
+            let document = document(&composition, Some(game));
+            let before = serde_json::to_vec(&document).unwrap();
+            let inventory = capability_inventory(&document, &composition, &services);
+            assert!(
+                inventory.diagnostics.is_empty(),
+                "{:?}",
+                inventory.diagnostics
+            );
+            let game = document.game.as_ref().unwrap();
+            let expected: BTreeSet<_> = composition
+                .systems
+                .active_game_contributions(&game.execution)
+                .into_iter()
+                .filter(|c| {
+                    (c.service_requests)(game)
+                        .unwrap()
+                        .iter()
+                        .any(|r| r.id == "audio.wav")
+                })
+                .map(|c| c.id.clone())
+                .collect();
+            let actual: BTreeSet<_> =
+                capability_consumers(&inventory, find(&inventory, "audio.wav"))
+                    .into_iter()
+                    .filter(|(_, kind)| *kind == CapabilityDependencyKind::Service)
+                    .map(|(c, _)| c.id.clone())
+                    .collect();
+            assert_eq!(actual, expected);
+            assert_eq!(serde_json::to_vec(&document).unwrap(), before);
+        }
+        assert!(!root.join(".work/unused-usage-map").exists());
     }
 }

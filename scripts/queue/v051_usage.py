@@ -1,0 +1,68 @@
+"""V0.5.1 native read-only usage map: real Full/Team, ARPG/Puzzle."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from v050_practical import run, read, write, require, digest, _captured
+
+
+def main():
+    artifacts = Path(sys.argv[1]).resolve()
+    artifacts.mkdir(parents=True)
+    repo = Path.cwd()
+    job = artifacts.parents[1].name
+    require(job.isdigit(), "Expected queue job")
+    work = Path("E:/ModuleEngine-queue/work") / ("v051-" + job)
+    require(not work.exists(), "Never overwrite an owned result")
+    require(shutil.disk_usage(work.parent).free > 17 * 1024**3, "Need 15 GiB plus reserve")
+    work.mkdir()
+    logs = artifacts / "logs"
+    logs.mkdir()
+    env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"), CARGO_INCREMENTAL="0",
+               CARGO_PROFILE_RELEASE_DEBUG="0", MODULE_ENGINE_V051_USAGE="1")
+    # No Game/Play is started: the inventory only reads authored requests and
+    # the native captures remain in Project Settings (no audio service factory).
+    for package, args in (("module-engine-player", ["--lib", "--features", "arpg,puzzle,audio,persistence", "capabilities::tests::"]),
+                          ("module-engine-editor", ["--bin", "module-engine-editor", "--features", "verification", "app::engine_overview::tests::"])):
+        run(["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", package, *args,
+             "--", "--nocapture", "--test-threads=1"], repo, env, logs / (package + ".log"), 5400)
+    run(["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc",
+         "-p", "module-engine-editor", "--features", "verification"], repo, env, logs / "build.log", 5400)
+    full = work / "full"
+    full.mkdir()
+    archive = work / "source.tar"
+    run(["git", "archive", "--format=tar", "--output", archive, "HEAD"], repo, env, logs / "archive.log")
+    run(["tar.exe", "-xf", archive, "-C", full], repo, env, logs / "extract.log")
+    editor = full / "ModuleEngine.exe"
+    shutil.copy2(work / "target/x86_64-pc-windows-msvc/release/module-engine-editor.exe", editor)
+    dxc = Path(env["MODULE_ENGINE_DXC"])
+    for name in (dxc.name, "dxcompiler.dll", "dxil.dll"):
+        shutil.copy2(dxc.parent / name, full / "tools/dxc" / name)
+    run([editor, "--seal-source-project", full], full, env, logs / "seal.log")
+    rows = []
+    for name, command in (("arpg", "--new-game"), ("puzzle", "--new-puzzle")):
+        project = full / (name + ".json")
+        run([editor, command, project], full, env, logs / (name + "-new.log"))
+        team = work / ("team-" + name)
+        run([editor, "--export-team", project, team], full, env, logs / (name + "-team.log"), 600)
+        for profile, app, source in (("full", editor, project), ("team", team / "ModuleEngine.exe", team / "project.json")):
+            output = artifacts / (name + "-" + profile)
+            row = _captured(app, source, output, env, case="discovery", expected=profile == "full")
+            witness = read(output / "window.usage.json")
+            require(witness["origin"] == "live read-only usage panel", "Not a live usage panel")
+            require(witness["can_author_engine"] == (profile == "full"), "Changed Engine rights")
+            audio = next(r for r in witness["rows"] if r["provider"]["id"] == "audio.wav")
+            requests = row["report"]["discovery"]["requests"]
+            wanted = any(r["id"] == "audio.wav" for r in requests)
+            require(wanted == (name == "arpg"), "Wrong real game audio request")
+            require(bool(audio["consumers"]) == wanted, "Usage map differs from actual requests")
+            execution = read(output / "execution.json")
+            require(execution["before"] == execution["after"], "Authored files changed")
+            rows.append({"game": name, "profile": profile, "audio": audio, "execution": execution})
+    write(artifacts / "receipt.json", {"passed": True, "rows": rows, "work": str(work),
+        "editor_sha256": digest(editor), "scope": "Real windows, no Play/audio device execution; no novice acceptance"})
+
+
+if __name__ == "__main__":
+    main()
