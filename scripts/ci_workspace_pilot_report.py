@@ -21,13 +21,20 @@ def timestamp(value):
 
 
 def audit_execution(directory, row, planned):
+    required_stages = ["rustc", "nextest-version", "build-list"] + (["workspace"] if row["scope"] == "full" else ["tests", "docs"])
+    if [stage.get("label") for stage in row.get("stages", [])] != required_stages or any(stage.get("exit") != 0 for stage in row["stages"]):
+        raise ValueError("missing or unsuccessful measurement steps")
     helper = load_helper()
     counts = {name: dict(passed=0, failed=0, ignored=0, capability_skips={}) for name in row["packages"]}
     helper.nextest_results(directory/"workspace.xml", counts, set())
-    actual = {}
+    actual, cases = {}, {}
     for suite in ET.parse(directory/"workspace.xml").getroot().findall("testsuite"):
         for case in suite.findall("testcase"):
             actual[suite.attrib["name"]+"/"+case.attrib["name"]] = case.find("skipped") is not None
+            captured = "\n".join(case.findtext(tag) or "" for tag in ("system-out", "system-err"))
+            skipped = helper.nextest_skips(captured, case.attrib["name"])
+            state = "ignored" if case.find("skipped") is not None else "capability_skip" if skipped else "executed"
+            cases[suite.attrib["name"]+"/"+case.attrib["name"]] = dict(state=state, reason=skipped.get(case.attrib["name"]))
     if actual != {name: value["ignored"] for name, value in planned.items()}:
         raise ValueError("JUnit ignored or test identity differs from inventory")
     label = "workspace" if row["scope"] == "full" else "tests"
@@ -53,11 +60,13 @@ def audit_execution(directory, row, planned):
         raise ValueError("reported result counts differ from JUnit plus doc-tests")
     if {name: value["capability_skips"] for name, value in counts.items()} != {name: value["capability_skips"] for name, value in row["packages"].items()}:
         raise ValueError("reported capability skips differ from JUnit markers")
+    if junit_failed or docs[1]:
+        raise ValueError("regular or doc-test failures cannot be admitted as passed")
     return dict(regular_passed=sum(value["passed"] for value in counts.values()),
                 nextest_reported_passed=junit_passed, failed=junit_failed,
                 ignored=sum(value["ignored"] for value in counts.values()),
                 capability_skips=sum(len(value["capability_skips"]) for value in counts.values()),
-                doc_passed=docs[0], doc_failed=docs[1], doc_ignored=docs[2])
+                doc_passed=docs[0], doc_failed=docs[1], doc_ignored=docs[2], cases=cases)
 
 
 def summarize(root):
@@ -87,6 +96,9 @@ def summarize(root):
         if len({row["source_tree"] for row in (full, editor, rest)}) != 1:
             raise ValueError("full/shard source trees differ")
         audit_union(*(inventories[(system, scope)] for scope in ("full", "editor", "rest")))
+        # Compare actual dispositions and exact capability reasons, not just
+        # planned identities. A fast capability skip is not equivalent work.
+        audit_union(*(rows[(system, scope)]["execution_audit"]["cases"] for scope in ("full", "editor", "rest")))
         durations = {scope: row["executor_seconds"] for (os_name, scope), row in rows.items() if os_name == system}
         # Independent-executor operation times; actual scheduling is separate.
         shard_wall = (max(timestamp(row["ended"]) for row in (editor, rest)) -
@@ -100,6 +112,7 @@ def summarize(root):
             "targeted_operation_sum_seconds": sum(durations[scope] for scope in ("health", "merge", "motion")),
             "operation_seconds_by_scope": durations,
             "doc_tests_duplicated_between_executors": True,
+            "coverage_audit": full["execution_audit"],
         }
     return {"acceptance": False, "repetitions": 1,
             "limitations": ["Single run, no speed confidence interval", "Hosted VM and queue differences",

@@ -5,14 +5,18 @@ import unittest
 from unittest.mock import patch
 
 from ci_workspace_pilot import SCOPES
-from ci_workspace_pilot_report import summarize, job_costs, SOURCES, audit_execution
+from ci_workspace_pilot_report import summarize, job_costs, SOURCES, audit_execution, main
 
 
 class ReportAdmissionTests(unittest.TestCase):
     def setUp(self):
-        mocked = patch("ci_workspace_pilot_report.audit_execution", return_value={})
-        mocked.start()
+        mocked = patch("ci_workspace_pilot_report.audit_execution", side_effect=self.audit)
+        self.mock_audit = mocked.start()
         self.addCleanup(mocked.stop)
+
+    @staticmethod
+    def audit(directory, row, planned):
+        return {"cases": {name: dict(state="ignored" if value["ignored"] else "executed", reason=None) for name, value in planned.items()}}
     def write_fixture(self, root):
         for system in ("Windows", "Linux"):
             for scope in SCOPES:
@@ -104,6 +108,55 @@ class ReportAdmissionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unfinished"):
             job_costs({"jobs": [{"name": "workspace", "started_at": "2026-12-17T00:00:00Z"}]})
 
+    def test_additional_capability_skip_on_either_side_blocks_comparison(self):
+        for changed_scope in ("full", "editor"):
+            with self.subTest(changed_scope=changed_scope), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                self.write_fixture(root)
+                def changed(directory, row, planned):
+                    result = self.audit(directory, row, planned)
+                    if row["scope"] == changed_scope:
+                        result["cases"]["editor/test"] = dict(state="capability_skip", reason="Vulkan: absent")
+                    return result
+                self.mock_audit.side_effect = changed
+                with self.assertRaisesRegex(ValueError, "differs"):
+                    summarize(root)
+
+    def test_different_capability_reason_blocks_comparison(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write_fixture(root)
+            def changed(directory, row, planned):
+                result = self.audit(directory, row, planned)
+                if "editor/test" in result["cases"]:
+                    result["cases"]["editor/test"] = dict(state="capability_skip", reason="DXC: absent" if row["scope"] == "full" else "Vulkan: absent")
+                return result
+            self.mock_audit.side_effect = changed
+            with self.assertRaisesRegex(ValueError, "differs"):
+                summarize(root)
+
+    def test_identical_capability_reasons_and_ids_are_admitted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write_fixture(root)
+            def changed(directory, row, planned):
+                result = self.audit(directory, row, planned)
+                if "editor/test" in result["cases"]:
+                    result["cases"]["editor/test"] = dict(state="capability_skip", reason="Vulkan: absent")
+                return result
+            self.mock_audit.side_effect = changed
+            self.assertFalse(summarize(root)["acceptance"])
+
+    def test_cli_failure_has_nonzero_code_and_blocked_summary(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write_fixture(root)
+            self.mock_audit.side_effect = ValueError("regular or doc-test failures")
+            output = root/"summary.json"
+            with patch("sys.argv", ["pilot-report", str(root), "--output", str(output)]):
+                self.assertEqual(main(), 1)
+            self.assertEqual(json.loads(output.read_text())["comparison_status"], "blocked")
+
 
 class ExecutionAuditTests(unittest.TestCase):
     def fixture(self, root):
@@ -111,7 +164,7 @@ class ExecutionAuditTests(unittest.TestCase):
         (root/"tests.stdout.log").write_text("")
         (root/"tests.stderr.log").write_text(" PASS [ 0.01s] module-engine-core case\n")
         (root/"docs.stdout.log").write_text("Doc-tests module_engine_core\ntest result: ok. 0 passed; 0 failed; 0 ignored;\n")
-        row = dict(scope="health", packages={"module-engine-core": dict(passed=1, failed=0, ignored=0, capability_skips={})})
+        row = dict(scope="health", stages=[dict(label=label, exit=0) for label in ("rustc", "nextest-version", "build-list", "tests", "docs")], packages={"module-engine-core": dict(passed=1, failed=0, ignored=0, capability_skips={})})
         return row, {"module-engine-core/case": dict(ignored=False)}
 
     def test_real_counts_are_admitted(self):
@@ -134,6 +187,33 @@ class ExecutionAuditTests(unittest.TestCase):
             row, planned = self.fixture(root)
             (root/"tests.stderr.log").write_text(" FAIL [ 0.01s] module-engine-core case\n")
             with self.assertRaisesRegex(ValueError, "raw Nextest"):
+                audit_execution(root, row, planned)
+
+    def test_agreed_raw_and_junit_failure_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            row, planned = self.fixture(root)
+            (root/"workspace.xml").write_text('<testsuites><testsuite name="module-engine-core"><testcase name="case"><failure /></testcase></testsuite></testsuites>')
+            (root/"tests.stderr.log").write_text(" FAIL [ 0.01s] module-engine-core case\n")
+            row["packages"]["module-engine-core"].update(passed=0, failed=1)
+            with self.assertRaisesRegex(ValueError, "failures cannot"):
+                audit_execution(root, row, planned)
+
+    def test_agreed_doc_failure_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            row, planned = self.fixture(root)
+            (root/"docs.stdout.log").write_text("Doc-tests module_engine_core\ntest result: FAILED. 0 passed; 1 failed; 0 ignored;\n")
+            row["packages"]["module-engine-core"]["failed"] = 1
+            with self.assertRaisesRegex(ValueError, "failures cannot"):
+                audit_execution(root, row, planned)
+
+    def test_failed_step_overrides_claimed_success(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            row, planned = self.fixture(root)
+            row["stages"][-1]["exit"] = 101
+            with self.assertRaisesRegex(ValueError, "unsuccessful measurement"):
                 audit_execution(root, row, planned)
 
 

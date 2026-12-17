@@ -42,6 +42,9 @@ Recalculate downloaded artifacts with
 `python scripts/ci_workspace_pilot_report.py <artifact-directory> --jobs <jobs.json> --output <summary.json>`.
 The report checks the exact historical head and tree for every scope on both
 platforms, and compares reported counts with JUnit and raw Nextest verdicts.
+Actual executed cases, ignored cases, capability-skip IDs and exact reasons
+must match between full and the union of shards. A failed measurement step,
+regular test or doc-test blocks the comparison even if a summary claims success.
 A missing or failed scope blocks the comparison; completed job costs remain
 reportable. Identical execution bounds and steps returned under different job
 IDs count once. Actual reruns remain separate costs. The critical path computed
