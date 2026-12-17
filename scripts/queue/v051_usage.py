@@ -9,6 +9,25 @@ from v050_practical import run, read, write, require, digest, _captured
 from v050_workflow_followup import clean_fixture
 
 
+def full_inventory(root):
+    return {p.relative_to(root).as_posix(): digest(p) for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def verify_operation_files(before, after):
+    removed = sorted(before.keys() - after.keys())
+    changed = sorted(k for k in before.keys() & after.keys() if before[k] != after[k])
+    added = sorted(after.keys() - before.keys())
+    allowed = {"build.log", "Cargo.toml", "module-engine-candidate.json", "failure.txt",
+               "src/user_program.rs", "Cargo.lock", "src/main.rs", "source.rs", "build.rs"}
+    unexpected = []
+    for name in added:
+        match = re.fullmatch(r"\.work/game-scripts/module_engine_worker_[0-9]+_[0-9]+_[0-9a-f]+/(.+)", name)
+        if not match or match.group(1) not in allowed:
+            unexpected.append(name)
+    return {"removed": removed, "changed": changed, "added_operation_files": added,
+            "unexpected_additions": unexpected, "passed": not (removed or changed or unexpected)}
+
+
 def index_fixture(editor, project, output, env, profile):
     """Explicit fixture preparation from ordinary native indexing, before baseline."""
     output.mkdir()
@@ -86,10 +105,17 @@ def main():
         for profile, app, source in (("full", editor, project), ("team", team / "ModuleEngine.exe", team / "project.json")):
             index_fixture(app, source, artifacts / (name + "-" + profile + "-index"), env, profile)
             output = artifacts / (name + "-" + profile)
+            before = full_inventory(source.parent)
             row = _captured(app, source, output, env, case="discovery", expected=profile == "full")
+            after = full_inventory(source.parent)
+            preservation = verify_operation_files(before, after)
+            write(output / "complete-files.json", {"before": before, "after": after, "operation": preservation})
+            require(preservation["passed"], "Existing files changed or unexpected operation files appeared")
             witness = read(output / "window.usage.json")
             require(witness["origin"] == "live read-only usage panel", "Not a live usage panel")
             require(witness["can_author_engine"] == (profile == "full"), "Changed Engine rights")
+            detail = read(output / "window.usage-detail.json")
+            require(detail["origin"] == "actual expanded audio usage body", "Missing actual expanded detail")
             audio_ids = ("audio.playback", "audio.wav")
             audio = next(r for r in witness["rows"] if r["provider"]["id"] in audio_ids)
             requests = row["report"]["discovery"]["requests"]
@@ -105,7 +131,6 @@ def main():
                 require(selected == (service["provider"]["id"] in requested_ids), "Service selection differs from requests")
                 require(bool(service["consumers"]) == selected, "Missing or spurious service consumer")
             execution = read(output / "execution.json")
-            require(execution["before"] == execution["after"], "Authored files changed")
             rows.append({"game": name, "profile": profile, "audio": audio, "execution": execution})
     write(artifacts / "receipt.json", {"passed": True, "rows": rows, "work": str(work),
         "editor_sha256": digest(editor), "scope": "Real windows, no Play/audio device execution; no novice acceptance"})
