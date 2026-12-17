@@ -344,6 +344,36 @@ class IntegrationTests(unittest.TestCase):
             prepare(self.root, ours, theirs, Path(self.tmp.name) / 'result-invalid', historical=True,
                     expected_tree=ours, canonicalize_module_sources=True)
 
+    def test_missing_tracked_output_refused_from_head_and_index(self):
+        path = 'work/missing/report.json'
+        self.write(path, b'authored')
+        self.base = self.commit()
+        ours, theirs = self.independent()
+        tracked = self.root / path
+        tracked.unlink()
+        tracked.parent.rmdir()
+        output = self.root / 'work/missing'
+        index = (self.root / '.git/index').read_bytes()
+        with self.assertRaisesRegex(Refused, 'Output overlaps tracked HEAD/index path'):
+            prepare(self.root, ours, theirs, output)
+        self.assertFalse(output.exists())
+        self.assertEqual((self.root / '.git/index').read_bytes(), index)
+        # A staged removal still belongs to HEAD and must remain absent.
+        git(self.root, 'update-index', '--force-remove', path)
+        with self.assertRaisesRegex(Refused, 'Output overlaps tracked HEAD/index path'):
+            prepare(self.root, ours, theirs, output)
+        self.assertFalse(output.exists())
+        # A newly staged path need not exist in HEAD or physically on disk.
+        self.write('outputs/New/report.json', b'staged authored')
+        git(self.root, 'add', '-f', 'outputs/New/report.json')
+        (self.root / 'outputs/New/report.json').unlink()
+        (self.root / 'outputs/New').rmdir()
+        for target in ('outputs/New', 'outputs/new', 'outputs/New/report.json/child'):
+            with self.subTest(target=target):
+                with self.assertRaisesRegex(Refused, 'Output overlaps tracked HEAD/index path'):
+                    prepare(self.root, ours, theirs, self.root / target)
+                self.assertFalse((self.root / target).exists())
+
     def test_output_collision_refused_without_overwrite(self):
         ours, theirs = self.independent()
         out = Path(self.tmp.name) / 'result'

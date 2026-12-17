@@ -9,7 +9,7 @@ python -B scripts/prepare_integration.py --ours <branch-head> --theirs <main-hea
 python -B -m unittest discover -s scripts -p test_prepare_integration.py -v
 ```
 
-Both heads and their unique common ancestor are resolved to exact commits. Intersections outside `.module-engine-package.json` and `scripts/queue/checks.json` require human integration, even if the overlapping bytes are equal. Disjoint source changes retain their raw Git blobs and modes. Cross-branch case and file/directory collisions are refused. The output directory must be new and outside tracked checkout paths and Git metadata.
+Both heads and their unique common ancestor are resolved to exact commits. Intersections outside `.module-engine-package.json` and `scripts/queue/checks.json` require human integration, even if the overlapping bytes are equal. Disjoint source changes retain their raw Git blobs and modes. Cross-branch case and file/directory collisions are refused. The output directory must be new and outside tracked checkout paths and Git metadata. Even under ignored work/outputs, it may not overlap paths tracked by HEAD or the index, including staged additions, staged removals, missing files, case variants and file/directory boundaries.
 
 The registry accepts only independent additions. Existing route edits/removals, duplicate additions, duplicate JSON keys, and contradictory ordering are refused. Relative order from both inputs is preserved; ties between independent additions use the `ours` order first. Existing record formatting remains intact. Additions in the same gap between old keys are expanded with two-space JSON indentation. This deterministic rule changes layout, never route values.
 

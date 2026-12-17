@@ -369,6 +369,15 @@ def prepare(root, ours_value, theirs_value, output, historical=False, expected_t
     repo = Path(git(root, 'rev-parse', '--show-toplevel').decode().strip()).resolve()
     if output == repo or repo in output.parents and output.relative_to(repo).parts[0] not in ('work', 'outputs'):
         raise Refused('Output must be outside tracked checkout paths')
+    if repo in output.parents:
+        relative_output = output.relative_to(repo).as_posix().casefold()
+        tracked = set(tree(root, 'HEAD'))
+        tracked.update(path.decode('utf-8') for path in git(root, 'ls-files', '--cached', '-z').split(b'\0') if path)
+        for path in tracked:
+            normalized = path.casefold()
+            if (normalized == relative_output or normalized.startswith(relative_output + '/')
+                    or relative_output.startswith(normalized + '/')):
+                raise Refused('Output overlaps tracked HEAD/index path: ' + path)
     common = Path(git(root, 'rev-parse', '--git-common-dir').decode().strip())
     if not common.is_absolute():
         common = Path(root) / common
