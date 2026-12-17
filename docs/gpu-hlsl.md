@@ -29,6 +29,20 @@ must not darken itself. The eight screen offsets and strength remain the narrow
 built-in approximation, not a full physical occlusion model. See the
 [plane/halo regression and delivery](archive/release-042-ssao-verification.md).
 
+The built-in SSAO shader marks its position reconstruction, occlusion accumulation,
+and final color arithmetic as `precise`. Its DXC regression checks the emitted
+SPIR-V arithmetic for `NoContraction`; the eight offsets, strength and occlusion
+formula remain unchanged. This constrains arithmetic contraction without defining
+a new image-hash reference. On three fixed RTX 4080 SUPER inputs, the source fix
+produced one repeatable result per input across two 600-dispatch runs. Compared
+with an independent FP64 evaluation, its maximum absolute RGB error was
+2.9991e-6, 1.6723e-6 and 1.8838e-6. The corresponding foreground p99 errors were 6.1796e-7, 2.6265e-8 and
+2.0374e-8; RMS errors were 9.1383e-8, 1.8154e-8 and 1.8043e-8. Relative to
+the worse of the two earlier results, p99 increased by 14.67%, 12.20% and
+10.31%, and RMS by 4.10%, 12.18% and 6.90%. This is a repeatability fix,
+not an accuracy improvement. These fixed-input observations establish neither universal
+cross-device equality nor TAA-history stability or a complete-frame speedup.
+
 To use physical camera exposure, connect `gpu.camera_tonemap` between the HDR
 color source and the LDR passes in an Engine render graph. Its settings are
 `f_number` (default 2.8), `shutter_seconds` (1/60), `iso` (400),
