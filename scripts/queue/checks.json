@@ -992,5 +992,22 @@
         "--exports-only"
       ]
     ]
-  }
+  },
+  "hiz-seed-selection": {
+    "group": "gpu",
+    "timeout_seconds": 10800,
+    "render": "offscreen",
+    "artifacts": [
+        "summary.json",
+        "binding.json"
+    ],
+    "steps": [
+        [
+            "python",
+            "-B",
+            "scripts/queue/hiz_seed_selection.py",
+            "{artifacts}"
+        ]
+    ]
+}
 }

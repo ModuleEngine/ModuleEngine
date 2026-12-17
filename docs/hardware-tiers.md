@@ -213,8 +213,20 @@ pool. This preserves flat face normals, published object and triangle IDs,
 and the first surface at equal depth. Custom pass bindings stay compatible.
 
 `hiz_occlusion_culling` also requires a sampled D32 depth attachment.
-The first phase renders a depth-only seed of eligible candidates whose
-padded screen bounds are at least 32 pixels wide and tall. The second phase
+The first phase renders a selected depth-only seed. Eligible candidates must
+have padded screen bounds at least 32 pixels wide and tall. A 16×16 screen
+grid estimates the return on submitting each mesh a second time: it records
+the nearest eligible far bound and distributes each frustum candidate's exact
+index count over its intersected cells. Work counts only when the candidate's
+near bound is strictly behind that far bound. Equal-depth candidates have one
+logical owner per cell, so the same expected saving cannot justify multiple
+seeds. A front candidate seeds depth only when its assigned expected work
+exceeds its own index count. There is no fixed triangle-count cutoff: a complex
+occluder remains eligible when the expected avoided work justifies its price.
+Saturated estimates are ignored. The grid is a bounded benefit heuristic,
+not a visibility test; loose bounds can overestimate overlap and produce no
+actual saving. Both additional compute dispatches, barriers and 3 KiB of
+per-flight tile storage are part of the culling cost. The second phase
 compares the remaining candidates with a max-depth pyramid of this seed.
 Uncovered samples contribute far depth, odd image edges are included, and
 bounds intersecting the near plane stay candidates. Occlusion requires a
@@ -240,6 +252,18 @@ eligibility, device depth capability and depth-image limits.
 `depth_seed_eligible_objects` counts material eligibility before frustum and
 size selection. `CullingStats.occluders` counts actual seed draws;
 `frustum_candidates - visible` counts occlusion rejections, not frustum rejects.
+Diagnostic `seed_indices` and `visible_indices` are exact 64-bit sums of
+submitted mesh indices in the depth seed and main indirect list. They measure
+submitted geometry, not rasterized triangles or covered pixels. Their atomic
+accumulation is disabled unless culling statistics are requested.
+The `hiz-seed-selection` queue route compares Off, Frustum and Hi-Z on the
+same product executable, then checks an isolated traced executable against
+those inputs, pixels and counts. It includes complex occluders, the hidden
+heavy group, open/interior views, zero-removal controls and a continuously
+updated retained scene with movement and reveal. AO-on and AO-off controls
+are separate; any strict image mismatch remains recorded and unresolved.
+Continuous timing blocks exclude disk, image encoding and hashing; synchronous
+renderer intervals are not windowed Player cadence.
 The `stabilize-hiz` offscreen route compares mixed-material Forward/Deferred
 with culling off and the unchanged expanded reference, including transparent
 ordering, thin/low walls and retained edits. It is a correctness probe and
@@ -248,8 +272,8 @@ does not establish windowed Player throughput or hardware Linux support.
 The graphics queue orders both phases with the resident uploads and graph
 draws. Scratch commands and depth belong to each completed producer slot,
 and pending or retired flights keep their pipeline generation alive.
-The count and commands stay on the GPU. The optional diagnostic reads three
-32-bit counters after completion without waiting on the render thread.
+The count and commands stay on the GPU. The optional diagnostic reads three draw counts and two
+64-bit index sums after completion without waiting on the render thread.
 Source-free Player exports include the internal SPIR-V variants.
 See the [reference and native S3 checks](bench.md#r24-culling-checks)
 and Khronos [indexed indirect count requirements](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDrawIndexedIndirectCount.html).
