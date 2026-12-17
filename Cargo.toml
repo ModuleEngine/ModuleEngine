@@ -194,6 +194,7 @@ module-engine-editor = [
     "src/source_modules.rs",
     "src/team_custom_consent.rs",
     "src/ui_capture.rs",
+    "src/v050_capture.rs",
     "src/verification.rs",
     "src/window_navigation.rs",
     "src/workspace_files.rs",
@@ -286,6 +287,7 @@ module-engine-physics-rapier = [
 module-engine-player = [
     "build.rs",
     "examples/gpu_presentation_check.rs",
+    "src/benchmark_replay.rs",
     "src/capabilities.rs",
     "src/composition.rs",
     "src/gpu_presentation.rs",

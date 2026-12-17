@@ -6804,6 +6804,10 @@ impl RenderGraphValidator {
     }
 }
 #[cfg(test)]
+#[path = "material_filtering_tests.rs"]
+mod material_filtering_tests;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn temporal_hiz_reason_preserves_the_requested_mode_and_underlying_reasons() {
