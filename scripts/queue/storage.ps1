@@ -18,21 +18,27 @@ function Assert-QueueSpace([long]$Available, [long]$Reserve = $QueueReserveBytes
     }
 }
 
-function Initialize-QueueStorage([string]$Root, [string]$Snapshot, [uint64]$Id) {
+function Get-QueueStorageInfo([string]$Root, [string]$Snapshot, [uint64]$Id) {
     $work = Join-Path $Root "work/$Id"
-    $temp = Join-Path $work 'tmp'
-    $target = Join-Path $Snapshot 'target'
-    foreach ($path in @($work, $target, (Join-Path $Root "results/$Id"))) {
-        Assert-QueueStoragePath $path
+    [ordered]@{
+        work = $work
+        target = Join-Path $Snapshot 'target'
+        temp = Join-Path $work 'tmp'
+        free_before = [IO.DriveInfo]::new('E').AvailableFreeSpace
+        reserve_bytes = $QueueReserveBytes
+        inventory_complete = $false
     }
-    $available = [IO.DriveInfo]::new('E').AvailableFreeSpace
-    Assert-QueueSpace $available
-    if (Test-Path -LiteralPath $work) { throw "Do not reuse an existing job directory: $work" }
-    [IO.Directory]::CreateDirectory($temp) | Out-Null
-    $env:MODULE_ENGINE_QUEUE_WORK = $work
-    $env:CARGO_TARGET_DIR = $target
-    $env:TEMP = $env:TMP = $env:TMPDIR = $temp
-    return [ordered]@{ work = $work; target = $target; temp = $temp; free_before = $available; reserve_bytes = $QueueReserveBytes }
+}
+
+function Initialize-QueueStorage($Storage) {
+    Assert-QueueStoragePath $Storage.work
+    Assert-QueueStoragePath $Storage.target
+    Assert-QueueSpace $Storage.free_before $Storage.reserve_bytes
+    if (Test-Path -LiteralPath $Storage.work) { throw "Do not reuse job directory $($Storage.work)" }
+    [IO.Directory]::CreateDirectory($Storage.temp) | Out-Null
+    $env:MODULE_ENGINE_QUEUE_WORK = $Storage.work
+    $env:CARGO_TARGET_DIR = $Storage.target
+    $env:TEMP = $env:TMP = $env:TMPDIR = $Storage.temp
 }
 
 function Find-QueueBuildDirectory([string[]]$Roots) {
@@ -47,8 +53,10 @@ function Find-QueueBuildDirectory([string[]]$Roots) {
         if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw "Cannot certify a build inventory through a link: $($dir.FullName)"
         }
-        if ($dir.Name -in @('target', 'player-native-target', 'custom-workers') -or
-            $dir.Name -like '*-target' -or [IO.File]::Exists((Join-Path $dir.FullName '.rustc_info.json'))) {
+        if ($dir.Name -in @('target', 'player-native-target', 'custom-workers', 'player-build', 'sdk-export') -or
+            $dir.Name -like '*-target' -or [IO.File]::Exists((Join-Path $dir.FullName '.rustc_info.json')) -or
+            [IO.Directory]::Exists((Join-Path $dir.FullName 'release/.fingerprint')) -or
+            [IO.Directory]::Exists((Join-Path $dir.FullName 'debug/.fingerprint'))) {
             $dir.FullName
         }
         foreach ($child in $dir.EnumerateDirectories()) {
@@ -58,6 +66,7 @@ function Find-QueueBuildDirectory([string[]]$Roots) {
 }
 
 function Get-QueueExtraRoot([string]$Work) {
+    Assert-QueueStoragePath $Work
     $record = Join-Path $Work 'build-roots.json'
     if (!(Test-Path -LiteralPath $record -PathType Leaf)) { return }
     foreach ($path in (Read-QueueJson $record)) {

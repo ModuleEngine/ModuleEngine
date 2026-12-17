@@ -14,6 +14,14 @@ foreach ($path in @('C:\build', 'E:relative', '\\server\share')) {
 try { Assert-QueueSpace 2GB; throw 'Accepted exhausted volume' }
 catch [IO.IOException] { Write-Output $_.Exception.Message }
 Assert-QueueSpace (2GB + 1)
+$denied = Get-QueueStorageInfo $work $work 1
+$denied.free_before = $denied.reserve_bytes
+try { Initialize-QueueStorage $denied; throw 'Created a low-space workspace' }
+catch [IO.IOException] {
+    if ((Test-Path -LiteralPath $denied.work) -or !$denied.target -or $denied.inventory_complete) {
+        throw 'Invalid storage state after early refusal'
+    }
+}
 
 # Force a shortage in a disposable job object without filling the actual drive.
 Add-Type -Path "$PSScriptRoot/JobProcess.cs"
@@ -41,4 +49,26 @@ if ($actual.Count -ne 3 -or (Compare-Object @($outer, $nested, $other) $actual))
 }
 $actual
 if (@(Find-QueueBuildDirectory @($env:TEMP)).Count) { throw 'Unexpected build in temporary root' }
+# Exercise the same closeout command the author uses. Simulate a clean checkout,
+# a failed inventory and an overlooked nested target without deleting evidence.
+$stand = Join-Path $work 'stand'
+$out = Join-Path $stand 'results/1'
+[IO.Directory]::CreateDirectory($out) | Out-Null
+$token = [guid]::NewGuid().ToString('N')
+$request = @{ id = 1; token = $token; commit = 'a' * 40 }
+Write-QueueJson "$out/request.json" $request
+$report = $request + @{ finished_at = 'done'; storage = @{ inventory_complete = $false; extra_roots = @() } }
+Write-QueueJson "$out/report.json" $report
+try { & "$PSScriptRoot/check-storage.ps1" -Id 1 -QueueRoot $stand; throw 'Accepted incomplete inventory' }
+catch { if ($_.Exception.Message -notlike 'No complete*') { throw } }
+$out = Join-Path $stand 'results/2'
+[IO.Directory]::CreateDirectory($out) | Out-Null
+$request.id = $report.id = 2
+Write-QueueJson "$out/request.json" $request
+$report.storage.inventory_complete = $true
+Write-QueueJson "$out/report.json" $report
+& "$PSScriptRoot/check-storage.ps1" -Id 2 -QueueRoot $stand
+[IO.Directory]::CreateDirectory("$out/work/Full/.work/player-native-target") | Out-Null
+try { & "$PSScriptRoot/check-storage.ps1" -Id 2 -QueueRoot $stand; throw 'Accepted nested target' }
+catch { if ($_.Exception.Message -notlike 'Job 2 still has build*') { throw } }
 Write-Output 'Queue storage checks passed.'

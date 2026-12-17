@@ -28,7 +28,7 @@ def prepare(out):
     root=Path(os.environ['MODULE_ENGINE_QUEUE_WORK'])
     work=root/('diag-'+ident);require(not work.exists(),'Never replace diagnostic evidence');work.mkdir()
     free={'E':shutil.disk_usage(root).free}
-    require(free['E']>12*1024**3+512*1024**2+int(config['e_job_reserve_bytes']),'Insufficient combined E: headroom' )
+    require(free['E']>12*1024**3+512*1024**2+int(config['e_job_reserve_bytes']),'Insufficient combined E: headroom')
     commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
     env=dict(os.environ,CARGO_TARGET_DIR=str(root/'target'),CARGO_INCREMENTAL='0',CARGO_PROFILE_RELEASE_DEBUG='0',TEMP=str(work/'temp'),TMP=str(work/'temp'),MODULE_ENGINE_DIAGNOSTIC_USER_ROOT=str(work/'cli-personal'))
     for name in ('temp','cli-personal','logs'): (work/name).mkdir()

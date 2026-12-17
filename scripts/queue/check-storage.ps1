@@ -19,7 +19,7 @@ if ($report.id -ne $Id -or $request.id -ne $Id -or !$report.finished_at -or
 }
 
 $roots = @((Join-Path $QueueRoot "snapshots/$($report.token)"),
-           (Join-Path $QueueRoot "work/$Id"), (Join-Path $directory 'artifacts'))
+           (Join-Path $QueueRoot "work/$Id"), $directory)
 $remaining = @(Find-QueueBuildDirectory ($roots + $report.storage.extra_roots))
 if ($remaining.Count) {
     $remaining
