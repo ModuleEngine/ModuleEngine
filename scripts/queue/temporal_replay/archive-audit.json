@@ -1,0 +1,406 @@
+{
+  "schema_version": 1,
+  "model_sha256": "f31cd2707ebc514fef0e73661fc6a252e90d13c95aead7ec92cfeeb3986e698f",
+  "assignments": [
+    {
+      "owner": 10,
+      "clip": "Survey",
+      "variant": 0,
+      "offset_seconds": 0.0,
+      "duration_seconds": 3.4166667461395264,
+      "speed": 1.0
+    },
+    {
+      "owner": 11,
+      "clip": "Walk",
+      "variant": 1,
+      "offset_seconds": 0.0,
+      "duration_seconds": 0.7083333134651184,
+      "speed": 1.0
+    },
+    {
+      "owner": 12,
+      "clip": "Run",
+      "variant": 2,
+      "offset_seconds": 0.0,
+      "duration_seconds": 1.1583333015441895,
+      "speed": 1.0
+    },
+    {
+      "owner": 13,
+      "clip": "Survey",
+      "variant": 52,
+      "offset_seconds": 0.1666666716337204,
+      "duration_seconds": 3.4166667461395264,
+      "speed": 1.0
+    },
+    {
+      "owner": 14,
+      "clip": "Walk",
+      "variant": 53,
+      "offset_seconds": 0.0416666679084301,
+      "duration_seconds": 0.7083333134651184,
+      "speed": 1.0
+    },
+    {
+      "owner": 15,
+      "clip": "Run",
+      "variant": 54,
+      "offset_seconds": 0.0416666679084301,
+      "duration_seconds": 1.1583333015441895,
+      "speed": 1.0
+    },
+    {
+      "owner": 16,
+      "clip": "Survey",
+      "variant": 55,
+      "offset_seconds": 0.375,
+      "duration_seconds": 3.4166667461395264,
+      "speed": 1.0
+    },
+    {
+      "owner": 17,
+      "clip": "Walk",
+      "variant": 56,
+      "offset_seconds": 0.0833333358168602,
+      "duration_seconds": 0.7083333134651184,
+      "speed": 1.0
+    },
+    {
+      "owner": 18,
+      "clip": "Run",
+      "variant": 57,
+      "offset_seconds": 0.125,
+      "duration_seconds": 1.1583333015441895,
+      "speed": 1.0
+    },
+    {
+      "owner": 19,
+      "clip": "Survey",
+      "variant": 58,
+      "offset_seconds": 0.5833333134651184,
+      "duration_seconds": 3.4166667461395264,
+      "speed": 1.0
+    },
+    {
+      "owner": 20,
+      "clip": "Walk",
+      "variant": 59,
+      "offset_seconds": 0.125,
+      "duration_seconds": 0.7083333134651184,
+      "speed": 1.0
+    },
+    {
+      "owner": 21,
+      "clip": "Run",
+      "variant": 60,
+      "offset_seconds": 0.1666666716337204,
+      "duration_seconds": 1.1583333015441895,
+      "speed": 1.0
+    },
+    {
+      "owner": 22,
+      "clip": "Survey",
+      "variant": 61,
+      "offset_seconds": 0.7916666865348816,
+      "duration_seconds": 3.4166667461395264,
+      "speed": 1.0
+    },
+    {
+      "owner": 23,
+      "clip": "Walk",
+      "variant": 62,
+      "offset_seconds": 0.1666666716337204,
+      "duration_seconds": 0.7083333134651184,
+      "speed": 1.0
+    },
+    {
+      "owner": 24,
+      "clip": "Run",
+      "variant": 63,
+      "offset_seconds": 0.25,
+      "duration_seconds": 1.1583333015441895,
+      "speed": 1.0
+    },
+    {
+      "owner": 25,
+      "clip": "Survey",
+      "variant": 64,
+      "offset_seconds": 1.0,
+      "duration_seconds": 3.4166667461395264,
+      "speed": 1.0
+    },
+    {
+      "owner": 26,
+      "clip": "Walk",
+      "variant": 65,
+      "offset_seconds": 0.2083333283662796,
+      "duration_seconds": 0.7083333134651184,
+      "speed": 1.0
+    },
+    {
+      "owner": 27,
+      "clip": "Run",
+      "variant": 66,
+      "offset_seconds": 0.2916666567325592,
+      "duration_seconds": 1.1583333015441895,
+      "speed": 1.0
+    },
+    {
+      "owner": 28,
+      "clip": "Survey",
+      "variant": 67,
+      "offset_seconds": 1.1666666269302368,
+      "duration_seconds": 3.4166667461395264,
+      "speed": 1.0
+    },
+    {
+      "owner": 29,
+      "clip": "Walk",
+      "variant": 68,
+      "offset_seconds": 0.25,
+      "duration_seconds": 0.7083333134651184,
+      "speed": 1.0
+    },
+    {
+      "owner": 1101,
+      "clip": "Run",
+      "variant": 69,
+      "offset_seconds": 0.375,
+      "duration_seconds": 1.1583333015441895,
+      "speed": 1.0
+    },
+    {
+      "owner": 1102,
+      "clip": "Survey",
+      "variant": 70,
+      "offset_seconds": 1.375,
+      "duration_seconds": 3.4166667461395264,
+      "speed": 1.0
+    },
+    {
+      "owner": 1103,
+      "clip": "Walk",
+      "variant": 71,
+      "offset_seconds": 0.2916666567325592,
+      "duration_seconds": 0.7083333134651184,
+      "speed": 1.0
+    },
+    {
+      "owner": 1104,
+      "clip": "Run",
+      "variant": 72,
+      "offset_seconds": 0.4166666567325592,
+      "duration_seconds": 1.1583333015441895,
+      "speed": 1.0
+    },
+    {
+      "owner": 1105,
+      "clip": "Survey",
+      "variant": 73,
+      "offset_seconds": 1.5833333730697632,
+      "duration_seconds": 3.4166667461395264,
+      "speed": 1.0
+    },
+    {
+      "owner": 1106,
+      "clip": "Walk",
+      "variant": 74,
+      "offset_seconds": 0.3333333432674408,
+      "duration_seconds": 0.7083333134651184,
+      "speed": 1.0
+    },
+    {
+      "owner": 1107,
+      "clip": "Run",
+      "variant": 75,
+      "offset_seconds": 0.5,
+      "duration_seconds": 1.1583333015441895,
+      "speed": 1.0
+    },
+    {
+      "owner": 1108,
+      "clip": "Survey",
+      "variant": 76,
+      "offset_seconds": 1.7916666269302368,
+      "duration_seconds": 3.4166667461395264,
+      "speed": 1.0
+    },
+    {
+      "owner": 1109,
+      "clip": "Walk",
+      "variant": 77,
+      "offset_seconds": 0.375,
+      "duration_seconds": 0.7083333134651184,
+      "speed": 1.0
+    },
+    {
+      "owner": 1110,
+      "clip": "Run",
+      "variant": 78,
+      "offset_seconds": 0.5416666865348816,
+      "duration_seconds": 1.1583333015441895,
+      "speed": 1.0
+    },
+    {
+      "owner": 1111,
+      "clip": "Survey",
+      "variant": 79,
+      "offset_seconds": 2.0,
+      "duration_seconds": 3.4166667461395264,
+      "speed": 1.0
+    },
+    {
+      "owner": 1112,
+      "clip": "Walk",
+      "variant": 80,
+      "offset_seconds": 0.4166666567325592,
+      "duration_seconds": 0.7083333134651184,
+      "speed": 1.0
+    },
+    {
+      "owner": 1113,
+      "clip": "Run",
+      "variant": 81,
+      "offset_seconds": 0.625,
+      "duration_seconds": 1.1583333015441895,
+      "speed": 1.0
+    },
+    {
+      "owner": 1114,
+      "clip": "Survey",
+      "variant": 82,
+      "offset_seconds": 2.2083332538604736,
+      "duration_seconds": 3.4166667461395264,
+      "speed": 1.0
+    },
+    {
+      "owner": 1115,
+      "clip": "Walk",
+      "variant": 83,
+      "offset_seconds": 0.4583333432674408,
+      "duration_seconds": 0.7083333134651184,
+      "speed": 1.0
+    },
+    {
+      "owner": 1116,
+      "clip": "Run",
+      "variant": 84,
+      "offset_seconds": 0.6666666865348816,
+      "duration_seconds": 1.1583333015441895,
+      "speed": 1.0
+    },
+    {
+      "owner": 1117,
+      "clip": "Survey",
+      "variant": 85,
+      "offset_seconds": 2.375,
+      "duration_seconds": 3.4166667461395264,
+      "speed": 1.0
+    },
+    {
+      "owner": 1118,
+      "clip": "Walk",
+      "variant": 86,
+      "offset_seconds": 0.5,
+      "duration_seconds": 0.7083333134651184,
+      "speed": 1.0
+    },
+    {
+      "owner": 1119,
+      "clip": "Run",
+      "variant": 87,
+      "offset_seconds": 0.9083333015441895,
+      "duration_seconds": 1.1583333015441895,
+      "speed": 1.0
+    },
+    {
+      "owner": 1120,
+      "clip": "Survey",
+      "variant": 88,
+      "offset_seconds": 2.5833332538604736,
+      "duration_seconds": 3.4166667461395264,
+      "speed": 1.0
+    },
+    {
+      "owner": 1121,
+      "clip": "Walk",
+      "variant": 89,
+      "offset_seconds": 0.5416666865348816,
+      "duration_seconds": 0.7083333134651184,
+      "speed": 1.0
+    },
+    {
+      "owner": 1122,
+      "clip": "Run",
+      "variant": 90,
+      "offset_seconds": 0.9500000476837158,
+      "duration_seconds": 1.1583333015441895,
+      "speed": 1.0
+    },
+    {
+      "owner": 1123,
+      "clip": "Survey",
+      "variant": 91,
+      "offset_seconds": 2.7916667461395264,
+      "duration_seconds": 3.4166667461395264,
+      "speed": 1.0
+    },
+    {
+      "owner": 1124,
+      "clip": "Walk",
+      "variant": 92,
+      "offset_seconds": 0.5833333134651184,
+      "duration_seconds": 0.7083333134651184,
+      "speed": 1.0
+    },
+    {
+      "owner": 1125,
+      "clip": "Run",
+      "variant": 93,
+      "offset_seconds": 1.0333333015441895,
+      "duration_seconds": 1.1583333015441895,
+      "speed": 1.0
+    },
+    {
+      "owner": 1126,
+      "clip": "Survey",
+      "variant": 94,
+      "offset_seconds": 3.0,
+      "duration_seconds": 3.4166667461395264,
+      "speed": 1.0
+    },
+    {
+      "owner": 1127,
+      "clip": "Walk",
+      "variant": 95,
+      "offset_seconds": 0.625,
+      "duration_seconds": 0.7083333134651184,
+      "speed": 1.0
+    },
+    {
+      "owner": 1128,
+      "clip": "Run",
+      "variant": 96,
+      "offset_seconds": 1.0750000476837158,
+      "duration_seconds": 1.1583333015441895,
+      "speed": 1.0
+    },
+    {
+      "owner": 1129,
+      "clip": "Survey",
+      "variant": 97,
+      "offset_seconds": 3.2083332538604736,
+      "duration_seconds": 3.4166667461395264,
+      "speed": 1.0
+    },
+    {
+      "owner": 1130,
+      "clip": "Walk",
+      "variant": 98,
+      "offset_seconds": 0.6666666865348816,
+      "duration_seconds": 0.7083333134651184,
+      "speed": 1.0
+    }
+  ]
+}
