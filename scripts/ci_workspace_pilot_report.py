@@ -53,7 +53,8 @@ def audit_execution(directory, row, planned):
         raise ValueError("reported result counts differ from JUnit plus doc-tests")
     if {name: value["capability_skips"] for name, value in counts.items()} != {name: value["capability_skips"] for name, value in row["packages"].items()}:
         raise ValueError("reported capability skips differ from JUnit markers")
-    return dict(regular_passed=junit_passed, failed=junit_failed,
+    return dict(regular_passed=sum(value["passed"] for value in counts.values()),
+                nextest_reported_passed=junit_passed, failed=junit_failed,
                 ignored=sum(value["ignored"] for value in counts.values()),
                 capability_skips=sum(len(value["capability_skips"]) for value in counts.values()),
                 doc_passed=docs[0], doc_failed=docs[1], doc_ignored=docs[2])
