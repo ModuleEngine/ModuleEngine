@@ -18,10 +18,13 @@ def main():
     require(not work.exists(), "Never overwrite an owned result")
     require(shutil.disk_usage(work.parent).free > 17 * 1024**3, "Need 15 GiB plus reserve")
     work.mkdir()
+    temporary = work / "temp"
+    temporary.mkdir()
     logs = artifacts / "logs"
     logs.mkdir()
     env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"), CARGO_INCREMENTAL="0",
-               CARGO_PROFILE_RELEASE_DEBUG="0", MODULE_ENGINE_V051_USAGE="1")
+               CARGO_PROFILE_RELEASE_DEBUG="0", MODULE_ENGINE_V051_USAGE="1",
+               TEMP=str(temporary), TMP=str(temporary))
     # No Game/Play is started: the inventory only reads authored requests and
     # the native captures remain in Project Settings (no audio service factory).
     for package, args in (("module-engine-player", ["--lib", "--features", "arpg,puzzle,audio,persistence", "capabilities::tests::"]),

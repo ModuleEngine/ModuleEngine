@@ -482,7 +482,7 @@
     "scripts/test_v050_practical.py": "70a550f2af3c98b7c66e3e4e2768c01537d4971aa1a381c90cb646721af60826",
     "scripts/test_v050_workflow_followup.py": "ab673b0f6862192584d88f800cca2bbab5e1b7d7b742b721e31a6ed456967e40",
     "scripts/verification.json": "e6d2c4b1c2d4f7fd08ce7efeb6f9cb4492d123d2feef1a02c2cb58d9b4401778",
-    "scripts/queue/v051_usage.py": "5bbea32eba73d109885438cd459fdcc11931456286813cb4b8d7977b15da84aa"
+    "scripts/queue/v051_usage.py": "a1179e2b0901dcb7de6551c7415402e146f3b3b8858f5f0bbc49d31baeba74c8"
   },
   "module_sources": {
     "clock.time": [
@@ -16378,6 +16378,6 @@
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
     "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
-    "scripts/queue/v051_usage.py": "5bbea32eba73d109885438cd459fdcc11931456286813cb4b8d7977b15da84aa"
+    "scripts/queue/v051_usage.py": "a1179e2b0901dcb7de6551c7415402e146f3b3b8858f5f0bbc49d31baeba74c8"
   }
 }
