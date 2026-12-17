@@ -15740,7 +15740,7 @@
   "sdk_files": {},
   "backend_files": {
     "scripts/queue/hiz_seed_trace.py": "c569e70b2358a0c0c40e497117a54fea8ba42b3451596390295ba21171db888e",
-    "scripts/queue/hiz_seed_selection.py": "f21d197f03f9747d6022d5641af7af47a8fa967a3fdd11b44ff94aec5143ecf2",
+    "scripts/queue/hiz_seed_selection.py": "18c2b4d94765d8c5abf11166231c8acd5da064130c743ae6ae55d9a606597e41",
     "scripts/queue/hiz_seed_probe.rs": "920bc23b6d47cf55e1edbca14f207ca84e33ebcf466f26467de9081245beccc4",
     ".agents/skills/moduleengine-debug/SKILL.md": "13ec3715bcf490fda83461d4ee57bc7e57a9878e6d2b02520c10833651317027",
     ".codex/config.toml": "123ceca4ef6c3f3ef424a37849105348e26d5d70b0ebc9b9a8e983ef6d15f59d",

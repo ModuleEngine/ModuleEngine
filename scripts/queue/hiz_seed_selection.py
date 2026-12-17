@@ -60,7 +60,7 @@ def main():
     env=dict(os.environ,CARGO_TARGET_DIR=str(target),CARGO_INCREMENTAL="0",TEMP=str(temp),TMP=str(temp),MODULE_ENGINE_RESOURCE_ROOT=str(source))
     base=["cargo","--offline","--locked","--release","--target","x86_64-pc-windows-msvc","-p","module-engine-vulkan"]
     command=[base[0],"build",*base[1:],"--features","module-engine-content/gltf-playback","--example","hiz_material_check","--example","hiz_seed_selection"]
-    binding=dict(head=head,tree=subprocess.check_output(["git","rev-parse",head+"^{tree}"],text=True).strip(),stage=str(stage),source=str(source),archive_sha256=hashlib.sha256(archive).hexdigest(),fox_sha256=FOX_SHA,own_budget_bytes=BUDGET,source_unchanged={str(p.relative_to(source)):sha(p) for p in source.rglob("*") if p.is_file()},commands=[])
+    binding=dict(head=head,tree=subprocess.check_output(["git","rev-parse",head+"^{tree}"],text=True).strip(),stage=str(stage),source=str(source),archive_sha256=hashlib.sha256(archive).hexdigest(),fox_sha256=FOX_SHA,own_budget_bytes=BUDGET,source_unchanged={p.relative_to(source).as_posix():sha(p) for p in source.rglob("*") if p.is_file()},commands=[])
     dxc=Path(env.get("MODULE_ENGINE_DXC",""))
     if not dxc.is_file():raise RuntimeError("queue must provide its pinned native DXC")
     binding["dxc"]=dict(path=str(dxc),sha256=sha(dxc))
@@ -105,7 +105,7 @@ def main():
     save(stage/"product-trace-parity.json",parity)
     if not all(r["input_equal"] and r["stats_equal"] for r in parity):raise RuntimeError("instrumentation changed scene/counters")
     summary=dict(scope=result["scope"],adapter=result["adapter"],size=result["size"],pixels_equal=result["pixels_equal"] and product_result["pixels_equal"] and all(r["image_equal"] for r in parity),record_count=len(result["records"]),result=str(stage/"results/result.json"),per_object=str(stage/"per-object.json"),transitions=str(stage/"results/transitions.json"))
-    binding["shader_cache"]={str(p.relative_to(source)):sha(p) for p in (source/".work/shader-cache").rglob("*") if p.is_file()}
+    binding["shader_cache"]={p.relative_to(source).as_posix():sha(p) for p in (source/".work/shader-cache").rglob("*") if p.is_file()}
     binding["dxc_unchanged"]=sha(dxc)==binding["dxc"]["sha256"]
     if not binding["dxc_unchanged"]:raise RuntimeError("DXC changed")
     binding["inputs_unchanged"]=sha(fox)==sha(retained)==FOX_SHA
@@ -113,7 +113,7 @@ def main():
     for p,h in binding["source_unchanged"].items():
         if p not in patched and sha(source/p)!=h:raise RuntimeError("unmodified source changed: "+p)
     if any(sha(source/p)!=h for p,h in binding["patched"].items()):raise RuntimeError("patched source mutated")
-    files={str(p.relative_to(stage)):sha(p) for p in stage.rglob("*") if p.is_file() and not (p.is_relative_to(target) or p.is_relative_to(source) or p.is_relative_to(temp))}
+    files={p.relative_to(stage).as_posix():sha(p) for p in stage.rglob("*") if p.is_file() and not (p.is_relative_to(target) or p.is_relative_to(source) or p.is_relative_to(temp))}
     binding["evidence"]=files
     binding["stage_bytes"]=sum(p.stat().st_size for p in stage.rglob("*") if p.is_file())
     save(out/"binding.json",binding);save(out/"summary.json",summary)
