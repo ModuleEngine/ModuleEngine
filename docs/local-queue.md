@@ -278,6 +278,20 @@ preserves nested package/shared fixtures. Submit this demonstration with
 `-KeepBuild` for review. Its report is tool validation, **not** a game scene,
 GPU or performance result.
 
+The route additionally copies the committed modular-animation split scene by
+Git bytes and counts its actual glTF mesh nodes using `scene_inventory_control.py`.
+The unmodified copy permits the long inventory; a derived copy with mesh
+components removed stops with `missing-stimulus`. This validates only a static
+content prerequisite, not live animation or rendering. For the next experiment,
+the route author writes an observation adapter for the required runtime branch,
+pins that adapter, scene, recorded inputs and installed queue files in a plan,
+reviews the common arguments and outcomes, then calls the gate as a route step
+before the long command. Run `queue-control` first when validating a new gate
+release. Do not reuse the static inventory as proof of a runtime branch.
+Expected JSON comparison is recursively type-strict, including arrays and objects.
+The long phase must also write its requested JSON object; zero exit with missing
+or malformed output is `invalid`.
+
 On this Windows stand submit builds only under `E:\ModuleEngine-queue`.
 The runner sets process-local `TEMP`, `TMP` and `TMPDIR` below
 `work/<id>` and keeps the default Cargo target in the pinned snapshot.

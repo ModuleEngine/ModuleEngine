@@ -73,6 +73,32 @@ def main():
                        (output / case / "long-observation.json").exists() == (case == "positive"), case)
         summary[case] = {"status": report["status"], "long_started": report["long_started"]}
 
+    # A real committed Engine input, copied by Git bytes. This proves only the
+    # static glTF-node prerequisite, never live animation, GPU execution or speed.
+    scene_path = "examples/modular-animation/p0/scenes/New-project-bfee5d873310/Scene.scene.json"
+    scene_raw = subprocess.check_output(["git", "show", "HEAD:" + scene_path])
+    adapter = source / "scene_inventory_control.py"
+    for case in ("engine-scene", "engine-scene-without-mesh"):
+        scene = output / (case + ".json")
+        if case == "engine-scene":
+            scene.write_bytes(scene_raw)
+        else:
+            data = json.loads(scene_raw)
+            for node in data["scene"]["objects"]:
+                node["components"].pop("mesh", None)
+            save(scene, data)
+        plan = dict(base, inputs={str(scene): gate.sha(scene)},
+                    tools={str(p): gate.sha(p) for p in (adapter, source / "checks.json", source / "run.ps1")},
+                    common_args=[str(adapter), str(scene)], expected={"scene_asset_version": 1,
+                    "input_sha256": gate.sha(scene)}, stimulus_minimum={"gltf_nodes_min": 1})
+        save(output / (case + "-plan.json"), plan)
+        report = gate.execute(plan, output / case)
+        expected = "completed" if case == "engine-scene" else "missing-stimulus"
+        builds.require(report["status"] == expected, case)
+        summary[case] = {"status": report["status"], "source_path": scene_path,
+                         "git_source_sha256": gate.hashlib.sha256(scene_raw).hexdigest(),
+                         "input_sha256": gate.sha(scene), "long_started": report["long_started"]}
+
     # Full fixture exercises the existing retirement operation, not a new
     # deletion command. Its exact data and retained archive remain in evidence.
     queue = work / "control-stand"
