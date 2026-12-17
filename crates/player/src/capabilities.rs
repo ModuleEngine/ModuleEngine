@@ -125,6 +125,7 @@ pub fn capability_inventory(
     let service_inventory = services.capability_inventory(&requests);
     inventory.records.extend(service_inventory.records);
     inventory.diagnostics.extend(service_inventory.diagnostics);
+    normalize_service_edges(&mut inventory, services);
     for library in crate::install::linked_libraries() {
         let consumers: BTreeSet<_> = inventory
             .records
@@ -172,6 +173,38 @@ pub fn capability_inventory(
     inventory
 }
 
+/// Preserve the request spelling in the service inventory while resolving every
+/// edge to that same displayed identity. Aliases and canonical IDs share a
+/// factory; authored documents and requests must retain their original bytes.
+fn normalize_service_edges(inventory: &mut CapabilityInventory, services: &HostServiceRegistry) {
+    let displayed: std::collections::BTreeMap<_, _> = inventory
+        .records
+        .iter()
+        .filter(|record| record.metadata.kind == CapabilityKind::Service)
+        .map(|record| {
+            (
+                services.canonical_id(&record.id).to_owned(),
+                record.id.clone(),
+            )
+        })
+        .collect();
+    for record in &mut inventory.records {
+        record.dependencies = record
+            .dependencies
+            .iter()
+            .cloned()
+            .map(|mut dependency| {
+                if dependency.kind == CapabilityDependencyKind::Service
+                    && let Some(id) = displayed.get(services.canonical_id(&dependency.id))
+                {
+                    dependency.id = id.clone();
+                }
+                dependency
+            })
+            .collect();
+    }
+}
+
 /// Direct source-declared consumers only. This is an explanation, not a removal
 /// validator: activation alternatives and ordering do not imply hard failure.
 pub fn capability_consumers<'a>(
@@ -194,6 +227,96 @@ mod tests {
     use super::*;
     use module_engine_project::EngineBlueprint;
     use std::path::Path;
+
+    #[cfg(feature = "puzzle")]
+    #[test]
+    fn service_alias_keeps_preferences_contribution_and_service_consumers() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut composition = crate::composition_at(&root).unwrap();
+        let mut services = HostServiceRegistry::new();
+        for (id, aliases, dependencies, slot) in [
+            (
+                "fixture.storage",
+                &["fixture.old-storage"][..],
+                &[][..],
+                Some("preferences.storage@1"),
+            ),
+            ("fixture.other", &[][..], &["fixture.storage"][..], None),
+        ] {
+            services
+                .register_manifest(
+                    module_engine_host_services::HostServiceManifest {
+                        id,
+                        version: "1.0.0",
+                        aliases,
+                        dependencies,
+                        slot,
+                    },
+                    CapabilityMetadata::new(
+                        id,
+                        "Fixture service",
+                        CapabilityOwner::Engine,
+                        CapabilityKind::Service,
+                        "fixture",
+                    ),
+                    CapabilityFact::known(true, "Test registration"),
+                    |_, _| unreachable!("Discovery must not instantiate a service"),
+                )
+                .unwrap();
+        }
+        composition
+            .systems
+            .register_game_contribution(GameContribution {
+                id: "fixture.consumer".into(),
+                activation_modules: ["puzzle.turn".into()].into(),
+                begin_tick: |_| Ok(()),
+                initial_camera: |_| Camera::default(),
+                follow_target: |_| None,
+                decorate_snapshot: |_, _| {},
+                script_input: |_| serde_json::Value::Null,
+                validate_event: |_| Ok(()),
+                validate_state: |_| Ok(()),
+                diagnostics: |_| serde_json::Value::Null,
+                service_requests: |_| {
+                    Ok(["fixture.old-storage", "fixture.other"]
+                        .into_iter()
+                        .map(|id| HostServiceRequest {
+                            id: id.into(),
+                            config: serde_json::json!({}),
+                            asset_references: Default::default(),
+                        })
+                        .collect())
+                },
+            })
+            .unwrap();
+        let mut game = module_engine_project_puzzle::project();
+        game.player_preferences = Some(PlayerPreferencesConfig {
+            namespace: "fixture.usage".into(),
+        });
+        let document = document(&composition, Some(game));
+        let before = serde_json::to_vec(&document).unwrap();
+        let inventory = capability_inventory(&document, &composition, &services);
+        assert!(
+            inventory.diagnostics.is_empty(),
+            "{:?}",
+            inventory.diagnostics
+        );
+        let provider = find(&inventory, "fixture.old-storage");
+        let consumers: BTreeSet<_> = capability_consumers(&inventory, provider)
+            .into_iter()
+            .map(|(c, _)| c.id.as_str())
+            .collect();
+        assert_eq!(
+            consumers,
+            ["fixture.consumer", "fixture.other", "player.preferences"].into()
+        );
+        assert_eq!(serde_json::to_vec(&document).unwrap(), before);
+        assert!(!inventory.records.iter().any(|r| r.id == "fixture.storage"));
+        // Unknown IDs and non-service relationships must not acquire an alias edge.
+        let mut unrelated = provider.clone();
+        unrelated.id = "fixture.not-installed".into();
+        assert!(capability_consumers(&inventory, &unrelated).is_empty());
+    }
 
     fn document(composition: &CompositionContext, game: Option<GameProject>) -> GraphDocument {
         let mut document = demo_document(WorldKind::Ecs);

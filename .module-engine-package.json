@@ -94,7 +94,7 @@
     "crates/editor/src/editor_benchmark.rs": "4d2471b6691556b936b841f7da2f995d20438fe8b02d4118f17a9999279e9b2d",
     "crates/editor/src/editor_ui.rs": "3b1a918c5945a20b702919e915bb3b1db24134a44076e4a344374a99d4e675a9",
     "crates/editor/src/editor_workflow.rs": "7e4713c7be8b411355ac4c0d0fcf552aae573f6b9b35dfa382a20d9b8aa6b9f9",
-    "crates/editor/src/engine_overview.rs": "7a23829d47d159a9a3e883278c2a05922d134ae39f00edbffb4975d3fa8ff68c",
+    "crates/editor/src/engine_overview.rs": "916a0bc5a54404ecf3cac565bbee9e497326978a2553e8c3434c1df1303c9b99",
     "crates/editor/src/engine_profile_verification.rs": "80e0385dfa9ef7f9777ffa4bcc671734c5d8f80c76776e9d39003d9fca409749",
     "crates/editor/src/engine_profiles.rs": "62532fe8de9972110ccdba43123ba717a565921ee67774af356d5b53f9584733",
     "crates/editor/src/g1_verification.rs": "b50c00d9cb8c8d4f1f392df300177938184842f0d533e40e72983e4f0a068374",
@@ -282,7 +282,7 @@
     "crates/player/examples/stock_controller_replay.rs": "c019dbf421cd10dac783b9c74a4454d1463ec1f2e10d9482361f10158a36ca25",
     "crates/player/src/benchmark_reference.rs": "53c360b28793ba30e98257b9774ff6018cb3727b3a03a1876d2458a3e9a3041f",
     "crates/player/src/benchmark_replay.rs": "41095f9e1965cf2552fec234f89b2762cd7224e3453a04e095ff7732cdf1d3fc",
-    "crates/player/src/capabilities.rs": "3acecfbb8aa46d03d52704813f3c41cec24df174193f8efabc6caf17dda21f5e",
+    "crates/player/src/capabilities.rs": "ed0eff2a8d8ca29d10ef2c6b2d737fcde25a1770d7bf7175883850d5c3274681",
     "crates/player/src/composition.rs": "ad3719470f2432fddd8b01e75eaa96b42ed8da702b8c67eb20a3fe4002474241",
     "crates/player/src/gpu_presentation.rs": "53003aced2d8e9b9ea03ab994b58e65cb481b05d37589edea3aafcdae55fb181",
     "crates/player/src/image_trace.rs": "5faf50874e22d5fc37667f84a5b7fecdbcbe7a04c7c4ff3ac7cb23b43da42e31",
@@ -462,7 +462,7 @@
     "docs/ru/evidence/v050-practical/README.md": "094ac73f28b8e58b0fbde1786326fda1f30ed65a6d73cc2b0b8574c8db338e90",
     "engine-sdk.json": "4bd64f5cc1a61f4528836c46f1c2fca9864e27a0a9ff56e67b9c6f374ebf40f7",
     "examples/bench/visibility/camera-route-v1.json": "c8fa25a2b6f473dd0a7b9e979fdc7452e6adc72c5d574e3e4047aa1b2cbd31e9",
-    "scripts/queue/checks.json": "6abbb652a4c9e4dd2d77c019824ac6d918a6e2f091c2cee97ac9c96da343f258",
+    "scripts/queue/checks.json": "ccdcd206cbd29df95d2567370d33ca40bc47064759fffbed8b1c38ae42757a51",
     "scripts/queue/material_filtering.py": "7ba16c2a3616c93121fcda36063ba7d0b4d521d5f68e9a069539dd38d78805a9",
     "scripts/queue/temporal_replay/archive-audit.json": "3daae2a248a4ab79fe8927137a66931eef9f1a7e2fb0b335a7d82e904d8c5930",
     "scripts/queue/temporal_replay/capture_patch.py": "7f7167601e085d924791a72a065e44c62dde4386013ce16a0dcdcf2da2285ade",
@@ -482,7 +482,7 @@
     "scripts/test_v050_practical.py": "70a550f2af3c98b7c66e3e4e2768c01537d4971aa1a381c90cb646721af60826",
     "scripts/test_v050_workflow_followup.py": "ab673b0f6862192584d88f800cca2bbab5e1b7d7b742b721e31a6ed456967e40",
     "scripts/verification.json": "e6d2c4b1c2d4f7fd08ce7efeb6f9cb4492d123d2feef1a02c2cb58d9b4401778",
-    "scripts/queue/v051_usage.py": "d40ec4e53856ca78e86a6fd67858fe522408fd7204f9fd1267e8a945f5f437c2"
+    "scripts/queue/v051_usage.py": "0421edc2141b882aef94d53013f604a47bd6f0ad85674eb134d78c250804998d"
   },
   "module_sources": {
     "clock.time": [
@@ -16278,7 +16278,7 @@
     "scripts/queue/JobProcess.cs": "2cfbb9f381875fc3b7aaa006406aca670bc714a01539b24243917f89c7eeef35",
     "scripts/queue/audio-loopback-wslg.sh": "d78606769327df531007670bef3d81bcf556fb5a1b3e3dfa3aa37e8e217fe846",
     "scripts/queue/audio-loopback.ps1": "b28afe8db87fdeffccd8674877482530db89e3aee2c2e9d4ac8dfe62060cf91a",
-    "scripts/queue/checks.json": "6abbb652a4c9e4dd2d77c019824ac6d918a6e2f091c2cee97ac9c96da343f258",
+    "scripts/queue/checks.json": "ccdcd206cbd29df95d2567370d33ca40bc47064759fffbed8b1c38ae42757a51",
     "scripts/queue/common.ps1": "d23d7a81280981a3752262c3434f2c20ac177408adee04be428cf8fc694b4a35",
     "scripts/queue/docs_navigation.py": "71a51637774a137fb32bcf20bcdacc8725d2485b59bb1f5cb7c6069c809d0589",
     "scripts/queue/mf-animation-ab.ps1": "27d14c357c45d8c3922332950d87ca6b553c84235910691b10e1b26436d46585",
@@ -16378,6 +16378,6 @@
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
     "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
-    "scripts/queue/v051_usage.py": "d40ec4e53856ca78e86a6fd67858fe522408fd7204f9fd1267e8a945f5f437c2"
+    "scripts/queue/v051_usage.py": "0421edc2141b882aef94d53013f604a47bd6f0ad85674eb134d78c250804998d"
   }
 }

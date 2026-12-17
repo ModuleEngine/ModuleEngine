@@ -1348,12 +1348,24 @@ impl Editor {
             .map(|game| {
                 let root = self.distribution.as_ref().unwrap().package_root.clone();
                 let composition = crate::host::composition_at(&root).unwrap();
-                composition
+                let mut requests = composition
                     .systems
                     .active_game_contributions(&game.execution)
                     .into_iter()
                     .flat_map(|c| (c.service_requests)(game).unwrap())
-                    .collect::<Vec<_>>()
+                    .collect::<Vec<_>>();
+                let services = module_engine_player::service_registry_at(
+                    self.project_asset_root().join(".user/editor-play-state"),
+                )
+                .unwrap();
+                if let Some(request) = services.preferences_request(game).unwrap()
+                    && !requests
+                        .iter()
+                        .any(|r| services.canonical_id(&r.id) == request.id)
+                {
+                    requests.push(request);
+                }
+                requests
             })
             .unwrap_or_default();
         serde_json::json!({"denied_overview_attempt":denied,"internal_inventory_is_not_author_visibility":true,"author_can_open_overview":self.can_author_engine(),"requests":requests,"records":records,"diagnostics":inventory.diagnostics,"audio_cues":cues,"scope":"Authored event-to-cue resources and declared service routes; no audio playback claim"})

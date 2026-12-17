@@ -2,6 +2,7 @@
   "v051-usage": {
     "group": "gpu",
     "render": "window",
+    "interactive": true,
     "timeout_seconds": 10800,
     "steps": [["python", "-B", "scripts/queue/v051_usage.py", "{artifacts}/v051"]]
   },
