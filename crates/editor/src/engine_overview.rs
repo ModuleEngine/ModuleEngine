@@ -220,7 +220,7 @@ impl Editor {
             ui.label(diagnostic);
         }
         for provider in &inventory.records {
-            egui::CollapsingHeader::new(format!("{} · {}", provider.metadata.label, provider.id))
+            let response = egui::CollapsingHeader::new(format!("{} · {}", provider.metadata.label, provider.id))
                 .id_salt((
                     "capability-usage",
                     provider.id.as_str(),
@@ -234,7 +234,32 @@ impl Editor {
                 .show(ui, |ui| {
                     usage_detail(ui, &inventory, provider);
                     self.usage_audio_cues(ui, provider);
+                    #[cfg(feature = "verification")]
+                    if matches!(provider.id.as_str(), "audio.wav" | "audio.playback")
+                        && std::env::var_os("MODULE_ENGINE_V051_USAGE").is_some()
+                        && self.v050_completed() && ui.is_visible() && !ui.is_sizing_pass() && !ui.ctx().will_discard() {
+                        let path = std::path::PathBuf::from(std::env::var_os("MODULE_ENGINE_UI_SCREENSHOT_TO").unwrap()).with_extension("usage-detail.json");
+                        let rect = ui.min_rect();
+                        let clip = ui.clip_rect();
+                        std::fs::write(path, serde_json::to_vec_pretty(&serde_json::json!({
+                            "provider":provider,"can_author_engine":self.can_author_engine(),
+                            "origin":"actual expanded audio usage body", "frame":ui.ctx().cumulative_frame_nr(),
+                            "content_rect":[rect.min.x,rect.min.y,rect.max.x,rect.max.y],
+                            "clip_rect":[clip.min.x,clip.min.y,clip.max.x,clip.max.y],
+                        })).unwrap()).unwrap();
+                    }
                 });
+            #[cfg(feature = "verification")]
+            if matches!(provider.id.as_str(), "audio.wav" | "audio.playback")
+                && std::env::var_os("MODULE_ENGINE_V051_USAGE").is_some()
+                && self.v050_completed()
+            {
+                response
+                    .header_response
+                    .scroll_to_me(Some(egui::Align::Min));
+            }
+            #[cfg(not(feature = "verification"))]
+            let _ = response;
         }
     }
 
