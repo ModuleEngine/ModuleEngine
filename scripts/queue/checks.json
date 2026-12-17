@@ -1,6 +1,68 @@
 {
-  "v050-workflow-followup-prepare": {"group":"gpu","render":"offscreen","timeout_seconds":1800,"artifacts":["workflow/prepared.json"],"steps":[["python","-B","scripts/queue/v050_workflow_followup.py","{artifacts}/workflow","prepare","{tools}/../../../../fixtures/v050-workflow/input.json"]]},
-  "v050-startup-prepare": {"group":"gpu","render":"offscreen","timeout_seconds":5400,"artifacts":["startup/prepared.json"],"steps":[["python","-B","scripts/queue/v050_startup.py","{artifacts}/startup","prepare","{tools}/../../../../fixtures/v050-startup/input.json"]]},
+  "graphics-temporal-occlusion": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/temporal_replay/motion_run.py",
+        "{artifacts}/motion",
+        "{tools}/inputs/temporal-occlusion.json"
+      ]
+    ]
+  },
+  "graphics-temporal-capture": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 10800,
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/temporal_replay/queue_entry.py",
+        "{artifacts}/temporal",
+        "{tools}/inputs/temporal-replay.json"
+      ]
+    ]
+  },
+  "v050-workflow-followup-prepare": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 1800,
+    "artifacts": [
+      "workflow/prepared.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/v050_workflow_followup.py",
+        "{artifacts}/workflow",
+        "prepare",
+        "{tools}/../../../../fixtures/v050-workflow/input.json"
+      ]
+    ]
+  },
+  "v050-startup-prepare": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "artifacts": [
+      "startup/prepared.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/v050_startup.py",
+        "{artifacts}/startup",
+        "prepare",
+        "{tools}/../../../../fixtures/v050-startup/input.json"
+      ]
+    ]
+  },
   "v050-practical-prepare": {
     "group": "gpu",
     "render": "offscreen",
