@@ -1,5 +1,6 @@
 """V0.5.1 native read-only usage map: real Full/Team, ARPG/Puzzle."""
 import os
+import hashlib
 import re
 from pathlib import Path
 import shutil
@@ -13,19 +14,48 @@ def full_inventory(root):
     return {p.relative_to(root).as_posix(): digest(p) for p in sorted(root.rglob("*")) if p.is_file()}
 
 
-def verify_operation_files(before, after):
+def verify_operation_files(before, after, root, process_id, started, finished, source_hashes):
     removed = sorted(before.keys() - after.keys())
     changed = sorted(k for k in before.keys() & after.keys() if before[k] != after[k])
     added = sorted(after.keys() - before.keys())
     allowed = {"build.log", "Cargo.toml", "module-engine-candidate.json", "failure.txt",
                "src/user_program.rs", "Cargo.lock", "src/main.rs", "source.rs", "build.rs"}
     unexpected = []
+    candidates = {}
     for name in added:
-        match = re.fullmatch(r"\.work/game-scripts/module_engine_worker_[0-9]+_[0-9]+_[0-9a-f]+/(.+)", name)
-        if not match or match.group(1) not in allowed:
+        match = re.fullmatch(r"(\.work/game-scripts/module_engine_worker_([0-9a-f]+)_([0-9a-f]+)_([0-9a-f]+))/(.+)", name)
+        if not match or int(match.group(2), 16) != process_id or match.group(5) not in allowed:
             unexpected.append(name)
+        else:
+            candidates.setdefault(match.group(1), set()).add(match.group(5))
+    ownership = []
+    for directory, files in candidates.items():
+        marker_path = root / directory / "module-engine-candidate.json"
+        marker = read(marker_path) if marker_path.is_file() else {}
+        completed = marker.get("completed_unix_nanos", "")
+        valid = (files == allowed and marker.get("owner") == "module-engine-script/1"
+                 and marker.get("state") == "failed" and str(completed).isdigit()
+                 and started <= int(completed) / 1e9 <= finished
+                 and after.get(directory + "/source.rs") in source_hashes)
+        ownership.append({"directory": directory, "files": sorted(files), "marker": marker,
+                          "process_id": process_id, "valid": valid})
+        if not valid:
+            unexpected.extend(directory + "/" + name for name in files)
     return {"removed": removed, "changed": changed, "added_operation_files": added,
+            "candidate_ownership": ownership,
             "unexpected_additions": unexpected, "passed": not (removed or changed or unexpected)}
+
+
+def verify_detail(capture, audio):
+    witness, detail = capture["map"], capture["detail"]
+    require(detail["origin"] == "actual expanded audio usage body", "Missing actual expanded detail")
+    require(detail["provider"] == audio["provider"] and detail["consumers"] == audio["consumers"], "Expanded detail differs from current map")
+    require(detail["can_author_engine"] == witness["can_author_engine"], "Detail rights differ")
+    require(detail["frame"] == witness["frame"] == capture["frame"], "Stale UI frame witness")
+    require(detail["process_id"] == witness["process_id"] == capture["process_id"], "Wrong native process")
+    body, clip = detail["content_rect"], detail["clip_rect"]
+    require(body[2] > body[0] and body[3] > body[1] and clip[2] > clip[0] and clip[3] > clip[1], "Empty detail visibility")
+    require(body[0] >= clip[0] - .5 and body[1] >= clip[1] - .5 and body[2] <= clip[2] + .5 and body[3] <= clip[3] + .5, "Expanded body is clipped")
 
 
 def index_fixture(editor, project, output, env, profile):
@@ -108,16 +138,19 @@ def main():
             before = full_inventory(source.parent)
             row = _captured(app, source, output, env, case="discovery", expected=profile == "full")
             after = full_inventory(source.parent)
-            preservation = verify_operation_files(before, after)
+            capture = read(output / "window.usage-frame.json")
+            execution = read(output / "execution.json")
+            preservation = verify_operation_files(before, after, source.parent, capture["process_id"],
+                                                  execution["started_unix"], execution["finished_unix"],
+                                                  {hashlib.sha256(code.encode()).hexdigest() for code in capture["map"]["document"]["custom_sources"].values()})
             write(output / "complete-files.json", {"before": before, "after": after, "operation": preservation})
             require(preservation["passed"], "Existing files changed or unexpected operation files appeared")
-            witness = read(output / "window.usage.json")
+            witness = capture["map"]
             require(witness["origin"] == "live read-only usage panel", "Not a live usage panel")
             require(witness["can_author_engine"] == (profile == "full"), "Changed Engine rights")
-            detail = read(output / "window.usage-detail.json")
-            require(detail["origin"] == "actual expanded audio usage body", "Missing actual expanded detail")
             audio_ids = ("audio.playback", "audio.wav")
             audio = next(r for r in witness["rows"] if r["provider"]["id"] in audio_ids)
+            verify_detail(capture, audio)
             requests = row["report"]["discovery"]["requests"]
             wanted = any(r["id"] in audio_ids for r in requests)
             require(wanted == (name == "arpg"), "Wrong real game audio request")
