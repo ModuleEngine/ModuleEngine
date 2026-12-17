@@ -63,8 +63,8 @@ and a participating helper library is not an executable graph node.
 Team. It uses the same cached source inventory as Overview without granting
 Engine access. Expand a capability to see its direct consumers, their authored
 participation and the consequence of losing the declared dependency. The same
-explanation appears in Overview details. Refresh updates the current document.
-pending refresh is explicitly marked. Reading the map never changes the project,
+explanation appears in Overview details. Refresh updates the map from the current document.
+Pending refresh is explicitly marked. Reading the map never changes the project,
 schedule, history, permissions or active Play copy.
 
 Host contribution service edges come from their actual `service_requests`
