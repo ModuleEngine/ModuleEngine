@@ -57,6 +57,30 @@ usage/request relationships, **not execution, compilation or readiness**. For
 example, an installed audio implementation does not certify an output device,
 and a participating helper library is not an executable graph node.
 
+## Capability usage (V0.5.1)
+
+**Project Settings → Capability usage (read-only)** is available in Full and
+Team. It uses the same cached source inventory as Overview without granting
+Engine access. Expand a capability to see its direct consumers, their authored
+participation and the consequence of losing the declared dependency. The same
+explanation appears in Overview details. Refresh updates the current document;
+pending refresh is explicitly marked. Reading the map never changes the project,
+schedule, history, permissions or active Play copy.
+
+Host contribution service edges come from their actual `service_requests`
+callbacks for this project. Player preferences show their own storage request.
+Audio lists the authored `Sound.cue` resources when audio is requested. Input
+remains owned by the installed gameplay implementation; this map does not add a
+key-binding editor or claim audio-device readiness. An installed service in a
+project without a request is distinct from a requested one.
+
+Required modules, services and libraries are distinguished from ordering and
+“activated by any” alternatives. The latter do not assert that losing a single
+alternative breaks a consumer. Unknown participation and inspection diagnostics
+remain visible. No declared consumer is not proof that removal is safe: this is
+a direct source relationship map, not a transitive removal validator, runtime
+trace or capability-removal command. Engine changes remain Full-only.
+
 ## Alternatives
 
 Choose **Alternatives** to see replacements for the working configuration.
