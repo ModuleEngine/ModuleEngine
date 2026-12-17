@@ -94,7 +94,7 @@
     "crates/editor/src/editor_benchmark.rs": "4d2471b6691556b936b841f7da2f995d20438fe8b02d4118f17a9999279e9b2d",
     "crates/editor/src/editor_ui.rs": "3b1a918c5945a20b702919e915bb3b1db24134a44076e4a344374a99d4e675a9",
     "crates/editor/src/editor_workflow.rs": "7e4713c7be8b411355ac4c0d0fcf552aae573f6b9b35dfa382a20d9b8aa6b9f9",
-    "crates/editor/src/engine_overview.rs": "916a0bc5a54404ecf3cac565bbee9e497326978a2553e8c3434c1df1303c9b99",
+    "crates/editor/src/engine_overview.rs": "0bcfbf7628561d98cc52717e90f294704a7886bcc53ac6b6542af776ee3af633",
     "crates/editor/src/engine_profile_verification.rs": "80e0385dfa9ef7f9777ffa4bcc671734c5d8f80c76776e9d39003d9fca409749",
     "crates/editor/src/engine_profiles.rs": "62532fe8de9972110ccdba43123ba717a565921ee67774af356d5b53f9584733",
     "crates/editor/src/g1_verification.rs": "b50c00d9cb8c8d4f1f392df300177938184842f0d533e40e72983e4f0a068374",
@@ -282,7 +282,7 @@
     "crates/player/examples/stock_controller_replay.rs": "c019dbf421cd10dac783b9c74a4454d1463ec1f2e10d9482361f10158a36ca25",
     "crates/player/src/benchmark_reference.rs": "53c360b28793ba30e98257b9774ff6018cb3727b3a03a1876d2458a3e9a3041f",
     "crates/player/src/benchmark_replay.rs": "41095f9e1965cf2552fec234f89b2762cd7224e3453a04e095ff7732cdf1d3fc",
-    "crates/player/src/capabilities.rs": "ed0eff2a8d8ca29d10ef2c6b2d737fcde25a1770d7bf7175883850d5c3274681",
+    "crates/player/src/capabilities.rs": "d13576fca532a6900ed12220bb4d08a1754e1123b8fc2356aa9423bb3e31a6fc",
     "crates/player/src/composition.rs": "ad3719470f2432fddd8b01e75eaa96b42ed8da702b8c67eb20a3fe4002474241",
     "crates/player/src/gpu_presentation.rs": "53003aced2d8e9b9ea03ab994b58e65cb481b05d37589edea3aafcdae55fb181",
     "crates/player/src/image_trace.rs": "5faf50874e22d5fc37667f84a5b7fecdbcbe7a04c7c4ff3ac7cb23b43da42e31",
@@ -482,7 +482,7 @@
     "scripts/test_v050_practical.py": "70a550f2af3c98b7c66e3e4e2768c01537d4971aa1a381c90cb646721af60826",
     "scripts/test_v050_workflow_followup.py": "ab673b0f6862192584d88f800cca2bbab5e1b7d7b742b721e31a6ed456967e40",
     "scripts/verification.json": "e6d2c4b1c2d4f7fd08ce7efeb6f9cb4492d123d2feef1a02c2cb58d9b4401778",
-    "scripts/queue/v051_usage.py": "0421edc2141b882aef94d53013f604a47bd6f0ad85674eb134d78c250804998d"
+    "scripts/queue/v051_usage.py": "5bbea32eba73d109885438cd459fdcc11931456286813cb4b8d7977b15da84aa"
   },
   "module_sources": {
     "clock.time": [
@@ -16378,6 +16378,6 @@
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
     "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
-    "scripts/queue/v051_usage.py": "0421edc2141b882aef94d53013f604a47bd6f0ad85674eb134d78c250804998d"
+    "scripts/queue/v051_usage.py": "5bbea32eba73d109885438cd459fdcc11931456286813cb4b8d7977b15da84aa"
   }
 }

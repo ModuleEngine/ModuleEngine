@@ -611,12 +611,29 @@ mod tests {
                 })
                 .map(|c| c.id.clone())
                 .collect();
-            let actual: BTreeSet<_> =
-                capability_consumers(&inventory, find(&inventory, "audio.wav"))
-                    .into_iter()
-                    .filter(|(_, kind)| *kind == CapabilityDependencyKind::Service)
-                    .map(|(c, _)| c.id.clone())
-                    .collect();
+            let audio = inventory
+                .records
+                .iter()
+                .find(|record| {
+                    record.metadata.kind == CapabilityKind::Service
+                        && services.canonical_id(&record.id)
+                            == module_engine_host_services::AUDIO_SERVICE_ID
+                })
+                .expect("Installed audio factory must remain discoverable without a request");
+            assert_eq!(
+                audio.id,
+                if expected.is_empty() {
+                    "audio.playback"
+                } else {
+                    "audio.wav"
+                }
+            );
+            assert_eq!(audio.participation.value, Some(!expected.is_empty()));
+            let actual: BTreeSet<_> = capability_consumers(&inventory, audio)
+                .into_iter()
+                .filter(|(_, kind)| *kind == CapabilityDependencyKind::Service)
+                .map(|(c, _)| c.id.clone())
+                .collect();
             assert_eq!(actual, expected);
             assert_eq!(serde_json::to_vec(&document).unwrap(), before);
         }

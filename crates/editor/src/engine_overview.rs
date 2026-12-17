@@ -228,7 +228,7 @@ impl Editor {
                 ))
                 .default_open(
                     cfg!(feature = "verification")
-                        && provider.id == "audio.wav"
+                        && matches!(provider.id.as_str(), "audio.wav" | "audio.playback")
                         && std::env::var_os("MODULE_ENGINE_V051_USAGE").is_some(),
                 )
                 .show(ui, |ui| {
@@ -239,7 +239,7 @@ impl Editor {
     }
 
     fn usage_audio_cues(&self, ui: &mut egui::Ui, record: &CapabilityRecord) {
-        if record.id == "audio.wav"
+        if matches!(record.id.as_str(), "audio.wav" | "audio.playback")
             && record.participation.value == Some(true)
             && let Some(game) = &self.document.game
         {
