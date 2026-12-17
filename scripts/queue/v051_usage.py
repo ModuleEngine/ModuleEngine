@@ -55,10 +55,12 @@ def main():
             witness = read(output / "window.usage.json")
             require(witness["origin"] == "live read-only usage panel", "Not a live usage panel")
             require(witness["can_author_engine"] == (profile == "full"), "Changed Engine rights")
-            audio = next(r for r in witness["rows"] if r["provider"]["id"] == "audio.wav")
+            audio_ids = ("audio.playback", "audio.wav")
+            audio = next(r for r in witness["rows"] if r["provider"]["id"] in audio_ids)
             requests = row["report"]["discovery"]["requests"]
-            wanted = any(r["id"] == "audio.wav" for r in requests)
+            wanted = any(r["id"] in audio_ids for r in requests)
             require(wanted == (name == "arpg"), "Wrong real game audio request")
+            require(audio["provider"]["id"] == ("audio.wav" if wanted else "audio.playback"), "Lost requested alias or unrequested canonical factory")
             require(bool(audio["consumers"]) == wanted, "Usage map differs from actual requests")
             require(not witness["diagnostics"], "Usage inventory has unresolved diagnostics")
             service_rows = [r for r in witness["rows"] if r["provider"]["metadata"]["kind"] == "service"]
