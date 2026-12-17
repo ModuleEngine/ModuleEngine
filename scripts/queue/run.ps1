@@ -291,7 +291,13 @@ try {
         }
         # QueueJob has drained all children. Retire only a completed check's
         # private Cargo output, before releasing the heavy slot or publishing.
-        $report.storage.cleanup = @{ state = 'preserved' }
+        $preserveReason = if ($request.keep_build) { 'dependent-step-keep-build' }
+            elseif ($request.check -like '*-prepare') { 'preparation-route' }
+            elseif ($report.status -ne 'passed' -or $report.detail) { 'unsuccessful-check' }
+            elseif (!$report.storage.inventory_complete) { 'incomplete-inventory' }
+            elseif (!$ownsMutex) { 'no-heavy-slot-ownership' }
+            else { 'no-build-directories' }
+        $report.storage.cleanup = @{ state = 'preserved'; reason = $preserveReason }
         if ($ownsMutex -and $report.status -eq 'passed' -and !$report.detail -and
             !$request.keep_build -and $request.check -notlike '*-prepare' -and
             $report.storage.build_directories.Count) {

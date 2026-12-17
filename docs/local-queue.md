@@ -227,6 +227,57 @@ binds each ID to its original request.
 
 ## Build storage and acceptance
 
+### Short eligibility control before a long experiment
+
+The opt-in `scripts/queue/experiment_gate.py <plan.json> <new-evidence-directory>`
+runs inside an already pinned queue route. It does not change existing routes,
+acceptance thresholds or the active release. Before a long series, the author
+declares the question, control, expected observation, stop condition and decision
+for each outcome. The short command must exercise the branch relevant to that
+question on the **same executable and input files** as the long command.
+
+The JSON plan uses `schema: 1`; nonempty `question`, `control`, `stop_condition`,
+`decision` and `queue_release`; absolute `executable` with `executable_sha256`;
+`inputs` and `tools` maps from absolute filenames to SHA-256; `expected` exact
+observation fields; positive numeric `stimulus_minimum` fields; `storage` entries
+with existing `path` and incremental `required_bytes`; an emergency `reserve_bytes`;
+`common_args`, `duration_option`, `output_option`, increasing integer
+`short_duration`/`long_duration`, `duration_unit`, and
+`short_timeout_seconds`/`long_timeout_seconds`. Include the installed queue's
+`run.ps1`, `checks.json` and the route's observation adapter in `tools`. Put scene
+and recorded input files in `inputs`. Arguments are lists, never shell commands.
+Both commands use the same common arguments. Only the declared duration and
+output option values differ. The command writes one JSON object at that fresh
+output path. For example `expected: {"mode": "Hi-Z"}` and
+`stimulus_minimum: {"excluded": 1}` are suitable only when rejection is the
+question; they are not new product thresholds. The route remains responsible for
+proving that its observation describes the actual executed scene and interval.
+
+The gate hashes the executable, inputs and tools before and after the control
+and long command, records actual filesystem free space, both commands, deadlines,
+original stdout/stderr and observation bytes in a fresh evidence directory.
+The queue release must be an absolute directory whose `run.ps1` and `checks.json`
+are in the pinned tools. Exact expected fields distinguish booleans from numbers.
+Storage paths are resolved before checking the actual volume; allocations on one
+volume are summed and its emergency reserve is counted once. Windows
+scratch/evidence paths must remain on E. Queue JobProcess owns all child
+processes and supplies the outer deadline; this helper is not a standalone
+process-tree supervisor. A zero long-command exit means `completed`, not product
+acceptance. `missing-stimulus` retains a control for overhead only and stops the
+long series. `unexpected-result` requires investigation; `invalid` covers bad
+identity, missing input, insufficient space, command failure or timeout. All three
+return nonzero. Missing evidence never permits the long series. The author must
+also verify that the executable interprets the declared duration/output options
+as such and that its observation proves the expected branch.
+
+`queue-control` demonstrates positive, absent-stimulus, unexpected-result and
+negative-identity outcomes with one real Python executable performing a text
+transformation on isolated inputs, recording the actual changed values and input
+hash. It also exercises retirement on a private mock Cargo layout and
+preserves nested package/shared fixtures. Submit this demonstration with
+`-KeepBuild` for review. Its report is tool validation, **not** a game scene,
+GPU or performance result.
+
 On this Windows stand submit builds only under `E:\ModuleEngine-queue`.
 The runner sets process-local `TEMP`, `TMP` and `TMPDIR` below
 `work/<id>` and keeps the default Cargo target in the pinned snapshot.
@@ -282,6 +333,17 @@ Record actual disk delta and exceptions. Finish with
 check rejects incomplete inventories, remaining build directories and
 changed retention files. The `queue-storage` check exercises nested discovery
 and low-space refusal without filling the drive.
+
+Retirement records a reason for each unselected root: package/input/evidence,
+foreign or named root, unknown Cargo layout, or unverified Custom ownership.
+Deferred, unsuccessful and preparation jobs keep an explicit preservation reason.
+These reasons do not grant deletion permission. `check-storage.ps1` additionally
+reads every retained ZIP member, verifies its SHA-256 and mapping, the retained
+job identity, and the original request/source/log/completion proof. Missing or
+changed archived data fails closeout even when the directory is already gone.
+It prints the cleanup record before reporting remaining nested builds. After
+acceptance, apply the existing ownership/process/path checks to those exceptions;
+do not remove unresolved errors, packages, shared caches or dependent materials.
 
 The non-timing `docs-migration` and `player-help-after` routes can copy
 Editor from a completed successful run among the preceding 100 IDs. The
