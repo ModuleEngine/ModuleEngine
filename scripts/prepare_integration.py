@@ -1,8 +1,10 @@
 """Prepare a conservative integration tree without changing refs, checkout or real index."""
 import argparse
+from decimal import Decimal, DecimalException
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -60,6 +62,15 @@ def tree(root, rev):
 
 
 def load_json(data, label):
+    def finite_lossless_number(token):
+        try:
+            value = float(token)
+            if not math.isfinite(value) or Decimal(token) != Decimal(str(value)):
+                raise Refused('JSON number cannot round-trip without loss in ' + label + ': ' + token)
+            return value
+        except (ValueError, OverflowError, DecimalException) as error:
+            raise Refused('JSON number cannot round-trip without loss in ' + label + ': ' + token) from error
+
     def pairs(entries):
         value = {}
         for key, item in entries:
@@ -68,7 +79,7 @@ def load_json(data, label):
             value[key] = item
         return value
     try:
-        result = json.loads(data, object_pairs_hook=pairs,
+        result = json.loads(data, object_pairs_hook=pairs, parse_float=finite_lossless_number,
                             parse_constant=lambda value: (_ for _ in ()).throw(Refused('Nonfinite JSON: ' + label)))
     except (UnicodeError, json.JSONDecodeError) as error:
         raise Refused('Invalid JSON: ' + label) from error
@@ -90,7 +101,10 @@ def blob(root, entries, path):
 
 
 def encode(value):
-    return (json.dumps(value, ensure_ascii=False, indent=2) + '\n').encode()
+    try:
+        return (json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + '\n').encode()
+    except ValueError as error:
+        raise Refused('Cannot encode nonfinite JSON number') from error
 
 
 def reconcile(base, ours, theirs, label):

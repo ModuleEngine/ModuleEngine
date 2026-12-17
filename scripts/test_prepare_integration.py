@@ -283,6 +283,34 @@ class IntegrationTests(unittest.TestCase):
         self.assertFalse(result['ready_for_review'])
         self.assertEqual(result['integrated_pin_errors'], {'backend_files:b': 'SHA-256 mismatch'})
 
+    def test_lossy_json_numbers_refuse_before_tree_preparation(self):
+        for token in ('1e400', '-1e400', '1e-400', '-1e-400', '1e-324',
+                      '1.0000000000000001', '9007199254740993.0', '0.10000000000000001'):
+            with self.subTest(token=token):
+                self.checkout_base()
+                ours = self.branch('a', b'ours\n', 'ours')
+                raw = (self.root / MANIFEST).read_bytes().replace(
+                    b'"schema_version": 1,', b'"schema_version": 1, "number": ' + token.encode() + b',')
+                self.write(MANIFEST, raw)
+                ours = self.commit()
+                self.checkout_base()
+                theirs = self.branch('b', b'theirs\n', 'theirs')
+                with self.assertRaisesRegex(Refused, 'cannot round-trip without loss'):
+                    self.run_prepare(ours, theirs)
+                self.assertFalse((Path(self.tmp.name) / 'result').exists())
+
+    def test_representable_numbers_roundtrip_exact_decimal_value(self):
+        from decimal import Decimal
+        from prepare_integration import load_json
+        for token in ('0.1', '1.25', '1e30', '1e-300', '-0.0', '9007199254740993'):
+            with self.subTest(token=token):
+                decoded = load_json(('{"number":' + token + '}').encode(), 'numeric fixture')
+                output = json.loads(encode(decoded), parse_float=Decimal, parse_int=Decimal)
+                self.assertEqual(output['number'], Decimal(token))
+        for value in (float('inf'), float('-inf'), float('nan')):
+            with self.assertRaisesRegex(Refused, 'Cannot encode nonfinite'):
+                encode({'nested': [value]})
+
     def test_historical_requires_existing_expected_tree(self):
         ours, theirs = self.independent()
         with self.assertRaisesRegex(Refused, 'requires an existing expected'):
