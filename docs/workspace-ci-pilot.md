@@ -35,7 +35,11 @@ checks do not replace a full final-tree check. Current CI, native, packaging,
 release, Clippy and feature matrices remain required and outside this pilot's
 comparison of workspace execution.
 
-Results, failures, omissions and remaining uncertainty are added after execution.
+The [measuring workflow](../.github/workflows/workspace-pilot.yml) fixes the
+historical sources and executor scopes. [PR 186](https://github.com/ModuleEngine/ModuleEngine/pull/186)
+and its [measurement run](https://github.com/ModuleEngine/ModuleEngine/actions/runs/50166424397)
+record numerical results, failures, omissions, reproducibility and the scope
+decision. This contract defines evidence admission, independently of the result.
 No deployment of a replacement CI design is authorized by this experiment.
 
 Recalculate downloaded artifacts with
