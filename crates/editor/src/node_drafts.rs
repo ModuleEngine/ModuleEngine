@@ -14,6 +14,10 @@ struct Draft {
     pending: bool,
 }
 impl NodeDrafts {
+    #[cfg(feature = "verification")]
+    pub(super) fn diagnostic_snapshot(&self) -> Value {
+        serde_json::json!(self.entries.iter().filter(|(_,d)|d.pending).map(|(key,d)|serde_json::json!({"key":key,"module":d.module,"base":d.base,"text":d.text})).collect::<Vec<_>>())
+    }
     pub fn has_pending(&self) -> bool {
         self.entries.values().any(|draft| draft.pending)
     }
