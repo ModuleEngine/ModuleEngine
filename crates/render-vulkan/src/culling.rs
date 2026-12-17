@@ -3,13 +3,16 @@ use super::{
     transition,
 };
 use crate::shader_library::{
-    CLASSIFY, COMPACT, OCCLUSION, REDUCE_DEPTH, REDUCE_MIP, SCAN, SEED_DEPTH, Shader,
+    CLASSIFY, COMPACT, ESTIMATE_SEEDS, OCCLUSION, REDUCE_DEPTH, REDUCE_MIP, SCAN, SEED_DEPTH,
+    SELECT_SEEDS, Shader,
 };
 use ash::vk;
 use std::{ffi::CString, path::Path, sync::Arc};
 
 const GROUP: u32 = 128;
-const COUNT_BYTES: u64 = 12;
+const COUNT_BYTES: u64 = 28;
+const SEED_TILE_COUNT: u32 = 16 * 16;
+const SEED_TILE_BYTES: u32 = SEED_TILE_COUNT * 12;
 const MAX_FRUSTUM_GROUPS: u32 = 65_535; // Required Vulkan minimum for X dispatches.
 const STORAGE: vk::DescriptorType = vk::DescriptorType::STORAGE_BUFFER;
 const SAMPLED: vk::DescriptorType = vk::DescriptorType::SAMPLED_IMAGE;
@@ -32,6 +35,9 @@ pub struct CullingStats {
     pub frustum_candidates: u32,
     pub occluders: u32,
     pub visible: u32,
+    /// Exact submitted mesh indices (not covered samples), diagnostic only.
+    pub seed_indices: u64,
+    pub visible_indices: u64,
 }
 
 pub(super) struct Layout {
@@ -252,6 +258,8 @@ pub(super) struct Pipelines {
 }
 
 struct HiZPipelines {
+    estimate: vk::Pipeline,
+    select: vk::Pipeline,
     test: vk::Pipeline,
     reduction: Layout,
     reduce_depth: vk::Pipeline,
@@ -277,6 +285,8 @@ impl Pipelines {
             let mut seed_layout = Layout::new(device, &[(1, STORAGE), (3, STORAGE)], VERTEX, 128)?;
             let seed = seed_layout.depth(root)?;
             Some(HiZPipelines {
+                estimate: layout.compute(root, ESTIMATE_SEEDS)?,
+                select: layout.compute(root, SELECT_SEEDS)?,
                 test,
                 reduction,
                 reduce_depth,
@@ -314,7 +324,12 @@ impl Scratch {
     }
 
     fn size(capacity: u32, with_bounds: bool) -> u64 {
-        u64::from(Self::offsets(capacity)[3] + if with_bounds { 20 * capacity } else { 0 })
+        u64::from(Self::offsets(capacity)[3])
+            + if with_bounds {
+                24 * u64::from(capacity) + u64::from(SEED_TILE_BYTES)
+            } else {
+                0
+            }
     }
 }
 
@@ -546,13 +561,39 @@ impl Frame {
         push[16..20].copy_from_slice(&counts);
         push[20..24].copy_from_slice(&offsets);
         push[24..26].copy_from_slice(&size);
+        let tiles = offsets[3] + 24 * self.scratch.capacity;
+        push[26] = tiles;
+        push[27] = u32::from(self.counters.is_some());
         let compute_push = push.first_chunk::<28>().unwrap().map(u32::to_ne_bytes);
 
         // SAFETY: This slot completed its previous submission. Scratch
-        // holds the three counters and all invocations fit its capacity.
+        // holds the counters and all invocations fit its capacity.
         // Descriptor sets, buffers and pipelines are owned by this flight.
         unsafe {
             device.cmd_fill_buffer(command, work.buffer, 0, COUNT_BYTES, 0);
+            if self.pyramid.is_some() {
+                device.cmd_fill_buffer(
+                    command,
+                    work.buffer,
+                    u64::from(tiles),
+                    u64::from(SEED_TILE_COUNT * 4),
+                    f32::INFINITY.to_bits(),
+                );
+                device.cmd_fill_buffer(
+                    command,
+                    work.buffer,
+                    u64::from(tiles + SEED_TILE_COUNT * 4),
+                    u64::from(SEED_TILE_COUNT * 4),
+                    0,
+                );
+                device.cmd_fill_buffer(
+                    command,
+                    work.buffer,
+                    u64::from(tiles + SEED_TILE_COUNT * 8),
+                    u64::from(SEED_TILE_COUNT * 4),
+                    u32::MAX,
+                );
+            }
             barrier(
                 device,
                 command,
@@ -574,6 +615,10 @@ impl Frame {
             dispatch(device, command, pipelines.classify, [groups, 1]);
             if let Some(pyramid) = &mut self.pyramid {
                 let hiz = pipelines.hiz.as_ref().expect("Hi-Z pipelines");
+                compute_barrier(device, command);
+                dispatch(device, command, hiz.estimate, [groups, 1]);
+                compute_barrier(device, command);
+                dispatch(device, command, hiz.select, [groups, 1]);
                 barrier(
                     device,
                     command,
@@ -690,16 +735,26 @@ impl Frame {
                     std::ptr::copy_nonoverlapping(mapped, data.as_mut_ptr(), data.len());
                 })?;
         }
-        let [visible, occluders, frustum_candidates] = data
+        let [
+            visible,
+            occluders,
+            frustum_candidates,
+            seed_low,
+            seed_high,
+            visible_low,
+            visible_high,
+        ] = data
             .as_chunks::<4>()
             .0
-            .first_chunk::<3>()
+            .first_chunk::<7>()
             .unwrap()
             .map(u32::from_ne_bytes);
         Ok(Some(CullingStats {
             frustum_candidates,
             occluders,
             visible,
+            seed_indices: u64::from(seed_low) | (u64::from(seed_high) << 32),
+            visible_indices: u64::from(visible_low) | (u64::from(visible_high) << 32),
         }))
     }
 }
