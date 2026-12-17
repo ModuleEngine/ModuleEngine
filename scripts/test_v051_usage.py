@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -10,6 +11,28 @@ import v051_usage as usage
 
 
 class OperationEvidenceTests(unittest.TestCase):
+    def test_full_and_team_shader_inventory_roles_and_conflicting_duplicates(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            full, team = Path(temporary) / "full", Path(temporary) / "team"
+            key = "assets/gpu/fixture.hlsl"
+            shader = b"fixture shader input"
+            expected = hashlib.sha256(shader).hexdigest()
+            for root in (full, team):
+                (root / "assets/gpu").mkdir(parents=True)
+                (root / key).write_bytes(shader)
+            (full / "ModuleEngine.exe").write_bytes(b"fixture-executable-identity")
+            usage.write(full / ".module-engine-package.json", {"files": {key: expected}, "backend_files": {}})
+            usage.write(team / ".module-engine-package.json", {"files": {}, "backend_files": {key: expected}})
+            self.assertEqual(usage.shader_reference_before(full, full)["inputs"], {key: expected})
+            self.assertEqual(usage.shader_reference_before(full, team)["inputs"], {key: expected})
+            usage.write(team / ".module-engine-package.json", {"files": {key: expected}, "backend_files": {key: "conflicting-hash"}})
+            with self.assertRaises(RuntimeError):
+                usage.shader_reference_before(full, team)
+            usage.write(team / ".module-engine-package.json", {"files": {}, "backend_files": {key: expected}})
+            (team / key).write_bytes(shader + b"changed")
+            with self.assertRaises(RuntimeError):
+                usage.shader_reference_before(full, team)
+
     def test_shader_additions_require_exact_prior_control_key_and_bytes(self):
         key = ".work/shader-cache/v1-" + "a" * 64 + ".spv"
         check = lambda after, reference: usage.verify_operation_files({}, after, Path("."), 42, 1, 3, set(), reference)["passed"]
