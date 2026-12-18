@@ -215,7 +215,7 @@ public static class QueueJob
         }
     }
 
-    public static int? Run(string exe, string[] args, string cwd, string logPath, TimeSpan timeout)
+    public static int? Run(string exe, string[] args, string cwd, string logPath, TimeSpan timeout, long reserveBytes)
     {
         using var job = CreateJobObject(IntPtr.Zero, IntPtr.Zero);
         Require(!job.IsInvalid);
@@ -250,6 +250,7 @@ public static class QueueJob
             Require(ResumeThread(child.Thread) != uint.MaxValue);
             var elapsed = Stopwatch.StartNew();
             var nextTelemetryCheck = TimeSpan.Zero;
+            var volume = new DriveInfo(Path.GetPathRoot(cwd));
             bool timedOut = false;
             while (ActiveProcessCount(job) > 0)
             {
@@ -261,6 +262,13 @@ public static class QueueJob
                 else if (!timedOut && elapsed.Elapsed >= nextTelemetryCheck)
                 {
                     nextTelemetryCheck = elapsed.Elapsed + TimeSpan.FromSeconds(1);
+                    long available = volume.AvailableFreeSpace;
+                    if (available <= reserveBytes)
+                    {
+                        Require(TerminateJobObject(job, 1));
+                        while (ActiveProcessCount(job) > 0) Thread.Sleep(50);
+                        throw new IOException($"Insufficient space on {volume.Name} available={available} bytes, reserve={reserveBytes} bytes. Job stopped. Free space and resubmit.");
+                    }
                     if (WaitForSingleObject(child.Process, 0) == 0) StopLinkerTelemetry(job, log);
                 }
                 Thread.Sleep(50);
