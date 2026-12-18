@@ -605,10 +605,6 @@ impl Worker {
         } else {
             None
         };
-        #[cfg(target_os = "linux")]
-        let heartbeat = phase
-            .as_ref()
-            .and_then(|m| super::phase_memory::heartbeat(Arc::clone(m)));
         let mut child = super::OwnedChild::spawn(&mut command)?;
         let mut stdin = child.stdin.take().unwrap();
         let (input, requests) = mpsc::sync_channel::<Vec<u8>>(1);
@@ -626,6 +622,10 @@ impl Worker {
                     .is_err()
                 {
                     break;
+                }
+                #[cfg(target_os = "linux")]
+                if let Some(m) = &writer_phase {
+                    m.event(8, m.request());
                 }
             }
         });
@@ -688,6 +688,10 @@ impl Worker {
                 }
             }
         });
+        #[cfg(target_os = "linux")]
+        let heartbeat = phase
+            .as_ref()
+            .and_then(|m| super::phase_memory::heartbeat(Arc::clone(m)));
         Ok(Self {
             io_threads: vec![writer_owner, reader_owner],
             #[cfg(target_os = "linux")]
@@ -824,13 +828,13 @@ impl Drop for Worker {
             let (_, dummy_receiver) = mpsc::sync_channel(1);
             drop(std::mem::replace(&mut self.output, dummy_receiver));
             for owner in self.io_threads.drain(..) {
-                let _ = owner.join();
+                super::phase_memory::drain(owner);
             }
         }
         #[cfg(target_os = "linux")]
         if let Some((live, owner)) = self.heartbeat.take() {
             live.store(false, Ordering::Release);
-            let _ = owner.join();
+            super::phase_memory::drain(owner);
         }
         #[cfg(target_os = "linux")]
         if let Some(m) = &self.phase {

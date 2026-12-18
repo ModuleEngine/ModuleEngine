@@ -890,12 +890,9 @@ mod tests {
         impl Drop for PhaseScope {
             fn drop(&mut self) {
                 if self.0 {
-                    let a = crate::game_worker::finish_after_ui();
-                    let b = crate::game_worker::finish_after_ui();
-                    module_engine_script::diagnostic_phase_flush();
-                    if a.and(b).is_err() {
-                        eprintln!("PHASE_OWNER_SHUTDOWN_FAILED");
-                    }
+                    module_engine_script::diagnostic_phase_close(
+                        crate::game_worker::finish_after_ui,
+                    );
                 }
             }
         }
@@ -914,12 +911,9 @@ mod tests {
         impl Drop for PhaseScope {
             fn drop(&mut self) {
                 if self.0 {
-                    let a = crate::game_worker::finish_after_ui();
-                    let b = crate::game_worker::finish_after_ui();
-                    module_engine_script::diagnostic_phase_flush();
-                    if a.and(b).is_err() {
-                        eprintln!("PHASE_OWNER_SHUTDOWN_FAILED");
-                    }
+                    module_engine_script::diagnostic_phase_close(
+                        crate::game_worker::finish_after_ui,
+                    );
                 }
             }
         }

@@ -24,6 +24,13 @@ mod persistent;
 #[allow(dead_code)]
 mod phase_memory;
 #[doc(hidden)]
+pub fn diagnostic_phase_close(barrier: fn() -> Result<(), String>) {
+    #[cfg(target_os = "linux")]
+    phase_memory::finish_case(barrier);
+    #[cfg(not(target_os = "linux"))]
+    let _ = barrier;
+}
+#[doc(hidden)]
 pub fn diagnostic_phase_flush() {
     #[cfg(target_os = "linux")]
     phase_memory::flush();
@@ -1307,9 +1314,12 @@ fn read_packet() -> Result<Option<serde_json::Value>, Box<dyn std::error::Error>
 }}
 
 fn write_packet(mut pipe: &std::fs::File, packet: &serde_json::Value) -> Result<(), Box<dyn std::error::Error>> {{
+    phase_event(42);
     let mut output = serde_json::to_vec(packet)?;
+    phase_event(43);
     if output.len() > MAX_PACKET {{ return Err("output too large".into()); }}
     output.push(b'\n');
+    phase_event(40);
     pipe.write_all(&output)?;
     Ok(())
 }}
@@ -1359,6 +1369,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {{
         phase_event(12);
         if context.commands.len() > 4096 || context.emitted_events.len() > 4096 || context.setting_requests.len() > 128 {{ return Err("too many commands/events/settings".into()); }}
         module_engine_core::validate_script_ui(&context.script_ui)?;
+        phase_event(44);
         let packet = match serde_json::to_value(context.commands) {{
             Ok(commands) => {{
                 let mut packet = serde_json::json!({{"request_id":request_id,"sdk":SdkIdentity::current(),"setting_requests":context.setting_requests,"script_ui":context.script_ui,"speed":speed,"state":context.state,"events":context.emitted_events}});
@@ -1367,7 +1378,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {{
             }}
             Err(error) => serde_json::json!({{"request_id":request_id,"sdk":SdkIdentity::current(),"error":error.to_string()}}),
         }};
-        phase_event(40);
+        phase_event(45);
         write_packet(&response, &packet)?;
         phase_event(41);
     }}
