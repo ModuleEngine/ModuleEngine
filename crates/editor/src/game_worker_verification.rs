@@ -704,6 +704,29 @@ fn fault_latch(backend: &Path, compile: &Path, output: &Path) -> Result<Value, S
         |snapshot| snapshot.fault.is_some(),
     )?;
     ensure(worker.is_alive(), "Custom failure killed the actor")?;
+    // The actual 240ms worker fault is already latched in this epoch. No further
+    // acknowledgement can arrive until an explicit restart; preserve its reason.
+    let diagnostic_started = Instant::now();
+    let progress_error = wait_snapshot_policy(
+        &mut worker,
+        &mut timings,
+        "faulted acknowledgement regression",
+        Some(failed.epoch),
+        |snapshot| snapshot.input_ack > failed.input_ack,
+    )
+    .expect_err("Latched fault unexpectedly acknowledged further input");
+    ensure(
+        diagnostic_started.elapsed() < WAIT,
+        "Latched progress diagnostic consumed the outer wait",
+    )?;
+    ensure(
+        progress_error.contains("terminal fault prevents input progress")
+            && progress_error.contains("input_ack=")
+            && progress_error.contains("fault=")
+            && progress_error.contains(failed.fault.as_deref().unwrap()),
+        format!("Progress diagnostic lost original fault/context: {progress_error}"),
+    )?;
+
     ensure(
         failed
             .frame
@@ -746,7 +769,7 @@ fn fault_latch(backend: &Path, compile: &Path, output: &Path) -> Result<Value, S
         "Faulted actor Restart failed",
     )?;
     command(&worker, WorkerCommand::SetPlaying(true), &mut timings)?;
-    let retried = wait_snapshot_policy(
+    let retried = wait_snapshot(
         &mut worker,
         &mut timings,
         "explicit Restart retries fault",
