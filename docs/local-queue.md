@@ -225,13 +225,151 @@ request for an interrupted job so the old number and evidence remain available.
 Avoid **pueue restart**, **reset** and **clean** on this queue; the wrapper
 binds each ID to its original request.
 
-Keep result directories and the exact executables or packages referenced by
-accepted evidence. Build intermediates live in the queue-owned snapshot,
-including its Cargo target directory. After acceptance, save and hash required
-artifacts outside the snapshot, ensure its processes have finished, verify the
-exact registered path against the report and remove only that snapshot through
-**git worktree remove** from its owning repository. An unfinished job still
-needs its registered checkout. Preserve failure material needed for diagnosis.
+## Build storage and acceptance
+
+### Short eligibility control before a long experiment
+
+The opt-in `scripts/queue/experiment_gate.py <plan.json> <new-evidence-directory>`
+runs inside an already pinned queue route. It does not change existing routes,
+acceptance thresholds or the active release. Before a long series, the author
+declares the question, control, expected observation, stop condition and decision
+for each outcome. The short command must exercise the branch relevant to that
+question on the **same executable and input files** as the long command.
+
+The JSON plan uses `schema: 1`; nonempty `question`, `control`, `stop_condition`,
+`decision` and `queue_release`; absolute `executable` with `executable_sha256`;
+`inputs` and `tools` maps from absolute filenames to SHA-256; `expected` exact
+observation fields; positive numeric `stimulus_minimum` fields; `storage` entries
+with existing `path` and incremental `required_bytes`; an emergency `reserve_bytes`;
+`common_args`, `duration_option`, `output_option`, increasing integer
+`short_duration`/`long_duration`, `duration_unit`, and
+`short_timeout_seconds`/`long_timeout_seconds`. Include the installed queue's
+`run.ps1`, `checks.json` and the route's observation adapter in `tools`. Put scene
+and recorded input files in `inputs`. Arguments are lists, never shell commands.
+Both commands use the same common arguments. Only the declared duration and
+output option values differ. The command writes one JSON object at that fresh
+output path. For example `expected: {"mode": "Hi-Z"}` and
+`stimulus_minimum: {"excluded": 1}` are suitable only when rejection is the
+question; they are not new product thresholds. The route remains responsible for
+proving that its observation describes the actual executed scene and interval.
+
+The gate hashes the executable, inputs and tools before and after the control
+and long command, records actual filesystem free space, both commands, deadlines,
+original stdout/stderr and observation bytes in a fresh evidence directory.
+The queue release must be an absolute directory whose `run.ps1` and `checks.json`
+are in the pinned tools. Exact expected fields distinguish booleans from numbers.
+Storage paths are resolved before checking the actual volume; allocations on one
+volume are summed and its emergency reserve is counted once. Windows
+scratch/evidence paths must remain on E. Queue JobProcess owns all child
+processes and supplies the outer deadline; this helper is not a standalone
+process-tree supervisor. A zero long-command exit means `completed`, not product
+acceptance. `missing-stimulus` retains a control for overhead only and stops the
+long series. `unexpected-result` requires investigation; `invalid` covers bad
+identity, missing input, insufficient space, command failure or timeout. All three
+return nonzero. Missing evidence never permits the long series. The author must
+also verify that the executable interprets the declared duration/output options
+as such and that its observation proves the expected branch.
+
+`queue-control` demonstrates positive, absent-stimulus, unexpected-result and
+negative-identity outcomes with one real Python executable performing a text
+transformation on isolated inputs, recording the actual changed values and input
+hash. It also exercises retirement on a private mock Cargo layout and
+preserves nested package/shared fixtures. Submit this demonstration with
+`-KeepBuild` for review. Its report is tool validation, **not** a game scene,
+GPU or performance result.
+
+The route additionally copies the committed modular-animation split scene by
+Git bytes and counts its actual glTF mesh nodes using `scene_inventory_control.py`.
+The unmodified copy permits the long inventory; a derived copy with mesh
+components removed stops with `missing-stimulus`. This validates only a static
+content prerequisite, not live animation or rendering. For the next experiment,
+the route author writes an observation adapter for the required runtime branch,
+pins that adapter, scene, recorded inputs and installed queue files in a plan,
+reviews the common arguments and outcomes, then calls the gate as a route step
+before the long command. Run `queue-control` first when validating a new gate
+release. Do not reuse the static inventory as proof of a runtime branch.
+Expected JSON comparison is recursively type-strict, including arrays and objects.
+The long phase must also write its requested JSON object; zero exit with missing
+or malformed output is `invalid`.
+
+On this Windows stand submit builds only under `E:\ModuleEngine-queue`.
+The runner sets process-local `TEMP`, `TMP` and `TMPDIR` below
+`work/<id>` and keeps the default Cargo target in the pinned snapshot.
+Custom routes use `MODULE_ENGINE_QUEUE_WORK` for private build trees.
+Keep explicit temporal replay work and target paths under the queue's
+`work` directory on E. Numeric subdirectories belong to their respective
+jobs. Use fresh motion targets and a dedicated named directory for capture
+across build and resume requests. Update old machine-specific fixtures before
+use. The runner refuses migrated scripts in snapshots predating these controls.
+Read-only inputs can stay at their original paths. Leave shared caches,
+the user profile and existing releases intact.
+
+The wrapper checks space before submission, at startup and before each
+step. The running job also checks once a second. The emergency reserve
+is 2 GiB, in addition to any stricter preflight required by a route.
+At the reserve the wrapper refuses the request or stops the affected
+job tree and reports `insufficient-space` in its log and result.
+Tell the owner the task ID, drive, available space and required reserve.
+After space is restored, submit a fresh ID. Never redirect builds to C.
+
+There is no aggregate storage quota or per-chat quota. On successful heavy
+checks the runner drains the job, checks the source again and collects
+artifacts before automatically retiring private Cargo output. The runner
+saves the completed check, original log and source record outside the build
+and verifies the retained files before removal. It keeps one compressed
+copy per SHA-256 per job in `results/<id>/retained-builds.zip`.
+`retained-builds.json` maps the original paths to these members. Cargo
+dependency rlib/rmeta files with hashed names and incremental compiler
+caches are disposable. The final report records actual free-space change
+during retirement, which can include concurrent disk activity.
+
+Only the current job's recognized Cargo trees under its snapshot and
+numeric work directory qualify. A snapshot target containing only Custom
+workers qualifies after checking the Cargo layout and each SDK v3 namespace
+against its full key, ownership marker and recorded target path. A mismatch
+preserves the tree for review. Results, named replay roots, shared caches
+and packaged deliveries need separate review. Use `submit.ps1 -KeepBuild`
+when another step needs the original layout or an investigation must keep
+the entire build. Preparation routes ending in `-prepare` and unsuccessful
+checks always retain their build. A check may pass while cleanup needs
+review. Inspect `report.json` → `storage.cleanup`, `inventory_complete`
+and `build_directories` for **every** ID, including retries. The inventory
+covers the snapshot, private work area, artifacts and declared replay roots.
+
+At handoff or acceptance clear remaining disposable builds including nested
+`.work/player-native-target` once safe. Confirm process exit, ownership and
+exact paths. Save and verify binaries, packages, logs, reports and their
+dependencies outside those paths. Preserve unresolved failures, shared
+caches, source inputs and other jobs. Use **git worktree remove** from the
+owning repository for a registered snapshot once it is no longer needed.
+Record actual disk delta and exceptions. Finish with
+`& "$queue/check-storage.ps1" -Id $id` using the same release. This read-only
+check rejects incomplete inventories, remaining build directories and
+changed retention files. The `queue-storage` check exercises nested discovery
+and low-space refusal without filling the drive.
+
+Retirement records a reason for each unselected root: package/input/evidence,
+foreign or named root, unknown Cargo layout, or unverified Custom ownership.
+Deferred, unsuccessful and preparation jobs keep an explicit preservation reason.
+These reasons do not grant deletion permission. `check-storage.ps1` additionally
+reads every retained ZIP member, verifies its SHA-256 and mapping, the retained
+job identity, and the original request/source/log/completion proof. Missing or
+changed archived data fails closeout even when the directory is already gone.
+It prints the cleanup record before reporting remaining nested builds. After
+acceptance, apply the existing ownership/process/path checks to those exceptions;
+do not remove unresolved errors, packages, shared caches or dependent materials.
+
+The non-timing `docs-migration` and `player-help-after` routes can copy
+Editor from a completed successful run among the preceding 100 IDs. The
+commit, source digest, Cargo.lock, command, compiler and Cargo versions,
+detected configuration, build settings and DXC hash must match. The runner
+pins the build record in the report. Verify both that record and the
+binary by SHA-256 and verify the copy again before execution. Missing
+evidence or a mismatch triggers a fresh build. Neither cold builds nor
+timing checks use this shortcut. The `queue-reuse` probe separately compares
+one locked registry dependency in two private targets, including a tamper
+control. It does not enable a shared writable target or cross-job dependency
+reuse.
 
 For `r52-lighting`, `r53-shadows`, `r55-temporal`, `mf06-renderer-baseline`, `mf59-renderer-ab` and `mf51-renderer-ab`, populate
 `fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea`

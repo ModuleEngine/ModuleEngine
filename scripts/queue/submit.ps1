@@ -5,12 +5,19 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{40}$')][string]$Commit,
     [Parameter(Mandatory)][string]$Check,
     [ValidateSet('gpu', 'light')][string]$Group,
+    [switch]$KeepBuild,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$')][string]$Author = 'local',
     [string]$QueueRoot = 'E:\ModuleEngine-queue'
 )
 
 . "$PSScriptRoot/common.ps1"
 $QueueRoot = Get-QueueRoot $QueueRoot
+. "$PSScriptRoot/storage.ps1"
+Assert-QueueStoragePath $QueueRoot
+Assert-QueueSpace ([IO.DriveInfo]::new('E').AvailableFreeSpace)
+foreach ($folder in @('snapshots', 'requests', 'results', 'work')) {
+    Assert-QueueStoragePath (Join-Path $QueueRoot $folder)
+}
 $spec = Get-QueueCheck $Check
 if (-not $Group) { $Group = $spec.group }
 if ($Group -eq 'light' -and $spec.group -ne 'light') { throw "'$Check' requires the gpu group." }
@@ -48,6 +55,7 @@ $request = @{
     token = $token
     author = $Author
     check = $Check
+    keep_build = [bool]$KeepBuild
     group = $Group
     commit = $Commit
     submitted_head = $observed

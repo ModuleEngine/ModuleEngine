@@ -66,16 +66,55 @@ pub fn capability_inventory(
                 .systems
                 .active_game_contributions(&game.execution)
             {
-                result.extend((contribution.service_requests)(game)?);
+                let declared = (contribution.service_requests)(game)?;
+                if let Some(record) = inventory.records.iter_mut().find(|r| {
+                    r.id == contribution.id && r.metadata.kind == CapabilityKind::HostContribution
+                }) {
+                    record.dependencies.extend(declared.iter().map(|request| {
+                        CapabilityDependency {
+                            kind: CapabilityDependencyKind::Service,
+                            id: request.id.clone(),
+                        }
+                    }));
+                }
+                result.extend(declared);
             }
             match services.preferences_request(game) {
-                Ok(Some(request))
+                Ok(Some(request)) => {
+                    // Preferences have their own owner; join participation by registered ID.
+                    inventory.records.push(CapabilityRecord {
+                        id: "player.preferences".into(),
+                        metadata: CapabilityMetadata::new(
+                            "Player preferences",
+                            "Retain the explicitly configured Player preferences namespace",
+                            CapabilityOwner::Project,
+                            CapabilityKind::SourceContract,
+                            env!("CARGO_PKG_NAME"),
+                        ),
+                        version: None,
+                        installed: true,
+                        available: CapabilityFact::known(
+                            true,
+                            "Explicit player_preferences configuration",
+                        ),
+                        participation: CapabilityFact::known(
+                            true,
+                            "preferences_request returned a storage request",
+                        ),
+                        dependencies: [CapabilityDependency {
+                            kind: CapabilityDependencyKind::Service,
+                            id: request.id.clone(),
+                        }]
+                        .into(),
+                        provided_components: BTreeSet::new(),
+                        consumed_components: BTreeSet::new(),
+                    });
                     if !result
                         .iter()
-                        .any(|existing| services.canonical_id(&existing.id) == request.id) =>
-                {
-                    // Preferences have their own owner; join participation by registered ID.
-                    result.push(request);
+                        .any(|existing| services.canonical_id(&existing.id) == request.id)
+                    {
+                        result.push(request);
+                    }
                 }
                 Ok(_) => {}
                 Err(error) => inventory.diagnostics.push(error),
@@ -86,6 +125,7 @@ pub fn capability_inventory(
     let service_inventory = services.capability_inventory(&requests);
     inventory.records.extend(service_inventory.records);
     inventory.diagnostics.extend(service_inventory.diagnostics);
+    normalize_service_edges(&mut inventory, services);
     for library in crate::install::linked_libraries() {
         let consumers: BTreeSet<_> = inventory
             .records
@@ -133,11 +173,150 @@ pub fn capability_inventory(
     inventory
 }
 
+/// Preserve the request spelling in the service inventory while resolving every
+/// edge to that same displayed identity. Aliases and canonical IDs share a
+/// factory; authored documents and requests must retain their original bytes.
+fn normalize_service_edges(inventory: &mut CapabilityInventory, services: &HostServiceRegistry) {
+    let displayed: std::collections::BTreeMap<_, _> = inventory
+        .records
+        .iter()
+        .filter(|record| record.metadata.kind == CapabilityKind::Service)
+        .map(|record| {
+            (
+                services.canonical_id(&record.id).to_owned(),
+                record.id.clone(),
+            )
+        })
+        .collect();
+    for record in &mut inventory.records {
+        record.dependencies = record
+            .dependencies
+            .iter()
+            .cloned()
+            .map(|mut dependency| {
+                if dependency.kind == CapabilityDependencyKind::Service
+                    && let Some(id) = displayed.get(services.canonical_id(&dependency.id))
+                {
+                    dependency.id = id.clone();
+                }
+                dependency
+            })
+            .collect();
+    }
+}
+
+/// Direct source-declared consumers only. This is an explanation, not a removal
+/// validator: activation alternatives and ordering do not imply hard failure.
+pub fn capability_consumers<'a>(
+    inventory: &'a CapabilityInventory,
+    provider: &CapabilityRecord,
+) -> Vec<(&'a CapabilityRecord, CapabilityDependencyKind)> {
+    inventory
+        .records
+        .iter()
+        .flat_map(|consumer| {
+            consumer.dependencies.iter().filter_map(move |dependency| {
+                (dependency.id == provider.id).then_some((consumer, dependency.kind))
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use module_engine_project::EngineBlueprint;
     use std::path::Path;
+
+    #[cfg(feature = "puzzle")]
+    #[test]
+    fn service_alias_keeps_preferences_contribution_and_service_consumers() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut composition = crate::composition_at(&root).unwrap();
+        let mut services = HostServiceRegistry::new();
+        for (id, aliases, dependencies, slot) in [
+            (
+                "fixture.storage",
+                &["fixture.old-storage"][..],
+                &[][..],
+                Some("preferences.storage@1"),
+            ),
+            ("fixture.other", &[][..], &["fixture.storage"][..], None),
+        ] {
+            services
+                .register_manifest(
+                    module_engine_host_services::HostServiceManifest {
+                        id,
+                        version: "1.0.0",
+                        aliases,
+                        dependencies,
+                        slot,
+                    },
+                    CapabilityMetadata::new(
+                        id,
+                        "Fixture service",
+                        CapabilityOwner::Engine,
+                        CapabilityKind::Service,
+                        "fixture",
+                    ),
+                    CapabilityFact::known(true, "Test registration"),
+                    |_, _| unreachable!("Discovery must not instantiate a service"),
+                )
+                .unwrap();
+        }
+        composition
+            .systems
+            .register_game_contribution(GameContribution {
+                id: "fixture.consumer".into(),
+                activation_modules: ["puzzle.turn".into()].into(),
+                begin_tick: |_| Ok(()),
+                initial_camera: |_| Camera::default(),
+                follow_target: |_| None,
+                decorate_snapshot: |_, _| {},
+                script_input: |_| serde_json::Value::Null,
+                validate_event: |_| Ok(()),
+                validate_state: |_| Ok(()),
+                diagnostics: |_| serde_json::Value::Null,
+                service_requests: |_| {
+                    Ok(["fixture.old-storage", "fixture.other"]
+                        .into_iter()
+                        .map(|id| HostServiceRequest {
+                            id: id.into(),
+                            config: serde_json::json!({}),
+                            asset_references: Default::default(),
+                        })
+                        .collect())
+                },
+            })
+            .unwrap();
+        let mut game = module_engine_project_puzzle::project();
+        game.player_preferences = Some(PlayerPreferencesConfig {
+            namespace: "fixture.usage".into(),
+        });
+        let document = document(&composition, Some(game));
+        let before = serde_json::to_vec(&document).unwrap();
+        let inventory = capability_inventory(&document, &composition, &services);
+        assert!(
+            inventory.diagnostics.is_empty(),
+            "{:?}",
+            inventory.diagnostics
+        );
+        let provider = find(&inventory, "fixture.old-storage");
+        let consumers: BTreeSet<_> = capability_consumers(&inventory, provider)
+            .into_iter()
+            .map(|(c, _)| c.id.as_str())
+            .collect();
+        assert_eq!(
+            consumers,
+            ["fixture.consumer", "fixture.other", "player.preferences"].into()
+        );
+        assert_eq!(serde_json::to_vec(&document).unwrap(), before);
+        assert!(!inventory.records.iter().any(|r| r.id == "fixture.storage"));
+        // Unknown IDs and non-service relationships must not acquire an alias edge.
+        let mut unrelated = provider.clone();
+        unrelated.id = "fixture.not-installed".into();
+        assert!(capability_consumers(&inventory, &unrelated).is_empty());
+    }
 
     fn document(composition: &CompositionContext, game: Option<GameProject>) -> GraphDocument {
         let mut document = demo_document(WorldKind::Ecs);
@@ -399,5 +578,65 @@ mod tests {
                 .iter()
                 .all(|r| r.participation.value.is_none())
         );
+    }
+
+    #[cfg(all(feature = "arpg", feature = "puzzle", feature = "audio"))]
+    #[test]
+    fn usage_map_matches_real_game_service_requests_without_mutating_documents() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let composition = crate::composition_at(&root).unwrap();
+        let services = crate::service_registry_at(root.join(".work/unused-usage-map")).unwrap();
+        for game in [
+            module_engine_two_arenas::demo_project(),
+            module_engine_project_puzzle::project(),
+        ] {
+            let document = document(&composition, Some(game));
+            let before = serde_json::to_vec(&document).unwrap();
+            let inventory = capability_inventory(&document, &composition, &services);
+            assert!(
+                inventory.diagnostics.is_empty(),
+                "{:?}",
+                inventory.diagnostics
+            );
+            let game = document.game.as_ref().unwrap();
+            let expected: BTreeSet<_> = composition
+                .systems
+                .active_game_contributions(&game.execution)
+                .into_iter()
+                .filter(|c| {
+                    (c.service_requests)(game)
+                        .unwrap()
+                        .iter()
+                        .any(|r| r.id == "audio.wav")
+                })
+                .map(|c| c.id.clone())
+                .collect();
+            let audio = inventory
+                .records
+                .iter()
+                .find(|record| {
+                    record.metadata.kind == CapabilityKind::Service
+                        && services.canonical_id(&record.id)
+                            == module_engine_host_services::AUDIO_SERVICE_ID
+                })
+                .expect("Installed audio factory must remain discoverable without a request");
+            assert_eq!(
+                audio.id,
+                if expected.is_empty() {
+                    "audio.playback"
+                } else {
+                    "audio.wav"
+                }
+            );
+            assert_eq!(audio.participation.value, Some(!expected.is_empty()));
+            let actual: BTreeSet<_> = capability_consumers(&inventory, audio)
+                .into_iter()
+                .filter(|(_, kind)| *kind == CapabilityDependencyKind::Service)
+                .map(|(c, _)| c.id.clone())
+                .collect();
+            assert_eq!(actual, expected);
+            assert_eq!(serde_json::to_vec(&document).unwrap(), before);
+        }
+        assert!(!root.join(".work/unused-usage-map").exists());
     }
 }

@@ -13,7 +13,6 @@ import sys
 import time
 
 BASE = "ce36a49079d04f40f57092738a229db577fbd154"
-ROOT = Path(os.environ["LOCALAPPDATA"])/"MEG5"/"V"
 MATRIX = ("open-cancel", "recent", "hidden-open", "new", "close", "save-as",
           "apply-cancel", "apply-success", "apply-discard", "apply-failure",
           "open-failure", "write-failure", "picker-cancel")
@@ -210,16 +209,19 @@ def main():
     repo = Path.cwd()
     job = artifacts.parents[1].name
     require(job.isdigit(), "Expected queue results/<id>/artifacts/v050 destination")
-    work = ROOT/job
+    root = Path(os.environ["MODULE_ENGINE_QUEUE_WORK"])
+    # Only the pointer crosses prepare/windows jobs. Keep each build private.
+    prepared_path = root.parent / "v050-prepared.json"
+    work = root/job
     require(not work.exists(), "Owned work root already exists; do not overwrite evidence")
     work.mkdir(parents=True)
     logs = work/"logs"
     logs.mkdir()
-    require(shutil.disk_usage(ROOT).free > BUDGET+2*1024**3, "Insufficient C space for isolated 12 GiB budget and reserve")
+    require(shutil.disk_usage(root).free > BUDGET+2*1024**3, "Insufficient E: space for isolated 12 GiB budget and reserve")
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
     require(subprocess.run(["git", "merge-base", "--is-ancestor", BASE, commit],cwd=repo).returncode == 0,
             "Verification candidate does not descend from accepted main")
-    env = dict(os.environ, CARGO_TARGET_DIR=str(ROOT/"target"), CARGO_PROFILE_RELEASE_DEBUG="0",
+    env = dict(os.environ, CARGO_TARGET_DIR=str(root/"target"), CARGO_PROFILE_RELEASE_DEBUG="0",
                CARGO_INCREMENTAL="0", TEMP=str(work/"temp"), TMP=str(work/"temp"))
     (work/"temp").mkdir()
     (work/"cli-personal").mkdir()
@@ -232,9 +234,9 @@ def main():
         run(["tar.exe", "-xf", archive, "-C", full], repo, os.environ, logs/"extract.log")
         run(["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc",
              "-p", "module-engine-editor", "--features", "verification"], repo, env, logs/"build.log", 3600)
-        used = sum(p.stat().st_size for p in ROOT.rglob("*") if p.is_file())
+        used = sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
         require(used <= BUDGET, f"Owned V050 budget exceeded: {used}")
-        built = ROOT/"target/x86_64-pc-windows-msvc/release/module-engine-editor.exe"
+        built = root/"target/x86_64-pc-windows-msvc/release/module-engine-editor.exe"
         editor = full/"ModuleEngine.exe"
         shutil.copy2(built,editor)
         dxc = Path(env["MODULE_ENGINE_DXC"])
@@ -261,10 +263,10 @@ def main():
         prepare_recent_peer(full/"v050-arpg.json")
         prepare_recent_peer(team/"project.json")
         proof={"commit":commit,"root":str(work),"editor":str(editor),"editor_sha256":digest(editor),"full":str(full),"material":str(material),"team":str(team),"team_material":str(team_material),"target_bytes":used}
-        write(ROOT/"prepared.json",proof)
+        write(prepared_path,proof)
         write(artifacts/"receipt.json",proof)
         return
-    prepared=read(ROOT/"prepared.json")
+    prepared=read(prepared_path)
     require(prepared["commit"]==commit,"Prepared source does not match submitted SHA")
     editor=Path(prepared["editor"])
     require(digest(editor)==prepared["editor_sha256"],"Prepared Editor changed")

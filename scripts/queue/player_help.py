@@ -4,13 +4,13 @@ from ctypes import wintypes as w
 import json
 import os
 from pathlib import Path
-import shutil
 import struct
 import subprocess
 import sys
 import time
 
 from PIL import ImageGrab
+from verified_editor import prepare_editor
 from mf72_player_ab import digest, read, require, run, write, verified_manifest
 
 USER = ctypes.windll.user32
@@ -224,13 +224,11 @@ def main():
                          "native":play(package,output/game,game,native_env)}
         write(output/"summary.json",{"head":head,"mode":mode,"cases":cases})
         return
-    target=Path(os.environ["LOCALAPPDATA"])/"MEPlayerHelp"/mode
+    target=Path(os.environ["MODULE_ENGINE_QUEUE_WORK"])/mode/"target"
     temp=output/"temp"
     temp.mkdir()
     env=dict(os.environ,CARGO_TARGET_DIR=str(target),MODULE_ENGINE_RESOURCE_ROOT=str(source),TEMP=str(temp),TMP=str(temp))
-    editor=output/"Editor.exe"
-    run(["cargo","build","--offline","--locked","--release","--target","x86_64-pc-windows-msvc","-p","module-engine-editor"],source,env,output/"build.log",3600)
-    shutil.copy2(target/"x86_64-pc-windows-msvc/release/module-engine-editor.exe",editor)
+    editor, _, _ = prepare_editor(queue, output, env)
     result={"head":head,"mode":mode,"editor_sha256":digest(editor),"cases":{}}
     for game in ("g1","two-arenas"):
         fixture=output/"fixtures"/game/"project.json"
