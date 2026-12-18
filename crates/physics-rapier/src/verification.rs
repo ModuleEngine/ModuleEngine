@@ -269,3 +269,45 @@ pub fn typed_collider_half_extents(world: &EcsWorld, object: u64) -> Option<[f32
         .typed_component::<ColliderSpec>(object)
         .map(|collider| collider.half_extents)
 }
+
+/// Observe actual solver velocity after each attempted step without modifying it.
+/// Rejected attempts remain in this diagnostic trace; callers inspect the last
+/// accepted/retried observation rather than treating this as solver state.
+pub fn install_velocity_probe(
+    registry: &mut SystemRegistry,
+    object: u64,
+    samples: Arc<Mutex<Vec<[f32; 3]>>>,
+) -> Result<(), String> {
+    install_with(registry, move |params| {
+        Ok(Box::new(VelocityProbe {
+            inner: simulation::RapierStep::new(params)?,
+            object,
+            samples: samples.clone(),
+        }))
+    })
+}
+struct VelocityProbe {
+    inner: simulation::RapierStep,
+    object: u64,
+    samples: Arc<Mutex<Vec<[f32; 3]>>>,
+}
+impl ExecutableSystem for VelocityProbe {
+    fn accesses_module_data(&self) -> bool {
+        self.inner.accesses_module_data()
+    }
+    fn step(&mut self, ctx: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String> {
+        self.inner.step(ctx, state)?;
+        self.samples.lock().unwrap().push(
+            self.inner
+                .body_linear_velocity(self.object)
+                .ok_or("Missing observed body")?,
+        );
+        Ok(())
+    }
+    fn commit_tick(&mut self) -> Result<(), String> {
+        self.inner.commit_tick()
+    }
+    fn rollback_tick(&mut self) -> Result<(), String> {
+        self.inner.rollback_tick()
+    }
+}

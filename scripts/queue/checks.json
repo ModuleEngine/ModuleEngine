@@ -20,6 +20,14 @@
     "snapshot_artifacts": ["outputs/verification"],
     "steps": [["python", "-B", "scripts/verify.py", "--profile", "quick", "--output-root", "outputs/verification"]]
   },
+  "stabilize-merge-null": {
+    "group": "gpu",
+    "timeout_seconds": 1800,
+    "steps": [
+      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-project", "--test", "merge_report_roundtrip", "--", "--nocapture"],
+      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-project", "--lib", "merge::tests", "--", "--nocapture"]
+    ]
+  },
   "contracts": {
     "group": "gpu",
     "timeout_seconds": 5400,
@@ -371,6 +379,11 @@
       ["python", "-I", "-B", "scripts/mf_hot_path.py", "--editor", "{artifacts}/module-engine-editor.exe", "--output", "{artifacts}"]
     ]
   },
+  "stabilize-health-fields": {
+    "group": "gpu",
+    "timeout_seconds": 1800,
+    "steps": [["cargo", "test", "--offline", "--locked", "-p", "module-engine-arpg", "--lib", "health_preservation_tests", "--", "--nocapture"]]
+  },
   "mf-arpg-frame-contracts": {
     "group": "gpu",
     "timeout_seconds": 2700,
@@ -476,6 +489,79 @@
     "render": "offscreen",
     "artifacts": ["replay/comparison.json"],
     "steps": [["python", "-B", "scripts/mf17_jobs_ab.py", "replay", "--baseline", "5ba4a8ec96603188a3e63551c3828cb2b77b7778", "--output", "{artifacts}/replay"]]
+  },
+  "stabilize-motion-collisions": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-two-arenas",
+        "stabilize_motion_collisions",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "--lib",
+        "-p",
+        "module-engine-arpg",
+        "-p",
+        "module-engine-physics-rapier",
+        "-p",
+        "module-engine-two-arenas",
+        "--",
+        "--skip",
+        "stabilize_motion_collisions",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification",
+        "--bin",
+        "module-engine-editor",
+        "schedule_replay::r62_gameplay_collision_parity",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "pwsh",
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        "scripts/verify-r15.ps1",
+        "-OutputRoot",
+        "{artifacts}/r15"
+      ]
+    ],
+    "snapshot_artifacts": [
+      "outputs/r15"
+    ]
   },
   "mf-physics-probe": {
     "group": "gpu",

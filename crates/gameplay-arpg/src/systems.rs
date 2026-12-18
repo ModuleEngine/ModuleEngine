@@ -385,6 +385,55 @@ fn movement_system(
     )
 }
 
+/// Clip one planar axis against the exact circle/rectangle contact interval.
+/// At fixed perpendicular coordinate, the rounded rectangle is a single open
+/// interval. Crossing it is blocked regardless of travel distance or step cap.
+fn planar_axis_limit(
+    start: [f32; 3],
+    wanted: f32,
+    axis: usize,
+    center: [f32; 3],
+    extents: [f32; 2],
+    radius: f32,
+) -> f32 {
+    let other = 2 - axis;
+    let extent = extents[axis / 2] as f64;
+    let perpendicular =
+        ((start[other] as f64 - center[other] as f64).abs() - extents[other / 2] as f64).max(0.);
+    let radius = radius as f64;
+    if perpendicular >= radius {
+        return wanted; // Exact tangency is permitted.
+    }
+    let reach = extent + (radius * radius - perpendicular * perpendicular).sqrt();
+    let low = center[axis] as f64 - reach;
+    let high = center[axis] as f64 + reach;
+    let from = start[axis] as f64;
+    let to = wanted as f64;
+    if to > low && to < high {
+        // Preserve the established endpoint-overlap rejection (and ordinary
+        // controller spacing). Only an otherwise missed crossing needs clipping.
+        return wanted;
+    }
+    let boundary = if from <= low && to > low {
+        low
+    } else if from >= high && to < high {
+        high
+    } else {
+        // Preserve escape from an initial overlap; an endpoint still inside
+        // is rejected by the existing overlap predicate.
+        return wanted;
+    };
+    let rounded = boundary as f32;
+    // Round toward the starting side so f32 never puts contact inside the wall.
+    if from <= low && rounded as f64 > boundary {
+        rounded.next_down()
+    } else if from >= high && (rounded as f64) < boundary {
+        rounded.next_up()
+    } else {
+        rounded
+    }
+}
+
 fn collision_system(
     ctx: &mut SystemContext<'_>,
     _frame: &mut ArpgFrame,
@@ -432,9 +481,11 @@ fn collision_system(
             continue;
         };
         let wanted = object.transform.translation;
-        let mut p = start;
-        // Bound movement increments to the body radius to prevent tunnelling,
-        // and resolve axes separately so actors slide along blocking geometry.
+        // The controller owns X/Z only. A preceding physics step owns the
+        // accepted height (including gravity), even when planar input is zero.
+        let mut p = [start[0], wanted[1], start[2]];
+        // Retain bounded axis alternation for provider overlaps and sliding.
+        // Fallback geometry is swept continuously inside each increment.
         let count = ((distance(start, wanted) / (radius * 0.5)).ceil() as usize).clamp(1, 128);
         let delta = [
             (wanted[0] - start[0]) / count as f32,
@@ -481,11 +532,21 @@ fn collision_system(
         for _ in 0..count {
             let mut next = p;
             next[0] += delta[0];
+            for &(_, center, extents, physics) in &obstacles {
+                if !physics || !use_physics {
+                    next[0] = planar_axis_limit(p, next[0], 0, center, extents, radius);
+                }
+            }
             if delta[0] != 0. && !blocks(next)? {
                 p = next;
             }
             next = p;
             next[2] += delta[1];
+            for &(_, center, extents, physics) in &obstacles {
+                if !physics || !use_physics {
+                    next[2] = planar_axis_limit(p, next[2], 2, center, extents, radius);
+                }
+            }
             if delta[1] != 0. && !blocks(next)? {
                 p = next;
             }
@@ -642,8 +703,15 @@ fn combat_system(
             else {
                 continue;
             };
-            *health = sample(Site::ArpgHealthWrite, || serde_json::to_value(hp))
-                .map_err(|e| e.to_string())?;
+            // Damage owns only current; retain untouched authored fields exactly.
+            let health = health
+                .as_object_mut()
+                .ok_or_else(|| format!("Object {target} health must be an object"))?;
+            health.insert(
+                "current".into(),
+                sample(Site::ArpgHealthWrite, || serde_json::to_value(hp.current))
+                    .map_err(|e| e.to_string())?,
+            );
             swing.hit.push(target);
             swing.hit_lifetimes.insert(target, lifetime);
             frame.hit_visuals.push(HitVisual {
