@@ -52,6 +52,10 @@ impl Editor {
         self.composition_edit.prepared = None;
         self.composition_edit.error = None;
         self.composition_edit_allowed()?;
+        self.distribution
+            .as_ref()
+            .ok_or("No checked Full installation")?
+            .validate_current_full_sources(&self.document)?;
         let backend = &self
             .distribution
             .as_ref()
@@ -186,7 +190,11 @@ impl Editor {
                 |v| v.to_string(),
             );
         let mut selected = EngineProfile::new(&previous.identity.id, next_version, blueprint)?;
-        if previous.post_effect_package_schema.is_some() {
+        if previous
+            .document_value()?
+            .get("post_effect_package_schema")
+            .is_some()
+        {
             selected = selected.with_post_effect_package_reader();
         }
         if previous.has_world_store_binding() {
@@ -228,6 +236,10 @@ impl Editor {
 
     pub(super) fn apply_composition(&mut self) -> Result<(), String> {
         self.composition_edit_allowed()?;
+        self.distribution
+            .as_ref()
+            .ok_or("No checked Full installation")?
+            .validate_current_full_sources(&self.document)?;
         let prepared = self
             .composition_edit
             .prepared
@@ -428,6 +440,38 @@ mod tests {
             json!({"null":null,"nested":[{}, {"reference":"asset://unknown"}],"number":1.0}),
         );
         let original = editor.document.clone();
+        let backend = editor.distribution.as_ref().unwrap().package_root.clone();
+        let composition = crate::host::composition_at(&backend).unwrap();
+        let requests_for = |document: &GraphDocument| {
+            let game = document.game.as_ref().unwrap();
+            composition
+                .systems
+                .active_game_contributions(&game.execution)
+                .into_iter()
+                .flat_map(|contribution| (contribution.service_requests)(game).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let before_requests = requests_for(&original);
+        assert!(
+            before_requests
+                .iter()
+                .any(|request| request.id == "audio.wav")
+        );
+        let empty_services = module_engine_host_services::HostServiceRegistry::new();
+        let asset_paths = std::collections::BTreeMap::new();
+        let service_context = module_engine_host_services::HostServiceContext {
+            asset_root: &fixture.root,
+            asset_paths: &asset_paths,
+            resolve_relative: |_, _| Err("No factory may resolve an asset in this control".into()),
+            retired: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        match empty_services.build(&before_requests, &service_context, true) {
+            Err(error) => assert!(
+                error.contains("audio.wav") && error.contains("not installed"),
+                "{error}"
+            ),
+            Ok(_) => panic!("The active request must fail with no audio factory"),
+        }
         let cues = original.game.as_ref().unwrap().audio_cues.clone();
         assert!(!cues.is_empty());
         remove_audio_request(&mut editor);
@@ -458,8 +502,12 @@ mod tests {
                 .available_modules
                 .contains("game.audio")
         );
-        let backend = &editor.distribution.as_ref().unwrap().package_root;
-        let composition = crate::host::composition_at(backend).unwrap();
+        let after_requests = requests_for(&editor.document);
+        assert!(after_requests.is_empty());
+        let active_services = empty_services
+            .build(&after_requests, &service_context, true)
+            .unwrap();
+        assert_eq!(active_services.diagnostics(), json!({}));
         let game = editor.document.game.as_ref().unwrap();
         for contribution in composition
             .systems
@@ -487,12 +535,13 @@ mod tests {
                 backend_root: Some(backend.clone()),
                 compile_root: None,
                 render: module_engine_host::RenderMode::Headless { world_node },
-                // No audio factory exists: any retained request must fail
-                // HostServices::build even in headless mode, before a device.
+                // Headless execution is separate from the enabled-registry
+                // before/after request control above; it opens no endpoint.
                 services: module_engine_host_services::HostServiceRegistry::new(),
                 script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
                 services_enabled: true,
             },
+            None,
         )
         .unwrap();
         host.step(1.0 / 60.0, &module_engine_core::GameInput::default())
@@ -630,5 +679,209 @@ mod tests {
                 .contains("Full")
         );
         assert_eq!(editor.document, before);
+    }
+
+    fn graph_frame(
+        editor: &mut Editor,
+        context: &egui::Context,
+        events: Vec<egui::Event>,
+    ) -> egui::Pos2 {
+        let output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1600., 1000.),
+                )),
+                focused: true,
+                events,
+                ..Default::default()
+            },
+            |ui| editor.game_systems_panel(ui),
+        );
+        let position = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Apply graph draft" => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect("The real Apply graph draft button is visible");
+        output.drop_without_applying_deltas();
+        position
+    }
+
+    fn click_graph_apply(editor: &mut Editor) {
+        let context = egui::Context::default();
+        let position = graph_frame(editor, &context, vec![]);
+        graph_frame(
+            editor,
+            &context,
+            vec![
+                egui::Event::PointerMoved(position),
+                egui::Event::PointerButton {
+                    pos: position,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+                egui::Event::PointerButton {
+                    pos: position,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn composition_actual_graph_apply_removes_request_and_undo_restores_exact_document() {
+        let (fixture, mut editor) = Fixture::new(true);
+        editor.document.legacy_archive.insert(
+            "opaque-v052".into(),
+            json!({"nested":[null,{}],"ref":"asset://kept"}),
+        );
+        let original = editor.document.clone();
+        editor.history.record("Author opaque data", &original);
+        let file = std::fs::read(&fixture.path).unwrap();
+        let mut draft = original.game.as_ref().unwrap().execution.clone();
+        let ids = draft
+            .stages
+            .iter()
+            .flat_map(|stage| &stage.nodes)
+            .filter(|node| node.module == "game.audio")
+            .map(|node| node.id.clone())
+            .collect();
+        crate::game_ui::remove_execution_nodes(&mut draft, &ids);
+        editor
+            .game_workbench
+            .stage_execution_draft_for_test(&original, draft.clone());
+        // Synchronous acceptance prepares the real host before publication.
+        // The removed audio request makes this route endpoint-free.
+        editor.game_workbench.set_deferred_preparation(false);
+        click_graph_apply(&mut editor);
+        assert_eq!(
+            editor.document.game.as_ref().unwrap().execution,
+            draft,
+            "{:?}",
+            editor.game_workbench.error
+        );
+        assert_eq!(
+            editor.document.game.as_ref().unwrap().audio_cues,
+            original.game.as_ref().unwrap().audio_cues
+        );
+        assert_eq!(std::fs::read(&fixture.path).unwrap(), file);
+        assert!(!editor.game_workbench.has_graph_draft());
+        editor.undo();
+        assert_eq!(
+            serde_json::to_vec(&editor.document).unwrap(),
+            serde_json::to_vec(&original).unwrap()
+        );
+    }
+
+    #[test]
+    fn composition_actual_deferred_graph_apply_cannot_restore_excluded_module_or_change_history() {
+        let (fixture, mut editor) = Fixture::new(true);
+        let active_execution = editor.document.game.as_ref().unwrap().execution.clone();
+        remove_audio_request(&mut editor);
+        editor.prepare_composition("game.audio", false).unwrap();
+        editor.apply_composition().unwrap();
+        let before = editor.document.clone();
+        let file = std::fs::read(&fixture.path).unwrap();
+        let history = (editor.history.current_id(), editor.history.entries().len());
+        let revision = editor.document_revision;
+        editor
+            .game_workbench
+            .stage_execution_draft_for_test(&before, active_execution);
+        editor.game_workbench.set_deferred_preparation(true);
+        click_graph_apply(&mut editor);
+        assert_eq!(editor.document, before);
+        assert_eq!(std::fs::read(&fixture.path).unwrap(), file);
+        assert_eq!(
+            (editor.history.current_id(), editor.history.entries().len()),
+            history
+        );
+        assert_eq!(editor.document_revision, revision);
+        assert!(editor.game_workbench.has_graph_draft());
+        let error = editor.game_workbench.error.as_deref().unwrap();
+        assert!(
+            error.contains("game.audio") && error.contains("does not provide"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn composition_rechecks_missing_full_source_at_prepare_and_apply_without_publishing() {
+        let (fixture, mut editor) = Fixture::new(true);
+        remove_audio_request(&mut editor);
+        editor.prepare_composition("game.audio", false).unwrap();
+        let before = editor.document.clone();
+        let history = (editor.history.current_id(), editor.history.entries().len());
+        let file = std::fs::read(&fixture.path).unwrap();
+        let source = editor
+            .distribution
+            .as_ref()
+            .unwrap()
+            .package_root
+            .join("crates/engine-core/src/lib.rs");
+        std::fs::remove_file(source).unwrap();
+        assert!(
+            editor.can_author_engine(),
+            "The old source status remains cached, so the boundary must recheck"
+        );
+        let error = editor.apply_composition().unwrap_err();
+        assert!(error.contains("Full sources are incomplete"), "{error}");
+        assert_eq!(editor.document, before);
+        assert_eq!(std::fs::read(&fixture.path).unwrap(), file);
+        assert_eq!(
+            (editor.history.current_id(), editor.history.entries().len()),
+            history
+        );
+        assert!(
+            editor
+                .prepare_composition("game.audio", false)
+                .unwrap_err()
+                .contains("Full sources are incomplete")
+        );
+        assert!(editor.composition_edit.prepared.is_none());
+    }
+
+    #[test]
+    fn composition_allows_full_source_edits_but_rejects_changed_package_profile() {
+        let (fixture, mut editor) = Fixture::new(true);
+        remove_audio_request(&mut editor);
+        let root = editor.distribution.as_ref().unwrap().package_root.clone();
+        let source = root.join("crates/engine-core/src/lib.rs");
+        let mut bytes = std::fs::read(&source).unwrap();
+        bytes.extend_from_slice(b"\n// Deliberate permitted Full source edit.\n");
+        std::fs::write(&source, bytes).unwrap();
+        editor.prepare_composition("game.audio", false).unwrap();
+        editor.apply_composition().unwrap();
+        editor.prepare_composition("game.audio", true).unwrap();
+        let before = editor.document.clone();
+        let file = std::fs::read(&fixture.path).unwrap();
+        let mut manifest = crate::distribution::read_manifest(&root).unwrap();
+        manifest.profile = crate::distribution::DistributionProfile::Team;
+        std::fs::write(
+            root.join(".module-engine-package.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            editor
+                .apply_composition()
+                .unwrap_err()
+                .contains("Full package")
+        );
+        assert!(
+            editor
+                .prepare_composition("game.audio", true)
+                .unwrap_err()
+                .contains("Full package")
+        );
+        assert_eq!(editor.document, before);
+        assert_eq!(std::fs::read(&fixture.path).unwrap(), file);
     }
 }
