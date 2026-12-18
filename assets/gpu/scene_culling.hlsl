@@ -223,62 +223,98 @@ void estimateSeeds(uint3 thread : SV_DispatchThreadID) {
     }
 }
 
-// At most 8 KiB per workgroup; only the bounded gather branch accesses it.
-groupshared uint4 seedRectangles[256];
-groupshared uint4 seedRecords[256];
-
-// One invocation owns a tile. Gathering gives the same depth, deterministic
-// owner and saturating work estimate without contended per-object atomics.
+// 13 KiB shared storage, bounded by the host to at most 256 objects.
+// Keep large scenes in the original independent object-parallel entry.
+groupshared uint4 seedRects[256];
+groupshared uint4 seedInfo[256]; // nearest, farthest, index share, remainder
+groupshared uint2 seedRefs[256]; // physical slot, eligible
+groupshared uint seedDepth[256], seedOwner[256], seedCredit[256];
+void addSeedCredit(uint tile, uint cost) {
+    uint before = 0, observed;
+    for (;;) {
+        uint after = before + min(cost, 0xffffffff - before);
+        InterlockedCompareExchange(seedCredit[tile], before, after, observed);
+        if (observed == before) { return; }
+        before = observed;
+    }
+}
 [numthreads(128, 1, 1)]
 void gatherSeeds(uint3 thread : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
-    // The host dispatches this entry only for at most 256 input objects.
-    for (uint ordinal = lane; ordinal < config.counts.x; ordinal += groupSize) {
-        uint4 rectangle = 0, record = 0;
-        if (work.Load(flagsBegin + ordinal * 4) != 0) {
-            uint offset = config.offsets.w + ordinal * 24;
-            rectangle = work.Load4(offset);
-            uint slot = drawRecord(ordinal).x;
-            record = uint4(work.Load2(offset + 16), draws[slot].x,
-                           instances[slot].depthSeedEligible);
-        }
-        seedRectangles[ordinal] = rectangle;
-        seedRecords[ordinal] = record;
+    for (uint tile = lane; tile < seedTileCount; tile += groupSize) {
+        seedDepth[tile] = 0x7f800000;
+        seedOwner[tile] = 0xffffffff;
+        seedCredit[tile] = 0;
     }
     GroupMemoryBarrierWithGroupSync();
-    uint tile = thread.x;
-    if (tile >= seedTileCount) { return; }
-    uint2 cell = uint2(tile % seedTileSide, tile / seedTileSide);
-    uint depth = 0x7f800000, owner = 0xffffffff;
-    for (uint ordinal = 0; ordinal < config.counts.x; ++ordinal) {
-        uint4 record = seedRecords[ordinal];
-        uint4 rectangle = seedRectangles[ordinal];
-        if (asfloat(record.x) <= 0.0
-            || any(rectangle.zw - rectangle.xy < 31)) { continue; }
-        uint4 tiles = seedTiles(rectangle);
-        if (any(cell < tiles.xy) || any(cell > tiles.zw)) { continue; }
-        if (record.w == 0) { continue; }
-        uint farthest = record.y;
-        if (farthest < depth) { depth = farthest; owner = ordinal; }
-        // Ascending ordinal preserves the former InterlockedMin tie-break.
-    }
-    uint total = 0;
-    if (owner != 0xffffffff) {
-        for (uint ordinal = 0; ordinal < config.counts.x; ++ordinal) {
-            uint4 record = seedRecords[ordinal];
-            if (asfloat(record.x) <= asfloat(depth)) { continue; }
-            uint4 tiles = seedTiles(seedRectangles[ordinal]);
-            if (any(cell < tiles.xy) || any(cell > tiles.zw)) { continue; }
+    for (uint ordinal = lane; ordinal < config.counts.x; ordinal += groupSize) {
+        uint4 tiles = 0, info = 0;
+        uint2 refs = 0;
+        if (work.Load(flagsBegin + ordinal * 4) != 0) {
+            uint offset = config.offsets.w + ordinal * 24;
+            uint4 rectangle = work.Load4(offset);
+            tiles = seedTiles(rectangle);
             uint width = tiles.z - tiles.x + 1;
             uint cells = width * (tiles.w - tiles.y + 1);
-            uint rank = (cell.y - tiles.y) * width + cell.x - tiles.x;
-            uint cost = record.z;
-            uint share = cost / cells + uint(rank < cost % cells);
-            total += min(share, 0xffffffff - total);
+            uint slot = drawRecord(ordinal).x;
+            uint cost = draws[slot].x;
+            info = uint4(work.Load2(offset + 16), cost / cells, cost % cells);
+            bool eligible = instances[slot].depthSeedEligible != 0
+                && asfloat(info.x) > 0.0 && all(rectangle.zw - rectangle.xy >= 31);
+            refs = uint2(slot, uint(eligible));
+            if (eligible) {
+                for (uint y = tiles.y; y <= tiles.w; ++y) {
+                    for (uint x = tiles.x; x <= tiles.z; ++x) {
+                        InterlockedMin(seedDepth[tileIndex(uint2(x,y))], info.y);
+                    }
+                }
+            }
+        }
+        seedRects[ordinal] = tiles;
+        seedInfo[ordinal] = info;
+        seedRefs[ordinal] = refs;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint ordinal = lane; ordinal < config.counts.x; ordinal += groupSize) {
+        uint4 tiles = seedRects[ordinal], info = seedInfo[ordinal];
+        if (asfloat(info.x) <= 0.0) { continue; }
+        uint width = tiles.z - tiles.x + 1;
+        for (uint y = tiles.y; y <= tiles.w; ++y) {
+            for (uint x = tiles.x; x <= tiles.z; ++x) {
+                uint tile = tileIndex(uint2(x,y));
+                if (seedRefs[ordinal].y != 0 && info.y == seedDepth[tile]) {
+                    InterlockedMin(seedOwner[tile], ordinal);
+                }
+                if (asfloat(info.x) > asfloat(seedDepth[tile])) {
+                    uint rank = (y - tiles.y) * width + x - tiles.x;
+                    addSeedCredit(tile, info.z + uint(rank < info.w));
+                }
+            }
         }
     }
-    work.Store(tileDepth(tile), depth);
-    work.Store(tileOwner(tile), owner);
-    work.Store(tileWork(tile), total);
+    GroupMemoryBarrierWithGroupSync();
+    for (uint ordinal = lane; ordinal < config.counts.x; ordinal += groupSize) {
+        if (seedRefs[ordinal].y == 0) { continue; }
+        uint4 tiles = seedRects[ordinal];
+        uint benefit = 0;
+        for (uint y = tiles.y; y <= tiles.w; ++y) {
+            for (uint x = tiles.x; x <= tiles.z; ++x) {
+                uint tile = tileIndex(uint2(x,y));
+                uint cost = seedCredit[tile];
+                if (seedOwner[tile] == ordinal && cost != 0xffffffff) {
+                    benefit += min(cost, 0xffffffff - benefit);
+                }
+            }
+        }
+        uint slot = seedRefs[ordinal].x;
+        uint4 draw = draws[slot];
+        if (benefit > draw.x) {
+            uint index;
+            work.InterlockedAdd(seedCount, 1, index);
+            storeDraw(index, draw.x, draw.z, 0, slot);
+            addIndexCount(12, draw.x);
+            work.Store(flagsBegin + ordinal * 4, 2);
+        }
+    }
 }
 
 [numthreads(128, 1, 1)]

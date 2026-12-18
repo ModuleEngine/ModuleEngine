@@ -225,10 +225,13 @@ exceeds its own index count. There is no fixed triangle-count cutoff: a complex
 occluder remains eligible when the expected avoided work justifies its price.
 Saturated estimates are ignored. The grid is a bounded benefit heuristic,
 not a visibility test; loose bounds can overestimate overlap and produce no
-actual saving. Both additional compute dispatches, barriers and 3 KiB of
+actual saving. The object-parallel path pays for two additional compute dispatches, barriers and 3 KiB of
 per-flight tile storage are part of the culling cost. With at most 256 input
-objects, two workgroups gather the same tile estimates from an 8 KiB shared
-copy of the object records per group. Larger scenes retain object-parallel
+objects, one workgroup prepares object records once and accumulates the same
+tile estimates in 13 KiB of shared storage. Group barriers separate tile
+initialization, nearest depth, credited work and selection. Selection shares
+the dispatch, so this path omits the separate selection dispatch and barrier.
+Larger scenes retain object-parallel
 atomic accumulation. The 256-object boundary limits the gather's sequential
 scan; it does not change eligibility, selection or visibility. The second phase
 compares the remaining candidates with a max-depth pyramid of this seed.

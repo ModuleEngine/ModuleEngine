@@ -620,13 +620,15 @@ impl Frame {
                 compute_barrier(device, command);
                 let use_gather = objects <= SEED_TILE_COUNT;
                 let (estimate, estimate_groups) = if use_gather {
-                    (hiz.gather, SEED_TILE_COUNT.div_ceil(GROUP))
+                    (hiz.gather, 1)
                 } else {
                     (hiz.estimate, groups)
                 };
                 dispatch(device, command, estimate, [estimate_groups, 1]);
-                compute_barrier(device, command);
-                dispatch(device, command, hiz.select, [groups, 1]);
+                if !use_gather {
+                    compute_barrier(device, command);
+                    dispatch(device, command, hiz.select, [groups, 1]);
+                }
                 barrier(
                     device,
                     command,
