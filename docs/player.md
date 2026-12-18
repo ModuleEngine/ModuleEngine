@@ -180,3 +180,44 @@ samples independently of timing budgets and reference eligibility.
 requires that eligibility. `shipping_twenty_enemy_load_met` retains its existing
 meaning of a successful rendered twenty-enemy sample, for historical consumers.
 A different workload can still provide valid measurements.
+
+<a id="recorded-input"></a>
+
+### Recorded input in the preset benchmark
+
+Set `MODULE_ENGINE_BENCHMARK_REPLAY` in the test process to the absolute path of
+[playing-replay.json](../examples/bench/playing-replay.json). Launch the exported
+Two Arenas Player with `--benchmark-preset <output-folder> --state-root <new-profile>`.
+Use a fresh output and profile per process. Set `MODULE_ENGINE_GUI_VSYNC=off`,
+`MODULE_ENGINE_BENCHMARK_FRAMES=2400` and `MODULE_ENGINE_BENCHMARK_PROFILING=off`.
+For a separate profile run set the last option to `on`. With
+`MODULE_ENGINE_BENCHMARK_ARM=manual`, F9 starts sampling while the recording
+continues from simulation tick 1. Check the sampled ticks before comparing times.
+Ordinary play and `--benchmark` ignore the recording.
+
+The v1 file contains the nonzero ID of an observed entity and consecutive segments.
+Each supplies a positive number of `ticks` and a complete input packet. Omitted
+`values`, `actions` and `action_values` are empty. A pressed action occupies one
+tick. Action values require a pressed action. Restarts are unsupported. The
+recording is capped at 1 MiB and 36,000 ticks. It replaces gameplay input while
+window controls remain available. A missing tick stops the worker with an error.
+Loss of the observed entity makes the replay evidence incomplete.
+
+In schema 5, `input_mode` identifies `recorded fixed-tick gameplay input` even if
+the run stops early. `input_replay` records the SHA-256 of the file and the committed
+prefix through the last observed game snapshot. Each row contains a tick,
+zero-based segment, local position, halted flag and ordered event names.
+`user_input_frames` continues to describe live controls. The stock criterion
+does not apply to a recording, and idle Bench rejects these reports.
+
+From the checkout compare two runs in the same graphics and profiling mode
+with a common observed prefix. For instance, to include tick 420, run
+
+```sh
+python scripts/check_player_replay.py examples/bench/playing-replay.json A/native-frame-report.json B/native-frame-report.json --through 420
+```
+
+The comparison covers those observations, the input bytes and accepted document
+hash. Verify package hashes, physical resolution, focus, Immediate mode, simulation
+pace, actual rendering passes and new presents over the same ticks separately.
+Full world equality, pixel agreement and performance require their own checks.

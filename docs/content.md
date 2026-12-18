@@ -14,6 +14,8 @@ Supported formats are glTF 2.0 `.gltf` and `.glb` with indexed and nonindexed tr
 
 The importer reads core metallic/roughness materials, including normals, tangents, all five maps and their factors. Base color and emissive RGB use sRGB. Metallic/roughness uses B for metallic and G for roughness. Occlusion uses R and affects ambient light. Normal maps use tangent-space XY with reconstructed Z. The renderer derives a tangent frame from position and UV gradients when the mesh has no tangents. The importer rejects morph targets, sparse accessors, nontriangle primitives, required extensions, and maps using another UV set. FlightHelmet uses its core lens material when the optional transmission extension is present.
 
+When NORMAL is absent, the renderer derives a flat face normal. Under a reflected model transform it follows the same orientation as an authored flat normal; visible-side classification and tangent handedness are handled separately in retained and compatibility paths.
+
 The stock Forward and Deferred paths shade these inputs with a GGX BRDF, a fixed directional light and ambient light. Opaque materials ignore texture alpha. Masked fragments write color and depth only when alpha reaches the cutoff. Blended primitives render back to front in linear HDR before tone mapping, with opaque depth rejection and no transparent depth writes. Sort depth is per primitive. Intersecting transparent geometry can still show ordering artifacts. Single-sided materials cull backfaces and double-sided materials flip the backface shading normal. Custom scene raster retains its separate base-color interface.
 
 PNG/JPEG can also be assigned to existing geometry. The material factor and object color multiply the linear RGB sample. The indexed Vulkan path uses repeat addressing, mip filtering and anisotropy. The compatibility atlas uses the nearest texel and decodes color slots from sRGB in HLSL. These sampler settings belong to the engine. [Vulkan material paths](hardware-tiers.md#r22-materials).
@@ -85,7 +87,7 @@ The component is `surface_material` and its reference field is `asset`. A `.mate
 
 `import_model(source, destination_directory)` validates the model and all relative dependencies, then copies them while preserving their structure. The import source root is the selected model's directory; dependencies outside that directory are rejected during import. If the source uses a neighboring directory through `../`, first place the resource set in the project and load it from the project root. `import_texture(source, destination_filename)` first decodes PNG/JPEG and only then writes the file into the project.
 
-Editor model import and material asset Apply bake mip chains into `.work/texture-bc`. The cache key includes the decoded pixels, dimensions, role and encoding version. BC7 stores sRGB color and emissive maps and linear metallic/roughness and occlusion maps. BC5 stores normal XY. Base-color mip filtering uses linear light, with alpha weighting for Mask and Blend. Opaque base color and emissive mips average linear RGB independently of alpha. Normal mips average directions and normalize them. The indexed renderer uploads BC mips on a device that supports them. Other devices use decoded pixels. Invalid or absent cache data falls back to the original image.
+Editor model import and material asset Apply bake mip chains into `.work/texture-bc`. The cache key includes the decoded pixels, dimensions, role and encoding version. BC7 stores sRGB color and emissive maps and linear metallic/roughness and occlusion maps. BC5 stores normal XY. Base-color mip filtering uses linear light, with alpha weighting for Mask and Blend. Opaque base color and emissive mips average linear RGB independently of alpha. Normal mips average directions and normalize them. The indexed renderer uploads BC mips on a device that supports them. If BC is absent, invalid or unsupported, it builds the decoded RGBA mip chain with the same role-aware filter before upload. Losing a derived cache therefore preserves alpha-sensitive color and normal-direction filtering. BC quantization can still change sampled values; it is separate from the filtering algorithm. The compatibility atlas continues to sample the original nearest texel without a mip chain.
 
 <a id="владение-файлами-и-экспорт"></a>
 
@@ -125,3 +127,9 @@ cargo test --offline --locked -p module-engine-host --test gltf_playback -- khro
 ~~~
 
 The format is implemented from the [Khronos glTF 2.0 specification](https://github.com/KhronosGroup/glTF/tree/main/specification/2.0); the supported-feature list above defines the actual boundary of this version.
+
+<a id="material-filtering-check"></a>
+
+## Material filtering check
+
+The serial `stabilize-material-filtering` [queue route](local-queue.md) compares explicit and derived flat normals for positive and reflected transforms in Forward and Deferred, including retained, indexed and atlas submission. It records actual GPU formats and mip levels. Repeated alpha-sensitive and normal-map inputs compare cached BC against decoded RGBA, with independent analytic mip swatches and separate direct compressed-mip samples to quantify compression residuals. Captures use offscreen GPU rendering with CPU readback; they do not measure Player presentation or frame-rate headroom. The reference route requires the recorded RTX 4080 SUPER and writes build data to its isolated stage directory.

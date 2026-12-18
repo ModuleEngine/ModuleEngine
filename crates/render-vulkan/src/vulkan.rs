@@ -6748,6 +6748,10 @@ impl RenderGraphValidator {
     }
 }
 #[cfg(test)]
+#[path = "material_filtering_tests.rs"]
+mod material_filtering_tests;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn window_frame_budget_counts_held_images_and_pending_writes() {
