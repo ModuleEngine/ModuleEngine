@@ -210,6 +210,16 @@ jobs:
         run: |
           python .github/diagnostics/worker_latency_control.py --workspace "$GITHUB_WORKSPACE" --output outputs/latency-smoke --baseline outputs/latency-smoke/baseline.json --guards-only
           python .github/diagnostics/worker_latency_control.py --workspace "$GITHUB_WORKSPACE" --output outputs/latency-smoke --baseline outputs/latency-smoke/baseline.json
+          python - <<'PY'
+          import pathlib,json,hashlib,shutil
+          out=pathlib.Path('outputs/latency-smoke');record=json.loads((out/'baseline.json').read_text())
+          path=pathlib.Path(record['executable']);before=hashlib.sha256(path.read_bytes()).hexdigest()
+          assert before==record['sha256'],'baseline binary changed during controls'
+          retained=out/'baseline.test';shutil.copyfile(path,retained)
+          assert hashlib.sha256(retained.read_bytes()).hexdigest()==before
+          (out/'baseline-retention.json').write_text(json.dumps({'source_head':record['source_head'],'original':str(path),'retained':str(retained),'sha256':before},indent=2))
+          PY
+          (cd work/latency-baseline && python scripts/review_snapshot.py check outputs/latency-baseline/source.json) > outputs/latency-smoke/baseline-source-check.json
           python scripts/review_snapshot.py check outputs/latency-smoke/source.json > outputs/latency-smoke/source-check-after-long.json
           df -B1 "$RUNNER_TEMP" > outputs/latency-smoke/storage-after-long.txt
       - name: Preserve smoke evidence including exact worker packages
