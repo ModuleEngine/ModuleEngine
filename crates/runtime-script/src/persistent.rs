@@ -678,7 +678,10 @@ impl Worker {
     ) -> Result<Value, ScriptError> {
         let start = Instant::now();
         self.sequence = self.sequence.wrapping_add(1);
-        latency_trace("host_begin", self.sequence);
+        latency_trace(
+            &format!("host_begin_child_{}", self.child.id()),
+            self.sequence,
+        );
         let mut packet = serde_json::json!({"request_id":self.sequence,"sdk":sdk});
         packet["context"] = serde_json::to_value(context)
             .map_err(|error| ScriptError::Packet(error.to_string()))?;
