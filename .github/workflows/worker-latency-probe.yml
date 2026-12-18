@@ -33,7 +33,7 @@ jobs:
         run: |
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
           cargo test --offline --locked --no-run -p module-engine-editor --features verification --config profile.test.debug=0 --config 'target.x86_64-unknown-linux-gnu.rustflags=["-C","link-arg=-fuse-ld=lld"]' --message-format=json > "$GITHUB_WORKSPACE/outputs/latency-v2/baseline-build.jsonl" 2> "$GITHUB_WORKSPACE/outputs/latency-v2/baseline-build.stderr"
-          python -c 'import json,pathlib; r=[json.loads(l) for l in pathlib.Path("../../outputs/latency-v2/baseline-build.jsonl").read_text().splitlines() if l.startswith("{")]; p=next(x["executable"] for x in r if x.get("reason")=="compiler-artifact" and x.get("executable") and x["target"]["name"]=="module-engine-editor"); pathlib.Path("../../outputs/latency-v2/baseline-exe.txt").write_text(p)'
+          python -c 'import json,pathlib; r=[json.loads(l) for l in pathlib.Path("../../outputs/latency-v2/baseline-build.jsonl").read_text().splitlines() if l.startswith("{")]; p=next(x["executable"] for x in r if x.get("reason")=="compiler-artifact" and x.get("executable") and x["target"]["name"]=="module-engine-editor" and x["profile"]["test"]); pathlib.Path("../../outputs/latency-v2/baseline-exe.txt").write_text(p)'
       - name: Unchanged baseline natural controls, separate scenarios
         working-directory: work/latency-baseline
         run: |
@@ -59,7 +59,7 @@ jobs:
       - name: Build diagnostic Editor tests
         run: |
           cargo test --offline --locked --no-run -p module-engine-editor --features verification --config profile.test.debug=0 --config 'target.x86_64-unknown-linux-gnu.rustflags=["-C","link-arg=-fuse-ld=lld"]' --message-format=json > outputs/latency-v2/diagnostic-build.jsonl 2> outputs/latency-v2/diagnostic-build.stderr
-          python -c 'import json,pathlib; r=[json.loads(l) for l in pathlib.Path("outputs/latency-v2/diagnostic-build.jsonl").read_text().splitlines() if l.startswith("{")]; p=next(x["executable"] for x in r if x.get("reason")=="compiler-artifact" and x.get("executable") and x["target"]["name"]=="module-engine-editor"); pathlib.Path("outputs/latency-v2/diagnostic-exe.txt").write_text(p)'
+          python -c 'import json,pathlib; r=[json.loads(l) for l in pathlib.Path("outputs/latency-v2/diagnostic-build.jsonl").read_text().splitlines() if l.startswith("{")]; p=next(x["executable"] for x in r if x.get("reason")=="compiler-artifact" and x.get("executable") and x["target"]["name"]=="module-engine-editor" and x["profile"]["test"]); pathlib.Path("outputs/latency-v2/diagnostic-exe.txt").write_text(p)'
       - name: Natural trace-off/on controls and controlled one-CPU contention
         run: |
           set +e
