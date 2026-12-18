@@ -16,6 +16,7 @@ fn main() -> Result<(), String> {
     }
     let fox_path = Path::new(args.get(2).ok_or("Fox required")?);
     let archive = Path::new(args.get(3).ok_or("archive required")?);
+    let pilot = std::env::var_os("MODULE_ENGINE_HIZ_COST_PILOT").is_some();
     let instrumented = args.get(4).map(String::as_str) != Some("product");
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(archive).map_err(|e| e.to_string())?;
@@ -48,12 +49,16 @@ fn main() -> Result<(), String> {
         ("complex", 3),
         ("thin", 3),
         ("edge", 3),
-        ("crowded", 3),
+        ("crowded256", 3),
+        ("crowded257", 3),
     ] {
         let sample = &route()[index];
         let mut snapshot = scene(
             sample.tick,
-            if matches!(variant, "complex" | "thin" | "edge" | "crowded") {
+            if matches!(
+                variant,
+                "complex" | "thin" | "edge" | "crowded256" | "crowded257"
+            ) {
                 "opaque"
             } else {
                 variant
@@ -61,14 +66,22 @@ fn main() -> Result<(), String> {
             &mut library,
             fox,
         )?;
-        if variant == "crowded" {
+        if variant.starts_with("crowded") {
+            let count = if variant == "crowded256" { 256 } else { 257 };
             let originals = snapshot.items.clone();
-            for copy in 1..=2 {
-                snapshot.items.extend(originals.iter().cloned().map(|mut item| {
-                    item.id += copy * 1000;
-                    item
-                }));
-            }
+            let extra = count - originals.len();
+            snapshot.items.extend(
+                originals
+                    .iter()
+                    .cycle()
+                    .take(extra)
+                    .cloned()
+                    .enumerate()
+                    .map(|(i, mut item)| {
+                        item.id = 10000 + i as u64;
+                        item
+                    }),
+            );
         }
         if variant == "complex" {
             for id in [82, 83] {
@@ -135,8 +148,11 @@ fn main() -> Result<(), String> {
             let mut reference: Option<Vec<u8>> = None;
             // Six balanced rounds, 8 warmups and 64 uninterrupted timed frames.
             // Correctness-only edge cases use one round, 3 warmups and 1 frame.
-            let timing = !matches!(variant, "complex" | "thin" | "edge" | "crowded") && ao;
-            for round in 0..if timing { 6 } else { 1 } {
+            let timing = !matches!(
+                variant,
+                "complex" | "thin" | "edge" | "crowded256" | "crowded257"
+            ) && ao;
+            for round in 0..if timing { if pilot { 3 } else { 6 } } else { 1 } {
                 let mut modes = vec![
                     ("off", SceneCulling::Off, 0),
                     ("frustum", SceneCulling::Frustum, 0),
@@ -153,7 +169,7 @@ fn main() -> Result<(), String> {
                     }
                     renderer.set_hiz_probe_flags(legacy);
                     renderer.set_scene_culling(mode);
-                    for _ in 0..if timing { 8 } else { 3 } {
+                    for _ in 0..if timing && !pilot { 8 } else { 3 } {
                         renderer
                             .render_scene(
                                 SceneInput::Retained(&mut resident),
@@ -168,7 +184,11 @@ fn main() -> Result<(), String> {
                     }
                     let mut rows = Vec::new();
                     let mut last = None;
-                    for _ in 0..if timing { 64 } else { 1 } {
+                    for _ in 0..if timing {
+                        if pilot { 8 } else { 64 }
+                    } else {
+                        1
+                    } {
                         let start = Instant::now();
                         let frame = renderer
                             .render_scene(

@@ -1009,5 +1009,23 @@
             "{artifacts}"
         ]
     ]
-}
+},
+  "hiz-seed-cost-pilot": {
+    "group": "gpu",
+    "timeout_seconds": 3600,
+    "render": "offscreen",
+    "artifacts": [
+      "summary.json",
+      "binding.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/hiz_seed_selection.py",
+        "{artifacts}",
+        "--pilot"
+      ]
+    ]
+  }
 }

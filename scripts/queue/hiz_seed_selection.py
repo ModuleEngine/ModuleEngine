@@ -44,6 +44,7 @@ def main():
     if stage.exists():raise RuntimeError("owned stage exists; preserve evidence")
     if shutil.disk_usage(queue).free < BUDGET+2*1024**3:raise RuntimeError("need17GiB own+2GiB reserve on E")
     stage.mkdir(parents=True);source=stage/"source";source.mkdir();target=stage/"target";temp=stage/"temp";temp.mkdir()
+    pilot=len(sys.argv)>2 and sys.argv[2]=="--pilot"
     head=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
     archive=subprocess.check_output(["git","archive","--format=zip",head])
     with zipfile.ZipFile(io.BytesIO(archive)) as z:z.extractall(source)
@@ -58,9 +59,10 @@ def main():
     # A separate untouched product example verifies that trace/reference hooks
     # are not required for actual rendering. Both use the same target cache.
     env=dict(os.environ,CARGO_TARGET_DIR=str(target),CARGO_INCREMENTAL="0",TEMP=str(temp),TMP=str(temp),MODULE_ENGINE_RESOURCE_ROOT=str(source))
+    if pilot:env["MODULE_ENGINE_HIZ_COST_PILOT"]="1"
     base=["cargo","--offline","--locked","--release","--target","x86_64-pc-windows-msvc","-p","module-engine-vulkan"]
     command=[base[0],"build",*base[1:],"--features","module-engine-content/gltf-playback","--example","hiz_material_check","--example","hiz_seed_selection"]
-    binding=dict(head=head,tree=subprocess.check_output(["git","rev-parse",head+"^{tree}"],text=True).strip(),stage=str(stage),source=str(source),archive_sha256=hashlib.sha256(archive).hexdigest(),fox_sha256=FOX_SHA,own_budget_bytes=BUDGET,source_unchanged={p.relative_to(source).as_posix():sha(p) for p in source.rglob("*") if p.is_file()},commands=[])
+    binding=dict(pilot=pilot,head=head,tree=subprocess.check_output(["git","rev-parse",head+"^{tree}"],text=True).strip(),stage=str(stage),source=str(source),archive_sha256=hashlib.sha256(archive).hexdigest(),fox_sha256=FOX_SHA,own_budget_bytes=BUDGET,source_unchanged={p.relative_to(source).as_posix():sha(p) for p in source.rglob("*") if p.is_file()},commands=[])
     dxc=Path(env.get("MODULE_ENGINE_DXC",""))
     if not dxc.is_file():raise RuntimeError("queue must provide its pinned native DXC")
     binding["dxc"]=dict(path=str(dxc),sha256=sha(dxc))
