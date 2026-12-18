@@ -43,7 +43,126 @@ impl std::fmt::Debug for Memory {
         f.write_str("PhaseMemory(redacted)")
     }
 }
+type ProbeRequest = (
+    std::sync::mpsc::SyncSender<serde_json::Value>,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+);
+struct OwnProbe {
+    requests: std::sync::mpsc::SyncSender<ProbeRequest>,
+    owner: std::thread::JoinHandle<()>,
+}
+fn owned_stat(file: &mut File) -> io::Result<(u64, u64, char, u64, u64)> {
+    use std::io::{Read, Seek};
+    file.rewind()?;
+    // Consume at most field22; address fields are never read or exported.
+    let mut byte = [0u8; 1];
+    let mut closed = false;
+    for _ in 0..96 {
+        file.read_exact(&mut byte)?;
+        if byte[0] == b')' {
+            closed = true;
+            break;
+        }
+    }
+    if !closed {
+        return Err(io::Error::other("owned stat command shape"));
+    }
+    let mut fields = Vec::new();
+    let mut token = Vec::new();
+    for _ in 0..1024 {
+        file.read_exact(&mut byte)?;
+        if byte[0].is_ascii_whitespace() {
+            if !token.is_empty() {
+                fields
+                    .push(String::from_utf8(std::mem::take(&mut token)).map_err(io::Error::other)?);
+                if fields.len() == 20 {
+                    break;
+                }
+            }
+        } else {
+            token.push(byte[0]);
+            if token.len() > 32 {
+                return Err(io::Error::other("owned stat token bound"));
+            }
+        }
+    }
+    if fields.len() != 20 {
+        return Err(io::Error::other("owned stat field count"));
+    }
+    let state = fields[0]
+        .chars()
+        .next()
+        .ok_or_else(|| io::Error::other("missing state"))?;
+    if !"RSDTtXZPIW".contains(state) {
+        return Err(io::Error::other("unknown owned state"));
+    }
+    let number = |i: usize| fields[i].parse::<u64>().map_err(io::Error::other);
+    Ok((number(1)?, number(19)?, state, number(11)?, number(12)?))
+}
+fn owned_sched(file: &mut File) -> io::Result<[u64; 3]> {
+    use std::io::{Read, Seek};
+    file.rewind()?;
+    let mut text = String::new();
+    file.take(128).read_to_string(&mut text)?;
+    let values = text
+        .split_whitespace()
+        .map(str::parse::<u64>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(io::Error::other)?;
+    values
+        .try_into()
+        .map_err(|_| io::Error::other("owned schedstat shape"))
+}
+impl OwnProbe {
+    fn start(child: u32) -> (Option<Self>, bool) {
+        let (requests, receiver) = std::sync::mpsc::sync_channel::<ProbeRequest>(1);
+        let (ready, registration) = std::sync::mpsc::sync_channel(1);
+        let parent = std::process::id() as u64;
+        let owner=std::thread::Builder::new().name("own-child-postlimit".into()).spawn(move || {
+            let opened=(|| -> io::Result<_> {
+                let mut state=File::open(format!("/proc/{child}/stat"))?;
+                let mut sched=File::open(format!("/proc/{child}/schedstat"))?;
+                let identity=owned_stat(&mut state)?;
+                if identity.0!=parent { return Err(io::Error::other("owned child PPid mismatch")); }
+                let initial=owned_sched(&mut sched)?;
+                Ok((state,sched,identity.1,initial))
+            })();
+            let Ok((mut state,mut sched,start,initial))=opened else { let _=ready.send(false); return; };
+            if ready.send(true).is_err() { return; }
+            while let Ok((sender,cancelled))=receiver.recv() {
+                if cancelled.load(Ordering::Acquire) { continue; }
+                let started=Memory::now(1);
+                let mut record=serde_json::json!({"child":child,"tid":child,"collection_start_ns":started,"initial_schedstat":initial,"status":"incomplete"});
+                let result=(|| -> io::Result<()> {
+                    let before=owned_stat(&mut state)?;
+                    if before.0!=parent || before.1!=start { return Err(io::Error::other("owned child identity changed")); }
+                    if cancelled.load(Ordering::Acquire) { return Err(io::Error::other("cancelled before schedstat")); }
+                    let current=owned_sched(&mut sched)?;
+                    let after=owned_stat(&mut state)?;
+                    if after.0!=parent || after.1!=start { return Err(io::Error::other("owned child identity changed after read")); }
+                    record["state_before"]=before.2.to_string().into(); record["state_after"]=after.2.to_string().into();
+                    record["start_ticks"]=start.into(); record["user_ticks"]=after.3.into(); record["system_ticks"]=after.4.into();
+                    record["schedstat"]=serde_json::json!(current); Ok(())
+                })();
+                match result { Ok(())=>record["status"]="observed".into(), Err(error)=>record["error"]=error.to_string().into() }
+                record["collection_end_ns"]=Memory::now(1).into();
+                if !cancelled.load(Ordering::Acquire) { let _=sender.send(record); }
+            }
+        });
+        let Ok(owner) = owner else {
+            return (None, false);
+        };
+        let available = registration
+            .recv_timeout(std::time::Duration::from_millis(5))
+            .unwrap_or(false);
+        (Some(Self { requests, owner }), available)
+    }
+}
 pub struct Memory {
+    sdk_export:
+        std::sync::Mutex<Option<Box<dyn Fn(&std::path::Path) -> io::Result<()> + Send + Sync>>>,
+    probe: std::sync::Mutex<Option<OwnProbe>>,
+    probe_records: std::sync::Mutex<Vec<serde_json::Value>>,
     executable: std::sync::Mutex<Option<File>>,
     harness: std::sync::Mutex<Option<File>>,
     worker_identity: std::sync::Mutex<Option<[u64; 7]>>,
@@ -84,6 +203,9 @@ impl Memory {
             return Err(io::Error::other("null phase mapping"));
         };
         Ok(Self {
+            sdk_export: std::sync::Mutex::new(None),
+            probe: std::sync::Mutex::new(None),
+            probe_records: std::sync::Mutex::new(Vec::new()),
             executable: std::sync::Mutex::new(None),
             harness: std::sync::Mutex::new(None),
             worker_identity: std::sync::Mutex::new(None),
@@ -191,6 +313,72 @@ impl Memory {
         Ok(())
     }
 
+    pub fn keep_sdk_export(
+        &self,
+        export: Box<dyn Fn(&std::path::Path) -> io::Result<()> + Send + Sync>,
+    ) {
+        *self
+            .sdk_export
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(export);
+    }
+    pub fn start_probe(&self, child: u32) {
+        let (probe, ready) = OwnProbe::start(child);
+        *self
+            .probe
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = probe;
+        self.probe_records
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(
+                serde_json::json!({"registration":ready,"child":child,"observed_ns":Self::now(1)}),
+            );
+    }
+    pub fn observe_timeout(&self, request: u64, terminal: std::time::Instant, frozen_ns: u64) {
+        let mut record = serde_json::json!({"request":request,"terminal_ns":frozen_ns,"status":"collector_unavailable"});
+        let mut probe = self
+            .probe
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(probe) = probe.as_mut() {
+            if let Some(remaining) =
+                std::time::Duration::from_millis(5).checked_sub(terminal.elapsed())
+            {
+                let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+                let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                if probe.requests.try_send((sender, cancelled.clone())).is_ok() {
+                    record["status"] = "collector_wait_expired".into();
+                    if let Ok(value) = receiver.recv_timeout(remaining) {
+                        record["snapshot"] = value;
+                        record["status"] = "received".into();
+                    }
+                }
+                cancelled.store(true, Ordering::Release);
+            } else {
+                record["status"] = "budget_expired_before_request".into();
+            }
+        }
+        record["parent_wait_finished_ns"] = Self::now(1).into();
+        record["parent_since_terminal_ns"] =
+            (terminal.elapsed().as_nanos().min(u64::MAX as u128) as u64).into();
+        // If descheduled, even bounded recv can return late. Keep this fact, never call it a5ms hardwall.
+        self.probe_records
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(record);
+    }
+    pub fn finish_probe(&self) {
+        if let Some(probe) = self
+            .probe
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            drop(probe.requests);
+            drain(probe.owner);
+        }
+    }
     pub fn keep_leases(&self, leases: Vec<std::sync::Arc<dyn Send + Sync>>) {
         *self
             .leases
@@ -225,6 +413,9 @@ impl Memory {
     fn word(&self, i: usize) -> &AtomicU64 {
         assert!(i < WORDS);
         unsafe { &*self.address.as_ptr().add(i) }
+    }
+    pub fn timestamp(&self) -> u64 {
+        Self::now(1)
     }
     fn now(clock: i32) -> u64 {
         let mut t = Timespec { sec: 0, nsec: 0 };
@@ -314,9 +505,9 @@ pub fn install(command: &mut std::process::Command, memory: std::sync::Arc<Memor
 pub fn child_memory() -> Option<&'static Memory> {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let enabled = *ENABLED.get_or_init(|| {
-        (std::env::var("MODULE_ENGINE_PHASE_MODE").ok().as_deref() == Some("memory"))
-            || (std::env::var("MODULE_ENGINE_PHASE_CAPTURE").ok().as_deref() == Some("1")
-                && std::env::var_os("MODULE_ENGINE_PHASE_FD").is_some())
+        // Inherited MODE alone must not instrument unrelated original-prefix workers.
+        std::env::var_os("MODULE_ENGINE_PHASE_FD").is_some()
+            && std::env::var_os("MODULE_ENGINE_PHASE_NONCE").is_some()
     });
     static MAPPING: std::sync::OnceLock<Option<Memory>> = std::sync::OnceLock::new();
     let memory = MAPPING
@@ -579,7 +770,17 @@ pub fn flush() {
                 output.push_str("null");
             }
         }
-        output.push_str("]}");
+        output.push_str("],\"postlimit\":");
+        output.push_str(
+            &serde_json::to_string(
+                &*_keeper
+                    .probe_records
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            )
+            .unwrap_or_else(|_| "null".into()),
+        );
+        output.push('}');
     }
     let status = issues()
         .lock()
@@ -601,6 +802,47 @@ pub fn flush() {
         return;
     }
     // The natural series stops at case failure; this is rescue export, never timing data.
+    for (child, nonce, _, _, _, keeper) in saved.iter() {
+        let expected = root.join(format!("inventory-{child}-{nonce}.json"));
+        let context_keys: Vec<_> = keeper
+            .contexts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|(key, _)| *key)
+            .collect();
+        let record = serde_json::json!({"child":child,"nonce":nonce,"complete":false,"source":format!("source-{child}-{nonce}.json"),"worker":format!("worker-{child}-{nonce}.bin"),"harness":format!("harness-{}.bin",std::process::id()),"sdk":format!("sdk-{child}-{nonce}.json"),"contexts":context_keys});
+        if std::fs::write(expected, record.to_string()).is_err() {
+            eprintln!("PHASE_INVENTORY_EXPORT_FAILED");
+            return;
+        }
+        // Publish all small primary evidence before any deferred EXE copy can fail.
+        let source = keeper
+            .source
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if std::fs::write(root.join(format!("source-{child}-{nonce}.json")), &*source).is_err() {
+            eprintln!("PHASE_SOURCE_EXPORT_FAILED");
+            return;
+        }
+        drop(source);
+        for (key, bytes) in keeper
+            .contexts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+        {
+            if std::fs::write(
+                root.join(format!("context-{child}-{nonce}-{key}.json")),
+                bytes,
+            )
+            .is_err()
+            {
+                eprintln!("PHASE_CONTEXT_EXPORT_FAILED");
+                return;
+            }
+        }
+    }
     let mut harness_exported = false;
     let mut all_exports_ok = true;
     for (child, nonce, _, _, _, keeper) in saved.iter() {
@@ -622,6 +864,21 @@ pub fn flush() {
                 eprintln!("PHASE_HARNESS_EXPORT_FAILED");
             }
             harness_exported = true;
+        }
+        if std::fs::write(
+            root.join(format!("postlimit-{child}-{nonce}.json")),
+            serde_json::to_vec(
+                &*keeper
+                    .probe_records
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            )
+            .unwrap_or_default(),
+        )
+        .is_err()
+        {
+            eprintln!("PHASE_POSTLIMIT_EXPORT_FAILED");
+            return;
         }
         if std::fs::write(
             root.join(format!("source-{child}-{nonce}.json")),
@@ -655,6 +912,19 @@ pub fn flush() {
             .executable
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let sdk_path = root.join(format!("sdk-{child}-{nonce}.json"));
+        let sdk_export = keeper
+            .sdk_export
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let sdk_ok = match sdk_export.as_ref() {
+            Some(export) => export(&sdk_path).is_ok(),
+            None => false,
+        };
+        if !sdk_ok {
+            all_exports_ok = false;
+            eprintln!("PHASE_SDK_EXPORT_FAILED");
+        }
         if !export_owned(
             &root,
             format!("worker-{child}-{nonce}.bin"),
@@ -669,6 +939,19 @@ pub fn flush() {
         }
     }
     if all_exports_ok {
+        for (child, nonce, _, _, _, _) in saved.iter() {
+            let path = root.join(format!("inventory-{child}-{nonce}.json"));
+            let result = (|| -> io::Result<()> {
+                let mut value: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&path)?).map_err(io::Error::other)?;
+                value["complete"] = true.into();
+                std::fs::write(&path, value.to_string())
+            })();
+            if result.is_err() {
+                eprintln!("PHASE_INVENTORY_COMMIT_FAILED");
+                return;
+            }
+        }
         saved.clear();
     } // Failed exports keep exact files and artifact leases until process exit.
 }

@@ -1,7 +1,7 @@
 """Fail-closed shape/identity classification, never a timeout cause verdict."""
 import argparse,collections,json,pathlib
 CHILD={10,11,12,20,21,22,23,30,31,40,41,42,43,44,45}
-HOST={1,2,3,4,5,6,7,8,49,50,51,90,91,92}
+HOST={1,2,3,4,5,6,7,8,49,50,51,60,61,90,91,92}
 def classify(d):
  errors=[];groups=[];identities=set()
  if d.get("case_end_ns",0)<=0 or d.get("quiescence_end_ns",0)<d.get("case_end_ns",0):errors.append("missing/invalid case-quiescence bounds")
