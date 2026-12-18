@@ -869,6 +869,44 @@ ARPG throughput require their own checks. Reports, raw per-frame data, logs,
 exact executables and all image pairs are retained under queue IDs 645, 648,
 652–653 and 655–656.
 
+#### Isolating command recording from image changes
+
+The earlier comparison changes several things at once. To isolate recording
+cost, time the culling commands inside the CPU recording interval, keep the
+same TAA and SSAO modules, and switch only Frustum on the same executable.
+Report how many candidates survive. A view with every candidate visible
+measures the overhead of enabling culling. Use a separate view with real
+rejection to assess a benefit.
+
+Pueue 809 used this control on Windows, Vulkan, RTX 4080 SUPER, 1920 × 1080,
+with 50 animated Fox, movement and history resets. It used the renderer from
+`c2c15b31` with a nested timer, TAA rounding from [PR 178](https://github.com/ModuleEngine/ModuleEngine/pull/178)
+and the relative SSAO calculation from [PR 183](https://github.com/ModuleEngine/ModuleEngine/pull/183)
+at `5f6b07d0`. All 59 candidates survived on each measured Frustum tick.
+The table gives medians in execution order over 540 ticks per process,
+after 60 warm-up ticks.
+
+| Mode | All CPU recording, ms | Culling inside recording, ms |
+|---|---:|---:|
+| Off | 3.1512 | 0 |
+| Frustum | 3.1700 | 0.0156 |
+| Frustum | 3.1537 | 0.0159 |
+| Off | 3.1587 | 0 |
+
+The two paired differences in total recording have opposite signs. The
+nested interval includes the work of recording the dispatch. The diagnostic
+also reads back data, so use ordinary Player runs for frame and GPU costs.
+
+For image checks compare all 600 outputs, including warm-up, and test the
+effects of capture and shader changes separately. In this run the two new
+shaders together gave identical final hashes across repetitions, across
+renderers with and without temporal frustum culling, and with and without
+extended readback. With the same SSAO and the old TAA arithmetic, two runs
+differed in 489 outputs. The joint result differed from both original runs
+on all 600 ticks. In 22 saved images per comparison at most 107 pixels
+changed in a frame, by one RGB level, with unchanged alpha. The original
+images remain the references. Strict equality to those images failed.
+
 ## MF-6.7 Editor authoring frames
 
 Submit the Windows queue route `mf67-authoring-ab` for the candidate. It runs the same verification-only probe on the recorded main baseline and the candidate, in Full Release with separate personal roots and one generated copy of the stock Two Arenas template. Both runs open the same document, scene IDs and assets, and the runner checks the fixture hashes again after the pair. The native editor draws Module Graph and Inspector at 1280 × 720 while stopped. Each trial warms 60 presentations, then samples 540 unchanged frames and 60 frames immediately after an in-memory authoring commit. The probe verifies that the raw Inspector source shows each committed value and that project bytes stay unchanged. It requests continuous redraws and requires the Vulkan swapchain to use Immediate presentation.
