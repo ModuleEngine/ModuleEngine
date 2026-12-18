@@ -1,0 +1,51 @@
+name: Isolated phase observer SHORT
+on:
+  push:
+    branches: [TechArt/custom-worker-phase-short]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+  MODULE_ENGINE_VERIFY_SERIAL: '1'
+jobs:
+  short:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        scenario: [native, lifecycle]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - name: Freeze owned source and runner conditions
+        run: |
+          mkdir -p outputs/phase-short
+          echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target" >> "$GITHUB_ENV"
+          python scripts/review_snapshot.py capture --output outputs/phase-short/source.json
+          python scripts/check_full_pins.py > outputs/phase-short/full-pins.json
+          { git rev-parse HEAD; rustc -vV; nproc; lscpu; } > outputs/phase-short/environment.txt
+          df -B1 . > outputs/phase-short/storage-before.txt
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          VK_DRIVER_FILES="$icd" vulkaninfo --summary > outputs/phase-short/vulkan.txt 2>&1
+          python scripts/ci_linux_dxc.py
+          echo "MODULE_ENGINE_DXC=$GITHUB_WORKSPACE/.tools/ci-dxc/bin/dxc" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/.tools/ci-dxc/lib" >> "$GITHUB_ENV"
+      - name: One finite method series, no automatic repeats
+        run: python .github/diagnostics/phase_short.py --scenario '${{ matrix.scenario }}'
+      - name: Check source on every outcome
+        if: always()
+        run: python scripts/review_snapshot.py check outputs/phase-short/source.json > outputs/phase-short/source-check.json
+      - name: Retain only owned method evidence
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: phase-short-${{ matrix.scenario }}-${{ github.sha }}
+          path: outputs/phase-short/
+          retention-days: 30
