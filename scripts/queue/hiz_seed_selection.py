@@ -97,11 +97,21 @@ def main():
     product_rows={(tuple(r[k] for k in keys),r["sample"]["sample_index"]):r for r in product_result["records"]}
     parity=[]
     for r in result["records"]:
-        if r["requested"]=="legacy_hiz":continue
+        if r["requested"] in ("legacy_hiz","prior_hiz"):continue
         old=product_rows[(tuple(r[k] for k in keys),r["sample"]["sample_index"])]
         stat_equal=old["samples"][-1]["work"]["culling_stats"]==r["samples"][-1]["work"]["culling_stats"]
         entry=dict(variant=r["variant"],sample=r["sample"]["sample_index"],ao=r["ao"],round=r["round"],requested=r["requested"],input_equal=old["input_sha256"]==r["input_sha256"],image_equal=old["image"]==r["image"],stats_equal=stat_equal)
         parity.append(entry)
+    prior={(tuple(r[k] for k in keys if k!="requested"),r["sample"]["sample_index"]):r for r in result["records"] if r["requested"]=="prior_hiz"}
+    prior_checks=[]
+    for r in result["records"]:
+        if r["requested"]!="hi_z":continue
+        old=prior[(tuple(r[k] for k in keys if k!="requested"),r["sample"]["sample_index"])]
+        stats_equal=old["samples"][-1]["work"]["culling_stats"]==r["samples"][-1]["work"]["culling_stats"]
+        trace_equal=json.loads(Path(old["trace"]).read_text())==json.loads(Path(r["trace"]).read_text())
+        prior_checks.append(dict(variant=r["variant"],sample=r["sample"]["sample_index"],ao=r["ao"],round=r["round"],stats_equal=stats_equal,trace_equal=trace_equal,image_equal=old["image"]==r["image"]))
+    save(stage/"prior-gather-parity.json",prior_checks)
+    if not all(r["stats_equal"] and r["trace_equal"] for r in prior_checks):raise RuntimeError("gather changed seed/visible policy")
     save(stage/"product-trace-parity.json",parity)
     if not all(r["input_equal"] and r["stats_equal"] for r in parity):raise RuntimeError("instrumentation changed scene/counters")
     summary=dict(scope=result["scope"],adapter=result["adapter"],size=result["size"],pixels_equal=result["pixels_equal"] and product_result["pixels_equal"] and all(r["image_equal"] for r in parity),record_count=len(result["records"]),result=str(stage/"results/result.json"),per_object=str(stage/"per-object.json"),transitions=str(stage/"results/transitions.json"))
