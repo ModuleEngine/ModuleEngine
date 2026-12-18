@@ -155,7 +155,9 @@ def main(*, composition=None):
             require(re.search(r"test result: ok\. \d+ passed; 0 failed; 0 ignored;", tests), "Tests skipped")
             require("test app::engine_overview::tests::" in tests, "Overview tests missing")
             names = set(re.findall(r"test app::composition_edit::tests::(\w+) \.\.\.", tests))
-            require(len(names) >= 9, "Missing Full/Team composition regressions")
+            require(len(names) >= 10 and
+                    "composition_controls_keep_refusal_and_apply_bound_to_the_selected_module" in names,
+                    "Missing Full/Team composition regressions")
     run(["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc",
          "-p", "module-engine-editor", "--features", "verification"], repo, env, logs / "build.log", 5400)
     full = work / "full"

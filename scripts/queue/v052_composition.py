@@ -20,7 +20,10 @@ def check_steps(steps, requested, node, project, process_id):
         require(state["instance"] == initial["state"]["instance"], "Unexpected document replacement")
         require(step["project"] == initial["project"] and step["sha256"] == digest(project), "Unexpected publication")
         require(state["pending"] == (stage in ("prepared", "prepared-again")), "Unexpected pending operation")
+        require(state["prepared_module"] == ("game.audio" if state["pending"] else None),
+                "Prepared operation belongs to another module")
         if stage == "blocked":
+            require(state["error_module"] == "game.audio", "Refusal belongs to another module")
             error = state["error"] or ""
             require(all(term in error for term in (node, "game.audio", "audio.wav")), "Missing consumer/request in refusal")
         else:
