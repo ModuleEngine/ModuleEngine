@@ -511,6 +511,35 @@ impl Drop for DiagnosticCaseGuard {
             )
         };
         if let Some(Err(error)) = &barrier_result {
+            // Outcome evidence must survive process exit even when owner shutdown failed.
+            // Only small, already frozen records: no package copies or additional process reads.
+            if let Some(root) = std::env::var_os("MODULE_ENGINE_LATENCY_TRACE") {
+                let root = PathBuf::from(root).join("postmortem");
+                let receipt = serde_json::json!({
+                    "host":std::process::id(),"case_label":self.label,
+                    "case_started_ns":started.to_string(),"case_ended_ns":ended.to_string(),
+                    "case_outcome":if std::thread::panicking(){"unwinding"}else{"returned"},
+                    "quiescence":{"requested":true,"started_ns":barrier_started.to_string(),
+                        "ended_ns":barrier_ended.to_string(),"result":barrier_result},
+                    "frozen_outcomes":&records,"outcomes":records.len(),"issues":&issues,
+                    "packages":packages.len(),"exports":[],"bulk_export_skipped":true,
+                    "failed_originals_retained":packages.len(),"evidence_status":"quiescence_failed"
+                });
+                let saved = fs::create_dir_all(&root).ok().and_then(|_| {
+                    serde_json::to_vec_pretty(&receipt).ok().and_then(|bytes| {
+                        fs::write(
+                            root.join(format!("flush-{}.json", std::process::id())),
+                            bytes,
+                        )
+                        .ok()
+                    })
+                });
+                if saved.is_none() {
+                    eprintln!("LATENCY_DEFERRED_ERROR: failure receipt unavailable");
+                }
+            } else {
+                eprintln!("LATENCY_DEFERRED_ERROR: failure receipt output missing");
+            }
             // No bulk copies after an unproven shutdown. Preserve every original and memory record.
             let mut q = deferred_case()
                 .lock()

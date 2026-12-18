@@ -383,7 +383,7 @@
     "crates/runtime-script/src/jobs.rs": "14148daaa2b9afd6ead4b625807bc00f50b4a70cacea479b1beb2db13d3b2f5b",
     "crates/runtime-script/src/lib.rs": "ec59f3d8859c32f988d57aa3d413dd5dc421a16849cc8c7684bde77c5629303c",
     "crates/runtime-script/src/native_tools.rs": "36a6284b7465be4e584cff1beafce6a67aeb1b98549ba56afb5c8f9616da387b",
-    "crates/runtime-script/src/persistent.rs": "1d80287274abcb2399d4bc82a8e41f9ee817c97c6bfbd1496cd82c2b4f87b605",
+    "crates/runtime-script/src/persistent.rs": "3baef8b0326dd514c7e1303c5b43b1d723d0d5e17cdaed1bc7b69aa9a675780b",
     "crates/runtime-script/src/program_store.rs": "2f06d2c5dce25e4d5899e6ebe954ecdba28afd684e242ef2a27f210591562787",
     "crates/runtime-script/src/reproducible.rs": "c9aee329c422671c1dd6cfa03e0407e5fcd1d2f4fc588c3cb7bde9cb7711674e",
     "crates/runtime-script/src/runtime.rs": "43eabf1a3bd3202f3cd46403e5f186b51c97b07a0a128620dcc7d1379872b783",
