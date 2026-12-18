@@ -4887,7 +4887,7 @@ pub fn update(ctx: &mut ScriptContext) {
             std::process::id()
         ));
         let source = format!(
-            "// module-engine-state: {{\"schema\":\"async.ui\",\"initial\":{{\"ticks\":0}}}}\nfn update(ctx: &mut ScriptContext) {{ std::fs::write({:?}, b\"tick\").unwrap(); std::thread::sleep(std::time::Duration::from_millis(80)); ctx.state[\"ticks\"] = serde_json::json!(ctx.state[\"ticks\"].as_u64().unwrap()+1); }}",
+            "// module-engine-state: {{\"schema\":\"async.ui\",\"initial\":{{\"ticks\":0}}}}\nfn update(ctx: &mut ScriptContext) {{ std::fs::write({:?}, b\"tick\").unwrap(); super::latency_sleep(std::time::Duration::from_millis(80), &ctx.state_schema); ctx.state[\"ticks\"] = serde_json::json!(ctx.state[\"ticks\"].as_u64().unwrap()+1); }}",
             marker.to_string_lossy()
         );
         let mut document = native_test_document();
