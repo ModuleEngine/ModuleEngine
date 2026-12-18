@@ -29,6 +29,7 @@ jobs:
           echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/.tools/ci-dxc/lib" >> "$GITHUB_ENV"
       - name: Instrumented workspace and exact slow UI repetitions
         run: |
+          set +e
           mkdir -p outputs/latency
           export MODULE_ENGINE_LATENCY_TRACE="$GITHUB_WORKSPACE/outputs/latency"
           python scripts/ci_workspace_tests.py --nextest > outputs/latency/workspace.log 2>&1
