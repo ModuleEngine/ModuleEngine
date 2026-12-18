@@ -150,9 +150,12 @@ def main(*, composition=None):
         require(sum(map(int, counts)) > 0, "Cargo filter executed no successful tests: " + package)
         if extra:
             tests = (logs / (package + ".log")).read_text(encoding="utf-8", errors="replace")
-            require(re.search(r"test app::engine_overview::tests::\w+ \.\.\. ok", tests), "Overview tests missing")
-            require(len(re.findall(r"test app::composition_edit::tests::\w+ \.\.\. ok", tests)) >= 5,
-                    "Missing Full/Team composition regressions")
+            # --nocapture can interleave diagnostics between a test name and its result.
+            # Require the complete run to pass with no ignored tests.
+            require(re.search(r"test result: ok\. \d+ passed; 0 failed; 0 ignored;", tests), "Tests skipped")
+            require("test app::engine_overview::tests::" in tests, "Overview tests missing")
+            names = set(re.findall(r"test app::composition_edit::tests::(\w+) \.\.\.", tests))
+            require(len(names) >= 9, "Missing Full/Team composition regressions")
     run(["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc",
          "-p", "module-engine-editor", "--features", "verification"], repo, env, logs / "build.log", 5400)
     full = work / "full"

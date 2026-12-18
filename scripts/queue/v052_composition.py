@@ -30,6 +30,8 @@ def check_steps(steps, requested, node, project, process_id):
             actual = set(applied["engine_profile"]["blueprint"]["available_modules"])
             require(actual == before - {"game.audio"}, "Incorrect change to the module library")
             require(applied["game"] == original["game"], "Schedule, cues or game data changed")
+            require(applied["module_versions"] == original["module_versions"], "Inactive pins changed")
+            require(state["document_revision"] > initial["state"]["document_revision"], "Missing revision")
             require(step["cursor"] == initial["cursor"] + 1, "Expected exactly one Undo step")
         else:
             require(step["document"] == original and step["cursor"] == initial["cursor"], "Document or history differs")
