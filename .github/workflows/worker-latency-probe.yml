@@ -1,0 +1,50 @@
+name: Isolated worker latency probe
+on:
+  push:
+    branches: [TechArt/custom-worker-latency]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Prepare software Vulkan and DXC
+        run: |
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          python scripts/ci_linux_dxc.py
+          echo "MODULE_ENGINE_DXC=$GITHUB_WORKSPACE/.tools/ci-dxc/bin/dxc" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/.tools/ci-dxc/lib" >> "$GITHUB_ENV"
+      - name: Instrumented workspace and exact slow UI repetitions
+        run: |
+          mkdir -p outputs/latency
+          export MODULE_ENGINE_LATENCY_TRACE="$GITHUB_WORKSPACE/outputs/latency"
+          python scripts/ci_workspace_tests.py --nextest > outputs/latency/workspace.log 2>&1
+          workspace=$?
+          echo "workspace_status=$workspace" > outputs/latency/status.txt
+          for round in 1 2 3 4 5; do
+            cargo test --offline --locked -p module-engine-editor interactive_game_ui_keeps_drawing_and_applying_rust_during_slow_ticks -- --ignored --nocapture > "outputs/latency/ui-$round.log" 2>&1
+            echo "ui_$round=$?" >> outputs/latency/status.txt
+            cargo test --offline --locked -p module-engine-editor worker_slow_custom_client_stays_nonblocking_and_preserves_edges_lifecycle -- --nocapture > "outputs/latency/lifecycle-$round.log" 2>&1
+            echo "lifecycle_$round=$?" >> outputs/latency/status.txt
+          done
+      - name: Preserve all diagnostics
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: worker-latency-${{ github.sha }}
+          path: |
+            outputs/latency/
+            outputs/verification/
