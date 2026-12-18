@@ -399,6 +399,34 @@ impl Distribution {
     pub fn can_author_engine(&self) -> bool {
         self.profile == DistributionProfile::Full && self.source_status.available
     }
+
+    /// Operation-boundary recheck. Source edits are permitted in Full, but a
+    /// missing source, incomplete inventory or changed package profile is not.
+    /// Do not call this hashing pass from a per-frame visibility predicate.
+    pub(crate) fn validate_current_full_sources(
+        &self,
+        document: &GraphDocument,
+    ) -> Result<(), String> {
+        if self.profile != DistributionProfile::Full {
+            return Err("Engine composition requires a current Full source package".into());
+        }
+        let manifest = read_manifest(&self.package_root)?;
+        check_manifest_version(&manifest)?;
+        if manifest.profile != DistributionProfile::Full {
+            return Err(
+                "Engine composition requires a current Full package; the package profile changed"
+                    .into(),
+            );
+        }
+        let status = inspect_full_sources(&self.package_root, &manifest, document);
+        if !status.available {
+            return Err(format!(
+                "Full sources are incomplete: {}",
+                status.diagnostics.join("; ")
+            ));
+        }
+        Ok(())
+    }
     pub fn can_edit_custom_source(
         &self,
         id: &str,
