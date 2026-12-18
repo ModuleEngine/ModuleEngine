@@ -57,6 +57,17 @@ for mode in ['postmortem','filetrace']:
         if record.get('fixture_delay_ms')==240:
             require(fields.get('state')=='S' and fields.get('syscall_number') in [35,230] and 'nanosleep' in (fields.get('wchan') or ''),mode+' unexpected240ms control location; investigate instead of long admission')
     require(any(r['schema']=='worker.probe.v1' for r in timeout),mode+' actual fault-latch probe missing')
+flushes={}
+for path in (out/'trace/postmortem').glob('flush-*.json'):
+    receipt=json.loads(path.read_text());flushes[receipt['host']]=receipt
+    require(not receipt['issues'] and receipt['failed_originals_retained']==0,'deferred flush failed')
+    require(receipt['holds_active_instances'] is False,'deferred storage retained active instance')
+    for export in receipt['exports']:
+        require(export['verified_byte_equal'] and int(export['copy_started_ns'])>=int(receipt['case_ended_ns']),'bulk export preceded case outcome')
+for record in records:
+    receipt=flushes.get(record['host'])
+    require(receipt is not None,'missing deferred case receipt')
+    if receipt:require(int(record['exchange_finished_ns'])<=int(receipt['case_ended_ns']),'outcome occurred after case flush began')
 post_pids={r['host'] for r in records if r['mode']=='postmortem'}|{r['child'] for r in records if r['mode']=='postmortem'}
 for path in (out/'trace').glob('*.jsonl'):
     for line in path.read_text().splitlines():

@@ -21,6 +21,8 @@ use thiserror::Error;
 
 mod persistent;
 pub use persistent::StateDeclaration;
+#[doc(hidden)]
+pub use persistent::{DiagnosticCaseGuard, diagnostic_case_scope};
 mod cache_context;
 pub mod cargo_build;
 mod dep_info;

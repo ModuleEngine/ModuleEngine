@@ -4830,6 +4830,9 @@ pub fn update(ctx: &mut ScriptContext) {
     fn interactive_game_ui_keeps_drawing_and_applying_rust_during_slow_ticks() {
         module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
+        let _diagnostic_case = module_engine_script::diagnostic_case_scope(
+            "game_ui::tests::interactive_game_ui_keeps_drawing_and_applying_rust_during_slow_ticks",
+        );
         fn diagnostic(workbench: &GameWorkbench, expected_source: &str) -> String {
             let requests: Vec<_> = workbench
                 .worker_requests

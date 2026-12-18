@@ -361,13 +361,256 @@ fn probe_no_io() -> bool {
         std::env::var("MODULE_ENGINE_LATENCY_MODE").ok().as_deref() == Some("postmortem")
     })
 }
+#[derive(Default)]
+struct DeferredCase {
+    active: bool,
+    started_ns: u128,
+    outcomes: Vec<Value>,
+    packages: std::collections::BTreeMap<PathBuf, DeferredPackage>,
+    failed: Vec<DeferredPackage>,
+    issues: Vec<String>,
+}
+struct DeferredPackage {
+    directory: PathBuf,
+    executable: PathBuf,
+    manifest: PrecompiledManifest,
+    context: Vec<u8>,
+    metadata: Vec<u8>,
+    faults: Vec<(String, Vec<u8>, Vec<u8>)>,
+    _artifacts: Option<Arc<super::cleanup::CandidateArtifacts>>,
+    _scopes: Vec<Arc<super::cleanup::TestArtifacts>>,
+}
+fn deferred_case() -> &'static Mutex<DeferredCase> {
+    static CASE: std::sync::OnceLock<Mutex<DeferredCase>> = std::sync::OnceLock::new();
+    CASE.get_or_init(|| Mutex::new(DeferredCase::default()))
+}
+/// Diagnostic scope only. Immutable artifact leases never retain a ScriptInstance or child.
+#[doc(hidden)]
+pub struct DiagnosticCaseGuard {
+    enabled: bool,
+    label: &'static str,
+}
+#[doc(hidden)]
+pub fn diagnostic_case_scope(label: &'static str) -> DiagnosticCaseGuard {
+    let enabled = probe_mode().is_some();
+    if enabled {
+        let mut q = deferred_case()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if q.active {
+            q.issues.push("nested diagnostic guard".into());
+            return DiagnosticCaseGuard {
+                enabled: false,
+                label,
+            };
+        }
+        q.active = true;
+        q.started_ns = latency_now();
+    }
+    DiagnosticCaseGuard { enabled, label }
+}
+fn verify_same_bytes(left: &Path, right: &Path) -> Result<u64, ScriptError> {
+    let mut a = fs::File::open(left).map_err(|e| ScriptError::Setup(e.to_string()))?;
+    let mut b = fs::File::open(right).map_err(|e| ScriptError::Setup(e.to_string()))?;
+    let len = a
+        .metadata()
+        .map_err(|e| ScriptError::Setup(e.to_string()))?
+        .len();
+    if b.metadata()
+        .map_err(|e| ScriptError::Setup(e.to_string()))?
+        .len()
+        != len
+    {
+        return Err(ScriptError::Setup("deferred copy size differs".into()));
+    }
+    let mut aa = [0u8; 65536];
+    let mut bb = [0u8; 65536];
+    let mut read = 0;
+    while read < len {
+        let size = ((len - read) as usize).min(aa.len());
+        std::io::Read::read_exact(&mut a, &mut aa[..size])
+            .map_err(|e| ScriptError::Setup(e.to_string()))?;
+        std::io::Read::read_exact(&mut b, &mut bb[..size])
+            .map_err(|e| ScriptError::Setup(e.to_string()))?;
+        if aa[..size] != bb[..size] {
+            return Err(ScriptError::Setup("deferred copy bytes differ".into()));
+        }
+        read += size as u64;
+    }
+    Ok(len)
+}
+impl DeferredPackage {
+    fn save(&self) -> Result<u64, ScriptError> {
+        validate_supported_sdk(&self.manifest.sdk)?;
+        fs::create_dir_all(&self.directory).map_err(|e| ScriptError::Setup(e.to_string()))?;
+        let target = self.directory.join(&self.manifest.executable);
+        fs::copy(&self.executable, &target).map_err(|e| ScriptError::Setup(e.to_string()))?;
+        let count = verify_same_bytes(&self.executable, &target)?;
+        fs::write(
+            self.directory.join("script.json"),
+            serde_json::to_vec_pretty(&self.manifest)
+                .map_err(|e| ScriptError::Setup(e.to_string()))?,
+        )
+        .map_err(|e| ScriptError::Setup(e.to_string()))?;
+        for (name, data) in [
+            ("context.json", &self.context),
+            ("metadata.json", &self.metadata),
+        ] {
+            fs::write(self.directory.join(name), data)
+                .map_err(|e| ScriptError::Setup(e.to_string()))?;
+        }
+        for (stem, context, metadata) in &self.faults {
+            fs::write(self.directory.join(format!("{stem}.context.json")), context)
+                .map_err(|e| ScriptError::Setup(e.to_string()))?;
+            fs::write(
+                self.directory.join(format!("{stem}.metadata.json")),
+                metadata,
+            )
+            .map_err(|e| ScriptError::Setup(e.to_string()))?;
+        }
+        Ok(count)
+    }
+}
+impl Drop for DiagnosticCaseGuard {
+    fn drop(&mut self) {
+        if !self.enabled {
+            return;
+        }
+        let ended = latency_now();
+        let (started, records, packages, issues) = {
+            let mut q = deferred_case()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            q.active = false;
+            (
+                q.started_ns,
+                std::mem::take(&mut q.outcomes),
+                std::mem::take(&mut q.packages),
+                std::mem::take(&mut q.issues),
+            )
+        };
+        let Some(root) = std::env::var_os("MODULE_ENGINE_LATENCY_TRACE") else {
+            let mut q = deferred_case()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            q.failed.extend(packages.into_values());
+            q.outcomes.extend(records);
+            q.issues
+                .push("trace output missing; originals remain leased".into());
+            return;
+        };
+        let root = PathBuf::from(root).join("postmortem");
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .ok();
+        let host_executable_relative = std::env::current_exe().ok().and_then(|p| {
+            repository
+                .as_ref()
+                .and_then(|r| p.strip_prefix(r).ok().map(Path::to_path_buf))
+        });
+        let mut receipt = serde_json::json!({"host":std::process::id(),"case_label":self.label,"host_executable_relative":host_executable_relative,"case_started_ns":started.to_string(),"case_ended_ns":ended.to_string(),"case_outcome":if std::thread::panicking(){"unwinding"}else{"returned"},"outcomes":records.len(),"packages":packages.len(),"holds_active_instances":false,"artifact_leases_delay_cleanup":true,"issues":issues,"exports":[],"failed_originals_retained":0});
+        if let Err(error) = fs::create_dir_all(&root) {
+            let mut q = deferred_case()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            q.failed.extend(packages.into_values());
+            q.outcomes.extend(records);
+            eprintln!("LATENCY_DEFERRED_ERROR: output unavailable; originals retained: {error}");
+            return;
+        }
+        for record in records {
+            latency_record(&root, record);
+        }
+        for (_, package) in packages {
+            let start = latency_now();
+            match package.save() {
+                Ok(bytes)=>receipt["exports"].as_array_mut().unwrap().push(serde_json::json!({"directory":package.directory,"copy_started_ns":start.to_string(),"copy_finished_ns":latency_now().to_string(),"bytes":bytes,"verified_byte_equal":true})),
+                Err(error)=>{
+                    receipt["issues"].as_array_mut().unwrap().push(serde_json::json!(format!("deferred copy failed; original retained: {error}")));
+                    let mut q=deferred_case().lock().unwrap_or_else(std::sync::PoisonError::into_inner);q.failed.push(package);receipt["failed_originals_retained"]=serde_json::json!(q.failed.len());
+                }
+            }
+        }
+        receipt["flush_finished_ns"] = latency_now().to_string().into();
+        if let Ok(bytes) = serde_json::to_vec_pretty(&receipt) {
+            let _ = fs::write(
+                root.join(format!("flush-{}.json", std::process::id())),
+                bytes,
+            );
+        }
+    }
+}
 fn probe_write_after_outcome(record: Value) {
-    let Some(root) = std::env::var_os("MODULE_ENGINE_LATENCY_TRACE") else {
+    let mut q = deferred_case()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !q.active && q.issues.len() < 128 {
+        q.issues
+            .push("outcome outside diagnostic case scope".into());
+    }
+    if q.outcomes.len() < 16384 {
+        q.outcomes.push(record);
+    } else if q.issues.len() < 128 {
+        q.issues.push("outcome memory bound exceeded".into());
+    }
+}
+fn defer_package(
+    script: &CompiledScript,
+    directory: PathBuf,
+    context: &ScriptContext,
+    metadata: Value,
+    fault: Option<u64>,
+) {
+    let mut q = deferred_case()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !q.active && q.issues.len() < 128 {
+        q.issues
+            .push("package outside diagnostic case scope".into());
+    }
+    if q.packages.contains_key(&directory) && fault.is_none() {
         return;
+    }
+    let context = match serde_json::to_vec_pretty(context) {
+        Ok(x) => x,
+        Err(_) => {
+            q.issues.push("context serialization failed".into());
+            return;
+        }
     };
-    let root = PathBuf::from(root).join("postmortem");
-    if std::fs::create_dir_all(&root).is_ok() {
-        latency_record(&root, record);
+    let metadata = match serde_json::to_vec_pretty(&metadata) {
+        Ok(x) => x,
+        Err(_) => {
+            q.issues.push("metadata serialization failed".into());
+            return;
+        }
+    };
+    let package = q
+        .packages
+        .entry(directory.clone())
+        .or_insert_with(|| DeferredPackage {
+            directory,
+            executable: script.executable.clone(),
+            manifest: PrecompiledManifest {
+                protocol_version: WORKER_PROTOCOL_VERSION,
+                executable: format!("worker{}", std::env::consts::EXE_SUFFIX),
+                source: script.source.clone(),
+                kind: script.kind,
+                state: script.state_declaration.clone(),
+                dependency_versions: script.dependency_versions.clone(),
+                sdk: script.sdk_identity.clone(),
+            },
+            context: context.clone(),
+            metadata: metadata.clone(),
+            faults: vec![],
+            _artifacts: script._artifacts.clone(),
+            _scopes: script._retained_scopes.clone(),
+        });
+    if let Some(request) = fault {
+        package
+            .faults
+            .push((format!("fault-{request}"), context, metadata));
     }
 }
 
@@ -817,37 +1060,52 @@ impl CompiledScript {
                 instance.program_id,
                 diagnostic_pid.unwrap_or(0)
             ));
-            let first = !directory.join("script.json").is_file();
-            if first || result.is_err() {
-                let saved = (|| -> Result<(), ScriptError> {
-                    let context_bytes = serde_json::to_vec_pretty(&context)
-                        .map_err(|error| ScriptError::Setup(error.to_string()))?;
-                    let metadata = serde_json::json!({"host":std::process::id(),"child":diagnostic_pid,"request_id":diagnostic_request,"program":instance.program_id,"working_dir":&self.working_dir,"schema":&self.state_declaration.schema,"physics_queries":diagnostic_physics_queries,"first_error":result.as_ref().err().map(ToString::to_string)});
-                    let metadata_bytes = serde_json::to_vec_pretty(&metadata).unwrap();
-                    if first {
-                        self.export_precompiled(&directory)?;
-                        fs::write(directory.join("context.json"), &context_bytes)
-                            .map_err(|error| ScriptError::Setup(error.to_string()))?;
-                        fs::write(directory.join("metadata.json"), &metadata_bytes)
-                            .map_err(|error| ScriptError::Setup(error.to_string()))?;
-                    }
+            if probe_mode().is_some() {
+                let metadata = serde_json::json!({"host":std::process::id(),"child":diagnostic_pid,"request_id":diagnostic_request,"program":instance.program_id,"working_dir":&self.working_dir,"schema":&self.state_declaration.schema,"physics_queries":diagnostic_physics_queries,"first_error":result.as_ref().err().map(ToString::to_string)});
+                defer_package(
+                    self,
+                    directory,
+                    &context,
+                    metadata,
                     if result.is_err() {
-                        let stem = format!("fault-{}", diagnostic_request.unwrap_or(0));
-                        fs::write(
-                            directory.join(format!("{stem}.context.json")),
-                            &context_bytes,
-                        )
-                        .map_err(|error| ScriptError::Setup(error.to_string()))?;
-                        fs::write(
-                            directory.join(format!("{stem}.metadata.json")),
-                            &metadata_bytes,
-                        )
-                        .map_err(|error| ScriptError::Setup(error.to_string()))?;
+                        diagnostic_request
+                    } else {
+                        None
+                    },
+                );
+            } else {
+                let first = !directory.join("script.json").is_file();
+                if first || result.is_err() {
+                    let saved = (|| -> Result<(), ScriptError> {
+                        let context_bytes = serde_json::to_vec_pretty(&context)
+                            .map_err(|error| ScriptError::Setup(error.to_string()))?;
+                        let metadata = serde_json::json!({"host":std::process::id(),"child":diagnostic_pid,"request_id":diagnostic_request,"program":instance.program_id,"working_dir":&self.working_dir,"schema":&self.state_declaration.schema,"physics_queries":diagnostic_physics_queries,"first_error":result.as_ref().err().map(ToString::to_string)});
+                        let metadata_bytes = serde_json::to_vec_pretty(&metadata).unwrap();
+                        if first {
+                            self.export_precompiled(&directory)?;
+                            fs::write(directory.join("context.json"), &context_bytes)
+                                .map_err(|error| ScriptError::Setup(error.to_string()))?;
+                            fs::write(directory.join("metadata.json"), &metadata_bytes)
+                                .map_err(|error| ScriptError::Setup(error.to_string()))?;
+                        }
+                        if result.is_err() {
+                            let stem = format!("fault-{}", diagnostic_request.unwrap_or(0));
+                            fs::write(
+                                directory.join(format!("{stem}.context.json")),
+                                &context_bytes,
+                            )
+                            .map_err(|error| ScriptError::Setup(error.to_string()))?;
+                            fs::write(
+                                directory.join(format!("{stem}.metadata.json")),
+                                &metadata_bytes,
+                            )
+                            .map_err(|error| ScriptError::Setup(error.to_string()))?;
+                        }
+                        Ok(())
+                    })();
+                    if let Err(error) = saved {
+                        eprintln!("LATENCY_ARCHIVE_ERROR: {error}");
                     }
-                    Ok(())
-                })();
-                if let Err(error) = saved {
-                    eprintln!("LATENCY_ARCHIVE_ERROR: {error}");
                 }
             }
         }
@@ -1286,6 +1544,8 @@ mod tests {
     #[ignore = "isolated diagnostic: bounded posttimeout probe and same executable boundaries"]
     fn diagnostic_postmortem_boundaries() {
         crate::requires_offline_sdk!();
+        let _diagnostic_case =
+            diagnostic_case_scope("persistent::tests::diagnostic_postmortem_boundaries");
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
             .canonicalize()
