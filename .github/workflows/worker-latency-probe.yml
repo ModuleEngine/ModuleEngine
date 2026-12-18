@@ -19,7 +19,9 @@ jobs:
       - name: Record environment and choose a fresh isolated target
         run: |
           mkdir -p outputs/latency-smoke
-          echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target-latency-smoke" >> "$GITHUB_ENV"
+          python scripts/check_full_pins.py > outputs/latency-smoke/full-pins.json
+          python scripts/review_snapshot.py capture --output outputs/latency-smoke/source.json
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/latency-smoke-target" >> "$GITHUB_ENV"
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
           python scripts/ci_linux_dxc.py
@@ -61,52 +63,102 @@ jobs:
           "$exe" game_worker_verification::tests::worker_fault_latches_without_retry_until_explicit_restart --exact --nocapture > "$out/fault-latch.log" 2>&1
           code=$?; echo "fault_latch=$code" >> "$out/status.txt"
           if grep -q 'Rust compilation failed' "$out/fault-latch.log"; then exit 1; fi
-      - name: Require real phase data and exact saved packages
+      - name: Require each real case and select exact captured roles
         run: |
           python - <<'PY'
-          import json,pathlib,hashlib,re
+          import json,pathlib,hashlib,re,copy
           out=pathlib.Path('outputs/latency-smoke'); root=out/'trace'
-          files=list(root.glob('*.jsonl')); assert files,'no phase data: setup is not ready'
+          statuses=dict(line.split('=',1) for line in (out/'status.txt').read_text().splitlines())
+          for name in ['ui','lifecycle','fault_latch']:
+              assert statuses.get(name)=='0',(name,statuses)
+              text=(out/('fault-latch.log' if name=='fault_latch' else name+'.log')).read_text()
+              assert 'MODULEENGINE_TEST_SKIP' not in text,(name,'capability skipped')
+              assert re.search(r'test result: ok\. 1 passed; 0 failed; 0 ignored;',text),(name,'not exactly one executed case')
           events=[]
-          for path in files:
-              for line in path.read_text().splitlines(): events.append(json.loads(line))
-          assert any(x.get('phase')=='host_terminal_ok' for x in events)
-          assert any(x.get('phase')=='fixture_sleep' for x in events)
-          selected={}; inventory=[]
+          for path in root.glob('*.jsonl'):
+              for line in path.read_text().splitlines():events.append(json.loads(line))
+          assert events,'no real phase data'
+          inventory=[]
           for path in sorted((root/'packages').glob('*/script.json')):
               manifest=json.loads(path.read_text()); package=path.parent
-              metadata=json.loads((package/'metadata.json').read_text())
-              assert (package/'context.json').is_file()
-              schema=manifest['state']['schema']
+              metadata=json.loads((package/'metadata.json').read_text()); context=json.loads((package/'context.json').read_text())
+              assert isinstance(metadata.get('physics_queries'),bool),('missing outer flag',package)
+              assert metadata.get('request_id')==1,('not a first-child context',metadata)
+              assert isinstance(metadata.get('child'),int),('missing child',metadata)
+              assert manifest['state']['schema']==metadata['schema']==context['state_schema']
+              begin=[e for e in events if e['phase']=='host_begin' and e['pid']==metadata['host'] and e['peer']==metadata['child'] and e['request']==metadata['request_id']]
+              terminal=[e for e in events if e['phase'].startswith('host_terminal_') and e['pid']==metadata['host'] and e['peer']==metadata['child'] and e['request']==metadata['request_id']]
+              assert len(begin)==len(terminal)==1,('ambiguous/missing first exchange',metadata)
               delay=240 if 'from_millis(240)' in manifest['source'] else 80 if 'from_millis(80)' in manifest['source'] else None
-              key=f'{schema}-{delay}'
-              record={'package':str(package.resolve()),'schema':schema,'delay_ms':delay,'metadata':metadata,
+              record={'package':str(package.resolve()),'schema':metadata['schema'],'delay_ms':delay,'metadata':metadata,'context':context,'begin_mono_ns':int(begin[0]['mono_ns']),
                       'worker_sha256':hashlib.sha256((package/manifest['executable']).read_bytes()).hexdigest(),
                       'context_sha256':hashlib.sha256((package/'context.json').read_bytes()).hexdigest(),
                       'manifest_sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
-              inventory.append(record); selected.setdefault(key,record)
-          required=['async.ui-80','worker.probe.v1-80','worker.probe.v1-240']
-          assert all(key in selected for key in required),(required,selected.keys())
+              inventory.append(record)
+          warm=[x for x in inventory if x['schema']=='async.ui' and x['delay_ms']==80 and x['context']['state']['ticks']>0]
+          retained=[x for x in inventory if x['schema']=='worker.probe.v1' and x['delay_ms']==80 and x['context']['input'].get('interact') is True and x['context']['input'].get('aim_world',[None])[0]==404]
+          negative=[x for x in inventory if x['schema']=='worker.probe.v1' and x['delay_ms']==240]
+          assert len(warm)==1,('missing/ambiguous warm UI context',len(warm))
+          assert len(retained)==1,('missing/ambiguous retained404 context',len(retained))
+          assert negative,'missing240 negative package'
+          negative.sort(key=lambda x:x['begin_mono_ns'])
+          selected=[]
+          for role,record in [('warm_ui',warm[0]),('retained_retry',retained[0]),('negative240',negative[0])]:
+              record=copy.deepcopy(record);record['role']=role
+              expected=copy.deepcopy(record['context']['state'])
+              if role=='negative240':record['expected_outcome']='timeout150'
+              else:
+                  assert record['metadata']['first_error'] is None,(role,'initial capture faulted')
+                  record['expected_outcome']='accepted';expected['ticks']+=1
+                  if role=='retained_retry':
+                      assert record['context']['state']=={'ticks':0,'interacts':0,'aims':[]},'retained capture is not fresh epoch state'
+                      expected['interacts']+=1;expected['aims'].append(record['context']['input']['aim_world'][0])
+              record['expected_state']=expected;selected.append(record)
           (out/'package-inventory.json').write_text(json.dumps(inventory,indent=2))
-          (out/'replay-selection.json').write_text(json.dumps([selected[key] for key in required],indent=2))
+          (out/'replay-selection.json').write_text(json.dumps(selected,indent=2))
           PY
-      - name: One-call replay of each exact saved worker without compilation
+      - name: Gate one-call exact packet replay before any main series
         run: |
           python - <<'PY'
-          import json,pathlib,subprocess,os,hashlib
-          out=pathlib.Path('outputs/latency-smoke'); exes=json.loads((out/'executables.json').read_text())
+          import json,pathlib,subprocess,os,hashlib,shutil
+          out=pathlib.Path('outputs/latency-smoke'); trace=out/'trace'; exes=json.loads((out/'executables.json').read_text())
           exe=exes['module_engine_script']['executable']
+          canonical=lambda value:json.dumps(value,sort_keys=True,separators=(',',':'))
+          gates=[]
           for index,record in enumerate(json.loads((out/'replay-selection.json').read_text())):
               package=pathlib.Path(record['package'])
-              before=hashlib.sha256((package/'worker').read_bytes()).hexdigest()
-              env=dict(os.environ,MODULE_ENGINE_LATENCY_TRACE=str((out/'trace').resolve()),MODULE_ENGINE_LATENCY_REPLAY_PACKAGE=str(package),MODULE_ENGINE_LATENCY_REPLAY_ROUNDS='1')
+              for name,key in [('worker','worker_sha256'),('script.json','manifest_sha256'),('context.json','context_sha256')]:
+                  assert hashlib.sha256((package/name).read_bytes()).hexdigest()==record[key],(record['role'],'input changed before replay',name)
+              metadata=json.loads((package/'metadata.json').read_text())
+              assert isinstance(metadata['physics_queries'],bool)
+              old=set(trace.glob('replay-*.json'))
+              env=dict(os.environ,MODULE_ENGINE_LATENCY_TRACE=str(trace.resolve()),MODULE_ENGINE_LATENCY_REPLAY_PACKAGE=str(package),MODULE_ENGINE_LATENCY_REPLAY_ROUNDS='1')
               with (out/f'replay-{index}.log').open('w') as log:
                   result=subprocess.run([exe,'persistent::tests::diagnostic_replay_precompiled_latency_packet','--exact','--ignored','--nocapture'],env=env,stdout=log,stderr=subprocess.STDOUT)
               with (out/'status.txt').open('a') as log:log.write(f'replay_{index}={result.returncode}\n')
-              assert result.returncode==0,(index,'replay failed')
-              assert before==record['worker_sha256']==hashlib.sha256((package/'worker').read_bytes()).hexdigest()
-          for name,record in exes.items():assert hashlib.sha256(pathlib.Path(record['executable']).read_bytes()).hexdigest()==record['sha256']
+              assert result.returncode==0,(record['role'],'replay failed')
+              new=set(trace.glob('replay-*.json'))-old
+              assert len(new)==1,(record['role'],'missing/ambiguous replay report')
+              report=json.loads(new.pop().read_text());assert len(report['rows'])==1
+              row=report['rows'][0]
+              assert canonical(report['restored_state'])==canonical(record['context']['state']),(record['role'],'state restore mismatch')
+              assert report['physics_queries']==metadata['physics_queries'],(record['role'],'outer flag mismatch')
+              assert report['captured_child']==metadata['child'] and report['captured_request_id']==metadata['request_id']
+              assert row['outcome']==record['expected_outcome'],(record['role'],'unexpected outcome',row)
+              assert canonical(row['state_before'])==canonical(record['context']['state'])
+              assert canonical(row['state'])==canonical(record['expected_state']),(record['role'],'effect mismatch',row)
+              if record['expected_outcome']=='timeout150':assert row['pid_after'] is None
+              else:assert isinstance(row['pid_after'],int)
+              for name,key in [('worker','worker_sha256'),('script.json','manifest_sha256'),('context.json','context_sha256')]:
+                  assert hashlib.sha256((package/name).read_bytes()).hexdigest()==record[key],(record['role'],'input changed after replay',name)
+              gates.append({'role':record['role'],'passed':True,'report':report})
+          for name,record in exes.items():
+              path=pathlib.Path(record['executable']);assert hashlib.sha256(path.read_bytes()).hexdigest()==record['sha256']
+              retained=out/(name+'.test');shutil.copyfile(path,retained)
+              assert hashlib.sha256(retained.read_bytes()).hexdigest()==record['sha256']
+          (out/'preflight-gates.json').write_text(json.dumps(gates,indent=2))
           PY
+          python scripts/review_snapshot.py check outputs/latency-smoke/source.json > outputs/latency-smoke/source-check.json
       - name: Preserve smoke evidence including exact worker packages
         if: always()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
