@@ -33,16 +33,14 @@ def instrument(source):
             visible_high,
         ] = data''')
     h=source/"assets/gpu/scene_culling.hlsl"
-    replace(h,"if (instances[slot].depthSeedEligible != 0\n                    && nearest", "if ((config.viewport.w & 2) != 0 && instances[slot].depthSeedEligible != 0\n                    && nearest")
-    replace(h,"uint4 tiles = seedTiles(rectangle);\n                    for",'''uint index;
+    replace(h,"                // Seed tiles gather these bounds after classification.", """                if ((config.viewport.w & 2) != 0 && instances[slot].depthSeedEligible != 0
+                    && nearest > 0.0 && all(rectangle.zw - rectangle.xy >= 31)) {
+                    uint index;
                     work.InterlockedAdd(seedCount, 1, index);
                     storeDraw(index, draw.x, draw.z, 0, slot);
                     addIndexCount(12, draw.x);
-                    flag=2;
-                } else if ((config.viewport.w & 2) == 0 && instances[slot].depthSeedEligible != 0
-                    && nearest > 0.0 && all(rectangle.zw - rectangle.xy >= 31)) {
-                    uint4 tiles = seedTiles(rectangle);
-                    for''')
+                    flag = 2;
+                }""")
     for entry in ["estimateSeeds","selectSeeds"]:
         replace(h,"void "+entry+"(uint3 thread : SV_DispatchThreadID) {", "void "+entry+"(uint3 thread : SV_DispatchThreadID) {\n    if ((config.viewport.w & 2) != 0) { return; }")
     replace(h,"work.Store(flagsBegin + ordinal * 4, keep ? 1 : 0);","work.Store(flagsBegin + ordinal * 4, flag*2 + (keep ? 1 : 0));")
