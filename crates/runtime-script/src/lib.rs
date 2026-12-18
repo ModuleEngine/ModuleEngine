@@ -1323,7 +1323,10 @@ fn latency_enabled() -> Option<std::path::PathBuf> {{
 fn latency_record(root: &std::path::Path, value: serde_json::Value) {{
     use std::io::Write;
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(root.join(format!("{{}}.jsonl", std::process::id()))) {{
-        let _ = writeln!(file, "{{value}}");
+        if let Ok(mut bytes) = serde_json::to_vec(&value) {{
+            bytes.push(b'\n');
+            let _ = file.write_all(&bytes);
+        }}
     }}
 }}
 fn latency_trace(phase: &str, request: u64, peer: u32, schema: &str) {{
