@@ -21,6 +21,30 @@ jobs:
         with:
           ref: ${{ matrix.case.source }}
           persist-credentials: false
+      - name: Private Dev Drive for original Windows B fixture
+        if: runner.os == 'Windows' && matrix.case.id == 'B'
+        uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0
+        with:
+          drive-size: 14GB
+      - name: Verify original E fixture belongs to private Dev Drive
+        if: runner.os == 'Windows' && matrix.case.id == 'B'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $driveRoot = [IO.Path]::GetPathRoot($env:DEV_DRIVE.TrimEnd('\') + '\')
+          if ($driveRoot -ne 'E:\') { throw "Original fixture needs private E:, got $env:DEV_DRIVE" }
+          fsutil devdrv query E:
+          if ($LASTEXITCODE) { throw 'Verified native Dev Drive E: required' }
+          $volume = Get-Volume -DriveLetter E -ErrorAction Stop
+          if ($volume.SizeRemaining -lt 2GB) { throw 'Insufficient private fixture reserve' }
+          $fixtureRoot = 'E:/ModuleEngine/work'
+          New-Item -ItemType Directory -Force -Path $fixtureRoot | Out-Null
+          $probe = Join-Path $fixtureRoot ('prefix-probe-' + [Guid]::NewGuid().ToString('N'))
+          [IO.File]::WriteAllText($probe, 'private-fixture-probe')
+          if ([IO.File]::ReadAllText($probe) -ne 'private-fixture-probe') { throw 'Fixture probe mismatch' }
+          Remove-Item -LiteralPath $probe
+          New-Item -ItemType Directory -Force -Path outputs | Out-Null
+          @{ dev_drive = $env:DEV_DRIVE; drive_root = $driveRoot; fixture = $fixtureRoot; size = $volume.Size; free = $volume.SizeRemaining; filesystem = $volume.FileSystem; verified = $true } | ConvertTo-Json | Set-Content -LiteralPath outputs/prefix-storage.json -Encoding utf8
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
@@ -29,7 +53,7 @@ jobs:
         run: |
           import pathlib,subprocess,json,time,unittest,sys
           out=pathlib.Path('outputs/individual');out.mkdir(parents=True)
-          p={'source':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),'tree':subprocess.check_output(['git','rev-parse','HEAD^{tree}'],text=True).strip(),'dirty':subprocess.check_output(['git','diff','--binary']).decode(),'started_ns':time.time_ns()}
+          p={'source':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),'tree':subprocess.check_output(['git','rev-parse','HEAD^{tree}'],text=True).strip(),'dirty':subprocess.check_output(['git','diff','--binary']).decode(),'started_ns':time.time_ns(),'storage':json.loads(pathlib.Path('outputs/prefix-storage.json').read_text(encoding='utf-8-sig')) if pathlib.Path('outputs/prefix-storage.json').exists() else None}
           class Observed(unittest.TextTestResult):
               def startTest(self,test):
                   super().startTest(test); ids.append(test.id())
@@ -83,4 +107,4 @@ jobs:
     needs: negative
     runs-on: ubuntu-24.04
     steps:
-      - run: echo 'UNEXPECTED ADMISSION — reject experiment; never dispatch an unapproved full run'
+      - run: echo 'UNEXPECTED ADMISSION вЂ” reject experiment; never dispatch an unapproved full run'
