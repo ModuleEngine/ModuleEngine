@@ -7,6 +7,7 @@ use module_engine_project::EngineProfile;
 pub(super) struct CompositionEdit {
     prepared: Option<PreparedComposition>,
     error: Option<String>,
+    error_module: Option<String>,
 }
 
 struct PreparedComposition {
@@ -51,6 +52,7 @@ impl Editor {
     ) -> Result<(), String> {
         self.composition_edit.prepared = None;
         self.composition_edit.error = None;
+        self.composition_edit.error_module = Some(module.into());
         self.composition_edit_allowed()?;
         self.distribution
             .as_ref()
@@ -165,14 +167,14 @@ impl Editor {
                         }
                     }
                 }
+                let service_note = if requests.is_empty() {
+                    String::new()
+                } else {
+                    format!(" Service requests: {}.", requests.join(", "))
+                };
                 return Err(format!(
-                    "Cannot remove '{module}': required by {}. Remove the authored request/connection explicitly first. Related usage map service requests: {}",
+                    "Cannot remove '{module}': used by {}. Remove or disconnect the listed consumer first, then try again.{service_note}",
                     consumers.join("; "),
-                    if requests.is_empty() {
-                        "none".into()
-                    } else {
-                        requests.join(", ")
-                    }
                 ));
             }
             blueprint.available_modules.remove(module);
@@ -276,6 +278,8 @@ impl Editor {
     pub(super) fn composition_state(&self) -> serde_json::Value {
         serde_json::json!({"error":self.composition_edit.error,
             "pending":self.composition_edit.prepared.is_some(),
+            "error_module":self.composition_edit.error_module,
+            "prepared_module":self.composition_edit.prepared.as_ref().map(|prepared| &prepared.module),
             "document_revision":self.document_revision,
             "instance":self.module_document_instance,
             "can_author_engine":self.can_author_engine()})
@@ -331,15 +335,17 @@ impl Editor {
             response.on_disabled_hover_text(&reason);
             ui.small(reason);
         }
-        if let Some(error) = &self.composition_edit.error {
+        if self.composition_edit.error_module.as_deref() == Some(record.id.as_str())
+            && let Some(error) = &self.composition_edit.error
+        {
             ui.colored_label(egui::Color32::LIGHT_RED, error);
-            if ui.button("Open Gameplay Systems").clicked() {
-                self.overview_navigation = Some(super::engine_overview::OverviewTarget::Window(
-                    EditorType::GameSystems,
-                ));
-            }
         }
-        if let Some(prepared) = &self.composition_edit.prepared {
+        if let Some(prepared) = self
+            .composition_edit
+            .prepared
+            .as_ref()
+            .filter(|prepared| prepared.module == record.id)
+        {
             ui.label(format!(
                 "Prepared: {} '{}' in this project's Engine library. No files written.",
                 if prepared.include {
@@ -923,5 +929,141 @@ mod tests {
         );
         assert_eq!(editor.document, before);
         assert_eq!(std::fs::read(&fixture.path).unwrap(), file);
+    }
+
+    fn composition_frame(
+        editor: &mut Editor,
+        context: &egui::Context,
+        record: &CapabilityRecord,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, egui::Pos2)> {
+        let output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000., 900.),
+                )),
+                focused: true,
+                events,
+                ..Default::default()
+            },
+            |ui| editor.composition_controls(ui, record),
+        );
+        let text = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some((
+                    text.galley.text().to_owned(),
+                    text.pos + text.galley.size() * 0.5,
+                )),
+                _ => None,
+            })
+            .collect();
+        output.drop_without_applying_deltas();
+        text
+    }
+
+    #[test]
+    fn composition_controls_keep_refusal_and_apply_bound_to_the_selected_module() {
+        let (_fixture, mut editor) = Fixture::new(true);
+        let backend = &editor.distribution.as_ref().unwrap().package_root;
+        let composition = crate::host::composition_at(backend).unwrap();
+        let services = module_engine_player::service_registry_at(
+            editor.project_asset_root().join(".user/usage-control"),
+        )
+        .unwrap();
+        let inventory = module_engine_player::capabilities::capability_inventory(
+            &editor.document,
+            &composition,
+            &services,
+        );
+        let audio = inventory
+            .records
+            .iter()
+            .find(|record| record.id == "game.audio")
+            .unwrap();
+        let other = inventory
+            .records
+            .iter()
+            .find(|record| record.id == "world.ecs")
+            .unwrap();
+        let context = egui::Context::default();
+        let controls = composition_frame(&mut editor, &context, audio, vec![]);
+        let position = controls
+            .iter()
+            .find(|(text, _)| text == "Prepare removal")
+            .unwrap()
+            .1;
+        composition_frame(
+            &mut editor,
+            &context,
+            audio,
+            vec![
+                egui::Event::PointerMoved(position),
+                egui::Event::PointerButton {
+                    pos: position,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+                egui::Event::PointerButton {
+                    pos: position,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        let audio_text = composition_frame(&mut editor, &context, audio, vec![]);
+        assert!(
+            audio_text
+                .iter()
+                .any(|(text, _)| text.contains("Cannot remove 'game.audio'")
+                    && text.contains("audio.wav"))
+        );
+        assert!(
+            !audio_text
+                .iter()
+                .any(|(text, _)| text == "Open Gameplay Systems"),
+            "Navigation remains owned by the standard Overview action"
+        );
+        let before = editor.document.clone();
+        let other_text = composition_frame(&mut editor, &context, other, vec![]);
+        assert!(
+            !other_text
+                .iter()
+                .any(|(text, _)| text.contains("Cannot remove 'game.audio'"))
+        );
+        assert_eq!(editor.document, before);
+        remove_audio_request(&mut editor);
+        editor.prepare_composition("game.audio", false).unwrap();
+        let before = editor.document.clone();
+        let history = (editor.history.current_id(), editor.history.entries().len());
+        let other_text = composition_frame(&mut editor, &context, other, vec![]);
+        assert!(!other_text.iter().any(|(text, _)| matches!(
+            text.as_str(),
+            "Apply composition" | "Cancel composition"
+        ) || text.starts_with("Prepared:")));
+        let audio_text = composition_frame(&mut editor, &context, audio, vec![]);
+        assert!(
+            audio_text
+                .iter()
+                .any(|(text, _)| text == "Apply composition")
+        );
+        assert!(
+            audio_text
+                .iter()
+                .any(|(text, _)| text == "Cancel composition")
+        );
+        assert_eq!(editor.document, before);
+        assert_eq!(
+            (editor.history.current_id(), editor.history.entries().len()),
+            history
+        );
+        assert_eq!(
+            editor.composition_edit.prepared.as_ref().unwrap().module,
+            "game.audio"
+        );
     }
 }
