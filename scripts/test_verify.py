@@ -112,6 +112,8 @@ class RegistryTests(Fixture):
             "render-settings-history",
             "native-window-icons", "native-window-z-order", "native-window-acquire-recovery",
             "r12-player-stable-id-ipc",
+            "stabilize-material-filtering-probe",
+            "stabilize-material-filtering-mip-probe",
             "r16-s3-vulkan", "r71-gltf-playback",
             "r61-custom-physics", "r61-s2-physics",
         })

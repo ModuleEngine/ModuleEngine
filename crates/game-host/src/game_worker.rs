@@ -425,6 +425,13 @@ fn finish_registered(workers: Vec<RegisteredWorker>) -> Result<(), String> {
     }
 }
 
+/// Optional deterministic input source for a fixed-step measurement. A packet
+/// belongs to the tick being committed, independently of UI and render rates.
+pub trait FixedInputReplay: Send + Sync {
+    fn packet(&self, tick: u64) -> Option<&GameInput>;
+    fn committed(&self, state: &GameState, events: &[module_engine_core::GameEvent]);
+}
+
 /// Dropping a handle only signals shutdown. The host, queued candidates, native
 /// resources and script workers are destroyed by their owner thread.
 pub struct GameWorker {
@@ -444,6 +451,15 @@ impl GameWorker {
         host: impl Into<GameHost>,
         target: Option<Arc<dyn module_engine_core::PresentationTarget>>,
         repaint: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Self {
+        Self::spawn_with_input_replay(host, target, repaint, None)
+    }
+
+    pub fn spawn_with_input_replay(
+        host: impl Into<GameHost>,
+        target: Option<Arc<dyn module_engine_core::PresentationTarget>>,
+        repaint: Option<Arc<dyn Fn() + Send + Sync>>,
+        replay: Option<Arc<dyn FixedInputReplay>>,
     ) -> Self {
         let host = host.into();
         static NEXT_ACTOR: AtomicU64 = AtomicU64::new(1);
@@ -473,6 +489,7 @@ impl GameWorker {
                 shared: worker_shared.clone(),
             };
             let mut actor = Actor::new(host, actor_id, worker_shared, repaint);
+            actor.replay = replay;
             actor.presentation_target = target;
             if let Some(target) = &actor.presentation_target
                 && let Err(error) = actor.host.set_presentation_target(Some(target.clone()))
@@ -613,6 +630,7 @@ struct DocumentRequest {
 }
 struct Actor {
     host: GameHost,
+    replay: Option<Arc<dyn FixedInputReplay>>,
     presentation_target: Option<Arc<dyn module_engine_core::PresentationTarget>>,
     actor_id: u64,
     shared: Arc<Shared>,
@@ -664,6 +682,7 @@ impl Actor {
         let deadline_wait = DeadlineWait::new(shared.wake.clone());
         Self {
             host,
+            replay: None,
             presentation_target: None,
             actor_id,
             shared,
@@ -766,7 +785,15 @@ impl Actor {
                     }
                     let before_tick = self.host.session.state().tick;
                     let pending_before_step = self.host.pending_interpolated_identity();
-                    let result = if input.restart {
+                    let result = if let Some(replay) = &self.replay {
+                        let tick = before_tick + 1;
+                        match replay.packet(tick) {
+                            Some(packet) if !packet.restart => {
+                                self.host.step_budget(elapsed, packet, 1)
+                            }
+                            _ => Err(format!("Missing or invalid replay input for tick {tick}")),
+                        }
+                    } else if input.restart {
                         // A newly submitted R can arrive after the priority
                         // check above; it still uses the actor epoch boundary.
                         self.restart(edge.as_ref().map(|(sequence, _)| *sequence))
@@ -783,6 +810,9 @@ impl Actor {
                         step_ended,
                     );
                     let committed = after_tick > before_tick;
+                    if committed && let Some(replay) = &self.replay {
+                        replay.committed(self.host.session.state(), self.host.session.events());
+                    }
                     if (committed || (input.restart && result.is_ok()))
                         && let Some((sequence, _)) = &edge
                     {

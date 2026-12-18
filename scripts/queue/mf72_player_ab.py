@@ -205,7 +205,7 @@ def capture(path, profile, candidate):
             and REFERENCE_ADAPTER in r["gui_graphics"]["adapter_name"]
             and r["frame_profiling"] == profile and r["effective_present_mode"] == "Immediate"
             and not r["native_vsync_requested"] and r["presentation_pacing"] == "uncapped"
-            and r["user_input_frames"] == r["error_frames"] == 0
+            and r["user_input_frames"] == r["error_frames"] == 0 and "input_replay" not in r
             and r["enemy_count_min"] == r["enemy_count_max"] == 50
             and set(r["game_status_samples"]) == {"Playing"}, f"Invalid Player run: {path}")
     audio = r["service_diagnostics_final"]["audio.wav"]

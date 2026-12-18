@@ -202,7 +202,7 @@ pub(crate) fn legacy_vertices(
                     depth[1] = depth[1].max(z);
                 }
             }
-            let face_normal = normalize(cross(sub(b, a), sub(c, a)));
+            let face_normal = normalize(cross(sub(b, a), sub(c, a))).map(|v| v * handedness);
             triangle += 1;
             for (vertex, p) in indices.iter().zip([a, b, c]) {
                 let color = std::array::from_fn::<_, 4, _>(|c| {
@@ -352,6 +352,50 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_flat_normals_match_authored_normals_under_reflection() {
+        use module_engine_core::{Mesh, MetallicRoughness, RenderItem, identity_matrix};
+        for scale in [1., -1.] {
+            let mut item = RenderItem {
+                id: 1,
+                mesh: Mesh {
+                    vertices: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                    triangles: vec![[0, 1, 2]],
+                    ..Default::default()
+                },
+                model: identity_matrix(),
+                color: [255; 4],
+                material: Material {
+                    pbr: Some(MetallicRoughness::default()),
+                    ..Default::default()
+                },
+            };
+            item.model[0][0] = scale;
+            let mut scene = SceneSnapshot {
+                items: vec![item],
+                ..Default::default()
+            };
+            let rects = BTreeMap::new();
+            let implicit = legacy_vertices(&scene, &rects, [0., 0., -1.]).0;
+            scene.items[0].mesh.normals = vec![[0., 0., 1.]; 3];
+            let explicit = legacy_vertices(&scene, &rects, [0., 0., -1.]).0;
+            for vertex in 0..3 {
+                let start = vertex * VERTEX_BYTES + 12;
+                let normal = |bytes: &[u8]| {
+                    std::array::from_fn::<_, 3, _>(|axis| {
+                        f32::from_ne_bytes(
+                            bytes[start + axis * 4..start + axis * 4 + 4]
+                                .try_into()
+                                .unwrap(),
+                        )
+                    })
+                };
+                assert_eq!(normal(&implicit), [0., 0., 1.]);
+                assert_eq!(normal(&explicit), normal(&implicit));
+            }
+        }
+    }
 
     #[test]
     fn geometry_camera_constants_project_the_reference_point() {
