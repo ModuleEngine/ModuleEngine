@@ -1324,6 +1324,8 @@ impl Editor {
                 33
             },
         ));
+        #[cfg(feature = "verification")]
+        self.v051_capture_after_draw(ui);
     }
     pub(super) fn preparation_activities(&self) -> Vec<crate::activity::ActivitySnapshot> {
         let mut activities = self.scripts.activity_snapshots();

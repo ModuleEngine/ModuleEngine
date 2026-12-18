@@ -1117,34 +1117,54 @@ impl Editor {
             .is_some_and(|capture| capture.done)
     }
 
+    /// V051 witnesses are written by the panes. Run their capture after the
+    /// complete root layout, never before it or during a discarded sizing pass.
+    #[cfg(feature = "verification")]
+    pub(super) fn v051_capture_after_draw(&mut self, ui: &egui::Ui) {
+        if std::env::var_os("MODULE_ENGINE_V051_USAGE").is_some()
+            && !ui.is_sizing_pass()
+            && !ui.ctx().will_discard()
+            && ui.ctx().viewport_id() == egui::ViewportId::ROOT
+        {
+            self.workflow_capture_frame(ui.ctx());
+        }
+    }
+
+    #[cfg(feature = "verification")]
+    fn workflow_capture_frame(&mut self, ctx: &egui::Context) {
+        let capture_ready = (std::env::var_os("MODULE_ENGINE_CAPTURE_WAIT_READY").is_none()
+            || !self.game_workbench.has_pending_preparation())
+            && (!self.ui_capture.requires_game_timings()
+                || self.game_workbench.has_displayed_play_timings())
+            && self.material_capture_ready(ctx)
+            && self.material_matrix_done()
+            && self
+                .workflow
+                .v050
+                .as_ref()
+                .is_none_or(|capture| capture.done)
+            && self.merge_capture.done();
+        match self.ui_capture.tick(ctx, capture_ready) {
+            Ok(true) => {
+                self.workflow.allow_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                self.workflow.allow_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Ok(false) => {}
+        }
+    }
+
     pub(super) fn workflow_frame(&mut self, ctx: &egui::Context) {
         #[cfg(feature = "verification")]
         {
             self.material_matrix_tick(ctx);
             self.v050_tick(ctx);
-            let capture_ready = (std::env::var_os("MODULE_ENGINE_CAPTURE_WAIT_READY").is_none()
-                || !self.game_workbench.has_pending_preparation())
-                && (!self.ui_capture.requires_game_timings()
-                    || self.game_workbench.has_displayed_play_timings())
-                && self.material_capture_ready(ctx)
-                && self.material_matrix_done()
-                && self
-                    .workflow
-                    .v050
-                    .as_ref()
-                    .is_none_or(|capture| capture.done)
-                && self.merge_capture.done();
-            match self.ui_capture.tick(ctx, capture_ready) {
-                Ok(true) => {
-                    self.workflow.allow_close = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-                Err(error) => {
-                    eprintln!("{error}");
-                    self.workflow.allow_close = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-                Ok(false) => {}
+            if std::env::var_os("MODULE_ENGINE_V051_USAGE").is_none() {
+                self.workflow_capture_frame(ctx);
             }
         }
         let outcome = self
