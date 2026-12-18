@@ -179,6 +179,28 @@ impl Capture {
             // the animation wait only once subsequent frames have settled.
             let settled = self.settled_since.get_or_insert_with(Instant::now);
             if settled.elapsed() >= self.settle {
+                #[cfg(feature = "verification")]
+                if std::env::var_os("MODULE_ENGINE_V051_USAGE").is_some() {
+                    let read_witness = |extension: &str| -> Result<serde_json::Value, String> {
+                        let bytes = fs::read(destination.with_extension(extension))
+                            .map_err(|e| e.to_string())?;
+                        let value: serde_json::Value =
+                            serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                        if value["frame"].as_u64() != Some(frame)
+                            || value["process_id"].as_u64() != Some(u64::from(std::process::id()))
+                        {
+                            return Err("Usage witness does not belong to the screenshot request frame/process".into());
+                        }
+                        Ok(value)
+                    };
+                    let evidence = serde_json::json!({"frame":frame,"process_id":std::process::id(),
+                        "map":read_witness("usage.json")?,"detail":read_witness("usage-detail.json")?});
+                    fs::write(
+                        destination.with_extension("usage-frame.json"),
+                        serde_json::to_vec_pretty(&evidence).map_err(|e| e.to_string())?,
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
                 self.requested = true;
             }

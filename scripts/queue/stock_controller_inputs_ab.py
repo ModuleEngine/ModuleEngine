@@ -194,7 +194,7 @@ def main():
     base = git("merge-base", head, "refs/remotes/origin/main") if requested_base == "origin/main" else requested_base
     require(base != head and git("merge-base", base, head) == base,
             "Benchmark base must be a strict ancestor of the candidate")
-    work = Path(mkdtemp(prefix="mf72i-", dir=queue / "work"))
+    work = Path(mkdtemp(prefix="mf72i-", dir=os.environ["MODULE_ENGINE_QUEUE_WORK"]))
     src, target, copied, archives = {}, {}, {}, {}
     (output / "source-archives").mkdir()
     for side, short, commit in zip(SIDES, ("a", "b"), (base, head)):

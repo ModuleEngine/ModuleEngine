@@ -235,7 +235,11 @@ def main():
     parser.add_argument("--dump-serial", type=int, default=0)
     parser.add_argument("--build-only", action="store_true")
     args = parser.parse_args()
+    from storage_paths import register_build_roots
+    register_build_roots(args.work)
     work = isolated_work_path(args.work)
+    if args.output.resolve().drive.lower() != "e:":
+        raise ValueError("Temporal capture requires an output directory on E:")
     if args.output.exists() and not args.resume:
         raise ValueError("Need absolute isolated work and new output paths (or explicit --resume)")
     A, B = args.baseline, args.candidate
