@@ -393,6 +393,7 @@ impl CompiledScript {
         context.emitted_events.clear();
         context.setting_requests.clear();
         context.script_ui.clear();
+        let diagnostic_physics_queries = physics.is_some();
         if instance.worker.is_none() {
             instance.worker = Some(Worker::start(&self.executable, &self.working_dir)?);
         }
@@ -467,35 +468,49 @@ impl CompiledScript {
                 Ok(tick)
             });
         let diagnostic_pid = instance.worker.as_ref().map(|worker| worker.child.id());
+        let diagnostic_request = instance.worker.as_ref().map(|worker| worker.sequence);
         if let Err(error) = &result {
             self.retain_diagnostics(&error.to_string());
             instance.worker = None;
         }
-        // Diagnostic-only: preserve exact products AFTER the timed exchange and
-        // after stopping a failed worker, never before its first startup.
+        // Diagnostic-only: archive after exchange and original failure stop.
+        // No copying or context IO precedes a worker's first startup.
         if !self.worker_lock.as_os_str().is_empty()
             && let Some(root) = std::env::var_os("MODULE_ENGINE_LATENCY_TRACE")
         {
             let directory = PathBuf::from(root).join("packages").join(format!(
-                "{}-{}",
+                "{}-{}-{}",
                 std::process::id(),
-                instance.program_id
+                instance.program_id,
+                diagnostic_pid.unwrap_or(0)
             ));
-            if !directory.join("script.json").is_file() {
+            let first = !directory.join("script.json").is_file();
+            if first || result.is_err() {
                 let saved = (|| -> Result<(), ScriptError> {
-                    self.export_precompiled(&directory)?;
-                    fs::write(
-                        directory.join("context.json"),
-                        serde_json::to_vec_pretty(&context)
-                            .map_err(|error| ScriptError::Setup(error.to_string()))?,
-                    )
-                    .map_err(|error| ScriptError::Setup(error.to_string()))?;
-                    let metadata = serde_json::json!({"host":std::process::id(),"child":diagnostic_pid,"program":instance.program_id,"working_dir":&self.working_dir,"schema":&self.state_declaration.schema,"first_error":result.as_ref().err().map(ToString::to_string)});
-                    fs::write(
-                        directory.join("metadata.json"),
-                        serde_json::to_vec_pretty(&metadata).unwrap(),
-                    )
-                    .map_err(|error| ScriptError::Setup(error.to_string()))?;
+                    let context_bytes = serde_json::to_vec_pretty(&context)
+                        .map_err(|error| ScriptError::Setup(error.to_string()))?;
+                    let metadata = serde_json::json!({"host":std::process::id(),"child":diagnostic_pid,"request_id":diagnostic_request,"program":instance.program_id,"working_dir":&self.working_dir,"schema":&self.state_declaration.schema,"physics_queries":diagnostic_physics_queries,"first_error":result.as_ref().err().map(ToString::to_string)});
+                    let metadata_bytes = serde_json::to_vec_pretty(&metadata).unwrap();
+                    if first {
+                        self.export_precompiled(&directory)?;
+                        fs::write(directory.join("context.json"), &context_bytes)
+                            .map_err(|error| ScriptError::Setup(error.to_string()))?;
+                        fs::write(directory.join("metadata.json"), &metadata_bytes)
+                            .map_err(|error| ScriptError::Setup(error.to_string()))?;
+                    }
+                    if result.is_err() {
+                        let stem = format!("fault-{}", diagnostic_request.unwrap_or(0));
+                        fs::write(
+                            directory.join(format!("{stem}.context.json")),
+                            &context_bytes,
+                        )
+                        .map_err(|error| ScriptError::Setup(error.to_string()))?;
+                        fs::write(
+                            directory.join(format!("{stem}.metadata.json")),
+                            &metadata_bytes,
+                        )
+                        .map_err(|error| ScriptError::Setup(error.to_string()))?;
+                    }
                     Ok(())
                 })();
                 if let Err(error) = saved {
@@ -912,12 +927,24 @@ mod tests {
         );
         let metadata: Value =
             serde_json::from_slice(&fs::read(directory.join("metadata.json")).unwrap()).unwrap();
+        let physics_queries = metadata
+            .get("physics_queries")
+            .and_then(Value::as_bool)
+            .expect("captured outer physics flag required");
         let working = PathBuf::from(metadata["working_dir"].as_str().unwrap());
         fs::create_dir_all(&working).unwrap();
         let context: ScriptContext =
             serde_json::from_slice(&fs::read(directory.join("context.json")).unwrap()).unwrap();
         let script =
             CompiledScript::load_precompiled(&directory.join("script.json"), &working).unwrap();
+        assert_eq!(script.state_declaration().schema, context.state_schema);
+        assert_eq!(metadata["schema"].as_str().unwrap(), context.state_schema);
+        script.migrate_state(context.state.clone()).unwrap();
+        assert_eq!(
+            script.state().unwrap(),
+            context.state,
+            "captured committed state was not restored"
+        );
         let rounds: usize = std::env::var("MODULE_ENGINE_LATENCY_REPLAY_ROUNDS")
             .ok()
             .and_then(|text| text.parse().ok())
@@ -928,7 +955,13 @@ mod tests {
             let before = script.state().unwrap();
             let pid_before = script.worker_process_id().unwrap();
             let started = Instant::now();
-            let result = script.tick(&context, Duration::from_millis(150));
+            let result = if physics_queries {
+                script.tick_with_physics_queries(&context, Duration::from_millis(150), |_| {
+                    panic!("Unrecorded physics query in exact replay")
+                })
+            } else {
+                script.tick(&context, Duration::from_millis(150))
+            };
             let elapsed_ms = started.elapsed().as_secs_f64() * 1000.;
             let outcome = match result {
                 Ok(tick) => {
@@ -951,9 +984,12 @@ mod tests {
                 }
                 Err(error) => panic!("Unexpected replay failure: {error}"),
             };
-            rows.push(serde_json::json!({"round":round,"outcome":outcome,"elapsed_ms":elapsed_ms,"pid_before":pid_before,"pid_after":script.worker_process_id().unwrap(),"state":script.state().unwrap()}));
+            rows.push(serde_json::json!({"round":round,"outcome":outcome,"elapsed_ms":elapsed_ms,"pid_before":pid_before,"pid_after":script.worker_process_id().unwrap(),"state_before":before,"state":script.state().unwrap()}));
+            if outcome == "timeout150" {
+                break;
+            }
         }
-        let report = serde_json::json!({"package":directory,"executable":&script.executable,"schema":script.state_declaration().schema,"rows":rows});
+        let report = serde_json::json!({"package":directory,"executable":&script.executable,"schema":script.state_declaration().schema,"physics_queries":physics_queries,"restored_state":context.state,"captured_request_id":metadata["request_id"],"captured_child":metadata["child"],"rows":rows});
         eprintln!("LATENCY_REPLAY {}", serde_json::to_string(&report).unwrap());
         if let Some(root) = std::env::var_os("MODULE_ENGINE_LATENCY_TRACE") {
             fs::write(
