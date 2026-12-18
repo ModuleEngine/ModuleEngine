@@ -487,12 +487,11 @@ mod tests {
                 backend_root: Some(backend.clone()),
                 compile_root: None,
                 render: module_engine_host::RenderMode::Headless { world_node },
-                services: module_engine_player::service_registry_at(
-                    fixture.root.join(".user/composition-test"),
-                )
-                .unwrap(),
+                // No audio factory exists: any retained request must fail
+                // HostServices::build even in headless mode, before a device.
+                services: module_engine_host_services::HostServiceRegistry::new(),
                 script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
-                services_enabled: false,
+                services_enabled: true,
             },
         )
         .unwrap();
