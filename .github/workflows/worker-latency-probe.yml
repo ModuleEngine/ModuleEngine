@@ -6,7 +6,7 @@ permissions:
   contents: read
 env:
   CARGO_INCREMENTAL: '0'
-  CARGO_PROFILE_DEV_DEBUG: '0'
+  MODULE_ENGINE_VERIFY_SERIAL: '1'
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
 jobs:
   probe:
@@ -36,9 +36,9 @@ jobs:
           workspace=$?
           echo "workspace_status=$workspace" > outputs/latency/status.txt
           for round in 1 2 3 4 5; do
-            cargo test --offline --locked -p module-engine-editor interactive_game_ui_keeps_drawing_and_applying_rust_during_slow_ticks -- --ignored --nocapture > "outputs/latency/ui-$round.log" 2>&1
+            cargo test --offline --locked --config profile.test.debug=0 --features module-engine-editor/verification -p module-engine-editor interactive_game_ui_keeps_drawing_and_applying_rust_during_slow_ticks -- --ignored --nocapture > "outputs/latency/ui-$round.log" 2>&1
             echo "ui_$round=$?" >> outputs/latency/status.txt
-            cargo test --offline --locked -p module-engine-editor worker_slow_custom_client_stays_nonblocking_and_preserves_edges_lifecycle -- --nocapture > "outputs/latency/lifecycle-$round.log" 2>&1
+            cargo test --offline --locked --config profile.test.debug=0 --features module-engine-editor/verification -p module-engine-editor worker_slow_custom_client_stays_nonblocking_and_preserves_edges_lifecycle -- --nocapture > "outputs/latency/lifecycle-$round.log" 2>&1
             echo "lifecycle_$round=$?" >> outputs/latency/status.txt
           done
       - name: Preserve all diagnostics
