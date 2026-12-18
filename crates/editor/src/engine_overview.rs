@@ -174,6 +174,109 @@ fn scope_label(scope: &[String]) -> String {
 }
 
 impl Editor {
+    /// Shared read-only discovery surface. Project Settings remains available to
+    /// Team; this does not expose Engine actions or change the document.
+    pub(super) fn capability_usage_panel(&mut self, ui: &mut egui::Ui) {
+        if self.overview.needs_refresh(self.last_tick) {
+            self.refresh_overview();
+        }
+        let inventory = self.overview.inventory.as_ref().unwrap().clone();
+        ui.label("Who uses this / what would stop working");
+        ui.small("Read-only · authored requests and source declarations, not running services. No capability is removed here.");
+        if self.overview.invalidated_at.is_some() {
+            ui.label("Updating authored state… previous evidence shown");
+        }
+        if ui.button("Refresh usage map").clicked() {
+            self.refresh_overview();
+        }
+        let inventory = self
+            .overview
+            .inventory
+            .as_ref()
+            .unwrap_or(&inventory)
+            .clone();
+        #[cfg(feature = "verification")]
+        if std::env::var_os("MODULE_ENGINE_V051_USAGE").is_some()
+            && self.v050_completed()
+            && ui.is_visible()
+            && !ui.is_sizing_pass()
+            && !ui.ctx().will_discard()
+        {
+            let output = std::path::PathBuf::from(
+                std::env::var_os("MODULE_ENGINE_UI_SCREENSHOT_TO").unwrap(),
+            )
+            .with_extension("usage.json");
+            let rows = inventory.records.iter().map(|provider| serde_json::json!({
+                "provider": provider,
+                "consumers": module_engine_player::capabilities::capability_consumers(&inventory, provider)
+                    .into_iter().map(|(record, relation)| serde_json::json!({"record":record,"relation":relation})).collect::<Vec<_>>()
+            })).collect::<Vec<_>>();
+            std::fs::write(output, serde_json::to_vec_pretty(&serde_json::json!({
+                "origin":"live read-only usage panel", "can_author_engine":self.can_author_engine(),
+                "frame":ui.ctx().cumulative_frame_nr(),"process_id":std::process::id(),
+                "rows":rows,"diagnostics":inventory.diagnostics,"document":self.document,
+            })).unwrap()).unwrap();
+        }
+        for diagnostic in &inventory.diagnostics {
+            ui.label(diagnostic);
+        }
+        for provider in &inventory.records {
+            let response = egui::CollapsingHeader::new(format!("{} · {}", provider.metadata.label, provider.id))
+                .id_salt((
+                    "capability-usage",
+                    provider.id.as_str(),
+                    provider.metadata.kind as u8,
+                ))
+                .default_open(
+                    cfg!(feature = "verification")
+                        && matches!(provider.id.as_str(), "audio.wav" | "audio.playback")
+                        && std::env::var_os("MODULE_ENGINE_V051_USAGE").is_some(),
+                )
+                .show(ui, |ui| {
+                    usage_detail(ui, &inventory, provider);
+                    self.usage_audio_cues(ui, provider);
+                    #[cfg(feature = "verification")]
+                    if matches!(provider.id.as_str(), "audio.wav" | "audio.playback")
+                        && std::env::var_os("MODULE_ENGINE_V051_USAGE").is_some()
+                        && self.v050_completed() && ui.is_visible() && !ui.is_sizing_pass() && !ui.ctx().will_discard() {
+                        let path = std::path::PathBuf::from(std::env::var_os("MODULE_ENGINE_UI_SCREENSHOT_TO").unwrap()).with_extension("usage-detail.json");
+                        let rect = ui.min_rect();
+                        let clip = ui.clip_rect();
+                        std::fs::write(path, serde_json::to_vec_pretty(&serde_json::json!({
+                            "provider":provider,"can_author_engine":self.can_author_engine(),
+                            "origin":"actual expanded audio usage body", "frame":ui.ctx().cumulative_frame_nr(),"process_id":std::process::id(),
+                            "consumers":module_engine_player::capabilities::capability_consumers(&inventory, provider).into_iter().map(|(record,relation)|serde_json::json!({"record":record,"relation":relation})).collect::<Vec<_>>(),
+                            "content_rect":[rect.min.x,rect.min.y,rect.max.x,rect.max.y],
+                            "clip_rect":[clip.min.x,clip.min.y,clip.max.x,clip.max.y],
+                        })).unwrap()).unwrap();
+                    }
+                });
+            #[cfg(feature = "verification")]
+            if matches!(provider.id.as_str(), "audio.wav" | "audio.playback")
+                && std::env::var_os("MODULE_ENGINE_V051_USAGE").is_some()
+                && self.v050_completed()
+            {
+                response
+                    .header_response
+                    .scroll_to_me(Some(egui::Align::Min));
+            }
+            #[cfg(not(feature = "verification"))]
+            let _ = response;
+        }
+    }
+
+    fn usage_audio_cues(&self, ui: &mut egui::Ui, record: &CapabilityRecord) {
+        if matches!(record.id.as_str(), "audio.wav" | "audio.playback")
+            && record.participation.value == Some(true)
+            && let Some(game) = &self.document.game
+        {
+            ui.label("Authored sound cue resources (not playback evidence)");
+            for (cue, path) in &game.audio_cues {
+                ui.label(format!("Sound.cue = {cue} -> {path}"));
+            }
+        }
+    }
+
     fn refresh_overview(&mut self) {
         self.overview.basis = Some(
             module_engine_project::EngineProfile::from_document(&self.document)
@@ -524,6 +627,12 @@ impl Editor {
         ui.heading(&record.metadata.label);
         ui.monospace(&record.id);
         ui.label(&record.metadata.purpose);
+        if let Some(inventory) = &self.overview.inventory {
+            egui::CollapsingHeader::new("Who uses this / what would stop working")
+                .default_open(true)
+                .show(ui, |ui| usage_detail(ui, inventory, record));
+        }
+        self.usage_audio_cues(ui, record);
         ui.add_space(12.);
         let (mut actions, notes) = self.overview_actions(record);
         if record.metadata.kind == CapabilityKind::Renderer
@@ -1147,6 +1256,42 @@ impl Editor {
     }
 }
 
+fn usage_detail(ui: &mut egui::Ui, inventory: &CapabilityInventory, provider: &CapabilityRecord) {
+    let consumers = module_engine_player::capabilities::capability_consumers(inventory, provider);
+    ui.label(format!(
+        "Selected in this project: {}",
+        fact_label(&provider.participation)
+    ));
+    if consumers.is_empty() {
+        ui.label("No direct consumer declared in this inventory. This is not proof that removal is safe.");
+    }
+    for (consumer, relation) in consumers {
+        let consequence = match relation {
+            CapabilityDependencyKind::Service => {
+                "Its declared service request would be unavailable"
+            }
+            CapabilityDependencyKind::ActiveModule => {
+                "Its required active module would be unavailable"
+            }
+            CapabilityDependencyKind::Library => "Its implementation requires this helper library",
+            CapabilityDependencyKind::PrecedingSystem => {
+                "Its ordering references this system. This is not a required capability."
+            }
+            CapabilityDependencyKind::ActivatedByAny => {
+                "One activation alternative would be absent. Other alternatives may remain."
+            }
+        };
+        ui.label(format!(
+            "{} ({}) · {}",
+            consumer.metadata.label,
+            consumer.id,
+            participation_label(consumer)
+        ));
+        ui.small(consequence);
+    }
+    ui.small("Declared direct relationships only. Unknown or unselected consumers are not evidence of a running failure. No transitive removal simulation.");
+}
+
 fn show_implementation(ui: &mut egui::Ui, record: &CapabilityRecord, chosen: bool) {
     let state = if chosen {
         "Current"
@@ -1178,41 +1323,46 @@ impl Editor {
             serde_json::json!({"record":record,"live_actions":actions.into_iter().map(|(label,_)|label).collect::<Vec<_>>(),"notes":notes})
         }).collect::<Vec<_>>();
         let mut denied = None;
-        match (
-            self.can_author_engine(),
-            std::env::var("MODULE_ENGINE_V050_CAPABILITY"),
-        ) {
-            (true, Ok(label)) => {
-                let record = inventory
-                    .records
-                    .iter()
-                    .find(|r| r.metadata.label == label)
-                    .expect("Requested real capability");
-                self.workspace = WorkspaceKind::Engine;
-                self.reveal_editor(EditorType::EngineOverview);
-                self.seed_capture_pane();
-                if let Some(id) = self.active_window() {
-                    let pane = &mut self
-                        .engine_panes
-                        .get_mut(&id)
-                        .expect("Overview pane")
-                        .overview;
-                    pane.selected = Some(CapabilityKey::from(record));
-                    pane.owner = record.metadata.owner;
-                    pane.detail_open = true;
+        if std::env::var_os("MODULE_ENGINE_V051_USAGE").is_some() {
+            self.workspace = WorkspaceKind::Project;
+            self.reveal_editor(EditorType::ProjectSettings);
+        } else {
+            match (
+                self.can_author_engine(),
+                std::env::var("MODULE_ENGINE_V050_CAPABILITY"),
+            ) {
+                (true, Ok(label)) => {
+                    let record = inventory
+                        .records
+                        .iter()
+                        .find(|r| r.metadata.label == label)
+                        .expect("Requested real capability");
+                    self.workspace = WorkspaceKind::Engine;
+                    self.reveal_editor(EditorType::EngineOverview);
+                    self.seed_capture_pane();
+                    if let Some(id) = self.active_window() {
+                        let pane = &mut self
+                            .engine_panes
+                            .get_mut(&id)
+                            .expect("Overview pane")
+                            .overview;
+                        pane.selected = Some(CapabilityKey::from(record));
+                        pane.owner = record.metadata.owner;
+                        pane.detail_open = true;
+                    }
                 }
+                (false, _) => {
+                    self.reveal_editor(EditorType::EngineOverview);
+                    assert_eq!(
+                        self.status,
+                        "Engine editor unavailable in this distribution"
+                    );
+                    denied = Some(self.status.clone());
+                    self.workspace = WorkspaceKind::Project;
+                    self.reveal_editor(EditorType::ProjectSettings);
+                }
+                _ => {}
             }
-            (false, _) => {
-                self.reveal_editor(EditorType::EngineOverview);
-                assert_eq!(
-                    self.status,
-                    "Engine editor unavailable in this distribution"
-                );
-                denied = Some(self.status.clone());
-                self.workspace = WorkspaceKind::Project;
-                self.reveal_editor(EditorType::ProjectSettings);
-            }
-            _ => {}
         }
         let cues=self.document.game.as_ref().map(|game| game.audio_cues.iter().map(|(event,path)| {
             let resource=self.project_asset_root().join(path);
@@ -1225,12 +1375,24 @@ impl Editor {
             .map(|game| {
                 let root = self.distribution.as_ref().unwrap().package_root.clone();
                 let composition = crate::host::composition_at(&root).unwrap();
-                composition
+                let mut requests = composition
                     .systems
                     .active_game_contributions(&game.execution)
                     .into_iter()
                     .flat_map(|c| (c.service_requests)(game).unwrap())
-                    .collect::<Vec<_>>()
+                    .collect::<Vec<_>>();
+                let services = module_engine_player::service_registry_at(
+                    self.project_asset_root().join(".user/editor-play-state"),
+                )
+                .unwrap();
+                if let Some(request) = services.preferences_request(game).unwrap()
+                    && !requests
+                        .iter()
+                        .any(|r| services.canonical_id(&r.id) == request.id)
+                {
+                    requests.push(request);
+                }
+                requests
             })
             .unwrap_or_default();
         serde_json::json!({"denied_overview_attempt":denied,"internal_inventory_is_not_author_visibility":true,"author_can_open_overview":self.can_author_engine(),"requests":requests,"records":records,"diagnostics":inventory.diagnostics,"audio_cues":cues,"scope":"Authored event-to-cue resources and declared service routes; no audio playback claim"})
@@ -1246,6 +1408,36 @@ mod tests {
     use super::*;
     use module_engine_core::{WorldKind, demo_document, make_node};
     use module_engine_script::TestArtifactGuard;
+
+    #[test]
+    fn read_only_usage_map_is_visible_in_team_without_engine_access_or_document_changes() {
+        for document in [
+            crate::game_templates::demo_document(),
+            crate::game_templates::puzzle_document(),
+        ] {
+            let guard = fixture(&document);
+            let mut editor = Editor::new(document.clone(), guard.path().join("project.json"));
+            editor.distribution.as_mut().unwrap().profile =
+                crate::distribution::DistributionProfile::Team;
+            assert!(!editor.can_author_engine());
+            let ctx = egui::Context::default();
+            let text = panel_frame(&ctx, [480., 960.], vec![], |ui| {
+                editor.capability_usage_panel(ui)
+            });
+            assert!(
+                text.iter()
+                    .any(|(t, _)| t == "Who uses this / what would stop working")
+            );
+            assert_eq!(editor.document, document);
+            assert!(!editor.dirty);
+            assert!(editor.overview_navigation.is_none());
+            assert!(
+                editor
+                    .overview_target_valid(&OverviewTarget::Window(EditorType::EngineOverview))
+                    .is_err()
+            );
+        }
+    }
 
     fn fixture(document: &module_engine_core::GraphDocument) -> TestArtifactGuard {
         let guard = TestArtifactGuard::new(
