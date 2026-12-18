@@ -342,16 +342,24 @@ impl Memory {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(probe) = probe.as_mut() {
-            if let Some(remaining) =
-                std::time::Duration::from_millis(5).checked_sub(terminal.elapsed())
+            if std::time::Duration::from_millis(5)
+                .checked_sub(terminal.elapsed())
+                .is_some()
             {
                 let (sender, receiver) = std::sync::mpsc::sync_channel(1);
                 let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 if probe.requests.try_send((sender, cancelled.clone())).is_ok() {
                     record["status"] = "collector_wait_expired".into();
-                    if let Ok(value) = receiver.recv_timeout(remaining) {
-                        record["snapshot"] = value;
-                        record["status"] = "received".into();
+                    // Channel allocation/enqueue consume the SAME budget, never an extra5ms.
+                    if let Some(remaining) =
+                        std::time::Duration::from_millis(5).checked_sub(terminal.elapsed())
+                    {
+                        if let Ok(value) = receiver.recv_timeout(remaining) {
+                            record["snapshot"] = value;
+                            record["status"] = "received".into();
+                        }
+                    } else {
+                        record["status"] = "budget_expired_after_enqueue".into();
                     }
                 }
                 cancelled.store(true, Ordering::Release);

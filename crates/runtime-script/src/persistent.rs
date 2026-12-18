@@ -877,6 +877,8 @@ impl Worker {
         #[cfg(target_os = "linux")]
         let terminal = Instant::now();
         #[cfg(target_os = "linux")]
+        let terminal_ns = self.phase.as_ref().map(|m| m.timestamp()).unwrap_or(0);
+        #[cfg(target_os = "linux")]
         if let Some(m) = &self.phase {
             m.event(if r.is_ok() { 4 } else { 5 }, self.sequence);
             m.event(
@@ -903,7 +905,7 @@ impl Worker {
             };
             if matches!(&r, Err(ScriptError::Timeout(_))) {
                 // The original result is already frozen. Never extend its150ms clock.
-                m.observe_timeout(self.sequence, terminal, m.timestamp());
+                m.observe_timeout(self.sequence, terminal, terminal_ns);
                 m.event(60, self.sequence);
                 self.child.stop(); // Original terminal failure owns this child; do not wait for collector completion.
                 m.event(61, self.sequence);
