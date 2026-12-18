@@ -3,8 +3,8 @@ use super::{
     transition,
 };
 use crate::shader_library::{
-    CLASSIFY, COMPACT, ESTIMATE_SEEDS, OCCLUSION, REDUCE_DEPTH, REDUCE_MIP, SCAN, SEED_DEPTH,
-    SELECT_SEEDS, Shader,
+    CLASSIFY, COMPACT, ESTIMATE_SEEDS, GATHER_SEEDS, OCCLUSION, REDUCE_DEPTH, REDUCE_MIP, SCAN,
+    SEED_DEPTH, SELECT_SEEDS, Shader,
 };
 use ash::vk;
 use std::{ffi::CString, path::Path, sync::Arc};
@@ -258,6 +258,7 @@ pub(super) struct Pipelines {
 }
 
 struct HiZPipelines {
+    gather: vk::Pipeline,
     estimate: vk::Pipeline,
     select: vk::Pipeline,
     test: vk::Pipeline,
@@ -286,6 +287,7 @@ impl Pipelines {
             let seed = seed_layout.depth(root)?;
             Some(HiZPipelines {
                 estimate: layout.compute(root, ESTIMATE_SEEDS)?,
+                gather: layout.compute(root, GATHER_SEEDS)?,
                 select: layout.compute(root, SELECT_SEEDS)?,
                 test,
                 reduction,
@@ -616,12 +618,13 @@ impl Frame {
             if let Some(pyramid) = &mut self.pyramid {
                 let hiz = pipelines.hiz.as_ref().expect("Hi-Z pipelines");
                 compute_barrier(device, command);
-                let estimate_groups = if objects <= SEED_TILE_COUNT {
-                    SEED_TILE_COUNT.div_ceil(GROUP)
+                let use_gather = objects <= SEED_TILE_COUNT;
+                let (estimate, estimate_groups) = if use_gather {
+                    (hiz.gather, SEED_TILE_COUNT.div_ceil(GROUP))
                 } else {
-                    groups
+                    (hiz.estimate, groups)
                 };
-                dispatch(device, command, hiz.estimate, [estimate_groups, 1]);
+                dispatch(device, command, estimate, [estimate_groups, 1]);
                 compute_barrier(device, command);
                 dispatch(device, command, hiz.select, [groups, 1]);
                 barrier(
