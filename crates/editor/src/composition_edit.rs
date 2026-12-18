@@ -131,12 +131,11 @@ impl Editor {
                 .required_contracts(&candidate)?
                 .module_versions
                 .contains_key(module)
+                && consumers.is_empty()
             {
-                if consumers.is_empty() {
-                    consumers.push(format!(
-                        "the connected graph or active component contract '{module}'"
-                    ));
-                }
+                consumers.push(format!(
+                    "the connected graph or active component contract '{module}'"
+                ));
             }
             for node in &blueprint.default_execution.stages {
                 for system in &node.nodes {
@@ -826,7 +825,8 @@ mod tests {
             .unwrap()
             .package_root
             .join("crates/engine-core/src/lib.rs");
-        std::fs::remove_file(source).unwrap();
+        let source_bytes = std::fs::read(&source).unwrap();
+        std::fs::remove_file(&source).unwrap();
         assert!(
             editor.can_author_engine(),
             "The old source status remains cached, so the boundary must recheck"
@@ -846,6 +846,18 @@ mod tests {
                 .contains("Full sources are incomplete")
         );
         assert!(editor.composition_edit.prepared.is_none());
+        std::fs::write(&source, &source_bytes).unwrap();
+        assert_eq!(std::fs::read(&source).unwrap(), source_bytes);
+        editor.prepare_composition("game.audio", false).unwrap();
+        editor.apply_composition().unwrap();
+        assert!(
+            !EngineProfile::from_document(&editor.document)
+                .unwrap()
+                .blueprint
+                .available_modules
+                .contains("game.audio")
+        );
+        assert_eq!(std::fs::read(&fixture.path).unwrap(), file);
     }
 
     #[test]
