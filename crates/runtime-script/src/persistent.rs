@@ -1,16 +1,22 @@
 fn latency_trace(phase: &str, request: u64) {
-    let Some(root) = std::env::var_os("MODULE_ENGINE_LATENCY_TRACE") else { return; };
+    let Some(root) = std::env::var_os("MODULE_ENGINE_LATENCY_TRACE") else {
+        return;
+    };
     use std::io::Write;
     let pid = std::process::id();
     let record = serde_json::json!({"pid":pid,"request":request,"phase":phase,
         "wall_ns":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos().to_string(),
         "schedstat":std::fs::read_to_string("/proc/thread-self/schedstat").ok(),
         "stat":std::fs::read_to_string("/proc/thread-self/stat").ok()});
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(std::path::PathBuf::from(root).join(format!("{pid}.jsonl"))) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::path::PathBuf::from(root).join(format!("{pid}.jsonl")))
+    {
         let _ = writeln!(file, "{record}");
     }
 }
-//! Host-owned transactional state and bounded, reusable JSON-lines workers.
+// Host-owned transactional state and bounded, reusable JSON-lines workers.
 
 use super::{
     CompiledScript, MAX_PACKET, NEXT_WORKER, ScriptError, ScriptKind, ScriptTick,
@@ -688,7 +694,14 @@ impl Worker {
                 .checked_sub(start.elapsed())
                 .ok_or(ScriptError::Timeout(timeout.as_millis()))?;
             let result = self.receive(remaining, timeout);
-            latency_trace(if result.is_ok() { "host_received" } else { "host_error" }, self.sequence);
+            latency_trace(
+                if result.is_ok() {
+                    "host_received"
+                } else {
+                    "host_error"
+                },
+                self.sequence,
+            );
             let mut response = result?;
             if response.get("request_id").and_then(Value::as_u64) != Some(self.sequence) {
                 return Err(ScriptError::Packet(
