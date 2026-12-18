@@ -41,6 +41,11 @@ pub(crate) mod editor_ui;
 pub(crate) mod editor_workflow;
 #[path = "engine_overview.rs"]
 mod engine_overview;
+#[path = "composition_edit.rs"]
+mod composition_edit;
+#[cfg(feature = "verification")]
+#[path = "composition_capture.rs"]
+mod composition_capture;
 #[cfg(feature = "verification")]
 #[path = "merge_capture.rs"]
 mod merge_capture;
@@ -98,6 +103,7 @@ pub struct Editor {
     pub document: GraphDocument,
     registry: ModuleRegistry,
     overview: engine_overview::OverviewCache,
+    composition_edit: composition_edit::CompositionEdit,
     overview_navigation: Option<engine_overview::OverviewTarget>,
     runtime: Option<Runtime>,
     diagnostics: Vec<module_engine_core::Diagnostic>,
@@ -144,6 +150,8 @@ pub struct Editor {
     merge_result: Option<merge_workflow::PreparedMerge>,
     #[cfg(feature = "verification")]
     merge_capture: merge_capture::MergeCapture,
+    #[cfg(feature = "verification")]
+    composition_capture: composition_capture::CompositionCapture,
     diff_text: String,
     distribution: Option<crate::distribution::Distribution>,
     policy_baseline: GraphDocument,
@@ -514,6 +522,7 @@ impl Editor {
         let source_files = module_engine_project::ProjectFileState::observe(&path, &document);
         let mut editor = Self {
             overview: Default::default(),
+            composition_edit: Default::default(),
             overview_navigation: None,
             interactive_ui: false,
             game_workbench: {
@@ -575,6 +584,8 @@ impl Editor {
             merge_result: None,
             #[cfg(feature = "verification")]
             merge_capture: Default::default(),
+            #[cfg(feature = "verification")]
+            composition_capture: Default::default(),
             diff_text: String::new(),
             distribution,
             policy_baseline,
@@ -3280,6 +3291,8 @@ impl Editor {
         self.workflow_capture_input(_input);
         #[cfg(feature = "verification")]
         self.merge_capture_input(_input);
+        #[cfg(feature = "verification")]
+        self.composition_capture_input(_input);
     }
     fn native_ui(&mut self, ui: &mut egui::Ui, _window: &impl eframe::wgpu::rwh::HasWindowHandle) {
         #[cfg(windows)]

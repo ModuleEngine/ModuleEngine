@@ -53,6 +53,7 @@ Windows permissions as its daemon.
 | render | gpu | Offscreen profile with required capabilities, including retained Host and Vulkan checks. |
 | software3d-parity | gpu | Runs the existing Software3D self-check and retains both world documents, frames and report for exact comparison. |
 | module-parity | gpu | [Module parity](verification.md#module-parity) with required offscreen capabilities. Retains the R1.5 input and event logs and Game/Player frame artifacts. |
+| v052-composition | gpu | Runs the Full/Team usage matrix and Full Engine Overview controls with a real audio request and a separate prepared input without that request. Uses native window captures and in-app pointer and Undo events. Team must reject opening Engine Overview and retain the read-only map. No system input or audio device test. |
 | module-alternatives | gpu | [Engine Overview](engine-overview.md#alternatives) tests with pointer events on the ordinary panels, Save/reopen, and offscreen Vulkan. |
 | mf21-editor-no-physics | gpu | Checks the dependency tree and builds Release Editor with ARPG, Puzzle and G1 and without Rapier. The retained executable creates a Two Arenas project with planar collision. |
 | mf22-host-services | gpu | Runs host-service and legacy audio contracts, exports the settings sample to a Release Player without Kira and restores a preference across two isolated Player processes. |
