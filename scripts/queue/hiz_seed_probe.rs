@@ -48,11 +48,12 @@ fn main() -> Result<(), String> {
         ("complex", 3),
         ("thin", 3),
         ("edge", 3),
+        ("crowded", 3),
     ] {
         let sample = &route()[index];
         let mut snapshot = scene(
             sample.tick,
-            if matches!(variant, "complex" | "thin" | "edge") {
+            if matches!(variant, "complex" | "thin" | "edge" | "crowded") {
                 "opaque"
             } else {
                 variant
@@ -60,6 +61,15 @@ fn main() -> Result<(), String> {
             &mut library,
             fox,
         )?;
+        if variant == "crowded" {
+            let originals = snapshot.items.clone();
+            for copy in 1..=2 {
+                snapshot.items.extend(originals.iter().cloned().map(|mut item| {
+                    item.id += copy * 1000;
+                    item
+                }));
+            }
+        }
         if variant == "complex" {
             for id in [82, 83] {
                 let old = snapshot.items.iter_mut().find(|x| x.id == id).unwrap();
@@ -125,22 +135,23 @@ fn main() -> Result<(), String> {
             let mut reference: Option<Vec<u8>> = None;
             // Six balanced rounds, 8 warmups and 64 uninterrupted timed frames.
             // Correctness-only edge cases use one round, 3 warmups and 1 frame.
-            let timing = !matches!(variant, "complex" | "thin" | "edge") && ao;
+            let timing = !matches!(variant, "complex" | "thin" | "edge" | "crowded") && ao;
             for round in 0..if timing { 6 } else { 1 } {
                 let mut modes = vec![
-                    ("off", SceneCulling::Off, false),
-                    ("frustum", SceneCulling::Frustum, false),
-                    ("legacy_hiz", SceneCulling::HiZ, true),
-                    ("hi_z", SceneCulling::HiZ, false),
+                    ("off", SceneCulling::Off, 0),
+                    ("frustum", SceneCulling::Frustum, 0),
+                    ("legacy_hiz", SceneCulling::HiZ, 2),
+                    ("prior_hiz", SceneCulling::HiZ, 8),
+                    ("hi_z", SceneCulling::HiZ, 0),
                 ];
                 if round % 2 == 1 {
                     modes.reverse();
                 }
                 for (name, mode, legacy) in modes {
-                    if legacy && !instrumented {
+                    if legacy != 0 && !instrumented {
                         continue;
                     }
-                    renderer.set_hiz_probe_flags(if legacy { 2 } else { 0 });
+                    renderer.set_hiz_probe_flags(legacy);
                     renderer.set_scene_culling(mode);
                     for _ in 0..if timing { 8 } else { 3 } {
                         renderer
@@ -188,7 +199,7 @@ fn main() -> Result<(), String> {
                     let png = capture(archive, &rgba, size)?;
                     let trace =
                         out.join(format!("trace-{variant}-{index}-{ao}-{round}-{name}.json"));
-                    renderer.set_hiz_probe_flags(if legacy { 6 } else { 4 });
+                    renderer.set_hiz_probe_flags(legacy | 4);
                     let traced = renderer
                         .render_scene(
                             SceneInput::Retained(&mut resident),
@@ -200,7 +211,7 @@ fn main() -> Result<(), String> {
                             &RenderOverrides::default(),
                         )
                         .map_err(|e| e.to_string())?;
-                    renderer.set_hiz_probe_flags(if legacy { 2 } else { 0 });
+                    renderer.set_hiz_probe_flags(legacy);
                     if instrumented && mode != SceneCulling::Off {
                         std::fs::write(
                             &trace,

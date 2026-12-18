@@ -43,6 +43,18 @@ uint tileDepth(uint tile) { return config.viewport.z + tile * 4; }
 uint tileWork(uint tile) { return config.viewport.z + (seedTileCount + tile) * 4; }
 uint tileOwner(uint tile) { return config.viewport.z + (2 * seedTileCount + tile) * 4; }
 
+void addTileWork(uint tile, uint cost) {
+    // Saturation cannot wrap into a cheap-looking estimate. Saturated tiles
+    // are ignored for selection; this is an optimization, never visibility.
+    uint offset = tileWork(tile), before = 0, observed;
+    for (;;) {
+        uint after = before + min(cost, 0xffffffff - before);
+        work.InterlockedCompareExchange(offset, before, after, observed);
+        if (observed == before) { return; }
+        before = observed;
+    }
+}
+
 uint3 drawRecord(uint ordinal) {
     // Runs are ordered by logical ordinal. They reference physical slots
     // without having to upload the entire suffix of the scene after an edit.
@@ -164,7 +176,15 @@ void classify(uint3 thread : SV_DispatchThreadID, uint3 group : SV_GroupID, uint
                 uint offset = config.offsets.w + ordinal * 24;
                 work.Store4(offset, rectangle);
                 work.Store2(offset + 16, uint2(asuint(nearest), asuint(farthest)));
-                // Seed tiles gather these bounds after classification.
+                if (config.counts.x > seedTileCount && instances[slot].depthSeedEligible != 0
+                    && nearest > 0.0 && all(rectangle.zw - rectangle.xy >= 31)) {
+                    uint4 tiles = seedTiles(rectangle);
+                    for (uint y = tiles.y; y <= tiles.w; ++y) {
+                        for (uint x = tiles.x; x <= tiles.z; ++x) {
+                            work.InterlockedMin(tileDepth(tileIndex(uint2(x, y))), asuint(farthest));
+                        }
+                    }
+                }
 
             }
         }
@@ -173,10 +193,43 @@ void classify(uint3 thread : SV_DispatchThreadID, uint3 group : SV_GroupID, uint
     countGroup(lane, group.x, flag != 0, useHiZ);
 }
 
+void estimateSeedsScatter(uint3 thread : SV_DispatchThreadID) {
+    uint ordinal = thread.x;
+    if (ordinal >= config.counts.x || work.Load(flagsBegin + ordinal * 4) == 0) { return; }
+    uint offset = config.offsets.w + ordinal * 24;
+    float nearest = asfloat(work.Load(offset + 16));
+    if (nearest <= 0.0) { return; }
+    uint4 tiles = seedTiles(work.Load4(offset));
+    uint width = tiles.z - tiles.x + 1;
+    uint cells = width * (tiles.w - tiles.y + 1);
+    uint slot = drawRecord(ordinal).x;
+    uint cost = draws[slot].x;
+    for (uint y = tiles.y; y <= tiles.w; ++y) {
+        for (uint x = tiles.x; x <= tiles.z; ++x) {
+            uint tile = tileIndex(uint2(x, y));
+            // A deterministic logical owner gets each tile's entire credit.
+            // Equal-depth overlapping candidates cannot all spend it.
+            if (instances[slot].depthSeedEligible != 0
+                && all(work.Load4(offset).zw - work.Load4(offset).xy >= 31)
+                && work.Load(offset + 20) == work.Load(tileDepth(tile))) {
+                work.InterlockedMin(tileOwner(tile), ordinal);
+            }
+            if (nearest > asfloat(work.Load(tileDepth(tile)))) {
+                uint rank = (y - tiles.y) * width + x - tiles.x;
+                addTileWork(tile, cost / cells + uint(rank < cost % cells));
+            }
+        }
+    }
+}
+
+
 // One invocation owns a tile. Gathering gives the same depth, deterministic
 // owner and saturating work estimate without contended per-object atomics.
 [numthreads(128, 1, 1)]
 void estimateSeeds(uint3 thread : SV_DispatchThreadID) {
+    // Bound the gather to 256 objects: large scenes retain the object-parallel
+    // algorithm, rather than scanning an unbounded scene from each tile.
+    if (config.counts.x > seedTileCount) { estimateSeedsScatter(thread); return; }
     uint tile = thread.x;
     if (tile >= seedTileCount) { return; }
     uint2 cell = uint2(tile % seedTileSide, tile / seedTileSide);

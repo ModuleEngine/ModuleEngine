@@ -33,14 +33,22 @@ def instrument(source):
             visible_high,
         ] = data''')
     h=source/"assets/gpu/scene_culling.hlsl"
-    replace(h,"                // Seed tiles gather these bounds after classification.", """                if ((config.viewport.w & 2) != 0 && instances[slot].depthSeedEligible != 0
-                    && nearest > 0.0 && all(rectangle.zw - rectangle.xy >= 31)) {
-                    uint index;
+    replace(h,"if (config.counts.x > seedTileCount && instances[slot].depthSeedEligible != 0",
+            "if ((config.viewport.w & 2) != 0 && instances[slot].depthSeedEligible != 0")
+    replace(h,"uint4 tiles = seedTiles(rectangle);\n                    for", """uint index;
                     work.InterlockedAdd(seedCount, 1, index);
                     storeDraw(index, draw.x, draw.z, 0, slot);
                     addIndexCount(12, draw.x);
-                    flag = 2;
-                }""")
+                    flag=2;
+                } else if ((config.viewport.w & 2) == 0 && config.counts.x > seedTileCount
+                    && instances[slot].depthSeedEligible != 0 && nearest > 0.0
+                    && all(rectangle.zw - rectangle.xy >= 31)) {
+                    uint4 tiles = seedTiles(rectangle);
+                    for""")
+    replace(h,"} else if ((config.viewport.w & 2) == 0 && config.counts.x > seedTileCount",
+            "} else if ((config.viewport.w & 2) == 0 && ((config.viewport.w & 8) != 0 || config.counts.x > seedTileCount)")
+    replace(h,"if (config.counts.x > seedTileCount) { estimateSeedsScatter(thread); return; }",
+            "if ((config.viewport.w & 8) != 0 || config.counts.x > seedTileCount) { estimateSeedsScatter(thread); return; }")
     for entry in ["estimateSeeds","selectSeeds"]:
         replace(h,"void "+entry+"(uint3 thread : SV_DispatchThreadID) {", "void "+entry+"(uint3 thread : SV_DispatchThreadID) {\n    if ((config.viewport.w & 2) != 0) { return; }")
     replace(h,"work.Store(flagsBegin + ordinal * 4, keep ? 1 : 0);","work.Store(flagsBegin + ordinal * 4, flag*2 + (keep ? 1 : 0));")
