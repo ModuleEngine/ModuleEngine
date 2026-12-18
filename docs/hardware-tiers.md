@@ -226,7 +226,11 @@ occluder remains eligible when the expected avoided work justifies its price.
 Saturated estimates are ignored. The grid is a bounded benefit heuristic,
 not a visibility test; loose bounds can overestimate overlap and produce no
 actual saving. Both additional compute dispatches, barriers and 3 KiB of
-per-flight tile storage are part of the culling cost. The second phase
+per-flight tile storage are part of the culling cost. With at most 256 input
+objects, two workgroups gather the same tile estimates from an 8 KiB shared
+copy of the object records per group. Larger scenes retain object-parallel
+atomic accumulation. The 256-object boundary limits the gather's sequential
+scan; it does not change eligibility, selection or visibility. The second phase
 compares the remaining candidates with a max-depth pyramid of this seed.
 Uncovered samples contribute far depth, odd image edges are included, and
 bounds intersecting the near plane stay candidates. Occlusion requires a

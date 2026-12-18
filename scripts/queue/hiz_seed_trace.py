@@ -49,8 +49,10 @@ def instrument(source):
             "} else if ((config.viewport.w & 2) == 0 && ((config.viewport.w & 8) != 0 || config.counts.x > seedTileCount)")
     replace(h,"if (config.counts.x > seedTileCount) { estimateSeedsScatter(thread); return; }",
             "if ((config.viewport.w & 8) != 0 || config.counts.x > seedTileCount) { estimateSeedsScatter(thread); return; }")
-    for entry in ["estimateSeeds","selectSeeds"]:
-        replace(h,"void "+entry+"(uint3 thread : SV_DispatchThreadID) {", "void "+entry+"(uint3 thread : SV_DispatchThreadID) {\n    if ((config.viewport.w & 2) != 0) { return; }")
+    for entry,signature in [("estimateSeeds", "uint3 thread : SV_DispatchThreadID, uint lane : SV_GroupIndex"),
+                            ("selectSeeds", "uint3 thread : SV_DispatchThreadID")]:
+        header="void "+entry+"("+signature+") {"
+        replace(h,header,header+"\n    if ((config.viewport.w & 2) != 0) { return; }")
     replace(h,"work.Store(flagsBegin + ordinal * 4, keep ? 1 : 0);","work.Store(flagsBegin + ordinal * 4, flag*2 + (keep ? 1 : 0));")
     replace(h,"work.Load(flagsBegin + ordinal * 4) != 0;","(work.Load(flagsBegin + ordinal * 4) & 1) != 0;")
     replace(h,"    uint localIndex = exclusivePrefix(lane, keep ? 1 : 0);",'''    if (ordinal < config.counts.x && (config.viewport.w & 4) != 0) {
