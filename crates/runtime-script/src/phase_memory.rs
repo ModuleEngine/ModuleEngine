@@ -33,6 +33,11 @@ struct Timespec {
     sec: i64,
     nsec: i64,
 }
+impl std::fmt::Debug for Memory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PhaseMemory(redacted)")
+    }
+}
 pub struct Memory {
     address: NonNull<AtomicU64>,
     _file: File,
@@ -194,10 +199,14 @@ pub fn install(command: &mut std::process::Command, memory: std::sync::Arc<Memor
 }
 /// Worker-side setup, once before packet processing. Never maps arbitrary paths.
 pub fn child_memory() -> Option<&'static Memory> {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let enabled = *ENABLED.get_or_init(|| {
+        std::env::var("MODULE_ENGINE_PHASE_MODE").ok().as_deref() == Some("memory")
+    });
     static MAPPING: std::sync::OnceLock<Option<Memory>> = std::sync::OnceLock::new();
-    MAPPING
+    let memory = MAPPING
         .get_or_init(|| {
-            if std::env::var("MODULE_ENGINE_PHASE_MODE").ok().as_deref() != Some("memory") {
+            if !enabled {
                 return None;
             }
             let fd = std::env::var("MODULE_ENGINE_PHASE_FD")
@@ -212,9 +221,13 @@ pub fn child_memory() -> Option<&'static Memory> {
                 .parse::<u64>()
                 .ok()?;
             let file = unsafe { File::from_raw_fd(fd) };
-            Memory::attach(file, nonce).ok()
+            Some(Memory::attach(file, nonce).unwrap_or_else(|_| panic!("PHASE_ATTACH_FAILED")))
         })
-        .as_ref()
+        .as_ref();
+    if enabled && memory.is_none() {
+        panic!("PHASE_ATTACH_FAILED");
+    }
+    memory
 }
 
 pub fn heartbeat(
@@ -269,6 +282,50 @@ pub fn retain(child: u32, memory: &Memory) {
         rows,
     ));
 }
+fn issues() -> &'static std::sync::Mutex<Vec<&'static str>> {
+    static I: std::sync::OnceLock<std::sync::Mutex<Vec<&'static str>>> = std::sync::OnceLock::new();
+    I.get_or_init(Default::default)
+}
+pub fn issue(message: &'static str) {
+    let mut q = issues()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if q.len() < 128 {
+        q.push(message);
+    }
+}
+pub fn drain(owner: std::thread::JoinHandle<()>) {
+    let start = std::time::Instant::now();
+    while !owner.is_finished() && start.elapsed() < std::time::Duration::from_millis(10) {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    if start.elapsed() > std::time::Duration::from_millis(10) {
+        issue("producer wait observed overrun10ms");
+    }
+    if owner.is_finished() {
+        if owner.join().is_err() {
+            issue("producer panicked");
+        }
+    } else {
+        issue("producer drain exceeded10ms; detached Arc retained");
+    }
+}
+static CASE_END: AtomicU64 = AtomicU64::new(0);
+static QUIESCENCE_END: AtomicU64 = AtomicU64::new(0);
+static UNWINDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn finish_case(barrier: fn() -> Result<(), String>) {
+    CASE_END.store(Memory::now(1), Ordering::Release);
+    UNWINDING.store(std::thread::panicking(), Ordering::Release);
+    for _ in 0..2 {
+        match std::panic::catch_unwind(barrier) {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => issue("owner barrier error"),
+            Err(_) => issue("owner barrier panic"),
+        }
+    }
+    QUIESCENCE_END.store(Memory::now(1), Ordering::Release);
+    flush();
+}
 pub fn flush() {
     let Some(root) = std::env::var_os("MODULE_ENGINE_PHASE_OUTPUT") else {
         return;
@@ -299,9 +356,14 @@ pub fn flush() {
         }
         output.push_str("]}");
     }
+    let status = issues()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     output.push_str(&format!(
-        "],\"retention_overflow\":{}}}",
-        RETENTION_OVERFLOW.load(Ordering::Acquire)
+        "],\"retention_overflow\":{},\"quiescence_ok\":{},\"issues\":{:?},\"case_end_ns\":{},\"quiescence_end_ns\":{},\"unwinding\":{}}}",
+        RETENTION_OVERFLOW.load(Ordering::Acquire),
+        status.is_empty(),
+        *status,CASE_END.load(Ordering::Acquire),QUIESCENCE_END.load(Ordering::Acquire),UNWINDING.load(Ordering::Acquire)
     ));
     if std::fs::create_dir_all(&root)
         .and_then(|_| {
@@ -342,8 +404,66 @@ mod tests {
     fn child_echo() {
         let memory = child_memory().expect("owned descriptor mapping");
         memory.event(30, 1);
-        std::thread::sleep(std::time::Duration::from_millis(80));
+        std::thread::sleep(std::time::Duration::from_millis(
+            std::env::var("MODULE_ENGINE_PHASE_CONTROL_DELAY")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(80),
+        ));
         memory.event(31, 1);
+    }
+    #[test]
+    #[ignore = "explicit owned spawn/kill/late producer controls"]
+    fn failure_and_kill_controls() {
+        let memory = std::sync::Arc::new(Memory::create(321).unwrap());
+        let mut invalid =
+            std::process::Command::new("/module-engine-intentionally-missing-phase-executable");
+        install(&mut invalid, memory.clone(), 321);
+        assert!(invalid.spawn().is_err());
+        drop(invalid);
+        assert_eq!(std::sync::Arc::strong_count(&memory), 1);
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "phase_memory::tests::child_echo",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("MODULE_ENGINE_PHASE_MODE", "memory")
+            .env("MODULE_ENGINE_PHASE_CONTROL_DELAY", "240");
+        install(&mut command, memory.clone(), 321);
+        let mut child = command.spawn().unwrap();
+        drop(command);
+        let start = std::time::Instant::now();
+        while !memory.snapshot().1.iter().flatten().any(|r| r[0] == 30) {
+            assert!(start.elapsed() < std::time::Duration::from_secs(5));
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let snapshot = memory.snapshot();
+        assert!(!snapshot.0);
+        assert_eq!(
+            snapshot.1.iter().flatten().filter(|r| r[0] == 30).count(),
+            1
+        );
+        assert!(!snapshot.1.iter().flatten().any(|r| r[0] == 31));
+        let weak = std::sync::Arc::downgrade(&memory);
+        let copy = memory.clone();
+        let owner = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            copy.event(99, 0);
+        });
+        let before = std::time::Instant::now();
+        drain(owner);
+        eprintln!("PHASE_DRAIN_WALL_NS={}", before.elapsed().as_nanos());
+        drop(memory);
+        assert!(weak.upgrade().is_some());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(weak.upgrade().is_none());
     }
     #[test]
     #[ignore = "explicit Linux diagnostic preflight, not natural acceptance"]
