@@ -295,11 +295,27 @@ def run_record(record, originals, workspace, trace, replay_exe, exes, condition,
     require(report['captured_child'] == record['metadata']['child'] and report['captured_request_id'] == record['metadata']['request_id'], 'Captured child/request mismatch')
     if record['role'] == 'negative240':
         require(len(report['rows']) == 1 and report['rows'][0]['outcome'] == 'timeout150', 'Real240ms was accepted; stop')
-    for row in report['rows']:
+    previous = copy.deepcopy(record['context']['state'])
+    for index, row in enumerate(report['rows']):
+        require(row['round'] == index and canonical(row['state_before']) == canonical(previous), 'Replay state chain mismatch')
+        if row['outcome'] == 'accepted':
+            expected = copy.deepcopy(previous)
+            expected['ticks'] += 1
+            if record['role'] == 'retained_retry':
+                expected['interacts'] += 1
+                expected['aims'].append(record['context']['input']['aim_world'][0])
+            require(canonical(row['state']) == canonical(expected), 'Accepted replay effect/unknown payload changed')
+            previous = copy.deepcopy(row['state'])
+        else:
+            require(row['outcome'] == 'timeout150', 'Unknown replay outcome')
+            require(index == len(report['rows']) - 1, 'Replay continued after timeout')
         if row['outcome'] == 'timeout150':
             require(row['pid_after'] is None and canonical(row['state_before']) == canonical(row['state']), 'Timeout published or retained process')
         if row['pid_after'] is not None:
             require(not Path(f'/proc/{row["pid_after"]}').exists(), 'Replay left a live worker')
+    require(report['rows'], 'Empty replay group')
+    if report['rows'][-1]['outcome'] != 'timeout150':
+        require(len(report['rows']) == int(rounds), 'Successful replay group omitted calls')
     verify(record)
     stimulus_after = marker_sample(Path(companion['ready']['path'])) if companion else None
     active_after = companion_process is None or companion_process.poll() is None
