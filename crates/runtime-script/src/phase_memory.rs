@@ -174,23 +174,16 @@ impl Drop for Memory {
 /// Configure only the intended exec child. The parent's descriptor remains CLOEXEC.
 pub fn install(command: &mut std::process::Command, memory: std::sync::Arc<Memory>, nonce: u64) {
     use std::os::unix::process::CommandExt;
-    const CHILD_FD: i32 = 198;
-    unsafe extern "C" {
-        fn dup2(old: i32, new: i32) -> i32;
-    }
     let source = memory.descriptor();
     command
-        .env("MODULE_ENGINE_PHASE_FD", CHILD_FD.to_string())
+        .env("MODULE_ENGINE_PHASE_FD", source.to_string())
         .env("MODULE_ENGINE_PHASE_NONCE", nonce.to_string());
     unsafe {
         command.pre_exec(move || {
             // Only async-signal-safe syscalls here; captured Arc prevents unmap/close.
             let _keep_alive = &memory;
-            if source == CHILD_FD {
-                if fcntl(CHILD_FD, 2, 0) < 0 {
-                    return Err(io::Error::last_os_error());
-                }
-            } else if dup2(source, CHILD_FD) < 0 {
+            // This descriptor is exclusively owned and CLOEXEC in the parent; no dup target.
+            if fcntl(source, 2, 0) < 0 {
                 return Err(io::Error::last_os_error());
             }
             Ok(())
@@ -213,7 +206,7 @@ pub fn child_memory() -> Option<&'static Memory> {
                 .ok()?
                 .parse::<i32>()
                 .ok()?;
-            if fd != 198 {
+            if fd < 3 {
                 return None;
             }
             let nonce = std::env::var("MODULE_ENGINE_PHASE_NONCE")
@@ -493,7 +486,10 @@ mod tests {
         // No descriptor inheritance in an unrelated child started from the same parent.
         assert!(
             std::process::Command::new("/bin/sh")
-                .args(["-c", "test ! -e /proc/self/fd/198"])
+                .args([
+                    "-c",
+                    &format!("test ! -e /proc/self/fd/{}", memory.descriptor())
+                ])
                 .status()
                 .unwrap()
                 .success()
