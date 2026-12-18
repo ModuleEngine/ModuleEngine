@@ -61,7 +61,7 @@ fn latency_trace(phase: &str, request: u64, peer: u32, schema: &str) {
         &root,
         serde_json::json!({"pid":std::process::id(),"request":request,"peer":peer,"phase":phase,"schema":schema,
         "mono_ns":mono.to_string(),"wall_ns":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos().to_string(),
-        "schedstat":sched,"stat":std::fs::read_to_string("/proc/thread-self/stat").ok(),
+        "schedstat":sched,
         "peer_schedstat":std::fs::read_to_string(format!("/proc/{peer}/task/{peer}/schedstat")).ok()}),
     );
 }
