@@ -116,7 +116,9 @@ not exposed as a live toggle.
 Stop Play and apply or explicitly discard authoring drafts before composition
 changes, including hidden material drafts. A candidate belongs to its document
 instance, revision and path; edits, Undo or Save As require fresh preparation.
-Adopting another document clears it. A failed preparation replaces no old candidate,
+Adopting another document clears it. Switching capability cards neither applies nor
+retargets a change; its actions and refusal stay with the original module. A failed
+preparation replaces no old candidate,
 and Cancel changes no document. Apply rechecks Full/source rights, profile/lock,
 resources and authoring validity before publication. Team retains the read-only
 usage map and cannot gain Engine editing through this route.
