@@ -33,6 +33,11 @@ pub(crate) mod animation_verification;
 mod area_drag;
 #[path = "assets_workspace_ui.rs"]
 mod assets_workspace_ui;
+#[cfg(feature = "verification")]
+#[path = "composition_capture.rs"]
+mod composition_capture;
+#[path = "composition_edit.rs"]
+mod composition_edit;
 #[path = "dock.rs"]
 mod dock;
 #[path = "editor_ui.rs"]
@@ -41,11 +46,6 @@ pub(crate) mod editor_ui;
 pub(crate) mod editor_workflow;
 #[path = "engine_overview.rs"]
 mod engine_overview;
-#[path = "composition_edit.rs"]
-mod composition_edit;
-#[cfg(feature = "verification")]
-#[path = "composition_capture.rs"]
-mod composition_capture;
 #[cfg(feature = "verification")]
 #[path = "merge_capture.rs"]
 mod merge_capture;

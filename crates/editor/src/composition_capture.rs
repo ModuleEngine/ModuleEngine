@@ -69,6 +69,13 @@ impl CompositionCapture {
         }
         let blocked = case == "blocked" && self.step == 1;
         if !blocked && target.is_none() {
+            let state = editor.composition_state();
+            if let Some(error) = state["error"].as_str() {
+                return Err(format!(
+                    "Unexpected composition rejection at step {}: {error}",
+                    self.step
+                ));
+            }
             return Ok(());
         }
         let stage = [
