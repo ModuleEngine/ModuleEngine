@@ -24,6 +24,7 @@ exact('atomic',script,'phase_memory::tests::atomic_memory_preserves_partial_over
 exact('method',script,'phase_memory::tests::observation_smoke_and_overhead',True)
 exact('kill240',script,'phase_memory::tests::failure_and_kill_controls',True)
 exact('policy',editor,'game_worker_verification::tests::progress_wait_preserves_ready_fault_and_restart_boundaries')
+exact('canonical-source',script,'freshness::tests::seal_accepts_canonical_diagnostic_inputs_and_rejects_replacement')
 if issues:
  (out/'report.json').write_text(json.dumps(dict(scenario=a.scenario,issues=issues,commands=records,scope='method gate failed; natural fixture series not executed'),indent=2))
  for name,original in executables.items():shutil.copyfile(original,out/(name+'.test'))
