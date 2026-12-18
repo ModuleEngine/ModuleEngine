@@ -1,0 +1,79 @@
+name: Isolated posttimeout collector validation
+on:
+  push:
+    branches: [TechArt/custom-worker-latency-evidence]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+  MODULE_ENGINE_VERIFY_SERIAL: '1'
+jobs:
+  short:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - name: Freeze source, tools and owned output
+        run: |
+          mkdir -p outputs/postmortem-short/trace
+          touch outputs/postmortem-short/trace/enabled
+          echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target" >> "$GITHUB_ENV"
+          echo "MODULE_ENGINE_LATENCY_TRACE=$GITHUB_WORKSPACE/outputs/postmortem-short/trace" >> "$GITHUB_ENV"
+          echo "MODULE_ENGINE_LATENCY_BOUNDARY_PACKAGE=$GITHUB_WORKSPACE/outputs/postmortem-short/boundary" >> "$GITHUB_ENV"
+          echo "MODULE_ENGINE_LATENCY_CASE_FILTER=persistent::tests::diagnostic_postmortem_boundaries,game_worker_verification::tests::worker_fault_latches_without_retry_until_explicit_restart" >> "$GITHUB_ENV"
+          python scripts/review_snapshot.py capture --output outputs/postmortem-short/source.json
+          python scripts/check_full_pins.py > outputs/postmortem-short/full-pins.json
+          { git rev-parse HEAD; rustc -vV; nproc; lscpu; cat /proc/self/status; } > outputs/postmortem-short/environment.txt
+          df -B1 "$RUNNER_TEMP" > outputs/postmortem-short/storage-before.txt
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          VK_DRIVER_FILES="$icd" vulkaninfo --summary > outputs/postmortem-short/vulkan.txt 2>&1
+          python scripts/ci_linux_dxc.py
+          echo "MODULE_ENGINE_DXC=$GITHUB_WORKSPACE/.tools/ci-dxc/bin/dxc" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/.tools/ci-dxc/lib" >> "$GITHUB_ENV"
+      - name: Build exact diagnostic harnesses once
+        run: |
+          cargo test --offline --locked --no-run -p module-engine-editor -p module-engine-script --features module-engine-editor/verification --config profile.test.debug=0 --config 'target.x86_64-unknown-linux-gnu.rustflags=["-C","link-arg=-fuse-ld=lld"]' --message-format=json > outputs/postmortem-short/build.jsonl 2> outputs/postmortem-short/build.stderr
+          python - <<'PY'
+          import pathlib,json,hashlib,shutil
+          out=pathlib.Path('outputs/postmortem-short');rows=[json.loads(x) for x in (out/'build.jsonl').read_text().splitlines() if x.startswith('{')];chosen={}
+          for name in ['module-engine-editor','module_engine_script']:
+              found=[x for x in rows if x.get('reason')=='compiler-artifact' and x.get('executable') and x['profile']['test'] and x['target']['name']==name]
+              assert len(found)==1
+              path=pathlib.Path(found[0]['executable']);digest=hashlib.sha256(path.read_bytes()).hexdigest();copy=out/(name+'.test');shutil.copyfile(path,copy)
+              assert hashlib.sha256(copy.read_bytes()).hexdigest()==digest
+              chosen[name]={'path':str(path),'retained':str(copy),'sha256':digest}
+          (out/'executables.json').write_text(json.dumps(chosen,indent=2))
+          PY
+      - name: Prepare one fixed worker and validate both modes without recompiling it
+        run: |
+          exe=$(python -c 'import json;print(json.load(open("outputs/postmortem-short/executables.json"))["module_engine_script"]["path"])')
+          editor=$(python -c 'import json;print(json.load(open("outputs/postmortem-short/executables.json"))["module-engine-editor"]["path"])')
+          MODULE_ENGINE_LATENCY_MODE=postmortem MODULE_ENGINE_LATENCY_BOUNDARY_PREPARE=1 "$exe" persistent::tests::diagnostic_postmortem_boundaries --exact --ignored --nocapture --test-threads=1 > outputs/postmortem-short/prepare.log 2>&1
+          sha256sum outputs/postmortem-short/boundary/worker > outputs/postmortem-short/boundary-before.sha256
+          set +e
+          for mode in postmortem filetrace; do
+            MODULE_ENGINE_LATENCY_MODE="$mode" "$exe" persistent::tests::diagnostic_postmortem_boundaries --exact --ignored --nocapture --test-threads=1 > "outputs/postmortem-short/boundary-$mode.log" 2>&1
+            echo "boundary_$mode=$?" >> outputs/postmortem-short/status.txt
+            MODULE_ENGINE_LATENCY_MODE="$mode" "$editor" game_worker_verification::tests::worker_fault_latches_without_retry_until_explicit_restart --exact --nocapture --test-threads=1 > "outputs/postmortem-short/fault-$mode.log" 2>&1
+            echo "fault_$mode=$?" >> outputs/postmortem-short/status.txt
+          done
+          sha256sum outputs/postmortem-short/boundary/worker > outputs/postmortem-short/boundary-after.sha256
+      - name: Save source checks and classify collector evidence separately from tests
+        if: always()
+        run: |
+          python scripts/review_snapshot.py check outputs/postmortem-short/source.json > outputs/postmortem-short/source-check.json
+          python .github/diagnostics/check_postmortem_short.py outputs/postmortem-short
+          df -B1 "$RUNNER_TEMP" > outputs/postmortem-short/storage-after.txt
+      - name: Preserve original evidence and exact workers on every outcome
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: postmortem-short-${{ github.sha }}
+          path: outputs/postmortem-short/
+          retention-days: 30

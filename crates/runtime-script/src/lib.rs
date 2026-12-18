@@ -1317,6 +1317,8 @@ fn latency_now() -> u128 {{
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
 }}
 fn latency_enabled() -> Option<std::path::PathBuf> {{
+    static NO_IO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *NO_IO.get_or_init(|| std::env::var("MODULE_ENGINE_LATENCY_MODE").ok().as_deref()==Some("postmortem")) {{ return None; }}
     let root = std::path::PathBuf::from(std::env::var_os("MODULE_ENGINE_LATENCY_TRACE")?);
     root.join("enabled").is_file().then_some(root)
 }}
