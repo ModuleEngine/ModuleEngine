@@ -345,7 +345,7 @@ impl CompiledScript {
                 #[cfg(target_os = "linux")]
                 {
                     if super::phase_memory::capture_case() {
-                        Some(serde_json::to_vec(&serde_json::json!({"source":&*self.source,"sdk":&self.sdk_identity,"state":&self.state_declaration,"asset_root":&self.working_dir})).map_err(|e|ScriptError::Setup(e.to_string()))?)
+                        Some(serde_json::to_vec(&serde_json::json!({"source":&*self.source,"sdk":&self.sdk_identity,"state":&self.state_declaration,"asset_root":&self.working_dir,"worker_manifest_root":self.worker_lock.parent()})).map_err(|e|ScriptError::Setup(e.to_string()))?)
                     } else {
                         None
                     }
@@ -614,6 +614,96 @@ struct Worker {
     sequence: u64,
 }
 
+#[cfg(target_os = "linux")]
+fn diagnostic_sdk_inputs(build_root: &Path, output: &Path) -> std::io::Result<()> {
+    use sha2::{Digest, Sha256};
+    let mut result =
+        serde_json::json!({"complete":false,"build_inputs":{},"sdk_inputs":[],"errors":[]});
+    std::fs::write(output, result.to_string())?;
+    let mut errors = Vec::new();
+    let mut manifest = String::new();
+    for name in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "src/main.rs",
+        "src/user_program.rs",
+        "build.rs",
+    ] {
+        let file = build_root.join(name);
+        if name == "build.rs" && !file.exists() {
+            continue;
+        }
+        let bytes = std::fs::read(file)?;
+        if bytes.len() > 4 * 1024 * 1024 {
+            return Err(std::io::Error::other("own build input bound"));
+        }
+        let text = String::from_utf8(bytes.clone()).map_err(std::io::Error::other)?;
+        if name == "Cargo.toml" {
+            manifest = text.clone();
+        }
+        result["build_inputs"][name] =
+            serde_json::json!({"raw":text,"sha256":format!("{:x}",Sha256::digest(&bytes))});
+    }
+    let core = manifest
+        .lines()
+        .find_map(|line| line.strip_prefix("module-engine-core = { path = "))
+        .and_then(|line| line.strip_suffix(" }"))
+        .ok_or_else(|| std::io::Error::other("own canonical dependency locator absent"))?;
+    let core: String = serde_json::from_str(core).map_err(std::io::Error::other)?;
+    let root = Path::new(&core)
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| std::io::Error::other("own SDK root absent"))?;
+    let raw = std::fs::read(root.join(".module-engine-package.json"))?;
+    let package: Value = serde_json::from_slice(&raw).map_err(std::io::Error::other)?;
+    result["sdk_manifest"] = String::from_utf8(raw)
+        .map_err(std::io::Error::other)?
+        .into();
+    let mut inputs = std::collections::BTreeMap::new();
+    for section in ["files", "backend_files"] {
+        for (name, pin) in package[section]
+            .as_object()
+            .ok_or_else(|| std::io::Error::other("SDK pin inventory absent"))?
+        {
+            // Raw SDK/build sources only, no assets, personal files or external tool deliveries.
+            if !(name.starts_with("crates/")
+                || ["Cargo.toml", "Cargo.lock", "toolchain-manifest.json"].contains(&name.as_str()))
+            {
+                continue;
+            }
+            let path = Path::new(name);
+            if path
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+            {
+                return Err(std::io::Error::other("SDK pin path rejected"));
+            }
+            let bytes = std::fs::read(root.join(path))?;
+            if bytes.len() > 8 * 1024 * 1024 {
+                return Err(std::io::Error::other("SDK source bound"));
+            }
+            let actual = format!("{:x}", Sha256::digest(&bytes));
+            if pin.as_str() != Some(actual.as_str()) {
+                errors.push(format!("SDK declared/source mismatch:{name}"));
+            }
+            inputs.insert(
+                name.clone(),
+                serde_json::json!({"sha256":actual,"declared":pin,"bytes":bytes.len()}),
+            );
+        }
+    }
+    result["sdk_inputs"] = serde_json::to_value(inputs).map_err(std::io::Error::other)?;
+    result["complete"] = errors.is_empty().into();
+    result["errors"] = serde_json::json!(errors);
+    std::fs::write(output, result.to_string())?;
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(
+            "actual SDK source differs from declared immutable input pins",
+        ))
+    }
+}
 impl Worker {
     fn start(
         executable: &Path,
@@ -641,6 +731,16 @@ impl Worker {
             super::phase_memory::register(Arc::clone(&m));
             m.keep_leases(leases);
             m.keep_source(metadata.as_deref().unwrap_or(&[]));
+            let facts: Value = serde_json::from_slice(metadata.as_deref().unwrap_or(&[]))
+                .map_err(|e| ScriptError::Setup(e.to_string()))?;
+            let build_root = facts
+                .get("worker_manifest_root")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .ok_or_else(|| ScriptError::Setup("missing own worker build root".into()))?;
+            m.keep_sdk_export(Box::new(move |output| {
+                diagnostic_sdk_inputs(&build_root, output)
+            }));
             m.keep_executable(executable)
                 .map_err(|e| ScriptError::Setup(e.to_string()))?;
             let enabled =
@@ -649,12 +749,16 @@ impl Worker {
             super::phase_memory::install(&mut command, Arc::clone(&m), nonce);
             Some(m)
         } else {
+            command
+                .env_remove("MODULE_ENGINE_PHASE_FD")
+                .env_remove("MODULE_ENGINE_PHASE_NONCE");
             None
         };
         let mut child = super::OwnedChild::spawn(&mut command)?;
         #[cfg(target_os = "linux")]
         if let Some(m) = &phase {
             super::phase_memory::spawned(m, child.id());
+            m.start_probe(child.id());
         }
         let mut stdin = child.stdin.take().unwrap();
         let (input, requests) = mpsc::sync_channel::<Vec<u8>>(1);
@@ -771,6 +875,8 @@ impl Worker {
         let had_physics = physics.is_some();
         let r = self.exchange_body(context, sdk, timeout, physics);
         #[cfg(target_os = "linux")]
+        let terminal = Instant::now();
+        #[cfg(target_os = "linux")]
         if let Some(m) = &self.phase {
             m.event(if r.is_ok() { 4 } else { 5 }, self.sequence);
             m.event(
@@ -795,6 +901,13 @@ impl Worker {
             } else {
                 1
             };
+            if matches!(&r, Err(ScriptError::Timeout(_))) {
+                // The original result is already frozen. Never extend its150ms clock.
+                m.observe_timeout(self.sequence, terminal, m.timestamp());
+                m.event(60, self.sequence);
+                self.child.stop(); // Original terminal failure owns this child; do not wait for collector completion.
+                m.event(61, self.sequence);
+            }
             if m.wants_request(selected) {
                 match serde_json::to_vec(
                     &serde_json::json!({"request":self.sequence,"context":context,"sdk":sdk,"physics_queries":had_physics,"outcome":match &r {Ok(_)=>"accepted",Err(ScriptError::Timeout(_))=>"timeout",Err(_)=>"error"}}),
@@ -905,6 +1018,10 @@ impl Drop for Worker {
             m.event(6, self.sequence);
         }
         self.child.stop();
+        #[cfg(target_os = "linux")]
+        if let Some(m) = &self.phase {
+            m.finish_probe();
+        }
         #[cfg(target_os = "linux")]
         if self.phase.is_some() {
             let (dummy_sender, _) = mpsc::sync_channel(1);

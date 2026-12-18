@@ -24,6 +24,7 @@ def hash_file(file):
 p=argparse.ArgumentParser();p.add_argument('--scenario',choices=['native','workspace'],required=True);p.add_argument('--variant',choices=['off','on'],required=True);a=p.parse_args();out=pathlib.Path('outputs/phase-natural');out.mkdir(parents=True,exist_ok=True)
 case=('game_ui::tests::interactive_game_ui_keeps_drawing_and_applying_rust_during_slow_ticks' if a.scenario=='native' else 'game_worker_verification::tests::worker_slow_custom_client_stays_nonblocking_and_preserves_edges_lifecycle')
 env=os.environ.copy();env.update(MODULE_ENGINE_PHASE_CAPTURE='1',MODULE_ENGINE_PHASE_CASE_FILTER=case,MODULE_ENGINE_PHASE_MODE='memory' if a.variant=='on' else 'off',MODULE_ENGINE_PHASE_HEARTBEAT='0',MODULE_ENGINE_PHASE_OUTPUT=str((out/'trace').resolve()))
+env.pop('MODULE_ENGINE_PHASE_FD',None);env.pop('MODULE_ENGINE_PHASE_NONCE',None)
 command=([sys.executable,'scripts/verify.py','--profile','native','--require-capabilities','--timeout','1800'] if a.scenario=='native' else [sys.executable,'scripts/ci_workspace_tests.py','--nextest'])
 receipt=dict(command=command,scenario=a.scenario,variant=a.variant,source=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),start_ns=time.monotonic_ns(),target=case,heartbeat=0,setup_failure=None)
 try:
@@ -86,10 +87,24 @@ for directory in [out/'trace',out/'post-target',out/'control240']:
  if not directory.exists():continue
  for file in sorted(directory.iterdir()):
   if file.is_file():final_inventory.append(dict(file=str(file.relative_to(out)),sha256=hash_file(file),bytes=file.stat().st_size))
+ for inventory in directory.glob('inventory-*.json'):
+  declared=json.loads(inventory.read_text())
+  if declared.get('complete') is not True:issues.append('incomplete expected inventory '+str(inventory.relative_to(out)))
+  for key in ['source','worker','harness','sdk']:
+   name=declared.get(key,'')
+   if not name or pathlib.Path(name).name!=name or not (directory/name).is_file():issues.append('missing declared '+key+' '+inventory.name)
+  child,nonce=declared.get('child'),declared.get('nonce')
+  for key in declared.get('contexts',[]):
+   if not (directory/f'context-{child}-{nonce}-{key}.json').is_file():issues.append('missing declared context '+inventory.name)
+  sdk=directory/declared.get('sdk','missing-sdk')
+  if sdk.is_file():
+   value=json.loads(sdk.read_text())
+   if value.get('complete') is not True or value.get('errors'):issues.append('SDK raw-input binding incomplete '+sdk.name)
  for file in directory.glob('phase-*.json'):
   value=json.loads(file.read_text())
   if value.get('issues') or value.get('quiescence_ok') is not True:issues.append('quiescence/early-setup incompleteness '+str(file.relative_to(out)))
   for worker in value.get('workers',[]):
+   if not (directory/('inventory-'+str(worker['child'])+'-'+str(worker['nonce'])+'.json')).is_file():issues.append('missing expected worker inventory')
    if worker.get('exec_attested') is not True or worker.get('exec_actual')!=worker.get('exec_expected'):issues.append('executed worker identity not attested')
  for file in directory.glob('*.bin.receipt.json'):
   receipt_copy=json.loads(file.read_text())
@@ -112,6 +127,20 @@ for directory in [out/'trace',out/'post-target',out/'control240']:
    finally:os.close(fd)
   except (OSError,ValueError) as error:row['unavailable_reason']=type(error).__name__
   markers.append(row)
+control_directory=out/'control240'
+if control_directory.exists():
+ errors240=[];fault_contexts=[]
+ for file in control_directory.glob('context-*.json'):
+  value=json.loads(file.read_text())
+  if value.get('outcome')=='timeout':fault_contexts.append(value)
+ if len(fault_contexts)!=3:errors240.append('expected exactly3 typed Script timeouts in240 control')
+ if a.variant=='on':
+  from phase_receipt import classify
+  groups=[]
+  for file in control_directory.glob('phase-*.json'):groups.extend(classify(json.loads(file.read_text()))['groups'])
+  if len(groups)!=3 or any(group.get('outcome')!='timeout' for group in groups):errors240.append('240 phase outcomes missing/not alltimeouts')
+ issues.extend(errors240)
+ (out/'control240-observed.json').write_text(json.dumps(dict(errors=errors240,typed_timeout_contexts=len(fault_contexts),recording=a.variant),indent=2))
 (out/'markers-after-process.json').write_text(json.dumps(markers,indent=2))
 (out/'final-retained.json').write_text(json.dumps(final_inventory,indent=2))
 # Actual original test execution is separate from observer availability.
