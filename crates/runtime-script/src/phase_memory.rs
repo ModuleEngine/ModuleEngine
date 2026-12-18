@@ -57,7 +57,7 @@ impl Memory {
             return Err(io::Error::other("phase mapping size"));
         }
         if LIVE_MAPPINGS
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < 8).then_some(n + 1)
             })
             .is_err()

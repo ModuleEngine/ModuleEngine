@@ -651,7 +651,7 @@ impl Worker {
                     Ok(_) if line.last() != Some(&b'\n') => {
                         Err(ScriptError::Packet("unterminated worker packet".into()))
                     }
-                    Ok(_) => serde_json::from_slice(&line)
+                    Ok(_) => serde_json::from_slice::<Value>(&line)
                         .map_err(|error| ScriptError::Packet(error.to_string())),
                     Err(error) => Err(ScriptError::Worker(error.to_string())),
                 };
