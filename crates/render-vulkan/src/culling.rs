@@ -616,7 +616,7 @@ impl Frame {
             if let Some(pyramid) = &mut self.pyramid {
                 let hiz = pipelines.hiz.as_ref().expect("Hi-Z pipelines");
                 compute_barrier(device, command);
-                dispatch(device, command, hiz.estimate, [groups, 1]);
+                dispatch(device, command, hiz.estimate, [SEED_TILE_COUNT.div_ceil(GROUP), 1]);
                 compute_barrier(device, command);
                 dispatch(device, command, hiz.select, [groups, 1]);
                 barrier(

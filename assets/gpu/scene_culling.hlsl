@@ -42,17 +42,6 @@ uint tileIndex(uint2 tile) { return tile.y * seedTileSide + tile.x; }
 uint tileDepth(uint tile) { return config.viewport.z + tile * 4; }
 uint tileWork(uint tile) { return config.viewport.z + (seedTileCount + tile) * 4; }
 uint tileOwner(uint tile) { return config.viewport.z + (2 * seedTileCount + tile) * 4; }
-void addTileWork(uint tile, uint cost) {
-    // Saturation cannot wrap into a cheap-looking estimate. Saturated tiles
-    // are ignored for selection; this is an optimization, never visibility.
-    uint offset = tileWork(tile), before = 0, observed;
-    for (;;) {
-        uint after = before + min(cost, 0xffffffff - before);
-        work.InterlockedCompareExchange(offset, before, after, observed);
-        if (observed == before) { return; }
-        before = observed;
-    }
-}
 
 uint3 drawRecord(uint ordinal) {
     // Runs are ordered by logical ordinal. They reference physical slots
@@ -175,15 +164,8 @@ void classify(uint3 thread : SV_DispatchThreadID, uint3 group : SV_GroupID, uint
                 uint offset = config.offsets.w + ordinal * 24;
                 work.Store4(offset, rectangle);
                 work.Store2(offset + 16, uint2(asuint(nearest), asuint(farthest)));
-                if (instances[slot].depthSeedEligible != 0
-                    && nearest > 0.0 && all(rectangle.zw - rectangle.xy >= 31)) {
-                    uint4 tiles = seedTiles(rectangle);
-                    for (uint y = tiles.y; y <= tiles.w; ++y) {
-                        for (uint x = tiles.x; x <= tiles.z; ++x) {
-                            work.InterlockedMin(tileDepth(tileIndex(uint2(x, y))), asuint(farthest));
-                        }
-                    }
-                }
+                // Seed tiles gather these bounds after classification.
+
             }
         }
         work.Store(flagsBegin + ordinal * 4, flag);
@@ -191,37 +173,47 @@ void classify(uint3 thread : SV_DispatchThreadID, uint3 group : SV_GroupID, uint
     countGroup(lane, group.x, flag != 0, useHiZ);
 }
 
-// Count only work strictly behind a potential front occluder's far bound.
-// Bounds overlap is an estimate of benefit, not proof of occlusion. Each draw's
-// indices are partitioned between tiles (no multiplication of mesh cost).
+// One invocation owns a tile. Gathering gives the same depth, deterministic
+// owner and saturating work estimate without contended per-object atomics.
 [numthreads(128, 1, 1)]
 void estimateSeeds(uint3 thread : SV_DispatchThreadID) {
-    uint ordinal = thread.x;
-    if (ordinal >= config.counts.x || work.Load(flagsBegin + ordinal * 4) == 0) { return; }
-    uint offset = config.offsets.w + ordinal * 24;
-    float nearest = asfloat(work.Load(offset + 16));
-    if (nearest <= 0.0) { return; }
-    uint4 tiles = seedTiles(work.Load4(offset));
-    uint width = tiles.z - tiles.x + 1;
-    uint cells = width * (tiles.w - tiles.y + 1);
-    uint slot = drawRecord(ordinal).x;
-    uint cost = draws[slot].x;
-    for (uint y = tiles.y; y <= tiles.w; ++y) {
-        for (uint x = tiles.x; x <= tiles.z; ++x) {
-            uint tile = tileIndex(uint2(x, y));
-            // A deterministic logical owner gets each tile's entire credit.
-            // Equal-depth overlapping candidates cannot all spend it.
-            if (instances[slot].depthSeedEligible != 0
-                && all(work.Load4(offset).zw - work.Load4(offset).xy >= 31)
-                && work.Load(offset + 20) == work.Load(tileDepth(tile))) {
-                work.InterlockedMin(tileOwner(tile), ordinal);
-            }
-            if (nearest > asfloat(work.Load(tileDepth(tile)))) {
-                uint rank = (y - tiles.y) * width + x - tiles.x;
-                addTileWork(tile, cost / cells + uint(rank < cost % cells));
-            }
+    uint tile = thread.x;
+    if (tile >= seedTileCount) { return; }
+    uint2 cell = uint2(tile % seedTileSide, tile / seedTileSide);
+    uint depth = 0x7f800000, owner = 0xffffffff;
+    for (uint ordinal = 0; ordinal < config.counts.x; ++ordinal) {
+        if (work.Load(flagsBegin + ordinal * 4) == 0) { continue; }
+        uint offset = config.offsets.w + ordinal * 24;
+        uint4 rectangle = work.Load4(offset);
+        if (asfloat(work.Load(offset + 16)) <= 0.0
+            || any(rectangle.zw - rectangle.xy < 31)) { continue; }
+        uint4 tiles = seedTiles(rectangle);
+        if (any(cell < tiles.xy) || any(cell > tiles.zw)) { continue; }
+        uint slot = drawRecord(ordinal).x;
+        if (instances[slot].depthSeedEligible == 0) { continue; }
+        uint farthest = work.Load(offset + 20);
+        if (farthest < depth) { depth = farthest; owner = ordinal; }
+        // Ascending ordinal preserves the former InterlockedMin tie-break.
+    }
+    uint total = 0;
+    if (owner != 0xffffffff) {
+        for (uint ordinal = 0; ordinal < config.counts.x; ++ordinal) {
+            if (work.Load(flagsBegin + ordinal * 4) == 0) { continue; }
+            uint offset = config.offsets.w + ordinal * 24;
+            if (asfloat(work.Load(offset + 16)) <= asfloat(depth)) { continue; }
+            uint4 tiles = seedTiles(work.Load4(offset));
+            if (any(cell < tiles.xy) || any(cell > tiles.zw)) { continue; }
+            uint width = tiles.z - tiles.x + 1;
+            uint cells = width * (tiles.w - tiles.y + 1);
+            uint rank = (cell.y - tiles.y) * width + cell.x - tiles.x;
+            uint cost = draws[drawRecord(ordinal).x].x;
+            uint share = cost / cells + uint(rank < cost % cells);
+            total += min(share, 0xffffffff - total);
         }
     }
+    work.Store(tileDepth(tile), depth);
+    work.Store(tileOwner(tile), owner);
+    work.Store(tileWork(tile), total);
 }
 
 [numthreads(128, 1, 1)]
