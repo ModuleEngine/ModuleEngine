@@ -300,6 +300,15 @@ fn stopped_game_hint(ui: &egui::Ui, rect: egui::Rect) {
         .galley(origin + Vec2::splat(8.), text, Color32::LIGHT_GRAY);
 }
 
+pub(crate) fn remove_execution_nodes(graph: &mut ExecutionGraph, ids: &BTreeSet<String>) {
+    for stage in &mut graph.stages {
+        stage.nodes.retain(|node| !ids.contains(&node.id));
+        for node in &mut stage.nodes {
+            node.after.retain(|id| !ids.contains(id));
+        }
+    }
+}
+
 struct TemplateDraft {
     base: Prefab,
     value: Prefab,
@@ -3310,12 +3319,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                 if ui.button("Delete selected node").clicked()
                     && let Some(id) = &self.systems.selected
                 {
-                    for stage in &mut draft.stages {
-                        stage.nodes.retain(|n| &n.id != id);
-                        for node in &mut stage.nodes {
-                            node.after.retain(|a| a != id);
-                        }
-                    }
+                    remove_execution_nodes(&mut draft, &BTreeSet::from([id.clone()]));
                 }
             });
             if let Some(node) = draft
@@ -3493,12 +3497,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                             node.bindings.remove(&edge.to_port);
                         }
                     }
-                    for stage in &mut draft.stages {
-                        stage.nodes.retain(|n| !selected.contains(&n.id));
-                        for node in &mut stage.nodes {
-                            node.after.retain(|id| !selected.contains(id));
-                        }
-                    }
+                    remove_execution_nodes(&mut draft, &selected.into_iter().collect());
                 }
                 CanvasAction::Move(id, pos) => {
                     self.positions.insert(id, pos);

@@ -81,6 +81,44 @@ remain visible. A missing declared consumer does not prove that removal is safe.
 This is a direct source relationship map, not a transitive removal validator, runtime
 trace or capability-removal command. Engine changes remain Full-only.
 
+<a id="composition-edit-v052"></a>
+
+## Changing the Engine library (V0.5.2)
+
+In checked Full, select a module contract in **Engine Overview → Capabilities**.
+Its **Engine library** section offers **Prepare removal** or **Prepare addition**,
+then **Apply composition** and **Cancel composition**. Preparation changes no
+authored document, file or history. Apply changes the offered module library in
+this project's existing Engine profile and its exact lock as one Undo step;
+**Save Project** remains the explicit file publication operation. This does not
+uninstall native code, change installed Cargo features or build a minimal Player.
+
+Removal refuses a scheduled/connected consumer, an active declared dependency,
+an Engine default-schedule consumer or unknown inspection evidence. The diagnostic
+names the actual scheduled node and stage where available, and reports related
+service requests from the same callbacks as the read-only map. An explicitly
+included feature can be inactivated; its property values move through the existing
+inactive-property archive. Unrelated JSON, cue references, schema/state pins and
+the SDK identity are retained. Re-adding a contract offers it without activating
+it or recreating an authored request.
+
+For audio, an installed **Audio playback service** is distinct from the
+**ARPG sound events** module and the authored request. **Edit service request in
+Gameplay Systems** opens the existing schedule tool. Select the actual audio
+system node, **Delete selected node**, then **Apply graph draft** to remove that
+request explicitly; cue resources remain authored. Return to **ARPG sound events**
+in Overview to prepare removal from the Engine library. The two accepted changes
+have separate Undo steps. Removing the native service or its linked library is
+not exposed as a live toggle.
+
+Stop Play and apply or explicitly discard authoring drafts before composition
+changes, including hidden material drafts. A candidate belongs to its document
+instance, revision and path; edits, Undo or Save As require fresh preparation.
+Adopting another document clears it. A failed preparation replaces no old candidate,
+and Cancel changes no document. Apply rechecks Full/source rights, profile/lock,
+resources and authoring validity before publication. Team retains the read-only
+usage map and cannot gain Engine editing through this route.
+
 ## Alternatives
 
 Choose **Alternatives** to see replacements for the working configuration.
