@@ -85,43 +85,45 @@ trace or capability-removal command. Engine changes remain Full-only.
 
 ## Changing the Engine library (V0.5.2)
 
-In checked Full, select a module contract in **Engine Overview → Capabilities**.
-Its **Engine library** section offers **Prepare removal** or **Prepare addition**,
-then **Apply composition** and **Cancel composition**. Preparation changes no
-authored document, file or history. Apply changes the offered module library in
-this project's existing Engine profile and its exact lock as one Undo step;
-**Save Project** remains the explicit file publication operation. This does not
-uninstall native code, change installed Cargo features or build a minimal Player.
+In Full with verified sources, select a module contract in **Engine Overview →
+Capabilities**. The **Engine library** section lets you change which modules
+this project's Engine profile offers.
 
-Removal refuses a scheduled/connected consumer, an active declared dependency,
-an Engine default-schedule consumer or unknown inspection evidence. The diagnostic
-names the actual scheduled node and stage where available, and reports related
-service requests from the same callbacks as the read-only map. An explicitly
-included feature can be inactivated; its property values move through the existing
-inactive-property archive. Unrelated JSON, cue references, schema/state pins and
-the SDK identity are retained. Re-adding a contract offers it without activating
-it or recreating an authored request. Engine Exposure refuses to enable a feature
-that is excluded from this library before changing its values or history; add the
-contract to the library explicitly first.
+1. Stop Play. Apply or explicitly discard any pending edits, including hidden
+   material drafts.
+2. Choose **Prepare removal** or **Prepare addition**. This leaves the document,
+   files and history unchanged. The editor blocks removal if a scheduled or
+   connected consumer, a declared active dependency or the Engine default
+   schedule needs the module. It also blocks removal when it cannot establish
+   usage. The message identifies the scheduled node and stage where available
+   and lists related service requests from the same callbacks as the usage map.
+3. Choose **Cancel composition** to keep the document unchanged, or **Apply
+   composition** to update the profile and its exact lock in one Undo step.
+   Apply checks Full permissions, source availability, profile, lock, resources
+   and document validity again. Use **Save Project** to write the file.
 
-For audio, an installed **Audio playback service** is distinct from the
-**ARPG sound events** module and the authored request. **Edit service request in
-Gameplay Systems** opens the existing schedule tool. Select the actual audio
-system node, **Delete selected node**, then **Apply graph draft** to remove that
-request explicitly; cue resources remain authored. Return to **ARPG sound events**
-in Overview to prepare removal from the Engine library. The two accepted changes
-have separate Undo steps. Removing the native service or its linked library is
-not exposed as a live toggle.
+The prepared change belongs to one document instance, revision and path.
+After an edit, Undo or Save As, prepare it again. Opening another document or
+starting a new preparation clears the old candidate even if the new preparation
+fails. Switching capability cards keeps the actions and any error on the
+original module.
 
-Stop Play and apply or explicitly discard authoring drafts before composition
-changes, including hidden material drafts. A candidate belongs to its document
-instance, revision and path; edits, Undo or Save As require fresh preparation.
-Adopting another document clears it. Switching capability cards neither applies nor
-retargets a change; its actions and refusal stay with the original module. A failed
-preparation replaces no old candidate,
-and Cancel changes no document. Apply rechecks Full/source rights, profile/lock,
-resources and authoring validity before publication. Team retains the read-only
-usage map and cannot gain Engine editing through this route.
+For example, if **ARPG sound events** is in use, select **Audio playback
+service** and choose **Edit service request in Gameplay Systems**. Select the
+audio node, choose **Delete selected node**, then **Apply graph draft**.
+This removes the request and keeps the authored cues. Return to **ARPG sound
+events** in Overview and prepare removal. Undo restores the library first
+and the request in a second step.
+
+Disabling an explicitly enabled feature moves its property values into the
+existing inactive archive. Other JSON fields, cue references, schema and state
+pins and the SDK identity are preserved. To enable an excluded feature through
+Engine Exposure, first add its contract back. Adding a contract leaves it
+inactive and does not recreate a request.
+
+Team retains read-only access to the usage map. Changing the library leaves
+the installed native services, linked code and Cargo features in place.
+Building a minimal Player is outside this operation.
 
 ## Alternatives
 
