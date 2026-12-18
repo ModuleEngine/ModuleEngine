@@ -25,7 +25,7 @@ jobs:
           python scripts/ci_linux_dxc.py
           echo "MODULE_ENGINE_DXC=$GITHUB_WORKSPACE/.tools/ci-dxc/bin/dxc" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/.tools/ci-dxc/lib" >> "$GITHUB_ENV"
-          { git rev-parse HEAD; nproc; lscpu; cat /proc/self/status; cat /sys/fs/cgroup/cpu.max; cat /sys/fs/cgroup/cpu.stat; rustc -vV; } > outputs/latency-v2/environment.txt
+          { git rev-parse HEAD; nproc; lscpu; cat /proc/self/status; for f in /sys/fs/cgroup/cpu.max /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/cpu/cpu.cfs_quota_us /sys/fs/cgroup/cpu/cpu.cfs_period_us; do if [ -f "$f" ]; then echo "$f"; cat "$f"; else echo "unavailable:$f"; fi; done; rustc -vV; } > outputs/latency-v2/environment.txt
           VK_DRIVER_FILES="$icd" vulkaninfo --summary > outputs/latency-v2/vulkan.txt 2>&1
           git worktree add --detach work/latency-baseline 46a758f1a7aedbc60f9944c1b677418cf380237c
       - name: Build unchanged baseline Editor tests
