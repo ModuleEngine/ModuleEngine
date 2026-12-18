@@ -116,10 +116,13 @@ def private_workers(path):
     return True
 
 
-def select(roots, snapshot, work):
+def select(roots, snapshot, work, preserved=None):
     # Inventory is broader than permission to delete. No result, package, named
     # replay root or other job may enter through a recorded extra path.
     chosen = []
+    def keep(path, reason):
+        if preserved is not None:
+            preserved.append({"path": str(path), "reason": reason})
     for path in sorted(set(map(Path, roots)), key=lambda p: (len(p.parts), str(p))):
         if any(path.is_relative_to(parent) for parent in chosen):
             continue
@@ -127,28 +130,35 @@ def select(roots, snapshot, work):
             base = snapshot
             local = path.relative_to(base)
             if not local.parts or local.parts[0] not in ("target", ".work", "work"):
+                keep(path, "outside-private-build-area")
                 continue
         elif path.is_relative_to(work) and path != work:
             base = work
             local = path.relative_to(base)
         else:
+            keep(path, "foreign-result-or-named-root")
             continue
         if any(name.lower() in ("packages", "package", "artifacts", "results", "outputs",
                                  "full", "team", "player", "inputs", "fixtures", ".git")
                for name in local.parts):
+            keep(path, "package-input-or-evidence")
             continue
         anchored(path, base)
         # Never bypass a failed ownership check by selecting a child.
         if "custom-workers" in (part.lower() for part in local.parts):
+            keep(path, "custom-namespace-requires-parent-ownership")
             continue
         names = {p.name for p in path.iterdir()}
         if "custom-workers" in names and not private_workers(path / "custom-workers"):
+            keep(path, "unverified-custom-sdk")
             continue
         if not (path == snapshot / "target" and names == {"custom-workers"}):
             if not cargo_tree(path) or not names.issubset(CARGO_LAYOUT | {"custom-workers"}):
+                keep(path, "unrecognized-cargo-layout")
                 continue
         if any((p / ".module-engine-package.json").exists() for p in path.parents
                if p.is_relative_to(base) and p != base):
+            keep(path, "inside-package")
             continue
         if base == snapshot:
             tracked = subprocess.check_output(["git", "-C", str(base), "--literal-pathspecs",
@@ -202,9 +212,10 @@ def finish(queue, job, token, reserve):
             and report["source_digest_before"] == report["source_digest_after"] == source["source_digest"]
             and Path(report["snapshot"]) == snapshot and Path(report["storage"]["work"]) == work,
             "Incomplete or mismatched check")
-    roots = select(report["storage"]["build_directories"], snapshot, work)
+    preserved = []
+    roots = select(report["storage"]["build_directories"], snapshot, work, preserved)
     if not roots:
-        return {"state": "no-private-targets"}
+        return {"state": "no-private-targets", "preserved": preserved}
     before = shutil.disk_usage(queue).free
     inventory = {p: collect(p) for p in roots}
     files = {name: meta for entries, _ in inventory.values() for name, meta in entries.items()}
@@ -239,7 +250,7 @@ def finish(queue, job, token, reserve):
     return {"state": "retired", "manifest": str(manifest), "manifest_sha256": sha(manifest),
             "archive_sha256": zip_sha, "roots": receipt["roots"], "files": len(files),
             "retained": len(retained), "logical_bytes": receipt["logical_bytes"],
-            "free_delta": shutil.disk_usage(queue).free - before}
+            "free_delta": shutil.disk_usage(queue).free - before, "preserved": preserved}
 
 
 if __name__ == "__main__":
