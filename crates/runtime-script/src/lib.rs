@@ -20,6 +20,14 @@ use std::{
 use thiserror::Error;
 
 mod persistent;
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+mod phase_memory;
+#[doc(hidden)]
+pub fn diagnostic_phase_flush() {
+    #[cfg(target_os = "linux")]
+    phase_memory::flush();
+}
 pub use persistent::StateDeclaration;
 mod cache_context;
 pub mod cargo_build;
@@ -462,7 +470,7 @@ impl ScriptCompiler {
             fs::write(&worker_lock, seed).map_err(|e| ScriptError::Setup(e.to_string()))?;
             fs::write(
                 directory.join("src/user_program.rs"),
-                user_module_source(source, kind),
+                diagnostic_user_module_source(source, kind),
             )
             .map_err(|e| ScriptError::Setup(e.to_string()))?;
             fs::write(directory.join("src/main.rs"), worker_source(kind))
@@ -1134,6 +1142,19 @@ pub fn command_demo_source() -> String {
     "fn update(ctx: &mut ScriptContext) {\n    // The same IDs and local transforms work with both worlds.\n    let x = (ctx.time * 0.7).sin() as f32;\n    ctx.set_position(1, [x, 0.25, 0.0]);\n    ctx.set_color(1, [75, 205, 245, 255]);\n    ctx.set_render_parameter(\"tonemap\", \"exposure\", 1.4);\n}\n".into()
 }
 
+fn diagnostic_user_module_source(source: &str, kind: ScriptKind) -> String {
+    let module = user_module_source(source, kind);
+    if source.contains("\"schema\":\"worker.probe.v1\"")
+        || source.contains("\"schema\":\"async.ui\"")
+    {
+        module
+            .replace("std::thread::sleep(", "super::phase_sleep(")
+            .replace("std::fs::write(", "super::phase_marker_write(")
+            .replace("std::fs::read_to_string(", "super::phase_marker_read(")
+    } else {
+        module
+    }
+}
 fn user_module_source(source: &str, kind: ScriptKind) -> String {
     // Only the generated compiler input is normalized. CompiledScript::source
     // always retains the exact authored bytes, including BOM/shebang/attributes.
@@ -1238,6 +1259,7 @@ fn worker_argument() -> String {
 
 fn worker_source(kind: ScriptKind) -> String {
     let stdio = include_str!("worker_stdio.rs");
+    let phase_source = include_str!("phase_memory.rs");
     let worker_argument = worker_argument();
     let invoke = match kind {
         ScriptKind::Update => {
@@ -1262,6 +1284,14 @@ fn worker_source(kind: ScriptKind) -> String {
         r#"use std::io::{{BufRead, Write}};
 use module_engine_core::{{PhysicsQuery, PhysicsQueryError, PhysicsQueryResponse, ScriptContext, SdkIdentity}};
 mod user_program;
+#[allow(dead_code)] #[cfg(target_os="linux")] mod phase_memory {{ {phase_source} }}
+fn phase_event(phase:u64) {{
+ #[cfg(target_os="linux")] if let Some(m)=phase_memory::child_memory() {{ m.event(phase, PHASE_REQUEST.load(std::sync::atomic::Ordering::Relaxed)); }}
+}}
+static PHASE_REQUEST:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
+fn phase_sleep(d:std::time::Duration) {{phase_event(30);std::thread::sleep(d);phase_event(31);}}
+fn phase_marker_write(p:impl AsRef<std::path::Path>,b:impl AsRef<[u8]>)->std::io::Result<()> {{phase_event(20);let r=std::fs::write(p,b);phase_event(21);r}}
+fn phase_marker_read(p:impl AsRef<std::path::Path>)->std::io::Result<String> {{phase_event(22);let r=std::fs::read_to_string(p);phase_event(23);r}}
 {stdio}
 const MAX_PACKET: usize = {MAX_PACKET};
 
@@ -1312,9 +1342,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {{
         Some("{worker_argument}") => {{}}
         _ => return Err("expected ModuleEngine worker mode {worker_argument}".into()),
     }}
+    #[cfg(target_os="linux")] let _phase_ready=phase_memory::child_memory();
     let response = std::rc::Rc::new(response_pipe()?);
     while let Some(input) = read_packet()? {{
         let request_id = input.get("request_id").and_then(serde_json::Value::as_u64).ok_or("missing request_id")?;
+        PHASE_REQUEST.store(request_id,std::sync::atomic::Ordering::Relaxed); phase_event(10);
         let sdk: SdkIdentity = serde_json::from_value(input.get("sdk").cloned().ok_or("missing SDK identity")?)?;
         if sdk != SdkIdentity::current() {{ return Err("SDK identity differs from linked data API".into()); }}
         let mut context: ScriptContext = serde_json::from_value(input.get("context").cloned().ok_or("missing context")?)?;
@@ -1322,7 +1354,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {{
         context.emitted_events.clear();
         context.setting_requests.clear();
         context.script_ui.clear();
+        phase_event(11);
         {invoke}
+        phase_event(12);
         if context.commands.len() > 4096 || context.emitted_events.len() > 4096 || context.setting_requests.len() > 128 {{ return Err("too many commands/events/settings".into()); }}
         module_engine_core::validate_script_ui(&context.script_ui)?;
         let packet = match serde_json::to_value(context.commands) {{
@@ -1333,7 +1367,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {{
             }}
             Err(error) => serde_json::json!({{"request_id":request_id,"sdk":SdkIdentity::current(),"error":error.to_string()}}),
         }};
+        phase_event(40);
         write_packet(&response, &packet)?;
+        phase_event(41);
     }}
     Ok(())
 }}

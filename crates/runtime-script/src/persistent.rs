@@ -567,6 +567,15 @@ fn validate_packet_sdk(packet: &Value, expected: &SdkIdentity) -> Result<(), Scr
 
 #[derive(Debug)]
 struct Worker {
+    #[allow(dead_code)]
+    io_threads: Vec<std::thread::JoinHandle<()>>,
+    #[cfg(target_os = "linux")]
+    heartbeat: Option<(
+        Arc<std::sync::atomic::AtomicBool>,
+        std::thread::JoinHandle<()>,
+    )>,
+    #[cfg(target_os = "linux")]
+    phase: Option<Arc<super::phase_memory::Memory>>,
     child: super::OwnedChild,
     input: mpsc::SyncSender<Vec<u8>>,
     output: mpsc::Receiver<Result<Value, ScriptError>>,
@@ -583,11 +592,34 @@ impl Worker {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        #[cfg(target_os = "linux")]
+        let phase = if std::env::var("MODULE_ENGINE_PHASE_MODE").ok().as_deref() == Some("memory") {
+            static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            let nonce = ((std::process::id() as u64) << 32) | NONCE.fetch_add(1, Ordering::Relaxed);
+            let m = Arc::new(
+                super::phase_memory::Memory::create(nonce)
+                    .map_err(|e| ScriptError::Setup(e.to_string()))?,
+            );
+            super::phase_memory::install(&mut command, Arc::clone(&m), nonce);
+            Some(m)
+        } else {
+            None
+        };
+        #[cfg(target_os = "linux")]
+        let heartbeat = phase
+            .as_ref()
+            .and_then(|m| super::phase_memory::heartbeat(Arc::clone(m)));
         let mut child = super::OwnedChild::spawn(&mut command)?;
         let mut stdin = child.stdin.take().unwrap();
         let (input, requests) = mpsc::sync_channel::<Vec<u8>>(1);
-        thread::spawn(move || {
+        #[cfg(target_os = "linux")]
+        let writer_phase = phase.clone();
+        let writer_owner = thread::spawn(move || {
             while let Ok(bytes) = requests.recv() {
+                #[cfg(target_os = "linux")]
+                if let Some(m) = &writer_phase {
+                    m.event(2, m.request());
+                }
                 if stdin
                     .write_all(&bytes)
                     .and_then(|()| stdin.flush())
@@ -601,7 +633,9 @@ impl Worker {
         // detaches it from stdout before invoking Custom code.
         let pipe = child.stdout.take().unwrap();
         let (responses, output) = mpsc::sync_channel(1);
-        thread::spawn(move || {
+        #[cfg(target_os = "linux")]
+        let reader_phase = phase.clone();
+        let reader_owner = thread::spawn(move || {
             let mut reader = BufReader::new(pipe);
             let mut line = Vec::new();
             loop {
@@ -621,6 +655,18 @@ impl Worker {
                         .map_err(|error| ScriptError::Packet(error.to_string())),
                     Err(error) => Err(ScriptError::Worker(error.to_string())),
                 };
+                #[cfg(target_os = "linux")]
+                if let Some(m) = &reader_phase {
+                    m.event(
+                        3,
+                        packet
+                            .as_ref()
+                            .ok()
+                            .and_then(|v| v.get("request_id"))
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0),
+                    );
+                }
                 let invalid = packet.is_err();
                 if responses.send(packet).is_err() || invalid {
                     break;
@@ -643,6 +689,11 @@ impl Worker {
             }
         });
         Ok(Self {
+            io_threads: vec![writer_owner, reader_owner],
+            #[cfg(target_os = "linux")]
+            heartbeat,
+            #[cfg(target_os = "linux")]
+            phase,
             child,
             input,
             output,
@@ -652,6 +703,24 @@ impl Worker {
     }
 
     fn exchange(
+        &mut self,
+        context: &ScriptContext,
+        sdk: &SdkIdentity,
+        timeout: Duration,
+        physics: Option<QueryPhysics<'_>>,
+    ) -> Result<Value, ScriptError> {
+        #[cfg(target_os = "linux")]
+        if let Some(m) = &self.phase {
+            m.begin(self.sequence.wrapping_add(1));
+        }
+        let r = self.exchange_body(context, sdk, timeout, physics);
+        #[cfg(target_os = "linux")]
+        if let Some(m) = &self.phase {
+            m.event(if r.is_ok() { 4 } else { 5 }, self.sequence);
+        }
+        r
+    }
+    fn exchange_body(
         &mut self,
         context: &ScriptContext,
         sdk: &SdkIdentity,
@@ -743,7 +812,31 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        if let Some(m) = &self.phase {
+            m.event(6, self.sequence);
+        }
         self.child.stop();
+        #[cfg(target_os = "linux")]
+        if self.phase.is_some() {
+            let (dummy_sender, _) = mpsc::sync_channel(1);
+            drop(std::mem::replace(&mut self.input, dummy_sender));
+            let (_, dummy_receiver) = mpsc::sync_channel(1);
+            drop(std::mem::replace(&mut self.output, dummy_receiver));
+            for owner in self.io_threads.drain(..) {
+                let _ = owner.join();
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if let Some((live, owner)) = self.heartbeat.take() {
+            live.store(false, Ordering::Release);
+            let _ = owner.join();
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(m) = &self.phase {
+            m.event(7, self.sequence);
+            super::phase_memory::retain(self.child.id(), m);
+        }
     }
 }
 
