@@ -1,6 +1,6 @@
-# R0.4 — Vulkan hardware tiers
+# R0.4 вЂ” Vulkan hardware tiers
 
-[English](hardware-tiers.md) | [Русский](ru/hardware-tiers.md) | [Documentation](README.md)
+[English](hardware-tiers.md) | [Р СѓСЃСЃРєРёР№](ru/hardware-tiers.md) | [Documentation](README.md)
 
 **21 November 2026.** The desktop **GeForce GTX 1660 SUPER (6 GB)** is the
 candidate for minimum Windows Player hardware at tier A. R0.4 verified one
@@ -13,9 +13,9 @@ The R0.4 snapshot came from
 
 | Tier | Required device capabilities | Path and fallback | RTX 4080 SUPER on Windows |
 | --- | --- | --- | --- |
-| A — base raster | Vulkan ≥1.3 with a graphics + compute queue and `dynamicRendering`, `synchronization2`, `bufferDeviceAddress`, `descriptorIndexing`, `shaderSampledImageArrayNonUniformIndexing`, `runtimeDescriptorArray`. These use core Vulkan. Native Player also requires Vulkan presentation support for its window. | R2.1 adds [two frame slots](#r21-device). R2.2 adds [indexed material images](#r22-materials) on qualifying devices. The compatibility path retains the atlas. During R2 parity it remains available wherever its own requirements pass. The final Vulkan baseline has no promised lower tier. | All listed bits reported. The Windows DX12 bridge and R2.2 indexed material path were exercised on this adapter. |
-| B — mesh shaders | A plus `VK_EXT_mesh_shader` with `meshShader` and `taskShader` for R8's task/mesh pipeline. | R8 falls back to compute culling and indexed indirect drawing on A using the same meshlet data. | Extension and both bits reported. R8 and its fallback are pending. |
-| C — hybrid rays | A plus `VK_KHR_acceleration_structure` (`accelerationStructure`), its dependency `VK_KHR_deferred_host_operations`, and `VK_KHR_ray_query` (`rayQuery`). A separate ray-tracing pipeline also needs `VK_KHR_ray_tracing_pipeline` (`rayTracingPipeline`). | R9 falls back to raster shadow maps, SSAO, screen-space reflections and IBL as applicable. B and C are independent upgrades over A. | All listed extensions and bits reported. R9 and its GPU timings are pending. |
+| A вЂ” base raster | Vulkan в‰Ґ1.3 with a graphics + compute queue and `dynamicRendering`, `synchronization2`, `bufferDeviceAddress`, `descriptorIndexing`, `shaderSampledImageArrayNonUniformIndexing`, `runtimeDescriptorArray`. These use core Vulkan. Native Player also requires Vulkan presentation support for its window. | R2.1 adds [two frame slots](#r21-device). R2.2 adds [indexed material images](#r22-materials) on qualifying devices. The compatibility path retains the atlas. During R2 parity it remains available wherever its own requirements pass. The final Vulkan baseline has no promised lower tier. | All listed bits reported. The Windows DX12 bridge and R2.2 indexed material path were exercised on this adapter. |
+| B вЂ” mesh shaders | A plus `VK_EXT_mesh_shader` with `meshShader` and `taskShader` for R8's task/mesh pipeline. | R8 falls back to compute culling and indexed indirect drawing on A using the same meshlet data. | Extension and both bits reported. R8 and its fallback are pending. |
+| C вЂ” hybrid rays | A plus `VK_KHR_acceleration_structure` (`accelerationStructure`), its dependency `VK_KHR_deferred_host_operations`, and `VK_KHR_ray_query` (`rayQuery`). A separate ray-tracing pipeline also needs `VK_KHR_ray_tracing_pipeline` (`rayTracingPipeline`). | R9 falls back to raster shadow maps, SSAO, screen-space reflections and IBL as applicable. B and C are independent upgrades over A. | All listed extensions and bits reported. R9 and its GPU timings are pending. |
 
 Query and enable the individual features used by each path. The
 `descriptorIndexing` bit alone does not enable its subfeatures. The reported
@@ -110,7 +110,7 @@ in each scene's JSON report. In the log, `Vulkan frame begin`, `submit`,
 timeline path the serial is the semaphore value. `previous` records the
 old use of a slot, and `completed` is the graphics timeline counter when
 CPU recording begins. A previous serial must have completed before a new use.
-S3 should reach two outstanding tickets on the timeline path. Normal S1–S3
+S3 should reach two outstanding tickets on the timeline path. Normal S1вЂ“S3
 should show no `Vulkan frame wait`. The explicit diagnostic route logs its
 synchronous wait as `reason=diagnostic`. The `Vulkan transfer submit` event
 records the dedicated upload signal when that family is available.
@@ -129,7 +129,7 @@ per fragment stage and descriptor set for 1,024 descriptors, the aggregate
 stage limit, room for a sampler and two storage buffers, and two bound sets.
 `R8G8B8A8_SRGB` must support optimal-tiled sampling, linear filtering,
 transfer and blits. The sampler uses repeat addressing, linear filtering
-between texels and mip levels, and up to 16× anisotropy within device limits.
+between texels and mip levels, and up to 16Г— anisotropy within device limits.
 
 A material descriptor set contains 1,023 usable image slots and a white
 fallback. For R5.1 BC mip chains it also requires `textureCompressionBC` and
@@ -199,7 +199,7 @@ valid for the next frame. See the [S3 reproduction](bench.md#r23-scene-checks).
 Vulkan reports `gpu_frustum_culling` when the R2.3 resident path can
 also enable `drawIndirectCount` and the device supports six storage buffer
 descriptors in the compute stage and descriptor set. The scene must fit the
-device's `maxDrawIndirectCount`, a 65,535 × 128 invocation dispatch and the
+device's `maxDrawIndirectCount`, a 65,535 Г— 128 invocation dispatch and the
 storage buffer limit. A larger scene uses R2.3 draw runs. Direct snapshots,
 Custom scene raster passes, and devices outside the resident requirements
 use the existing expanded stream and material compatibility paths.
@@ -214,7 +214,7 @@ and the first surface at equal depth. Custom pass bindings stay compatible.
 
 `hiz_occlusion_culling` also requires a sampled D32 depth attachment.
 The first phase renders a selected depth-only seed. Eligible candidates must
-have padded screen bounds at least 32 pixels wide and tall. A 16×16 screen
+have padded screen bounds at least 32 pixels wide and tall. A 16Г—16 screen
 grid estimates the return on submitting each mesh a second time: it records
 the nearest eligible far bound and distributes each frustum candidate's exact
 index count over its intersected cells. Work counts only when the candidate's
@@ -232,8 +232,7 @@ tile estimates in 13 KiB of shared storage. Group barriers separate tile
 initialization, nearest depth, credited work and selection. Selection shares
 the dispatch, so this path omits the separate selection dispatch and barrier.
 Larger scenes retain object-parallel
-atomic accumulation. The 256-object boundary limits the gather's sequential
-scan; it does not change eligibility, selection or visibility. The second phase
+atomic accumulation. The 256-object boundary bounds the shared object records and tile accumulation; it does not change eligibility, selection or visibility. The second phase
 compares the remaining candidates with a max-depth pyramid of this seed.
 Uncovered samples contribute far depth, odd image edges are included, and
 bounds intersecting the near plane stay candidates. Occlusion requires a
@@ -308,13 +307,13 @@ the relevant rows and the full dump's SHA-256. Stderr and the OS and driver
 captures are in the local `outputs/r04-hardware/` directory.
 
 - **R0.2.** On RTX 4080 SUPER / 617.42 / Windows build 26300, S1 and S2 met
-  their frame budgets at 1920×1080. Across the three scored runs, means were
-  8.396–8.407 ms for S1 and 8.656–8.727 ms for S2. S1 peaked at about
+  their frame budgets at 1920Г—1080. Across the three scored runs, means were
+  8.396вЂ“8.407 ms for S1 and 8.656вЂ“8.727 ms for S2. S1 peaked at about
   260 MiB of process working set. S5 completed the 20-million-triangle stress
-  fixture at a 2.73–2.75 s mean frame interval. See the
+  fixture at a 2.73вЂ“2.75 s mean frame interval. See the
   [accepted R0.2 series](archive/bench-r02-20261121.md).
 - **R0.3.** The single diagnostic pass at commit `c716b19595b6` on the same
-  GPU, driver and Windows build completed S1–S5. S1/S2 both reported WGPU/DX12,
+  GPU, driver and Windows build completed S1вЂ“S5. S1/S2 both reported WGPU/DX12,
   GPU-only presentation and 240 profiled frames each. Mean GPU graph times
   were 0.336 and 0.223 ms respectively. These cover the producer graph
   only. The pass did not evaluate repeatability. Raw evidence is in
@@ -359,11 +358,11 @@ and [NVIDIA Vulkan driver support](https://developer.nvidia.com/vulkan-driver).
    `MODULE_ENGINE_BENCHMARK_ARM=automatic` and
    `MODULE_ENGINE_BENCHMARK_PROFILING=off`. Use the default native GUI
    backend. Retain three complete runs per scene in fresh processes, with
-   30 warmup and 240 measured frames per run. Record physical 1920×1080,
+   30 warmup and 240 measured frames per run. Record physical 1920Г—1080,
    Playing, 20 active
    enemies in S2, effective present mode, GPU-only route, source and binary
    hashes, and OS peak process working set for S1. Each run must meet mean
-   and p95 ≤16.67 ms in S1 and ≤16.667 ms in S2, and S1 must peak at ≤1 GiB.
+   and p95 в‰¤16.67 ms in S1 and в‰¤16.667 ms in S2, and S1 must peak at в‰¤1 GiB.
    Retain S2 tick timings too. Repeat on the rebuilt A path before a release
    that relies on it.
 

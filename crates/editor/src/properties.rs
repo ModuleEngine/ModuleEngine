@@ -472,6 +472,12 @@ impl Editor {
             });
         });
         self.project_settings_feedback(ui, &mut state.error);
+        egui::CollapsingHeader::new("Capability usage (read-only)")
+            .default_open(
+                cfg!(feature = "verification")
+                    && std::env::var_os("MODULE_ENGINE_V051_USAGE").is_some(),
+            )
+            .show(ui, |ui| self.capability_usage_panel(ui));
         let mut candidate = self.document.clone();
         let mut changed = false;
         if sections.is_empty() {

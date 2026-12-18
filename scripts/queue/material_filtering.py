@@ -1,4 +1,4 @@
-"""Serial audit 07/08 GPU probes; build/TEMP data belongs to this stage on C:."""
+"""Serial audit 07/08 GPU probes; build/TEMP data belongs to this stage on E:."""
 import hashlib
 import json
 import os
@@ -8,14 +8,14 @@ import subprocess
 import sys
 
 out = Path(sys.argv[1]).resolve()
-stage = Path(os.environ['LOCALAPPDATA']) / 'MEP5' / 'material'
+stage = Path(os.environ['MODULE_ENGINE_QUEUE_WORK']) / 'material'
 target = stage / 'target'
 temp = stage / 'temp'
 for path in (out, target, temp):
     path.mkdir(parents=True, exist_ok=True)
 free = shutil.disk_usage(stage).free
 if free < 12 * 1024**3:
-    raise RuntimeError(f'Need 12 GiB C: free before probe; got {free}')
+    raise RuntimeError(f'Need 12 GiB E: free before probe; got {free}')
 env = dict(os.environ, CARGO_TARGET_DIR=str(target), TEMP=str(temp), TMP=str(temp),
            ME_MATERIAL_FILTERING_OUT=str(out / 'gpu'), MODULE_ENGINE_RESOURCE_ROOT=str(Path.cwd()))
 command = ['cargo', 'test', '--offline', '--locked', '--release', '--target',
