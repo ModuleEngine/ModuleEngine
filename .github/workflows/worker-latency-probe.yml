@@ -7,7 +7,6 @@ permissions:
 env:
   CARGO_INCREMENTAL: '0'
   MODULE_ENGINE_VERIFY_SERIAL: '1'
-  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
 jobs:
   probe:
     runs-on: ubuntu-24.04
@@ -15,37 +14,80 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/ci-setup
-      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e
-        with:
-          tool: cargo-nextest@0.9.152
-      - name: Prepare software Vulkan and DXC
+      - name: Record exact environment and prepare Vulkan/DXC
         run: |
+          mkdir -p outputs/latency-v2
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
           python scripts/ci_linux_dxc.py
           echo "MODULE_ENGINE_DXC=$GITHUB_WORKSPACE/.tools/ci-dxc/bin/dxc" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/.tools/ci-dxc/lib" >> "$GITHUB_ENV"
-      - name: Instrumented workspace and exact slow UI repetitions
+          { git rev-parse HEAD; nproc; lscpu; cat /proc/self/status; cat /sys/fs/cgroup/cpu.max; cat /sys/fs/cgroup/cpu.stat; rustc -vV; } > outputs/latency-v2/environment.txt
+          VK_DRIVER_FILES="$icd" vulkaninfo --summary > outputs/latency-v2/vulkan.txt 2>&1
+          git worktree add --detach work/latency-baseline 46a758f1a7aedbc60f9944c1b677418cf380237c
+      - name: Build unchanged baseline Editor tests
+        working-directory: work/latency-baseline
+        run: |
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+          cargo test --offline --locked --no-run -p module-engine-editor --features verification --config profile.test.debug=0 --config 'target.x86_64-unknown-linux-gnu.rustflags=["-C","link-arg=-fuse-ld=lld"]' --message-format=json > "$GITHUB_WORKSPACE/outputs/latency-v2/baseline-build.jsonl" 2> "$GITHUB_WORKSPACE/outputs/latency-v2/baseline-build.stderr"
+          python -c 'import json,pathlib; r=[json.loads(l) for l in pathlib.Path("../../outputs/latency-v2/baseline-build.jsonl").read_text().splitlines() if l.startswith("{")]; p=next(x["executable"] for x in r if x.get("reason")=="compiler-artifact" and x.get("executable") and x["target"]["name"]=="module-engine-editor"); pathlib.Path("../../outputs/latency-v2/baseline-exe.txt").write_text(p)'
+      - name: Unchanged baseline natural controls, separate scenarios
+        working-directory: work/latency-baseline
         run: |
           set +e
-          mkdir -p outputs/latency
-          export MODULE_ENGINE_LATENCY_TRACE="$GITHUB_WORKSPACE/outputs/latency"
-          python scripts/ci_workspace_tests.py --nextest > outputs/latency/workspace.log 2>&1
-          workspace=$?
-          echo "workspace_status=$workspace" > outputs/latency/status.txt
-          for round in 1 2 3 4 5; do
-            cargo test --offline --locked --config profile.test.debug=0 --features module-engine-editor/verification -p module-engine-editor interactive_game_ui_keeps_drawing_and_applying_rust_during_slow_ticks -- --ignored --nocapture > "outputs/latency/ui-$round.log" 2>&1
-            echo "ui_$round=$?" >> outputs/latency/status.txt
-            cargo test --offline --locked --config profile.test.debug=0 --features module-engine-editor/verification -p module-engine-editor worker_slow_custom_client_stays_nonblocking_and_preserves_edges_lifecycle -- --nocapture > "outputs/latency/lifecycle-$round.log" 2>&1
-            echo "lifecycle_$round=$?" >> outputs/latency/status.txt
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+          out="$GITHUB_WORKSPACE/outputs/latency-v2"
+          exe=$(cat "$out/baseline-exe.txt")
+          sha256sum "$exe" > "$out/baseline-test-exe.sha256"
+          for round in 1 2; do
+            date --iso-8601=ns >> "$out/commands.txt"
+            "$exe" game_ui::tests::interactive_game_ui_keeps_drawing_and_applying_rust_during_slow_ticks --exact --ignored --nocapture > "$out/baseline-ui-$round.log" 2>&1
+            echo "baseline_ui_$round=$?" >> "$out/status.txt"
+            date --iso-8601=ns >> "$out/commands.txt"
+            "$exe" game_worker_verification::tests::worker_slow_custom_client_stays_nonblocking_and_preserves_edges_lifecycle --exact --nocapture > "$out/baseline-lifecycle-$round.log" 2>&1
+            echo "baseline_lifecycle_$round=$?" >> "$out/status.txt"
           done
+      - name: Preserve baseline evidence before next stage
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: worker-latency-v2-baseline-${{ github.sha }}
+          path: outputs/latency-v2/
+      - name: Build diagnostic Editor tests
+        run: |
+          cargo test --offline --locked --no-run -p module-engine-editor --features verification --config profile.test.debug=0 --config 'target.x86_64-unknown-linux-gnu.rustflags=["-C","link-arg=-fuse-ld=lld"]' --message-format=json > outputs/latency-v2/diagnostic-build.jsonl 2> outputs/latency-v2/diagnostic-build.stderr
+          python -c 'import json,pathlib; r=[json.loads(l) for l in pathlib.Path("outputs/latency-v2/diagnostic-build.jsonl").read_text().splitlines() if l.startswith("{")]; p=next(x["executable"] for x in r if x.get("reason")=="compiler-artifact" and x.get("executable") and x["target"]["name"]=="module-engine-editor"); pathlib.Path("outputs/latency-v2/diagnostic-exe.txt").write_text(p)'
+      - name: Natural trace-off/on controls and controlled one-CPU contention
+        run: |
+          set +e
+          out="$GITHUB_WORKSPACE/outputs/latency-v2"
+          exe=$(cat "$out/diagnostic-exe.txt")
+          sha256sum "$exe" > "$out/diagnostic-test-exe.sha256"
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+          export MODULE_ENGINE_LATENCY_TRACE="$out/trace"
+          mkdir -p "$MODULE_ENGINE_LATENCY_TRACE"
+          cpu=$(python -c 'import os; print(min(os.sched_getaffinity(0)))')
+          for mode in off on one-cpu on-reverse off-reverse; do
+            if [[ "$mode" == off* ]]; then rm -f "$MODULE_ENGINE_LATENCY_TRACE/enabled"; else touch "$MODULE_ENGINE_LATENCY_TRACE/enabled"; fi
+            prefix=()
+            if [[ "$mode" == one-cpu ]]; then prefix=(taskset -c "$cpu"); fi
+            echo "$mode affinity=$cpu" >> "$out/commands.txt"
+            date --iso-8601=ns >> "$out/commands.txt"
+            "${prefix[@]}" "$exe" game_ui::tests::interactive_game_ui_keeps_drawing_and_applying_rust_during_slow_ticks --exact --ignored --nocapture > "$out/diagnostic-ui-$mode.log" 2>&1
+            echo "diagnostic_ui_$mode=$?" >> "$out/status.txt"
+            date --iso-8601=ns >> "$out/commands.txt"
+            "${prefix[@]}" "$exe" game_worker_verification::tests::worker_slow_custom_client_stays_nonblocking_and_preserves_edges_lifecycle --exact --nocapture > "$out/diagnostic-lifecycle-$mode.log" 2>&1
+            echo "diagnostic_lifecycle_$mode=$?" >> "$out/status.txt"
+          done
+          touch "$MODULE_ENGINE_LATENCY_TRACE/enabled"
+          "$exe" game_worker_verification::tests::worker_fault_latches_without_retry_until_explicit_restart --exact --nocapture > "$out/fault-latch.log" 2>&1
+          echo "fault_latch=$?" >> "$out/status.txt"
       - name: Preserve all diagnostics
         if: always()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
-          name: worker-latency-${{ github.sha }}
-          path: |
-            outputs/latency/
-            outputs/verification/
+          name: worker-latency-v2-${{ github.sha }}
+          path: outputs/latency-v2/

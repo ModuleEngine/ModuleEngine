@@ -1,22 +1,54 @@
-fn latency_trace(phase: &str, request: u64) {
-    let Some(root) = std::env::var_os("MODULE_ENGINE_LATENCY_TRACE") else {
-        return;
-    };
+//! Host-owned transactional state and bounded, reusable JSON-lines workers.
+fn latency_now() -> u128 {
+    #[cfg(target_os = "linux")]
+    {
+        #[repr(C)]
+        struct Time {
+            sec: i64,
+            ns: i64,
+        }
+        unsafe extern "C" {
+            fn clock_gettime(clock: i32, value: *mut Time) -> i32;
+        }
+        let mut value = Time { sec: 0, ns: 0 };
+        // Diagnostic-only Linux CLOCK_MONOTONIC, valid stack allocation.
+        if unsafe { clock_gettime(1, &mut value) } == 0 {
+            return value.sec as u128 * 1_000_000_000 + value.ns as u128;
+        }
+    }
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+}
+fn latency_enabled() -> Option<std::path::PathBuf> {
+    let root = std::path::PathBuf::from(std::env::var_os("MODULE_ENGINE_LATENCY_TRACE")?);
+    root.join("enabled").is_file().then_some(root)
+}
+fn latency_record(root: &std::path::Path, value: serde_json::Value) {
     use std::io::Write;
-    let pid = std::process::id();
-    let record = serde_json::json!({"pid":pid,"request":request,"phase":phase,
-        "wall_ns":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos().to_string(),
-        "schedstat":std::fs::read_to_string("/proc/thread-self/schedstat").ok(),
-        "stat":std::fs::read_to_string("/proc/thread-self/stat").ok()});
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(std::path::PathBuf::from(root).join(format!("{pid}.jsonl")))
+        .open(root.join(format!("{}.jsonl", std::process::id())))
     {
-        let _ = writeln!(file, "{record}");
+        let _ = writeln!(file, "{value}");
     }
 }
-// Host-owned transactional state and bounded, reusable JSON-lines workers.
+fn latency_trace(phase: &str, request: u64, peer: u32, schema: &str) {
+    let Some(root) = latency_enabled() else {
+        return;
+    };
+    let mono = latency_now();
+    let sched = std::fs::read_to_string("/proc/thread-self/schedstat").ok();
+    latency_record(
+        &root,
+        serde_json::json!({"pid":std::process::id(),"request":request,"peer":peer,"phase":phase,"schema":schema,
+        "mono_ns":mono.to_string(),"wall_ns":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos().to_string(),
+        "schedstat":sched,"stat":std::fs::read_to_string("/proc/thread-self/stat").ok(),
+        "peer_schedstat":std::fs::read_to_string(format!("/proc/{peer}/task/{peer}/schedstat")).ok()}),
+    );
+}
 
 use super::{
     CompiledScript, MAX_PACKET, NEXT_WORKER, ScriptError, ScriptKind, ScriptTick,
@@ -602,10 +634,20 @@ impl Worker {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = super::OwnedChild::spawn(&mut command)?;
+        let worker_id = child.id();
         let mut stdin = child.stdin.take().unwrap();
         let (input, requests) = mpsc::sync_channel::<Vec<u8>>(1);
         thread::spawn(move || {
             while let Ok(bytes) = requests.recv() {
+                let request = if latency_enabled().is_some() {
+                    serde_json::from_slice::<Value>(&bytes)
+                        .ok()
+                        .and_then(|v| v["request_id"].as_u64())
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
+                latency_trace("writer_begin", request, worker_id, "");
                 if stdin
                     .write_all(&bytes)
                     .and_then(|()| stdin.flush())
@@ -613,6 +655,7 @@ impl Worker {
                 {
                     break;
                 }
+                latency_trace("writer_flushed", request, worker_id, "");
             }
         });
         // This is a startup handle for the private response writer. The worker
@@ -639,6 +682,14 @@ impl Worker {
                         .map_err(|error| ScriptError::Packet(error.to_string())),
                     Err(error) => Err(ScriptError::Worker(error.to_string())),
                 };
+                if let Ok(ref value) = packet {
+                    latency_trace(
+                        "reader_packet",
+                        value.get("request_id").and_then(Value::as_u64).unwrap_or(0),
+                        worker_id,
+                        "",
+                    );
+                }
                 let invalid = packet.is_err();
                 if responses.send(packet).is_err() || invalid {
                     break;
@@ -676,11 +727,35 @@ impl Worker {
         timeout: Duration,
         physics: Option<QueryPhysics<'_>>,
     ) -> Result<Value, ScriptError> {
+        let request = self.sequence.wrapping_add(1);
+        let result = self.exchange_body(context, sdk, timeout, physics);
+        latency_trace(
+            if result.is_ok() {
+                "host_terminal_ok"
+            } else {
+                "host_terminal_error"
+            },
+            request,
+            self.child.id(),
+            &context.state_schema,
+        );
+        result
+    }
+
+    fn exchange_body(
+        &mut self,
+        context: &ScriptContext,
+        sdk: &SdkIdentity,
+        timeout: Duration,
+        physics: Option<QueryPhysics<'_>>,
+    ) -> Result<Value, ScriptError> {
         let start = Instant::now();
         self.sequence = self.sequence.wrapping_add(1);
         latency_trace(
-            &format!("host_begin_child_{}", self.child.id()),
+            "host_begin",
             self.sequence,
+            self.child.id(),
+            &context.state_schema,
         );
         let mut packet = serde_json::json!({"request_id":self.sequence,"sdk":sdk});
         packet["context"] = serde_json::to_value(context)
@@ -688,24 +763,33 @@ impl Worker {
         if physics.is_some() {
             packet["physics_queries"] = Value::Bool(true);
         }
+        if latency_enabled().is_some() {
+            packet["trace_host_pid"] = std::process::id().into();
+        }
         self.send(&packet)?;
-        latency_trace("host_enqueued", self.sequence);
+        latency_trace(
+            "host_enqueued",
+            self.sequence,
+            self.child.id(),
+            &context.state_schema,
+        );
 
         let mut queries = 0;
         loop {
             let remaining = timeout
                 .checked_sub(start.elapsed())
                 .ok_or(ScriptError::Timeout(timeout.as_millis()))?;
-            let result = self.receive(remaining, timeout);
+            let mut response = self.receive(remaining, timeout)?;
             latency_trace(
-                if result.is_ok() {
-                    "host_received"
+                if response.get("physics_query").is_some() {
+                    "host_physics_packet"
                 } else {
-                    "host_error"
+                    "host_final_packet"
                 },
                 self.sequence,
+                self.child.id(),
+                &context.state_schema,
             );
-            let mut response = result?;
             if response.get("request_id").and_then(Value::as_u64) != Some(self.sequence) {
                 return Err(ScriptError::Packet(
                     "worker returned a stale request ID".into(),
