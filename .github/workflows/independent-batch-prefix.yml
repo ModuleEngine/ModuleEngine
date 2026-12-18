@@ -1,0 +1,86 @@
+name: Independent batch individual checks and negative admission
+on:
+  push:
+    branches: [TechArt/integration-batch-independent]
+    paths: [.github/workflows/independent-batch-prefix.yml]
+permissions:
+  contents: read
+jobs:
+  individual:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+        case:
+          - {id: A, source: 5b61acbd1d04cb77a387e57f615426a42e4ecf52, pattern: 'test_ci_workspace_pilot*.py'}
+          - {id: B, source: a4ea263c372330a672a79b8665c81013ef2f8674, pattern: test_prepare_integration.py}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ matrix.case.source }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - name: Exact individual input and original tests
+        shell: python
+        run: |
+          import pathlib,subprocess,json,time,unittest,sys
+          out=pathlib.Path('outputs/individual');out.mkdir(parents=True)
+          p={'source':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),'tree':subprocess.check_output(['git','rev-parse','HEAD^{tree}'],text=True).strip(),'dirty':subprocess.check_output(['git','diff','--binary']).decode(),'started_ns':time.time_ns()}
+          class Observed(unittest.TextTestResult):
+              def startTest(self,test):
+                  super().startTest(test); ids.append(test.id())
+          ids=[]
+          suite=unittest.defaultTestLoader.discover('scripts',pattern='${{ matrix.case.pattern }}')
+          with (out/'raw.log').open('w') as log:r=unittest.TextTestRunner(stream=log,verbosity=2,resultclass=Observed).run(suite)
+          p.update(ended_ns=time.time_ns(),ids=ids,tests=r.testsRun,skipped=[(t.id(),reason) for t,reason in r.skipped],failures=[(t.id(),e) for t,e in r.failures],errors=[(t.id(),e) for t,e in r.errors],passed=r.wasSuccessful())
+          (out/'result.json').write_text(json.dumps(p,indent=2))
+          sys.exit(0 if r.wasSuccessful() and r.testsRun else 1)
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        if: always()
+        with:
+          name: individual-${{ matrix.os }}-${{ matrix.case.id }}
+          path: outputs/individual
+          if-no-files-found: error
+  negative:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: 5b61acbd1d04cb77a387e57f615426a42e4ecf52
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - name: Remove real overlap guard and execute existing regression
+        shell: python
+        run: |
+          import pathlib,hashlib,json,subprocess,sys
+          p=pathlib.Path('scripts/ci_workspace_pilot.py');before=p.read_bytes()
+          s=before.decode().replace('\r\n','\n')
+          guard='    if editor.keys() & rest.keys():\n        raise ValueError("shard overlap")\n'
+          assert s.count(guard)==1
+          p.write_text(s.replace(guard,''))
+          out=pathlib.Path('outputs/negative');out.mkdir(parents=True)
+          (out/'injection.json').write_text(json.dumps({'file':str(p),'before':hashlib.sha256(before).hexdigest(),'after':hashlib.sha256(p.read_bytes()).hexdigest(),'admission':False}))
+          with (out/'raw.log').open('w') as log:r=subprocess.run([sys.executable,'-m','unittest','discover','-s','scripts','-p','test_ci_workspace_pilot.py','-v'],stdout=log,stderr=subprocess.STDOUT)
+          sys.exit(r.returncode)
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        if: always()
+        with:
+          name: negative-${{ matrix.os }}
+          path: outputs/negative
+          if-no-files-found: error
+  negative_admission_must_not_run:
+    needs: negative
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo 'UNEXPECTED ADMISSION — reject experiment; never dispatch an unapproved full run'
