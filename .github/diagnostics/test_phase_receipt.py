@@ -21,4 +21,17 @@ class ReceiptTests(unittest.TestCase):
   d=self.fixture();rows=d['workers'][0]['rows'];end=next(r for r in rows if r[0]==41);rows.remove(end);rows.append(end)
   end[2]=21;end[3]=21
   self.assertTrue(classify(d)['evidence_complete'])
+ def test_interrupted_marker_read_and_write_are_valid_timeout_prefixes(self):
+  for phases in [[1,2,8,10,11,22,5],[1,2,8,10,11,22,23,20,5]]:
+   d=self.fixture();d['workers'][0]['rows']=[[phase,1,i+1,i+1,11 if phase in {10,11,20,22,23} else 10,1] for i,phase in enumerate(phases)]
+   self.assertTrue(classify(d)['evidence_complete'])
+ def test_corrupt_timeout_prefix_is_not_interrupted_execution(self):
+  for corruption in ['end_without_begin','partial_atomic','duplicate_outcome']:
+   d=self.fixture();phases=[1,2,8,10,11,22,5]
+   rows=[[phase,1,i+1,i+1,11 if phase in {10,11,22} else 10,1] for i,phase in enumerate(phases)]
+   if corruption=='end_without_begin':rows[5][0]=23
+   if corruption=='partial_atomic':rows.insert(5,None)
+   if corruption=='duplicate_outcome':rows.append(rows[-1][:])
+   d['workers'][0]['rows']=rows
+   self.assertFalse(classify(d)['evidence_complete'],corruption)
 if __name__=='__main__':unittest.main()

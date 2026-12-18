@@ -33,10 +33,11 @@ def classify(d):
    if any(len(v)>1 for k,v in by.items() if k not in {6,7}):errors.append('duplicate phase')
    terminal=[r for r in rows if r[0] in {4,5}]
    if len(by.get(1,[]))!=1 or len(terminal)!=1:errors.append('missing/duplicate begin/outcome')
-   if bool(by.get(22))!=bool(by.get(23)):errors.append("unpaired marker read")
    child=[r for r in rows if r[0] in CHILD]
    if not child:errors.append('no child evidence')
    success=bool(terminal and terminal[0][0]==4)
+   if success and bool(by.get(22))!=bool(by.get(23)):errors.append("unpaired accepted marker read")
+   if 23 in by and 22 not in by:errors.append("marker read end without begin")
    required={1,2,8,10,11,12,20,21,30,31,40,41,42,43,44,45,3,4} if success else {1,2,5}
    if not required<=by.keys():errors.append('missing required phase')
    for phases in [[1,10],[40,3,4],[40,41],[1,2,8],[10,11,20,21,30,31,12,44,45,42,43,40,41],[22,23],[1,4],[1,5],[6,7]]:

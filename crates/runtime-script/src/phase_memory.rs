@@ -7,7 +7,11 @@ use std::{
     ptr::NonNull,
     sync::atomic::{AtomicU64, Ordering},
 };
-const BYTES: usize = 65536;
+// Current UI wait windows <196s. Lifecycle has34 static WAIT-bound call sites;
+// adding2 extra active input iterations gives432s (128 queued inputs are paused).
+// At80ms/callback: <=20 events/call + <100 heartbeat gaps/s => <151200 slots.
+// 262142 slots leave >1.7x margin; scheduling anomalies remain explicit overflow.
+const BYTES: usize = 16 * 1024 * 1024;
 const WORDS: usize = BYTES / 8;
 const HEADER: usize = 16;
 const STRIDE: usize = 8;
@@ -262,7 +266,7 @@ pub fn retain(child: u32, memory: &Memory) {
     let mut saved = saved()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if saved.len() >= 128 {
+    if saved.len() >= 8 {
         RETENTION_OVERFLOW.store(true, Ordering::Release);
         return;
     }
