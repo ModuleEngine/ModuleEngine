@@ -617,7 +617,7 @@ mod tests {
 
     #[test]
     fn composition_team_cannot_apply_prepared_full_candidate_or_remove_module() {
-        let (_, mut editor) = Fixture::new(true);
+        let (_fixture, mut editor) = Fixture::new(true);
         remove_audio_request(&mut editor);
         editor.prepare_composition("game.audio", false).unwrap();
         let before = editor.document.clone();
