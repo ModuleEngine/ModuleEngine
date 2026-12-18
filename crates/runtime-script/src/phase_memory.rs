@@ -9,8 +9,8 @@ use std::{
 };
 // Current UI wait windows <196s. Lifecycle has34 static WAIT-bound call sites;
 // adding2 extra active input iterations gives432s (128 queued inputs are paused).
-// At80ms/callback: <=20 events/call + <100 heartbeat gaps/s => <151200 slots.
-// 262142 slots leave >1.7x margin; scheduling anomalies remain explicit overflow.
+// At80ms/callback: <=21 events/call + <100 heartbeat gaps/s => <156600 slots.
+// 262142 slots leave >1.6x margin; scheduling anomalies remain explicit overflow.
 const BYTES: usize = 16 * 1024 * 1024;
 const WORDS: usize = BYTES / 8;
 const HEADER: usize = 16;
@@ -44,6 +44,13 @@ impl std::fmt::Debug for Memory {
     }
 }
 pub struct Memory {
+    executable: std::sync::Mutex<Option<File>>,
+    harness: std::sync::Mutex<Option<File>>,
+    worker_identity: std::sync::Mutex<Option<[u64; 7]>>,
+    harness_identity: std::sync::Mutex<Option<[u64; 7]>>,
+    leases: std::sync::Mutex<Vec<std::sync::Arc<dyn Send + Sync>>>,
+    source: std::sync::Mutex<Vec<u8>>,
+    contexts: std::sync::Mutex<Vec<(u64, Vec<u8>)>>,
     address: NonNull<AtomicU64>,
     _file: File,
 }
@@ -77,6 +84,13 @@ impl Memory {
             return Err(io::Error::other("null phase mapping"));
         };
         Ok(Self {
+            executable: std::sync::Mutex::new(None),
+            harness: std::sync::Mutex::new(None),
+            worker_identity: std::sync::Mutex::new(None),
+            harness_identity: std::sync::Mutex::new(None),
+            leases: std::sync::Mutex::new(Vec::new()),
+            source: std::sync::Mutex::new(Vec::new()),
+            contexts: std::sync::Mutex::new(Vec::new()),
             address,
             _file: file,
         })
@@ -102,6 +116,7 @@ impl Memory {
         memory
             .word(2)
             .store(std::process::id() as u64, Ordering::Relaxed);
+        memory.word(6).store(1, Ordering::Release);
         memory.word(0).store(MAGIC, Ordering::Release);
         Ok(memory)
     }
@@ -120,7 +135,89 @@ impl Memory {
         {
             return Err(io::Error::other("phase identity mismatch"));
         }
+        if memory.word(7).load(Ordering::Acquire) != 0 {
+            use std::os::unix::fs::MetadataExt;
+            // Only this child's actually executed immutable file; no link path is exported.
+            let executed = File::open("/proc/self/exe")?.metadata()?;
+            memory.word(10).store(executed.dev(), Ordering::Release);
+            memory.word(11).store(executed.ino(), Ordering::Release);
+            memory.word(12).store(executed.len(), Ordering::Release);
+            if [executed.dev(), executed.ino(), executed.len()]
+                != [
+                    memory.word(7).load(Ordering::Acquire),
+                    memory.word(8).load(Ordering::Acquire),
+                    memory.word(9).load(Ordering::Acquire),
+                ]
+            {
+                return Err(io::Error::other("owned executable identity mismatch"));
+            }
+            memory.word(13).store(1, Ordering::Release);
+        }
         Ok(memory)
+    }
+    pub fn recording(&self, enabled: bool) {
+        self.word(6).store(enabled as u64, Ordering::Release);
+    }
+    pub fn keep_executable(&self, path: &std::path::Path) -> io::Result<()> {
+        let harness = File::open(std::env::current_exe()?)?;
+        *self
+            .harness_identity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some(file_identity(&harness.metadata()?));
+        *self
+            .harness
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(harness);
+        let file = File::open(path)?;
+        let meta = file.metadata()?;
+        *self
+            .worker_identity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(file_identity(&meta));
+        {
+            use std::os::unix::fs::MetadataExt;
+            self.word(7).store(meta.dev(), Ordering::Release);
+            self.word(8).store(meta.ino(), Ordering::Release);
+            self.word(9).store(meta.len(), Ordering::Release);
+        }
+        if !meta.is_file() || meta.len() > 512 * 1024 * 1024 {
+            return Err(io::Error::other("invalid owned worker executable"));
+        }
+        *self
+            .executable
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(file);
+        Ok(())
+    }
+
+    pub fn keep_leases(&self, leases: Vec<std::sync::Arc<dyn Send + Sync>>) {
+        *self
+            .leases
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = leases;
+    }
+    pub fn keep_source(&self, source: &[u8]) {
+        *self
+            .source
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = source.to_vec();
+    }
+    pub fn wants_request(&self, key: u64) -> bool {
+        let q = self
+            .contexts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        q.len() < 8 && !q.iter().any(|(stored, _)| *stored == key)
+    }
+    pub fn keep_request(&self, key: u64, context: Vec<u8>) {
+        let mut q = self
+            .contexts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if q.len() < 8 && !q.iter().any(|(stored, _)| *stored == key) {
+            q.push((key, context));
+        }
     }
     pub fn descriptor(&self) -> i32 {
         self._file.as_raw_fd()
@@ -146,6 +243,9 @@ impl Memory {
         self.event(1, request);
     }
     pub fn event(&self, phase: u64, request: u64) {
+        if self.word(6).load(Ordering::Acquire) == 0 {
+            return;
+        }
         // Reservation is atomic across host writer/reader and child. No slot reuse.
         let slot = self.word(3).fetch_add(1, Ordering::Relaxed) as usize;
         if slot >= CAPACITY {
@@ -214,7 +314,9 @@ pub fn install(command: &mut std::process::Command, memory: std::sync::Arc<Memor
 pub fn child_memory() -> Option<&'static Memory> {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let enabled = *ENABLED.get_or_init(|| {
-        std::env::var("MODULE_ENGINE_PHASE_MODE").ok().as_deref() == Some("memory")
+        (std::env::var("MODULE_ENGINE_PHASE_MODE").ok().as_deref() == Some("memory"))
+            || (std::env::var("MODULE_ENGINE_PHASE_CAPTURE").ok().as_deref() == Some("1")
+                && std::env::var_os("MODULE_ENGINE_PHASE_FD").is_some())
     });
     static MAPPING: std::sync::OnceLock<Option<Memory>> = std::sync::OnceLock::new();
     let memory = MAPPING
@@ -271,14 +373,21 @@ pub fn heartbeat(
     });
     Some((live, thread))
 }
-type Saved = (u32, u64, u64, bool, Vec<Option<[u64; 6]>>);
+type Saved = (
+    u32,
+    u64,
+    u64,
+    bool,
+    Vec<Option<[u64; 6]>>,
+    std::sync::Arc<Memory>,
+);
 fn saved() -> &'static std::sync::Mutex<Vec<Saved>> {
     static S: std::sync::OnceLock<std::sync::Mutex<Vec<Saved>>> = std::sync::OnceLock::new();
     S.get_or_init(Default::default)
 }
 static RETENTION_OVERFLOW: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
-pub fn retain(child: u32, memory: &Memory) {
+pub fn retain(child: u32, memory: &std::sync::Arc<Memory>) {
     let mut saved = saved()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -293,6 +402,7 @@ pub fn retain(child: u32, memory: &Memory) {
         memory.word(2).load(Ordering::Acquire),
         overflow,
         rows,
+        memory.clone(),
     ));
 }
 fn issues() -> &'static std::sync::Mutex<Vec<&'static str>> {
@@ -339,6 +449,86 @@ pub fn finish_case(barrier: fn() -> Result<(), String>) {
     QUIESCENCE_END.store(Memory::now(1), Ordering::Release);
     flush();
 }
+fn file_identity(m: &std::fs::Metadata) -> [u64; 7] {
+    use std::os::unix::fs::MetadataExt;
+    [
+        m.dev(),
+        m.ino(),
+        m.len(),
+        m.mtime() as u64,
+        m.mtime_nsec() as u64,
+        m.ctime() as u64,
+        m.ctime_nsec() as u64,
+    ]
+}
+fn export_owned(
+    root: &std::path::Path,
+    name: String,
+    file: Option<&mut File>,
+    initial: Option<[u64; 7]>,
+) -> bool {
+    use std::io::{Read, Seek};
+    use std::os::unix::fs::MetadataExt;
+    let receipt = root.join(format!("{name}.receipt.json"));
+    let mut record = serde_json::json!({"file":name,"complete":false,"copy_started_ns":Memory::now(1),"verified_byte_equal":false});
+    let _ = std::fs::write(&receipt, record.to_string());
+    let result = (|| -> io::Result<u64> {
+        let source = file.ok_or_else(|| io::Error::other("owned file unavailable"))?;
+        let before = source.metadata()?;
+        record["identity_before"] = serde_json::json!(file_identity(&before));
+        record["identity_before_spawn"] = serde_json::json!(initial);
+        if initial != Some(file_identity(&before)) {
+            return Err(io::Error::other(
+                "owned executable changed since pre-spawn binding",
+            ));
+        }
+        source.rewind()?;
+        let path = root.join(&name);
+        let mut target = File::create(&path)?;
+        let bytes = std::io::copy(&mut *source, &mut target)?;
+        drop(target);
+        if bytes != before.len() {
+            return Err(io::Error::other("owned copy length changed"));
+        }
+        source.rewind()?;
+        let mut copied = File::open(path)?;
+        let mut left = [0u8; 65536];
+        let mut right = [0u8; 65536];
+        let mut remaining = bytes;
+        while remaining > 0 {
+            let n = remaining.min(65536) as usize;
+            source.read_exact(&mut left[..n])?;
+            copied.read_exact(&mut right[..n])?;
+            if left[..n] != right[..n] {
+                return Err(io::Error::other("owned copy bytes differ"));
+            }
+            remaining -= n as u64;
+        }
+        let after = source.metadata()?;
+        record["identity_after"] = serde_json::json!(file_identity(&after));
+        if file_identity(&before) != file_identity(&after) {
+            return Err(io::Error::other(
+                "owned file changed during deferred export",
+            ));
+        }
+        Ok(bytes)
+    })();
+    record["copy_finished_ns"] = Memory::now(1).into();
+    match result {
+        Ok(bytes) => {
+            record["complete"] = true.into();
+            record["verified_byte_equal"] = true.into();
+            record["bytes"] = bytes.into();
+        }
+        Err(error) => record["error"] = error.to_string().into(),
+    }
+    let complete = record["complete"] == true;
+    if std::fs::write(receipt, record.to_string()).is_err() {
+        eprintln!("PHASE_COPY_RECEIPT_FAILED");
+        return false;
+    }
+    complete
+}
 pub fn flush() {
     let Some(root) = std::env::var_os("MODULE_ENGINE_PHASE_OUTPUT") else {
         return;
@@ -347,15 +537,37 @@ pub fn flush() {
     let mut saved = saved()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Include incomplete setup/late-drop records before writing the small frozen receipt.
+    let pending = std::mem::take(
+        &mut *pending()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    for keeper in pending {
+        let nonce = keeper.word(1).load(Ordering::Acquire);
+        if !saved.iter().any(|row| row.1 == nonce) {
+            let (overflow, rows) = keeper.snapshot();
+            saved.push((
+                keeper.word(15).load(Ordering::Acquire) as u32,
+                nonce,
+                keeper.word(2).load(Ordering::Acquire),
+                overflow,
+                rows,
+                keeper,
+            ));
+            issue("early setup or producer teardown incomplete; primary records rescued");
+        }
+    }
+
     let mut output = String::from(
         "{\"schema\":1,\"columns\":[\"phase\",\"request_or_heartbeat_start\",\"monotonic_ns\",\"thread_cpu_ns\",\"pid\",\"tid\"],\"workers\":[",
     );
-    for (i, (child, nonce, host, overflow, rows)) in saved.iter().enumerate() {
+    for (i, (child, nonce, host, overflow, rows, _keeper)) in saved.iter().enumerate() {
         if i > 0 {
             output.push(',');
         }
         output.push_str(&format!(
-            "{{\"child\":{child},\"nonce\":{nonce},\"host\":{host},\"overflow\":{overflow},\"rows\":["
+            "{{\"child\":{child},\"nonce\":{nonce},\"host\":{host},\"overflow\":{overflow},\"exec_expected\":{:?},\"exec_actual\":{:?},\"exec_attested\":{},\"rows\":[", [ _keeper.word(7).load(Ordering::Acquire),_keeper.word(8).load(Ordering::Acquire),_keeper.word(9).load(Ordering::Acquire)],[_keeper.word(10).load(Ordering::Acquire),_keeper.word(11).load(Ordering::Acquire),_keeper.word(12).load(Ordering::Acquire)],_keeper.word(13).load(Ordering::Acquire)==1
         ));
         for (j, row) in rows.iter().enumerate() {
             if j > 0 {
@@ -378,19 +590,87 @@ pub fn flush() {
         status.is_empty(),
         *status,CASE_END.load(Ordering::Acquire),QUIESCENCE_END.load(Ordering::Acquire),UNWINDING.load(Ordering::Acquire)
     ));
-    if std::fs::create_dir_all(&root)
-        .and_then(|_| {
-            std::fs::write(
-                root.join(format!("phase-{}.json", std::process::id())),
-                output,
-            )
-        })
-        .is_err()
-    {
+    let written = std::fs::create_dir_all(&root).and_then(|_| {
+        std::fs::write(
+            root.join(format!("phase-{}.json", std::process::id())),
+            output,
+        )
+    });
+    if written.is_err() {
         eprintln!("PHASE_EXPORT_FAILED");
-    } else {
-        saved.clear();
+        return;
     }
+    // The natural series stops at case failure; this is rescue export, never timing data.
+    let mut harness_exported = false;
+    let mut all_exports_ok = true;
+    for (child, nonce, _, _, _, keeper) in saved.iter() {
+        if !harness_exported {
+            let mut harness = keeper
+                .harness
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !export_owned(
+                &root,
+                format!("harness-{}.bin", std::process::id()),
+                harness.as_mut(),
+                *keeper
+                    .harness_identity
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            ) {
+                all_exports_ok = false;
+                eprintln!("PHASE_HARNESS_EXPORT_FAILED");
+            }
+            harness_exported = true;
+        }
+        if std::fs::write(
+            root.join(format!("source-{child}-{nonce}.json")),
+            &*keeper
+                .source
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+        .is_err()
+        {
+            eprintln!("PHASE_SOURCE_EXPORT_FAILED");
+            return;
+        }
+        for (request, context) in keeper
+            .contexts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+        {
+            if std::fs::write(
+                root.join(format!("context-{child}-{nonce}-{request}.json")),
+                context,
+            )
+            .is_err()
+            {
+                eprintln!("PHASE_CONTEXT_EXPORT_FAILED");
+                return;
+            }
+        }
+        let mut file = keeper
+            .executable
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !export_owned(
+            &root,
+            format!("worker-{child}-{nonce}.bin"),
+            file.as_mut(),
+            *keeper
+                .worker_identity
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        ) {
+            all_exports_ok = false;
+            eprintln!("PHASE_WORKER_EXPORT_FAILED");
+        }
+    }
+    if all_exports_ok {
+        saved.clear();
+    } // Failed exports keep exact files and artifact leases until process exit.
 }
 
 #[cfg(test)]
@@ -530,4 +810,32 @@ mod tests {
             );
         }
     }
+}
+
+/// Cache before the exchange; never inspect argv/environment from a phase hook.
+pub fn capture_case() -> bool {
+    static ACTIVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ACTIVE.get_or_init(|| {
+        std::env::var("MODULE_ENGINE_PHASE_CAPTURE").ok().as_deref() == Some("1")
+            && std::env::var("MODULE_ENGINE_PHASE_CASE_FILTER")
+                .ok()
+                .is_some_and(|filter| {
+                    std::env::args().any(|arg| filter.split(',').any(|case| case == arg))
+                })
+    })
+}
+
+fn pending() -> &'static std::sync::Mutex<Vec<std::sync::Arc<Memory>>> {
+    static P: std::sync::OnceLock<std::sync::Mutex<Vec<std::sync::Arc<Memory>>>> =
+        std::sync::OnceLock::new();
+    P.get_or_init(Default::default)
+}
+pub fn register(memory: std::sync::Arc<Memory>) {
+    pending()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(memory);
+}
+pub fn spawned(memory: &Memory, pid: u32) {
+    memory.word(15).store(pid as u64, Ordering::Release);
 }

@@ -1,0 +1,61 @@
+name: Isolated finite natural phase traces
+on:
+  push:
+    branches: [TechArt/custom-worker-natural-retention]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  natural:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        scenario: [native, workspace]
+        variant: [off, on]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e
+        if: matrix.scenario == 'workspace'
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Pin exact conditions before original commands
+        run: |
+          mkdir -p outputs/phase-natural
+          echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target" >> "$GITHUB_ENV"
+          python scripts/review_snapshot.py capture --output outputs/phase-natural/source.json
+          { git rev-parse HEAD; rustc -vV; nproc; lscpu; } > outputs/phase-natural/environment.txt
+          df -B1 . > outputs/phase-natural/storage-before.txt
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          VK_DRIVER_FILES="$icd" vulkaninfo --summary > outputs/phase-natural/vulkan.txt 2>&1
+      - name: Historical workspace precheck before DXC
+        if: matrix.scenario == 'workspace'
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
+        run: python scripts/ci_workspace_tests.py --without-dxc > outputs/phase-natural/without-dxc.log 2>&1
+      - name: Restore exact DXC
+        run: |
+          python scripts/ci_linux_dxc.py
+          echo "MODULE_ENGINE_DXC=$GITHUB_WORKSPACE/.tools/ci-dxc/bin/dxc" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/.tools/ci-dxc/lib" >> "$GITHUB_ENV"
+      - name: One original native Release route or full serial Nextest prefix
+        run: python .github/diagnostics/phase_natural.py --scenario '${{ matrix.scenario }}' --variant '${{ matrix.variant }}'
+      - name: Always verify unchanged source
+        if: always()
+        run: python scripts/review_snapshot.py check outputs/phase-natural/source.json > outputs/phase-natural/source-check.json
+      - name: Retain only owned evidence on failure too
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: phase-natural-${{ matrix.scenario }}-${{ matrix.variant }}-${{ github.sha }}
+          path: outputs/phase-natural/
+          retention-days: 30

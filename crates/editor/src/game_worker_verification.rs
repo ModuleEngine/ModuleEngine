@@ -896,8 +896,7 @@ mod tests {
                 }
             }
         }
-        let _phase_scope =
-            PhaseScope(std::env::var("MODULE_ENGINE_PHASE_MODE").ok().as_deref() == Some("memory"));
+        let _phase_scope = PhaseScope(module_engine_script::diagnostic_phase_capture());
 
         module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
@@ -917,8 +916,7 @@ mod tests {
                 }
             }
         }
-        let _phase_scope =
-            PhaseScope(std::env::var("MODULE_ENGINE_PHASE_MODE").ok().as_deref() == Some("memory"));
+        let _phase_scope = PhaseScope(module_engine_script::diagnostic_phase_capture());
 
         module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();

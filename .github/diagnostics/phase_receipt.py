@@ -1,7 +1,7 @@
 """Fail-closed shape/identity classification, never a timeout cause verdict."""
 import argparse,collections,json,pathlib
 CHILD={10,11,12,20,21,22,23,30,31,40,41,42,43,44,45}
-HOST={1,2,3,4,5,6,7,8,90,91,92}
+HOST={1,2,3,4,5,6,7,8,49,50,51,90,91,92}
 def classify(d):
  errors=[];groups=[];identities=set()
  if d.get("case_end_ns",0)<=0 or d.get("quiescence_end_ns",0)<d.get("case_end_ns",0):errors.append("missing/invalid case-quiescence bounds")
@@ -36,7 +36,10 @@ def classify(d):
    child=[r for r in rows if r[0] in CHILD]
    if not child:errors.append('no child evidence')
    success=bool(terminal and terminal[0][0]==4)
+   kinds=[k for k in (49,50,51) if k in by]
+   if len(kinds)!=1 or (success and kinds!=[49]) or (not success and kinds==[49]):errors.append('missing or conflicting typed outcome')
    if success and bool(by.get(22))!=bool(by.get(23)):errors.append("unpaired accepted marker read")
+   if 21 in by and 20 not in by:errors.append("marker write end without begin")
    if 23 in by and 22 not in by:errors.append("marker read end without begin")
    required={1,2,8,10,11,12,20,21,30,31,40,41,42,43,44,45,3,4} if success else {1,2,5}
    if not required<=by.keys():errors.append('missing required phase')
@@ -49,7 +52,7 @@ def classify(d):
     seen=[k for k in sequence if k in by]
     if seen and seen!=sequence[:len(seen)]:errors.append('non-prefix timeout child phases')
    enter=by.get(30,[]);exit=by.get(31,[])
-   groups.append(dict(child=w['child'],request=req,classification='accepted' if success else 'timeout_or_error_prefix',sleep_started=len(enter),sleep_completed=len(exit),sleep_wall_ns=exit[0][2]-enter[0][2] if len(enter)==len(exit)==1 else None))
+   groups.append(dict(outcome='accepted' if success else ('timeout' if 50 in by else 'transport_or_packet_error'),child=w['child'],request=req,classification='accepted' if success else 'timeout_or_error_prefix',sleep_started=len(enter),sleep_completed=len(exit),sleep_wall_ns=exit[0][2]-enter[0][2] if len(enter)==len(exit)==1 else None))
  return dict(errors=errors,groups=groups,evidence_complete=not errors,note='Shape only; timeout prefix is incomplete execution, never proof of sleep duration or scheduler cause.')
 if __name__=='__main__':
  p=argparse.ArgumentParser();p.add_argument('input',type=pathlib.Path);a=p.parse_args();r=classify(json.loads(a.input.read_text()));print(json.dumps(r,indent=2));raise SystemExit(bool(r['errors']))
