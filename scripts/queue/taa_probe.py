@@ -13,6 +13,8 @@ p.add_argument('--contracts', action='store_true')
 a = p.parse_args()
 a.output.mkdir(parents=True, exist_ok=True)
 env = os.environ.copy()
+if not env.get('CARGO_TARGET_DIR'):
+    raise SystemExit('Expected CARGO_TARGET_DIR from the queue runner')
 target = Path(env['CARGO_TARGET_DIR']).resolve()
 if target != Path('target').resolve() or target.drive.upper() != 'E:':
     raise SystemExit('Expected the queue snapshot target on E:')
