@@ -80,6 +80,7 @@ jobs:
       - name: Original Release native order including reuse before slow UI
         if: matrix.scenario == 'native'
         run: |
+          python scripts/verify.py --profile native --plan > outputs/latency-natural/native-plan.json
           set +e
           python scripts/verify.py --profile native --require-capabilities --timeout 1800 > outputs/latency-natural/native.log 2>&1
           echo "native=$?" >> outputs/latency-natural/status.txt
