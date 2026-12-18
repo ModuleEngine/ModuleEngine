@@ -37,7 +37,7 @@ jobs:
           mkdir -p outputs/latency-natural
           cp "$RUNNER_TEMP/natural-launcher.sha256" outputs/latency-natural/
           cp "$RUNNER_TEMP/natural_launcher.py" outputs/latency-natural/
-          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/latency-natural-target" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target" >> "$GITHUB_ENV"
           echo "LATENCY_SCENARIO=$SCENARIO" >> "$GITHUB_ENV"
           echo "LATENCY_VARIANT=$VARIANT" >> "$GITHUB_ENV"
           { echo "launch_head=$launch_head"; echo "source_head=$(git rev-parse HEAD)"; echo "scenario=$SCENARIO"; echo "variant=$VARIANT"; nproc; lscpu; cat /proc/self/status; } > outputs/latency-natural/environment.txt
@@ -78,6 +78,7 @@ jobs:
             mkdir -p outputs/latency-natural/trace
             touch outputs/latency-natural/trace/enabled
             echo "MODULE_ENGINE_LATENCY_TRACE=$GITHUB_WORKSPACE/outputs/latency-natural/trace" >> "$GITHUB_ENV"
+            echo "MODULE_ENGINE_LATENCY_MODE=postmortem" >> "$GITHUB_ENV"
             echo "MODULE_ENGINE_LATENCY_CASE_FILTER=game_ui::tests::interactive_game_ui_keeps_drawing_and_applying_rust_during_slow_ticks,game_worker_verification::tests::worker_slow_custom_client_stays_nonblocking_and_preserves_edges_lifecycle" >> "$GITHUB_ENV"
           fi
       - name: Original Release native order including reuse before slow UI
@@ -119,6 +120,13 @@ jobs:
               records.append({'original':name,'retained':str(dst),'sha256':digest})
           (out/'binary-retention.json').write_text(json.dumps({'files':records,'missing':missing},indent=2))
           if pathlib.Path('outputs/verification').exists():shutil.copytree('outputs/verification',out/'verification',dirs_exist_ok=True)
+          # Preserve configured store and expected runner location independently, never reconstruct XML.
+          junit=[]
+          for candidate in [pathlib.Path('target/nextest/ci/workspace.xml'),pathlib.Path(os.environ['CARGO_TARGET_DIR'])/'nextest/ci/workspace.xml']:
+              if not candidate.is_file():continue
+              digest=hashlib.sha256(candidate.read_bytes()).hexdigest();dst=out/('actual-junit-'+digest+'.xml');shutil.copyfile(candidate,dst)
+              junit.append({'source':str(candidate.resolve()),'sha256':digest,'retained':str(dst)})
+          (out/'actual-junit-locations.json').write_text(json.dumps(junit,indent=2))
           PY
           python scripts/review_snapshot.py check outputs/latency-natural/source.json > outputs/latency-natural/source-check.json
           df -B1 "$RUNNER_TEMP" > outputs/latency-natural/storage-after.txt

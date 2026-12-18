@@ -106,13 +106,20 @@ def receipt(args):
         metadata = json.loads(file.read_text())
         if metadata['host'] in pids:
             packages.append(dict(path=str(file.parent), metadata=metadata))
+    frozen=[]
+    for file in (args.output/'trace'/'postmortem').glob('*.jsonl'):
+        for number,line in enumerate(file.read_text().splitlines(),1):
+            try:
+                record=json.loads(line)
+                if record['host'] in pids:frozen.append(record)
+            except (ValueError,KeyError):malformed.append(dict(file=str(file),line=number))
     diagnostic = os.environ['LATENCY_VARIANT'] == 'diagnostic'
     evidence = bool(outcomes and pids) and not malformed
     if diagnostic:
-        evidence = evidence and bool(phases and packages)
+        evidence = evidence and bool((phases or frozen) and packages)
     result = dict(scenario=args.scenario, variant=os.environ['LATENCY_VARIANT'], case=case,
                   outcomes=outcomes, observed_target_processes=launch.get('observations', []),
-                  host_phases=phases, packages=packages, malformed=malformed,
+                  host_phases=phases, frozen_outcomes=frozen, packages=packages, malformed=malformed,
                   evidence_status='available_for_analysis' if evidence else 'inapplicable_or_setup_failure',
                   note='Evidence availability is not a test-success, timeout-cause or product-acceptance verdict.')
     (args.output / 'target-receipt.json').write_text(json.dumps(result, indent=2))

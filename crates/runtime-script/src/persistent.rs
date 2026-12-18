@@ -32,7 +32,7 @@ fn latency_case_selected() -> bool {
     })
 }
 fn latency_enabled() -> Option<std::path::PathBuf> {
-    if !latency_case_selected() {
+    if probe_no_io() || !latency_case_selected() {
         return None;
     }
     let root = std::path::PathBuf::from(std::env::var_os("MODULE_ENGINE_LATENCY_TRACE")?);
@@ -64,6 +64,311 @@ fn latency_trace(phase: &str, request: u64, peer: u32, schema: &str) {
         "schedstat":sched,"stat":std::fs::read_to_string("/proc/thread-self/stat").ok(),
         "peer_schedstat":std::fs::read_to_string(format!("/proc/{peer}/task/{peer}/schedstat")).ok()}),
     );
+}
+
+// Diagnostic-only draft. No product policy or deadline changes.
+#[derive(Clone, Copy, Debug)]
+struct ProbeIdentity {
+    pid: u32,
+    parent: u32,
+    start_ticks: u64,
+}
+enum ProbeCommand {
+    Register(
+        u32,
+        u128,
+        Arc<std::sync::atomic::AtomicBool>,
+        mpsc::SyncSender<Option<ProbeIdentity>>,
+    ),
+    Snapshot(
+        ProbeIdentity,
+        u128,
+        Arc<std::sync::atomic::AtomicBool>,
+        mpsc::SyncSender<Value>,
+    ),
+}
+fn probe_mode() -> Option<String> {
+    if !latency_case_selected() {
+        return None;
+    }
+    let mode = std::env::var("MODULE_ENGINE_LATENCY_MODE").ok()?;
+    matches!(mode.as_str(), "postmortem" | "filetrace").then_some(mode)
+}
+fn probe_byte(file: &mut std::fs::File) -> std::io::Result<Option<u8>> {
+    let mut byte = [0];
+    match std::io::Read::read(file, &mut byte)? {
+        0 => Ok(None),
+        _ => Ok(Some(byte[0])),
+    }
+}
+fn probe_stat(pid: u32) -> Option<(ProbeIdentity, char, u64, u64)> {
+    let mut file = std::fs::File::open(format!("/proc/{pid}/stat")).ok()?;
+    // Stop after field22. Never read/store the later address fields.
+    let mut prefix = 0;
+    loop {
+        prefix += 1;
+        if prefix > 96 {
+            return None;
+        }
+        if probe_byte(&mut file).ok()?? == b')' {
+            break;
+        }
+    }
+    let mut fields = Vec::new();
+    let mut token = Vec::new();
+    for _ in 0..1024 {
+        let byte = probe_byte(&mut file).ok()??;
+        if byte.is_ascii_whitespace() {
+            if !token.is_empty() {
+                fields.push(String::from_utf8(std::mem::take(&mut token)).ok()?);
+                if fields.len() == 20 {
+                    break;
+                }
+            }
+        } else {
+            token.push(byte);
+            if token.len() > 32 {
+                return None;
+            }
+        }
+    }
+    if fields.len() != 20 {
+        return None;
+    }
+    let state = fields[0].chars().next()?;
+    if !"RSDTtXZPIW".contains(state) {
+        return None;
+    }
+    Some((
+        ProbeIdentity {
+            pid,
+            parent: fields[1].parse().ok()?,
+            start_ticks: fields[19].parse().ok()?,
+        },
+        state,
+        fields[11].parse().ok()?,
+        fields[12].parse().ok()?,
+    ))
+}
+fn probe_token(pid: u32, name: &str, limit: usize) -> Option<String> {
+    let mut file = std::fs::File::open(format!("/proc/{pid}/{name}")).ok()?;
+    let mut bytes = Vec::new();
+    for _ in 0..limit {
+        let Some(byte) = probe_byte(&mut file).ok()? else {
+            break;
+        };
+        if byte.is_ascii_whitespace() {
+            break;
+        }
+        bytes.push(byte);
+    }
+    if bytes.len() >= limit {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+fn probe_live(deadline: u128, cancelled: &std::sync::atomic::AtomicBool) -> bool {
+    !cancelled.load(Ordering::Relaxed) && latency_now() < deadline
+}
+fn probe_snapshot(
+    expected: ProbeIdentity,
+    deadline: u128,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Value {
+    let started = latency_now();
+    let clock = Instant::now();
+    let mut result =
+        serde_json::json!({"status":"partial", "started_ns":started.to_string(), "fields":{}});
+    if !probe_live(deadline, cancelled) {
+        result["status"] = "expired_before_read".into();
+        return result;
+    }
+    let Some((before, state, user, system)) = probe_stat(expected.pid) else {
+        result["status"] = "identity_unavailable".into();
+        return result;
+    };
+    if before.parent != std::process::id()
+        || before.parent != expected.parent
+        || before.start_ticks != expected.start_ticks
+    {
+        result["status"] = "identity_mismatch".into();
+        return result;
+    }
+    result["fields"] = serde_json::json!({"state":state.to_string(), "start_ticks":before.start_ticks,"user_ticks":user,"system_ticks":system});
+    // These reads happen in the collector, never on the deadline-owning thread.
+    // A read may block: parent waits only its independent5ms then performs original kill.
+    if probe_live(deadline, cancelled) {
+        let token = probe_token(expected.pid, "syscall", 16);
+        let number = token.as_deref().and_then(|x| x.parse::<i64>().ok());
+        result["fields"]["syscall_number"] = serde_json::json!(number);
+        result["fields"]["syscall_state"] = if token.as_deref() == Some("running") {
+            "running"
+        } else if number.is_some() {
+            "number"
+        } else {
+            "unavailable"
+        }
+        .into();
+    }
+    if probe_live(deadline, cancelled) {
+        let symbol = probe_token(expected.pid, "wchan", 64).filter(|x| {
+            x == "0"
+                || (x.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    && !x.bytes().all(|b| b.is_ascii_hexdigit()))
+        });
+        result["fields"]["wchan"] = serde_json::json!(symbol);
+    }
+    if probe_live(deadline, cancelled) {
+        let slack =
+            probe_token(expected.pid, "timerslack_ns", 32).and_then(|x| x.parse::<u64>().ok());
+        result["fields"]["timerslack_ns"] = serde_json::json!(slack);
+    }
+    // Re-check identity rather than attributing a reused PID to this worker.
+    if probe_live(deadline, cancelled) {
+        if let Some((after, _, _, _)) = probe_stat(expected.pid) {
+            result["status"] =
+                if after.start_ticks == expected.start_ticks && after.parent == expected.parent {
+                    "complete"
+                } else {
+                    "identity_mismatch"
+                }
+                .into();
+        } else {
+            result["status"] = "identity_unavailable".into();
+        }
+    }
+    result["ended_ns"] = latency_now().to_string().into();
+    result["collector_elapsed_ms"] = (clock.elapsed().as_secs_f64() * 1000.0).into();
+    result
+}
+fn probe_service() -> Option<mpsc::SyncSender<ProbeCommand>> {
+    if probe_mode().is_none() || !cfg!(target_os = "linux") {
+        return None;
+    }
+    static SERVICE: std::sync::OnceLock<mpsc::SyncSender<ProbeCommand>> =
+        std::sync::OnceLock::new();
+    Some(
+        SERVICE
+            .get_or_init(|| {
+                let (sender, receiver) = mpsc::sync_channel(1);
+                thread::spawn(move || {
+                    while let Ok(command) = receiver.recv() {
+                        match command {
+                            ProbeCommand::Register(pid, deadline, cancelled, response) => {
+                                let identity = if probe_live(deadline, &cancelled) {
+                                    probe_stat(pid)
+                                        .map(|x| x.0)
+                                        .filter(|x| x.parent == std::process::id())
+                                } else {
+                                    None
+                                };
+                                let _ = response.try_send(identity);
+                            }
+                            ProbeCommand::Snapshot(identity, deadline, cancelled, response) => {
+                                let before = latency_now();
+                                let mut snapshot = probe_snapshot(identity, deadline, &cancelled);
+                                let after = latency_now();
+                                snapshot["collector_returned_ns"] = after.to_string().into();
+                                snapshot["collector_total_ms"] =
+                                    ((after - before) as f64 / 1_000_000.0).into();
+                                snapshot["absolute_deadline_exceeded"] = (after >= deadline).into();
+                                let _ = response.try_send(snapshot);
+                            }
+                        }
+                    }
+                });
+                sender
+            })
+            .clone(),
+    )
+}
+fn probe_register(
+    service: Option<&mpsc::SyncSender<ProbeCommand>>,
+    pid: u32,
+) -> (Option<ProbeIdentity>, Value) {
+    let started = Instant::now();
+    let Some(service) = service else {
+        return (None, serde_json::json!({"status":"disabled"}));
+    };
+    let (send, receive) = mpsc::sync_channel(1);
+    let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let deadline = latency_now() + 5_000_000;
+    let identity = if service
+        .try_send(ProbeCommand::Register(
+            pid,
+            deadline,
+            cancelled.clone(),
+            send,
+        ))
+        .is_ok()
+    {
+        Duration::from_millis(5)
+            .checked_sub(started.elapsed())
+            .and_then(|remaining| receive.recv_timeout(remaining).ok())
+            .flatten()
+    } else {
+        None
+    };
+    cancelled.store(true, Ordering::Relaxed);
+    let identity = identity.filter(|_| started.elapsed() <= Duration::from_millis(5));
+    let receipt = serde_json::json!({"status":if identity.is_some(){"ready"}else{"unavailable"},"elapsed_ms":started.elapsed().as_secs_f64()*1000.0,"scope":"setup before exchange deadline"});
+    (identity, receipt)
+}
+fn probe_after_timeout(
+    service: Option<&mpsc::SyncSender<ProbeCommand>>,
+    identity: Option<ProbeIdentity>,
+) -> Value {
+    let started_ns = latency_now();
+    let started = Instant::now();
+    let mut record =
+        serde_json::json!({"requested_wait_ms":5,"wait_started_ns":started_ns.to_string()});
+    let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let deadline = started_ns + 5_000_000;
+    let result = match (service, identity) {
+        (Some(service), Some(identity)) => {
+            let (send, receive) = mpsc::sync_channel(1);
+            if service
+                .try_send(ProbeCommand::Snapshot(
+                    identity,
+                    deadline,
+                    cancelled.clone(),
+                    send,
+                ))
+                .is_err()
+            {
+                None
+            } else {
+                Duration::from_millis(5)
+                    .checked_sub(started.elapsed())
+                    .and_then(|remaining| receive.recv_timeout(remaining).ok())
+            }
+        }
+        _ => None,
+    };
+    let elapsed = started.elapsed();
+    cancelled.store(true, Ordering::Relaxed);
+    let result = result.filter(|_| elapsed <= Duration::from_millis(5));
+    record["wait_ended_ns"] = latency_now().to_string().into();
+    record["actual_wait_ms"] = (elapsed.as_secs_f64() * 1000.0).into();
+    record["wait_overran_requested_limit"] = (elapsed > Duration::from_millis(5)).into();
+    record["snapshot"] = serde_json::json!(result);
+    record
+}
+
+fn probe_no_io() -> bool {
+    static NO_IO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *NO_IO.get_or_init(|| {
+        std::env::var("MODULE_ENGINE_LATENCY_MODE").ok().as_deref() == Some("postmortem")
+    })
+}
+fn probe_write_after_outcome(record: Value) {
+    let Some(root) = std::env::var_os("MODULE_ENGINE_LATENCY_TRACE") else {
+        return;
+    };
+    let root = PathBuf::from(root).join("postmortem");
+    if std::fs::create_dir_all(&root).is_ok() {
+        latency_record(&root, record);
+    }
 }
 
 use super::{
@@ -482,9 +787,23 @@ impl CompiledScript {
             });
         let diagnostic_pid = instance.worker.as_ref().map(|worker| worker.child.id());
         let diagnostic_request = instance.worker.as_ref().map(|worker| worker.sequence);
+        let mut probe_outcome = instance
+            .worker
+            .as_mut()
+            .and_then(|worker| worker.probe_outcome.take());
         if let Err(error) = &result {
             self.retain_diagnostics(&error.to_string());
-            instance.worker = None;
+            if let Some(record) = &mut probe_outcome {
+                record["original_kill_started_ns"] = latency_now().to_string().into();
+            }
+            instance.worker = None; // Original failure cleanup, independent of collector success.
+            if let Some(record) = &mut probe_outcome {
+                record["original_kill_finished_ns"] = latency_now().to_string().into();
+            }
+        }
+        if let Some(mut record) = probe_outcome {
+            record["tick_validation_succeeded"] = result.is_ok().into();
+            probe_write_after_outcome(record); // No diagnostic file IO before original timeout cleanup.
         }
         // Diagnostic-only: archive after exchange and original failure stop.
         // No copying or context IO precedes a worker's first startup.
@@ -687,10 +1006,15 @@ struct Worker {
     output: mpsc::Receiver<Result<Value, ScriptError>>,
     stderr: Arc<Mutex<Vec<u8>>>,
     sequence: u64,
+    probe_service: Option<mpsc::SyncSender<ProbeCommand>>,
+    probe_identity: Option<ProbeIdentity>,
+    probe_setup: Value,
+    probe_outcome: Option<Value>,
 }
 
 impl Worker {
     fn start(executable: &Path, directory: &Path) -> Result<Self, ScriptError> {
+        let service = probe_service(); // Ready before child spawn, outside exchange deadline.
         let mut command = Command::new(executable);
         command
             .arg(worker_argument())
@@ -703,6 +1027,7 @@ impl Worker {
         }
         let mut child = super::OwnedChild::spawn(&mut command)?;
         let worker_id = child.id();
+        let (probe_identity, probe_setup) = probe_register(service.as_ref(), worker_id);
         let mut stdin = child.stdin.take().unwrap();
         let (input, requests) = mpsc::sync_channel::<Vec<u8>>(1);
         thread::spawn(move || {
@@ -785,6 +1110,10 @@ impl Worker {
             output,
             stderr,
             sequence: 0,
+            probe_service: service,
+            probe_identity,
+            probe_setup,
+            probe_outcome: None,
         })
     }
 
@@ -796,7 +1125,9 @@ impl Worker {
         physics: Option<QueryPhysics<'_>>,
     ) -> Result<Value, ScriptError> {
         let request = self.sequence.wrapping_add(1);
+        let started_ns = latency_now();
         let result = self.exchange_body(context, sdk, timeout, physics);
+        let finished_ns = latency_now(); // Freeze real outcome BEFORE diagnostics/collector wait.
         latency_trace(
             if result.is_ok() {
                 "host_terminal_ok"
@@ -807,6 +1138,22 @@ impl Worker {
             self.child.id(),
             &context.state_schema,
         );
+        if probe_mode().is_some() {
+            let snapshot = if matches!(&result, Err(ScriptError::Timeout(_))) {
+                Some(probe_after_timeout(
+                    self.probe_service.as_ref(),
+                    self.probe_identity,
+                ))
+            } else {
+                None
+            };
+            self.probe_outcome = Some(
+                serde_json::json!({"host":std::process::id(),"child":self.child.id(),"request":request,
+                "exchange_started_ns":started_ns.to_string(),"exchange_finished_ns":finished_ns.to_string(),
+                "schema":&context.state_schema,"fixture_delay_ms":if context.state_schema=="diagnostic.boundary" {context.input.get("diagnostic_delay_ms").and_then(Value::as_u64)} else {None},"exchange_outcome":if result.is_ok(){"accepted"}else if matches!(&result,Err(ScriptError::Timeout(_))){"timeout"}else{"error"},
+                "timeout_ms":timeout.as_millis(),"mode":probe_mode(),"setup":self.probe_setup,"probe":snapshot}),
+            );
+        }
         result
     }
 
@@ -934,6 +1281,145 @@ impl Drop for Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "isolated diagnostic: bounded posttimeout probe and same executable boundaries"]
+    fn diagnostic_postmortem_boundaries() {
+        crate::requires_offline_sdk!();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        let package = PathBuf::from(
+            std::env::var_os("MODULE_ENGINE_LATENCY_BOUNDARY_PACKAGE")
+                .expect("explicit owned output required"),
+        );
+        fs::create_dir_all(&package).unwrap();
+        let package = package.canonicalize().unwrap();
+        assert!(package.starts_with(root.join("outputs")));
+        if !package.join("script.json").is_file() {
+            let artifacts =
+                crate::TestArtifactGuard::new(&root.join(".work/test-temp"), "postmortem-boundary")
+                    .unwrap();
+            let compiler = crate::ScriptCompiler::new(root.clone(), artifacts.path().to_owned());
+            let source = r#"// module-engine-state: {"schema":"diagnostic.boundary","initial":{"ticks":0}}
+fn update(ctx: &mut ScriptContext) {
+    let delay = ctx.input["diagnostic_delay_ms"].as_u64().unwrap();
+    super::latency_sleep(std::time::Duration::from_millis(delay), &ctx.state_schema);
+    ctx.state["ticks"] = serde_json::json!(ctx.state["ticks"].as_u64().unwrap()+1);
+}
+"#;
+            compiler
+                .compile(source)
+                .unwrap()
+                .export_precompiled(&package)
+                .unwrap();
+        }
+        if std::env::var("MODULE_ENGINE_LATENCY_BOUNDARY_PREPARE")
+            .ok()
+            .as_deref()
+            == Some("1")
+        {
+            return;
+        }
+        let mode = probe_mode().expect("explicit postmortem or filetrace required");
+        let mut rows = Vec::new();
+        for physics_queries in [false, true] {
+            for delay in [0_u64, 80, 149, 151, 240] {
+                let script =
+                    CompiledScript::load_precompiled(&package.join("script.json"), &package)
+                        .unwrap();
+                let mut context = ScriptContext::new(1.0, 0.016, vec![]);
+                context.input = serde_json::json!({"diagnostic_delay_ms":delay});
+                let before = script.state().unwrap();
+                let started = Instant::now();
+                let tick = if physics_queries {
+                    script.tick_with_physics_queries(&context, Duration::from_millis(150), |_| {
+                        panic!("Unexpected boundary query")
+                    })
+                } else {
+                    script.tick(&context, Duration::from_millis(150))
+                };
+                let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+                let outcome = match tick {
+                    Ok(tick) => {
+                        script.commit_tick(&tick).unwrap();
+                        "accepted"
+                    }
+                    Err(ScriptError::Timeout(ms)) => {
+                        assert_eq!(ms, 150);
+                        assert_eq!(script.state().unwrap(), before);
+                        assert!(script.worker_process_id().unwrap().is_none());
+                        "timeout150"
+                    }
+                    Err(error) => panic!("Boundary infrastructure: {error}"),
+                };
+                rows.push(serde_json::json!({"delay_ms":delay,"physics_queries":physics_queries,"outcome":outcome,
+                    "elapsed_ms":elapsed,"state_before":before,"state_after":script.state().unwrap(),"pid_after":script.worker_process_id().unwrap()}));
+                fs::write(
+                    package.join(format!("boundary-{mode}.json")),
+                    serde_json::to_vec_pretty(&rows).unwrap(),
+                )
+                .unwrap();
+                if delay <= 80 {
+                    assert_eq!(
+                        outcome, "accepted",
+                        "short positive control unexpectedly faulted; preserve and investigate"
+                    );
+                }
+                if delay >= 151 {
+                    assert_eq!(outcome, "timeout150", "real delay beyond150 was accepted");
+                }
+                //149 is intentionally observational: IPC/startup and scheduling also consume150.
+                if delay == 0 && !physics_queries {
+                    let instance = script.lock_instance().unwrap();
+                    let worker = instance.worker.as_ref().unwrap();
+                    let identity = worker
+                        .probe_identity
+                        .expect("collector setup was not ready");
+                    let wrong = ProbeIdentity {
+                        start_ticks: identity.start_ticks + 1,
+                        ..identity
+                    };
+                    let negative = probe_after_timeout(worker.probe_service.as_ref(), Some(wrong));
+                    assert_eq!(negative["snapshot"]["status"], "identity_mismatch");
+                    let expired = std::sync::atomic::AtomicBool::new(true);
+                    assert_eq!(
+                        probe_snapshot(identity, 0, &expired)["status"],
+                        "expired_before_read"
+                    );
+                    fs::write(
+                        package.join(format!("guards-{mode}.json")),
+                        serde_json::to_vec_pretty(&negative).unwrap(),
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        //Model only: blocked collector must not make parent join/proc-read or accept a late result.
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let fake = thread::spawn(move || {
+            if let Ok(ProbeCommand::Snapshot(_, _, _, response)) = receiver.recv() {
+                thread::sleep(Duration::from_millis(20));
+                let _ = response.try_send(serde_json::json!({"late_result":true}));
+            }
+        });
+        let late = probe_after_timeout(
+            Some(&sender),
+            Some(ProbeIdentity {
+                pid: std::process::id(),
+                parent: std::process::id(),
+                start_ticks: 0,
+            }),
+        );
+        assert!(late["snapshot"].is_null());
+        fs::write(
+            package.join(format!("late-guard-{mode}.json")),
+            serde_json::to_vec_pretty(&late).unwrap(),
+        )
+        .unwrap();
+        fake.join().unwrap(); //Only this model thread, AFTER parent wait evidence. Never the real collector.
+    }
 
     #[test]
     #[ignore = "isolated diagnostic: exact precompiled packet replay"]
