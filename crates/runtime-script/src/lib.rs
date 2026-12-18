@@ -1303,6 +1303,19 @@ fn physics_query(pipe: &std::fs::File, request_id: u64, query: &PhysicsQuery) ->
     exchange(pipe, request_id, query).map_err(|error| PhysicsQueryError::Transport(error.to_string()))?
 }}
 
+fn latency_trace(phase: &str, request: u64) {{
+    let Some(root) = std::env::var_os("MODULE_ENGINE_LATENCY_TRACE") else {{ return; }};
+    use std::io::Write;
+    let pid = std::process::id();
+    let record = serde_json::json!({{"pid":pid,"request":request,"phase":phase,
+        "wall_ns":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos().to_string(),
+        "schedstat":std::fs::read_to_string("/proc/thread-self/schedstat").ok(),
+        "stat":std::fs::read_to_string("/proc/thread-self/stat").ok()}});
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(std::path::PathBuf::from(root).join(format!("{{pid}}.jsonl"))) {{
+        let _ = writeln!(file, "{{record}}");
+    }}
+}}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {{
     match std::env::args().nth(1).as_deref() {{
         Some("{SDK_IDENTITY_ARGUMENT}") => {{
@@ -1315,6 +1328,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {{
     let response = std::rc::Rc::new(response_pipe()?);
     while let Some(input) = read_packet()? {{
         let request_id = input.get("request_id").and_then(serde_json::Value::as_u64).ok_or("missing request_id")?;
+        latency_trace("child_read", request_id);
         let sdk: SdkIdentity = serde_json::from_value(input.get("sdk").cloned().ok_or("missing SDK identity")?)?;
         if sdk != SdkIdentity::current() {{ return Err("SDK identity differs from linked data API".into()); }}
         let mut context: ScriptContext = serde_json::from_value(input.get("context").cloned().ok_or("missing context")?)?;
@@ -1322,7 +1336,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {{
         context.emitted_events.clear();
         context.setting_requests.clear();
         context.script_ui.clear();
+        latency_trace("child_invoke_begin", request_id);
         {invoke}
+        latency_trace("child_invoke_end", request_id);
         if context.commands.len() > 4096 || context.emitted_events.len() > 4096 || context.setting_requests.len() > 128 {{ return Err("too many commands/events/settings".into()); }}
         module_engine_core::validate_script_ui(&context.script_ui)?;
         let packet = match serde_json::to_value(context.commands) {{
@@ -1333,7 +1349,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {{
             }}
             Err(error) => serde_json::json!({{"request_id":request_id,"sdk":SdkIdentity::current(),"error":error.to_string()}}),
         }};
+        latency_trace("child_write_begin", request_id);
         write_packet(&response, &packet)?;
+        latency_trace("child_write_end", request_id);
     }}
     Ok(())
 }}
