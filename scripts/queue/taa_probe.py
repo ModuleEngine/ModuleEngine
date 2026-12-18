@@ -12,15 +12,16 @@ p.add_argument('output', type=Path)
 p.add_argument('--contracts', action='store_true')
 a = p.parse_args()
 a.output.mkdir(parents=True, exist_ok=True)
-owned = Path(os.environ['LOCALAPPDATA']) / 'MEP5' / 'taa'
-owned.mkdir(parents=True, exist_ok=True)
-free = shutil.disk_usage(owned).free
-if free < 10 * 1024**3:
-    raise SystemExit(f'C target budget needs 10 GiB free, observed {free}')
 env = os.environ.copy()
-env['CARGO_TARGET_DIR'] = str(owned / 'target')
-env['TEMP'] = env['TMP'] = str(owned / 'tmp')
-Path(env['TEMP']).mkdir(exist_ok=True)
+target = Path(env['CARGO_TARGET_DIR']).resolve()
+if target != Path('target').resolve() or target.drive.upper() != 'E:':
+    raise SystemExit('Expected the queue snapshot target on E:')
+free = shutil.disk_usage(target.parent).free
+if free < 12 * 1024**3:
+    raise SystemExit(f'E target needs 10 GiB plus 2 GiB reserve, observed {free}')
+scratch = target.parent / 'work' / 'taa-temp'
+scratch.mkdir(parents=True, exist_ok=True)
+env['TEMP'] = env['TMP'] = env['TMPDIR'] = str(scratch)
 env['ME_TAA_PROBE_OUTPUT'] = str(a.output.resolve())
 command = ['cargo', 'test', '--offline', '--locked', '--release', '--target', 'x86_64-pc-windows-msvc', '-p', 'module-engine-vulkan', '--message-format=json', '--lib', 'taa_cost_probe', '--', '--ignored', '--nocapture', '--test-threads=1']
 if a.contracts:

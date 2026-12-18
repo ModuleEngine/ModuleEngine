@@ -56,6 +56,13 @@ frames adapt smoothly, using the presentation clock while the scene time is
 stationary. Disabling the node, changing resolution or its input, and rewinding
 time reset its history. The Engine owns this pass's GPU history buffer.
 
+For motion reprojection the shader computes the unjittered pixel center,
+divides it by the image size, doubles the result and subtracts one. The
+projection uses HLSL `precise` to prevent contraction. A DXC test follows the
+operands in SPIR-V and checks `NoContraction` on the division, scale and bias.
+This rule leaves history validation and filtering unchanged. It does not
+guarantee identical output across devices or make a new image a reference.
+
 `gpu.taa` connects after tone mapping and before sRGB encoding. Its `normals`
 and `depth` inputs come from the same stock Forward or G-buffer pass. It
 reprojects a jittered camera sample into the prior frame using camera and
