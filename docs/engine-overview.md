@@ -100,7 +100,9 @@ service requests from the same callbacks as the read-only map. An explicitly
 included feature can be inactivated; its property values move through the existing
 inactive-property archive. Unrelated JSON, cue references, schema/state pins and
 the SDK identity are retained. Re-adding a contract offers it without activating
-it or recreating an authored request.
+it or recreating an authored request. Engine Exposure refuses to enable a feature
+that is excluded from this library before changing its values or history; add the
+contract to the library explicitly first.
 
 For audio, an installed **Audio playback service** is distinct from the
 **ARPG sound events** module and the authored request. **Edit service request in

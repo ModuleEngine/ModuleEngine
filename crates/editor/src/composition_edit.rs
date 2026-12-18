@@ -616,6 +616,34 @@ mod tests {
             crate::project::open(&fixture.path).unwrap(),
             editor.document
         );
+        let disabled = editor.document.clone();
+        let file = std::fs::read(&fixture.path).unwrap();
+        let history = (editor.history.current_id(), editor.history.entries().len());
+        let revision = editor.document_revision;
+        // This is the same candidate and publication route as the ordinary
+        // Engine Exposure -> Participating feature modules checkbox.
+        let mut forbidden = disabled.clone();
+        forbidden
+            .engine
+            .enabled_modules
+            .insert("game.motion".into());
+        assert!(!editor.commit_properties(forbidden, true));
+        assert!(
+            editor.status.contains("game.motion") && editor.status.contains("does not provide"),
+            "{}",
+            editor.status
+        );
+        assert_eq!(editor.document, disabled);
+        assert_eq!(
+            editor.document.properties.inactive,
+            disabled.properties.inactive
+        );
+        assert_eq!(
+            (editor.history.current_id(), editor.history.entries().len()),
+            history
+        );
+        assert_eq!(editor.document_revision, revision);
+        assert_eq!(std::fs::read(&fixture.path).unwrap(), file);
         editor.undo();
         assert_eq!(
             serde_json::to_vec(&editor.document).unwrap(),
