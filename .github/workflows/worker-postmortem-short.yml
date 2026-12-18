@@ -1,7 +1,7 @@
 name: Isolated posttimeout collector validation
 on:
   push:
-    branches: [TechArt/custom-worker-latency-evidence]
+    branches: [TechArt/custom-worker-latency-deferred]
 permissions:
   contents: read
 env:
