@@ -114,18 +114,64 @@ fn input(
         thread::sleep(Duration::from_millis(1));
     }
 }
+#[derive(Debug, PartialEq)]
+enum SnapshotWait {
+    Ready,
+    Pending,
+    TerminalFault,
+}
+fn snapshot_wait(
+    ready: bool,
+    faulted: bool,
+    epoch: u64,
+    progress_epoch: Option<u64>,
+) -> SnapshotWait {
+    if ready {
+        SnapshotWait::Ready
+    } else if faulted && progress_epoch.is_some_and(|minimum| epoch >= minimum) {
+        SnapshotWait::TerminalFault
+    } else {
+        SnapshotWait::Pending
+    }
+}
 fn wait_snapshot(
     worker: &mut GameWorker,
     timings: &mut ClientTimings,
     reason: &str,
+    ready: impl FnMut(&GameSnapshot) -> bool,
+) -> Result<Arc<GameSnapshot>, String> {
+    wait_snapshot_policy(worker, timings, reason, None, ready)
+}
+fn wait_snapshot_policy(
+    worker: &mut GameWorker,
+    timings: &mut ClientTimings,
+    reason: &str,
+    progress_epoch: Option<u64>,
     mut ready: impl FnMut(&GameSnapshot) -> bool,
 ) -> Result<Arc<GameSnapshot>, String> {
     let deadline = Instant::now() + WAIT;
     let mut latest = None;
     loop {
         if let Some(snapshot) = poll(worker, timings) {
-            if ready(&snapshot) {
-                return Ok(snapshot);
+            match snapshot_wait(
+                ready(&snapshot),
+                snapshot.fault.is_some(),
+                snapshot.epoch,
+                progress_epoch,
+            ) {
+                SnapshotWait::Ready => return Ok(snapshot),
+                SnapshotWait::TerminalFault => {
+                    return Err(format!(
+                        "{reason}: terminal fault prevents input progress; actor_id={}; epoch={}; tick={}; input_ack={}; cancelled_input_ack={}; fault={:?}",
+                        snapshot.actor_id,
+                        snapshot.epoch,
+                        snapshot.state.tick,
+                        snapshot.input_ack,
+                        snapshot.cancelled_input_ack,
+                        snapshot.fault,
+                    ));
+                }
+                SnapshotWait::Pending => {}
             }
             if !worker.is_alive() {
                 return Err(format!(
@@ -502,10 +548,11 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
     )?;
     let retry = input(&worker, pending, &mut timings)?.ok_or("Retried edge missing sequence")?;
     command(&worker, WorkerCommand::SetPlaying(true), &mut timings)?;
-    let retried = wait_snapshot(
+    let retried = wait_snapshot_policy(
         &mut worker,
         &mut timings,
         "retained input retry",
+        Some(cancelled.epoch),
         |snapshot| snapshot.input_ack >= retry,
     )?;
     ensure(
@@ -552,10 +599,16 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
         &mut timings,
     )?
     .ok_or("Post-R interact missing sequence")?;
-    let after_input_restart = wait_snapshot(
+    let after_input_restart = wait_snapshot_policy(
         &mut worker,
         &mut timings,
         "R preserves later accepted input",
+        Some(
+            retried
+                .epoch
+                .checked_add(1)
+                .ok_or("Restart epoch overflow")?,
+        ),
         |snapshot| snapshot.epoch > retried.epoch && snapshot.input_ack >= after_restart_edge,
     )?;
     ensure(
@@ -693,7 +746,7 @@ fn fault_latch(backend: &Path, compile: &Path, output: &Path) -> Result<Value, S
         "Faulted actor Restart failed",
     )?;
     command(&worker, WorkerCommand::SetPlaying(true), &mut timings)?;
-    let retried = wait_snapshot(
+    let retried = wait_snapshot_policy(
         &mut worker,
         &mut timings,
         "explicit Restart retries fault",
@@ -799,6 +852,32 @@ pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn progress_wait_preserves_ready_fault_and_restart_boundaries() {
+        // An already satisfied fault/recovery predicate wins, preserving negative controls.
+        assert_eq!(snapshot_wait(true, true, 2, Some(2)), SnapshotWait::Ready);
+        // A latched fault in the target epoch cannot acknowledge a further input.
+        assert_eq!(
+            snapshot_wait(false, true, 2, Some(2)),
+            SnapshotWait::TerminalFault
+        );
+        assert_eq!(
+            snapshot_wait(false, true, 3, Some(2)),
+            SnapshotWait::TerminalFault
+        );
+        // An old epoch's fault must not reject an in-flight explicit restart.
+        assert_eq!(
+            snapshot_wait(false, true, 1, Some(2)),
+            SnapshotWait::Pending
+        );
+        assert_eq!(
+            snapshot_wait(false, false, 2, Some(2)),
+            SnapshotWait::Pending
+        );
+        // Generic waits (including expected faults) retain their original policy.
+        assert_eq!(snapshot_wait(false, true, 2, None), SnapshotWait::Pending);
+        assert_eq!(snapshot_wait(true, false, 2, Some(2)), SnapshotWait::Ready);
+    }
     fn backend() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
