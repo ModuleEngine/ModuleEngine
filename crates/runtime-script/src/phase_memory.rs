@@ -16,6 +16,7 @@ const WORDS: usize = BYTES / 8;
 const HEADER: usize = 16;
 const STRIDE: usize = 8;
 const CAPACITY: usize = (WORDS - HEADER) / STRIDE;
+static LIVE_MAPPINGS: AtomicU64 = AtomicU64::new(0);
 const MAGIC: u64 = 0x4d45504841534501;
 unsafe extern "C" {
     fn mmap(
@@ -55,12 +56,26 @@ impl Memory {
         if file.metadata()?.len() != BYTES as u64 {
             return Err(io::Error::other("phase mapping size"));
         }
+        if LIVE_MAPPINGS
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < 8).then_some(n + 1)
+            })
+            .is_err()
+        {
+            return Err(io::Error::other("phase active mapping limit8"));
+        }
         let p = unsafe { mmap(std::ptr::null_mut(), BYTES, 3, 1, file.as_raw_fd(), 0) };
         if p as isize == -1 {
+            LIVE_MAPPINGS.fetch_sub(1, Ordering::AcqRel);
             return Err(io::Error::last_os_error());
         }
-        let address =
-            NonNull::new(p.cast()).ok_or_else(|| io::Error::other("null phase mapping"))?;
+        let Some(address) = NonNull::new(p.cast()) else {
+            unsafe {
+                munmap(p, BYTES);
+            }
+            LIVE_MAPPINGS.fetch_sub(1, Ordering::AcqRel);
+            return Err(io::Error::other("null phase mapping"));
+        };
         Ok(Self {
             address,
             _file: file,
@@ -171,6 +186,7 @@ impl Drop for Memory {
     fn drop(&mut self) {
         unsafe {
             munmap(self.address.as_ptr().cast(), BYTES);
+            LIVE_MAPPINGS.fetch_sub(1, Ordering::AcqRel);
         }
     }
 }
