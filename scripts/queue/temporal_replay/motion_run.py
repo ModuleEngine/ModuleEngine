@@ -63,6 +63,11 @@ def validate(folder):
 def main():
     parser=argparse.ArgumentParser();parser.add_argument("output",type=Path);parser.add_argument("config",type=Path);args=parser.parse_args()
     cfg=fox.read(args.config);root=Path(cfg["work"])
+    from storage_paths import register_build_roots
+    targets = [Path(cfg["targets"][side]) for side in ("D", "B")]
+    if any(path.exists() for path in targets):
+        raise ValueError("Motion replay requires fresh, private build targets")
+    register_build_roots(root, *targets)
     if root.exists() or args.output.exists():raise ValueError("Need new owned work and evidence index")
     if shutil.disk_usage(root.anchor).free<cfg["minimum_free_bytes"]:raise ValueError("Insufficient agreed work-volume reserve")
     root.mkdir(parents=True);args.output.mkdir(parents=True)

@@ -1,7 +1,6 @@
 """Startup observations only. No automatic Save/Apply/Discard; no product verdict."""
 import hashlib,json,os,shutil,subprocess,sys,time
 from pathlib import Path
-ROOT=Path(os.environ['LOCALAPPDATA'])/'MEG5/V'
 def read(p):return json.loads(Path(p).read_text(encoding='utf-8-sig'))
 def write(p,v):Path(p).write_text(json.dumps(v,indent=2)+'\n',encoding='utf-8')
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
@@ -26,18 +25,19 @@ def prepare(out):
     original_team=Path(config["team_input_root"]).resolve()
     ident=out.parent.parent.name
     require(ident.isdecimal(),'Queue ID required')
-    work=ROOT/('diag-'+ident);require(not work.exists(),'Never replace diagnostic evidence');work.mkdir()
-    free={d:shutil.disk_usage(d+':/').free for d in ('C','E')}
-    require(free['C']>12*1024**3+512*1024**2 and free['E']>=int(config['e_job_reserve_bytes']),'Stand headroom')
+    root=Path(os.environ['MODULE_ENGINE_QUEUE_WORK'])
+    work=root/('diag-'+ident);require(not work.exists(),'Never replace diagnostic evidence');work.mkdir()
+    free={'E':shutil.disk_usage(root).free}
+    require(free['E']>12*1024**3+512*1024**2+int(config['e_job_reserve_bytes']),'Insufficient combined E: headroom')
     commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
-    env=dict(os.environ,CARGO_TARGET_DIR=str(ROOT/'target'),CARGO_INCREMENTAL='0',CARGO_PROFILE_RELEASE_DEBUG='0',TEMP=str(work/'temp'),TMP=str(work/'temp'),MODULE_ENGINE_DIAGNOSTIC_USER_ROOT=str(work/'cli-personal'))
+    env=dict(os.environ,CARGO_TARGET_DIR=str(root/'target'),CARGO_INCREMENTAL='0',CARGO_PROFILE_RELEASE_DEBUG='0',TEMP=str(work/'temp'),TMP=str(work/'temp'),MODULE_ENGINE_DIAGNOSTIC_USER_ROOT=str(work/'cli-personal'))
     for name in ('temp','cli-personal','logs'): (work/name).mkdir()
     args=['cargo','build','--offline','--locked','--release','--target','x86_64-pc-windows-msvc','-p','module-engine-editor','--features','verification']
     require(run(args,env,work/'logs/build.log',3600)==0,'Diagnostic build failed')
     full=work/'full';full.mkdir();archive=work/'source.tar'
     require(run(['git','archive','--format=tar','--output',archive,commit],env,work/'logs/archive.log',60)==0,'Archive')
     require(run(['tar.exe','-xf',archive,'-C',full],env,work/'logs/extract.log',60)==0,'Extract')
-    editor=full/'ModuleEngine.exe';shutil.copy2(ROOT/'target/x86_64-pc-windows-msvc/release/module-engine-editor.exe',editor)
+    editor=full/'ModuleEngine.exe';shutil.copy2(root/'target/x86_64-pc-windows-msvc/release/module-engine-editor.exe',editor)
     dxc=Path(env['MODULE_ENGINE_DXC'])
     for name in ('dxc.exe','dxcompiler.dll','dxil.dll'):shutil.copy2(dxc.parent/name,full/'tools/dxc'/name)
     require(run([editor,'--seal-source-project',full],env,work/'logs/seal.log',120)==0,'Seal')
