@@ -231,7 +231,7 @@ fn update(ctx: &mut ScriptContext) {
     let attempts = std::fs::read_to_string("worker-started.txt").ok()
         .and_then(|text| text.parse::<u64>().ok()).unwrap_or(0) + 1;
     std::fs::write("worker-started.txt", attempts.to_string()).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(DELAY));
+    super::latency_sleep(std::time::Duration::from_millis(DELAY), &ctx.state_schema);
     ctx.state["ticks"] = serde_json::json!(ctx.state["ticks"].as_u64().unwrap() + 1);
     if ctx.input["interact"].as_bool() == Some(true) {
         ctx.state["interacts"] = serde_json::json!(ctx.state["interacts"].as_u64().unwrap() + 1);
@@ -809,6 +809,14 @@ mod tests {
     fn worker_slow_custom_client_stays_nonblocking_and_preserves_edges_lifecycle() {
         module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
+        fn diagnostic_quiescence() -> Result<(), String> {
+            let owners = crate::game_worker::finish_after_ui();
+            let late_owners = crate::game_worker::finish_after_ui();
+            owners.and(late_owners)
+        }
+        let _diagnostic_case = module_engine_script::diagnostic_case_scope(
+            "game_worker_verification::tests::worker_slow_custom_client_stays_nonblocking_and_preserves_edges_lifecycle",
+        ).with_quiescence(diagnostic_quiescence);
         let backend = backend();
         let report = lifecycle(&backend, &backend, &backend.join(".work/worker-tests")).unwrap();
         eprintln!("{}", serde_json::to_string_pretty(&report).unwrap());
@@ -817,6 +825,14 @@ mod tests {
     fn worker_fault_latches_without_retry_until_explicit_restart() {
         module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
+        fn diagnostic_quiescence() -> Result<(), String> {
+            let owners = crate::game_worker::finish_after_ui();
+            let late_owners = crate::game_worker::finish_after_ui();
+            owners.and(late_owners)
+        }
+        let _diagnostic_case = module_engine_script::diagnostic_case_scope(
+            "game_worker_verification::tests::worker_fault_latches_without_retry_until_explicit_restart",
+        ).with_quiescence(diagnostic_quiescence);
         let backend = backend();
         let report = fault_latch(&backend, &backend, &backend.join(".work/worker-tests")).unwrap();
         eprintln!("{}", serde_json::to_string_pretty(&report).unwrap());

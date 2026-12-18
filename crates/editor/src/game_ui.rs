@@ -4830,6 +4830,15 @@ pub fn update(ctx: &mut ScriptContext) {
     fn interactive_game_ui_keeps_drawing_and_applying_rust_during_slow_ticks() {
         module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
+        fn diagnostic_quiescence() -> Result<(), String> {
+            let owners = crate::game_worker::finish_after_ui();
+            let late_owners = crate::game_worker::finish_after_ui();
+            owners.and(late_owners)
+        }
+        let _diagnostic_case = module_engine_script::diagnostic_case_scope(
+            "game_ui::tests::interactive_game_ui_keeps_drawing_and_applying_rust_during_slow_ticks",
+        )
+        .with_quiescence(diagnostic_quiescence);
         fn diagnostic(workbench: &GameWorkbench, expected_source: &str) -> String {
             let requests: Vec<_> = workbench
                 .worker_requests
@@ -4887,7 +4896,7 @@ pub fn update(ctx: &mut ScriptContext) {
             std::process::id()
         ));
         let source = format!(
-            "// module-engine-state: {{\"schema\":\"async.ui\",\"initial\":{{\"ticks\":0}}}}\nfn update(ctx: &mut ScriptContext) {{ std::fs::write({:?}, b\"tick\").unwrap(); std::thread::sleep(std::time::Duration::from_millis(80)); ctx.state[\"ticks\"] = serde_json::json!(ctx.state[\"ticks\"].as_u64().unwrap()+1); }}",
+            "// module-engine-state: {{\"schema\":\"async.ui\",\"initial\":{{\"ticks\":0}}}}\nfn update(ctx: &mut ScriptContext) {{ std::fs::write({:?}, b\"tick\").unwrap(); super::latency_sleep(std::time::Duration::from_millis(80), &ctx.state_schema); ctx.state[\"ticks\"] = serde_json::json!(ctx.state[\"ticks\"].as_u64().unwrap()+1); }}",
             marker.to_string_lossy()
         );
         let mut document = native_test_document();
