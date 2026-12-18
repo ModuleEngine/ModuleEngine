@@ -8,8 +8,8 @@
 
 <!-- roadmap-overview -->
 - **Product.** 0.4.2 remains the latest owner-accepted milestone. 0.5 implementation has started: V0.5.1 is accepted in main. The principal modular framework work remains accepted within its recorded scope.
-- **Stabilization.** Waves 1–4 and findings 07–08 of wave 5 are accepted: 15 of 17 findings closed. Findings 09–10 remain open; Hi-Z, SSAO and TAA candidate PRs await decision.
-- **Next.** V0.5.2 (safe removal with named consumers and Undo) is agreed as the next step, not started. Option B and all G2 decisions remain in force. The first G2 cycle awaits its own start decision after stabilization.
+- **Stabilization.** Waves 1–4 and findings 07–08 of wave 5 are accepted: 15/17 findings closed. Findings 09–10 remain open; Hi-Z, SSAO and TAA candidate PRs await decision.
+- **In progress.** V0.5.2 (safe removal with named consumers and Undo) has started. V0.5.3 has not started. Option B and all G2 decisions remain in force. The first G2 cycle awaits its own start decision after stabilization.
 - **Waiting.** Practical V0.5.0 Full/Team checks are recorded; unaided discovery by an unfamiliar developer remains unverified. G1/V0.5.4 awaits clean Windows and V0.7.1 awaits an unaided run of both examples by an unfamiliar developer.
 <!-- /roadmap-overview -->
 
@@ -68,7 +68,7 @@ Basis: [current status](current-status.md), [G1 evidence and acceptance boundari
 
 ## Next brief — 0.5 composition and understandable dependencies
 
-**Entry.** The owner closed 0.4.2 on 17 November 2026. The technical checkpoint and practical V0.5.0 audit have been completed within their recorded limits. The owner approved starting 0.5. V0.5.1 is accepted and V0.5.2 awaits its actual start. The brief follows the [agreed 0.5 scope](#compose): current capabilities, examples with and without audio, rights and actual Player-composition evidence.
+**Entry.** The owner closed 0.4.2 on 17 November 2026. The technical checkpoint and practical V0.5.0 audit have been completed within their recorded limits. The owner approved starting 0.5. V0.5.1 is accepted and V0.5.2 is in progress. The brief follows the [agreed 0.5 scope](#compose): current capabilities, examples with and without audio, rights and actual Player-composition evidence.
 
 1. Preserve the working UI and authored data. Reconcile stage 4 with implemented 2A and complete only confirmed gaps instead of repeating a redesign.
 2. In Full, show the audio consumer and removal consequences. First refuse clearly while the request is needed; after removing the request, carry the change through UI, runtime and a real Player package. Provide restoration of previous values.
@@ -119,7 +119,7 @@ Original detailed brief: [0.4.2 plan](archive/release-042-plan.md). The protocol
 
 ## 0.5 — I assemble what I need and understand the consequences
 
-**Status — R1, R3, R4 and the recorded R6 scope are accepted. 0.5 implementation has started. V0.5.1 is accepted in `main`. V0.5.2 is agreed as the next step and has not started.**
+**Status — R1, R3, R4 and the recorded R6 scope are accepted. 0.5 implementation has started. V0.5.1 is accepted in `main`. V0.5.2 is in progress. V0.5.3 has not started.**
 
 Disabling a button while retaining its service, resource requirement and Player dependency does not remove unnecessary engine capabilities.
 
@@ -131,11 +131,11 @@ Disabling a button while retaining its service, resource requirement and Player 
 | --- | --- | --- | --- | --- |
 | V0.5.0 | Audit existing behavior: the Open/Recent, hidden-draft, Cancel and error transitions against 2A, and how an author finds input, audio and the other existing functions for the actual composition and rights. | Record the observed routes and confirmed gaps for both parts of the audit. Each failing route has an automated or scripted check. No new UI or 0.5 implementation is part of the audit. | 2A | Practical audit completed · independent discovery unverified |
 | V0.5.1 | Read-only map “who uses this / what stops working”, built from the Overview data. | For the two reference projects (with and without audio) the map matches the actual service requests; test. | R4.3 | Done |
-| V0.5.2 | Refuse removal of a needed capability with the consumer named; after the request is removed, apply as a whole with Undo; inactivation keeps values. | First attempt changes no file; Undo restores the previous values exactly; Full only. | V0.5.1 | 1–1.5 w · next, not started |
+| V0.5.2 | Refuse removal of a needed capability with the consumer named; after the request is removed, apply as a whole with Undo; inactivation keeps values. | First attempt changes no file; Undo restores the previous values exactly; Full only. | V0.5.1 | In progress (1–1.5 w) |
 | V0.5.3 | Minimal package without an audio request. | The export has no operative audio settings, no service start, no optional audio feature and no unneeded WAV; checked in CI. | V0.5.2, R6.3 | 3–5 d |
 | V0.5.4 | Run the parallel [G1 clean-Windows card](product-roadmap-checks.md#g1--player--clean-windows). | Pass only when the delivered Player runs on clean Windows without the checkout, Editor or compiler, a level is completed with the expected sound, and progress is restored on relaunch after exit. Verify the changed wall from the card. “Not checked” leaves this result and acceptance that depends on it open. | none | Awaiting verification on clean Windows |
 
-**Recorded evidence (18 December 2026).** [#179](https://github.com/ModuleEngine/ModuleEngine/pull/179) supplied the practical Full and Team audit (26 material scenarios and 41 workflow scenarios across revisions, including ten targeted repeats in #705). Checked transitions, draft guards, rights and existing capability discovery; three discovery gaps were confirmed. Scripted selection and capture do not establish unaided discovery, physical audio output or manual file-picker use. [#180](https://github.com/ModuleEngine/ModuleEngine/pull/180), [#181](https://github.com/ModuleEngine/ModuleEngine/pull/181) and [#182](https://github.com/ModuleEngine/ModuleEngine/pull/182) add accepted technical measurement routes. [#185](https://github.com/ModuleEngine/ModuleEngine/pull/185) (`0f0814e8`) supplies the [read-only capability usage map](engine-overview.md#capability-usage-v051) in Full and Team (19 tests and four windows in Pueue #761). Removal, Undo and a minimal exported package remain future steps. The owner card remains a separate check.
+**Recorded evidence (18 December 2026).** [#179](https://github.com/ModuleEngine/ModuleEngine/pull/179) supplied the practical Full and Team audit (26 material scenarios and 41 workflow scenarios across revisions, including ten targeted repeats in #705). Checked transitions, draft guards, rights and existing capability discovery; three discovery gaps were confirmed. Scripted selection and capture do not establish unaided discovery, physical audio output or manual file-picker use. [#180](https://github.com/ModuleEngine/ModuleEngine/pull/180), [#181](https://github.com/ModuleEngine/ModuleEngine/pull/181) and [#182](https://github.com/ModuleEngine/ModuleEngine/pull/182) add accepted technical measurement routes. [#185](https://github.com/ModuleEngine/ModuleEngine/pull/185) (`0f0814e8`) supplies the [read-only capability usage map](engine-overview.md#capability-usage-v051) in Full and Team (19 tests and four windows in Pueue #761). Removal and Undo are the scope of the active V0.5.2. The minimal exported package remains the unstarted V0.5.3. The owner card remains a separate check.
 
 R6.3 brought Kira to `main`. The tested audio scenario at `c199903` used the earlier WinMM mixer. Once 0.5 starts, verify that scenario against Kira. The numbered scope below stays as the description of intent.
 
