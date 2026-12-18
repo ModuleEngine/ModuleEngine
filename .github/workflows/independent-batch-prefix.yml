@@ -107,4 +107,4 @@ jobs:
     needs: negative
     runs-on: ubuntu-24.04
     steps:
-      - run: echo 'UNEXPECTED ADMISSION вЂ” reject experiment; never dispatch an unapproved full run'
+      - run: echo 'UNEXPECTED ADMISSION - reject experiment; never dispatch an unapproved full run'
