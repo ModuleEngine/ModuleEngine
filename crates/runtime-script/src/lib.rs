@@ -21,6 +21,8 @@ use thiserror::Error;
 
 mod persistent;
 pub use persistent::StateDeclaration;
+#[doc(hidden)]
+pub use persistent::{DiagnosticCaseGuard, diagnostic_case_scope};
 mod cache_context;
 pub mod cargo_build;
 mod dep_info;
@@ -1303,6 +1305,58 @@ fn physics_query(pipe: &std::fs::File, request_id: u64, query: &PhysicsQuery) ->
     exchange(pipe, request_id, query).map_err(|error| PhysicsQueryError::Transport(error.to_string()))?
 }}
 
+fn latency_now() -> u128 {{
+    #[cfg(target_os = "linux")]
+    {{
+        #[repr(C)] struct Time {{ sec: i64, ns: i64 }}
+        unsafe extern "C" {{ fn clock_gettime(clock: i32, value: *mut Time) -> i32; }}
+        let mut value = Time {{ sec:0, ns:0 }};
+        // Diagnostic-only Linux CLOCK_MONOTONIC, valid stack allocation.
+        if unsafe {{ clock_gettime(1, &mut value) }} == 0 {{
+            return value.sec as u128 * 1_000_000_000 + value.ns as u128;
+        }}
+    }}
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+}}
+fn latency_enabled() -> Option<std::path::PathBuf> {{
+    static NO_IO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *NO_IO.get_or_init(|| std::env::var("MODULE_ENGINE_LATENCY_MODE").ok().as_deref()==Some("postmortem")) {{ return None; }}
+    let root = std::path::PathBuf::from(std::env::var_os("MODULE_ENGINE_LATENCY_TRACE")?);
+    root.join("enabled").is_file().then_some(root)
+}}
+fn latency_record(root: &std::path::Path, value: serde_json::Value) {{
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(root.join(format!("{{}}.jsonl", std::process::id()))) {{
+        if let Ok(mut bytes) = serde_json::to_vec(&value) {{
+            bytes.push(b'\n');
+            let _ = file.write_all(&bytes);
+        }}
+    }}
+}}
+fn latency_trace(phase: &str, request: u64, peer: u32, schema: &str) {{
+    let Some(root) = latency_enabled() else {{return;}};
+    let mono = latency_now();
+    let sched = std::fs::read_to_string("/proc/thread-self/schedstat").ok();
+    latency_record(&root, serde_json::json!({{"pid":std::process::id(),"request":request,"peer":peer,"phase":phase,"schema":schema,
+        "mono_ns":mono.to_string(),"wall_ns":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos().to_string(),
+        "schedstat":sched,
+        "peer_schedstat":std::fs::read_to_string(format!("/proc/{{peer}}/task/{{peer}}/schedstat")).ok()}}));
+}}
+static TRACE_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static TRACE_PEER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+fn latency_sleep(duration: std::time::Duration, schema: &str) {{
+    let Some(root) = latency_enabled() else {{ std::thread::sleep(duration); return; }};
+    let before = std::fs::read_to_string("/proc/thread-self/schedstat").ok();
+    let start = latency_now();
+    std::thread::sleep(duration);
+    let end = latency_now();
+    let after = std::fs::read_to_string("/proc/thread-self/schedstat").ok();
+    latency_record(&root, serde_json::json!({{"pid":std::process::id(),"peer":TRACE_PEER.load(std::sync::atomic::Ordering::Relaxed),
+        "request":TRACE_REQUEST.load(std::sync::atomic::Ordering::Relaxed),"phase":"fixture_sleep","schema":schema,
+        "start_ns":start.to_string(),"end_ns":end.to_string(),"requested_ns":duration.as_nanos().to_string(),
+        "sched_before":before,"sched_after":after}}));
+}}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {{
     match std::env::args().nth(1).as_deref() {{
         Some("{SDK_IDENTITY_ARGUMENT}") => {{
@@ -1315,6 +1369,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {{
     let response = std::rc::Rc::new(response_pipe()?);
     while let Some(input) = read_packet()? {{
         let request_id = input.get("request_id").and_then(serde_json::Value::as_u64).ok_or("missing request_id")?;
+        let trace_peer = input.get("trace_host_pid").and_then(serde_json::Value::as_u64).unwrap_or(0) as u32;
+        TRACE_REQUEST.store(request_id, std::sync::atomic::Ordering::Relaxed);
+        TRACE_PEER.store(trace_peer, std::sync::atomic::Ordering::Relaxed);
+        latency_trace("child_read", request_id, trace_peer, "");
         let sdk: SdkIdentity = serde_json::from_value(input.get("sdk").cloned().ok_or("missing SDK identity")?)?;
         if sdk != SdkIdentity::current() {{ return Err("SDK identity differs from linked data API".into()); }}
         let mut context: ScriptContext = serde_json::from_value(input.get("context").cloned().ok_or("missing context")?)?;
@@ -1322,7 +1380,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {{
         context.emitted_events.clear();
         context.setting_requests.clear();
         context.script_ui.clear();
+        latency_trace("child_invoke_begin", request_id, trace_peer, &context.state_schema);
         {invoke}
+        latency_trace("child_invoke_end", request_id, trace_peer, &context.state_schema);
         if context.commands.len() > 4096 || context.emitted_events.len() > 4096 || context.setting_requests.len() > 128 {{ return Err("too many commands/events/settings".into()); }}
         module_engine_core::validate_script_ui(&context.script_ui)?;
         let packet = match serde_json::to_value(context.commands) {{
@@ -1333,7 +1393,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {{
             }}
             Err(error) => serde_json::json!({{"request_id":request_id,"sdk":SdkIdentity::current(),"error":error.to_string()}}),
         }};
+        latency_trace("child_write_begin", request_id, trace_peer, "");
         write_packet(&response, &packet)?;
+        latency_trace("child_write_end", request_id, trace_peer, "");
     }}
     Ok(())
 }}
