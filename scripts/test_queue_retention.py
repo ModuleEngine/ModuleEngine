@@ -12,6 +12,7 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parent / "queue"))
 import retire_builds as builds
 import verified_editor as editor
+import audit_retention as audit
 
 
 def save(path, value):
@@ -65,6 +66,60 @@ class Retention(unittest.TestCase):
             self.assertEqual(z.read(retained[str(self.target / "release/app.exe")]), b"test binary")
         self.assertEqual((self.out / "log.txt").read_bytes(), b"raw")
 
+    def final_report(self):
+        summary = self.finish()
+        save(self.out / "report.json", dict(self.report, finished_at="end",
+             storage=dict(self.report["storage"], cleanup=summary)))
+        return summary
+
+    def test_closeout_validates_archived_members_and_original_evidence(self):
+        summary = self.final_report()
+        self.assertEqual(audit.audit(self.out)["verified_members"], 2)
+        self.assertIsInstance(summary["free_delta"], int)
+        (self.out / "log.txt").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "proof changed"):
+            audit.audit(self.out)
+
+    def test_closeout_detects_missing_or_changed_archive(self):
+        self.final_report()
+        (self.out / "retained-builds.zip").write_bytes(b"broken")
+        with self.assertRaisesRegex(ValueError, "archive changed"):
+            audit.audit(self.out)
+
+    def test_closeout_refuses_missing_preserved_executable_member(self):
+        self.final_report()
+        archive = self.out / "retained-builds.zip"
+        with ZipFile(archive, "w"):
+            pass
+        manifest = self.out / "retained-builds.json"
+        receipt = builds.read(manifest)
+        receipt["archive_sha256"] = builds.sha(archive)
+        save(manifest, receipt)
+        report = builds.read(self.out / "report.json")
+        report["storage"]["cleanup"].update(archive_sha256=builds.sha(archive),
+                                              manifest_sha256=builds.sha(manifest))
+        save(self.out / "report.json", report)
+        with self.assertRaisesRegex(ValueError, "Missing or unexpected"):
+            audit.audit(self.out)
+
+    def test_closeout_detects_invalid_member_even_with_updated_outer_hashes(self):
+        self.final_report()
+        manifest = self.out / "retained-builds.json"
+        receipt = builds.read(manifest)
+        archive = self.out / "retained-builds.zip"
+        members = set(receipt["retained"].values())
+        with ZipFile(archive, "w") as z:
+            for member in members:
+                z.writestr(member, b"invalid data")
+        receipt["archive_sha256"] = builds.sha(archive)
+        save(manifest, receipt)
+        report = builds.read(self.out / "report.json")
+        report["storage"]["cleanup"].update(archive_sha256=builds.sha(archive),
+                                              manifest_sha256=builds.sha(manifest))
+        save(self.out / "report.json", report)
+        with self.assertRaisesRegex(ValueError, "member changed"):
+            audit.audit(self.out)
+
     def test_failed_changed_or_deferred(self):
         for field, value in (("status", "timeout"), ("source_digest_after", "d"), ("token", "d")):
             with patch.dict(self.report, {field: value}), self.assertRaises(ValueError):
@@ -85,7 +140,11 @@ class Retention(unittest.TestCase):
         (self.target / "notes.txt").write_bytes(b"keep")
         roots = [other, shared, package, output, self.work / "marker-only", self.target]
         self.report["storage"]["build_directories"] = list(map(str, roots))
-        self.assertEqual(self.finish()["state"], "no-private-targets")
+        summary = self.finish()
+        self.assertEqual(summary["state"], "no-private-targets")
+        reasons = {v["reason"] for v in summary["preserved"]}
+        self.assertTrue({"foreign-result-or-named-root", "package-input-or-evidence",
+                         "unrecognized-cargo-layout"}.issubset(reasons))
         self.assertTrue(all(p.exists() for p in roots))
 
     def worker_target(self):

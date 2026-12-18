@@ -25,7 +25,14 @@ if ($report.storage.cleanup.state -eq 'retired') {
         (Get-FileHash -LiteralPath $archive).Hash -ne $report.storage.cleanup.archive_sha256) {
         throw "Job $Id retention hashes do not match."
     }
+    $runtimePath = Join-Path $QueueRoot 'runtime.json'
+    $python = if (Test-Path -LiteralPath $runtimePath -PathType Leaf) {
+        (Read-QueueJson $runtimePath).python
+    } else { (Get-Command python -CommandType Application).Source }
+    & $python -I -B -X utf8 "$PSScriptRoot/audit_retention.py" $directory
+    if ($LASTEXITCODE -ne 0) { throw "Job $Id retained evidence validation failed." }
 }
+$report.storage.cleanup | ConvertTo-Json -Depth 8
 $roots = @((Join-Path $QueueRoot "snapshots/$($report.token)"),
            (Join-Path $QueueRoot "work/$Id"), $directory)
 $remaining = @(Find-QueueBuildDirectory ($roots + $report.storage.extra_roots))
