@@ -341,7 +341,38 @@ impl CompiledScript {
         context.setting_requests.clear();
         context.script_ui.clear();
         if instance.worker.is_none() {
-            instance.worker = Some(Worker::start(&self.executable, &self.working_dir)?);
+            let metadata = {
+                #[cfg(target_os = "linux")]
+                {
+                    if super::phase_memory::capture_case() {
+                        Some(serde_json::to_vec(&serde_json::json!({"source":&*self.source,"sdk":&self.sdk_identity,"state":&self.state_declaration,"asset_root":&self.working_dir})).map_err(|e|ScriptError::Setup(e.to_string()))?)
+                    } else {
+                        None
+                    }
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    None
+                }
+            };
+            instance.worker = Some(Worker::start(
+                &self.executable,
+                &self.working_dir,
+                metadata,
+                {
+                    let mut leases: Vec<Arc<dyn Send + Sync>> = Vec::new();
+                    #[cfg(target_os = "linux")]
+                    if super::phase_memory::capture_case() {
+                        if let Some(artifacts) = &self._artifacts {
+                            leases.push(artifacts.clone());
+                        }
+                        for scope in &self._retained_scopes {
+                            leases.push(scope.clone());
+                        }
+                    }
+                    leases
+                },
+            )?);
         }
         let result = instance
             .worker
@@ -584,7 +615,14 @@ struct Worker {
 }
 
 impl Worker {
-    fn start(executable: &Path, directory: &Path) -> Result<Self, ScriptError> {
+    fn start(
+        executable: &Path,
+        directory: &Path,
+        metadata: Option<Vec<u8>>,
+        leases: Vec<Arc<dyn Send + Sync>>,
+    ) -> Result<Self, ScriptError> {
+        #[cfg(not(target_os = "linux"))]
+        let _ = (metadata, leases);
         let mut command = Command::new(executable);
         command
             .arg(worker_argument())
@@ -593,19 +631,31 @@ impl Worker {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         #[cfg(target_os = "linux")]
-        let phase = if std::env::var("MODULE_ENGINE_PHASE_MODE").ok().as_deref() == Some("memory") {
+        let phase = if super::phase_memory::capture_case() {
             static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
             let nonce = ((std::process::id() as u64) << 32) | NONCE.fetch_add(1, Ordering::Relaxed);
             let m = Arc::new(
                 super::phase_memory::Memory::create(nonce)
                     .map_err(|e| ScriptError::Setup(e.to_string()))?,
             );
+            super::phase_memory::register(Arc::clone(&m));
+            m.keep_leases(leases);
+            m.keep_source(metadata.as_deref().unwrap_or(&[]));
+            m.keep_executable(executable)
+                .map_err(|e| ScriptError::Setup(e.to_string()))?;
+            let enabled =
+                std::env::var("MODULE_ENGINE_PHASE_MODE").ok().as_deref() == Some("memory");
+            m.recording(enabled);
             super::phase_memory::install(&mut command, Arc::clone(&m), nonce);
             Some(m)
         } else {
             None
         };
         let mut child = super::OwnedChild::spawn(&mut command)?;
+        #[cfg(target_os = "linux")]
+        if let Some(m) = &phase {
+            super::phase_memory::spawned(m, child.id());
+        }
         let mut stdin = child.stdin.take().unwrap();
         let (input, requests) = mpsc::sync_channel::<Vec<u8>>(1);
         #[cfg(target_os = "linux")]
@@ -717,10 +767,44 @@ impl Worker {
         if let Some(m) = &self.phase {
             m.begin(self.sequence.wrapping_add(1));
         }
+        #[cfg(target_os = "linux")]
+        let had_physics = physics.is_some();
         let r = self.exchange_body(context, sdk, timeout, physics);
         #[cfg(target_os = "linux")]
         if let Some(m) = &self.phase {
             m.event(if r.is_ok() { 4 } else { 5 }, self.sequence);
+            m.event(
+                match &r {
+                    Ok(_) => 49,
+                    Err(ScriptError::Timeout(_)) => 50,
+                    Err(_) => 51,
+                },
+                self.sequence,
+            );
+            let aim = context
+                .input
+                .get("aim_world")
+                .and_then(|v| v.get(0))
+                .and_then(Value::as_f64);
+            let selected = if r.is_err() {
+                2
+            } else if aim == Some(404.0) {
+                404
+            } else if aim == Some(555.0) {
+                555
+            } else {
+                1
+            };
+            if m.wants_request(selected) {
+                match serde_json::to_vec(
+                    &serde_json::json!({"request":self.sequence,"context":context,"sdk":sdk,"physics_queries":had_physics,"outcome":match &r {Ok(_)=>"accepted",Err(ScriptError::Timeout(_))=>"timeout",Err(_)=>"error"}}),
+                ) {
+                    Ok(bytes) => m.keep_request(selected, bytes),
+                    Err(_) => {
+                        super::phase_memory::issue("request evidence encoding failed after outcome")
+                    }
+                }
+            }
         }
         r
     }

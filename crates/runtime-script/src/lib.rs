@@ -24,6 +24,17 @@ mod persistent;
 #[allow(dead_code)]
 mod phase_memory;
 #[doc(hidden)]
+pub fn diagnostic_phase_capture() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        phase_memory::capture_case()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+#[doc(hidden)]
 pub fn diagnostic_phase_close(barrier: fn() -> Result<(), String>) {
     #[cfg(target_os = "linux")]
     phase_memory::finish_case(barrier);
