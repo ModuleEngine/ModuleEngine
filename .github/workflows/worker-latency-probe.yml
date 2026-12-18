@@ -7,10 +7,11 @@ permissions:
 env:
   CARGO_INCREMENTAL: '0'
   MODULE_ENGINE_VERIFY_SERIAL: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
@@ -159,6 +160,58 @@ jobs:
           (out/'preflight-gates.json').write_text(json.dumps(gates,indent=2))
           PY
           python scripts/review_snapshot.py check outputs/latency-smoke/source.json > outputs/latency-smoke/source-check.json
+      - name: Prepare separate unchanged baseline source and storage record
+        run: |
+          df -B1 "$RUNNER_TEMP" > outputs/latency-smoke/storage-before-baseline.txt
+          git fetch --no-tags --no-write-fetch-head origin 46a758f1a7aedbc60f9944c1b677418cf380237c
+          git worktree add --detach work/latency-baseline 46a758f1a7aedbc60f9944c1b677418cf380237c
+      - name: Build baseline harness in its own target without artifact sharing
+        working-directory: work/latency-baseline
+        run: |
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/latency-baseline-target"
+          mkdir -p outputs/latency-baseline
+          python scripts/review_snapshot.py capture --output outputs/latency-baseline/source.json
+          cargo test --offline --locked --no-run -p module-engine-editor --features verification --config profile.test.debug=0 --config 'target.x86_64-unknown-linux-gnu.rustflags=["-C","link-arg=-fuse-ld=lld"]' --message-format=json > "$GITHUB_WORKSPACE/outputs/latency-smoke/baseline-build.jsonl" 2> "$GITHUB_WORKSPACE/outputs/latency-smoke/baseline-build.stderr"
+          python - <<'PY'
+          import json,pathlib,hashlib,os
+          out=pathlib.Path(os.environ['GITHUB_WORKSPACE'])/'outputs/latency-smoke'
+          rows=[json.loads(line) for line in (out/'baseline-build.jsonl').read_text().splitlines() if line.startswith('{')]
+          scripts=[x for x in rows if x.get('reason')=='compiler-artifact' and x['target']['name']=='module_engine_script']
+          assert scripts and all(not x['fresh'] for x in scripts),'baseline runtime reused unrelated target'
+          choices=[x for x in rows if x.get('reason')=='compiler-artifact' and x.get('executable') and x['profile']['test'] and x['target']['name']=='module-engine-editor']
+          assert len(choices)==1 and not choices[0]['fresh']
+          path=pathlib.Path(choices[0]['executable'])
+          record={'executable':str(path),'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'working_dir':str(pathlib.Path.cwd()),'target':os.environ['CARGO_TARGET_DIR'],'source_head':'46a758f1a7aedbc60f9944c1b677418cf380237c'}
+          assert 'work/latency-baseline/crates/editor' in choices[0]['target']['src_path']
+          (out/'baseline.json').write_text(json.dumps(record,indent=2))
+          (out/'baseline-source.json').write_bytes(pathlib.Path('outputs/latency-baseline/source.json').read_bytes())
+          PY
+      - name: Separate original natural scenarios before controlled replay
+        working-directory: work/latency-baseline
+        run: |
+          python - <<'PY'
+          import json,pathlib,subprocess,os,re
+          out=pathlib.Path(os.environ['GITHUB_WORKSPACE'])/'outputs/latency-smoke';base=json.loads((out/'baseline.json').read_text())
+          env=dict(os.environ,CARGO_TARGET_DIR=base['target']);env.pop('MODULE_ENGINE_LATENCY_TRACE',None)
+          records=[]
+          for name,case,ignored in [('ui','game_ui::tests::interactive_game_ui_keeps_drawing_and_applying_rust_during_slow_ticks',True),('lifecycle','game_worker_verification::tests::worker_slow_custom_client_stays_nonblocking_and_preserves_edges_lifecycle',False)]:
+              command=[base['executable'],case,'--exact','--nocapture']
+              if ignored:command.append('--ignored')
+              log=out/f'baseline-natural-{name}.log'
+              with log.open('w') as output:result=subprocess.run(command,env=env,stdout=output,stderr=subprocess.STDOUT)
+              text=log.read_text()
+              assert 'MODULEENGINE_TEST_SKIP' not in text
+              target_fault='Script worker exceeded 150 ms and was stopped' in text
+              assert (result.returncode==0 and re.search(r'test result: ok\. 1 passed; 0 failed; 0 ignored;',text)) or target_fault,(name,'unrelated baseline failure')
+              records.append({'scenario':name,'exit':result.returncode,'target_fault':target_fault,'log':str(log)})
+          (out/'baseline-natural-results.json').write_text(json.dumps(records,indent=2))
+          PY
+      - name: Fail-closed ambient guards then bounded ordinary-process controls
+        run: |
+          python .github/diagnostics/worker_latency_control.py --workspace "$GITHUB_WORKSPACE" --output outputs/latency-smoke --baseline outputs/latency-smoke/baseline.json --guards-only
+          python .github/diagnostics/worker_latency_control.py --workspace "$GITHUB_WORKSPACE" --output outputs/latency-smoke --baseline outputs/latency-smoke/baseline.json
+          python scripts/review_snapshot.py check outputs/latency-smoke/source.json > outputs/latency-smoke/source-check-after-long.json
+          df -B1 "$RUNNER_TEMP" > outputs/latency-smoke/storage-after-long.txt
       - name: Preserve smoke evidence including exact worker packages
         if: always()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
