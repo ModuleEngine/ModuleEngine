@@ -21,7 +21,20 @@ fn latency_now() -> u128 {
         .unwrap()
         .as_nanos()
 }
+fn latency_case_selected() -> bool {
+    static SELECTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SELECTED.get_or_init(|| {
+        let Ok(filter) = std::env::var("MODULE_ENGINE_LATENCY_CASE_FILTER") else {
+            return true;
+        };
+        let cases: Vec<_> = filter.split(',').filter(|case| !case.is_empty()).collect();
+        !cases.is_empty() && std::env::args().any(|arg| cases.contains(&arg.as_str()))
+    })
+}
 fn latency_enabled() -> Option<std::path::PathBuf> {
+    if !latency_case_selected() {
+        return None;
+    }
     let root = std::path::PathBuf::from(std::env::var_os("MODULE_ENGINE_LATENCY_TRACE")?);
     root.join("enabled").is_file().then_some(root)
 }
@@ -475,7 +488,8 @@ impl CompiledScript {
         }
         // Diagnostic-only: archive after exchange and original failure stop.
         // No copying or context IO precedes a worker's first startup.
-        if !self.worker_lock.as_os_str().is_empty()
+        if latency_case_selected()
+            && !self.worker_lock.as_os_str().is_empty()
             && let Some(root) = std::env::var_os("MODULE_ENGINE_LATENCY_TRACE")
         {
             let directory = PathBuf::from(root).join("packages").join(format!(
@@ -684,6 +698,9 @@ impl Worker {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if !latency_case_selected() {
+            command.env_remove("MODULE_ENGINE_LATENCY_TRACE");
+        }
         let mut child = super::OwnedChild::spawn(&mut command)?;
         let worker_id = child.id();
         let mut stdin = child.stdin.take().unwrap();

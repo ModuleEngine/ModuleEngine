@@ -1,7 +1,6 @@
 name: Isolated worker latency probe
 on:
-  push:
-    branches: [TechArt/custom-worker-latency]
+  workflow_dispatch:
 permissions:
   contents: read
 env:
