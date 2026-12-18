@@ -707,14 +707,16 @@ fn fault_latch(backend: &Path, compile: &Path, output: &Path) -> Result<Value, S
     // The actual 240ms worker fault is already latched in this epoch. No further
     // acknowledgement can arrive until an explicit restart; preserve its reason.
     let diagnostic_started = Instant::now();
-    let progress_error = wait_snapshot_policy(
+    let progress_error = match wait_snapshot_policy(
         &mut worker,
         &mut timings,
         "faulted acknowledgement regression",
         Some(failed.epoch),
         |snapshot| snapshot.input_ack > failed.input_ack,
-    )
-    .expect_err("Latched fault unexpectedly acknowledged further input");
+    ) {
+        Err(error) => error,
+        Ok(_) => return Err("Latched fault unexpectedly acknowledged further input".into()),
+    };
     ensure(
         diagnostic_started.elapsed() < WAIT,
         "Latched progress diagnostic consumed the outer wait",
