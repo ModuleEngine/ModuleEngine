@@ -25,6 +25,8 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 
 ## Implemented
 
+- **Capability usage.** Project Settings provides a read-only map of direct consumers and dependency consequences in Full and Team. It shares the Overview inventory and actual declared service requests. It does not grant Engine editing or remove capabilities. See [usage boundaries](engine-overview.md#capability-usage-v051).
+
 - **Implementation choice.** In checked Full, [Engine Overview](engine-overview.md#alternatives) lists world and renderer options, post-effect package versions, and pose providers for the selected model. The connected world switches in the catalog. Graph and Inspector remain the authoring tools for post effects and pose providers.
 
 - **Editor.** Full with verified sources can change Engine and Project. Team freezes the architecture and allows only the exposed Project changes. Scene, Hierarchy, Inspector and Assets edit the authored project. Game runs a separate Play copy. History / Merge rejects a prepared result after the source document or its revision changes, before changing authored data or history. See [editor workflow](editor-workflow.md) and [distribution](distribution.md). Unchanged Inspector frames reuse the prepared scene and draft sources. Personal pane changes are detected in memory.
