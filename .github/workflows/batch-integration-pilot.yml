@@ -1,0 +1,473 @@
+name: Isolated batch integration experiment
+on:
+  push:
+    branches: [TechArt/integration-batch-pilot]
+    paths: [.github/workflows/batch-integration-pilot.yml, scripts/ci_workspace_pilot.py]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: always
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  sequential_health:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+        case:
+          - {"scope": "full", "source": "0f21a129165c08a6791f0de3fe90ba9d329c4951"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ matrix.case.source }}
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          path: .pilot
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Select software Vulkan
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          VK_DRIVER_FILES="$icd" vulkaninfo --summary
+      - name: Verify explicit Linux no-DXC skip
+        if: runner.os == 'Linux'
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
+        run: python scripts/ci_workspace_tests.py --without-dxc
+      - name: Restore pinned Linux DXC
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python scripts/ci_linux_dxc.py
+          echo "MODULE_ENGINE_DXC=$GITHUB_WORKSPACE/.tools/ci-dxc/bin/dxc" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/.tools/ci-dxc/lib" >> "$GITHUB_ENV"
+      - name: Inject proven historical regression in negative control only
+        if: matrix.case.negative == true
+        shell: python
+        run: |
+          import subprocess,pathlib,hashlib,json
+          p=pathlib.Path('crates/gameplay-arpg/src/systems.rs')
+          before=hashlib.sha256(p.read_bytes()).hexdigest()
+          p.write_bytes(subprocess.check_output(['git','show','4a1d9ca2fb90875695e12401c215fbbf2142074b:'+p.as_posix()]))
+          pathlib.Path('outputs/pilot').mkdir(parents=True,exist_ok=True)
+          pathlib.Path('outputs/pilot/injection.json').write_text(json.dumps({'file':str(p),'before':before,'after':hashlib.sha256(p.read_bytes()).hexdigest(),'source':'4a1d9ca2fb90875695e12401c215fbbf2142074b'}))
+      - name: Measured pilot, never an acceptance gate
+        run: python .pilot/scripts/ci_workspace_pilot.py --scope ${{ matrix.case.scope }} --harness-head ${{ github.sha }} --output outputs/pilot
+      - name: Preserve raw logs and inventories after failure
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: batch-${{ github.job }}-${{ matrix.os }}-${{ matrix.case.scope }}-${{ github.run_attempt }}
+          path: |
+            outputs/pilot/
+            outputs/verification/ci-workspace/
+          if-no-files-found: error
+          retention-days: 14
+  sequential_merge:
+    needs: [sequential_health]
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+        case:
+          - {"scope": "full", "source": "c7b18eda623bd76acb9bb65dee4e821c616217f3"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ matrix.case.source }}
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          path: .pilot
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Select software Vulkan
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          VK_DRIVER_FILES="$icd" vulkaninfo --summary
+      - name: Verify explicit Linux no-DXC skip
+        if: runner.os == 'Linux'
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
+        run: python scripts/ci_workspace_tests.py --without-dxc
+      - name: Restore pinned Linux DXC
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python scripts/ci_linux_dxc.py
+          echo "MODULE_ENGINE_DXC=$GITHUB_WORKSPACE/.tools/ci-dxc/bin/dxc" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/.tools/ci-dxc/lib" >> "$GITHUB_ENV"
+      - name: Inject proven historical regression in negative control only
+        if: matrix.case.negative == true
+        shell: python
+        run: |
+          import subprocess,pathlib,hashlib,json
+          p=pathlib.Path('crates/gameplay-arpg/src/systems.rs')
+          before=hashlib.sha256(p.read_bytes()).hexdigest()
+          p.write_bytes(subprocess.check_output(['git','show','4a1d9ca2fb90875695e12401c215fbbf2142074b:'+p.as_posix()]))
+          pathlib.Path('outputs/pilot').mkdir(parents=True,exist_ok=True)
+          pathlib.Path('outputs/pilot/injection.json').write_text(json.dumps({'file':str(p),'before':before,'after':hashlib.sha256(p.read_bytes()).hexdigest(),'source':'4a1d9ca2fb90875695e12401c215fbbf2142074b'}))
+      - name: Measured pilot, never an acceptance gate
+        run: python .pilot/scripts/ci_workspace_pilot.py --scope ${{ matrix.case.scope }} --harness-head ${{ github.sha }} --output outputs/pilot
+      - name: Preserve raw logs and inventories after failure
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: batch-${{ github.job }}-${{ matrix.os }}-${{ matrix.case.scope }}-${{ github.run_attempt }}
+          path: |
+            outputs/pilot/
+            outputs/verification/ci-workspace/
+          if-no-files-found: error
+          retention-days: 14
+  sequential_motion:
+    needs: [sequential_merge]
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+        case:
+          - {"scope": "full", "source": "815a08adf02cf2a00f9d6798548ed9aa67683541"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ matrix.case.source }}
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          path: .pilot
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Select software Vulkan
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          VK_DRIVER_FILES="$icd" vulkaninfo --summary
+      - name: Verify explicit Linux no-DXC skip
+        if: runner.os == 'Linux'
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
+        run: python scripts/ci_workspace_tests.py --without-dxc
+      - name: Restore pinned Linux DXC
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python scripts/ci_linux_dxc.py
+          echo "MODULE_ENGINE_DXC=$GITHUB_WORKSPACE/.tools/ci-dxc/bin/dxc" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/.tools/ci-dxc/lib" >> "$GITHUB_ENV"
+      - name: Inject proven historical regression in negative control only
+        if: matrix.case.negative == true
+        shell: python
+        run: |
+          import subprocess,pathlib,hashlib,json
+          p=pathlib.Path('crates/gameplay-arpg/src/systems.rs')
+          before=hashlib.sha256(p.read_bytes()).hexdigest()
+          p.write_bytes(subprocess.check_output(['git','show','4a1d9ca2fb90875695e12401c215fbbf2142074b:'+p.as_posix()]))
+          pathlib.Path('outputs/pilot').mkdir(parents=True,exist_ok=True)
+          pathlib.Path('outputs/pilot/injection.json').write_text(json.dumps({'file':str(p),'before':before,'after':hashlib.sha256(p.read_bytes()).hexdigest(),'source':'4a1d9ca2fb90875695e12401c215fbbf2142074b'}))
+      - name: Measured pilot, never an acceptance gate
+        run: python .pilot/scripts/ci_workspace_pilot.py --scope ${{ matrix.case.scope }} --harness-head ${{ github.sha }} --output outputs/pilot
+      - name: Preserve raw logs and inventories after failure
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: batch-${{ github.job }}-${{ matrix.os }}-${{ matrix.case.scope }}-${{ github.run_attempt }}
+          path: |
+            outputs/pilot/
+            outputs/verification/ci-workspace/
+          if-no-files-found: error
+          retention-days: 14
+  batch_targeted:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+        case:
+          - {"scope": "health", "source": "0f21a129165c08a6791f0de3fe90ba9d329c4951"}
+          - {"scope": "merge", "source": "c7b18eda623bd76acb9bb65dee4e821c616217f3"}
+          - {"scope": "motion", "source": "815a08adf02cf2a00f9d6798548ed9aa67683541"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ matrix.case.source }}
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          path: .pilot
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Select software Vulkan
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          VK_DRIVER_FILES="$icd" vulkaninfo --summary
+      - name: Verify explicit Linux no-DXC skip
+        if: runner.os == 'Linux'
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
+        run: python scripts/ci_workspace_tests.py --without-dxc
+      - name: Restore pinned Linux DXC
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python scripts/ci_linux_dxc.py
+          echo "MODULE_ENGINE_DXC=$GITHUB_WORKSPACE/.tools/ci-dxc/bin/dxc" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/.tools/ci-dxc/lib" >> "$GITHUB_ENV"
+      - name: Inject proven historical regression in negative control only
+        if: matrix.case.negative == true
+        shell: python
+        run: |
+          import subprocess,pathlib,hashlib,json
+          p=pathlib.Path('crates/gameplay-arpg/src/systems.rs')
+          before=hashlib.sha256(p.read_bytes()).hexdigest()
+          p.write_bytes(subprocess.check_output(['git','show','4a1d9ca2fb90875695e12401c215fbbf2142074b:'+p.as_posix()]))
+          pathlib.Path('outputs/pilot').mkdir(parents=True,exist_ok=True)
+          pathlib.Path('outputs/pilot/injection.json').write_text(json.dumps({'file':str(p),'before':before,'after':hashlib.sha256(p.read_bytes()).hexdigest(),'source':'4a1d9ca2fb90875695e12401c215fbbf2142074b'}))
+      - name: Measured pilot, never an acceptance gate
+        run: python .pilot/scripts/ci_workspace_pilot.py --scope ${{ matrix.case.scope }} --harness-head ${{ github.sha }} --output outputs/pilot
+      - name: Preserve raw logs and inventories after failure
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: batch-${{ github.job }}-${{ matrix.os }}-${{ matrix.case.scope }}-${{ github.run_attempt }}
+          path: |
+            outputs/pilot/
+            outputs/verification/ci-workspace/
+          if-no-files-found: error
+          retention-days: 14
+  batch_full:
+    needs: [batch_targeted]
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+        case:
+          - {"scope": "full", "source": "815a08adf02cf2a00f9d6798548ed9aa67683541"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ matrix.case.source }}
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          path: .pilot
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Select software Vulkan
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          VK_DRIVER_FILES="$icd" vulkaninfo --summary
+      - name: Verify explicit Linux no-DXC skip
+        if: runner.os == 'Linux'
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
+        run: python scripts/ci_workspace_tests.py --without-dxc
+      - name: Restore pinned Linux DXC
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python scripts/ci_linux_dxc.py
+          echo "MODULE_ENGINE_DXC=$GITHUB_WORKSPACE/.tools/ci-dxc/bin/dxc" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/.tools/ci-dxc/lib" >> "$GITHUB_ENV"
+      - name: Inject proven historical regression in negative control only
+        if: matrix.case.negative == true
+        shell: python
+        run: |
+          import subprocess,pathlib,hashlib,json
+          p=pathlib.Path('crates/gameplay-arpg/src/systems.rs')
+          before=hashlib.sha256(p.read_bytes()).hexdigest()
+          p.write_bytes(subprocess.check_output(['git','show','4a1d9ca2fb90875695e12401c215fbbf2142074b:'+p.as_posix()]))
+          pathlib.Path('outputs/pilot').mkdir(parents=True,exist_ok=True)
+          pathlib.Path('outputs/pilot/injection.json').write_text(json.dumps({'file':str(p),'before':before,'after':hashlib.sha256(p.read_bytes()).hexdigest(),'source':'4a1d9ca2fb90875695e12401c215fbbf2142074b'}))
+      - name: Measured pilot, never an acceptance gate
+        run: python .pilot/scripts/ci_workspace_pilot.py --scope ${{ matrix.case.scope }} --harness-head ${{ github.sha }} --output outputs/pilot
+      - name: Preserve raw logs and inventories after failure
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: batch-${{ github.job }}-${{ matrix.os }}-${{ matrix.case.scope }}-${{ github.run_attempt }}
+          path: |
+            outputs/pilot/
+            outputs/verification/ci-workspace/
+          if-no-files-found: error
+          retention-days: 14
+  negative_targeted:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+        case:
+          - {"scope": "health", "source": "0f21a129165c08a6791f0de3fe90ba9d329c4951", "negative": true}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ matrix.case.source }}
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          path: .pilot
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Select software Vulkan
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          VK_DRIVER_FILES="$icd" vulkaninfo --summary
+      - name: Verify explicit Linux no-DXC skip
+        if: runner.os == 'Linux'
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
+        run: python scripts/ci_workspace_tests.py --without-dxc
+      - name: Restore pinned Linux DXC
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python scripts/ci_linux_dxc.py
+          echo "MODULE_ENGINE_DXC=$GITHUB_WORKSPACE/.tools/ci-dxc/bin/dxc" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/.tools/ci-dxc/lib" >> "$GITHUB_ENV"
+      - name: Inject proven historical regression in negative control only
+        if: matrix.case.negative == true
+        shell: python
+        run: |
+          import subprocess,pathlib,hashlib,json
+          p=pathlib.Path('crates/gameplay-arpg/src/systems.rs')
+          before=hashlib.sha256(p.read_bytes()).hexdigest()
+          p.write_bytes(subprocess.check_output(['git','show','4a1d9ca2fb90875695e12401c215fbbf2142074b:'+p.as_posix()]))
+          pathlib.Path('outputs/pilot').mkdir(parents=True,exist_ok=True)
+          pathlib.Path('outputs/pilot/injection.json').write_text(json.dumps({'file':str(p),'before':before,'after':hashlib.sha256(p.read_bytes()).hexdigest(),'source':'4a1d9ca2fb90875695e12401c215fbbf2142074b'}))
+      - name: Measured pilot, never an acceptance gate
+        run: python .pilot/scripts/ci_workspace_pilot.py --scope ${{ matrix.case.scope }} --harness-head ${{ github.sha }} --output outputs/pilot
+      - name: Preserve raw logs and inventories after failure
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: batch-${{ github.job }}-${{ matrix.os }}-${{ matrix.case.scope }}-${{ github.run_attempt }}
+          path: |
+            outputs/pilot/
+            outputs/verification/ci-workspace/
+          if-no-files-found: error
+          retention-days: 14
+  negative_must_not_run:
+    needs: [negative_targeted]
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+        case:
+          - {"scope": "full", "source": "815a08adf02cf2a00f9d6798548ed9aa67683541"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ matrix.case.source }}
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          path: .pilot
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Select software Vulkan
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          VK_DRIVER_FILES="$icd" vulkaninfo --summary
+      - name: Verify explicit Linux no-DXC skip
+        if: runner.os == 'Linux'
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
+        run: python scripts/ci_workspace_tests.py --without-dxc
+      - name: Restore pinned Linux DXC
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python scripts/ci_linux_dxc.py
+          echo "MODULE_ENGINE_DXC=$GITHUB_WORKSPACE/.tools/ci-dxc/bin/dxc" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/.tools/ci-dxc/lib" >> "$GITHUB_ENV"
+      - name: Inject proven historical regression in negative control only
+        if: matrix.case.negative == true
+        shell: python
+        run: |
+          import subprocess,pathlib,hashlib,json
+          p=pathlib.Path('crates/gameplay-arpg/src/systems.rs')
+          before=hashlib.sha256(p.read_bytes()).hexdigest()
+          p.write_bytes(subprocess.check_output(['git','show','4a1d9ca2fb90875695e12401c215fbbf2142074b:'+p.as_posix()]))
+          pathlib.Path('outputs/pilot').mkdir(parents=True,exist_ok=True)
+          pathlib.Path('outputs/pilot/injection.json').write_text(json.dumps({'file':str(p),'before':before,'after':hashlib.sha256(p.read_bytes()).hexdigest(),'source':'4a1d9ca2fb90875695e12401c215fbbf2142074b'}))
+      - name: Measured pilot, never an acceptance gate
+        run: python .pilot/scripts/ci_workspace_pilot.py --scope ${{ matrix.case.scope }} --harness-head ${{ github.sha }} --output outputs/pilot
+      - name: Preserve raw logs and inventories after failure
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: batch-${{ github.job }}-${{ matrix.os }}-${{ matrix.case.scope }}-${{ github.run_attempt }}
+          path: |
+            outputs/pilot/
+            outputs/verification/ci-workspace/
+          if-no-files-found: error
+          retention-days: 14
