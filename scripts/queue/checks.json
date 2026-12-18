@@ -209,6 +209,27 @@
     "timeout_seconds": 120,
     "steps": [["cargo", "fmt", "--all", "--", "--check"]]
   },
+  "queue-reuse": {
+    "group": "gpu",
+    "timeout_seconds": 180,
+    "artifacts": ["reuse.json"],
+    "steps": [["python", "-I", "-B", "{tools}/probe_reuse.py", "{artifacts}"]]
+  },
+  "queue-storage": {
+    "group": "gpu",
+    "timeout_seconds": 120,
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/test-storage.ps1"]]
+  },
+  "queue-control": {
+    "group": "gpu",
+    "timeout_seconds": 180,
+    "artifacts": ["control/summary.json"],
+    "steps": [
+      ["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_experiment_gate.py", "-v"],
+      ["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_queue_retention.py", "-v"],
+      ["python", "-I", "-B", "{tools}/probe_control.py", "{artifacts}/control"]
+    ]
+  },
   "queue-probe": {
     "group": "gpu",
     "timeout_seconds": 60,
