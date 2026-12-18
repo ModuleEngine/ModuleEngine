@@ -186,6 +186,17 @@ jobs:
           (out/'baseline.json').write_text(json.dumps(record,indent=2))
           (out/'baseline-source.json').write_bytes(pathlib.Path('outputs/latency-baseline/source.json').read_bytes())
           PY
+      - name: Retain exact baseline before any natural or controlled run
+        run: |
+          python - <<'PY'
+          import pathlib,json,hashlib,shutil
+          out=pathlib.Path('outputs/latency-smoke');record=json.loads((out/'baseline.json').read_text())
+          path=pathlib.Path(record['executable']);before=hashlib.sha256(path.read_bytes()).hexdigest()
+          assert before==record['sha256'],'baseline binary changed during controls'
+          retained=out/'baseline.test';shutil.copyfile(path,retained)
+          assert hashlib.sha256(retained.read_bytes()).hexdigest()==before
+          (out/'baseline-retention.json').write_text(json.dumps({'source_head':record['source_head'],'original':str(path),'retained':str(retained),'sha256':before},indent=2))
+          PY
       - name: Separate original natural scenarios before controlled replay
         working-directory: work/latency-baseline
         run: |
@@ -210,15 +221,6 @@ jobs:
         run: |
           python .github/diagnostics/worker_latency_control.py --workspace "$GITHUB_WORKSPACE" --output outputs/latency-smoke --baseline outputs/latency-smoke/baseline.json --guards-only
           python .github/diagnostics/worker_latency_control.py --workspace "$GITHUB_WORKSPACE" --output outputs/latency-smoke --baseline outputs/latency-smoke/baseline.json
-          python - <<'PY'
-          import pathlib,json,hashlib,shutil
-          out=pathlib.Path('outputs/latency-smoke');record=json.loads((out/'baseline.json').read_text())
-          path=pathlib.Path(record['executable']);before=hashlib.sha256(path.read_bytes()).hexdigest()
-          assert before==record['sha256'],'baseline binary changed during controls'
-          retained=out/'baseline.test';shutil.copyfile(path,retained)
-          assert hashlib.sha256(retained.read_bytes()).hexdigest()==before
-          (out/'baseline-retention.json').write_text(json.dumps({'source_head':record['source_head'],'original':str(path),'retained':str(retained),'sha256':before},indent=2))
-          PY
           (cd work/latency-baseline && python scripts/review_snapshot.py check outputs/latency-baseline/source.json) > outputs/latency-smoke/baseline-source-check.json
           python scripts/review_snapshot.py check outputs/latency-smoke/source.json > outputs/latency-smoke/source-check-after-long.json
           df -B1 "$RUNNER_TEMP" > outputs/latency-smoke/storage-after-long.txt
