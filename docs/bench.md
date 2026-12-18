@@ -790,6 +790,14 @@ both results and the active pass costs.
 
 ### Retained TAA geometry and culling diagnostic
 
+The paired measurements below predate the pixel-center rounding change.
+The archived pair route checks the shader and workload bytes against the
+snapshot from job 648. It rejects a changed input before running the pair.
+Use the current contract and probe routes to check the current shader.
+A new comparison needs matching inputs and separate evidence for any
+intentional shader difference. Preserve the original images and compare
+both the resolved color and the history used by the next frame.
+
 The `stabilize-taa-probe`, `stabilize-taa-contracts` and `stabilize-taa-pairs`
 queue routes record a separate Windows x64 MSVC Release offscreen diagnostic.
 This is not an uncapped Player presentation or scanout measurement: there is no
