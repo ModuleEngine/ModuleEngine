@@ -1,0 +1,397 @@
+//! Opt-in Linux diagnostic transport. No file IO or allocation in `event`.
+//! A mapping is owned by every producer via Arc; only committed atomic slots are read.
+use std::{
+    fs::File,
+    io,
+    os::fd::{AsRawFd, FromRawFd},
+    ptr::NonNull,
+    sync::atomic::{AtomicU64, Ordering},
+};
+const BYTES: usize = 65536;
+const WORDS: usize = BYTES / 8;
+const HEADER: usize = 16;
+const STRIDE: usize = 8;
+const CAPACITY: usize = (WORDS - HEADER) / STRIDE;
+const MAGIC: u64 = 0x4d45504841534501;
+unsafe extern "C" {
+    fn mmap(
+        addr: *mut std::ffi::c_void,
+        len: usize,
+        prot: i32,
+        flags: i32,
+        fd: i32,
+        off: i64,
+    ) -> *mut std::ffi::c_void;
+    fn munmap(addr: *mut std::ffi::c_void, len: usize) -> i32;
+    fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    fn gettid() -> i32;
+    fn memfd_create(name: *const std::ffi::c_char, flags: u32) -> i32;
+    fn clock_gettime(clock: i32, output: *mut Timespec) -> i32;
+}
+#[repr(C)]
+struct Timespec {
+    sec: i64,
+    nsec: i64,
+}
+pub struct Memory {
+    address: NonNull<AtomicU64>,
+    _file: File,
+}
+// All mapped reads/writes use initialized aligned atomics. The mapping has fixed size
+// and cannot unmap while an Arc producer/reader exists. No borrowed pointers escape.
+unsafe impl Send for Memory {}
+unsafe impl Sync for Memory {}
+impl Memory {
+    fn map(file: File) -> io::Result<Self> {
+        if file.metadata()?.len() != BYTES as u64 {
+            return Err(io::Error::other("phase mapping size"));
+        }
+        let p = unsafe { mmap(std::ptr::null_mut(), BYTES, 3, 1, file.as_raw_fd(), 0) };
+        if p as isize == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        let address =
+            NonNull::new(p.cast()).ok_or_else(|| io::Error::other("null phase mapping"))?;
+        Ok(Self {
+            address,
+            _file: file,
+        })
+    }
+    pub fn create(nonce: u64) -> io::Result<Self> {
+        let fd = unsafe { memfd_create(c"module-engine-phase".as_ptr(), 3) }; // CLOEXEC remains set in parent.
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let file = unsafe { File::from_raw_fd(fd) };
+        file.set_len(BYTES as u64)?;
+        if unsafe { fcntl(fd, 1033, 7) } < 0 {
+            return Err(io::Error::last_os_error());
+        } // seal/shrink/grow; writes remain allowed.
+        let memory = Self::map(file)?;
+        // Exclusive initialization before spawn or Arc publication; never reinitialize slots.
+        for i in 0..WORDS {
+            unsafe {
+                memory.address.as_ptr().add(i).write(AtomicU64::new(0));
+            }
+        }
+        memory.word(1).store(nonce, Ordering::Relaxed);
+        memory
+            .word(2)
+            .store(std::process::id() as u64, Ordering::Relaxed);
+        memory.word(0).store(MAGIC, Ordering::Release);
+        Ok(memory)
+    }
+    /// Caller owns a duplicate descriptor belonging to this exact child and nonce.
+    pub fn attach(file: File, nonce: u64) -> io::Result<Self> {
+        let seals = unsafe { fcntl(file.as_raw_fd(), 1034) };
+        if seals < 0 || seals & 7 != 7 {
+            return Err(io::Error::other("unsealed phase mapping"));
+        }
+        if unsafe { fcntl(file.as_raw_fd(), 2, 1) } < 0 {
+            return Err(io::Error::last_os_error());
+        } // child descriptor CLOEXEC again.
+        let memory = Self::map(file)?;
+        if memory.word(0).load(Ordering::Acquire) != MAGIC
+            || memory.word(1).load(Ordering::Acquire) != nonce
+        {
+            return Err(io::Error::other("phase identity mismatch"));
+        }
+        Ok(memory)
+    }
+    pub fn descriptor(&self) -> i32 {
+        self._file.as_raw_fd()
+    }
+    fn word(&self, i: usize) -> &AtomicU64 {
+        assert!(i < WORDS);
+        unsafe { &*self.address.as_ptr().add(i) }
+    }
+    fn now(clock: i32) -> u64 {
+        let mut t = Timespec { sec: 0, nsec: 0 };
+        if unsafe { clock_gettime(clock, &mut t) } != 0 {
+            return 0;
+        }
+        (t.sec as u64)
+            .saturating_mul(1_000_000_000)
+            .saturating_add(t.nsec as u64)
+    }
+    pub fn request(&self) -> u64 {
+        self.word(5).load(Ordering::Acquire)
+    }
+    pub fn begin(&self, request: u64) {
+        self.word(5).store(request, Ordering::Release);
+        self.event(1, request);
+    }
+    pub fn event(&self, phase: u64, request: u64) {
+        // Reservation is atomic across host writer/reader and child. No slot reuse.
+        let slot = self.word(3).fetch_add(1, Ordering::Relaxed) as usize;
+        if slot >= CAPACITY {
+            self.word(4).store(1, Ordering::Release);
+            return;
+        }
+        let base = HEADER + slot * STRIDE;
+        for (offset, value) in [
+            (1, phase),
+            (2, request),
+            (3, Self::now(1)),
+            (4, Self::now(3)),
+            (5, std::process::id() as u64),
+            (6, unsafe { gettid() } as u64),
+        ] {
+            self.word(base + offset).store(value, Ordering::Relaxed);
+        }
+        self.word(base).store(slot as u64 + 1, Ordering::Release);
+    }
+    /// Read only after frozen exchange outcome; incomplete slots remain explicit None.
+    pub fn snapshot(&self) -> (bool, Vec<Option<[u64; 6]>>) {
+        let count = self.word(3).load(Ordering::Acquire).min(CAPACITY as u64) as usize;
+        let rows = (0..count)
+            .map(|slot| {
+                let base = HEADER + slot * STRIDE;
+                if self.word(base).load(Ordering::Acquire) != slot as u64 + 1 {
+                    return None;
+                }
+                Some(std::array::from_fn(|i| {
+                    self.word(base + i + 1).load(Ordering::Relaxed)
+                }))
+            })
+            .collect();
+        (self.word(4).load(Ordering::Acquire) != 0, rows)
+    }
+}
+impl Drop for Memory {
+    fn drop(&mut self) {
+        unsafe {
+            munmap(self.address.as_ptr().cast(), BYTES);
+        }
+    }
+}
+
+/// Configure only the intended exec child. The parent's descriptor remains CLOEXEC.
+pub fn install(command: &mut std::process::Command, memory: std::sync::Arc<Memory>, nonce: u64) {
+    use std::os::unix::process::CommandExt;
+    const CHILD_FD: i32 = 198;
+    unsafe extern "C" {
+        fn dup2(old: i32, new: i32) -> i32;
+    }
+    let source = memory.descriptor();
+    command
+        .env("MODULE_ENGINE_PHASE_FD", CHILD_FD.to_string())
+        .env("MODULE_ENGINE_PHASE_NONCE", nonce.to_string());
+    unsafe {
+        command.pre_exec(move || {
+            // Only async-signal-safe syscalls here; captured Arc prevents unmap/close.
+            let _keep_alive = &memory;
+            if source == CHILD_FD {
+                if fcntl(CHILD_FD, 2, 0) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            } else if dup2(source, CHILD_FD) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+/// Worker-side setup, once before packet processing. Never maps arbitrary paths.
+pub fn child_memory() -> Option<&'static Memory> {
+    static MAPPING: std::sync::OnceLock<Option<Memory>> = std::sync::OnceLock::new();
+    MAPPING
+        .get_or_init(|| {
+            if std::env::var("MODULE_ENGINE_PHASE_MODE").ok().as_deref() != Some("memory") {
+                return None;
+            }
+            let fd = std::env::var("MODULE_ENGINE_PHASE_FD")
+                .ok()?
+                .parse::<i32>()
+                .ok()?;
+            if fd != 198 {
+                return None;
+            }
+            let nonce = std::env::var("MODULE_ENGINE_PHASE_NONCE")
+                .ok()?
+                .parse::<u64>()
+                .ok()?;
+            let file = unsafe { File::from_raw_fd(fd) };
+            Memory::attach(file, nonce).ok()
+        })
+        .as_ref()
+}
+
+pub fn heartbeat(
+    memory: std::sync::Arc<Memory>,
+) -> Option<(
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+    std::thread::JoinHandle<()>,
+)> {
+    if std::env::var("MODULE_ENGINE_PHASE_HEARTBEAT")
+        .ok()
+        .as_deref()
+        != Some("1")
+    {
+        return None;
+    }
+    let live = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let running = live.clone();
+    let thread = std::thread::spawn(move || {
+        memory.event(91, 0);
+        while running.load(Ordering::Acquire) {
+            let before = Memory::now(1);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            if Memory::now(1).saturating_sub(before) > 10_000_000 {
+                memory.event(90, before);
+            }
+        }
+        memory.event(92, 0);
+    });
+    Some((live, thread))
+}
+type Saved = (u32, u64, u64, bool, Vec<Option<[u64; 6]>>);
+fn saved() -> &'static std::sync::Mutex<Vec<Saved>> {
+    static S: std::sync::OnceLock<std::sync::Mutex<Vec<Saved>>> = std::sync::OnceLock::new();
+    S.get_or_init(Default::default)
+}
+static RETENTION_OVERFLOW: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+pub fn retain(child: u32, memory: &Memory) {
+    let mut saved = saved()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if saved.len() >= 128 {
+        RETENTION_OVERFLOW.store(true, Ordering::Release);
+        return;
+    }
+    let (overflow, rows) = memory.snapshot();
+    saved.push((
+        child,
+        memory.word(1).load(Ordering::Acquire),
+        memory.word(2).load(Ordering::Acquire),
+        overflow,
+        rows,
+    ));
+}
+pub fn flush() {
+    let Some(root) = std::env::var_os("MODULE_ENGINE_PHASE_OUTPUT") else {
+        return;
+    };
+    let root = std::path::PathBuf::from(root);
+    let mut saved = saved()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut output = String::from(
+        "{\"schema\":1,\"columns\":[\"phase\",\"request_or_heartbeat_start\",\"monotonic_ns\",\"thread_cpu_ns\",\"pid\",\"tid\"],\"workers\":[",
+    );
+    for (i, (child, nonce, host, overflow, rows)) in saved.iter().enumerate() {
+        if i > 0 {
+            output.push(',');
+        }
+        output.push_str(&format!(
+            "{{\"child\":{child},\"nonce\":{nonce},\"host\":{host},\"overflow\":{overflow},\"rows\":["
+        ));
+        for (j, row) in rows.iter().enumerate() {
+            if j > 0 {
+                output.push(',');
+            }
+            if let Some(row) = row {
+                output.push_str(&format!("{:?}", row));
+            } else {
+                output.push_str("null");
+            }
+        }
+        output.push_str("]}");
+    }
+    output.push_str(&format!(
+        "],\"retention_overflow\":{}}}",
+        RETENTION_OVERFLOW.load(Ordering::Acquire)
+    ));
+    if std::fs::create_dir_all(&root)
+        .and_then(|_| {
+            std::fs::write(
+                root.join(format!("phase-{}.json", std::process::id())),
+                output,
+            )
+        })
+        .is_err()
+    {
+        eprintln!("PHASE_EXPORT_FAILED");
+    } else {
+        saved.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn atomic_memory_preserves_partial_overflow_and_identity() {
+        let memory = std::sync::Arc::new(Memory::create(91).unwrap());
+        assert!(Memory::attach(memory._file.try_clone().unwrap(), 92).is_err());
+        let other = Memory::attach(memory._file.try_clone().unwrap(), 91).unwrap();
+        memory.begin(7);
+        other.event(30, 7);
+        assert_eq!(memory.snapshot().1.len(), 2);
+        // An unpublished reservation is not read as initialized/completed evidence.
+        memory.word(3).fetch_add(1, Ordering::Relaxed);
+        assert!(memory.snapshot().1[2].is_none());
+        for _ in 0..CAPACITY {
+            memory.event(8, 7);
+        }
+        assert!(memory.snapshot().0);
+    }
+    #[test]
+    #[ignore = "explicit owned child method control"]
+    fn child_echo() {
+        let memory = child_memory().expect("owned descriptor mapping");
+        memory.event(30, 1);
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        memory.event(31, 1);
+    }
+    #[test]
+    #[ignore = "explicit Linux diagnostic preflight, not natural acceptance"]
+    fn observation_smoke_and_overhead() {
+        let memory = std::sync::Arc::new(Memory::create(123).unwrap());
+        let executable = std::env::current_exe().unwrap();
+        let mut command = std::process::Command::new(executable);
+        command
+            .args([
+                "phase_memory::tests::child_echo",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("MODULE_ENGINE_PHASE_MODE", "memory");
+        install(&mut command, memory.clone(), 123);
+        let result = command.status().unwrap();
+        assert!(result.success());
+        let rows = memory.snapshot();
+        assert!(!rows.0);
+        let published: Vec<_> = rows.1.into_iter().flatten().collect();
+        assert_eq!(published.len(), 2);
+        assert_eq!(published[0][0], 30);
+        assert_eq!(published[1][0], 31);
+        assert!(published[1][2] - published[0][2] >= 80_000_000);
+        // No descriptor inheritance in an unrelated child started from the same parent.
+        assert!(
+            std::process::Command::new("/bin/sh")
+                .args(["-c", "test ! -e /proc/self/fd/198"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        for enabled in [false, true] {
+            let probe = Memory::create(10).unwrap();
+            let start = std::time::Instant::now();
+            for _ in 0..512 {
+                if enabled {
+                    probe.event(100, 0)
+                } else {
+                    std::hint::black_box(());
+                }
+            }
+            eprintln!(
+                "PHASE_OVERHEAD enabled={enabled} iterations=512 elapsed_ns={}",
+                start.elapsed().as_nanos()
+            );
+        }
+    }
+}

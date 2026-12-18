@@ -4828,6 +4828,22 @@ pub fn update(ctx: &mut ScriptContext) {
     #[test]
     #[ignore = "latency acceptance: run explicitly without competing Rust/GPU setup"]
     fn interactive_game_ui_keeps_drawing_and_applying_rust_during_slow_ticks() {
+        struct PhaseScope(bool);
+        impl Drop for PhaseScope {
+            fn drop(&mut self) {
+                if self.0 {
+                    let a = crate::game_worker::finish_after_ui();
+                    let b = crate::game_worker::finish_after_ui();
+                    module_engine_script::diagnostic_phase_flush();
+                    if a.and(b).is_err() {
+                        eprintln!("PHASE_OWNER_SHUTDOWN_FAILED");
+                    }
+                }
+            }
+        }
+        let _phase_scope =
+            PhaseScope(std::env::var("MODULE_ENGINE_PHASE_MODE").ok().as_deref() == Some("memory"));
+
         module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         fn diagnostic(workbench: &GameWorkbench, expected_source: &str) -> String {

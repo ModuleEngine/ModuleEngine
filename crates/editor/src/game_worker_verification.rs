@@ -746,7 +746,7 @@ fn fault_latch(backend: &Path, compile: &Path, output: &Path) -> Result<Value, S
         "Faulted actor Restart failed",
     )?;
     command(&worker, WorkerCommand::SetPlaying(true), &mut timings)?;
-    let retried = wait_snapshot_policy(
+    let retried = wait_snapshot(
         &mut worker,
         &mut timings,
         "explicit Restart retries fault",
@@ -886,6 +886,22 @@ mod tests {
     }
     #[test]
     fn worker_slow_custom_client_stays_nonblocking_and_preserves_edges_lifecycle() {
+        struct PhaseScope(bool);
+        impl Drop for PhaseScope {
+            fn drop(&mut self) {
+                if self.0 {
+                    let a = crate::game_worker::finish_after_ui();
+                    let b = crate::game_worker::finish_after_ui();
+                    module_engine_script::diagnostic_phase_flush();
+                    if a.and(b).is_err() {
+                        eprintln!("PHASE_OWNER_SHUTDOWN_FAILED");
+                    }
+                }
+            }
+        }
+        let _phase_scope =
+            PhaseScope(std::env::var("MODULE_ENGINE_PHASE_MODE").ok().as_deref() == Some("memory"));
+
         module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         let backend = backend();
@@ -894,6 +910,22 @@ mod tests {
     }
     #[test]
     fn worker_fault_latches_without_retry_until_explicit_restart() {
+        struct PhaseScope(bool);
+        impl Drop for PhaseScope {
+            fn drop(&mut self) {
+                if self.0 {
+                    let a = crate::game_worker::finish_after_ui();
+                    let b = crate::game_worker::finish_after_ui();
+                    module_engine_script::diagnostic_phase_flush();
+                    if a.and(b).is_err() {
+                        eprintln!("PHASE_OWNER_SHUTDOWN_FAILED");
+                    }
+                }
+            }
+        }
+        let _phase_scope =
+            PhaseScope(std::env::var("MODULE_ENGINE_PHASE_MODE").ok().as_deref() == Some("memory"));
+
         module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         let backend = backend();
