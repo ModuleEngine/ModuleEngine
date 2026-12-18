@@ -35,4 +35,8 @@ class ReceiptTests(unittest.TestCase):
    if corruption=='duplicate_outcome':rows.append(rows[-1][:])
    d['workers'][0]['rows']=rows
    self.assertFalse(classify(d)['evidence_complete'],corruption)
+ def test_timeout_sleep_requires_completed_marker_write_for_these_fixtures(self):
+  for phases in [[1,2,8,10,11,30,5,50],[1,2,8,10,11,22,23,30,5,50]]:
+   d=self.fixture();d['workers'][0]['rows']=[[phase,1,i+1,i+1,11 if phase in {10,11,22,23,30} else 10,1] for i,phase in enumerate(phases)]
+   self.assertFalse(classify(d)['evidence_complete'])
 if __name__=='__main__':unittest.main()

@@ -48,7 +48,7 @@ def classify(d):
     if present!=sorted(present):errors.append('phase order violation')
    # Timeout prefix can end anywhere, but never claim its missing suffix was completed.
    if not success:
-    sequence=[10,11,30,31,12,44,45,42,43,40,41]
+    sequence=[10,11,20,21,30,31,12,44,45,42,43,40,41]
     seen=[k for k in sequence if k in by]
     if seen and seen!=sequence[:len(seen)]:errors.append('non-prefix timeout child phases')
    enter=by.get(30,[]);exit=by.get(31,[])
