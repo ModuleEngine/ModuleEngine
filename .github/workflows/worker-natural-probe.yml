@@ -1,0 +1,135 @@
+name: Isolated historical worker scenarios
+on:
+  push:
+    branches: [TechArt/custom-worker-latency]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: always
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  natural:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        scenario: [native, workspace]
+        variant: [baseline, diagnostic]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Select immutable historical or diagnostic source
+        env:
+          VARIANT: ${{ matrix.variant }}
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          launch_head=$(git rev-parse HEAD)
+          if [ "$VARIANT" = baseline ]; then
+            git fetch --no-tags --no-write-fetch-head origin 46a758f1a7aedbc60f9944c1b677418cf380237c
+            git checkout --detach 46a758f1a7aedbc60f9944c1b677418cf380237c
+          fi
+          mkdir -p outputs/latency-natural
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/latency-natural-target" >> "$GITHUB_ENV"
+          echo "LATENCY_SCENARIO=$SCENARIO" >> "$GITHUB_ENV"
+          echo "LATENCY_VARIANT=$VARIANT" >> "$GITHUB_ENV"
+          { echo "launch_head=$launch_head"; echo "source_head=$(git rev-parse HEAD)"; echo "scenario=$SCENARIO"; echo "variant=$VARIANT"; nproc; lscpu; cat /proc/self/status; } > outputs/latency-natural/environment.txt
+          df -B1 "$RUNNER_TEMP" > outputs/latency-natural/storage-before.txt
+      - uses: ./.github/actions/ci-setup
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e
+        if: matrix.scenario == 'workspace'
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Record source, software GPU and exact tool versions
+        run: |
+          python scripts/review_snapshot.py capture --output outputs/latency-natural/source.json
+          python scripts/check_full_pins.py > outputs/latency-natural/full-pins.json
+          rustc -vV >> outputs/latency-natural/environment.txt
+          env | sort | grep -E '^(CARGO_|RUST|MODULE_ENGINE_|RUNNER_|VK_|LD_|CI=)' > outputs/latency-natural/relevant-env.txt
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          VK_DRIVER_FILES="$icd" vulkaninfo --summary > outputs/latency-natural/vulkan.txt 2>&1
+          if [ "$LATENCY_SCENARIO" = workspace ]; then
+            cargo nextest --version >> outputs/latency-natural/environment.txt
+            cat .config/nextest.toml > outputs/latency-natural/nextest-config.toml
+          fi
+      - name: Original Linux workspace capability precheck before DXC
+        if: matrix.scenario == 'workspace'
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
+        run: |
+          set +e
+          python scripts/ci_workspace_tests.py --without-dxc > outputs/latency-natural/without-dxc.log 2>&1
+          echo "without_dxc=$?" >> outputs/latency-natural/status.txt
+      - name: Restore exact pinned DXC and restrict trace to real target test processes
+        run: |
+          python scripts/ci_linux_dxc.py
+          echo "MODULE_ENGINE_DXC=$GITHUB_WORKSPACE/.tools/ci-dxc/bin/dxc" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/.tools/ci-dxc/lib" >> "$GITHUB_ENV"
+          LD_LIBRARY_PATH="$GITHUB_WORKSPACE/.tools/ci-dxc/lib" .tools/ci-dxc/bin/dxc --version >> outputs/latency-natural/environment.txt
+          if [ "$LATENCY_VARIANT" = diagnostic ]; then
+            mkdir -p outputs/latency-natural/trace
+            touch outputs/latency-natural/trace/enabled
+            echo "MODULE_ENGINE_LATENCY_TRACE=$GITHUB_WORKSPACE/outputs/latency-natural/trace" >> "$GITHUB_ENV"
+            echo "MODULE_ENGINE_LATENCY_CASE_FILTER=game_ui::tests::interactive_game_ui_keeps_drawing_and_applying_rust_during_slow_ticks,game_worker_verification::tests::worker_slow_custom_client_stays_nonblocking_and_preserves_edges_lifecycle" >> "$GITHUB_ENV"
+          fi
+      - name: Original Release native order including reuse before slow UI
+        if: matrix.scenario == 'native'
+        run: |
+          set +e
+          python scripts/verify.py --profile native --require-capabilities --timeout 1800 > outputs/latency-natural/native.log 2>&1
+          echo "native=$?" >> outputs/latency-natural/status.txt
+      - name: Record exact workspace harness inventory without global compiler overrides
+        if: matrix.scenario == 'workspace'
+        run: |
+          set +e
+          cargo test --no-run --workspace --locked --features module-engine-editor/verification --config profile.test.debug=0 --config 'target.x86_64-unknown-linux-gnu.rustflags=["-C","link-arg=-fuse-ld=lld"]' --message-format=json > outputs/latency-natural/workspace-build.jsonl 2> outputs/latency-natural/workspace-build.stderr
+          echo "workspace_inventory=$?" >> outputs/latency-natural/status.txt
+      - name: Original serial Nextest workspace including retained retry lifecycle
+        if: matrix.scenario == 'workspace'
+        run: |
+          set +e
+          python scripts/ci_workspace_tests.py --nextest > outputs/latency-natural/workspace-launcher.log 2>&1
+          echo "workspace=$?" >> outputs/latency-natural/status.txt
+      - name: Preserve exact executed binaries, reports and source after all outcomes
+        if: always()
+        run: |
+          python - <<'PY'
+          import pathlib,json,hashlib,shutil,os
+          out=pathlib.Path('outputs/latency-natural');out.mkdir(parents=True,exist_ok=True)
+          records=[];missing=[];paths={}
+          for file in pathlib.Path('outputs/verification').glob('**/result.json'):
+              for artifact in json.loads(file.read_text()).get('artifacts',[]):
+                  paths[artifact['path']]=artifact.get('sha256')
+          build=out/'workspace-build.jsonl'
+          if build.exists():
+              for line in build.read_text(errors='replace').splitlines():
+                  if not line.startswith('{'):continue
+                  row=json.loads(line)
+                  if row.get('reason')=='compiler-artifact' and row.get('executable') and row['profile']['test']:
+                      paths[row['executable']]=None
+          retained=out/'retained';retained.mkdir(exist_ok=True)
+          for name,expected in sorted(paths.items()):
+              p=pathlib.Path(name)
+              if not p.is_file():missing.append(name);continue
+              digest=hashlib.sha256(p.read_bytes()).hexdigest()
+              assert expected in (None,digest),(name,expected,digest)
+              dst=retained/(digest+'-'+p.name);shutil.copyfile(p,dst)
+              assert hashlib.sha256(dst.read_bytes()).hexdigest()==digest
+              records.append({'original':name,'retained':str(dst),'sha256':digest})
+          (out/'binary-retention.json').write_text(json.dumps({'files':records,'missing':missing},indent=2))
+          if pathlib.Path('outputs/verification').exists():shutil.copytree('outputs/verification',out/'verification',dirs_exist_ok=True)
+          PY
+          python scripts/review_snapshot.py check outputs/latency-natural/source.json > outputs/latency-natural/source-check.json
+          df -B1 "$RUNNER_TEMP" > outputs/latency-natural/storage-after.txt
+      - name: Upload all natural observations even after failure
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: latency-natural-${{ matrix.scenario }}-${{ matrix.variant }}-${{ github.sha }}
+          path: outputs/latency-natural/
+          retention-days: 30
