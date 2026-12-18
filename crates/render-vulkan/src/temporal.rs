@@ -582,6 +582,53 @@ mod tests {
     }
 
     #[test]
+    fn temporal_projection_keeps_pixel_center_rounding() {
+        crate::requires_capabilities!(Dxc);
+        let source = crate::shader_library::Source::Taa.text();
+        let shader = crate::compiler::compile_hlsl(source, "main", "cs_6_0").unwrap();
+        let mut protected = std::collections::BTreeSet::new();
+        let mut values = std::collections::BTreeMap::new();
+        let mut words = &shader.words[5..];
+        while !words.is_empty() {
+            let count = (words[0] >> 16) as usize;
+            let opcode = words[0] & 0xffff;
+            assert!(count > 0 && count <= words.len());
+            let args = &words[1..count];
+            if let (71, [id, 42]) = (opcode, args) {
+                protected.insert(*id); // OpDecorate NoContraction
+            }
+            if matches!(opcode, 43 | 44 | 129 | 131 | 136 | 142) {
+                values.insert(args[1], (opcode, &args[2..]));
+            }
+            words = &words[count..];
+        }
+        // Follow the operands of (center / size) * 2 - float2(1, 1).
+        // Result IDs and unrelated instructions vary with the compiler.
+        let scalar = |id: &u32, value: f32| values.get(id) == Some(&(43, &[value.to_bits()][..]));
+        let splat = |id: &u32, value: f32| matches!(values.get(id), Some((44, [x, y])) if scalar(x, value) && scalar(y, value));
+        let mut projections = 0;
+        for (bias, op) in &values {
+            let (131, [scale, one]) = op else { continue };
+            let Some((142, [division, two])) = values.get(scale) else {
+                continue;
+            };
+            let Some((136, [center, _])) = values.get(division) else {
+                continue;
+            };
+            let Some((129, [_, half])) = values.get(center) else {
+                continue;
+            };
+            if splat(one, 1.0) && scalar(two, 2.0) && splat(half, 0.5) {
+                for id in [division, scale, bias] {
+                    assert!(protected.contains(id), "unprotected TAA projection %{id}");
+                }
+                projections += 1;
+            }
+        }
+        assert_eq!(projections, 1, "expected the TAA pixel-center projection");
+    }
+
+    #[test]
     fn temporal_culling_preserves_source_ordinals_pixels_and_history_resets() {
         crate::requires_capabilities!(Vulkan, Dxc);
         use crate::RenderPath;
