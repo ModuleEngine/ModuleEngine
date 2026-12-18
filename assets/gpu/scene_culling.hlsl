@@ -193,7 +193,8 @@ void classify(uint3 thread : SV_DispatchThreadID, uint3 group : SV_GroupID, uint
     countGroup(lane, group.x, flag != 0, useHiZ);
 }
 
-void estimateSeedsScatter(uint3 thread : SV_DispatchThreadID) {
+[numthreads(128, 1, 1)]
+void estimateSeeds(uint3 thread : SV_DispatchThreadID) {
     uint ordinal = thread.x;
     if (ordinal >= config.counts.x || work.Load(flagsBegin + ordinal * 4) == 0) { return; }
     uint offset = config.offsets.w + ordinal * 24;
@@ -229,10 +230,8 @@ groupshared uint4 seedRecords[256];
 // One invocation owns a tile. Gathering gives the same depth, deterministic
 // owner and saturating work estimate without contended per-object atomics.
 [numthreads(128, 1, 1)]
-void estimateSeeds(uint3 thread : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
-    // Bound the gather to 256 objects: large scenes retain the object-parallel
-    // algorithm, rather than scanning an unbounded scene from each tile.
-    if (config.counts.x > seedTileCount) { estimateSeedsScatter(thread); return; }
+void gatherSeeds(uint3 thread : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
+    // The host dispatches this entry only for at most 256 input objects.
     for (uint ordinal = lane; ordinal < config.counts.x; ordinal += groupSize) {
         uint4 rectangle = 0, record = 0;
         if (work.Load(flagsBegin + ordinal * 4) != 0) {

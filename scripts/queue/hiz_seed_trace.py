@@ -47,9 +47,10 @@ def instrument(source):
                     for""")
     replace(h,"} else if ((config.viewport.w & 2) == 0 && config.counts.x > seedTileCount",
             "} else if ((config.viewport.w & 2) == 0 && ((config.viewport.w & 8) != 0 || config.counts.x > seedTileCount)")
-    replace(h,"if (config.counts.x > seedTileCount) { estimateSeedsScatter(thread); return; }",
-            "if ((config.viewport.w & 8) != 0 || config.counts.x > seedTileCount) { estimateSeedsScatter(thread); return; }")
-    for entry,signature in [("estimateSeeds", "uint3 thread : SV_DispatchThreadID, uint lane : SV_GroupIndex"),
+    replace(c,"let use_gather = objects <= SEED_TILE_COUNT;",
+            "let use_gather = objects <= SEED_TILE_COUNT && HIZ_PROBE_FLAGS.load(std::sync::atomic::Ordering::Relaxed)&8 == 0;")
+    for entry,signature in [("estimateSeeds", "uint3 thread : SV_DispatchThreadID"),
+                            ("gatherSeeds", "uint3 thread : SV_DispatchThreadID, uint lane : SV_GroupIndex"),
                             ("selectSeeds", "uint3 thread : SV_DispatchThreadID")]:
         header="void "+entry+"("+signature+") {"
         replace(h,header,header+"\n    if ((config.viewport.w & 2) != 0) { return; }")

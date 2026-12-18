@@ -58,7 +58,8 @@ def main():
     probe.write_text(prefix[0]+(source/"scripts/queue/hiz_seed_probe.rs").read_text(encoding="utf-8-sig"),encoding="utf-8",newline="\n")
     # A separate untouched product example verifies that trace/reference hooks
     # are not required for actual rendering. Both use the same target cache.
-    env=dict(os.environ,CARGO_TARGET_DIR=str(target),CARGO_INCREMENTAL="0",TEMP=str(temp),TMP=str(temp),MODULE_ENGINE_RESOURCE_ROOT=str(source))
+    env=dict(os.environ,CARGO_TARGET_DIR=str(target),CARGO_INCREMENTAL="0",TEMP=str(temp),TMP=str(temp),TMPDIR=str(temp),MODULE_ENGINE_RESOURCE_ROOT=str(source))
+    env.pop("MODULE_ENGINE_HIZ_COST_PILOT",None)
     if pilot:env["MODULE_ENGINE_HIZ_COST_PILOT"]="1"
     base=["cargo","--offline","--locked","--release","--target","x86_64-pc-windows-msvc","-p","module-engine-vulkan"]
     command=[base[0],"build",*base[1:],"--features","module-engine-content/gltf-playback","--example","hiz_material_check","--example","hiz_seed_selection"]
