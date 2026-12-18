@@ -1,5 +1,6 @@
 """One bounded method SHORT. No natural-series or root-cause acceptance claim."""
 import argparse,hashlib,json,os,pathlib,shutil,subprocess,time
+from phase_exact import exact_pass
 p=argparse.ArgumentParser();p.add_argument('--scenario',choices=['native','lifecycle'],required=True);a=p.parse_args()
 out=pathlib.Path('outputs/phase-short');out.mkdir(parents=True,exist_ok=True);records=[]
 def run(label,cmd,env=None):
@@ -16,7 +17,7 @@ for name in ['module-engine-editor','module_engine_script']:
 issues=[]
 def exact(label,exe,test,ignored=False,env=None):
  cmd=[exe,test,'--exact','--nocapture','--test-threads=1']+(['--ignored'] if ignored else [])
- code=run(label,cmd,env);text=(out/(label+'.stdout.log')).read_text();valid=code==0 and '1 passed; 0 failed; 0 ignored' in text
+ code=run(label,cmd,env);stdout=(out/(label+'.stdout.log')).read_text();stderr=(out/(label+'.stderr.log')).read_text();valid=exact_pass(code,stdout,stderr)
  if not valid:issues.append(label+' missing actual pass (failure, skip or setup)')
 script=executables['module_engine_script'];editor=executables['module-engine-editor']
 exact('atomic',script,'phase_memory::tests::atomic_memory_preserves_partial_overflow_and_identity')
@@ -31,7 +32,7 @@ for heartbeat in ['0','1']:
  env=os.environ.copy();directory=out/('trace-'+heartbeat);env.update(MODULE_ENGINE_PHASE_MODE='memory',MODULE_ENGINE_PHASE_HEARTBEAT=heartbeat,MODULE_ENGINE_PHASE_OUTPUT=str(directory.resolve()))
  if a.scenario=='native':
   # Same EXE and explicit order, but prewarmed method SHORT, not original cold-native acceptance.
-  exact('reuse-'+heartbeat,editor,'game_ui::tests::scene_and_game_reuse_code_after_stop_with_independent_initial_state_and_workers',env=env)
+  exact('reuse-'+heartbeat,editor,'game_ui::tests::scene_and_game_reuse_code_after_stop_with_independent_initial_state_and_workers',ignored=True,env=env)
   test='game_ui::tests::interactive_game_ui_keeps_drawing_and_applying_rust_during_slow_ticks';ignored=True
  else:test='game_worker_verification::tests::worker_slow_custom_client_stays_nonblocking_and_preserves_edges_lifecycle';ignored=False
  exact('scenario-'+heartbeat,editor,test,ignored,env)
