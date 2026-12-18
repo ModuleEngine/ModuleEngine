@@ -798,6 +798,13 @@ A new comparison needs matching inputs and separate evidence for any
 intentional shader difference. Preserve the original images and compare
 both the resolved color and the history used by the next frame.
 
+The queue sets `CARGO_TARGET_DIR` to the snapshot's private `target` on
+drive E for the probe and contracts. The archived pair also requires the
+pinned test executable from job 648 and the NVIDIA GeForce RTX 4080 SUPER.
+The projection test inspects the operands and rounding decorations emitted
+by DXC. When upgrading the compiler, check the generated SPIR-V if the
+instruction sequence changes.
+
 The `stabilize-taa-probe`, `stabilize-taa-contracts` and `stabilize-taa-pairs`
 queue routes record a separate Windows x64 MSVC Release offscreen diagnostic.
 This is not an uncapped Player presentation or scanout measurement: there is no
