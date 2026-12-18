@@ -155,3 +155,6 @@ pub fn registry() -> SystemRegistry {
 pub fn session(project: GameProject, kind: WorldKind) -> Result<GameSession, String> {
     GameSession::new_with_registry(project, kind, registry())
 }
+
+#[cfg(test)]
+mod health_preservation_tests;

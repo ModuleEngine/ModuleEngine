@@ -3,14 +3,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{collections::BTreeSet, path::Path};
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DocumentChange {
     pub path: String,
     pub kind: String,
     pub before: Option<Value>,
     pub after: Option<Value>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MergeConflict {
     pub path: String,
     pub base: Option<Value>,
@@ -22,6 +22,139 @@ pub struct MergeResult {
     pub document: GraphDocument,
     pub conflicts: Vec<MergeConflict>,
 }
+// Versioned report values separate absent keys from explicit JSON null.
+#[derive(Serialize, Deserialize)]
+#[serde(
+    tag = "state",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+enum ReportValue {
+    Missing,
+    Present(Value),
+}
+impl From<&Option<Value>> for ReportValue {
+    fn from(value: &Option<Value>) -> Self {
+        match value {
+            None => Self::Missing,
+            Some(value) => Self::Present(value.clone()),
+        }
+    }
+}
+
+// Decode before Value/Map can discard duplicate keys, including nested envelopes.
+struct StrictReportJson(Value);
+impl<'de> Deserialize<'de> for StrictReportJson {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = StrictReportJson;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("JSON without duplicate object keys")
+            }
+            fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(StrictReportJson(v.into()))
+            }
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(StrictReportJson(v.into()))
+            }
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(StrictReportJson(v.into()))
+            }
+            fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Self::Value, E> {
+                Ok(StrictReportJson(v.into()))
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(StrictReportJson(v.into()))
+            }
+            fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(StrictReportJson(v.into()))
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                Ok(StrictReportJson(Value::Null))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut values = Vec::new();
+                while let Some(StrictReportJson(value)) = seq.next_element()? {
+                    values.push(value);
+                }
+                Ok(StrictReportJson(Value::Array(values)))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut input: A,
+            ) -> Result<Self::Value, A::Error> {
+                use serde::de::Error;
+                let mut values = Map::new();
+                while let Some(key) = input.next_key::<String>()? {
+                    if values.contains_key(&key) {
+                        return Err(A::Error::custom(format!(
+                            "Duplicate merge report key: {key}"
+                        )));
+                    }
+                    let StrictReportJson(value) = input.next_value()?;
+                    values.insert(key, value);
+                }
+                Ok(StrictReportJson(Value::Object(values)))
+            }
+        }
+        d.deserialize_any(Visitor)
+    }
+}
+
+// Keep the public Option<Value> API; never guess what legacy null meant.
+macro_rules! report_record_serde {
+    ($record:ident, [$($plain:ident : $plain_type:ty),*], [$($value:ident),+]) => {
+        impl Serialize for $record {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeMap;
+                let mut map = serializer.serialize_map(None)?;
+                map.serialize_entry("schema_version", &1u32)?;
+                $(map.serialize_entry(stringify!($plain), &self.$plain)?;)*
+                $(map.serialize_entry(stringify!($value), &ReportValue::from(&self.$value))?;)+
+                map.end()
+            }
+        }
+        impl<'de> Deserialize<'de> for $record {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                use serde::de::Error;
+                let StrictReportJson(raw) = StrictReportJson::deserialize(deserializer)?;
+                let Value::Object(mut map) = raw else { return Err(D::Error::custom("Expected merge report object")); };
+                let versioned = match map.remove("schema_version") {
+                    None => false,
+                    Some(Value::Number(n)) if n.as_u64() == Some(1) => true,
+                    Some(_) => return Err(D::Error::custom("Unsupported merge report schema_version")),
+                };
+                $(let $plain: $plain_type = serde_json::from_value(map.remove(stringify!($plain))
+                    .ok_or_else(|| D::Error::missing_field(stringify!($plain)))?)
+                    .map_err(D::Error::custom)?;)*
+                $(let raw = map.remove(stringify!($value))
+                    .ok_or_else(|| D::Error::missing_field(stringify!($value)))?;
+                let $value = if versioned {
+                    match serde_json::from_value::<ReportValue>(raw).map_err(D::Error::custom)? {
+                        ReportValue::Missing => None,
+                        ReportValue::Present(value) => Some(value),
+                    }
+                } else if raw.is_null() {
+                    return Err(D::Error::custom(concat!(
+                        "Ambiguous legacy merge report field '", stringify!($value),
+                        "': null may mean missing or explicit null; prepare a new report from original documents"
+                    )));
+                } else {
+                    Some(raw)
+                };)+
+                Ok(Self { $($plain,)* $($value,)+ })
+            }
+        }
+    };
+}
+report_record_serde!(DocumentChange, [path: String, kind: String], [before, after]);
+report_record_serde!(MergeConflict, [path: String], [base, ours, theirs]);
+
 pub enum ConflictChoice {
     Base,
     Ours,
