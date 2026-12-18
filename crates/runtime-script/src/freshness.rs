@@ -1404,7 +1404,10 @@ pub(crate) fn seal_from_build(
         };
         let expected_source = match name {
             "main.rs" => Some(crate::worker_source(prepared.kind)),
-            "user_program.rs" => Some(crate::user_module_source(&prepared.source, prepared.kind)),
+            "user_program.rs" => Some(crate::diagnostic_user_module_source(
+                &prepared.source,
+                prepared.kind,
+            )),
             "build.rs" => Some(crate::cargo_build::build_script(
                 &prepared.context.tool.native_host,
             )),
@@ -2140,6 +2143,56 @@ mod tests {
             .set_times(fs::FileTimes::new().set_modified(modified))
             .unwrap();
         assert_ne!(ui.sdk_key, prepared(&f, None).sdk_key);
+    }
+    #[test]
+    fn seal_accepts_canonical_diagnostic_inputs_and_rejects_replacement() {
+        crate::requires_offline_sdk!();
+        let f = fixture();
+        let source = "// module-engine-state: {\"schema\":\"worker.probe.v1\",\"initial\":{\"ticks\":0}}\nfn update(_: &mut ScriptContext) { std::thread::sleep(std::time::Duration::from_millis(80)); }";
+        let prepared = prepare(
+            &f.context,
+            source,
+            ScriptKind::Update,
+            None,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let mut build = facts(&f, None);
+        let canonical =
+            crate::diagnostic_user_module_source(source, ScriptKind::Update).into_bytes();
+        let entry = build
+            .generated_inputs
+            .iter_mut()
+            .find(|(p, _)| p.file_name() == Some(OsStr::new("user_program.rs")))
+            .unwrap();
+        let path = entry.0.clone();
+        entry.1 = canonical.clone();
+        write(&path, &canonical);
+        assert!(matches!(
+            seal_from_build(&prepared, &build, &AtomicBool::new(false)).unwrap(),
+            SealOutcome::Cacheable(_)
+        ));
+        // The real file must still match the bytes captured before Cargo ran.
+        write(&path, b"// unrelated replacement");
+        assert!(matches!(
+            seal_from_build(&prepared, &build, &AtomicBool::new(false)).unwrap(),
+            SealOutcome::ChangedDuringBuild
+        ));
+        // Substituting the old uninstrumented output, even consistently on disk and
+        // in the captured facts, is not the canonical compiler input for this source.
+        let plain = crate::user_module_source(source, ScriptKind::Update).into_bytes();
+        assert_ne!(plain, canonical);
+        write(&path, &plain);
+        build
+            .generated_inputs
+            .iter_mut()
+            .find(|(p, _)| *p == path)
+            .unwrap()
+            .1 = plain;
+        assert!(matches!(
+            seal_from_build(&prepared, &build, &AtomicBool::new(false)).unwrap(),
+            SealOutcome::ChangedDuringBuild
+        ));
     }
     #[test]
     fn seal_discovers_includes_before_reuse_and_detects_during_build_changes() {
