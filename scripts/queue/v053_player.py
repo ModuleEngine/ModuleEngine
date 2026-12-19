@@ -4,12 +4,12 @@ Run in the one Pueue gpu slot. No system input, sound settings, consent override
 performance acceptance, source heuristics or modification of personal projects.
 """
 import copy
+import argparse
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 
 from v050_practical import _captured, digest, read, require, run, write
 from v051_usage import index_fixture
@@ -111,6 +111,10 @@ def native(package, output, replay, audio, env):
     local.pop("MODULE_ENGINE_RESOURCE_ROOT", None)
     run([package / "Player.exe", "--benchmark-preset", output, "--state-root", output / "profile"],
         package, local, output / "player.log", 150)
+    return native_report(package, output, replay, audio)
+
+
+def native_report(package, output, replay, audio):
     report = read(output / "native-frame-report.json")
     require(report["complete"] and report["measurement_valid"] and report["error_frames"] == 0
             and report["last_error"] is None, "Native Player run incomplete or invalid")
@@ -133,9 +137,73 @@ def native(package, output, replay, audio, env):
             "scope": "Service/runtime execution evidence; no performance target or manual UX acceptance"}
 
 
+
+def check_settings(report, document):
+    # The shared snapshot includes Engine render variants even without Custom UI.
+    # Check the real exposure, not an empty snapshot or labels guessed as audio.
+    groups = document["engine"]["exposure"]["variants"]
+    def graph_nodes(graph):
+        for node in graph["nodes"]:
+            yield node["id"]
+            if node.get("subgraph"):
+                yield from graph_nodes(node["subgraph"])
+    nodes = set(graph_nodes(document["root"]))
+    require(report["package_files_unchanged"] and not report["source_compilation"]
+            and report["before"] == report["after"] and set(report["before"]) == set(groups),
+            "Settings differ from the actual Engine exposure")
+    for setting, group in groups.items():
+        observed = report["before"][setting]
+        expected = [{"id": key, "label": option["label"]} for key, option in sorted(group["options"].items())]
+        require(observed["label"] == group["label"] and observed["options"] == expected
+                and observed["selected"] == document["project"]["variants"].get(setting, group["default"]),
+                "Render settings/active selection changed: " + setting)
+        for option in group["options"].values():
+            for command in option["commands"]:
+                require(len(command) == 1 and next(iter(command)) in ("SetEnabled", "SetParameter", "SetResource")
+                        and next(iter(command.values()))["pass"] in nodes,
+                        "Fixture settings must control an actual render pass")
+    require(report["menu_before"] == report["menu_after"]
+            and all(not panels for panels in report["menu_before"].values()),
+            "Stock controller unexpectedly exposes an operative Custom control")
+
+
+def settings_negative_controls(report, document):
+    check_settings(report, document)
+    setting = copy.deepcopy(report)
+    setting["before"]["audio.volume"] = {"label": "Volume", "selected": "on"}
+    setting["after"] = copy.deepcopy(setting["before"])
+    menu = copy.deepcopy(report)
+    menu["menu_before"]["game-controller"] = [{"items": [{"setting": "audio.volume"}]}]
+    menu["menu_after"] = copy.deepcopy(menu["menu_before"])
+    for bad in (setting, menu):
+        try:
+            check_settings(bad, document)
+        except RuntimeError:
+            continue
+        raise RuntimeError("Settings/audio negative control was accepted")
+    return {"extra_audio_setting_rejected": True, "audio_menu_rejected": True}
+
+
+def check_team_audio(team, evidence, source):
+    document = read(team / "project.json")
+    requests = evidence["discovery"]["requests"]
+    require(not any(r["id"] in ("audio.wav", "audio.playback") for r in requests)
+            and not any(n["module"] == "game.audio" for st in document["game"]["execution"]["stages"] for n in st["nodes"]),
+            "Team still requests audio")
+    require(document["engine"]["exposure"] == source["engine"]["exposure"]
+            and evidence["before"]["document"]["engine"]["exposure"] == document["engine"]["exposure"]
+            and not evidence["before"]["can_author_engine"] and not evidence["after"]["can_author_engine"],
+            "Team render settings or rights changed")
+    require(document["game"]["audio_cues"] == source["game"]["audio_cues"]
+            and document["legacy_archive"] == source["legacy_archive"], "Team authoring archive was lost")
+
+
 def main():
     repo = Path.cwd()
-    artifacts = Path(sys.argv[1]).resolve()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("artifacts", type=Path)
+    args = parser.parse_args()
+    artifacts = args.artifacts.resolve()
     job = artifacts.parents[1].name
     require(job.isdigit(), "Expected queue result ID")
     parent = Path("E:/ModuleEngine-queue/work") / job
@@ -248,6 +316,7 @@ def main():
         require(any(request["id"] == "audio.wav" for request in requests) == (name == "active"),
                 "Live window does not reflect the actual service requests")
         windows.append({"name": name, **row})
+    check_team_audio(team, read(artifacts / "team-window/window.json"), silent_data)
     require(inventory(full) == before, "Window inspection changed authored source files")
     replay = artifacts / "interact-replay.json"
     write(replay, {"version": 1, "entity": 1,
@@ -261,10 +330,8 @@ def main():
         run([package / "Player.exe", "--settings-check", settings, "--state-root", settings / "profile"],
             package, env, logs / (name + "-settings.log"), 180)
         report = read(settings / "settings-report.json")
-        require(report["package_files_unchanged"] and not report["source_compilation"]
-                and report["before"] == report["after"] == {} and report["menu_before"] == report["menu_after"]
-                and all(not panels for panels in report["menu_before"].values()),
-                "Stock controller unexpectedly exposes operative Custom settings/menu")
+        check_settings(report, read(package / "project.json"))
+        settings_negative_controls(report, read(package / "project.json"))
         sealed(package)
     require(inventory(full) == before, "Source data changed during exported Player execution")
     write(artifacts / "receipt.json", {"passed": True, "editor_sha256": digest(editor), "work": str(work),
