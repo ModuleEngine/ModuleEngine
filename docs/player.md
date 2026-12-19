@@ -1,8 +1,8 @@
-<a id="СЃР°РјРѕСЃС‚РѕСЏС‚РµР»СЊРЅР°СЏ-РёРіСЂР°-Рё-РїСЂРѕРІРµСЂРєРё"></a>
+<a id="самостоятельная-игра-и-проверки"></a>
 
 # Standalone Game and Verification
 
-[English](player.md) | [Р СѓСЃСЃРєРёР№](ru/player.md) | [Documentation](README.md)
+[English](player.md) | [Русский](ru/player.md) | [Documentation](README.md)
 
 Project working directory: `E:\ModuleEngine`. The authored example is stored in `game-project-v4.json` after [explicit migration into a copy](engine-profiles.md); the original `game-project.json` and previous `project.json` are preserved separately.
 
@@ -28,7 +28,7 @@ The Bench pairing keeps its historical UI-observed frame interval. The
 additional swapchain intervals end at CPU submission. Offscreen render and
 readback timings are reported by their own routes.
 
-Editor and Player use winit, egui-winit and the Vulkan painter on Windows and Linux. Scene, Game and detached panes use the windowвЂ™s logical device. The graph publishes its RGBA8 output image in shader-read layout. The egui texture descriptor retains that image through the draw. Its fragment shader premultiplies each texel before filtering. Normal presentation requires no CPU pixel transfer or intermediate display copy. A rejected frame preserves the previous texture.
+Editor and Player use winit, egui-winit and the Vulkan painter on Windows and Linux. Scene, Game and detached panes use the window’s logical device. The graph publishes its RGBA8 output image in shader-read layout. The egui texture descriptor retains that image through the draw. Its fragment shader premultiplies each texel before filtering. Normal presentation requires no CPU pixel transfer or intermediate display copy. A rejected frame preserves the previous texture.
 
 The Vulkan device admits two submissions on tier A with timeline support and one on the compatibility path. Player and the Editor Host each track one outstanding frame transaction. Four leased output images bound reuse independently of command slots. Admission returns `Pending(ticket)`. Polling publishes a completed ticket at most once. `Busy` admits no work. Software rendering can return `Ready(Frame)`. The previous image, identity, camera and provenance remain current until completion. A pending slot retains command resources, atlas and pipelines. Explicit CPU rendering and diagnostic captures may wait for readback. A conflicting CPU render is rejected while a native request is pending.
 
@@ -38,7 +38,7 @@ Cancellation discards publication and retains in-flight resources. Dropping a re
 
 New async sources require separately bound checks and an independent conclusion in the [async report](archive/gpu-async-20261018.md); passing individual current gates does not establish no regression or final acceptance. The [historical GPU report](archive/gpu-presentation-20261018.md) retains Windows source15/Linux source11 results and earlier failures, including the cold gate open at that time. The [18 October continuation](archive/p0-continuation-20261018.md) separately records the later normal cold PASS 40.906/39.9128549 s, Windows22/16 and WSL Linux23/16 and scoped native/package/lifecycle checks for its own sources. These snapshots do not verify the new async implementation or certify hardware Linux, real device loss or physical scanout.
 
-<a id="Р·Р°РїСѓСЃРє"></a>
+<a id="запуск"></a>
 
 ## Launch
 
@@ -46,7 +46,7 @@ Game execution runs in a [persistent background GameWorker](game-worker.md). The
 
 ```powershell
 .\outputs\ModuleEngine.exe game-project-v4.json
-# Editor window: select Game / Scene. Engine в†’ Gameplay Systems edits execution.
+# Editor window: select Game / Scene. Engine → Gameplay Systems edits execution.
 .\outputs\ModuleEngine.exe --play game-project-v4.json
 # Game window without editor panels.
 ```
@@ -55,7 +55,7 @@ In the Two Arenas example, WASD moves the player. Left mouse button attacks towa
 
 The first scene contains twenty monsters. Defeat them and enter the green passage at the far side of the arena. The second scene contains the boss; the red area shows attack preparation. Scene objects, components, and behavior parameters are edited as ordinary data.
 
-<a id="РєР°Рє-С‡РёС‚Р°С‚СЊ-СѓРґР°СЂ"></a>
+<a id="как-читать-удар"></a>
 
 ## Reading an Attack
 
@@ -69,7 +69,7 @@ A target must have valid `actor` and `health` components with `current > 0`: an 
 
 Feedback is identical in editor Play and Player. Hit data for sparks and numbers is stored for 0,35 seconds of game time; its time freezes on Pause. Stop, Restart, and scene loading clear this temporary data; combat overlays hide on victory or defeat. The flash changes only the rendering snapshot, preserving object colors and materials. Sectors and trails are drawn over the scene image rather than as weapon animation or depth-aware particles. They help show attack area, direction, and result.
 
-<a id="СЌРєСЃРїРѕСЂС‚"></a>
+<a id="экспорт"></a>
 
 ## Export
 
@@ -133,6 +133,11 @@ Likewise, a WAV referenced by an active component/service or a declared dependen
 remains required content. Restore the request in the source project to export a
 working audio package again; no source or permission is silently changed.
 
+With scheduled owner-proven Custom, only unused declared cue WAVs are candidates
+for removal. All other manifest entries remain, including ordinary project data
+and WAV files that are not declared cues. Dependencies of every retained entry
+also protect cue files, through either asset IDs or relative paths.
+
 Projects without scheduled Custom keep their established resource-closure policy;
 retained scalar preview sources are not game workers. Additional pruning enabled
 by owner proof first validates the original declared file plan, retaining reserved
@@ -141,7 +146,7 @@ scheduled Custom does not start reading unused library files.
 
 The existing Team distribution remains a team editor. The Player game distribution is a separate launch mode and separate export. Full/Team Engine restrictions are preserved; game-system order belongs to Engine, while scenes and permitted game logic belong to Project.
 
-<a id="РІРѕСЃРїСЂРѕРёР·РІРѕРґРёРјР°СЏ-РїСЂРѕРІРµСЂРєР°"></a>
+<a id="воспроизводимая-проверка"></a>
 
 ## Reproducible Verification
 
@@ -152,9 +157,9 @@ The existing Team distribution remains a team editor. The Player game distributi
 
 Checks cover Object/ECS states/events/images, rollback of rejected Custom, death and Restart, transition, and victory. Automatic completion uses a separate saved verification copy with increased player health; enemy behavior, attacks, and transitions run through real systems. It checks the execution route, not the difficulty balance of the shipped game.
 
-The explicit CPU-rendered GameHost diagnostic measurement includes simulation, Rust IPC, collisions, audio, and Vulkan/readback. The run is warmed up, then 120 frames at 1920Г—1080 are measured. The report contains GPU, load, mean, median, p95, and max; window presentation is measured separately. Disabling an inactive audio module excludes loading its sounds, but the authored archive remains.
+The explicit CPU-rendered GameHost diagnostic measurement includes simulation, Rust IPC, collisions, audio, and Vulkan/readback. The run is warmed up, then 120 frames at 1920×1080 are measured. The report contains GPU, load, mean, median, p95, and max; window presentation is measured separately. Disabling an inactive audio module excludes loading its sounds, but the authored archive remains.
 
-<a id="РёР·РјРµРЅРµРЅРёРµ-rust-РІРѕ-РІСЂРµРјСЏ-play"></a>
+<a id="изменение-rust-во-время-play"></a>
 
 ## Changing Rust During Play
 
@@ -162,7 +167,7 @@ In Custom / Rust, select game-controller, edit update, and click **Apply Rust**;
 
 JSON-packet protection and timeouts limit process errors, but the worker has normal user permissions. Use code owned by the project. The contract and examples are described in [Custom state](custom-state.md).
 
-<a id="РёР·РјРµСЂРµРЅРёРµ-РЅР°СЃС‚РѕСЏС‰РµРіРѕ-РѕРєРЅР°-player"></a>
+<a id="измерение-настоящего-окна-player"></a>
 
 ## Measuring the Real Player Window
 
@@ -171,7 +176,7 @@ JSON-packet protection and timeouts limit process errors, but the worker has nor
 .\outputs\my-game\Player.exe --benchmark outputs\my-game-native-window-verification
 ```
 
-The measurement uses the same Player, GPU rendering at 1920Г—1080, direct sampling of the graph image by the native Vulkan painter, game UI, and window loop. It does not increase health or replace scenes or behavior. Input is ordinary, without synthetic completion: twenty enemies continue acting. After 30 warmup UI frames, at least 120 callbacks and 120 distinct completed game frames are collected. The window then closes; the report is saved to `native-frame-report.json`.
+The measurement uses the same Player, GPU rendering at 1920×1080, direct sampling of the graph image by the native Vulkan painter, game UI, and window loop. It does not increase health or replace scenes or behavior. Input is ordinary, without synthetic completion: twenty enemies continue acting. After 30 warmup UI frames, at least 120 callbacks and 120 distinct completed game frames are collected. The window then closes; the report is saved to `native-frame-report.json`.
 
 In report schema 4, callback start-to-start measures the window loop: GPU bridge preparation, egui tessellation, GUI drawing, swap/vsync, and OS scheduling. Simulation, Rust IPC and Vulkan production run on a separate worker. Normal GPU presentation performs no CPU pixel readback/upload; explicit CPU/diagnostic routes retain it. `mean_fps` uses distinct successful presentation identities and their real completion times; `ui_mean_fps` uses window callbacks. Repeating an old image does not increase game FPS. Completion intervals of observed worker frames, intervals of their first UI observation, and snapshot age are recorded separately; frames skipped between observations are not counted as measured. All egui passes are included in UI/HUD costs. Step/render cost fields contain the latest completed values observed on UI frames, so their distributions cannot be treated as an independent sample of worker frames.
 
@@ -201,9 +206,9 @@ paused, rather than being labeled as a high-resolution wait.
 
 The native framework CPU interval measures the previous frame from input processing through egui tessellation. Conversion and enqueue figures cover preparation on the selected presentation route. `window_swapchain` covers CPU time from painting through presentation and counts the window submissions. Consumer GPU completion and physical scanout require separate measurements.
 
-The window requests a client area of 1920Г—1080 physical pixels accounting for DPI. The report contains actual framebuffer and canvas area, game Vulkan renderer GPU and GUI backend, monitor/refresh rate, CPU identifier, models, living-enemy count, and player status/health. If the window manager reduced the window, `physical_resolution_met` shows this; offscreen render size stays 1920Г—1080.
+The window requests a client area of 1920×1080 physical pixels accounting for DPI. The report contains actual framebuffer and canvas area, game Vulkan renderer GPU and GUI backend, monitor/refresh rate, CPU identifier, models, living-enemy count, and player status/health. If the window manager reduced the window, `physical_resolution_met` shows this; offscreen render size stays 1920×1080.
 
-`target_met=true` requires a complete measurement, physical 1920Г—1080, twenty living enemies and Playing in every measured frame, no errors, and mean and p95 for both window and game periods no greater than 16.667 ms. Monitor refresh rate, vsync, and OS scheduling may limit the result even with a fast GameHost. If the stationary player dies, the measurement does not claim to meet the game-load criterion. Closing or hanging the window does not turn into success; a 45-second watchdog saves an incomplete report. Unknown window visibility is marked separately and does not prove actual display on screen.
+`target_met=true` requires a complete measurement, physical 1920×1080, twenty living enemies and Playing in every measured frame, no errors, and mean and p95 for both window and game periods no greater than 16.667 ms. Monitor refresh rate, vsync, and OS scheduling may limit the result even with a fast GameHost. If the stationary player dies, the measurement does not claim to meet the game-load criterion. Closing or hanging the window does not turn into success; a 45-second watchdog saves an incomplete report. Unknown window visibility is marked separately and does not prove actual display on screen.
 
 In Player, focus on Restart or the game viewport does not disable WASD. In the editor, input remains available after clicking the game viewport, and text-editor focus does not move the character. Left mouse button counts as an attack on press, not release.
 
