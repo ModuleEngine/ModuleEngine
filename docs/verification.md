@@ -550,3 +550,9 @@ Full legacy suites without arguments, desktop/performance benchmarks, and real
 Full/Team/Player delivery acceptance were not repeated in this rollout. Linux
 `native`/`package` were not run by the new launcher. Open cold-start/60 FPS and
 hardware Linux goals are not completed by these checks.
+
+## Custom worker latency diagnostics
+
+The lifecycle verification distinguishes the 150 ms Custom exchange deadline from its outer snapshot wait. For the retained-input retry checks only, a latched fault in the expected or a newer epoch returns the original fault and acknowledgement context immediately: further simulation cannot acknowledge the input. A fault from an older epoch does not reject a pending explicit restart. A satisfied predicate still wins, including checks that intentionally expect a fault. This test diagnostic does not alter the worker deadline or establish the cause of an unexpected timeout.
+
+The existing 240 ms fault-latch fixture also checks the immediate diagnostic against a real latched fault: the original error and acknowledgement context survive, and the outer wait is not consumed. The same fixture retains expected-fault and explicit-restart checks. This does not investigate or correct the initial 150 ms timeout.
