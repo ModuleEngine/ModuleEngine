@@ -478,6 +478,32 @@ fn require_native_service_support(features: &BTreeSet<String>) -> Result<(), Str
     }
     Ok(())
 }
+fn owners_prove_asset_free_sources(document: &GraphDocument) -> bool {
+    let owners = module_engine_editor_composition::authoring();
+    document
+        .custom_sources
+        .keys()
+        .all(|source| owners.asset_free_source_owner(document, source).is_some())
+}
+
+fn prepare_player_assets(
+    document: &mut GraphDocument,
+    asset_root: &Path,
+    backend: &Path,
+) -> Result<(), String> {
+    let composition = crate::host::composition_at(backend)?;
+    if let Some(game) = &document.game
+        && !script_ids(game, &composition.modules).is_empty()
+        && owners_prove_asset_free_sources(document)
+    {
+        // This newly permitted reduction must retain the former Custom export
+        // preflight over the entire declared library before dropping any entry.
+        // The existing no-scheduled-Custom path still selects only needed assets.
+        prepare_files(document, game, asset_root, backend)?;
+    }
+    select_player_assets(document, backend)
+}
+
 fn select_player_assets(document: &mut GraphDocument, backend: &Path) -> Result<(), String> {
     let composition = crate::host::composition_at(backend)?;
     let Some(game) = document.game.as_ref() else {
@@ -495,14 +521,12 @@ fn select_player_assets(document: &mut GraphDocument, backend: &Path) -> Result<
     for request in &requests {
         references.extend(request.asset_references.iter().cloned());
     }
-    // Runtime delivery has already retained every executable root/scheduled
-    // source. Only a unique installed owner may prove an exact source asset-free.
-    // One changed or unknown reader preserves the complete declared library.
-    if document.custom_sources.keys().all(|source| {
-        module_engine_editor_composition::authoring()
-            .asset_free_source_owner(document, source)
-            .is_some()
-    }) {
+    // Keep the established no-scheduled-Custom policy. To extend pruning to an
+    // active Custom schedule, every retained source needs a unique owner proof;
+    // an unknown scheduled or retained root source keeps the library intact.
+    if script_ids(game, &composition.modules).is_empty()
+        || owners_prove_asset_free_sources(document)
+    {
         let mut manifest = AssetManifest::from_value(&document.asset_manifest)?;
         let paths = references
             .iter()
@@ -710,7 +734,7 @@ fn export_into_staging(
     destination: &Path,
 ) -> Result<PathBuf, String> {
     let mut prepared = crate::runtime_delivery::prepare(document, backend_root)?;
-    select_player_assets(&mut prepared, backend_root)?;
+    prepare_player_assets(&mut prepared, asset_root, backend_root)?;
     let features = selected_features_at(&prepared, backend_root, Some(asset_root))?;
     require_native_service_support(&features)?;
     let document = &prepared;
@@ -2888,6 +2912,62 @@ mod tests {
             assert_eq!(runtime.module_versions, source.module_versions);
         }
         assert_eq!(serde_json::to_vec(&authored).unwrap(), before);
+    }
+
+    #[test]
+    fn v053_no_scheduled_custom_keeps_the_existing_unused_missing_asset_policy() {
+        let backend = backend_root();
+        let authored = crate::runtime_delivery::tests::software_with_inactive_vulkan();
+        let mut runtime = crate::runtime_delivery::prepare(&authored, &backend).unwrap();
+        let composition = crate::host::composition_at(&backend).unwrap();
+        assert!(script_ids(runtime.game.as_ref().unwrap(), &composition.modules).is_empty());
+        assert!(
+            !runtime.custom_sources.is_empty(),
+            "Retained root scalar is not a game worker"
+        );
+        runtime.asset_manifest = serde_json::json!({"schema_version":1,"assets":{
+            "unused":{"path":"v053-missing-unused.dat","sha256":"0".repeat(64),"dependencies":[]}
+        }});
+        let before = runtime.clone();
+        prepare_player_assets(&mut runtime, &backend, &backend).unwrap();
+        assert!(
+            AssetManifest::from_value(&runtime.asset_manifest)
+                .unwrap()
+                .assets
+                .is_empty()
+        );
+        assert_eq!(runtime.custom_sources, before.custom_sources);
+        assert_eq!(runtime.root, before.root);
+        assert_eq!(runtime.engine_lock, before.engine_lock);
+    }
+
+    #[test]
+    fn v053_owner_proven_pruning_rejects_a_backend_case_alias_before_compilation() {
+        let backend = backend_root();
+        let folder = fixture();
+        let resources = folder.join("resources");
+        let relative = "ASSETS/gpu/FORWARD.hlsl";
+        fs::create_dir_all(resources.join("ASSETS/gpu")).unwrap();
+        fs::write(
+            resources.join(relative),
+            "different selected-project shader",
+        )
+        .unwrap();
+        let mut document = no_resource_document();
+        let mut manifest = AssetManifest::default();
+        manifest.register("conflict", relative, &resources).unwrap();
+        document.asset_manifest = serde_json::to_value(manifest).unwrap();
+        bind_include_source(&mut document, "#include \"forward.hlsl\"\n");
+        let before = serde_json::to_vec(&document).unwrap();
+        let destination = folder.join("player");
+        let error = export(&document, &resources, &backend, &backend, &destination).unwrap_err();
+        assert!(error.contains("collide"), "{error}");
+        assert!(!destination.exists());
+        assert_eq!(serde_json::to_vec(&document).unwrap(), before);
+        assert_eq!(
+            fs::read_to_string(resources.join(relative)).unwrap(),
+            "different selected-project shader"
+        );
     }
 
     #[test]
