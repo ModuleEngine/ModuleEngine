@@ -79,6 +79,13 @@ frames adapt smoothly, using the presentation clock while the scene time is
 stationary. Disabling the node, changing resolution or its input, and rewinding
 time reset its history. The Engine owns this pass's GPU history buffer.
 
+For motion reprojection the shader computes the unjittered pixel center,
+divides it by the image size, doubles the result and subtracts one. The
+projection uses HLSL `precise` to prevent contraction. A DXC test follows the
+operands in SPIR-V and checks `NoContraction` on the division, scale and bias.
+This rule leaves history validation and filtering unchanged. It does not
+guarantee identical output across devices or make a new image a reference.
+
 `gpu.taa` connects after tone mapping and before sRGB encoding. Its `normals`
 and `depth` inputs come from the same stock Forward or G-buffer pass. It
 reprojects a jittered camera sample into the prior frame using camera and
@@ -96,8 +103,23 @@ Resizing, rewinding, switching the input or making a camera cut resets accumulat
 The `temporal_graph` stock graph starts with TAA enabled and FXAA bypassed.
 To select the previous FXAA profile, bypass `gpu.taa` and enable the existing
 `gpu.fxaa` node. FXAA runs on tone-mapped color. Temporal raster samples use
-the ordinary resident geometry path. The integer-aligned resident GPU culling
-path remains available in frames without TAA.
+resident geometry with GPU frustum rejection when the device supports it.
+The culling frustum conservatively contains the subpixel viewport shift and
+indirect draws preserve the original logical object ordinals used for motion.
+Hi-Z still requires integer-aligned samples and remains disabled in TAA frames.
+
+<a id="taa-geometry-identity"></a>
+
+Temporal matching reuses a static mesh content fingerprint only for the same
+retained scene instance and accepted mesh revision. Model-only and material-only
+updates keep that revision; mesh replacement, mesh edits and scene reset advance
+it, including when the vector allocation or public revision is reused. Unretained
+snapshots still hash their vertices and indices. Immutable skin geometry is held
+by a strong reference; its bind geometry and influences have a content fingerprint.
+Every frame still checks the current palette. A changed pose rejects rigid-object
+history rather than applying an incorrect motion transform. This does not add
+per-vertex deformation motion vectors. Bypassing TAA releases its history; a
+rejected graph or submission does not publish candidate history.
 
 <a id="редактирование-в-engine"></a>
 
