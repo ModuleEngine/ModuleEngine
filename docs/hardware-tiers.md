@@ -213,8 +213,26 @@ pool. This preserves flat face normals, published object and triangle IDs,
 and the first surface at equal depth. Custom pass bindings stay compatible.
 
 `hiz_occlusion_culling` also requires a sampled D32 depth attachment.
-The first phase renders a depth-only seed of opaque candidates whose
-padded screen bounds are at least 32 pixels wide and tall. The second phase
+The first phase renders a selected depth-only seed. Eligible candidates must
+have padded screen bounds at least 32 pixels wide and tall. A 16×16 screen
+grid estimates the return on submitting each mesh a second time: it records
+the nearest eligible far bound and distributes each frustum candidate's exact
+index count over its intersected cells. Work counts only when the candidate's
+near bound is strictly behind that far bound. Equal-depth candidates have one
+logical owner per cell, so the same expected saving cannot justify multiple
+seeds. A front candidate seeds depth only when its assigned expected work
+exceeds its own index count. There is no fixed triangle-count cutoff: a complex
+occluder remains eligible when the expected avoided work justifies its price.
+Saturated estimates are ignored. The grid is a bounded benefit heuristic,
+not a visibility test; loose bounds can overestimate overlap and produce no
+actual saving. The object-parallel path pays for two additional compute dispatches, barriers and 3 KiB of
+per-flight tile storage are part of the culling cost. With at most 256 input
+objects, one workgroup prepares object records once and accumulates the same
+tile estimates in 13 KiB of shared storage. Group barriers separate tile
+initialization, nearest depth, credited work and selection. Selection shares
+the dispatch, so this path omits the separate selection dispatch and barrier.
+Larger scenes retain object-parallel
+atomic accumulation. The 256-object boundary bounds the shared object records and tile accumulation; it does not change eligibility, selection or visibility. The second phase
 compares the remaining candidates with a max-depth pyramid of this seed.
 Uncovered samples contribute far depth, odd image edges are included, and
 bounds intersecting the near plane stay candidates. Occlusion requires a
@@ -223,11 +241,61 @@ the current camera and transforms on every frame, so a moved or removed
 occluder cannot leave stale depth behind. When the sampled image or the
 pyramid exceeds the frame's limits, the renderer uses frustum culling alone.
 
+For an already accepted, unchanged resident scene with at most 256 drawables,
+a CPU opportunity check may select Frustum before allocating or recording the
+depth seed. It reuses the bounds packed with immutable meshes; it does not
+walk vertices again. Projected rectangles are indexed by screen tile. If no
+target's four corners can all be covered by closer eligible bounds, no seed,
+depth clear or pyramid work is recorded (`no_projected_occlusion`). This is an
+optimistic opportunity test, not a visibility test: a covered rectangle does
+not establish real occlusion. The result is cached by camera and viewport;
+accepted row changes invalidate it. Cold/full uploads, moved rows, posed or
+skinned layouts, missing bounds and larger scenes retain the existing GPU
+path. The immutable bound cache adds 32 bytes per pooled mesh bound; cache
+misses add CPU preparation work that must be measured alongside GPU savings.
+The `hiz-static-contracts` route checks exact CPU regressions and native
+cold/warm acceptance, camera change and model-edit transitions against Off.
+Those checks do not establish windowed Player throughput.
+
+Eligibility is per drawable: legacy surfaces and double-sided Opaque PBR
+surfaces may seed depth; one-sided PBR, Mask and Blend surfaces never do.
+An excluded surface does not disable eligible walls elsewhere in the frame.
+Excluded drawables can still be conservatively tested against the seed.
+If no eligible drawable exists, the effective path is frustum-only.
+With Blend, opaque passes retain resident culling while transparency keeps
+the existing expanded, depth-sorted stream and its logical material indices.
+Both descriptor sets and uploads remain alive until submission completion.
+Temporal sampling keeps the existing Hi-Z restriction.
+
+`FrameWork.culling_mode` reports the effective path. The diagnostic
+`hiz_fallback_reason` distinguishes explicit disabling, unavailable resident
+inputs, temporal sample alignment, indirect/storage capacity, missing seed
+eligibility, device depth capability and depth-image limits.
+`depth_seed_eligible_objects` counts material eligibility before frustum and
+size selection. `CullingStats.occluders` counts actual seed draws;
+`frustum_candidates - visible` counts occlusion rejections, not frustum rejects.
+Diagnostic `seed_indices` and `visible_indices` are exact 64-bit sums of
+submitted mesh indices in the depth seed and main indirect list. They measure
+submitted geometry, not rasterized triangles or covered pixels. Their atomic
+accumulation is disabled unless culling statistics are requested.
+The `hiz-seed-selection` queue route compares Off, Frustum and Hi-Z on the
+same product executable, then checks an isolated traced executable against
+those inputs, pixels and counts. It includes complex occluders, the hidden
+heavy group, open/interior views, zero-removal controls and a continuously
+updated retained scene with movement and reveal. AO-on and AO-off controls
+are separate; any strict image mismatch remains recorded and unresolved.
+Continuous timing blocks exclude disk, image encoding and hashing; synchronous
+renderer intervals are not windowed Player cadence.
+The `stabilize-hiz` offscreen route compares mixed-material Forward/Deferred
+with culling off and the unchanged expanded reference, including transparent
+ordering, thin/low walls and retained edits. It is a correctness probe and
+does not establish windowed Player throughput or hardware Linux support.
+
 The graphics queue orders both phases with the resident uploads and graph
 draws. Scratch commands and depth belong to each completed producer slot,
 and pending or retired flights keep their pipeline generation alive.
-The count and commands stay on the GPU. The optional diagnostic reads three
-32-bit counters after completion without waiting on the render thread.
+The count and commands stay on the GPU. The optional diagnostic reads three draw counts and two
+64-bit index sums after completion without waiting on the render thread.
 Source-free Player exports include the internal SPIR-V variants.
 See the [reference and native S3 checks](bench.md#r24-culling-checks)
 and Khronos [indexed indirect count requirements](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDrawIndexedIndirectCount.html).

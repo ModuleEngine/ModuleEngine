@@ -130,6 +130,12 @@ pub(crate) const LIGHT_GRID: Shader<'static> = Shader::compute(
 
 pub(crate) const CLASSIFY: Shader<'static> =
     Shader::compute(Source::SceneCulling.text(), "classify");
+pub(crate) const ESTIMATE_SEEDS: Shader<'static> =
+    Shader::compute(Source::SceneCulling.text(), "estimateSeeds");
+pub(crate) const GATHER_SEEDS: Shader<'static> =
+    Shader::compute(Source::SceneCulling.text(), "gatherSeeds");
+pub(crate) const SELECT_SEEDS: Shader<'static> =
+    Shader::compute(Source::SceneCulling.text(), "selectSeeds");
 pub(crate) const SCAN: Shader<'static> = Shader::compute(Source::SceneCulling.text(), "scanGroups");
 pub(crate) const COMPACT: Shader<'static> = Shader::compute(Source::SceneCulling.text(), "compact");
 pub(crate) const OCCLUSION: Shader<'static> =
@@ -138,8 +144,11 @@ pub(crate) const REDUCE_DEPTH: Shader<'static> = Shader::compute(Source::HiZ.tex
 pub(crate) const REDUCE_MIP: Shader<'static> = Shader::compute(Source::HiZ.text(), "reduceMip");
 pub(crate) const SEED_DEPTH: Shader<'static> =
     Shader::vertex(Source::ResidentScene.text(), "depthVS");
-pub(crate) const CULLING: [Shader<'static>; 7] = [
+pub(crate) const CULLING: [Shader<'static>; 10] = [
     CLASSIFY,
+    ESTIMATE_SEEDS,
+    GATHER_SEEDS,
+    SELECT_SEEDS,
     SCAN,
     COMPACT,
     OCCLUSION,

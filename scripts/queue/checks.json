@@ -242,6 +242,12 @@
     "timeout_seconds": 60,
     "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "{tools}/probe.ps1"]]
   },
+  "stabilize-hiz": {
+    "group": "gpu",
+    "timeout_seconds": 3600,
+    "render": "offscreen",
+    "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/stabilize-hiz.ps1", "-Artifacts", "{artifacts}"]]
+  },
   "docs-navigation": {
     "group": "light",
     "timeout_seconds": 300,
@@ -1070,6 +1076,61 @@
         "scripts/queue/taa_pair.py",
         "{artifacts}/taa-pairs",
         "{tools}/../../../.."
+      ]
+    ]
+  },
+  "hiz-seed-selection": {
+    "group": "gpu",
+    "timeout_seconds": 10800,
+    "render": "offscreen",
+    "artifacts": [
+      "summary.json",
+      "binding.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/hiz_seed_selection.py",
+        "{artifacts}"
+      ]
+    ]
+  },
+  "hiz-seed-cost-pilot": {
+    "group": "gpu",
+    "timeout_seconds": 3600,
+    "render": "offscreen",
+    "artifacts": [
+      "summary.json",
+      "binding.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/hiz_seed_selection.py",
+        "{artifacts}",
+        "--pilot"
+      ]
+    ]
+  },
+  "hiz-static-contracts": {
+    "group": "gpu",
+    "timeout_seconds": 3600,
+    "render": "offscreen",
+    "artifacts": [
+      "protocol.json",
+      "gpu.log"
+    ],
+    "steps": [
+      [
+        "pwsh",
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        "scripts/queue/hiz-static-contracts.ps1",
+        "-Artifacts",
+        "{artifacts}"
       ]
     ]
   }

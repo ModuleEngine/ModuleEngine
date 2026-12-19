@@ -252,6 +252,8 @@ struct MeshPool {
     vertex_count: usize,
     index_count: usize,
     bounds_count: usize,
+    // CPU copy of bounds already computed for immutable mesh uploads.
+    immutable_bounds: Vec<[u32; 8]>,
     corner_count: usize,
 }
 
@@ -260,6 +262,8 @@ impl MeshPool {
         self.vertex_count += persistent.vertices;
         self.index_count += persistent.indices;
         self.bounds_count += persistent.bounds;
+        self.immutable_bounds
+            .extend_from_slice(&upload.bounds[..persistent.bounds]);
         self.corner_count += upload.corners.len();
         for (key, entries) in upload.meshes {
             self.meshes.entry(key).or_default().extend(entries);
@@ -528,6 +532,15 @@ fn model(row: &mut Instance, item: &RenderItem) {
     }
 }
 
+/// The position-only, uncullled depth seed cannot reproduce alpha rejection or
+/// material back-face rejection. Excluding one item must not disable other seeds.
+pub(super) fn depth_seed_eligible(item: &RenderItem) -> bool {
+    item.material
+        .pbr
+        .as_ref()
+        .is_none_or(|surface| surface.alpha_mode == AlphaMode::Opaque && surface.double_sided)
+}
+
 // Stable within an accepted object group. R1.6 replacements preserve the
 // published order of primitives even when their number changes.
 type Drawable = (u64, usize);
@@ -709,6 +722,7 @@ pub(super) struct GpuScene {
     posed_layouts: Option<Vec<PosedLayout>>,
     buffers: Option<Buffers>,
     rows: Rows,
+    static_seed_cache: Option<([u32; 18], bool)>,
     materials: Option<Arc<MaterialSet>>,
     scene: Option<u64>,
 }
@@ -962,6 +976,7 @@ impl GpuScene {
             row[12] = (triangle_origin + 1).wrapping_sub(mesh.first / 3);
             row[13] = slot as u32;
             row[14] = mesh.bounds;
+            row[15] = u32::from(depth_seed_eligible(item));
             rows.triangles += mesh.count as usize / 3;
             rows.instances[slot] = row;
             rows.colors[slot] = std::array::from_fn(|c| {
@@ -1214,6 +1229,9 @@ impl GpuScene {
     }
 
     pub(super) fn commit(&mut self, next: SceneUpload, source: &mut ResidentScene) {
+        if !matches!(&next.rows, RowsUpdate::None) {
+            self.static_seed_cache = None;
+        }
         match next.rows {
             RowsUpdate::Full(rows) => {
                 self.rows = *rows;
@@ -1237,6 +1255,45 @@ impl GpuScene {
         self.materials = Some(next.materials);
         self.scene = Some(source.id);
         source.accepted();
+    }
+
+    // Reuse only committed immutable bounds, never speculative or posed data.
+    pub(super) fn static_seed_opportunity(
+        &mut self,
+        next: &SceneUpload,
+        camera: [f32; 32],
+        size: [u32; 2],
+    ) -> Option<bool> {
+        if !matches!(&next.rows, RowsUpdate::None)
+            || self.skin_layout.is_some()
+            || self.posed_layouts.is_some()
+            || next.skin_layout.is_some()
+            || next.posed_layouts.is_some()
+            || self.rows.order.len() > super::culling::STATIC_SEED_LIMIT
+        {
+            return None;
+        }
+        let mut key = [0; 18];
+        key[..16].copy_from_slice(&camera.first_chunk::<16>().unwrap().map(f32::to_bits));
+        key[16..].copy_from_slice(&size);
+        if let Some((before, value)) = self.static_seed_cache
+            && before == key
+        {
+            return Some(value);
+        }
+        let objects = self
+            .rows
+            .order
+            .iter()
+            .map(|&slot| {
+                let instance = *self.rows.instances.get(slot)?;
+                let bounds = *self.pool.immutable_bounds.get(instance[14] as usize)?;
+                Some(super::culling::StaticBounds { instance, bounds })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let value = super::culling::static_seed_opportunity(&objects, camera, size);
+        self.static_seed_cache = Some((key, value));
+        Some(value)
     }
 
     pub(super) fn prior_buffers(&self) -> Option<Buffers> {
@@ -1427,6 +1484,122 @@ mod tests {
         assert_eq!(work.scene_draw_calls, objects);
         assert_eq!(fallback.rgba, culled.rgba);
         assert_eq!(fallback.stats, culled.stats);
+        // The queue requires this positive receipt: an unsupported GPU may
+        // still return above for ordinary CI, but has not exercised this body.
+        eprintln!("\nMODULEENGINE_NATIVE_BODY_OK gpu_culling_zero_visible_and_indirect_limit");
+    }
+
+    #[test]
+    fn static_seed_gate_skips_depth_only_after_acceptance_and_rechecks_changes() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        use module_engine_core::{Material, Mesh, RenderItem, SceneSnapshot, identity_matrix};
+        let mut renderer = VulkanRenderer::new().unwrap();
+        if !renderer.capabilities().hiz_occlusion_culling {
+            eprintln!("MODULEENGINE_TEST_SKIP static seed gate requires Hi-Z capability");
+            return;
+        }
+        renderer.set_culling_stats(true);
+        renderer.set_scene_culling(crate::SceneCulling::HiZ);
+        let items = [-5., 0., 5.]
+            .into_iter()
+            .enumerate()
+            .map(|(i, x)| {
+                let mut model = identity_matrix();
+                model[0][3] = x;
+                RenderItem {
+                    id: i as u64 + 1,
+                    mesh: Mesh::cube(),
+                    model,
+                    color: [160, 150, 140, 255],
+                    material: Material::default(),
+                }
+            })
+            .collect();
+        let mut source = ResidentScene::default();
+        source
+            .apply(SceneUpdate::Reset {
+                revision: 0,
+                snapshot: SceneSnapshot {
+                    items,
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let mut graph = default_graph(RenderPath::Forward);
+        assert!(crate::remove_pass_with_bypass(&mut graph, "ao").is_some());
+        assert!(crate::remove_pass_with_bypass(&mut graph, "aa").is_some());
+        let mut camera = Camera {
+            yaw: 0.,
+            pitch: 0.,
+            distance: 25.,
+            target: [0.; 3],
+        };
+        let draw = |r: &mut VulkanRenderer, s: &mut ResidentScene, c: Camera| {
+            r.render_scene(
+                super::super::SceneInput::Retained(s),
+                c,
+                640,
+                480,
+                &graph,
+                &BTreeMap::new(),
+                &RenderOverrides::default(),
+            )
+            .unwrap()
+        };
+        let cold = draw(&mut renderer, &mut source, camera);
+        assert_eq!(
+            renderer.last_frame_work().unwrap().culling_mode,
+            Some(crate::SceneCulling::HiZ)
+        );
+        let warm = draw(&mut renderer, &mut source, camera);
+        let work = renderer.last_frame_work().unwrap();
+        assert_eq!(work.culling_mode, Some(crate::SceneCulling::Frustum));
+        assert_eq!(work.hiz_fallback_reason, Some("no_projected_occlusion"));
+        assert_eq!(work.occluder_draw_calls, 0);
+        assert_eq!(cold.rgba, warm.rgba);
+        renderer.set_scene_culling(crate::SceneCulling::Off);
+        let reference = draw(&mut renderer, &mut source, camera);
+        assert_eq!(reference.rgba, warm.rgba);
+        renderer.set_scene_culling(crate::SceneCulling::HiZ);
+        camera.yaw = 0.05;
+        let turned = draw(&mut renderer, &mut source, camera);
+        renderer.set_scene_culling(crate::SceneCulling::Off);
+        assert_eq!(turned.rgba, draw(&mut renderer, &mut source, camera).rgba);
+        let mut changed = source.snapshot().unwrap().items[0].clone();
+        changed.model[0][3] += 0.2;
+        source
+            .apply(SceneUpdate::Delta {
+                base: 0,
+                revision: 1,
+                time: 0.,
+                lights: &[],
+                environment: None,
+                changes: &[SceneChange {
+                    id: changed.id,
+                    kind: SceneChangeKind::Edited {
+                        moved: true,
+                        mesh_changed: false,
+                        material_changed: false,
+                    },
+                    items: std::slice::from_ref(&changed),
+                }],
+            })
+            .unwrap();
+        renderer.set_scene_culling(crate::SceneCulling::HiZ);
+        let moved = draw(&mut renderer, &mut source, camera);
+        assert_eq!(
+            renderer.last_frame_work().unwrap().culling_mode,
+            Some(crate::SceneCulling::HiZ)
+        );
+        renderer.set_scene_culling(crate::SceneCulling::Off);
+        assert_eq!(moved.rgba, draw(&mut renderer, &mut source, camera).rgba);
+        renderer.set_scene_culling(crate::SceneCulling::HiZ);
+        draw(&mut renderer, &mut source, camera);
+        assert_eq!(
+            renderer.last_frame_work().unwrap().hiz_fallback_reason,
+            Some("no_projected_occlusion")
+        );
+        eprintln!("\nMODULEENGINE_NATIVE_BODY_OK static_seed_gate_acceptance_and_changes");
     }
 
     #[test]
