@@ -337,6 +337,22 @@ def dispatch_full(root, plan, api, commit, branch, joint_review, output):
     raise Refused('Dispatch outcome unknown; receipt retained, never auto-repeat')
 
 
+def result_output(root,path):
+    path=path.resolve();repo=Path(git(root,'rev-parse','--show-toplevel')).resolve()
+    require(not path.exists(), 'Output already exists; preserve previous receipt')
+    common=Path(git(root,'rev-parse','--git-common-dir'))
+    if not common.is_absolute():common=root/common
+    common=common.resolve()
+    require(path!=common and common not in path.parents,'Output overlaps Git metadata')
+    if repo in path.parents:
+        name=path.relative_to(repo).as_posix()
+        require(name.split('/')[0] in ('work','outputs'),'Output overlaps tracked checkout')
+        tracked=git(root,'ls-files','--cached').splitlines()
+        folded=name.casefold()
+        require(not any(folded==p.casefold() or folded.startswith(p.casefold()+'/') or p.casefold().startswith(folded+'/') for p in tracked),'Output intersects tracked index paths')
+    return path
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parent.parent)
@@ -355,8 +371,10 @@ def main():
             api = Archive(read_json(args.archive)) if args.command == 'replay' else GitHub()
             result = prepare(args.root, spec, api, args.output, args.command == 'replay')
         elif args.command == 'dispatch':
+            args.output=result_output(args.root,args.output)
             result=dispatch_full(args.root,load_plan(args.plan),GitHub(),args.commit,args.branch,read_json(args.joint_review),args.output)
         else:
+            args.output=result_output(args.root,args.output)
             plan = load_plan(args.plan)
             require((plan['mode'] == 'archive-replay') == bool(args.archive), 'Archive and live modes cannot be mixed')
             if args.archive:
