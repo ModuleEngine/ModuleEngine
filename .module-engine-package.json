@@ -16374,7 +16374,7 @@
     "scripts/queue/run.ps1": "5af63187d306f0aab59a27f919b67309a6e60f8a47aa54d529109e56986017e6",
     "scripts/queue/scene_inventory_control.py": "65b4998af8da128f6bcf1a62f8a78fcbf81a8a5188c56a931d8d3d0c45ce43ed",
     "scripts/queue/setup.ps1": "6b60f55feae48432a4b36cc1680dcfa4aab7d021dea3475a3e4693c646f69cfe",
-    "scripts/queue/stabilize-hiz.ps1": "c2cd8cdfcfd425e3dd4d14edd734a869ab4cf79c41875edcebb58f65ce9f7ca3",
+    "scripts/queue/stabilize-hiz.ps1": "13ddd80d9bee6b4e0a56ed6d3b19276201bfb73ced531a77a958201974493227",
     "scripts/queue/stabilize-material-drafts.ps1": "3ba115fcf2b0028114a284061829ed82b6e4b3ba581443f3811cd7b44b4dd729",
     "scripts/queue/stabilize-merge-revision.ps1": "72302bf8408eb216c093e8c3448cd716cdb2d757f853729cf462196b80ea7bed",
     "scripts/queue/stock_controller_inputs_ab.py": "6c8e245e46e501778fcd3ee8e686048232536fd5873223ed7894ffea4b2d2fda",

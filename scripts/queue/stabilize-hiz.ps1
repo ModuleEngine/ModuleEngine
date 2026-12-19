@@ -4,12 +4,20 @@ $ErrorActionPreference = 'Stop'
 $Artifacts = (Resolve-Path -LiteralPath $Artifacts).ProviderPath
 $id = Split-Path -Leaf (Split-Path -Parent $Artifacts)
 if ($id -notmatch '^\d+$') { throw 'Expected a numeric queue result ID.' }
-$root = 'E:/ModuleEngine-queue/work/hiz-materials'
-$own = Join-Path $root $id
-if (Test-Path -LiteralPath $own) { throw 'Owned stage exists; preserve prior evidence and use a new queue ID.' }
+. "$PSScriptRoot/storage.ps1"
+$root = Join-Path 'E:/ModuleEngine-queue/work' $id
+$own = Join-Path $root 'hiz-materials'
+function Assert-NewHiZStagePath([string]$Path) {
+    Assert-QueueStoragePath $Path
+    if (Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue) {
+        throw 'Owned stage exists or is redirected; preserve prior evidence and use a new queue ID.'
+    }
+}
+Assert-NewHiZStagePath $own
 $budget = 8GB
 $reserve = 2GB
 function Assert-StageSpace {
+    Assert-QueueStoragePath $own
     $used = 0L
     if (Test-Path -LiteralPath $own) {
         $used = (Get-ChildItem -LiteralPath $own -File -Recurse | Measure-Object -Property Length -Sum).Sum
