@@ -37,7 +37,7 @@ class BatchTests(unittest.TestCase):
             report=self.file(f'review-{number}.md',b'Independent fixture review, not real project acceptance.\n')
             review=self.file(f'review-{number}.json',dict(head=head,tree=tree,verdict='accepted',open_findings=0,reviewer='reviewer',author='author',source_digest=snapshot['source_digest'],snapshot=snap,report=report))
             log=self.file(f'targeted-{number}.log',b'fixture exact test executed: passed\n')
-            targeted=self.file(f'targeted-{number}.json',dict(head=head,tree=tree,status='passed',failed=0,executed_tests=['exact'],required_tests=['exact'],logs=[log],started='2026-12-18T00:00:00Z',finished='2026-12-18T00:00:05Z',executor_seconds=5))
+            targeted=self.file(f'targeted-{number}.json',dict(head=head,tree=tree,status='passed',clean=True,failed=0,executed_tests=['exact'],required_tests=['exact'],logs=[log],started='2026-12-18T00:00:00Z',finished='2026-12-18T00:00:05Z',executor_seconds=5))
             self.spec['prs'].append(dict(number=number,head=head,review=review,targeted=targeted,individual_ci=number))
             self.data[f'pulls/{number}']=dict(head=dict(sha=head,repo=dict(full_name=batch.REPO)),base=dict(sha=self.base,repo=dict(full_name=batch.REPO)),state='open',draft=False,user=dict(login='author'))
             self.add_run(number,head,{'CI required'})
@@ -70,7 +70,7 @@ class BatchTests(unittest.TestCase):
         plan=self.plan();commit=self.joint(plan);self.add_run(3,commit,batch.FULL_JOBS)
         result=batch.assess(self.root,plan,self.api,3,commit)
         self.assertEqual(result['status'],'archive-reproduced');self.assertFalse(result['current_admission'])
-        self.assertEqual(result['readiness_seconds'],5);self.assertEqual(result['total_executor_seconds'],105)
+        self.assertEqual(result['readiness_seconds'],5);self.assertEqual(result['added_batch_executor_seconds'],105)
         with self.assertRaisesRegex(batch.Refused,'never dispatches'):batch.dispatch_full(self.root,plan,self.api,commit,'unused',{},self.input/'dispatch.json')
 
     def test_live_trusted_plan_preserves_individual_requirements(self):
@@ -113,5 +113,27 @@ class BatchTests(unittest.TestCase):
     def test_controller_cannot_bootstrap_its_own_unmerged_code(self):
         with patch.object(batch,'content',return_value=b'not this trusted controller'):
             with self.assertRaisesRegex(batch.Refused,'trusted main'):batch.live_inputs(self.root,self.spec,self.api,{},False)
+
+    def test_dirty_target_and_inconsistent_review_digest_refused(self):
+        target=self.spec['prs'][0]['targeted'];row=json.loads((self.input/target['path']).read_text());row['clean']=False
+        self.spec['prs'][0]['targeted']=self.file('dirty-target.json',row)
+        with self.assertRaisesRegex(batch.Refused,'dirty'):batch.live_inputs(self.root,self.spec,self.api,{},False)
+
+    def test_full_matrix_missing_job_or_reversed_time_refused(self):
+        plan=self.plan();commit=self.joint(plan);self.add_run(3,commit,batch.FULL_JOBS)
+        removed=self.data['jobs/3'].pop()
+        with self.assertRaisesRegex(batch.Refused,'Missing required'):batch.assess(self.root,plan,self.api,3,commit)
+        self.data['jobs/3'].append(removed);self.data['jobs/3'][0]['completed_at']='2026-12-17T00:00:00Z'
+        with self.assertRaisesRegex(batch.Refused,'Reversed full'):batch.assess(self.root,plan,self.api,3,commit)
+
+    def test_base_drift_during_reconstruction_blocks_plan(self):
+        original=self.api.get;calls=[0]
+        def changed(endpoint):
+            if endpoint=='git/ref/heads/main':
+                calls[0]+=1
+                if calls[0]>2:return {'object':{'sha':'0'*40}}
+            return original(endpoint)
+        with patch.object(self.api,'get',side_effect=changed):
+            with self.assertRaisesRegex(batch.Refused,'drift'):self.plan(False)
 
 if __name__=='__main__':unittest.main()
