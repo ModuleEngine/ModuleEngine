@@ -3228,6 +3228,25 @@ impl VulkanRenderer {
         } else {
             None
         };
+        let seed_opportunity = if self.culling_mode == SceneCulling::HiZ
+            && temporal_frame.is_none()
+            && opaque_depth_seed
+            && self.capabilities.hiz_occlusion_culling
+            && objects <= self.max_indirect_draws as usize
+        {
+            resident
+                .as_ref()
+                .and_then(|next| {
+                    self.gpu_scene.static_seed_opportunity(
+                        next,
+                        geometry::camera_constants(camera, width, height),
+                        [width as u32, height as u32],
+                    )
+                })
+                .unwrap_or(true)
+        } else {
+            true
+        };
         // The resident Hi-Z path assumes integer-aligned viewport samples.
         let mut scene_culling = if temporal_frame.is_none()
             && resident
@@ -3242,6 +3261,7 @@ impl VulkanRenderer {
                 [width as u32, height as u32],
                 objects,
                 opaque_depth_seed,
+                seed_opportunity,
             )?
         } else {
             None

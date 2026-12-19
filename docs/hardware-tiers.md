@@ -241,6 +241,22 @@ the current camera and transforms on every frame, so a moved or removed
 occluder cannot leave stale depth behind. When the sampled image or the
 pyramid exceeds the frame's limits, the renderer uses frustum culling alone.
 
+For an already accepted, unchanged resident scene with at most 256 drawables,
+a CPU opportunity check may select Frustum before allocating or recording the
+depth seed. It reuses the bounds packed with immutable meshes; it does not
+walk vertices again. Projected rectangles are indexed by screen tile. If no
+target's four corners can all be covered by closer eligible bounds, no seed,
+depth clear or pyramid work is recorded (`no_projected_occlusion`). This is an
+optimistic opportunity test, not a visibility test: a covered rectangle does
+not establish real occlusion. The result is cached by camera and viewport;
+accepted row changes invalidate it. Cold/full uploads, moved rows, posed or
+skinned layouts, missing bounds and larger scenes retain the existing GPU
+path. The immutable bound cache adds 32 bytes per pooled mesh bound; cache
+misses add CPU preparation work that must be measured alongside GPU savings.
+The `hiz-static-contracts` route checks exact CPU regressions and native
+cold/warm acceptance, camera change and model-edit transitions against Off.
+Those checks do not establish windowed Player throughput.
+
 Eligibility is per drawable: legacy surfaces and double-sided Opaque PBR
 surfaces may seed depth; one-sided PBR, Mask and Blend surfaces never do.
 An excluded surface does not disable eligible walls elsewhere in the frame.
