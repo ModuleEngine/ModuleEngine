@@ -382,7 +382,8 @@ def main():
             api = Archive(read_json(args.archive)) if args.archive else GitHub()
             dispatch=read_json(args.dispatch) if args.dispatch else None
             result = assess(args.root, plan, api, args.run, args.commit,dispatch.get('joint_review') if dispatch else None,dispatch)
-            args.output.write_bytes(integration.encode(result))
+            with args.output.open('xb') as stream:
+                stream.write(integration.encode(result))
         print(json.dumps(result, indent=2)); return 0
     except (Refused,integration.Refused,KeyError,TypeError,OSError,subprocess.CalledProcessError) as error:
         parser.exit(2, str(error)+'\n')
