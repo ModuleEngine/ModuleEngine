@@ -106,7 +106,7 @@ class BatchTests(unittest.TestCase):
     def test_workflow_change_not_eligible(self):
         self.fixture.checkout_base();self.fixture.write('.github/unsafe.yml',b'name: injected\n');head=self.fixture.commit()
         # Eligibility guard is tested after factual prerequisites to avoid an unsafe bypass.
-        with patch.object(batch,'review_receipt'),patch.object(batch,'targeted_receipt'),patch.object(batch,'successful_run'):
+        with patch.object(batch,'review_receipt'),patch.object(batch,'targeted_receipt'),patch.object(batch,'successful_run',return_value=({'run_attempt':1},[])):
             self.spec['prs'][1]['head']=head;self.data['pulls/2']['head']['sha']=head
             with self.assertRaisesRegex(batch.Refused,'workflow changes'):batch.live_inputs(self.root,self.spec,self.api,{},False)
 
