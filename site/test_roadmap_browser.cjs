@@ -96,11 +96,48 @@ async function verifyCheckpointLabel(browser, url) {
   }
 }
 
+// The full generated pages must use the same version status as the canonical row.
+async function verifyProductVersion(browser, urls) {
+  const en = fs.readFileSync(path.join(root, 'docs/product-roadmap.md'), 'utf8');
+  const status = en.match(/^\| \[0\.5\]\(#compose\) \|[^|]+\|\s*([^|]+)\|/m)?.[1].trim();
+  const expected = { 'In progress': 'cur', 'Done': 'done',
+    "Paused pending the owner's separate approval": 'paused' }[status];
+  assert.ok(expected, `Unknown 0.5 version state: ${status}`);
+  for (const [kind, url] of Object.entries(urls)) {
+    const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 1600, height: 1000 } });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      await page.goto(url);
+      assert.equal(await page.locator('#product-overview details').count(), 2);
+      if (kind === 'graph') {
+        const node = page.locator('.node[data-k="v05"]');
+        assert.match(await node.getAttribute('class'), new RegExp('\\b' + expected + '\\b'));
+        if (expected === 'cur') {
+          assert.equal(await page.locator('#version05 em').textContent(), 'реализация начата');
+          assert.equal(await node.locator('.tag').textContent(), 'В РАБОТЕ');
+        }
+      } else {
+        const chip = page.getByRole('button', { name: /^0\.5: / });
+        assert.match(await chip.getAttribute('class'), new RegExp('\\b' + (expected === 'paused' ? 'next' : expected) + '\\b'));
+        await chip.click();
+        if (expected === 'cur') {
+          assert.match(await page.locator('#panel.open').textContent(), /В РАБОТЕ/);
+        }
+      }
+      assert.deepEqual(errors, [], `JavaScript errors on full ${kind} map`);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
 async function main() {
   const group = fs.mkdtempSync(path.join(os.tmpdir(), 'moduleengine-roadmap-'));
   let browser;
   try {
     browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL });
+    await verifyProductVersion(browser, buildFixture(path.join(group, 'complete'), []));
     const cases = [
       { phases: ['R1'], task: 'R0.1' },
       { phases: ['R0', 'R2', 'R5', 'R7', 'R9', 'R10'], task: 'R1.1' },

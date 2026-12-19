@@ -336,7 +336,7 @@ impl Editor {
             let output = PathBuf::from(std::env::var_os("MODULE_ENGINE_UI_SCREENSHOT_TO").unwrap())
                 .with_extension("json");
             fs::write(output,serde_json::to_vec_pretty(&json!({
-                "schema_version":1,"passed":true,"case":capture.scenario,
+                "schema_version":1,"passed":true,"case":capture.scenario,"process_id":std::process::id(),
                 "scope":"Real native window; production command/guard handlers and controlled picker completions. No OS picker interaction or unfamiliar-user acceptance claimed.",
                 "before":capture.before,"after":after,"guard":self.workflow.guard.is_some(),"report":self.workflow.report,
                 "visible_editors":editors.into_iter().map(|d|d.label).collect::<Vec<_>>(),"discovery":details,

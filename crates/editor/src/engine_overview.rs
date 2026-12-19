@@ -633,6 +633,7 @@ impl Editor {
                 .show(ui, |ui| usage_detail(ui, inventory, record));
         }
         self.usage_audio_cues(ui, record);
+        self.composition_controls(ui, record);
         ui.add_space(12.);
         let (mut actions, notes) = self.overview_actions(record);
         if record.metadata.kind == CapabilityKind::Renderer

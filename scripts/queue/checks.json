@@ -1,4 +1,11 @@
 {
+  "v052-composition": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 10800,
+    "steps": [["python", "-B", "scripts/queue/v052_composition.py", "{artifacts}/v052"]]
+  },
   "v051-usage": {
     "group": "gpu",
     "render": "window",

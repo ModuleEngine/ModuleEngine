@@ -81,6 +81,50 @@ remain visible. A missing declared consumer does not prove that removal is safe.
 This is a direct source relationship map, not a transitive removal validator, runtime
 trace or capability-removal command. Engine changes remain Full-only.
 
+<a id="composition-edit-v052"></a>
+
+## Changing the Engine library (V0.5.2)
+
+In Full with verified sources, select a module contract in **Engine Overview →
+Capabilities**. The **Engine library** section lets you change which modules
+this project's Engine profile offers.
+
+1. Stop Play. Apply or explicitly discard any pending edits, including hidden
+   material drafts.
+2. Choose **Prepare removal** or **Prepare addition**. This leaves the document,
+   files and history unchanged. The editor blocks removal if a scheduled or
+   connected consumer, a declared active dependency or the Engine default
+   schedule needs the module. It also blocks removal when it cannot establish
+   usage. The message identifies the scheduled node and stage where available
+   and lists related service requests from the same callbacks as the usage map.
+3. Choose **Cancel composition** to keep the document unchanged, or **Apply
+   composition** to update the profile and its exact lock in one Undo step.
+   Apply checks Full permissions, source availability, profile, lock, resources
+   and document validity again. Use **Save Project** to write the file.
+
+The prepared change belongs to one document instance, revision and path.
+After an edit, Undo or Save As, prepare it again. Opening another document or
+starting a new preparation clears the old candidate even if the new preparation
+fails. Switching capability cards keeps the actions and any error on the
+original module.
+
+For example, if **ARPG sound events** is in use, select **Audio playback
+service** and choose **Edit service request in Gameplay Systems**. Select the
+audio node, choose **Delete selected node**, then **Apply graph draft**.
+This removes the request and keeps the authored cues. Return to **ARPG sound
+events** in Overview and prepare removal. Undo restores the library first
+and the request in a second step.
+
+Disabling an explicitly enabled feature moves its property values into the
+existing inactive archive. Other JSON fields, cue references, schema and state
+pins and the SDK identity are preserved. To enable an excluded feature through
+Engine Exposure, first add its contract back. Adding a contract leaves it
+inactive and does not recreate a request.
+
+Team retains read-only access to the usage map. Changing the library leaves
+the installed native services, linked code and Cargo features in place.
+Building a minimal Player is outside this operation.
+
 ## Alternatives
 
 Choose **Alternatives** to see replacements for the working configuration.

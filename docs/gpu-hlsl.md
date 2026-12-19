@@ -22,12 +22,35 @@ The renderer executes raster and compute passes on Vulkan. In the editor, DXC co
 | gpu.color_encode | Linear LDR → rgba8unorm/srgb_display. |
 | gpu.custom | Custom raster/compute pass with params.manifest and source_id. |
 
-`gpu.ssao` reconstructs camera-relative world positions from camera-linear depth
+`gpu.ssao` reconstructs camera-relative displacements from camera-linear depth
 and the shared camera basis. A neighbor contributes only above the receiver's
 tangent plane and within the distance falloff; an unobstructed oblique plane
 must not darken itself. The eight screen offsets and strength remain the narrow
 built-in approximation, not a full physical occlusion model. See the
 [plane/halo regression and delivery](archive/release-042-ssao-verification.md).
+
+The shader calculates the displacement between two points directly. For
+the horizontal component, the pixel offset from the optical center includes
+the half-pixel offset and subtracts the camera jitter. The shader multiplies
+that offset by the depth difference, adds the clamped tap displacement in
+pixels times the neighbor depth, and scales the sum by the camera projection.
+The vertical component uses the opposite sign. This avoids subtracting two
+individually rounded world positions. The eight taps, strength, tangent test
+and distance falloff are unchanged. The displacement, accumulation and
+shading use `precise`. A DXC test checks the emitted arithmetic for
+`NoContraction`.
+
+On an RTX 4080 SUPER, the frozen Fox view and two additional 1920×1080 views
+each produced one output hash across two independent runs of 600 dispatches.
+Against the same FP64 model, maximum absolute RGB errors in that order were
+6.4580e-8, 3.7796e-8, 3.0203e-8. For foreground pixels, the 99th percentiles
+of the largest channel error were 2.3041e-8, 2.6791e-9, 2.3017e-9 and the RMS
+errors across all RGB components were 3.6027e-9, 7.5746e-10, 7.1394e-10.
+These errors were smaller than for either observed output of the original
+shader and for the earlier `precise` revision that still subtracted two
+positions. Alpha and background pixels matched the input exactly. These
+observations apply to the tested inputs and device. They do not set a new
+image reference or establish temporal history stability or frame cost.
 
 To use physical camera exposure, connect `gpu.camera_tonemap` between the HDR
 color source and the LDR passes in an Engine render graph. Its settings are
