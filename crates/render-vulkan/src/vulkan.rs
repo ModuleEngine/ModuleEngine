@@ -3219,15 +3219,6 @@ impl VulkanRenderer {
                 )
             })
             .transpose()?;
-        let mut frame_environment = if environment_active {
-            Some(environment_gpu::Frame::prepare(
-                self,
-                reused.as_mut().and_then(|r| r.environment.take()),
-                scene.environment.as_ref().unwrap(),
-            )?)
-        } else {
-            None
-        };
         let seed_opportunity = if self.culling_mode == SceneCulling::HiZ
             && temporal_frame.is_none()
             && opaque_depth_seed
@@ -3247,6 +3238,15 @@ impl VulkanRenderer {
         } else {
             true
         };
+        let mut frame_environment = if environment_active {
+            Some(environment_gpu::Frame::prepare(
+                self,
+                reused.as_mut().and_then(|r| r.environment.take()),
+                scene.environment.as_ref().unwrap(),
+            )?)
+        } else {
+            None
+        };
         // The resident Hi-Z path assumes integer-aligned viewport samples.
         let mut scene_culling = if temporal_frame.is_none()
             && resident
@@ -3258,10 +3258,10 @@ impl VulkanRenderer {
                 reused
                     .as_mut()
                     .and_then(|resources| resources.culling.take()),
+                seed_opportunity,
                 [width as u32, height as u32],
                 objects,
                 opaque_depth_seed,
-                seed_opportunity,
             )?
         } else {
             None
