@@ -25,6 +25,8 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 
 ## Implemented
 
+- **V0.5.2.** Checked Full can prepare and apply changes to the existing Engine module library with named-consumer refusal, explicit request removal, retained inactive values and Undo. Team keeps read-only discovery. See [composition editing](engine-overview.md#composition-edit-v052).
+
 - **Capability usage.** Project Settings provides a read-only map of direct consumers and dependency consequences in Full and Team. It shares the Overview inventory and actual declared service requests. It does not grant Engine editing or remove capabilities. See [usage boundaries](engine-overview.md#capability-usage-v051).
 
 - **Implementation choice.** In checked Full, [Engine Overview](engine-overview.md#alternatives) lists world and renderer options, post-effect package versions, and pose providers for the selected model. The connected world switches in the catalog. Graph and Inspector remain the authoring tools for post effects and pose providers.

@@ -586,6 +586,7 @@ impl Editor {
         self.node_drafts.clear();
         self.game_workbench.discard_inspector_drafts();
         self.overview = Default::default();
+        self.composition_edit = Default::default();
         self.overview_navigation = None;
         self.module_document_instance = next_tool_identity();
         for state in self.module_tool_states.values_mut() {

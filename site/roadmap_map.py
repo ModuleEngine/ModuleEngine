@@ -228,8 +228,30 @@ def source_commit(root: Path) -> str:
     return sha[:7]
 
 
+def version05_status(en: str, ru: str) -> str | None:
+    """Read the milestone state from the bilingual version-route rows."""
+    states = []
+    for source, lang, paused in (
+        (en, "en", "Paused pending the owner's separate approval"),
+        (ru, "ru", "На паузе до отдельного решения владельца о старте"),
+    ):
+        rows = [split_row(line) for line in source.splitlines()
+                if line.startswith("| [0.5](#compose) |")]
+        if not rows:
+            states.append(None)
+            continue
+        if len(rows) != 1 or len(rows[0]) != 3:
+            raise ValueError(f"Malformed {lang} 0.5 version-route row")
+        status = plain(rows[0][-1])
+        states.append("paused" if status == paused else classify(status, lang))
+    if states[0] != states[1]:
+        raise ValueError("The 0.5 version-route status differs between EN and RU")
+    return states[0]
+
+
 def render(template: str, phases: list[Phase], commit: str, generated: str,
-           task_dependencies: dict[str, list[str]] | None = None) -> str:
+           task_dependencies: dict[str, list[str]] | None = None,
+           version05: str | None = None) -> str:
     if template.count(PLACEHOLDER) != 1:
         raise ValueError(f"{TEMPLATE_PATH} must contain {PLACEHOLDER} exactly once")
     data = {
@@ -238,6 +260,7 @@ def render(template: str, phases: list[Phase], commit: str, generated: str,
         "generated": generated,
         "phases": [asdict(p) for p in phases],
         "taskDeps": task_dependencies or {},
+        "version05": version05,
     }
     blob = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     if "/*@ROADMAP_MOVES@*/" in template:
@@ -288,7 +311,8 @@ def build(root: Path) -> tuple[str, list[str], list[str]]:
                 for pid in unplaced(template, en)]
     generated = dt.datetime.now(dt.timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
     world = (root / WORLD_TEMPLATE_PATH).read_text(encoding="utf-8")
-    page = render(template, merge(en, ru), source_commit(root), generated, task_deps(world))
+    page = render(template, merge(en, ru), source_commit(root), generated, task_deps(world),
+                  version05_status(en_text, ru_text))
     return with_product_overview(page, en_text, ru_text), errors, warnings
 
 
@@ -336,7 +360,8 @@ def build_world(root: Path, events_path: Path | None = None, repo: str = "") -> 
                 for pid in unplaced(template, en)]
     generated = dt.datetime.now(dt.timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
     errors = dependency_errors(template, en, ru)
-    page = render(template, merge(en, ru), source_commit(root), generated)
+    page = render(template, merge(en, ru), source_commit(root), generated,
+                  version05=version05_status(en_text, ru_text))
     payload = None
     if events_path is not None:
         payload, event_warnings = roadmap_events.load_events(
