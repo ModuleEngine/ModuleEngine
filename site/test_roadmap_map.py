@@ -169,6 +169,14 @@ class LiveRoadmapTest(unittest.TestCase):
                 self.assertEqual(errors, [])
                 self.assertEqual(page.count(section), 1)
 
+    def test_version05_status_matches_bilingual_route(self):
+        en = "| [0.5](#compose) | Composition | In progress |"
+        ru = "| [0.5](#compose) | Состав | В работе |"
+        self.assertEqual(roadmap_map.version05_status(en, ru), "cur")
+        self.assertIsNone(roadmap_map.version05_status("", ""))
+        with self.assertRaisesRegex(ValueError, "differs"):
+            roadmap_map.version05_status(en, "")
+
     def test_product_overview_escapes_markup_and_requires_both_languages(self):
         source = "<!-- roadmap-overview -->\n" + "- <example>\n" * 4 + "<!-- /roadmap-overview -->"
         rendered = roadmap_map.with_product_overview("<body>", source, source)
@@ -186,7 +194,8 @@ class PageModelTest(unittest.TestCase):
         merged = roadmap_map.merge(roadmap_map.parse(en_text, "en"), roadmap_map.parse(ru_text, "ru"))
         template = (ROOT / roadmap_map.TEMPLATE_PATH).read_text(encoding="utf-8")
         deps = roadmap_map.task_deps(WORLD_TEMPLATE.read_text(encoding="utf-8"))
-        page = roadmap_map.render(template, merged, "test", "now", deps)
+        page = roadmap_map.render(template, merged, "test", "now", deps,
+                                  roadmap_map.version05_status(en_text, ru_text))
         code = page[page.index("// @model-begin"):page.index("// @model-end")]
         script = code + """
 process.stdout.write(JSON.stringify({
@@ -418,7 +427,8 @@ class WorldModelTest(unittest.TestCase):
     def model(self, en_text, ru_text):
         merged = roadmap_map.merge(roadmap_map.parse(en_text, "en"), roadmap_map.parse(ru_text, "ru"))
         template = WORLD_TEMPLATE.read_text(encoding="utf-8")
-        page = roadmap_map.render(template, merged, "test", "now")
+        page = roadmap_map.render(template, merged, "test", "now",
+                                  version05=roadmap_map.version05_status(en_text, ru_text))
         code = page[page.index("// @model-begin"):page.index("// @model-end")]
         script = code + """
 process.stdout.write(JSON.stringify({
@@ -592,6 +602,12 @@ class NextMovePriorityTest(unittest.TestCase):
         self.assert_next_move(spec, "R3.2")
         del spec["R3"]
         self.assert_next_move(spec, "R1.9")
+
+    def test_version05_landmark_matches_accepted_start(self):
+        en = "| [0.5](#compose) | Composition | In progress |\n"
+        ru = "| [0.5](#compose) | Состав | В работе |\n"
+        self.assertEqual(PageModelTest().model(en, ru)["phases"]["v05"]["cls"], "cur")
+        self.assertEqual(WorldModelTest().model(en, ru)["landmarks"]["0.5"], "cur")
 
     def test_only_paused_work_has_no_active_or_next_move(self):
         spec = self.full_track()
