@@ -2626,6 +2626,81 @@ mod tests {
     }
 
     #[test]
+    fn v053_standard_controller_without_audio_request_has_no_audio_assets_or_feature() {
+        let backend = backend_root();
+        let mut authored = crate::game_templates::demo_document();
+        let mut assets = AssetManifest::default();
+        let cue_paths = authored
+            .game
+            .as_ref()
+            .unwrap()
+            .audio_cues
+            .values()
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        assert_eq!(cue_paths.len(), 4, "Use the actual stock audio project");
+        for (index, path) in cue_paths.iter().enumerate() {
+            assets
+                .register(format!("cue-{index}"), path, &backend)
+                .unwrap();
+        }
+        assets
+            .register("model", "assets/models/demo_crystal.glb", &backend)
+            .unwrap();
+        authored.asset_manifest = serde_json::to_value(assets).unwrap();
+        authored.legacy_archive.insert(
+            "v053-opaque".into(),
+            serde_json::json!({"null":null,"values":[{},1.0],"asset":"asset://archived"}),
+        );
+        let game = authored.game.as_mut().unwrap();
+        let removed = game
+            .execution
+            .stages
+            .iter()
+            .flat_map(|stage| &stage.nodes)
+            .filter(|node| node.module == "game.audio")
+            .map(|node| node.id.clone())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(removed.len(), 1);
+        crate::game_ui::remove_execution_nodes(&mut game.execution, &removed);
+        assert_eq!(
+            authored.custom_sources.len(),
+            1,
+            "The unchanged generated controller remains active"
+        );
+        let original = serde_json::to_vec(&authored).unwrap();
+        let mut runtime = crate::runtime_delivery::prepare(&authored, &backend).unwrap();
+        select_player_assets(&mut runtime, &backend).unwrap();
+        let features = selected_features(&runtime, &backend).unwrap();
+        assert!(!features.contains("audio"));
+        assert!(runtime.game.as_ref().unwrap().audio_cues.is_empty());
+        assert_eq!(runtime.legacy_archive, authored.legacy_archive);
+        assert_eq!(serde_json::to_vec(&authored).unwrap(), original);
+        let selected = AssetManifest::from_value(&runtime.asset_manifest).unwrap();
+        let retained_cues = selected
+            .assets
+            .values()
+            .filter(|entry| cue_paths.contains(&entry.path))
+            .map(|entry| entry.path.clone())
+            .collect::<Vec<_>>();
+        println!(
+            "{}",
+            serde_json::json!({"native_features":features,"retained_cues":retained_cues,"custom_sources":runtime.custom_sources.keys().collect::<Vec<_>>() })
+        );
+        assert!(
+            retained_cues.is_empty(),
+            "No audio request and the unchanged asset-free stock controller must not retain its former cues: {retained_cues:?}"
+        );
+        let plan =
+            prepare_files(&runtime, runtime.game.as_ref().unwrap(), &backend, &backend).unwrap();
+        assert!(
+            plan.values()
+                .all(|file| !cue_paths.contains(&file.relative))
+        );
+        assert!(plan.contains_key("assets/models/demo_crystal.glb"));
+    }
+
+    #[test]
     fn generated_player_paths_are_rejected_before_creating_destination() {
         let backend = backend_root();
         for path in [
