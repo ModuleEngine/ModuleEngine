@@ -141,4 +141,88 @@ class BatchTests(unittest.TestCase):
         with self.assertRaises(batch.Refused):batch.result_output(self.root,self.input/'review-1.md')
         self.assertEqual(batch.result_output(self.root,self.root.parent/'fresh.json'),(self.root.parent/'fresh.json').resolve())
 
+class LiveDispatchTests(BatchTests):
+    def live_fixture(self):
+        plan=self.plan(False);commit=self.joint(plan)
+        snapshot={'head':commit,'files':{}}
+        snapshot['source_digest']=review_snapshot.source_digest(snapshot)
+        snap=self.file('joint-snapshot.json',snapshot)
+        report=self.file('joint-review.md',b'Isolated mock review only')
+        review=self.file('joint-review.json',dict(head=commit,tree=plan['tree'],verdict='accepted',open_findings=0,reviewer='reviewer',author='author',source_digest=snapshot['source_digest'],snapshot=snap,report=report))
+        branch='TechArt/batch-verification-MOCKONLY123'
+        self.data['git/ref/heads/'+branch]={'object':{'sha':commit}}
+        self.add_run(3,commit,batch.FULL_JOBS)
+        self.data['actions/runs/3'].update(id=3,head_branch=branch,actor={'login':'operator'},created_at='2099-01-01T00:00:00Z')
+        return plan,commit,branch,review
+
+    real_output = staticmethod(batch.subprocess.check_output)
+
+    def output_mock(self,argv,**kwargs):
+        if argv == ['gh','api','user']:return b'{"login":"operator"}'
+        return self.real_output(argv,**kwargs)
+
+    def dispatch_mock(self,plan,commit,branch,review,action=None):
+        original=self.api.get;posted=[False]
+        def get(endpoint):
+            if endpoint.startswith('actions/workflows/'):
+                return {'workflow_runs':[self.data['actions/runs/3']] if posted[0] else []}
+            return original(endpoint)
+        def post(argv):
+            self.assertIn('POST',argv);posted[0]=True
+            if action:action()
+        with patch.object(self.api,'get',side_effect=get), patch.object(batch.subprocess,'check_output',side_effect=self.output_mock), patch.object(batch.subprocess,'check_call',side_effect=post):
+            return batch.dispatch_full(self.root,plan,self.api,commit,branch,review,self.input/'dispatch.json')
+
+    def test_mock_dispatch_assessment_success_and_provenance(self):
+        plan,commit,branch,review=self.live_fixture()
+        receipt=self.dispatch_mock(plan,commit,branch,review)
+        result=batch.assess(self.root,plan,self.api,3,commit,review,receipt)
+        self.assertTrue(result['current_admission'])
+        for key,value in [('actor','foreign'),('tree','0'*40),('status','dispatch-pending')]:
+            bad=dict(receipt);bad[key]=value
+            with self.assertRaises(batch.Refused):batch.assess(self.root,plan,self.api,3,commit,review,bad)
+        self.data['jobs/3'][0]['conclusion']='failure'
+        with self.assertRaises(batch.Refused):batch.assess(self.root,plan,self.api,3,commit,review,receipt)
+
+    def test_mock_post_dispatch_drift_records_block(self):
+        plan,commit,branch,review=self.live_fixture()
+        def drift():self.data['git/ref/heads/main']['object']['sha']='0'*40
+        with self.assertRaises(batch.Refused):self.dispatch_mock(plan,commit,branch,review,drift)
+        receipt=json.loads((self.input/'dispatch.json').read_text())
+        self.assertEqual(receipt['status'],'blocked-after-dispatch');self.assertEqual(receipt['run_id'],3)
+
+    def test_mock_pre_dispatch_drift_never_posts(self):
+        plan,commit,branch,review=self.live_fixture()
+        self.data['git/ref/heads/'+branch]['object']['sha']='0'*40
+        with patch.object(batch.subprocess,'check_call') as post:
+            with self.assertRaises(batch.Refused):batch.dispatch_full(self.root,plan,self.api,commit,branch,review,self.input/'dispatch.json')
+            post.assert_not_called()
+
+    def test_mock_network_ambiguity_preserves_pending_no_retry(self):
+        plan,commit,branch,review=self.live_fixture()
+        with patch.object(batch.subprocess,'check_output',side_effect=self.output_mock), patch.object(self.api,'get',side_effect=lambda e: {'workflow_runs':[]} if e.startswith('actions/workflows/') else self.data[e]), patch.object(batch.subprocess,'check_call',side_effect=OSError('uncertain network')) as post:
+            with self.assertRaises(OSError):batch.dispatch_full(self.root,plan,self.api,commit,branch,review,self.input/'dispatch.json')
+            self.assertEqual(post.call_count,1)
+            self.assertEqual(json.loads((self.input/'dispatch.json').read_text())['status'],'dispatch-pending')
+            with self.assertRaises(FileExistsError):batch.dispatch_full(self.root,plan,self.api,commit,branch,review,self.input/'dispatch.json')
+            self.assertEqual(post.call_count,1)
+
+    def test_prepare_missing_head_or_index_path_leaves_no_directory(self):
+        for kind in ['head','index']:
+            name='work/kept-'+kind
+            self.fixture.write(name,b'kept')
+            batch.git(self.root,'add',name)
+            if kind=='head':self.fixture.commit()
+            (self.root/name).unlink()
+            with self.assertRaises(batch.Refused):batch.prepare(self.root,self.spec,self.api,self.root/name,True)
+            self.assertFalse((self.root/name).exists())
+
+    def test_verification_helpers_return_to_ordinary_process(self):
+        for name in ['scripts/check_doc_links.py','scripts/third_party_licenses.py']:
+            self.fixture.checkout_base();self.fixture.write(name,b'changed')
+            head=self.fixture.commit()
+            self.spec['prs'][1]['head']=head;self.data['pulls/2']['head']['sha']=head
+            with patch.object(batch,'review_receipt'),patch.object(batch,'targeted_receipt'),patch.object(batch,'successful_run',return_value=({'run_attempt':1},[])):
+                with self.assertRaisesRegex(batch.Refused,'ordinary individual'):batch.live_inputs(self.root,self.spec,self.api,{},False)
+
 if __name__=='__main__':unittest.main()
