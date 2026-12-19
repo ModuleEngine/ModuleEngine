@@ -141,7 +141,6 @@ class BatchTests(unittest.TestCase):
         with self.assertRaises(batch.Refused):batch.result_output(self.root,self.input/'review-1.md')
         self.assertEqual(batch.result_output(self.root,self.root.parent/'fresh.json'),(self.root.parent/'fresh.json').resolve())
 
-class LiveDispatchTests(BatchTests):
     def live_fixture(self):
         plan=self.plan(False);commit=self.joint(plan)
         snapshot={'head':commit,'files':{}}
@@ -176,8 +175,13 @@ class LiveDispatchTests(BatchTests):
     def test_mock_dispatch_assessment_success_and_provenance(self):
         plan,commit,branch,review=self.live_fixture()
         receipt=self.dispatch_mock(plan,commit,branch,review)
+        self.data['actions/runs/3']['created_at']=receipt['requested_at'].split('.')[0]+'Z'
         result=batch.assess(self.root,plan,self.api,3,commit,review,receipt)
         self.assertTrue(result['current_admission'])
+        created=self.data['actions/runs/3']['created_at']
+        self.data['actions/runs/3']['created_at']='2000-01-01T00:00:00Z'
+        with self.assertRaisesRegex(batch.Refused,'provenance'):batch.assess(self.root,plan,self.api,3,commit,review,receipt)
+        self.data['actions/runs/3']['created_at']=created
         for key,value in [('actor','foreign'),('tree','0'*40),('status','dispatch-pending')]:
             bad=dict(receipt);bad[key]=value
             with self.assertRaises(batch.Refused):batch.assess(self.root,plan,self.api,3,commit,review,bad)

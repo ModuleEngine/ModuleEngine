@@ -263,7 +263,7 @@ def assess(root, plan, api, run_id, commit, joint_review=None, dispatch=None):
     run, jobs = successful_run(api, run_id, commit, FULL_JOBS, 'workflow_dispatch')
     if plan['mode'] == 'live':
         require(dispatch is not None and dispatch.get('status')=='dispatched' and dispatch.get('run_id') == run_id and dispatch.get('commit') == commit and dispatch.get('plan_digest') == plan['plan_digest'], 'Missing exact explicit dispatch receipt')
-        require(run.get('actor', {}).get('login') == dispatch.get('actor') and stamp(run['created_at']) >= stamp(dispatch['requested_at']), 'Dispatch actor/time provenance mismatch')
+        require(run.get('actor', {}).get('login') == dispatch.get('actor') and stamp(run['created_at']).replace(microsecond=0) >= stamp(dispatch['requested_at']).replace(microsecond=0), 'Dispatch actor/time provenance mismatch')
         require(dispatch.get('tree') == plan['tree'], 'Dispatch tree provenance mismatch')
         require(run.get('head_branch') == dispatch['branch'] and api.get('git/ref/heads/'+dispatch['branch'])['object']['sha'] == commit, 'Published batch ref drift')
         require(joint_review is not None, 'Joint exact source requires independent review')
