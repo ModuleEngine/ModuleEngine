@@ -1247,10 +1247,10 @@ impl GpuScene {
         let mut key = [0; 18];
         key[..16].copy_from_slice(&camera.first_chunk::<16>().unwrap().map(f32::to_bits));
         key[16..].copy_from_slice(&size);
-        if let Some((before, value)) = self.static_seed_cache {
-            if before == key {
-                return Some(value);
-            }
+        if let Some((before, value)) = self.static_seed_cache
+            && before == key
+        {
+            return Some(value);
         }
         let objects = self
             .rows
