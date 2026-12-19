@@ -524,19 +524,28 @@ fn select_player_assets(document: &mut GraphDocument, backend: &Path) -> Result<
     // Keep the established no-scheduled-Custom policy. To extend pruning to an
     // active Custom schedule, every retained source needs a unique owner proof;
     // an unknown scheduled or retained root source keeps the library intact.
-    if script_ids(game, &composition.modules).is_empty()
-        || owners_prove_asset_free_sources(document)
-    {
+    let no_scheduled_custom = script_ids(game, &composition.modules).is_empty();
+    if no_scheduled_custom || owners_prove_asset_free_sources(document) {
         let mut manifest = AssetManifest::from_value(&document.asset_manifest)?;
         let paths = references
             .iter()
             .map(|r| manifest.resolve_reference(r))
             .collect::<Result<BTreeSet<_>, _>>()?;
+        // Owner evidence only extends removal to unused declared cue WAVs;
+        // unrelated author data remains available even to an asset-free worker.
+        let cue_paths = game
+            .audio_cues
+            .values()
+            .filter_map(|cue| manifest.resolve_reference(cue).ok())
+            .filter(|path| path.to_ascii_lowercase().ends_with(".wav"))
+            .collect::<BTreeSet<_>>();
         let mut retained = manifest
             .assets
             .iter()
             .filter(|(id, entry)| {
-                references.contains(&format!("asset://{id}")) || paths.contains(&entry.path)
+                (!no_scheduled_custom && !cue_paths.contains(&entry.path))
+                    || references.contains(&format!("asset://{id}"))
+                    || paths.contains(&entry.path)
             })
             .map(|(id, _)| id.clone())
             .collect::<BTreeSet<_>>();
@@ -2912,6 +2921,95 @@ mod tests {
             assert_eq!(runtime.module_versions, source.module_versions);
         }
         assert_eq!(serde_json::to_vec(&authored).unwrap(), before);
+    }
+
+    #[test]
+    fn v053_known_custom_keeps_author_data_and_dependencies_with_cue_aliases() {
+        let backend = backend_root();
+        for active in [false, true] {
+            for asset_ids in [false, true] {
+                let folder = fixture();
+                let resources = folder.join("resources");
+                let mut authored = v053_audio_fixture(!active);
+                let mut manifest = AssetManifest::from_value(&authored.asset_manifest).unwrap();
+                for entry in manifest.assets.values() {
+                    let destination = resources.join(&entry.path);
+                    fs::create_dir_all(destination.parent().unwrap()).unwrap();
+                    fs::copy(backend.join(&entry.path), destination).unwrap();
+                }
+                fs::create_dir_all(resources.join("assets/data")).unwrap();
+                fs::write(
+                    resources.join("assets/data/project.txt"),
+                    b"selected project data",
+                )
+                .unwrap();
+                fs::write(
+                    resources.join("assets/data/library.wav"),
+                    b"ordinary authored data, not a cue",
+                )
+                .unwrap();
+                manifest
+                    .register("project-data", "assets/data/project.txt", &resources)
+                    .unwrap();
+                manifest
+                    .register("other-wav", "assets/data/library.wav", &resources)
+                    .unwrap();
+                let required = manifest.assets["cue-0"].path.clone();
+                manifest
+                    .register("cue-alias", &required, &resources)
+                    .unwrap();
+                manifest
+                    .assets
+                    .get_mut("project-data")
+                    .unwrap()
+                    .dependencies
+                    .push("cue-alias".into());
+                if asset_ids {
+                    for cue in authored.game.as_mut().unwrap().audio_cues.values_mut() {
+                        let id = manifest
+                            .assets
+                            .iter()
+                            .find(|(_, entry)| entry.path == *cue)
+                            .unwrap()
+                            .0;
+                        *cue = format!("asset://{id}");
+                    }
+                }
+                authored.asset_manifest = serde_json::to_value(manifest).unwrap();
+                let before = serde_json::to_vec(&authored).unwrap();
+                let mut runtime = crate::runtime_delivery::prepare(&authored, &backend).unwrap();
+                prepare_player_assets(&mut runtime, &resources, &backend).unwrap();
+                let retained = AssetManifest::from_value(&runtime.asset_manifest).unwrap();
+                assert!(retained.assets.contains_key("project-data"));
+                assert!(retained.assets.contains_key("other-wav"));
+                assert!(retained.assets.contains_key("cue-alias"));
+                let plan = prepare_files(
+                    &runtime,
+                    runtime.game.as_ref().unwrap(),
+                    &resources,
+                    &backend,
+                )
+                .unwrap();
+                assert_eq!(
+                    fs::read(&plan["assets/data/project.txt"].source).unwrap(),
+                    b"selected project data"
+                );
+                assert!(plan.contains_key("assets/data/library.wav"));
+                assert!(plan.contains_key(&required));
+                let cue_files = plan
+                    .keys()
+                    .filter(|path| path.starts_with("assets/audio/"))
+                    .count();
+                assert_eq!(cue_files, if active { 4 } else { 1 });
+                assert_eq!(
+                    selected_features(&runtime, &backend)
+                        .unwrap()
+                        .contains("audio"),
+                    active
+                );
+                assert_eq!(serde_json::to_vec(&authored).unwrap(), before);
+            }
+        }
     }
 
     #[test]
