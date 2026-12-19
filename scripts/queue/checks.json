@@ -1055,5 +1055,25 @@
         "--pilot"
       ]
     ]
-  }
+  },
+  "hiz-static-contracts": {
+    "group": "gpu",
+    "timeout_seconds": 3600,
+    "render": "offscreen",
+    "artifacts": [
+        "protocol.json",
+        "gpu.log"
+    ],
+    "steps": [
+        [
+            "pwsh",
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            "scripts/queue/hiz-static-contracts.ps1",
+            "-Artifacts",
+            "{artifacts}"
+        ]
+    ]
+}
 }

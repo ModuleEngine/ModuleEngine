@@ -12,6 +12,7 @@ use std::{ffi::CString, path::Path, sync::Arc};
 const GROUP: u32 = 128;
 const COUNT_BYTES: u64 = 28;
 const SEED_TILE_COUNT: u32 = 16 * 16;
+pub(super) const STATIC_SEED_LIMIT: usize = SEED_TILE_COUNT as usize;
 const SEED_TILE_BYTES: u32 = SEED_TILE_COUNT * 12;
 const MAX_FRUSTUM_GROUPS: u32 = 65_535; // Required Vulkan minimum for X dispatches.
 const STORAGE: vk::DescriptorType = vk::DescriptorType::STORAGE_BUFFER;
@@ -428,6 +429,7 @@ impl Frame {
         size: [u32; 2],
         objects: usize,
         opaque_depth_seed: bool,
+        seed_opportunity: bool,
     ) -> Result<Option<Self>, VulkanError> {
         if renderer.culling_mode == SceneCulling::Off
             || objects == 0
@@ -444,6 +446,8 @@ impl Frame {
             Some("no_eligible_depth_seed")
         } else if !renderer.capabilities.hiz_occlusion_culling {
             Some("device_depth_capability")
+        } else if !seed_opportunity {
+            Some("no_projected_occlusion")
         } else if Scratch::size(objects, true) > renderer.storage_buffer_limit {
             Some("hiz_storage_limit")
         } else {
@@ -1030,5 +1034,192 @@ fn barrier(
             &[],
             &[],
         );
+    }
+}
+// Only accepted, unchanged, unposed resident rows use this CPU opportunity gate.
+// Failure means "draw everything after Frustum", never a visibility rejection.
+pub(super) struct StaticBounds {
+    pub instance: [u32; 16],
+    pub bounds: [u32; 8],
+}
+
+pub(super) fn static_seed_opportunity(
+    objects: &[StaticBounds],
+    camera: [f32; 32],
+    size: [u32; 2],
+) -> bool {
+    if objects.len() > STATIC_SEED_LIMIT
+        || size.contains(&0)
+        || !camera[..16].iter().all(|v| v.is_finite())
+    {
+        return true;
+    }
+    struct Projected {
+        rect: [u32; 4],
+        near: f32,
+        eligible: bool,
+    }
+    let dot = |a: [f32; 3], b: [f32; 3]| a.into_iter().zip(b).map(|(a, b)| a * b).sum::<f32>();
+    let basis: [[f32; 3]; 3] =
+        std::array::from_fn(|i| camera[4 + i * 4..7 + i * 4].try_into().unwrap());
+    let eye: [f32; 3] = camera[..3].try_into().unwrap();
+    let mut projected = Vec::with_capacity(objects.len());
+    for object in objects {
+        let model: [[f32; 4]; 3] = std::array::from_fn(|i| {
+            std::array::from_fn(|j| f32::from_bits(object.instance[i * 4 + j]))
+        });
+        let lo: [f32; 3] = std::array::from_fn(|i| f32::from_bits(object.bounds[i]));
+        let hi: [f32; 3] = std::array::from_fn(|i| f32::from_bits(object.bounds[i + 4]));
+        let center = std::array::from_fn(|i| lo[i] * 0.5 + hi[i] * 0.5);
+        let half = std::array::from_fn(|i| hi[i] * 0.5 - lo[i] * 0.5);
+        let magnitude = std::array::from_fn(|i| lo[i].abs().max(hi[i].abs()));
+        let position = std::array::from_fn(|i| {
+            dot(model[i][..3].try_into().unwrap(), center) + model[i][3] - eye[i]
+        });
+        let radius: [f32; 3] = std::array::from_fn(|i| {
+            let row: [f32; 3] = std::array::from_fn(|j| model[i][j].abs());
+            dot(row, half) + (dot(row, magnitude) + model[i][3].abs() + eye[i].abs()) * 0.000008
+        });
+        let camera_center: [f32; 3] = std::array::from_fn(|i| dot(basis[i], position));
+        let camera_radius: [f32; 3] =
+            std::array::from_fn(|i| dot(basis[i].map(f32::abs), radius) + 0.000008);
+        let low: [f32; 3] = std::array::from_fn(|i| camera_center[i] - camera_radius[i]);
+        let high: [f32; 3] = std::array::from_fn(|i| camera_center[i] + camera_radius[i]);
+        if !low.into_iter().chain(high).all(f32::is_finite) {
+            return true;
+        }
+        let scale = [camera[15] / camera[7], camera[15]];
+        if high[2] < camera[3]
+            || low[2] > camera[11]
+            || (0..2).any(|i| low[i].max(-high[i]) * scale[i] > high[2])
+        {
+            continue;
+        }
+        // Existing GPU rules cannot seed or reject a near-plane intersection.
+        if low[2] <= camera[3] {
+            continue;
+        }
+        let lower = [low[0] * scale[0], -high[1] * scale[1]];
+        let upper = [high[0] * scale[0], -low[1] * scale[1]];
+        let min: [f32; 2] = std::array::from_fn(|i| (lower[i] / low[2]).min(lower[i] / high[2]));
+        let max: [f32; 2] = std::array::from_fn(|i| (upper[i] / low[2]).max(upper[i] / high[2]));
+        if !min.into_iter().chain(max).all(f32::is_finite) {
+            return true;
+        }
+        let mut rect = [0; 4];
+        for i in 0..2 {
+            rect[i] =
+                ((min[i] * 0.5 + 0.5) * size[i] as f32 - 1.).clamp(0., size[i] as f32 - 1.) as u32;
+            rect[i + 2] =
+                ((max[i] * 0.5 + 0.5) * size[i] as f32 + 1.).clamp(0., size[i] as f32 - 1.) as u32;
+        }
+        if rect[2] < rect[0] || rect[3] < rect[1] {
+            return true;
+        }
+        projected.push(Projected {
+            rect,
+            near: low[2],
+            eligible: object.instance[15] != 0
+                && rect[2] - rect[0] >= 31
+                && rect[3] - rect[1] >= 31,
+        });
+    }
+    let tile =
+        |px: u32, axis: usize| ((u64::from(px) * 16 / u64::from(size[axis])) as usize).min(15);
+    let mut donors = [[0u64; 4]; 256];
+    for (index, donor) in projected.iter().enumerate().filter(|(_, p)| p.eligible) {
+        for y in tile(donor.rect[1], 1)..=tile(donor.rect[3], 1) {
+            for x in tile(donor.rect[0], 0)..=tile(donor.rect[2], 0) {
+                donors[y * 16 + x][index / 64] |= 1u64 << (index % 64);
+            }
+        }
+    }
+    for target in &projected {
+        let [l, t, r, b] = target.rect;
+        let covered = [(l, t), (r, t), (l, b), (r, b)].into_iter().all(|(x, y)| {
+            donors[tile(y, 1) * 16 + tile(x, 0)]
+                .iter()
+                .enumerate()
+                .any(|(word, &bits)| {
+                    let mut remaining = bits;
+                    while remaining != 0 {
+                        let bit = remaining.trailing_zeros() as usize;
+                        remaining &= remaining - 1;
+                        let donor = &projected[word * 64 + bit];
+                        let [a, c, e, f] = donor.rect;
+                        if donor.near < target.near && a <= x && x <= e && c <= y && y <= f {
+                            return true;
+                        }
+                    }
+                    false
+                })
+        });
+        if covered {
+            return true;
+        }
+    }
+    false
+}
+#[cfg(test)]
+mod static_seed_tests {
+    use super::{StaticBounds, static_seed_opportunity};
+    fn camera() -> [f32; 32] {
+        let mut c = [0.; 32];
+        c[3] = 0.1;
+        c[4] = 1.;
+        c[7] = 1.;
+        c[9] = 1.;
+        c[11] = 100.;
+        c[14] = 1.;
+        c[15] = 1.;
+        c
+    }
+    fn object(x: f32, z: f32, scale: f32, eligible: bool) -> StaticBounds {
+        let mut instance = [0; 16];
+        for i in 0..3 {
+            instance[i * 4 + i] = scale.to_bits();
+        }
+        instance[3] = x.to_bits();
+        instance[11] = z.to_bits();
+        instance[15] = u32::from(eligible);
+        StaticBounds {
+            instance,
+            bounds: [-1., -1., -1., 0., 1., 1., 1., 0.].map(f32::to_bits),
+        }
+    }
+    #[test]
+    fn static_gate_requires_all_four_corners_and_a_closer_eligible_donor() {
+        assert!(!static_seed_opportunity(
+            &[object(0., 10., 0.5, true)],
+            camera(),
+            [1920, 1080]
+        ));
+        assert!(static_seed_opportunity(
+            &[object(0., 5., 2., true), object(0., 10., 0.5, false)],
+            camera(),
+            [1920, 1080]
+        ));
+        assert!(!static_seed_opportunity(
+            &[object(3., 5., 0.5, true), object(0., 10., 0.5, false)],
+            camera(),
+            [1920, 1080]
+        ));
+        assert!(!static_seed_opportunity(
+            &[object(0., 5., 2., false), object(0., 10., 0.5, false)],
+            camera(),
+            [1920, 1080]
+        ));
+        assert!(static_seed_opportunity(
+            &[object(0., 5., -2., true), object(0., 10., 0.5, false)],
+            camera(),
+            [1920, 1080]
+        ));
+    }
+    #[test]
+    fn invalid_projection_never_proves_that_the_depth_pass_is_useless() {
+        let mut bad = object(0., 10., 0.5, true);
+        bad.instance[0] = f32::NAN.to_bits();
+        assert!(static_seed_opportunity(&[bad], camera(), [1920, 1080]));
+        assert!(static_seed_opportunity(&[], camera(), [0, 1080]));
     }
 }
