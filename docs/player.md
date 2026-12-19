@@ -97,6 +97,43 @@ The build is prepared in its own temporary directory beside the destination. Cop
 
 Game resources are resolved relative to the selected JSON project; GPU sources and HLSL include roots come from the selected backend package, and the Rust/Core SDK from its compile root. A project with its own models in another directory therefore does not borrow same-named resources from the engine directory. Before copying package files, normalized paths, Windows case conflicts, and matching bytes for an asset and GPU file sharing a path are checked. The exporter rejects assets declared at the reserved paths `Player.exe`, `project.json`, `player.json`, `README.txt`, `.spirv`, `.textures` or in a selected Rust worker directory.
 
+<a id="minimal-audio-package"></a>
+
+## A Player without an audio request (V0.5.3)
+
+Player's audio feature follows the actual service requests of the selected game,
+not an installed audio implementation, an inactive module pin or archived cue
+values. After explicitly removing the audio request in a Full project, export
+omits operative cue settings and the playback feature. Loading that package does
+not start an audio service. The authored project, cue files, inactive values and
+exact contract archive remain available in Full; export changes only its runtime
+projection. ARPG has no separate stock volume controls to leave operative. Game
+code owns its own UI; the exporter does not rewrite arbitrary controls.
+
+The package keeps actual component/service asset references and their declared
+transitive dependencies. By default, executable Custom Rust retains the complete
+asset manifest because it can read project files or construct asset IDs at runtime.
+A source-installed authoring owner may prove that a particular exact source does
+not read files, including through the SDK calls it uses. Pruning requires a unique
+owner proof for **every** executable Rust source retained from root and scheduled
+graphs. The project cannot grant itself this proof. There is no Rust parser,
+source-name heuristic or file-extension rule that makes a WAV dispensable.
+
+Two Arenas registers such a proof for the unchanged controller generated for the
+same actual player-role data. Its JSON state/event/input operations and SDK
+SetColor/Sound commands do not read files. Sound events alone do not request a
+playback service; requested services keep their declared assets. Consequently,
+removing only the stock audio node can omit its four unused WAVs while preserving
+the unchanged game controller. Full and Team Player exports use the same rule;
+Team's editing permissions and complete authoring asset library remain unchanged.
+
+A one-byte source change, an unknown additional executable source or ambiguous
+proof ownership retains the declared library conservatively. In that case a
+package can correctly have no audio feature/service and still carry WAV data.
+Likewise, a WAV referenced by an active component/service or a declared dependency
+remains required content. Restore the request in the source project to export a
+working audio package again; no source or permission is silently changed.
+
 The existing Team distribution remains a team editor. The Player game distribution is a separate launch mode and separate export. Full/Team Engine restrictions are preserved; game-system order belongs to Engine, while scenes and permitted game logic belong to Project.
 
 <a id="воспроизводимая-проверка"></a>
