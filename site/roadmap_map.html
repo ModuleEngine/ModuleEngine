@@ -251,7 +251,7 @@
     <div class="vstrip">
       <div class="v d"><i class="dot"></i><b>0.4–0.4.1</b><span>Основа и настройки</span></div>
       <div class="v d"><i class="dot"></i><b>0.4.2</b><span>Кадр и окна · принята 17.11</span></div>
-      <div class="v p"><i class="dot"></i><b>0.5</b><span>Нужный состав</span><em>ожидает отдельного решения о старте</em></div>
+      <div id="version05" class="v p"><i class="dot"></i><b>0.5</b><span>Нужный состав</span><em>ожидает отдельного решения о старте</em></div>
       <div class="v"><i class="dot"></i><b>0.6</b><span>Изоляция игр A и B</span></div>
       <div class="v"><i class="dot"></i><b>0.7</b><span>Свои расширения</span></div>
       <div class="v"><i class="dot"></i><b>0.8</b><span>Восстановить среду</span></div>
@@ -406,7 +406,7 @@
       ttl: 'Первая полезная точка', meta: '≈4,5–7 мес', goal: 'GPU-driven рендер с PBR и тенями: первый момент, когда новое изображение видно в играх. Примерно через 4,5–7 месяцев (R0, R1, R2 и R5).',
       effort: '≈4,5–7 месяцев', deps: ['R5'], unlocks: ['v13'], tasks: [] },
     v05: { id: '0.5', kicker: 'Рубеж версий · на паузе', title: 'Нужный состав', cls: 'paused', tag: 'НА ПАУЗЕ',
-      ttl: 'Нужный состав', meta: 'поставка в main на паузе', goal: 'Добавить, убрать или заменить возможность, понимая последствия. Реализация ждёт завершения R6 и отдельного решения владельца о старте.',
+      ttl: 'Нужный состав', meta: 'поставка в main на паузе', goal: 'Добавить, убрать или заменить возможность, понимая последствия. Реализация требует принятой контрольной точки и решения владельца о старте.',
       effort: '—', deps: ['g05'], unlocks: [], tasks: [] },
     g09: { id: '0.9a', kicker: 'Рубеж версий', title: 'Первый бой G2', cls: 'ver', tag: 'ВЕРСИИ',
       ttl: 'Первый бой G2', meta: 'нужны R6 и R7', goal: 'Физика, звук и скелетная анимация из R6–R7 должны быть готовы до того, как они понадобятся бою G2 и его решениям.',
@@ -421,6 +421,15 @@
   // docs/product-roadmap.md (last table column: Done / In progress / effort = not started).
   // Texts above stay hand-written; only statuses, the "now" strip and node colours are derived.
   const SRC = /*@ROADMAP_DATA@*/null;
+  if (SRC?.version05 === 'cur' || SRC?.version05 === 'done') {
+    const complete = SRC.version05 === 'done';
+    Object.assign(phases.v05, {
+      cls: SRC.version05, tag: complete ? 'ГОТОВО' : 'В РАБОТЕ',
+      kicker: complete ? 'Рубеж версий · готово' : 'Рубеж версий · в работе',
+      meta: complete ? 'принята' : 'реализация начата',
+      goal: 'Добавить, убрать или заменить возможность, понимая последствия. Статус шагов и приёмки указан в дорожной карте.'
+    });
+  }
   // Optional longer wording for the "Сейчас" card, keyed by task id.
   const NOTES = {
     'R0.5': { short: 'гигиена и диагностика', about: 'Тесты без GPU и DXC пропускаются с понятным сообщением, в debug-сборках включены слои валидации Vulkan и отладочные имена, в render-vulkan типизированные ошибки thiserror вместо String. Готово, когда verify проходит на машине без DXC/GPU, а debug-прогон S1 идёт без ошибок валидации.' }
@@ -512,6 +521,11 @@
     return { kind: 'blocked', phase: k, waits: moves.blocked?.waits || [], remaining: open.length };
   })();
   // @model-end
+  if (SRC?.version05 === 'cur' || SRC?.version05 === 'done') {
+    const rail = document.getElementById('version05');
+    rail.className = SRC.version05 === 'done' ? 'v d' : 'v';
+    rail.querySelector('em').textContent = SRC.version05 === 'done' ? 'принята' : 'реализация начата';
+  }
 
   // Layout grid
   const W = 226, H = 104, colX = [24, 304, 584, 864, 1144, 1460], rowY = [80, 214, 348, 482, 616, 750];
@@ -618,7 +632,7 @@
     el('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: 12, class: 'box' }, g);
     el('text', { x: b.x + 16, y: b.y + 34, class: 'id' }, g, p.id);
     const tagY = k === 'g05' ? 86 : 28;
-    el('text', { x: b.x + b.w - 14, y: b.y + tagY, class: 'tag', 'text-anchor': 'end' }, g, p.cls === 'cur' ? '' : p.tag);
+    el('text', { x: b.x + b.w - 14, y: b.y + tagY, class: 'tag', 'text-anchor': 'end' }, g, p.cls === 'cur' && p.tasks.length ? '' : p.tag);
     el('text', { x: b.x + 16, y: b.y + 62, class: 'ttl' }, g, p.ttl);
     el('text', { x: b.x + 16, y: b.y + 86, class: 'meta' }, g, p.meta);
     if (p.cls === 'cur' && p.tasks.length) {
@@ -660,7 +674,7 @@
   // "Now" strip, header pill and footer stamp
   const li = (title, small) => `<li>${esc(title)}${small ? `<small>${esc(small)}</small>` : ''}</li>`;
   const cur = ['cur', 'next', 'paused'].includes(summary.kind) ? summary.item : null;
-  const curLabel = { cur: 'Сейчас', next: 'Следующая задача', paused: 'На паузе', blocked: 'Работа заблокирована', done: 'Трек завершён', empty: 'Нет данных' }[summary.kind];
+  const curLabel = { cur: 'Сейчас', next: 'Доступная задача перестройки', paused: 'На паузе', blocked: 'Работа заблокирована', done: 'Трек завершён', empty: 'Нет данных' }[summary.kind];
   const done = flat.filter(x => x.t[4] === D);
   const doneShown = done.slice(-4);
   $('now-done').innerHTML = li(`${phases.v042.id} — ${phases.v042.title}`, 'Принята владельцем 17.11.2026') +

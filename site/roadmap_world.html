@@ -140,6 +140,12 @@ for (const k of Object.keys(STATIC)) {
   const src = SRC ? SRC.phases.find(p => p.id === STATIC[k].id) : null;
   DATA[k] = { ...STATIC[k], key: k, tasks: src ? src.tasks.map(t => ({ id: t.id, title: t.text, crit: t.criteria || t.acceptance, detail: t.detail || t.text, eff: t.effort, st: ST_OF[t.state], opt: !!t.optional })) : [] };
 }
+if (SRC?.version05 === 'cur' || SRC?.version05 === 'done') {
+  Object.assign(DATA.v05, {
+    cls: SRC.version05, tag: SRC.version05 === 'done' ? 'ГОТОВО' : 'В РАБОТЕ',
+    goal: 'Добавить, убрать или заменить возможность, понимая последствия. Статус шагов и приёмки указан в дорожной карте.'
+  });
+}
 const isDone = k => { const d = DATA[k]; return d.cls === 'done' || (d.tasks.length ? d.tasks.every(t => t.opt || t.st === 'done') : d.cls === 'gate' && d.deps.length > 0 && d.deps.every(isDone)); };
 const W = 480, H = 330;
 const BIO = {
@@ -186,7 +192,7 @@ for (const R of REGS) {
 const vreg = { key: 'V', fant: 'Рубежи и маяки', bio: 'isle', title: 'Контрольные точки и рубежи версий', goal: '', provs: [], landmark: true, deps: [], c: [150, 150] };
 const areg = { key: 'AI', fant: 'Башни Магов', bio: 'cliffs', title: 'ИИ-авторинг (план, не скоро)', goal: '', provs: [], landmark: true, deps: [], c: [100, 60] };
 regs.push(vreg, areg);
-for (const k of Object.keys(LAND)) { const d = DATA[k], reg = k.startsWith('ai') ? areg : vreg; const st = isDone(k) ? 'done' : 'next';
+for (const k of Object.keys(LAND)) { const d = DATA[k], reg = k.startsWith('ai') ? areg : vreg; const st = isDone(k) ? 'done' : d.cls === 'cur' ? 'cur' : 'next';
   const p = { i: provs.length, reg, id: d.id, key: k, title: d.title, crit: d.goal, eff: d.effort, st, x: LAND[k][0], y: LAND[k][1], kind: k.startsWith('ai') ? 'tower' : 'light', d }; provs.push(p); reg.provs.push(p); }
 const taskById = Object.fromEntries(provs.filter(p => p.kind === 'task').map(p => [p.id, p]));
 const towerByTask = Object.fromEntries(areg.provs.flatMap(tower => tower.d.tasks.map(t => [t.id, tower])));
@@ -449,7 +455,7 @@ function selectReg(k) { sel = -1; selReg = k; renderPanel(); redraw(); }
 const taskProvs = provs.filter(p => p.kind === 'task'), total = taskProvs.filter(p => p.st === 'done').length;
 const curIds = moves.current, frontIds = moves.next, wonRegs = regs.filter(r => !r.landmark && regDone(r)).length;
 const pausedId = !curIds.length && !frontIds.length && !moves.blocked ? moves.paused : null;
-document.getElementById('hud').innerHTML = `<span>Захвачено <b>${total}/${taskProvs.length}</b><span class="bar">${taskProvs.map(p => `<i class="${p.st === 'done' ? 'on' : ''}"></i>`).join('')}</span></span><span>${curIds.length ? 'Осада' : pausedId ? 'На паузе' : 'Следующий ход'}: <b>${esc((curIds.length ? curIds : frontIds).join(', ') || pausedId || '—')}</b></span><span>Областей: <b>${wonRegs}/${rk.length}</b></span>`;
+document.getElementById('hud').innerHTML = `<span>Захвачено <b>${total}/${taskProvs.length}</b><span class="bar">${taskProvs.map(p => `<i class="${p.st === 'done' ? 'on' : ''}"></i>`).join('')}</span></span><span>${curIds.length ? 'Осада' : pausedId ? 'На паузе' : 'Доступные ходы перестройки'}: <b>${esc((curIds.length ? curIds : frontIds).join(', ') || pausedId || '—')}</b></span><span>Областей: <b>${wonRegs}/${rk.length}</b></span>`;
 if (SRC) document.getElementById('meta').textContent = `Статусы из ${SRC.source}${SRC.commit ? ' · коммит ' + SRC.commit : ''} · собрано ${SRC.generated}`;
 /* chronicle: the latest GitHub events; all text from the events file is escaped */
 const EVN = { commit: ['⚔', 'Коммит'], pr: ['⛵', 'PR открыт'], merge: ['🏴', 'PR влит'], comment: ['🕊', 'Комментарий'], review: ['📜', 'Ревью'] };
