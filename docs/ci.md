@@ -207,3 +207,5 @@ in GitHub, including fresh dependency restoration on both systems.
 References: [required checks and skipped jobs](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks),
 [minimal permissions and SHA pins](https://docs.github.com/en/actions/reference/security/secure-use),
 [hosted runner images](https://github.com/actions/runner-images).
+
+[Voluntary batch verification](batch-verification.md).
