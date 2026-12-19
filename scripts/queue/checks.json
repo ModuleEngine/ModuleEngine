@@ -1040,5 +1040,56 @@
         "--exports-only"
       ]
     ]
+  },
+  "stabilize-taa-probe": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "render": "offscreen",
+    "artifacts": [
+      "taa/probe.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/taa_probe.py",
+        "{artifacts}/taa"
+      ]
+    ]
+  },
+  "stabilize-taa-contracts": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "render": "offscreen",
+    "artifacts": [
+      "taa-contracts/test-binary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/taa_probe.py",
+        "{artifacts}/taa-contracts",
+        "--contracts"
+      ]
+    ]
+  },
+  "stabilize-taa-pairs": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "render": "offscreen",
+    "artifacts": [
+      "taa-pairs/comparison.json",
+      "taa-pairs/image-parity.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/taa_pair.py",
+        "{artifacts}/taa-pairs",
+        "{tools}/../../../.."
+      ]
+    ]
   }
 }

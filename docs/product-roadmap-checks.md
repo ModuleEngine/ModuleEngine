@@ -54,7 +54,9 @@ No detailed per-scenario owner transcript was recorded. The original card below 
 
 ## 0.5 — configuration author · Full
 
-[Work steps: 0.5](product-roadmap.md#compose)
+[Work steps and status: V0.5.2 and V0.5.3](product-roadmap.md#compose)
+
+The roadmap records implementation status. The result below records the owner check of removal and the minimal package, including “not checked”.
 
 **Do:** Remove audio while an event still refers to it. Then remove the request and try again.
 
