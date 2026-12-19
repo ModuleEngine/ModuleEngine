@@ -426,10 +426,10 @@ impl Frame {
     pub(super) fn prepare(
         renderer: &VulkanRenderer,
         previous: Option<Self>,
+        seed_opportunity: bool,
         size: [u32; 2],
         objects: usize,
         opaque_depth_seed: bool,
-        seed_opportunity: bool,
     ) -> Result<Option<Self>, VulkanError> {
         if renderer.culling_mode == SceneCulling::Off
             || objects == 0
