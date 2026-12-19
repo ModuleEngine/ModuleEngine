@@ -381,6 +381,35 @@ pub(crate) fn value_editor(
 }
 impl Editor {
     pub(super) fn commit_properties(&mut self, mut candidate: GraphDocument, engine: bool) -> bool {
+        // The feature list is built from installed descriptors. Installation
+        // alone must not re-enable a contract excluded from this project's
+        // Engine library. Check only newly enabled features: incomplete graph
+        // drafts and pre-profile documents retain their existing edit route.
+        let newly_enabled = candidate
+            .engine
+            .enabled_modules
+            .difference(&self.document.engine.enabled_modules)
+            .collect::<Vec<_>>();
+        if !newly_enabled.is_empty() && self.document.engine_profile.is_some() {
+            let profile = match module_engine_project::EngineProfile::from_document(&self.document)
+            {
+                Ok(profile) => profile,
+                Err(error) => {
+                    self.status = error;
+                    return false;
+                }
+            };
+            if let Some(module) = newly_enabled
+                .into_iter()
+                .find(|id| !profile.blueprint.available_modules.contains(*id))
+            {
+                self.status = format!(
+                    "Cannot enable module '{module}': selected Engine profile '{}' does not provide it. Add it to the Engine library first.",
+                    profile.identity.id
+                );
+                return false;
+            }
+        }
         if self.runtime.is_some()
             && candidate
                 .properties
