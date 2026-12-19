@@ -4,6 +4,91 @@
 
 The methods and limits below govern their stated checks. Historical series numbers retain their exact source revisions and conditions. Player preset headroom is measured uncapped with actual Immediate presentation. A report-correctness check does not establish a new speed baseline. The [roadmap](product-roadmap.md#map) owns acceptance status.
 
+<a id="future-graphics-acceptance"></a>
+
+## Future graphics image acceptance
+
+This procedure applies to newly specified comparisons. It does not relax existing
+routes, accepted references, historical decisions or performance thresholds.
+
+Before comparing versions, fix the GPU/driver and executable/shader hashes, input
+buffers, tick, camera, simulation/pose state and history-reset sequence. Repeat
+each version on those same inputs. Same-version repeatability is strict. Record
+baseline instability separately from candidate regression; two observed baseline
+outputs are not an exhaustive set of possible outcomes. Missing matching evidence
+means incomparable, not success. A changed hash locates a difference; only actual
+buffers or decoded images measure its size.
+
+For cross-version color changes, agree and justify small limits **before** the
+comparison: maximum absolute change for each channel, changed pixel count and
+fraction **on each frame**, and local spatial concentrations. Record approval,
+scope, image format, dimensions and relevant sequence. A blanket ±1 over the screen
+is not an acceptance rule. A small total fraction cannot excuse a local hole.
+Missing geometry, wrong visibility, ghost trails and flicker are separate failures;
+color limits cannot approve them. Inspect motion, disocclusion and history resets
+in the affected sequence and record these outcomes explicitly. Unchecked temporal
+effects stay open, even if selected still frames match.
+
+The CPU-only [frame evidence tool](../scripts/graphics_acceptance.py) compares raw
+RGBA8 repeats and reports every baseline-to-candidate frame delta, channel maxima,
+pixel count/fraction, bounding rectangle and largest four-connected pixel cluster.
+It has no default numerical tolerance and does not detect semantic or temporal
+artifacts. The caller supplies recorded context, not a claim that the tool verified
+the GPU inputs. Its manifest describes **one matched frame**, with at least two
+distinct recorded repeat files per version:
+
+```json
+{
+  "frame_id": "tick60", "width": 1920, "height": 1080,
+  "baseline": ["baseline-repeat1.rgba", "baseline-repeat2.rgba"],
+  "candidate": ["candidate-repeat1.rgba", "candidate-repeat2.rgba"],
+  "contexts": {
+    "baseline": {"stand": "GPU/driver evidence", "tick": 60, "camera": "hash", "state": "hash", "history_reset": "sequence hash", "inputs_sha256": "digest of named input hashes"},
+    "candidate": {"stand": "GPU/driver evidence", "tick": 60, "camera": "hash", "state": "hash", "history_reset": "sequence hash", "inputs_sha256": "digest of named input hashes"}
+  },
+  "input_files": {"baseline": {"replay": "baseline-replay.json"}, "candidate": {"replay": "candidate-replay.json"}},
+  "artifact_review": {"visibility": "passed", "ghosting": "passed", "flicker": "passed"}
+}
+```
+
+```sh
+python scripts/graphics_acceptance.py frame.json --output frame-result.json
+python -B -m unittest discover -s scripts -p test_graphics_acceptance.py -v
+```
+
+Paths are relative to the manifest. Run for every captured frame; aggregate neither
+away an outlier nor across different ticks. Optional `limits` requires an `approval`
+reference, four `max_channel_delta` integers, `changed_pixels`, `changed_fraction`
+and `largest_cluster_pixels`; these are previously approved per-frame bounds,
+not proposed defaults. To apply them, also set `risk` to `bounded_color_change` and
+`context_sha256` to the SHA-256 of `approval_scope`, encoded by Python
+`json.dumps(approval_scope, sort_keys=True).encode()`. This report object contains
+`frame_id`, `width`, `height`, fixed `format: RGBA8`,
+`layout: top_left_row_major_tightly_packed`, and the shared input `context`.
+Changing dimensions, frame identity or format cannot reuse that approval.
+The tool supports only that fixed format/layout. The named input files are read and
+hashed: `inputs_sha256` is the SHA-256 of their logical-name-to-SHA-256 map encoded
+the same way. Include every input relevant to the claim, including recorded play
+and reset history. This checks saved bytes, not whether the GPU actually used them.
+Do not use the same recorded image path in both version groups.
+
+Exit 0 means `exact`, or `within_approved_scope` after strict repeats, matching
+context and actual input hashes, applicable prior approval and all recorded artifact
+checks passed. This is a frame-level outcome; finish with a short reviewer record
+under those already approved conditions, without a new user decision. Exit 1 means
+not accepted, including missing scope/limits or inspection (`review_required` or
+`artifact_review_required`), explicit artifact failure (`artifact_failure`),
+instability or exceeded bounds. A changed whole frame is rejected even with wide
+declared bounds. Exit 2 means invalid/missing data. Inspect local holes and temporal
+risks separately: the tool cannot detect them from a pixel count. No outcome
+overrides an existing strict route or accepts an entire sequence on one frame.
+
+Stop once the scoped criteria, repeatability and relevant artifact checks are met:
+retain a short conclusion, hashes, raw evidence and its scope, then finish acceptance.
+If a bound or assumption fails, retain the failure and investigate only the affected
+risk. Do not repeatedly extend unrelated series or replace uncertain evidence with
+success. This image check does not replace separate clean-window performance checks.
+
 Run from a full source checkout with Python 3.9+, the native Rust toolchain,
 DXC, and an interactive 1920×1080-capable desktop with a Vulkan 1.3 adapter
 supported by the [Player presentation bridge](player.md). On Windows,
