@@ -1,4 +1,4 @@
-"""CPU-only evidence for one matched RGBA8 frame; never approve changed colors."""
+"""CPU-only evidence and scoped criteria for one matched RGBA8 frame."""
 import argparse
 import hashlib
 import json
@@ -68,16 +68,30 @@ def analyse(manifest, root):
         if any(len(b) != width * height * 4 for b in groups[role]):
             raise ValueError("Missing or incomplete raw RGBA8 data")
         hashes[role] = [hashlib.sha256(b).hexdigest() for b in groups[role]]
+    if set((root/p).resolve() for p in manifest["baseline"]) & set((root/p).resolve() for p in manifest["candidate"]):
+        raise ValueError("Baseline and candidate must use separate recorded files")
     stable = {k: all(b == v[0] for b in v) for k, v in groups.items()}
     metrics = [delta(b, groups["candidate"][0], width, height) for b in groups["baseline"]]
     contexts = manifest.get("contexts", {})
-    required = ("stand", "tick", "camera", "state", "history_reset")
+    required = ("stand", "tick", "camera", "state", "history_reset", "inputs_sha256")
     comparable = all(isinstance(contexts.get(k), dict) and all(
         field in contexts[k] and contexts[k][field] not in (None, "", {}, [])
         for field in required) for k in ("baseline", "candidate"))
     comparable = comparable and contexts["baseline"] == contexts["candidate"]
+    inputs = {}
+    for role in ("baseline", "candidate"):
+        files = manifest.get("input_files", {}).get(role, {})
+        if not isinstance(files, dict):
+            raise ValueError("Named input files required")
+        inputs[role] = {name: hashlib.sha256((root/path).read_bytes()).hexdigest()
+                        for name, path in files.items()}
+        recorded = hashlib.sha256(json.dumps(inputs[role], sort_keys=True).encode()).hexdigest()
+        comparable = comparable and bool(files) and recorded == contexts.get(role, {}).get("inputs_sha256")
+    comparable = comparable and inputs["baseline"] == inputs["candidate"]
+    context_sha = hashlib.sha256(json.dumps(contexts.get("baseline"), sort_keys=True).encode()).hexdigest()
     review = manifest.get("artifact_review", {})
     reviewed = all(review.get(k) == "passed" for k in ("visibility", "ghosting", "flicker"))
+    failed = any(review.get(k) == "failed" for k in ("visibility", "ghosting", "flicker"))
     limits = manifest.get("limits")
     bounded = [limits_match(m, limits) for m in metrics] if limits is not None else None
     if not comparable:
@@ -86,17 +100,26 @@ def analyse(manifest, root):
         status = "candidate_unstable"
     elif not stable["baseline"]:
         status = "baseline_unstable"
-    elif any(m["changed_pixels"] for m in metrics):
-        status = "outside_limits" if bounded is not None and not all(bounded) else "review_required"
+    elif failed:
+        status = "artifact_failure"
+    elif any(m["changed_fraction"] == 1 for m in metrics):
+        status = "whole_frame_change"
     elif not reviewed:
         status = "artifact_review_required"
+    elif any(m["changed_pixels"] for m in metrics):
+        if bounded is not None and not all(bounded):
+            status = "outside_limits"
+        elif bounded and limits.get("context_sha256") == context_sha and limits.get("risk") == "bounded_color_change":
+            status = "within_approved_scope"
+        else:
+            status = "review_required"
     else:
         status = "exact"
     return dict(schema_version=1, frame_id=manifest["frame_id"], status=status,
-                accepted=status == "exact", comparable=comparable, repeatable=stable,
-                hashes=hashes, differences=metrics, declared_limits=limits,
+                accepted=status in ("exact", "within_approved_scope"), comparable=comparable, repeatable=stable,
+                hashes=hashes, input_hashes=inputs, context_sha256=context_sha, differences=metrics, declared_limits=limits,
                 within_declared_limits=bounded, artifact_review=review,
-                scope="One matched frame; changed colors always need an explicit scoped decision")
+                scope="One matched frame under declared evidence; not complete graphics-route acceptance")
 
 
 def main():
