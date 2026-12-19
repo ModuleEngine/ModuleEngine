@@ -58,6 +58,10 @@ def analyse(manifest, root):
     width, height = manifest["width"], manifest["height"]
     if type(width) is not int or type(height) is not int or width <= 0 or height <= 0:
         raise ValueError("Positive integer dimensions required")
+    if not isinstance(manifest.get("frame_id"), str) or not manifest["frame_id"].strip():
+        raise ValueError("Recorded frame identity required")
+    if manifest.get("format", "RGBA8") != "RGBA8" or manifest.get("layout", "top_left_row_major_tightly_packed") != "top_left_row_major_tightly_packed":
+        raise ValueError("Only tightly packed top-left row-major RGBA8 is supported")
     groups = {}
     hashes = {}
     for role in ("baseline", "candidate"):
@@ -88,7 +92,9 @@ def analyse(manifest, root):
         recorded = hashlib.sha256(json.dumps(inputs[role], sort_keys=True).encode()).hexdigest()
         comparable = comparable and bool(files) and recorded == contexts.get(role, {}).get("inputs_sha256")
     comparable = comparable and inputs["baseline"] == inputs["candidate"]
-    context_sha = hashlib.sha256(json.dumps(contexts.get("baseline"), sort_keys=True).encode()).hexdigest()
+    scope = dict(frame_id=manifest["frame_id"], width=width, height=height, format="RGBA8",
+                 layout="top_left_row_major_tightly_packed", context=contexts.get("baseline"))
+    context_sha = hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
     review = manifest.get("artifact_review", {})
     reviewed = all(review.get(k) == "passed" for k in ("visibility", "ghosting", "flicker"))
     failed = any(review.get(k) == "failed" for k in ("visibility", "ghosting", "flicker"))
@@ -117,7 +123,7 @@ def analyse(manifest, root):
         status = "exact"
     return dict(schema_version=1, frame_id=manifest["frame_id"], status=status,
                 accepted=status in ("exact", "within_approved_scope"), comparable=comparable, repeatable=stable,
-                hashes=hashes, input_hashes=inputs, context_sha256=context_sha, differences=metrics, declared_limits=limits,
+                hashes=hashes, input_hashes=inputs, approval_scope=scope, context_sha256=context_sha, differences=metrics, declared_limits=limits,
                 within_declared_limits=bounded, artifact_review=review,
                 scope="One matched frame under declared evidence; not complete graphics-route acceptance")
 

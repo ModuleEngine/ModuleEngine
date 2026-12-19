@@ -61,8 +61,13 @@ python -B -m unittest discover -s scripts -p test_graphics_acceptance.py -v
 ссылку `approval`, четыре целых `max_channel_delta`, `changed_pixels`,
 `changed_fraction` и `largest_cluster_pixels`: это ранее согласованные границы
 каждого кадра, не новые значения по умолчанию. Для применения также задайте `risk`
-равным `bounded_color_change` и `context_sha256` равным SHA-256 общего контекста,
-закодированного Python `json.dumps(context, sort_keys=True).encode()`. Именованные
+равным `bounded_color_change` и `context_sha256` равным SHA-256 объекта отчёта
+`approval_scope`, закодированного Python
+`json.dumps(approval_scope, sort_keys=True).encode()`. Он содержит `frame_id`,
+`width`, `height`, фиксированные `format: RGBA8`,
+`layout: top_left_row_major_tightly_packed` и общий контекст входов `context`.
+При смене размеров, кадра или формата прежнее согласование неприменимо.
+Инструмент поддерживает только этот фиксированный формат и расположение. Именованные
 входные файлы читаются и хешируются: `inputs_sha256` — SHA-256 отображения логических
 имён в SHA-256 файлов, закодированного тем же способом. Включите все входы,
 существенные для вывода, в том числе запись игры и историю сбросов. Проверяются
