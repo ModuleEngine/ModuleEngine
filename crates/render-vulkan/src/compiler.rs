@@ -1434,6 +1434,42 @@ pub(crate) fn verify_shader(pass: &Pass, words: &[u32], vertex: bool) -> Result<
 mod dependency_tests {
     use super::*;
 
+    #[test]
+    fn ssao_compilation_preserves_precise_arithmetic() {
+        let Some(_guard) = crate::verification::requires(&[crate::verification::Capability::Dxc])
+        else {
+            return;
+        };
+        let source = Source::Ssao.text();
+        let artifact = compile_hlsl(source, "main", "cs_6_0").unwrap();
+        let mut protected = BTreeSet::new();
+        let mut arithmetic = Vec::new();
+        let mut cursor = 5;
+        while cursor < artifact.words.len() {
+            let instruction = artifact.words[cursor];
+            let count = (instruction >> 16) as usize;
+            let opcode = instruction & 0xffff;
+            assert!(count > 0 && cursor + count <= artifact.words.len());
+            let operands = &artifact.words[cursor + 1..cursor + count];
+            // OpDecorate NoContraction and the arithmetic whose evaluation may
+            // otherwise change between executions on identical SSAO inputs.
+            if opcode == 71 && operands.len() == 2 && operands[1] == 42 {
+                protected.insert(operands[0]);
+            }
+            if matches!(opcode, 129 | 131 | 133 | 136 | 142 | 148) {
+                arithmetic.push(operands[1]);
+            }
+            cursor += count;
+        }
+        assert!(!arithmetic.is_empty(), "SSAO must contain arithmetic");
+        for result in arithmetic {
+            assert!(
+                protected.contains(&result),
+                "SSAO result %{result} allows contraction"
+            );
+        }
+    }
+
     fn eol_fixture(label: &str) -> PathBuf {
         let parent = std::env::temp_dir().canonicalize().unwrap();
         let root = parent.join(format!(
