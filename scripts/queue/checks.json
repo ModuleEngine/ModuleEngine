@@ -1,4 +1,11 @@
 {
+  "v053-player-package": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 18000,
+    "steps": [["python", "-B", "scripts/queue/v053_player.py", "{artifacts}/v053"]]
+  },
   "v053-player-assets": {
     "group": "gpu",
     "render": "offscreen",
