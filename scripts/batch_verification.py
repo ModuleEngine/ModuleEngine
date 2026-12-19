@@ -19,10 +19,8 @@ DIGEST = re.compile(r'^[0-9a-f]{64}$')
 # Candidate changes to their own verifier cannot establish trust in that verifier.
 TRUSTED = ('scripts/batch_verification.py', 'scripts/prepare_integration.py',
            'scripts/review_snapshot.py', 'scripts/check_full_pins.py')
-POLICY = ('.github/', '.config/nextest.toml', 'scripts/ci_', 'scripts/verify',
-          'scripts/verification.json', 'scripts/batch_verification.py',
-          'scripts/prepare_integration.py', 'scripts/review_snapshot.py',
-          'scripts/check_full_pins.py')
+# Conservative boundary: scripts may execute transitively from verification.
+POLICY = ('.github/', '.config/nextest.toml', 'scripts/')
 FULL_JOBS = {'Select verification routes', 'Documentation and site checks', 'CI required'} | {
     f'{job} ({system})' for job in ('workspace', 'release', 'clippy', 'contracts',
         'player', 'feature subsets', 'native', 'package')
@@ -230,6 +228,7 @@ def prepare(root, spec, api, output, archive=False):
     resolved = output.resolve()
     require(resolved != repo and (repo not in resolved.parents or resolved.relative_to(repo).parts[0] in ('work','outputs')), 'Output overlaps tracked checkout')
     require(not any(resolved == path.resolve() or path.resolve() in resolved.parents for path in [Path(git(root,'rev-parse','--git-common-dir'))]), 'Output overlaps Git metadata')
+    result_output(root, output)
     output.mkdir(parents=True, exist_ok=False)
     forward = integration.prepare(root, *heads, output / 'forward')
     reverse = integration.prepare(root, *reversed(heads), output / 'reverse')
@@ -264,6 +263,8 @@ def assess(root, plan, api, run_id, commit, joint_review=None, dispatch=None):
     run, jobs = successful_run(api, run_id, commit, FULL_JOBS, 'workflow_dispatch')
     if plan['mode'] == 'live':
         require(dispatch is not None and dispatch.get('status')=='dispatched' and dispatch.get('run_id') == run_id and dispatch.get('commit') == commit and dispatch.get('plan_digest') == plan['plan_digest'], 'Missing exact explicit dispatch receipt')
+        require(run.get('actor', {}).get('login') == dispatch.get('actor') and stamp(run['created_at']) >= stamp(dispatch['requested_at']), 'Dispatch actor/time provenance mismatch')
+        require(dispatch.get('tree') == plan['tree'], 'Dispatch tree provenance mismatch')
         require(run.get('head_branch') == dispatch['branch'] and api.get('git/ref/heads/'+dispatch['branch'])['object']['sha'] == commit, 'Published batch ref drift')
         require(joint_review is not None, 'Joint exact source requires independent review')
         review_receipt(Path(plan['spec']['_input_root']), joint_review, commit, plan['tree'], '', files)
@@ -347,7 +348,7 @@ def result_output(root,path):
     if repo in path.parents:
         name=path.relative_to(repo).as_posix()
         require(name.split('/')[0] in ('work','outputs'),'Output overlaps tracked checkout')
-        tracked=git(root,'ls-files','--cached').splitlines()
+        tracked=set(git(root,'ls-files','--cached').splitlines()) | set(git(root,'ls-tree','-r','--name-only','HEAD').splitlines())
         folded=name.casefold()
         require(not any(folded==p.casefold() or folded.startswith(p.casefold()+'/') or p.casefold().startswith(folded+'/') for p in tracked),'Output intersects tracked index paths')
     return path
