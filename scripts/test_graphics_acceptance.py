@@ -79,11 +79,24 @@ class Acceptance(unittest.TestCase):
 
     def test_minimal_preapproved_change_finishes_without_new_decision(self):
         self.change([0])
+        scope = dict(frame_id="tick60", width=4, height=4, format="RGBA8",
+                     layout="top_left_row_major_tightly_packed", context=self.m["contexts"]["baseline"])
         self.m["limits"] = dict(approval="prior decision", risk="bounded_color_change",
-            context_sha256=hashlib.sha256(json.dumps(self.m["contexts"]["baseline"], sort_keys=True).encode()).hexdigest(),
+            context_sha256=hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest(),
             max_channel_delta=[1,0,0,0], changed_pixels=1, changed_fraction=1/16, largest_cluster_pixels=1)
         self.assertEqual(g.analyse(self.m,self.root)["status"],"within_approved_scope")
         self.assertTrue(g.analyse(self.m,self.root)["accepted"])
+        self.m.update(width=8, height=2)
+        self.assertFalse(g.analyse(self.m,self.root)["accepted"])
+        scope.update(width=8, height=2)
+        self.m["limits"]["context_sha256"] = hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
+        self.assertTrue(g.analyse(self.m,self.root)["accepted"])
+        self.m["frame_id"]="another frame"
+        self.assertFalse(g.analyse(self.m,self.root)["accepted"])
+        self.m["frame_id"]="tick60"
+        self.m["format"]="BGRA8"
+        with self.assertRaises(ValueError):g.analyse(self.m,self.root)
+        self.m.pop("format")
         self.m["limits"]["context_sha256"] = "another scope"
         self.assertFalse(g.analyse(self.m,self.root)["accepted"])
 

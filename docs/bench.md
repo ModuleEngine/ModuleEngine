@@ -61,8 +61,12 @@ away an outlier nor across different ticks. Optional `limits` requires an `appro
 reference, four `max_channel_delta` integers, `changed_pixels`, `changed_fraction`
 and `largest_cluster_pixels`; these are previously approved per-frame bounds,
 not proposed defaults. To apply them, also set `risk` to `bounded_color_change` and
-`context_sha256` to the SHA-256 of the shared context encoded by Python
-`json.dumps(context, sort_keys=True).encode()`. The named input files are read and
+`context_sha256` to the SHA-256 of `approval_scope`, encoded by Python
+`json.dumps(approval_scope, sort_keys=True).encode()`. This report object contains
+`frame_id`, `width`, `height`, fixed `format: RGBA8`,
+`layout: top_left_row_major_tightly_packed`, and the shared input `context`.
+Changing dimensions, frame identity or format cannot reuse that approval.
+The tool supports only that fixed format/layout. The named input files are read and
 hashed: `inputs_sha256` is the SHA-256 of their logical-name-to-SHA-256 map encoded
 the same way. Include every input relevant to the claim, including recorded play
 and reset history. This checks saved bytes, not whether the GPU actually used them.
