@@ -1,4 +1,6 @@
 import copy
+import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -15,8 +17,12 @@ class Acceptance(unittest.TestCase):
         for name in ("a", "b", "c", "d"):
             (self.root/name).write_bytes(bytes([10, 20, 30, 255])*16)
         context = dict(stand="fixed GPU/driver", tick=60, camera="hash", state="hash", history_reset="sequence hash")
+        (self.root/"recording").write_bytes(b"fixed inputs")
+        self.inputs = {"replay": hashlib.sha256(b"fixed inputs").hexdigest()}
+        context["inputs_sha256"] = hashlib.sha256(json.dumps(self.inputs, sort_keys=True).encode()).hexdigest()
         self.m = dict(frame_id="tick60", width=4, height=4, baseline=["a", "b"], candidate=["c", "d"],
                       contexts=dict(baseline=context, candidate=copy.deepcopy(context)),
+                      input_files=dict(baseline={"replay":"recording"}, candidate={"replay":"recording"}),
                       artifact_review=dict(visibility="passed", ghosting="passed", flicker="passed"))
 
     def change(self, pixels):
@@ -44,7 +50,9 @@ class Acceptance(unittest.TestCase):
         self.change(range(16))
         self.m["limits"] = dict(approval="approved fixture policy", max_channel_delta=[1,1,1,0],
                                 changed_pixels=2, changed_fraction=.125, largest_cluster_pixels=1)
-        self.assertEqual(g.analyse(self.m, self.root)["status"], "outside_limits")
+        self.assertEqual(g.analyse(self.m, self.root)["status"], "whole_frame_change")
+        self.m["limits"].update(changed_pixels=16, changed_fraction=1, largest_cluster_pixels=16)
+        self.assertEqual(g.analyse(self.m, self.root)["status"], "whole_frame_change")
 
     def test_local_hole_not_excused_by_fraction(self):
         self.change([0,1])
@@ -68,6 +76,25 @@ class Acceptance(unittest.TestCase):
     def test_clusters_do_not_wrap_rows(self):
         b=bytes(32);a=bytearray(b);a[12]=a[16]=1
         self.assertEqual(g.delta(b,a,4,2)["largest_cluster_pixels"],1)
+
+    def test_minimal_preapproved_change_finishes_without_new_decision(self):
+        self.change([0])
+        self.m["limits"] = dict(approval="prior decision", risk="bounded_color_change",
+            context_sha256=hashlib.sha256(json.dumps(self.m["contexts"]["baseline"], sort_keys=True).encode()).hexdigest(),
+            max_channel_delta=[1,0,0,0], changed_pixels=1, changed_fraction=1/16, largest_cluster_pixels=1)
+        self.assertEqual(g.analyse(self.m,self.root)["status"],"within_approved_scope")
+        self.assertTrue(g.analyse(self.m,self.root)["accepted"])
+        self.m["limits"]["context_sha256"] = "another scope"
+        self.assertFalse(g.analyse(self.m,self.root)["accepted"])
+
+    def test_wrong_recording_reused_paths_and_failed_artifact(self):
+        (self.root/"recording").write_bytes(b"changed inputs")
+        self.assertEqual(g.analyse(self.m,self.root)["status"],"incomparable")
+        (self.root/"recording").write_bytes(b"fixed inputs")
+        self.m["artifact_review"]["visibility"]="failed"
+        self.assertEqual(g.analyse(self.m,self.root)["status"],"artifact_failure")
+        self.m["candidate"]=["a","b"]
+        with self.assertRaises(ValueError):g.analyse(self.m,self.root)
 
 
 if __name__ == "__main__":

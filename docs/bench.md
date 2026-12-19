@@ -43,9 +43,10 @@ distinct recorded repeat files per version:
   "baseline": ["baseline-repeat1.rgba", "baseline-repeat2.rgba"],
   "candidate": ["candidate-repeat1.rgba", "candidate-repeat2.rgba"],
   "contexts": {
-    "baseline": {"stand": "GPU/driver evidence", "tick": 60, "camera": "hash", "state": "hash", "history_reset": "sequence hash"},
-    "candidate": {"stand": "GPU/driver evidence", "tick": 60, "camera": "hash", "state": "hash", "history_reset": "sequence hash"}
+    "baseline": {"stand": "GPU/driver evidence", "tick": 60, "camera": "hash", "state": "hash", "history_reset": "sequence hash", "inputs_sha256": "digest of named input hashes"},
+    "candidate": {"stand": "GPU/driver evidence", "tick": 60, "camera": "hash", "state": "hash", "history_reset": "sequence hash", "inputs_sha256": "digest of named input hashes"}
   },
+  "input_files": {"baseline": {"replay": "baseline-replay.json"}, "candidate": {"replay": "candidate-replay.json"}},
   "artifact_review": {"visibility": "passed", "ghosting": "passed", "flicker": "passed"}
 }
 ```
@@ -59,12 +60,24 @@ Paths are relative to the manifest. Run for every captured frame; aggregate neit
 away an outlier nor across different ticks. Optional `limits` requires an `approval`
 reference, four `max_channel_delta` integers, `changed_pixels`, `changed_fraction`
 and `largest_cluster_pixels`; these are previously approved per-frame bounds,
-not proposed defaults. Exit 0 means stable exact bytes with matching declared
-context and recorded artifact checks. Exit 1 means not accepted (including missing
-limits or artifact checks, instability and changed colors within declared bounds);
-exit 2 means invalid/missing data. Changed colors always require an explicit scoped
-decision after inspecting the report, even when within approved bounds. Existing
-strict routes remain strict.
+not proposed defaults. To apply them, also set `risk` to `bounded_color_change` and
+`context_sha256` to the SHA-256 of the shared context encoded by Python
+`json.dumps(context, sort_keys=True).encode()`. The named input files are read and
+hashed: `inputs_sha256` is the SHA-256 of their logical-name-to-SHA-256 map encoded
+the same way. Include every input relevant to the claim, including recorded play
+and reset history. This checks saved bytes, not whether the GPU actually used them.
+Do not use the same recorded image path in both version groups.
+
+Exit 0 means `exact`, or `within_approved_scope` after strict repeats, matching
+context and actual input hashes, applicable prior approval and all recorded artifact
+checks passed. This is a frame-level outcome; finish with a short reviewer record
+under those already approved conditions, without a new user decision. Exit 1 means
+not accepted, including missing scope/limits or inspection (`review_required` or
+`artifact_review_required`), explicit artifact failure (`artifact_failure`),
+instability or exceeded bounds. A changed whole frame is rejected even with wide
+declared bounds. Exit 2 means invalid/missing data. Inspect local holes and temporal
+risks separately: the tool cannot detect them from a pixel count. No outcome
+overrides an existing strict route or accepts an entire sequence on one frame.
 
 Stop once the scoped criteria, repeatability and relevant artifact checks are met:
 retain a short conclusion, hashes, raw evidence and its scope, then finish acceptance.

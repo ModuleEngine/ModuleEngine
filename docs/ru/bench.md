@@ -43,9 +43,10 @@
   "baseline": ["baseline-repeat1.rgba", "baseline-repeat2.rgba"],
   "candidate": ["candidate-repeat1.rgba", "candidate-repeat2.rgba"],
   "contexts": {
-    "baseline": {"stand": "GPU/driver evidence", "tick": 60, "camera": "hash", "state": "hash", "history_reset": "sequence hash"},
-    "candidate": {"stand": "GPU/driver evidence", "tick": 60, "camera": "hash", "state": "hash", "history_reset": "sequence hash"}
+    "baseline": {"stand": "GPU/driver evidence", "tick": 60, "camera": "hash", "state": "hash", "history_reset": "sequence hash", "inputs_sha256": "digest of named input hashes"},
+    "candidate": {"stand": "GPU/driver evidence", "tick": 60, "camera": "hash", "state": "hash", "history_reset": "sequence hash", "inputs_sha256": "digest of named input hashes"}
   },
+  "input_files": {"baseline": {"replay": "baseline-replay.json"}, "candidate": {"replay": "candidate-replay.json"}},
   "artifact_review": {"visibility": "passed", "ghosting": "passed", "flicker": "passed"}
 }
 ```
@@ -59,12 +60,26 @@ python -B -m unittest discover -s scripts -p test_graphics_acceptance.py -v
 выброс агрегированием и не объединяя разные тики. Необязательный `limits` требует
 ссылку `approval`, четыре целых `max_channel_delta`, `changed_pixels`,
 `changed_fraction` и `largest_cluster_pixels`: это ранее согласованные границы
-каждого кадра, не новые значения по умолчанию. Exit 0 означает стабильные точные
-байты, одинаковый заявленный контекст и записанные проверки артефактов. Exit 1 —
-не принято, включая отсутствие границ/осмотра, нестабильность и изменённые цвета
-внутри границ; exit 2 — невалидные или отсутствующие данные. Изменённый цвет всегда
-требует отдельного решения в указанной области после просмотра отчёта, даже внутри
-согласованных границ. Прежние строгие маршруты остаются строгими.
+каждого кадра, не новые значения по умолчанию. Для применения также задайте `risk`
+равным `bounded_color_change` и `context_sha256` равным SHA-256 общего контекста,
+закодированного Python `json.dumps(context, sort_keys=True).encode()`. Именованные
+входные файлы читаются и хешируются: `inputs_sha256` — SHA-256 отображения логических
+имён в SHA-256 файлов, закодированного тем же способом. Включите все входы,
+существенные для вывода, в том числе запись игры и историю сбросов. Проверяются
+сохранённые байты, а не факт их использования GPU. Не указывайте один и тот же путь
+записанного изображения в обеих группах версий.
+
+Exit 0 означает `exact` либо `within_approved_scope` после строгих повторов,
+совпадения контекста и фактических хешей входов, применимого предварительного
+согласования и всех записанных успешных проверок артефактов. Это вывод по кадру;
+завершите коротким актом рецензента в уже принятых условиях, без нового решения
+пользователя. Exit 1 — не принято, включая отсутствие области/границ или осмотра
+(`review_required`/`artifact_review_required`), явный отказ (`artifact_failure`),
+нестабильность или превышение границ. Изменение всего кадра отклоняется даже при
+широких заявленных пределах. Exit 2 — невалидные или отсутствующие данные.
+Локальные дыры и временные риски проверяйте отдельно: число пикселей не позволяет
+инструменту их обнаружить. Ни один исход не отменяет прежний строгий маршрут и
+не принимает целую последовательность по одному кадру.
 
 Остановитесь после выполнения критериев области, повторяемости и нужных проверок
 артефактов: сохраните краткий вывод, хеши, сырые свидетельства и область, завершите
