@@ -18,7 +18,9 @@ struct Config {
 // coverage each frame; it must not translate the accumulated image.
 float4 motionVector(int2 pixel, float z, float2 size) {
     float2 unjittered = float2(pixel) - config.values[2].xy;
-    float2 ndc = (unjittered + 0.5) / size * 2.0 - 1.0;
+    // Keep the pixel-center projection separate from motion and filtering.
+    // A contracted scale and bias can select a different history footprint.
+    precise float2 ndc = (unjittered + 0.5) / size * 2.0 - 1.0;
     float3 ray = config.forwardFocal.xyz
         + config.rightAspect.xyz * (ndc.x * config.rightAspect.w / config.forwardFocal.w)
         - config.upFar.xyz * (ndc.y / config.forwardFocal.w);

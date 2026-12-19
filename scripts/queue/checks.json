@@ -1,4 +1,11 @@
 {
+  "v052-composition": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 10800,
+    "steps": [["python", "-B", "scripts/queue/v052_composition.py", "{artifacts}/v052"]]
+  },
   "v051-usage": {
     "group": "gpu",
     "render": "window",
@@ -1021,23 +1028,74 @@
       ]
     ]
   },
+  "stabilize-taa-probe": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "render": "offscreen",
+    "artifacts": [
+      "taa/probe.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/taa_probe.py",
+        "{artifacts}/taa"
+      ]
+    ]
+  },
+  "stabilize-taa-contracts": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "render": "offscreen",
+    "artifacts": [
+      "taa-contracts/test-binary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/taa_probe.py",
+        "{artifacts}/taa-contracts",
+        "--contracts"
+      ]
+    ]
+  },
+  "stabilize-taa-pairs": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "render": "offscreen",
+    "artifacts": [
+      "taa-pairs/comparison.json",
+      "taa-pairs/image-parity.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/taa_pair.py",
+        "{artifacts}/taa-pairs",
+        "{tools}/../../../.."
+      ]
+    ]
+  },
   "hiz-seed-selection": {
     "group": "gpu",
     "timeout_seconds": 10800,
     "render": "offscreen",
     "artifacts": [
-        "summary.json",
-        "binding.json"
+      "summary.json",
+      "binding.json"
     ],
     "steps": [
-        [
-            "python",
-            "-B",
-            "scripts/queue/hiz_seed_selection.py",
-            "{artifacts}"
-        ]
+      [
+        "python",
+        "-B",
+        "scripts/queue/hiz_seed_selection.py",
+        "{artifacts}"
+      ]
     ]
-},
+  },
   "hiz-seed-cost-pilot": {
     "group": "gpu",
     "timeout_seconds": 3600,
@@ -1061,19 +1119,19 @@
     "timeout_seconds": 3600,
     "render": "offscreen",
     "artifacts": [
-        "protocol.json",
-        "gpu.log"
+      "protocol.json",
+      "gpu.log"
     ],
     "steps": [
-        [
-            "pwsh",
-            "-NoProfile",
-            "-NonInteractive",
-            "-File",
-            "scripts/queue/hiz-static-contracts.ps1",
-            "-Artifacts",
-            "{artifacts}"
-        ]
+      [
+        "pwsh",
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        "scripts/queue/hiz-static-contracts.ps1",
+        "-Artifacts",
+        "{artifacts}"
+      ]
     ]
-}
+  }
 }

@@ -29,6 +29,8 @@ pub struct ResidentScene {
     shadow_revision: u64,
     shadow_reset_revision: u64,
     shadow_groups: HashMap<u64, u64>,
+    temporal_mesh_reset_revision: u64,
+    temporal_mesh_revisions: HashMap<u64, u64>,
 }
 
 impl Default for ResidentScene {
@@ -44,6 +46,8 @@ impl Default for ResidentScene {
             shadow_revision: 0,
             shadow_reset_revision: 0,
             shadow_groups: HashMap::new(),
+            temporal_mesh_reset_revision: 0,
+            temporal_mesh_revisions: HashMap::new(),
         }
     }
 }
@@ -94,6 +98,22 @@ impl ResidentScene {
             // Each retired frame slot may have missed several accepted deltas.
             if let Some(changes) = changes {
                 for change in changes {
+                    // RenderScene only replaces mesh bytes for these accepted edits.
+                    // Model/material-only changes leave the retained mesh immutable.
+                    if !matches!(
+                        change.kind,
+                        Edited {
+                            mesh_changed: false,
+                            ..
+                        }
+                    ) {
+                        if change.items.is_empty() {
+                            self.temporal_mesh_revisions.remove(&change.id);
+                        } else {
+                            self.temporal_mesh_revisions
+                                .insert(change.id, self.shadow_revision);
+                        }
+                    }
                     if change.items.is_empty() {
                         self.shadow_groups.remove(&change.id);
                     } else {
@@ -103,6 +123,8 @@ impl ResidentScene {
             } else {
                 self.shadow_groups.clear();
                 self.shadow_reset_revision = self.shadow_revision;
+                self.temporal_mesh_reset_revision = self.shadow_revision;
+                self.temporal_mesh_revisions.clear();
             }
         }
         if let Some(changes) = changes {
@@ -141,6 +163,13 @@ impl ResidentScene {
             .get(&id)
             .copied()
             .unwrap_or(self.shadow_reset_revision)
+    }
+
+    pub(super) fn temporal_mesh_revision(&self, id: u64) -> u64 {
+        self.temporal_mesh_revisions
+            .get(&id)
+            .copied()
+            .unwrap_or(self.temporal_mesh_reset_revision)
     }
 
     fn accepted(&mut self) {
