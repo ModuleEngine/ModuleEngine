@@ -136,4 +136,9 @@ class BatchTests(unittest.TestCase):
         with patch.object(self.api,'get',side_effect=changed):
             with self.assertRaisesRegex(batch.Refused,'drift'):self.plan(False)
 
+    def test_result_cannot_overwrite_source_or_previous_evidence(self):
+        with self.assertRaises(batch.Refused):batch.result_output(self.root,self.root/'scripts/new.py')
+        with self.assertRaises(batch.Refused):batch.result_output(self.root,self.input/'review-1.md')
+        self.assertEqual(batch.result_output(self.root,self.root.parent/'fresh.json'),(self.root.parent/'fresh.json').resolve())
+
 if __name__=='__main__':unittest.main()
