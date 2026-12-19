@@ -11,6 +11,7 @@ import subprocess
 import time
 
 import prepare_integration as integration
+import review_snapshot
 
 REPO = 'ModuleEngine/ModuleEngine'
 SHA = re.compile(r'^[0-9a-f]{40}$')
@@ -120,6 +121,7 @@ def review_receipt(root, reference, head, tree, author, files):
     snapshot = integration.load_json(referenced(root, row['snapshot'], files), 'review snapshot')
     require(snapshot.get('head') == head and snapshot.get('source_digest') == row['source_digest'],
             'Review snapshot/head/digest mismatch')
+    require(review_snapshot.source_digest(snapshot) == row['source_digest'], 'Review snapshot content digest mismatch')
     # The receipt is the coordinator's explicit attestation of human/agent review,
     # not a machine assertion that a report was actually read or understood.
     return row
@@ -128,6 +130,7 @@ def review_receipt(root, reference, head, tree, author, files):
 def targeted_receipt(root, reference, head, tree, files):
     row = integration.load_json(referenced(root, reference, files), 'targeted execution')
     require(row.get('head') == head and row.get('tree') == tree, 'Targeted checks cover another source')
+    require(row.get('clean') is True, 'Targeted checks ran on dirty/unknown sources')
     require(row.get('status') == 'passed' and row.get('failed') == 0, 'Targeted regression/setup failure')
     executed = row.get('executed_tests', [])
     required = row.get('required_tests', [])
@@ -260,7 +263,7 @@ def assess(root, plan, api, run_id, commit, joint_review=None, dispatch=None):
     require(git(root, 'rev-parse', oid(commit) + '^{tree}') == plan['tree'], 'Full run does not cover the exact joint tree')
     run, jobs = successful_run(api, run_id, commit, FULL_JOBS, 'workflow_dispatch')
     if plan['mode'] == 'live':
-        require(dispatch is not None and dispatch.get('run_id') == run_id and dispatch.get('commit') == commit and dispatch.get('plan_digest') == plan['plan_digest'], 'Missing exact explicit dispatch receipt')
+        require(dispatch is not None and dispatch.get('status')=='dispatched' and dispatch.get('run_id') == run_id and dispatch.get('commit') == commit and dispatch.get('plan_digest') == plan['plan_digest'], 'Missing exact explicit dispatch receipt')
         require(run.get('head_branch') == dispatch['branch'] and api.get('git/ref/heads/'+dispatch['branch'])['object']['sha'] == commit, 'Published batch ref drift')
         require(joint_review is not None, 'Joint exact source requires independent review')
         review_receipt(Path(plan['spec']['_input_root']), joint_review, commit, plan['tree'], '', files)
@@ -270,13 +273,25 @@ def assess(root, plan, api, run_id, commit, joint_review=None, dispatch=None):
         git(root, 'rev-parse', item['head'] + '^{tree}'), {}) for item in plan['spec']['prs']]
     ready = max(stamp(row['finished']) for row in targeted)
     end = max(stamp(job['completed_at']) for job in jobs)
-    seconds = sum((stamp(job['completed_at']) - stamp(job['started_at'])).total_seconds() for job in jobs)
+    durations = [(stamp(job['completed_at']) - stamp(job['started_at'])).total_seconds() for job in jobs]
+    require(all(value >= 0 for value in durations), 'Reversed full job timestamps')
+    seconds = sum(durations)
+    individual_seconds = 0
+    for item in plan['spec']['prs']:
+        _, individual_jobs = successful_run(api,item['individual_ci'],item['head'],{'CI required'},archived_retries=plan['mode']=='archive-replay')
+        all_individual_jobs=api.jobs(item['individual_ci'])
+        spans=[(stamp(job['completed_at'])-stamp(job['started_at'])).total_seconds() for job in all_individual_jobs if job.get('conclusion')!='skipped']
+        require(all(value >= 0 for value in spans), 'Reversed individual job timestamps')
+        individual_seconds += sum(spans)
     result = dict(schema_version=1, mode=plan['mode'], base=plan['base'], heads=plan['heads'],
                   tree=plan['tree'], full_commit=commit, run_id=run_id, run_attempt=run['run_attempt'],
                   current_admission=plan['mode'] == 'live', status='archive-reproduced' if plan['mode'] != 'live' else 'verified',
                   readiness_seconds=(end-ready).total_seconds(), full_executor_seconds=seconds,
                   targeted_executor_seconds=sum(row['executor_seconds'] for row in targeted),
-                  total_executor_seconds=seconds+sum(row['executor_seconds'] for row in targeted),
+                  added_batch_executor_seconds=seconds+sum(row['executor_seconds'] for row in targeted),
+                  mandatory_individual_executor_seconds=individual_seconds,
+                  lifecycle_executor_seconds=individual_seconds+seconds+sum(row['executor_seconds'] for row in targeted),
+                  cost_note='Individual CI remains mandatory; added batch cost is not the full lifecycle and claims no savings',
                   note='No merge authorization; every individual PR and ordinary merge-queue check remains required')
     final_files = {}; live_inputs(root, plan['spec'], api, final_files, plan['mode'] == 'archive-replay')
     require(final_files == plan['evidence_files'], 'Inputs changed before final receipt')
@@ -299,6 +314,8 @@ def dispatch_full(root, plan, api, commit, branch, joint_review, output):
     receipt=dict(plan_digest=plan['plan_digest'],commit=commit,tree=plan['tree'],branch=branch,actor=actor,requested_at=datetime.now(timezone.utc).isoformat(),run_id=None,status='dispatch-pending',joint_review=joint_review)
     # Exclusive write before the mutation. Network ambiguity must never redispatch.
     with output.open('x',encoding='utf-8') as stream:json.dump(receipt,stream,indent=2)
+    immediate={};live_inputs(root,plan['spec'],api,immediate)
+    require(immediate==plan['evidence_files'] and api.get('git/ref/heads/'+branch)['object']['sha']==commit,'Inputs/ref changed immediately before dispatch')
     subprocess.check_call(['gh','api','--method','POST','repos/'+REPO+'/actions/workflows/ci.yml/dispatches','-f','ref='+branch])
     for _ in range(30):
         candidates=[row for row in api.get(endpoint)['workflow_runs'] if row['id'] not in before and row.get('head_branch') == branch]
@@ -307,6 +324,13 @@ def dispatch_full(root, plan, api, commit, branch, joint_review, output):
             run=candidates[0]
             require(run['head_sha']==commit and run.get('actor',{}).get('login')==actor, 'Dispatch source/actor changed')
             receipt.update(run_id=run['id'],status='dispatched')
+            try:
+                final={};live_inputs(root,plan['spec'],api,final)
+                require(final==plan['evidence_files'] and api.get('git/ref/heads/'+branch)['object']['sha']==commit,'Inputs/ref changed after dispatch')
+            except (Refused,integration.Refused) as error:
+                receipt.update(status='blocked-after-dispatch',error=str(error))
+                output.write_bytes(integration.encode(receipt))
+                raise
             output.write_bytes(integration.encode(receipt))
             return receipt
         time.sleep(1)

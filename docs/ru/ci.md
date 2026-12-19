@@ -208,3 +208,5 @@ Policy fixtures проверяют выбор путей, безопасный G
 Основания: [required checks и skipped jobs](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks),
 [минимальные permissions и SHA pins](https://docs.github.com/en/actions/reference/security/secure-use),
 [образы размещённых раннеров](https://github.com/actions/runner-images).
+
+[batch_verification](batch-verification.md).
