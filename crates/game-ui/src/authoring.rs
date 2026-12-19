@@ -2,6 +2,11 @@
 use module_engine_core::{GraphDocument, ModuleRegistry, ModuleToolContext, ModuleToolResponse};
 use std::collections::BTreeMap;
 
+/// A trusted source owner may prove that one exact executable source does not
+/// read files, including through its SDK calls. False or no unique owner keeps
+/// the conservative asset-library export. This is not Rust source analysis.
+pub type AssetFreeSourceProof = fn(&GraphDocument, &str) -> bool;
+
 pub type ToolCallback = fn(
     &mut egui::Ui,
     &GraphDocument,
@@ -60,9 +65,45 @@ pub struct EngineProfileContribution {
 pub struct AuthoringRegistry {
     templates: Vec<ProjectTemplateContribution>,
     tools: BTreeMap<&'static str, ToolContribution>,
+    asset_free_sources: BTreeMap<&'static str, AssetFreeSourceProof>,
 }
 
 impl AuthoringRegistry {
+    pub fn register_asset_free_source(
+        &mut self,
+        owner: &'static str,
+        proof: AssetFreeSourceProof,
+    ) -> Result<(), String> {
+        if owner.trim().is_empty()
+            || owner.chars().any(char::is_control)
+            || self.asset_free_sources.contains_key(owner)
+        {
+            return Err(format!(
+                "Invalid or duplicate asset-free source owner '{owner}'"
+            ));
+        }
+        self.asset_free_sources.insert(owner, proof);
+        Ok(())
+    }
+
+    /// Only installed owner declarations can establish this fact; project data
+    /// cannot supply a proof. Ambiguity is conservative, just like unknown code.
+    pub fn asset_free_source_owner(
+        &self,
+        document: &GraphDocument,
+        source: &str,
+    ) -> Option<&'static str> {
+        if !document.custom_sources.contains_key(source) {
+            return None;
+        }
+        let mut owners = self
+            .asset_free_sources
+            .iter()
+            .filter_map(|(owner, proof)| proof(document, source).then_some(*owner));
+        let owner = owners.next()?;
+        owners.next().is_none().then_some(owner)
+    }
+
     pub fn register_template(&mut self, entry: ProjectTemplateContribution) -> Result<(), String> {
         if entry.id.is_empty()
             || entry.owner.is_empty()
@@ -159,5 +200,62 @@ mod tests {
         assert_eq!(document.game.unwrap().entry_scene, "independent");
         assert!(registry.template("g1").is_err());
         assert_eq!(registry.templates().count(), 1);
+    }
+
+    #[test]
+    fn v053_asset_free_proof_requires_a_unique_registered_owner_and_exact_source() {
+        let mut document =
+            module_engine_core::demo_document(module_engine_core::WorldKind::Objects);
+        document
+            .custom_sources
+            .insert("arbitrary-id".into(), "known exact code".into());
+        let mut registry = AuthoringRegistry::default();
+        assert_eq!(
+            registry.asset_free_source_owner(&document, "arbitrary-id"),
+            None
+        );
+        let proof: AssetFreeSourceProof = |document, id| {
+            document
+                .custom_sources
+                .get(id)
+                .is_some_and(|code| code == "known exact code")
+        };
+        registry
+            .register_asset_free_source("independent.owner", proof)
+            .unwrap();
+        assert_eq!(
+            registry.asset_free_source_owner(&document, "arbitrary-id"),
+            Some("independent.owner")
+        );
+        assert_eq!(
+            registry.asset_free_source_owner(&document, "missing-id"),
+            None
+        );
+        assert!(
+            registry
+                .register_asset_free_source("independent.owner", |_, _| true)
+                .is_err()
+        );
+        assert!(registry.register_asset_free_source("", proof).is_err());
+        document
+            .custom_sources
+            .get_mut("arbitrary-id")
+            .unwrap()
+            .push(' ');
+        assert_eq!(
+            registry.asset_free_source_owner(&document, "arbitrary-id"),
+            None
+        );
+        document
+            .custom_sources
+            .insert("arbitrary-id".into(), "known exact code".into());
+        registry
+            .register_asset_free_source("second.owner", proof)
+            .unwrap();
+        assert_eq!(
+            registry.asset_free_source_owner(&document, "arbitrary-id"),
+            None,
+            "Ambiguous ownership cannot prune content"
+        );
     }
 }

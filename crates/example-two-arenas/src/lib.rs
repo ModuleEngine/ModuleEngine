@@ -87,6 +87,10 @@ fn install_controller(game: &mut GameProject) -> String {
             after: vec![audio_instance],
         }],
     });
+    controller_source(player_id)
+}
+
+fn controller_source(player_id: u64) -> String {
     r#"// module-engine-inputs: {}
 // module-engine-state: {"schema":"game.counter.v1","initial":{"ticks":0,"hits":0}}
 fn update(ctx: &mut ScriptContext) {
@@ -102,6 +106,26 @@ fn update(ctx: &mut ScriptContext) {
 }
 "#
     .replace("__PLAYER_ID__", &player_id.to_string())
+}
+
+/// Derive the same controller bytes from the actual authored player role,
+/// without changing the game or relying on a source/node name. Missing or
+/// ambiguous players decline the asset-free proof rather than guessing.
+#[cfg(feature = "ui")]
+fn controller_source_for_project(game: &GameProject) -> Option<String> {
+    fn sole_player(scene: &module_engine_core::AuthoredScene) -> Option<u64> {
+        let mut players = scene
+            .objects
+            .iter()
+            .filter(|object| object.components.contains_key(PLAYER_COMPONENT));
+        let player = players.next()?.object.id;
+        players.next().is_none().then_some(player)
+    }
+    let player = sole_player(game.scenes.get(&game.entry_scene)?)?;
+    game.scenes
+        .values()
+        .all(|scene| sole_player(scene) == Some(player))
+        .then(|| controller_source(player))
 }
 
 /// Create the stock authored template with the optional Rapier capability selected.
