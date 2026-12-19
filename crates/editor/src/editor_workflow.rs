@@ -1143,6 +1143,7 @@ impl Editor {
                 .v050
                 .as_ref()
                 .is_none_or(|capture| capture.done)
+            && self.composition_capture.done()
             && self.merge_capture.done();
         match self.ui_capture.tick(ctx, capture_ready) {
             Ok(true) => {

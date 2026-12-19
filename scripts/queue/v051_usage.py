@@ -120,13 +120,16 @@ def index_fixture(editor, project, output, env, profile):
     write(output / "index-preparation.json", receipt)
 
 
-def main():
+def main(*, composition=None):
     artifacts = Path(sys.argv[1]).resolve()
     artifacts.mkdir(parents=True)
     repo = Path.cwd()
     job = artifacts.parents[1].name
     require(job.isdigit(), "Expected queue job")
-    work = Path("E:/ModuleEngine-queue/work") / ("v051-" + job)
+    base = Path("E:/ModuleEngine-queue/work")
+    if composition:
+        require(Path(os.environ["MODULE_ENGINE_QUEUE_WORK"]).resolve() == base / job, "Unexpected queue storage")
+    work = base / job / "v052" if composition else base / ("v051-" + job)
     require(not work.exists(), "Never overwrite an owned result")
     require(shutil.disk_usage(work.parent).free > 17 * 1024**3, "Need 15 GiB plus reserve")
     work.mkdir()
@@ -137,14 +140,24 @@ def main():
     env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"), CARGO_INCREMENTAL="0",
                CARGO_PROFILE_RELEASE_DEBUG="0", MODULE_ENGINE_V051_USAGE="1",
                TEMP=str(temporary), TMP=str(temporary))
-    # No Game/Play is started: the inventory only reads authored requests and
-    # the native captures remain in Project Settings (no audio service factory).
+    # Window checks read authored requests without starting Play or audio.
     for package, args in (("module-engine-player", ["--lib", "--features", "arpg,puzzle,audio,persistence", "capabilities::tests::"]),
                           ("module-engine-editor", ["--bin", "module-engine-editor", "--features", "verification", "app::engine_overview::tests::"])):
+        extra = ["app::composition_edit::tests::"] if composition and package == "module-engine-editor" else []
         run(["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", package, *args,
-             "--", "--nocapture", "--test-threads=1"], repo, env, logs / (package + ".log"), 5400)
+             "--", *extra, "--nocapture", "--test-threads=1"], repo, env, logs / (package + ".log"), 5400)
         counts = re.findall(r"test result: ok\. (\d+) passed", (logs / (package + ".log")).read_text(encoding="utf-8", errors="replace"))
         require(sum(map(int, counts)) > 0, "Cargo filter executed no successful tests: " + package)
+        if extra:
+            tests = (logs / (package + ".log")).read_text(encoding="utf-8", errors="replace")
+            # --nocapture can interleave diagnostics between a test name and its result.
+            # Require the complete run to pass with no ignored tests.
+            require(re.search(r"test result: ok\. \d+ passed; 0 failed; 0 ignored;", tests), "Tests skipped")
+            require("test app::engine_overview::tests::" in tests, "Overview tests missing")
+            names = set(re.findall(r"test app::composition_edit::tests::(\w+) \.\.\.", tests))
+            require(len(names) >= 10 and
+                    "composition_controls_keep_refusal_and_apply_bound_to_the_selected_module" in names,
+                    "Missing Full/Team composition regressions")
     run(["cargo", "build", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc",
          "-p", "module-engine-editor", "--features", "verification"], repo, env, logs / "build.log", 5400)
     full = work / "full"
@@ -200,6 +213,8 @@ def main():
                 require(bool(service["consumers"]) == selected, "Missing or spurious service consumer")
             execution = read(output / "execution.json")
             rows.append({"game": name, "profile": profile, "audio": audio, "execution": execution})
+        if composition and name == "arpg":
+            composition(editor, project, team, artifacts, env)
     write(artifacts / "receipt.json", {"passed": True, "rows": rows, "work": str(work),
         "editor_sha256": digest(editor), "scope": "Real windows, no Play/audio device execution; no novice acceptance"})
 

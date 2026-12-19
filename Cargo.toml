@@ -140,6 +140,8 @@ module-engine-editor = [
     "src/bench/lighting.rs",
     "src/bench/meshlets.rs",
     "src/canvas.rs",
+    "src/composition_capture.rs",
+    "src/composition_edit.rs",
     "src/distribution.rs",
     "src/dock.rs",
     "src/editor_benchmark.rs",

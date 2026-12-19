@@ -300,6 +300,15 @@ fn stopped_game_hint(ui: &egui::Ui, rect: egui::Rect) {
         .galley(origin + Vec2::splat(8.), text, Color32::LIGHT_GRAY);
 }
 
+pub(crate) fn remove_execution_nodes(graph: &mut ExecutionGraph, ids: &BTreeSet<String>) {
+    for stage in &mut graph.stages {
+        stage.nodes.retain(|node| !ids.contains(&node.id));
+        for node in &mut stage.nodes {
+            node.after.retain(|id| !ids.contains(id));
+        }
+    }
+}
+
 struct TemplateDraft {
     base: Prefab,
     value: Prefab,
@@ -3165,6 +3174,18 @@ impl GameWorkbench {
             }
         }
     }
+    #[cfg(test)]
+    pub(crate) fn stage_execution_draft_for_test(
+        &mut self,
+        document: &GraphDocument,
+        draft: ExecutionGraph,
+    ) {
+        self.graph_base = Some(document.game.as_ref().unwrap().execution.clone());
+        self.graph_text = serde_json::to_string_pretty(&draft).unwrap();
+        self.graph_draft = Some(draft);
+        self.graph_text_dirty = false;
+    }
+
     pub fn systems_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -3202,20 +3223,22 @@ impl GameWorkbench {
                 .unwrap_or_default();
             self.positions_root = Some(root.into());
         }
-        let (registry, modules) =
+        let composition =
             match crate::host::composition_at(self.backend_root.as_deref().unwrap_or(root)) {
-                Ok(composition) => (composition.systems, composition.modules),
+                Ok(composition) => composition,
                 Err(e) => {
                     ui.colored_label(Color32::LIGHT_RED, e);
                     return false;
                 }
             };
+        let registry = &composition.systems;
+        let modules = &composition.modules;
         if self.graph_text_dirty {
             ui.label("Load edited JSON into the draft before applying.");
         }
         let mut draft = self.graph_draft.clone().unwrap();
         let before = draft.clone();
-        let update_source = sole_update_source(game, &modules, &document.custom_sources);
+        let update_source = sole_update_source(game, modules, &document.custom_sources);
         let mut apply = false;
         let mut discard = false;
         ui.horizontal_wrapped(|ui| {
@@ -3289,7 +3312,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                                     id,
                                     module: descriptor.id.clone(),
                                     params: default_system_params(
-                                        &modules,
+                                        modules,
                                         &descriptor.id,
                                         update_source.as_deref(),
                                     ),
@@ -3310,12 +3333,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                 if ui.button("Delete selected node").clicked()
                     && let Some(id) = &self.systems.selected
                 {
-                    for stage in &mut draft.stages {
-                        stage.nodes.retain(|n| &n.id != id);
-                        for node in &mut stage.nodes {
-                            node.after.retain(|a| a != id);
-                        }
-                    }
+                    remove_execution_nodes(&mut draft, &BTreeSet::from([id.clone()]));
                 }
             });
             if let Some(node) = draft
@@ -3407,7 +3425,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                     .show(ui, |ui| controls(ui));
             });
         }
-        let (nodes, edges) = canvas_data(&draft, &registry, &mut self.positions);
+        let (nodes, edges) = canvas_data(&draft, registry, &mut self.positions);
         let mut moved = false;
         self.systems.palette = registry
             .descriptors()
@@ -3459,7 +3477,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                             id: id.clone(),
                             module: module.clone(),
                             params: default_system_params(
-                                &modules,
+                                modules,
                                 &module,
                                 update_source.as_deref(),
                             ),
@@ -3493,12 +3511,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                             node.bindings.remove(&edge.to_port);
                         }
                     }
-                    for stage in &mut draft.stages {
-                        stage.nodes.retain(|n| !selected.contains(&n.id));
-                        for node in &mut stage.nodes {
-                            node.after.retain(|id| !selected.contains(id));
-                        }
-                    }
+                    remove_execution_nodes(&mut draft, &selected.into_iter().collect());
                 }
                 CanvasAction::Move(id, pos) => {
                     self.positions.insert(id, pos);
@@ -3511,7 +3524,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                     to_port,
                 } => {
                     if let Err(e) = connect_pins(
-                        &mut draft, &registry, &from_node, &from_port, &to_node, &to_port,
+                        &mut draft, registry, &from_node, &from_port, &to_node, &to_port,
                     ) {
                         self.error = Some(e);
                     }
@@ -3550,10 +3563,20 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
         let mut candidate = document.clone();
         candidate.game.as_mut().unwrap().execution = draft;
         let game = candidate.game.as_ref().unwrap();
-        if let Err(e) = game.validate_with_registry(&registry).and_then(|()| {
-            validate_update_sources(&game.execution, &modules, &candidate.custom_sources)
+        if let Err(e) = game.validate_with_registry(registry).and_then(|()| {
+            validate_update_sources(&game.execution, modules, &candidate.custom_sources)
         }) {
             self.error = Some(format!("Draft rejected; saved graph unchanged: {e}"));
+            return false;
+        }
+        // The installed registry is broader than this project's offered
+        // library. Reject an unavailable system before either Apply branch
+        // can replace authored data or request background preparation.
+        if candidate.engine_profile.is_some()
+            && let Err(error) = module_engine_project::EngineProfile::from_document(&candidate)
+                .and_then(|profile| profile.validate_document(&candidate, &composition))
+        {
+            self.error = Some(format!("Draft rejected; saved graph unchanged: {error}"));
             return false;
         }
         if self.deferred_preparation {
