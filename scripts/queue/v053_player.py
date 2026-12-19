@@ -17,7 +17,7 @@ from v051_usage import index_fixture
 TARGET = "x86_64-pc-windows-msvc"
 GIB = 1024 ** 3
 TESTS = {
-    "module-engine-editor": (6, ["--features", "verification", "--bin", "module-engine-editor"]),
+    "module-engine-editor": (7, ["--features", "verification", "--bin", "module-engine-editor"]),
     "module-engine-game-ui": (1, ["--lib"]),
     "module-engine-two-arenas": (1, ["--features", "ui", "--lib"]),
 }
