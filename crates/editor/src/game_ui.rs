@@ -5150,6 +5150,11 @@ pub fn update(ctx: &mut ScriptContext) {
             )
             .unwrap()
             .apply_to(&mut document);
+        let profile = module_engine_script::TestArtifactGuard::new(
+            &root.join(".work/test-temp"),
+            "ui-held-profile",
+        )
+        .unwrap();
         let host = GameHost::build(
             document.clone(),
             composition,
@@ -5158,7 +5163,8 @@ pub fn update(ctx: &mut ScriptContext) {
                 backend_root: Some(root.clone()),
                 compile_root: Some(root.clone()),
                 render: module_engine_host::RenderMode::Graph,
-                services: module_engine_host_services::HostServiceRegistry::new(),
+                services: module_engine_player::service_registry_at(profile.path().to_path_buf())
+                    .unwrap(),
                 script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
                 services_enabled: false,
             },
