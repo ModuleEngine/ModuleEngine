@@ -868,6 +868,8 @@ pub(crate) fn prepare(
     hints: Option<&DependencyHints>,
     cancel: &AtomicBool,
 ) -> Result<PreparedInputs, ScriptError> {
+    #[cfg(feature = "rust-prototype-observation")]
+    let _p0_span = crate::p0_observation::span("prepare_inputs");
     check(cancel).map_err(|_| ScriptError::Worker("compilation cancelled".into()))?;
     let mut prepared = PreparedInputs {
         sdk_key: String::new(),
@@ -1345,6 +1347,8 @@ pub(crate) fn seal_from_build(
     facts: &BuildFacts,
     cancel: &AtomicBool,
 ) -> Result<SealOutcome, ScriptError> {
+    #[cfg(feature = "rust-prototype-observation")]
+    let _p0_span = crate::p0_observation::span("seal_from_build");
     check(cancel).map_err(|_| ScriptError::Worker("compilation cancelled".into()))?;
     let mut actual = prepared.context.clone();
     actual.metadata = facts.metadata.clone();
@@ -1641,6 +1645,8 @@ pub(crate) fn validate(
     seal: &FreshnessSeal,
     cancel: &AtomicBool,
 ) -> Result<Validation, ScriptError> {
+    #[cfg(feature = "rust-prototype-observation")]
+    let _p0_span = crate::p0_observation::span("validate_seal");
     let fail = |scope, reason, detail| Validation::Miss {
         scope,
         reason,

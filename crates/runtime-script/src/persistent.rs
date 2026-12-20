@@ -368,6 +368,10 @@ impl CompiledScript {
         let mut instance = self.lock_instance()?;
         let result = self.evaluate_inner(context, timeout, physics, &mut instance);
         instance.last_failure = result.as_ref().err().cloned();
+        #[cfg(feature = "rust-prototype-observation")]
+        if let Ok(tick) = &result {
+            crate::p0_observation::semantic("script_candidate", tick);
+        }
         result
     }
 

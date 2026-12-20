@@ -1,4 +1,26 @@
 {
+  "rust-p0-series": {
+    "group": "gpu",
+    "timeout_seconds": 14400,
+    "render": "offscreen",
+    "snapshot_artifacts": ["outputs/rust-p0"],
+    "artifacts": ["p0/series.json", "p0/criteria.json", "p0/gates/preflight.json"],
+    "steps": [
+      ["python", "-B", "-m", "unittest", "discover", "-s", "scripts/rust_prototypes", "-p", "p0_test_*.py", "-v"],
+      ["python", "-B", "scripts/rust_prototypes/p0_series.py", "{artifacts}/p0"]
+    ]
+  },
+  "rust-p0-preflight": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "render": "offscreen",
+    "snapshot_artifacts": ["outputs/rust-p0"],
+    "artifacts": ["p0/preflight.json"],
+    "steps": [
+      ["python", "-B", "-m", "unittest", "discover", "-s", "scripts/rust_prototypes", "-p", "p0_test_*.py", "-v"],
+      ["python", "-B", "scripts/rust_prototypes/p0_preflight.py", "{artifacts}/p0"]
+    ]
+  },
   "rust-p2-series": {
     "group": "gpu",
     "render": "offscreen",
