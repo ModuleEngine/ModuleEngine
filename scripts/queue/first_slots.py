@@ -253,7 +253,7 @@ def ordinary_window(package, output, env):
     output.mkdir()
     profile = output / "profile"
     profile.mkdir()
-    (profile / ".first-slots-fixture").write_text("ModuleEngine isolated G1 persistence fixture\n", encoding="utf-8")
+    (profile / ".first-slots-fixture").write_bytes(b"ModuleEngine isolated G1 persistence fixture\n")
     USER.GetAsyncKeyState.argtypes = [ctypes.c_int]
     USER.GetAsyncKeyState.restype = ctypes.c_short
     def contention():
@@ -373,7 +373,7 @@ def main():
     native.pop("MODULE_ENGINE_RESOURCE_ROOT", None)
     profile = output / "profile"
     profile.mkdir()
-    (profile / ".first-slots-fixture").write_text("ModuleEngine isolated G1 persistence fixture\n", encoding="utf-8")
+    (profile / ".first-slots-fixture").write_bytes(b"ModuleEngine isolated G1 persistence fixture\n")
     a = Player(package, profile, output / "a.jsonl", native)
     b = None
     try:
