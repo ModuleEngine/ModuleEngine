@@ -1,4 +1,24 @@
 {
+  "rust-p1-series": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "steps": [["python", "-B", "scripts/rust_prototypes/p1_series.py", "{artifacts}/p1-series"]]
+  },
+  "rust-p1-preflight": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "steps": [["python", "-B", "scripts/rust_prototypes/p1_preflight.py", "{artifacts}/p1-preflight"]]
+  },
+  "rust-p1-build": {
+    "group": "gpu",
+    "timeout_seconds": 2400,
+    "steps": [["python", "-B", "scripts/rust_prototypes/p1_build.py", "{artifacts}/p1-build"]]
+  },
+  "rust-p1-prepare": {
+    "group": "gpu",
+    "timeout_seconds": 1200,
+    "steps": [["python", "-B", "scripts/rust_prototypes/p1_prepare.py", "{artifacts}/p1-prepare"]]
+  },
   "rust-p2-controls": {
     "group": "gpu",
     "render": "offscreen",
