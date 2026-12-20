@@ -62,6 +62,14 @@ fn run() -> Result<(), String> {
                 command == "--benchmark-preset",
             )
         }
+        Some("--persistence-check") if args.len() == 1 => {
+            module_engine_player::persistence_check::run(
+                &own_root()?,
+                state_root
+                    .as_deref()
+                    .ok_or("Persistence diagnostic requires --state-root")?,
+            )
+        }
         Some("--settings-check") => settings_check(&own_root()?, &args[1..], state_root.as_deref()),
         None => play(&own_root()?, state_root.as_deref()),
         _ => Err("Unknown Player option; use --help".into()),
