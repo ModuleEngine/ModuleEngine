@@ -1,4 +1,11 @@
 {
+  "rust-p2-controls": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 1800,
+    "artifacts": ["p2/summary.json", "p2/negative-controls.json"],
+    "steps": [["python", "-B", "scripts/rust_prototypes/p2_series_all.py", "{artifacts}/p2", "--controls-only"]]
+  },
   "rust-p0-series": {
     "group": "gpu",
     "timeout_seconds": 14400,
