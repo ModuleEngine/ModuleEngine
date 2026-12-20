@@ -478,6 +478,32 @@ fn require_native_service_support(features: &BTreeSet<String>) -> Result<(), Str
     }
     Ok(())
 }
+fn owners_prove_asset_free_sources(document: &GraphDocument) -> bool {
+    let owners = module_engine_editor_composition::authoring();
+    document
+        .custom_sources
+        .keys()
+        .all(|source| owners.asset_free_source_owner(document, source).is_some())
+}
+
+fn prepare_player_assets(
+    document: &mut GraphDocument,
+    asset_root: &Path,
+    backend: &Path,
+) -> Result<(), String> {
+    let composition = crate::host::composition_at(backend)?;
+    if let Some(game) = &document.game
+        && !script_ids(game, &composition.modules).is_empty()
+        && owners_prove_asset_free_sources(document)
+    {
+        // This newly permitted reduction must retain the former Custom export
+        // preflight over the entire declared library before dropping any entry.
+        // The existing no-scheduled-Custom path still selects only needed assets.
+        prepare_files(document, game, asset_root, backend)?;
+    }
+    select_player_assets(document, backend)
+}
+
 fn select_player_assets(document: &mut GraphDocument, backend: &Path) -> Result<(), String> {
     let composition = crate::host::composition_at(backend)?;
     let Some(game) = document.game.as_ref() else {
@@ -495,19 +521,31 @@ fn select_player_assets(document: &mut GraphDocument, backend: &Path) -> Result<
     for request in &requests {
         references.extend(request.asset_references.iter().cloned());
     }
-    // Arbitrary Rust can construct asset IDs dynamically. Its declared manifest
-    // remains conservative until source modules provide a narrower contract.
-    if script_ids(game, &composition.modules).is_empty() {
+    // Keep the established no-scheduled-Custom policy. To extend pruning to an
+    // active Custom schedule, every retained source needs a unique owner proof;
+    // an unknown scheduled or retained root source keeps the library intact.
+    let no_scheduled_custom = script_ids(game, &composition.modules).is_empty();
+    if no_scheduled_custom || owners_prove_asset_free_sources(document) {
         let mut manifest = AssetManifest::from_value(&document.asset_manifest)?;
         let paths = references
             .iter()
             .map(|r| manifest.resolve_reference(r))
             .collect::<Result<BTreeSet<_>, _>>()?;
+        // Owner evidence only extends removal to unused declared cue WAVs;
+        // unrelated author data remains available even to an asset-free worker.
+        let cue_paths = game
+            .audio_cues
+            .values()
+            .filter_map(|cue| manifest.resolve_reference(cue).ok())
+            .filter(|path| path.to_ascii_lowercase().ends_with(".wav"))
+            .collect::<BTreeSet<_>>();
         let mut retained = manifest
             .assets
             .iter()
             .filter(|(id, entry)| {
-                references.contains(&format!("asset://{id}")) || paths.contains(&entry.path)
+                (!no_scheduled_custom && !cue_paths.contains(&entry.path))
+                    || references.contains(&format!("asset://{id}"))
+                    || paths.contains(&entry.path)
             })
             .map(|(id, _)| id.clone())
             .collect::<BTreeSet<_>>();
@@ -705,7 +743,7 @@ fn export_into_staging(
     destination: &Path,
 ) -> Result<PathBuf, String> {
     let mut prepared = crate::runtime_delivery::prepare(document, backend_root)?;
-    select_player_assets(&mut prepared, backend_root)?;
+    prepare_player_assets(&mut prepared, asset_root, backend_root)?;
     let features = selected_features_at(&prepared, backend_root, Some(asset_root))?;
     require_native_service_support(&features)?;
     let document = &prepared;
@@ -2623,6 +2661,411 @@ mod tests {
                     .contains_key("unused")
             );
         }
+    }
+
+    #[test]
+    fn v053_standard_controller_without_audio_request_has_no_audio_assets_or_feature() {
+        let backend = backend_root();
+        let mut authored = crate::game_templates::demo_document();
+        let mut assets = AssetManifest::default();
+        let cue_paths = authored
+            .game
+            .as_ref()
+            .unwrap()
+            .audio_cues
+            .values()
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        assert_eq!(cue_paths.len(), 4, "Use the actual stock audio project");
+        for (index, path) in cue_paths.iter().enumerate() {
+            assets
+                .register(format!("cue-{index}"), path, &backend)
+                .unwrap();
+        }
+        assets
+            .register("model", "assets/models/demo_crystal.glb", &backend)
+            .unwrap();
+        authored.asset_manifest = serde_json::to_value(assets).unwrap();
+        authored.legacy_archive.insert(
+            "v053-opaque".into(),
+            serde_json::json!({"null":null,"values":[{},1.0],"asset":"asset://archived"}),
+        );
+        let game = authored.game.as_mut().unwrap();
+        let removed = game
+            .execution
+            .stages
+            .iter()
+            .flat_map(|stage| &stage.nodes)
+            .filter(|node| node.module == "game.audio")
+            .map(|node| node.id.clone())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(removed.len(), 1);
+        crate::game_ui::remove_execution_nodes(&mut game.execution, &removed);
+        assert_eq!(
+            authored.custom_sources.len(),
+            1,
+            "The unchanged generated controller remains active"
+        );
+        let original = serde_json::to_vec(&authored).unwrap();
+        let mut runtime = crate::runtime_delivery::prepare(&authored, &backend).unwrap();
+        select_player_assets(&mut runtime, &backend).unwrap();
+        let features = selected_features(&runtime, &backend).unwrap();
+        assert!(!features.contains("audio"));
+        assert!(runtime.game.as_ref().unwrap().audio_cues.is_empty());
+        assert_eq!(runtime.legacy_archive, authored.legacy_archive);
+        assert_eq!(serde_json::to_vec(&authored).unwrap(), original);
+        let selected = AssetManifest::from_value(&runtime.asset_manifest).unwrap();
+        let retained_cues = selected
+            .assets
+            .values()
+            .filter(|entry| cue_paths.contains(&entry.path))
+            .map(|entry| entry.path.clone())
+            .collect::<Vec<_>>();
+        println!(
+            "{}",
+            serde_json::json!({"native_features":features,"retained_cues":retained_cues,"custom_sources":runtime.custom_sources.keys().collect::<Vec<_>>() })
+        );
+        assert!(
+            retained_cues.is_empty(),
+            "No audio request and the unchanged asset-free stock controller must not retain its former cues: {retained_cues:?}"
+        );
+        let plan =
+            prepare_files(&runtime, runtime.game.as_ref().unwrap(), &backend, &backend).unwrap();
+        assert!(
+            plan.values()
+                .all(|file| !cue_paths.contains(&file.relative))
+        );
+        assert!(plan.contains_key("assets/models/demo_crystal.glb"));
+    }
+
+    fn v053_audio_fixture(silent: bool) -> GraphDocument {
+        let backend = backend_root();
+        let mut document = crate::game_templates::demo_document();
+        let mut assets = AssetManifest::default();
+        for (index, path) in document
+            .game
+            .as_ref()
+            .unwrap()
+            .audio_cues
+            .values()
+            .enumerate()
+        {
+            assets
+                .register(format!("cue-{index}"), path, &backend)
+                .unwrap();
+        }
+        assets
+            .register("model", "assets/models/demo_crystal.glb", &backend)
+            .unwrap();
+        document.asset_manifest = serde_json::to_value(assets).unwrap();
+        document.properties.inactive.global.insert(
+            "v053.opaque".into(),
+            serde_json::json!({"nested":[null,{},1.0],"reference":"asset://archived"}),
+        );
+        if silent {
+            let game = document.game.as_mut().unwrap();
+            let ids = game
+                .execution
+                .stages
+                .iter()
+                .flat_map(|stage| &stage.nodes)
+                .filter(|node| node.module == "game.audio")
+                .map(|node| node.id.clone())
+                .collect();
+            crate::game_ui::remove_execution_nodes(&mut game.execution, &ids);
+        }
+        document
+    }
+
+    #[test]
+    fn v053_changed_or_unknown_and_root_readers_keep_the_complete_declared_library() {
+        let backend = backend_root();
+        for case in ["changed-byte", "unknown-code", "root-reader"] {
+            let mut authored = v053_audio_fixture(true);
+            match case {
+                "changed-byte" => authored
+                    .custom_sources
+                    .values_mut()
+                    .next()
+                    .unwrap()
+                    .push(' '),
+                "unknown-code" => {
+                    *authored.custom_sources.values_mut().next().unwrap() =
+                        "fn update(_ctx: &mut ScriptContext) {}\n".into()
+                }
+                _ => {
+                    let root =
+                        module_engine_core::demo_document(module_engine_core::WorldKind::Ecs);
+                    authored.root.nodes.extend(
+                        root.root
+                            .nodes
+                            .into_iter()
+                            .filter(|node| matches!(node.id.as_str(), "clock" | "base" | "speed")),
+                    );
+                    authored
+                        .root
+                        .edges
+                        .extend(root.root.edges.into_iter().filter(|edge| {
+                            matches!(edge.from_node.as_str(), "clock" | "base" | "speed")
+                        }));
+                    authored.custom_sources.extend(root.custom_sources);
+                }
+            }
+            let original = serde_json::to_vec(&authored).unwrap();
+            let mut runtime = crate::runtime_delivery::prepare(&authored, &backend).unwrap();
+            select_player_assets(&mut runtime, &backend).unwrap();
+            assert_eq!(runtime.asset_manifest, authored.asset_manifest, "{case}");
+            assert!(
+                !selected_features(&runtime, &backend)
+                    .unwrap()
+                    .contains("audio")
+            );
+            assert_eq!(serde_json::to_vec(&authored).unwrap(), original);
+            let files = prepare_files(&runtime, runtime.game.as_ref().unwrap(), &backend, &backend)
+                .unwrap();
+            assert_eq!(
+                files
+                    .values()
+                    .filter(|file| file.relative.ends_with(".wav"))
+                    .count(),
+                4,
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn v053_live_audio_and_explicit_dependencies_are_preserved() {
+        let backend = backend_root();
+        let mut active =
+            crate::runtime_delivery::prepare(&v053_audio_fixture(false), &backend).unwrap();
+        let active_cues = active.game.as_ref().unwrap().audio_cues.clone();
+        select_player_assets(&mut active, &backend).unwrap();
+        assert!(
+            selected_features(&active, &backend)
+                .unwrap()
+                .contains("audio")
+        );
+        assert_eq!(active.game.as_ref().unwrap().audio_cues, active_cues);
+        let plan =
+            prepare_files(&active, active.game.as_ref().unwrap(), &backend, &backend).unwrap();
+        for path in active_cues.values() {
+            assert!(plan.contains_key(path));
+        }
+        let mut silent = v053_audio_fixture(true);
+        let mut assets = AssetManifest::from_value(&silent.asset_manifest).unwrap();
+        assets
+            .assets
+            .get_mut("model")
+            .unwrap()
+            .dependencies
+            .push("cue-0".into());
+        let required = assets.assets["cue-0"].path.clone();
+        silent.asset_manifest = serde_json::to_value(assets).unwrap();
+        let mut runtime = crate::runtime_delivery::prepare(&silent, &backend).unwrap();
+        select_player_assets(&mut runtime, &backend).unwrap();
+        let plan =
+            prepare_files(&runtime, runtime.game.as_ref().unwrap(), &backend, &backend).unwrap();
+        assert!(
+            plan.contains_key(&required),
+            "A WAV used as declared data is not unneeded audio"
+        );
+        assert_eq!(
+            plan.values()
+                .filter(|file| file.relative.ends_with(".wav"))
+                .count(),
+            1
+        );
+        assert!(
+            !selected_features(&runtime, &backend)
+                .unwrap()
+                .contains("audio")
+        );
+    }
+
+    #[test]
+    fn v053_team_and_no_custom_projections_use_the_same_resource_contract() {
+        let backend = backend_root();
+        let authored = v053_audio_fixture(true);
+        let before = serde_json::to_vec(&authored).unwrap();
+        for no_custom in [false, true] {
+            let mut source = module_engine_core::prepare_team_document(&authored);
+            if no_custom {
+                let game = source.game.as_mut().unwrap();
+                let ids = game
+                    .execution
+                    .stages
+                    .iter()
+                    .flat_map(|stage| &stage.nodes)
+                    .filter(|node| node.module == "custom.rust.update")
+                    .map(|node| node.id.clone())
+                    .collect();
+                crate::game_ui::remove_execution_nodes(&mut game.execution, &ids);
+            }
+            let mut runtime = crate::runtime_delivery::prepare(&source, &backend).unwrap();
+            select_player_assets(&mut runtime, &backend).unwrap();
+            assert!(
+                !selected_features(&runtime, &backend)
+                    .unwrap()
+                    .contains("audio")
+            );
+            assert!(
+                AssetManifest::from_value(&runtime.asset_manifest)
+                    .unwrap()
+                    .assets
+                    .values()
+                    .all(|entry| !entry.path.ends_with(".wav"))
+            );
+            assert_eq!(runtime.engine_profile, source.engine_profile);
+            assert_eq!(runtime.engine_lock, source.engine_lock);
+            assert_eq!(runtime.module_versions, source.module_versions);
+        }
+        assert_eq!(serde_json::to_vec(&authored).unwrap(), before);
+    }
+
+    #[test]
+    fn v053_known_custom_keeps_author_data_and_dependencies_with_cue_aliases() {
+        let backend = backend_root();
+        for active in [false, true] {
+            for asset_ids in [false, true] {
+                let folder = fixture();
+                let resources = folder.join("resources");
+                let mut authored = v053_audio_fixture(!active);
+                let mut manifest = AssetManifest::from_value(&authored.asset_manifest).unwrap();
+                for entry in manifest.assets.values() {
+                    let destination = resources.join(&entry.path);
+                    fs::create_dir_all(destination.parent().unwrap()).unwrap();
+                    fs::copy(backend.join(&entry.path), destination).unwrap();
+                }
+                fs::create_dir_all(resources.join("assets/data")).unwrap();
+                fs::write(
+                    resources.join("assets/data/project.txt"),
+                    b"selected project data",
+                )
+                .unwrap();
+                fs::write(
+                    resources.join("assets/data/library.wav"),
+                    b"ordinary authored data, not a cue",
+                )
+                .unwrap();
+                manifest
+                    .register("project-data", "assets/data/project.txt", &resources)
+                    .unwrap();
+                manifest
+                    .register("other-wav", "assets/data/library.wav", &resources)
+                    .unwrap();
+                let required = manifest.assets["cue-0"].path.clone();
+                manifest
+                    .register("cue-alias", &required, &resources)
+                    .unwrap();
+                manifest
+                    .assets
+                    .get_mut("project-data")
+                    .unwrap()
+                    .dependencies
+                    .push("cue-alias".into());
+                if asset_ids {
+                    for cue in authored.game.as_mut().unwrap().audio_cues.values_mut() {
+                        let id = manifest
+                            .assets
+                            .iter()
+                            .find(|(_, entry)| entry.path == *cue)
+                            .unwrap()
+                            .0;
+                        *cue = format!("asset://{id}");
+                    }
+                }
+                authored.asset_manifest = serde_json::to_value(manifest).unwrap();
+                let before = serde_json::to_vec(&authored).unwrap();
+                let mut runtime = crate::runtime_delivery::prepare(&authored, &backend).unwrap();
+                prepare_player_assets(&mut runtime, &resources, &backend).unwrap();
+                let retained = AssetManifest::from_value(&runtime.asset_manifest).unwrap();
+                assert!(retained.assets.contains_key("project-data"));
+                assert!(retained.assets.contains_key("other-wav"));
+                assert!(retained.assets.contains_key("cue-alias"));
+                let plan = prepare_files(
+                    &runtime,
+                    runtime.game.as_ref().unwrap(),
+                    &resources,
+                    &backend,
+                )
+                .unwrap();
+                assert_eq!(
+                    fs::read(&plan["assets/data/project.txt"].source).unwrap(),
+                    b"selected project data"
+                );
+                assert!(plan.contains_key("assets/data/library.wav"));
+                assert!(plan.contains_key(&required));
+                let cue_files = plan
+                    .keys()
+                    .filter(|path| path.starts_with("assets/audio/"))
+                    .count();
+                assert_eq!(cue_files, if active { 4 } else { 1 });
+                assert_eq!(
+                    selected_features(&runtime, &backend)
+                        .unwrap()
+                        .contains("audio"),
+                    active
+                );
+                assert_eq!(serde_json::to_vec(&authored).unwrap(), before);
+            }
+        }
+    }
+
+    #[test]
+    fn v053_no_scheduled_custom_keeps_the_existing_unused_missing_asset_policy() {
+        let backend = backend_root();
+        let authored = crate::runtime_delivery::tests::software_with_inactive_vulkan();
+        let mut runtime = crate::runtime_delivery::prepare(&authored, &backend).unwrap();
+        let composition = crate::host::composition_at(&backend).unwrap();
+        assert!(script_ids(runtime.game.as_ref().unwrap(), &composition.modules).is_empty());
+        assert!(
+            !runtime.custom_sources.is_empty(),
+            "Retained root scalar is not a game worker"
+        );
+        runtime.asset_manifest = serde_json::json!({"schema_version":1,"assets":{
+            "unused":{"path":"v053-missing-unused.dat","sha256":"0".repeat(64),"dependencies":[]}
+        }});
+        let before = runtime.clone();
+        prepare_player_assets(&mut runtime, &backend, &backend).unwrap();
+        assert!(
+            AssetManifest::from_value(&runtime.asset_manifest)
+                .unwrap()
+                .assets
+                .is_empty()
+        );
+        assert_eq!(runtime.custom_sources, before.custom_sources);
+        assert_eq!(runtime.root, before.root);
+        assert_eq!(runtime.engine_lock, before.engine_lock);
+    }
+
+    #[test]
+    fn v053_owner_proven_pruning_rejects_a_backend_case_alias_before_compilation() {
+        let backend = backend_root();
+        let folder = fixture();
+        let resources = folder.join("resources");
+        let relative = "ASSETS/gpu/FORWARD.hlsl";
+        fs::create_dir_all(resources.join("ASSETS/gpu")).unwrap();
+        fs::write(
+            resources.join(relative),
+            "different selected-project shader",
+        )
+        .unwrap();
+        let mut document = no_resource_document();
+        let mut manifest = AssetManifest::default();
+        manifest.register("conflict", relative, &resources).unwrap();
+        document.asset_manifest = serde_json::to_value(manifest).unwrap();
+        bind_include_source(&mut document, "#include \"forward.hlsl\"\n");
+        let before = serde_json::to_vec(&document).unwrap();
+        let destination = folder.join("player");
+        let error = export(&document, &resources, &backend, &backend, &destination).unwrap_err();
+        assert!(error.contains("collide"), "{error}");
+        assert!(!destination.exists());
+        assert_eq!(serde_json::to_vec(&document).unwrap(), before);
+        assert_eq!(
+            fs::read_to_string(resources.join(relative)).unwrap(),
+            "different selected-project shader"
+        );
     }
 
     #[test]
