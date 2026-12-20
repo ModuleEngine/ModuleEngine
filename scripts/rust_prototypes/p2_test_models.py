@@ -3,7 +3,7 @@ import copy,hashlib,json,unittest
 from pathlib import Path
 from unittest.mock import patch
 import p2_run as runner
-from p2_series_all import orders,pair_orders,needs_confirmation
+from p2_series_all import orders,pair_orders,needs_confirmation,select_cases
 import p0_journal
 
 def one_actor():
@@ -18,6 +18,14 @@ class Models(unittest.TestCase):
         self.assertEqual({n:sum(c['instances']==n for c in configs) for n in [0,1,8,32]},dict(zip([0,1,8,32],[1,6,12,12])))
         self.assertEqual(len({json.dumps(c,sort_keys=True) for c in configs}),31)
         self.assertTrue(all(c['sources']=='same' for c in configs if c['instances']==1))
+
+    def test_short_repeat_only_includes_idle_and_one_owner_controls(self):
+        full = list(runner.configs("actor32"))
+        self.assertEqual(select_cases(False), full)
+        self.assertEqual(select_cases(True), full[:2])
+        self.assertEqual([c["instances"] for c in full[:2]], [0, 1])
+        self.assertEqual(full[1]["fixed_bodies"], 32)
+        self.assertTrue(all(c["read"] == "empty" for c in full[:2]))
 
     def test_signed_order_and_shared_baseline(self):
         blocks=orders();self.assertEqual(len(blocks),5)

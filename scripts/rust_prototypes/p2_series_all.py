@@ -16,8 +16,26 @@ def pair_orders(candidate):
 def needs_confirmation(comparison):
     return any(v.get('blocking') and v.get('borderline') for v in comparison.values())
 
+def select_cases(controls_only):
+    cases = list(configs('actor32'))
+    if not controls_only:
+        return cases
+    selected = [
+        c for c in cases
+        if c['instances'] in (0, 1) and c['work'] == 'fixed'
+        and c['sources'] == 'same' and c['read'] == 'empty'
+    ]
+    if [c['instances'] for c in selected] != [0, 1]:
+        raise ValueError('Expected the idle and single-owner control exactly once')
+    return selected
+
+
 def main():
-    p=argparse.ArgumentParser();p.add_argument('output',type=Path);a=p.parse_args()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--controls-only', action='store_true',
+                        help='Only the idle and one-owner controls, with independent admission')
+    a = parser.parse_args()
     root=Path.cwd();out=a.output.resolve();job=out.parent.parent.name;work=Path(os.environ['MODULE_ENGINE_QUEUE_WORK']).resolve()
     assert job.isdecimal() and out==Path('E:/ModuleEngine-queue/results')/job/'artifacts/p2' and work==Path('E:/ModuleEngine-queue/work')/job
     assert not out.exists();out.mkdir();exe,crate,inputs,env=prepare(root,work,out)
@@ -25,10 +43,10 @@ def main():
     sys.path.insert(0,str(root/'scripts'));from bench import judge_metric
     # No external EXE or user-selected receipt is accepted by this CLI.
     seal=env['MODULE_ENGINE_P2_SEALED_SHA'];phases={};admission=[];started=time.monotonic()
-    header=dict(phase='series-all',source_sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),source_digest=os.environ['MODULE_ENGINE_QUEUE_SOURCE'],exe_sha256=seal,inputs=inputs)
+    header=dict(phase='control-pairs' if a.controls_only else 'series-all',source_sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),source_digest=os.environ['MODULE_ENGINE_QUEUE_SOURCE'],exe_sha256=seal,inputs=inputs)
     def save(current=None):
         (out/'partial-summary.json').write_text(json.dumps(dict(**header,admission=admission,phases=phases,current=current),indent=2))
-    for index,c in enumerate(configs('actor32')):
+    for index,c in enumerate(select_cases(a.controls_only)):
         short={**c,'warmup':1,'trace_full':True};reference=None;failures=[]
         for mode in MODES:
             r=case(exe,short,mode,4,'observed',out/f'gate-{index:02}-{mode}',env)
@@ -43,7 +61,7 @@ def main():
             except checker.InvalidJournal:pass
             else:raise AssertionError('Injected regression admitted')
         admission.append(dict(config=c,failures=failures,admitted=not failures));save(dict(stage='functional',index=index))
-    for phase in ['clean','observed']:
+    for phase in (['clean'] if a.controls_only else ['clean', 'observed']):
         results=[];phases[phase]=results
         for index,admitted in enumerate(admission):
             c=admitted['config']

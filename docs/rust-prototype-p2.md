@@ -112,3 +112,9 @@ reserved before each result case. For a blocking borderline comparison in clean,
 exactly one extra candidate-first five-pair series runs in reverse initial order.
 Original and extra rows remain separate and are combined once; there is no retry
 loop and failed rows are never accepted. Observed diagnostics do not repeat.
+
+Use `rust-p2-controls` to repeat just the idle and fixed single-owner clean
+controls (32 bodies, no extra read for one owner). It builds a fresh executable,
+performs its own admission and uses the same ordering, tick count and borderline
+rule. It writes `phase=control-pairs`. Report it separately and keep any affected
+originals. This result covers two configurations out of 31.
