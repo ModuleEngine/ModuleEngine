@@ -3706,7 +3706,12 @@ pub(crate) mod workflow_tests {
                             events,
                             ..Default::default()
                         },
-                        |ui| editor.graph_panel(ui),
+                        |ui| {
+                            editor.finish_released_graph_drag(
+                                ui.input(|input| input.pointer.primary_down()),
+                            );
+                            editor.graph_panel(ui);
+                        },
                     )
                     .drop_without_applying_deltas();
                     if visible {
@@ -3763,7 +3768,6 @@ pub(crate) mod workflow_tests {
                         modifiers: Default::default(),
                     }],
                 );
-                editor.flush_history();
                 let after = editor.document.clone();
                 assert_ne!(after, before);
                 assert!(
@@ -3775,6 +3779,66 @@ pub(crate) mod workflow_tests {
                         .all(|(a, b)| a.position != b.position)
                 );
                 assert_eq!(editor.history.entries().len(), 2);
+                if count == 1 && !visible {
+                    let drag = |editor: &mut Editor, back: bool| {
+                        frame(editor, vec![]);
+                        let start = editor.graph_canvas.layout.headers["gesture-0"].center();
+                        frame(editor, vec![egui::Event::PointerMoved(start)]);
+                        frame(
+                            editor,
+                            vec![egui::Event::PointerButton {
+                                pos: start,
+                                button: egui::PointerButton::Primary,
+                                pressed: true,
+                                modifiers: Default::default(),
+                            }],
+                        );
+                        frame(
+                            editor,
+                            vec![egui::Event::PointerMoved(start + egui::vec2(30., 0.))],
+                        );
+                        if back {
+                            frame(editor, vec![egui::Event::PointerMoved(start)]);
+                        }
+                        frame(
+                            editor,
+                            vec![egui::Event::PointerButton {
+                                pos: if back {
+                                    start
+                                } else {
+                                    start + egui::vec2(30., 0.)
+                                },
+                                button: egui::PointerButton::Primary,
+                                pressed: false,
+                                modifiers: Default::default(),
+                            }],
+                        );
+                    };
+                    drag(&mut editor, false);
+                    let second = editor.document.clone();
+                    assert_ne!(second, after);
+                    assert_eq!(
+                        editor.history.entries().len(),
+                        3,
+                        "two quick releases must be distinct Undo transitions"
+                    );
+                    editor.undo();
+                    assert_eq!(editor.document, after);
+                    editor.undo();
+                    assert_eq!(editor.document, before);
+                    editor.redo();
+                    assert_eq!(editor.document, after);
+                    editor.redo();
+                    assert_eq!(editor.document, second);
+                    drag(&mut editor, true);
+                    assert_eq!(
+                        editor.document, second,
+                        "out-and-back changes no authored positions"
+                    );
+                    assert_eq!(editor.history.entries().len(), 3);
+                    editor.undo();
+                    assert_eq!(editor.document, after);
+                }
                 // An unfinished out-and-back edit is equal to the accepted boundary.
                 editor.engine_actions(
                     after

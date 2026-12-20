@@ -780,6 +780,25 @@ impl Editor {
         Ok(())
     }
 
+    fn finish_released_graph_drag(&mut self, primary_down: bool) {
+        if primary_down {
+            return;
+        }
+        let mut released = self.graph_canvas.node_drag_active;
+        self.graph_canvas.node_drag_active = false;
+        for pane in self
+            .engine_panes
+            .values_mut()
+            .chain(self.project_panes.values_mut())
+        {
+            released |= pane.graph_canvas.node_drag_active;
+            pane.graph_canvas.node_drag_active = false;
+        }
+        if released {
+            self.flush_history();
+        }
+    }
+
     fn flush_history(&mut self) {
         if self.scene_gesture_before.is_some() {
             return;
