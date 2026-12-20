@@ -5057,7 +5057,7 @@ pub fn update(ctx: &mut ScriptContext) {
             std::process::id()
         ));
         let source = format!(
-            "// module-engine-state: {{\"schema\":\"async.ui\",\"initial\":{{\"ticks\":0}}}}\nfn update(ctx: &mut ScriptContext) {{ std::fs::write({:?}, b\"tick\").unwrap(); ctx.state[\"ticks\"] = serde_json::json!(ctx.state[\"ticks\"].as_u64().unwrap()+1); }}",
+            "// module-engine-state: {{\"schema\":\"async.ui\",\"initial\":{{\"ticks\":0,\"live\":false}}}}\nfn update(ctx: &mut ScriptContext) {{ std::fs::write({:?}, b\"tick\").unwrap(); ctx.state[\"live\"] = serde_json::json!(false); ctx.state[\"ticks\"] = serde_json::json!(ctx.state[\"ticks\"].as_u64().unwrap()+1); }}",
             marker.to_string_lossy()
         );
         let mut document = native_test_document();
@@ -5211,7 +5211,7 @@ pub fn update(ctx: &mut ScriptContext) {
             });
             let mut playing = playing;
             workbench.begin_ui_frame();
-            ctx.run_ui(
+            let output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -5222,8 +5222,9 @@ pub fn update(ctx: &mut ScriptContext) {
                 |ui| {
                     workbench.scene_ui(ui, document, &root, Some(&root), kind, &mut playing);
                 },
-            )
-            .drop_without_applying_deltas();
+            );
+            assert!(!output.shapes.is_empty(), "{phase}: UI produced no drawing");
+            output.drop_without_applying_deltas();
             workbench.finish_ui_frame();
         };
         frame(&mut workbench, &mut document, false, "warmup");
@@ -5248,7 +5249,10 @@ pub fn update(ctx: &mut ScriptContext) {
             "UI waited for slow tick/catch-up: {:?}",
             started.elapsed()
         );
-        let edited = format!("{source}\n// compatible live edit\n");
+        let edited = format!(
+            "{}\n// compatible live edit\n",
+            source.replace("json!(false)", "json!(true)")
+        );
         document.custom_sources.insert(id.into(), edited.clone());
         workbench.request_custom(id, &edited, &root);
         assert!(workbench.pending.is_some());
@@ -5289,7 +5293,7 @@ pub fn update(ctx: &mut ScriptContext) {
             .unwrap()
             .custom
             .iter()
-            .any(|instance| instance.source == edited)
+            .any(|instance| instance.source == edited && instance.state["live"] == true)
         {
             frame(&mut workbench, &mut document, true, "compile/apply");
             assert!(
