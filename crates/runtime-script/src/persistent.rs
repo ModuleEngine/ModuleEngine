@@ -125,6 +125,14 @@ pub(super) fn script_world_inputs(source: &str) -> Result<Option<ScriptWorldInpu
             "module-engine-inputs component IDs must be nonempty".into(),
         ));
     }
+    if inputs.resources.as_ref().is_some_and(|ids| {
+        ids.iter()
+            .any(|id| id.trim().is_empty() || id.starts_with("asset://"))
+    }) {
+        return Err(ScriptError::Compile(
+            "module-engine-inputs resource IDs must be nonempty stable IDs without asset://".into(),
+        ));
+    }
     Ok(Some(inputs))
 }
 
@@ -174,6 +182,7 @@ pub(super) struct ScriptInstance {
     revision: u64,
     state: Value,
     worker: Option<Worker>,
+    last_failure: Option<ScriptError>,
 }
 
 pub(super) fn new_instance(declaration: &StateDeclaration) -> Arc<Mutex<ScriptInstance>> {
@@ -182,6 +191,7 @@ pub(super) fn new_instance(declaration: &StateDeclaration) -> Arc<Mutex<ScriptIn
         revision: 0,
         state: declaration.initial.clone(),
         worker: None,
+        last_failure: None,
     }))
 }
 
@@ -220,6 +230,38 @@ impl CompiledScript {
         Ok(self.lock_instance()?.state.clone())
     }
 
+    /// Typed outcome of the last attempted worker exchange, for diagnostics.
+    /// This is instance-local and is cleared by an explicit state reset.
+    pub fn last_failure(&self) -> Result<Option<ScriptError>, ScriptError> {
+        Ok(self.lock_instance()?.last_failure.clone())
+    }
+
+    /// Fail during preparation when even the smallest mandatory request cannot
+    /// carry this table. Actual state, input and events remain checked on send.
+    pub fn validate_asset_paths(
+        paths: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(), ScriptError> {
+        let mut context = ScriptContext::new(0., 0., vec![]);
+        context.base = 0.;
+        // All fixed-shape fields remain present through the same encoder as an
+        // actual exchange. Empty collections/strings, one-byte JSON values,
+        // true (shorter than false) and one-digit request ID form a necessary
+        // lower bound, not a promise that a later dynamic packet will fit.
+        context.state = serde_json::json!(0);
+        context.input = serde_json::json!(0);
+        context.asset_paths = paths.clone();
+        let packet = request_packet(&context, &SdkIdentity::current(), 1, false)?;
+        let bytes =
+            serde_json::to_vec(&packet).map_err(|error| ScriptError::Packet(error.to_string()))?;
+        if bytes.len() > MAX_PACKET {
+            return Err(ScriptError::Packet(format!(
+                "asset_paths static field makes minimum request {} bytes, exceeds 1 MiB; declare module-engine-inputs resources explicitly",
+                bytes.len()
+            )));
+        }
+        Ok(())
+    }
+
     /// Retain state when installing a compatible candidate. The caller keeps
     /// the old CompiledScript installed if this returns an incompatibility.
     pub fn inherit_state_from(&self, previous: &Self) -> Result<(), ScriptError> {
@@ -252,6 +294,7 @@ impl CompiledScript {
         instance.state = state;
         instance.revision = instance.revision.wrapping_add(1);
         instance.worker = None;
+        instance.last_failure = None;
         Ok(())
     }
 
@@ -322,6 +365,19 @@ impl CompiledScript {
         timeout: Duration,
         physics: Option<QueryPhysics<'_>>,
     ) -> Result<ScriptTick, ScriptError> {
+        let mut instance = self.lock_instance()?;
+        let result = self.evaluate_inner(context, timeout, physics, &mut instance);
+        instance.last_failure = result.as_ref().err().cloned();
+        result
+    }
+
+    fn evaluate_inner(
+        &self,
+        context: &ScriptContext,
+        timeout: Duration,
+        physics: Option<QueryPhysics<'_>>,
+        instance: &mut ScriptInstance,
+    ) -> Result<ScriptTick, ScriptError> {
         validate_supported_sdk(&self.sdk_identity)?;
         if !context.time.is_finite()
             || !context.dt.is_finite()
@@ -332,7 +388,6 @@ impl CompiledScript {
                 "time/dt/base must be finite and dt nonnegative".into(),
             ));
         }
-        let mut instance = self.lock_instance()?;
         let mut context = context.clone();
         context.state = instance.state.clone();
         context.state_schema = self.state_declaration.schema.clone();
@@ -554,6 +609,21 @@ impl CompiledScript {
     }
 }
 
+fn request_packet(
+    context: &ScriptContext,
+    sdk: &SdkIdentity,
+    sequence: u64,
+    physics: bool,
+) -> Result<Value, ScriptError> {
+    let mut packet = serde_json::json!({"request_id":sequence,"sdk":sdk});
+    packet["context"] =
+        serde_json::to_value(context).map_err(|error| ScriptError::Packet(error.to_string()))?;
+    if physics {
+        packet["physics_queries"] = Value::Bool(true);
+    }
+    Ok(packet)
+}
+
 fn validate_packet_sdk(packet: &Value, expected: &SdkIdentity) -> Result<(), ScriptError> {
     let sdk: SdkIdentity = serde_json::from_value(
         packet
@@ -660,12 +730,7 @@ impl Worker {
     ) -> Result<Value, ScriptError> {
         let start = Instant::now();
         self.sequence = self.sequence.wrapping_add(1);
-        let mut packet = serde_json::json!({"request_id":self.sequence,"sdk":sdk});
-        packet["context"] = serde_json::to_value(context)
-            .map_err(|error| ScriptError::Packet(error.to_string()))?;
-        if physics.is_some() {
-            packet["physics_queries"] = Value::Bool(true);
-        }
+        let packet = request_packet(context, sdk, self.sequence, physics.is_some())?;
         self.send(&packet)?;
 
         let mut queries = 0;
@@ -759,6 +824,31 @@ mod tests {
             script_world_inputs(&format!("// module-engine-inputs: {{}}\n{plain}")).unwrap(),
             Some(ScriptWorldInputs::default())
         );
+        assert_eq!(
+            script_world_inputs(&format!(
+                "// module-engine-inputs: {{\"resources\":null}}\n{plain}"
+            ))
+            .unwrap(),
+            Some(ScriptWorldInputs::default())
+        );
+        assert_eq!(
+            script_world_inputs(&format!(
+                "// module-engine-inputs: {{\"resources\":[]}}\n{plain}"
+            ))
+            .unwrap()
+            .unwrap()
+            .resources,
+            Some(Default::default())
+        );
+        assert_eq!(
+            script_world_inputs(&format!(
+                "// module-engine-inputs: {{\"resources\":[\"used\"]}}\n{plain}"
+            ))
+            .unwrap()
+            .unwrap()
+            .resources,
+            Some(std::collections::BTreeSet::from(["used".into()]))
+        );
         let header = r#"// module-engine-inputs: {"objects":true,"components":["actor"]}"#;
         let inputs = script_world_inputs(&format!("\u{feff}{header}\n{plain}"))
             .unwrap()
@@ -776,6 +866,9 @@ mod tests {
             r#"{"objects":"true"}"#,
             r#"{"object":true}"#,
             r#"{"components":[" "]}"#,
+            r#"{"resources":[" "]}"#,
+            r#"{"resources":["asset://id"]}"#,
+            r#"{"resources":true}"#,
         ] {
             assert!(script_world_inputs(&format!("// module-engine-inputs: {bad}")).is_err());
         }
@@ -783,6 +876,50 @@ mod tests {
         assert_eq!(
             script_world_inputs(&format!("{plain}\n{header}")).unwrap(),
             None
+        );
+    }
+
+    #[test]
+    fn static_resource_preflight_accounts_for_the_real_request_envelope() {
+        let mut paths = std::collections::BTreeMap::from([("id".to_owned(), String::new())]);
+        let mut context = ScriptContext::new(0., 0., vec![]);
+        context.base = 0.;
+        context.state = serde_json::json!(0);
+        context.input = serde_json::json!(0);
+        context.asset_paths = paths.clone();
+        let overhead = serde_json::to_vec(
+            &request_packet(&context, &SdkIdentity::current(), 1, false).unwrap(),
+        )
+        .unwrap()
+        .len();
+        paths.insert("id".into(), "a".repeat(MAX_PACKET - overhead));
+        context.asset_paths = paths.clone();
+        assert_eq!(
+            serde_json::to_vec(
+                &request_packet(&context, &SdkIdentity::current(), 1, false).unwrap()
+            )
+            .unwrap()
+            .len(),
+            MAX_PACKET
+        );
+        CompiledScript::validate_asset_paths(&paths).unwrap();
+        paths.get_mut("id").unwrap().push('a');
+        assert!(serde_json::to_vec(&paths).unwrap().len() < MAX_PACKET);
+        context.asset_paths = paths.clone();
+        assert_eq!(
+            serde_json::to_vec(
+                &request_packet(&context, &SdkIdentity::current(), 1, false).unwrap()
+            )
+            .unwrap()
+            .len(),
+            MAX_PACKET + 1
+        );
+        let error = CompiledScript::validate_asset_paths(&paths)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("asset_paths") && error.contains(&(MAX_PACKET + 1).to_string()),
+            "{error}"
         );
     }
 

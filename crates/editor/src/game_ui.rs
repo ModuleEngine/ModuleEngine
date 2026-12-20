@@ -4733,6 +4733,138 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "addressed native repeated Play measurement, not a new latency threshold"]
+    fn repeated_play_records_first_accepted_control_frame_and_ui_intervals() {
+        module_engine_script::requires_offline_sdk!();
+        crate::requires_editor_vulkan!();
+        let root = crate::project::source_root();
+        let mut document = native_test_document();
+        document.game.as_mut().unwrap().audio_cues.clear();
+        let game = document.game.as_ref().unwrap();
+        let player = game.scenes[&game.entry_scene]
+            .objects
+            .iter()
+            .find(|entity| entity.components.contains_key("player"))
+            .unwrap()
+            .object
+            .id;
+        document.custom_sources.insert(
+            "game-controller".into(),
+            format!(
+                r#"// module-engine-inputs: {{"resources":[]}}
+// module-engine-state: {{"schema":"control.latency.v1","initial":{{"handled":false}}}}
+fn update(ctx: &mut ScriptContext) {{
+    if ctx.input["interact"].as_bool() == Some(true) {{
+        ctx.state["handled"] = serde_json::json!(true);
+        ctx.set_color({player}, [230, 60, 180, 255]);
+    }}
+}}
+"#
+            ),
+        );
+        let authored = serde_json::to_vec(&document).unwrap();
+        let context = egui::Context::default();
+        let mut workbench = GameWorkbench::default();
+        Arc::get_mut(&mut workbench.programs)
+            .unwrap()
+            .enable_reuse_diagnostics();
+        workbench.set_background_game(true, Some(&context));
+        let mut samples = Vec::new();
+        for phase in 0..6 {
+            let before = workbench.program_store_stats();
+            let start = std::time::Instant::now();
+            workbench
+                .ensure(&document, &root, Some(&root), WorldKind::Ecs)
+                .unwrap();
+            let mut callback_max = Duration::ZERO;
+            let mut interval_max = Duration::ZERO;
+            let mut previous_callback = start;
+            let mut submitted = false;
+            let mut controlled_tick = None;
+            let mut callbacks = 0_u64;
+            loop {
+                let callback = std::time::Instant::now();
+                interval_max = interval_max.max(callback.duration_since(previous_callback));
+                previous_callback = callback;
+                workbench.poll_preparation(&document).unwrap();
+                if !submitted && workbench.game_snapshot().is_some() {
+                    workbench.input = ArpgInput {
+                        interact: true,
+                        ..Default::default()
+                    }
+                    .into();
+                    submitted = true;
+                }
+                workbench.tick(1. / 60., true).unwrap();
+                let mut playing = true;
+                workbench.begin_ui_frame();
+                context
+                    .run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                Vec2::new(640., 480.),
+                            )),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            workbench.scene_ui(
+                                ui,
+                                &mut document,
+                                &root,
+                                Some(&root),
+                                WorldKind::Ecs,
+                                &mut playing,
+                            );
+                        },
+                    )
+                    .drop_without_applying_deltas();
+                workbench.finish_ui_frame();
+                callback_max = callback_max.max(callback.elapsed());
+                callbacks += 1;
+                if let Some(snapshot) = workbench.game_snapshot() {
+                    assert!(snapshot.fault.is_none(), "{:?}", snapshot.fault);
+                    if controlled_tick.is_none()
+                        && snapshot.input_ack > 0
+                        && snapshot
+                            .custom
+                            .iter()
+                            .any(|instance| instance.state["handled"] == true)
+                    {
+                        controlled_tick = Some(snapshot.state.tick);
+                    }
+                    if controlled_tick.is_some_and(|tick| {
+                        snapshot
+                            .frame_tick
+                            .is_some_and(|frame_tick| frame_tick >= tick)
+                    }) && snapshot.frame.is_some()
+                    {
+                        break;
+                    }
+                }
+                assert!(
+                    start.elapsed() < Duration::from_secs(180),
+                    "measurement watchdog: no accepted control frame"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let after = workbench.program_store_stats();
+            let sample = json!({"phase":phase,"cold":phase==0,"play_to_control_frame_ms":start.elapsed().as_secs_f64()*1000.,
+                "max_ui_callback_ms":callback_max.as_secs_f64()*1000.,"max_callback_interval_ms":interval_max.as_secs_f64()*1000.,"callbacks":callbacks,
+                "root_built":after.root_artifacts_built-before.root_artifacts_built,"root_fresh":after.root_artifacts_fresh-before.root_artifacts_fresh,
+                "hits":after.program_hits-before.program_hits,"input_acknowledged":submitted,"controlled_tick":controlled_tick});
+            eprintln!("native-control sample: {sample}");
+            samples.push(sample);
+            workbench.stop();
+            assert_eq!(serde_json::to_vec(&document).unwrap(), authored);
+        }
+        eprintln!(
+            "native-control series: {}",
+            json!({"samples":samples,"scope":"automated egui callbacks, real background preparation/actor/IPC and offscreen completed frames; no OS input/scanout measurement"})
+        );
+    }
+
+    #[test]
     #[ignore = "native cache acceptance: run the compiled test binary with the normal native loader environment"]
     fn scene_and_game_reuse_code_after_stop_with_independent_initial_state_and_workers() {
         module_engine_script::requires_offline_sdk!();
@@ -4763,11 +4895,16 @@ pub fn update(ctx: &mut ScriptContext) {
                 .collect::<BTreeSet<_>>()
         };
         eprintln!("native-reuse phase: Game");
+        let phase_started = std::time::Instant::now();
         let original_environment = std::env::vars_os().collect::<BTreeMap<_, _>>();
         workbench
             .ensure(&document, &root, Some(&root), WorldKind::Ecs)
             .unwrap();
         let game_programs = workbench.program_store_stats();
+        eprintln!(
+            "native-reuse wall: Game {} us",
+            phase_started.elapsed().as_micros()
+        );
         let game_environment = std::env::vars_os().collect::<BTreeMap<_, _>>();
         let old_slot = workbench.host.as_ref().unwrap().slots["game-controller"].clone();
         for _ in 0..4 {
@@ -4783,9 +4920,14 @@ pub fn update(ctx: &mut ScriptContext) {
             changed_environment_keys(&original_environment, &game_environment),
             changed_environment_keys(&game_environment, &before_scene),
         );
+        let phase_started = std::time::Instant::now();
         workbench
             .ensure_preview(&document, &root, Some(&root), WorldKind::Ecs)
             .unwrap();
+        eprintln!(
+            "native-reuse wall: Scene {} us",
+            phase_started.elapsed().as_micros()
+        );
         let scene_programs = workbench.program_store_stats();
         let scene_environment = std::env::vars_os().collect::<BTreeMap<_, _>>();
         let preview_slot =
@@ -4804,9 +4946,14 @@ pub fn update(ctx: &mut ScriptContext) {
         let stopped_environment = std::env::vars_os().collect::<BTreeMap<_, _>>();
         assert!(scene_environment == stopped_environment);
         eprintln!("native-reuse phase: Game after Stop");
+        let phase_started = std::time::Instant::now();
         workbench
             .ensure(&document, &root, Some(&root), WorldKind::Ecs)
             .unwrap();
+        eprintln!(
+            "native-reuse wall: Game after Stop {} us",
+            phase_started.elapsed().as_micros()
+        );
         let new_slot = workbench.host.as_ref().unwrap().slots["game-controller"].clone();
         assert!(!Arc::ptr_eq(&old_slot, &new_slot));
         assert!(!Arc::ptr_eq(&preview_slot, &new_slot));
@@ -4910,7 +5057,7 @@ pub fn update(ctx: &mut ScriptContext) {
             std::process::id()
         ));
         let source = format!(
-            "// module-engine-state: {{\"schema\":\"async.ui\",\"initial\":{{\"ticks\":0}}}}\nfn update(ctx: &mut ScriptContext) {{ std::fs::write({:?}, b\"tick\").unwrap(); std::thread::sleep(std::time::Duration::from_millis(80)); ctx.state[\"ticks\"] = serde_json::json!(ctx.state[\"ticks\"].as_u64().unwrap()+1); }}",
+            "// module-engine-state: {{\"schema\":\"async.ui\",\"initial\":{{\"ticks\":0,\"live\":false}}}}\nfn update(ctx: &mut ScriptContext) {{ std::fs::write({:?}, b\"tick\").unwrap(); ctx.state[\"live\"] = serde_json::json!(false); ctx.state[\"ticks\"] = serde_json::json!(ctx.state[\"ticks\"].as_u64().unwrap()+1); }}",
             marker.to_string_lossy()
         );
         let mut document = native_test_document();
@@ -4919,13 +5066,144 @@ pub fn update(ctx: &mut ScriptContext) {
         let ctx = egui::Context::default();
         let mut workbench = GameWorkbench::default();
         workbench.set_background_game(true, Some(&ctx));
-        workbench
-            .ensure(&document, &root, Some(&root), kind)
+        // Hold the Host before its second Custom exchange, outside the real
+        // worker's unchanged 150 ms deadline. The first exchange proves IPC.
+        use std::sync::{Condvar, Mutex};
+        struct Gate(Arc<(Mutex<bool>, Condvar)>);
+        impl Gate {
+            fn release(&self) {
+                *self.0.0.lock().unwrap() = true;
+                self.0.1.notify_all();
+            }
+        }
+        impl Drop for Gate {
+            fn drop(&mut self) {
+                self.release();
+            }
+        }
+        struct HeldHostStep {
+            calls: usize,
+            gate: Arc<(Mutex<bool>, Condvar)>,
+            entered: mpsc::Sender<()>,
+        }
+        impl ExecutableSystem for HeldHostStep {
+            fn step(&mut self, _: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
+                self.calls += 1;
+                if self.calls == 2 {
+                    self.entered.send(()).map_err(|error| error.to_string())?;
+                    let (released, _) = self
+                        .gate
+                        .1
+                        .wait_timeout_while(
+                            self.gate.0.lock().unwrap(),
+                            Duration::from_secs(180),
+                            |released| !*released,
+                        )
+                        .unwrap();
+                    if !*released {
+                        return Err("UI fixture Host gate was not released".into());
+                    }
+                }
+                Ok(())
+            }
+        }
+        let gate = Gate(Arc::new((Mutex::new(false), Condvar::new())));
+        let (entered, held) = mpsc::channel();
+        let step_gate = gate.0.clone();
+        let mut composition = crate::host::composition_at(&root).unwrap();
+        composition
+            .modules
+            .register_module(ModuleDescriptor {
+                id: "fixture.ui_hold".into(),
+                label: "Held Host step".into(),
+                description: "Test-only Host gate outside Custom exchange".into(),
+                inputs: vec![],
+                outputs: vec![],
+                properties: vec![],
+                roles: vec![],
+            })
             .unwrap();
-        assert_eq!(
-            workbench.game_preparation.as_ref().unwrap().context.kind,
-            kind
-        );
+        composition
+            .systems
+            .register(
+                SystemDescriptor {
+                    id: "fixture.ui_hold".into(),
+                    state_schema: "fixture.ui_hold/1".into(),
+                    ports: vec![],
+                    components: vec![],
+                    requires: vec![],
+                },
+                move |_| {
+                    Ok(Box::new(HeldHostStep {
+                        calls: 0,
+                        gate: step_gate.clone(),
+                        entered: entered.clone(),
+                    }))
+                },
+            )
+            .unwrap();
+        document.game.as_mut().unwrap().execution.stages[0]
+            .nodes
+            .insert(
+                0,
+                SystemNode {
+                    id: "ui-hold".into(),
+                    module: "fixture.ui_hold".into(),
+                    params: json!({}),
+                    bindings: BTreeMap::new(),
+                    after: vec![],
+                },
+            );
+        // Both catalogs were explicitly extended above. Retain the installed
+        // animation/runtime composition and its exact module versions.
+        let previous_profile =
+            module_engine_project::EngineProfile::from_document(&document).unwrap();
+        let mut blueprint = previous_profile.blueprint.clone();
+        blueprint.available_modules.insert("fixture.ui_hold".into());
+        blueprint.default_execution = document.game.as_ref().unwrap().execution.clone();
+        let mut fixture_profile =
+            module_engine_project::EngineProfile::new("fixture.ui-hold", "1", blueprint).unwrap();
+        if previous_profile.has_world_store_binding() {
+            fixture_profile = fixture_profile.with_world_store_reader().unwrap();
+        }
+        let sdk = module_engine_script::read_sdk_identity(&root).unwrap();
+        document.engine_profile = Some(fixture_profile.document_value().unwrap());
+        composition
+            .capture_lock(
+                &document,
+                fixture_profile.identity.clone(),
+                Some(sdk.clone()),
+            )
+            .unwrap()
+            .apply_to(&mut document);
+        fixture_profile
+            .validate_with_sdk(&document, &composition, Some(&sdk))
+            .unwrap();
+        composition.validate_lock(&document, Some(&sdk)).unwrap();
+        let profile = module_engine_script::TestArtifactGuard::new(
+            &root.join(".work/test-temp"),
+            "ui-held-profile",
+        )
+        .unwrap();
+        let host = GameHost::build(
+            document.clone(),
+            composition,
+            module_engine_host::HostOptions {
+                asset_root: root.clone(),
+                backend_root: Some(root.clone()),
+                compile_root: Some(root.clone()),
+                render: module_engine_host::RenderMode::Graph,
+                services: module_engine_player::service_registry_at(profile.path().to_path_buf())
+                    .unwrap(),
+                script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
+                services_enabled: false,
+            },
+            None,
+        )
+        .unwrap();
+        workbench.game_document = Some(document.clone());
+        workbench.compile_root = Some(root.clone());
+        workbench.install_worker(host);
         let deadline = std::time::Instant::now() + Duration::from_secs(90);
         while workbench.game_snapshot().is_none() {
             workbench.poll_preparation(&document).unwrap();
@@ -4963,7 +5241,7 @@ pub fn update(ctx: &mut ScriptContext) {
             });
             let mut playing = playing;
             workbench.begin_ui_frame();
-            ctx.run_ui(
+            let output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -4974,8 +5252,9 @@ pub fn update(ctx: &mut ScriptContext) {
                 |ui| {
                     workbench.scene_ui(ui, document, &root, Some(&root), kind, &mut playing);
                 },
-            )
-            .drop_without_applying_deltas();
+            );
+            assert!(!output.shapes.is_empty(), "{phase}: UI produced no drawing");
+            output.drop_without_applying_deltas();
             workbench.finish_ui_frame();
         };
         frame(&mut workbench, &mut document, false, "warmup");
@@ -4990,6 +5269,7 @@ pub fn update(ctx: &mut ScriptContext) {
             );
             std::thread::sleep(Duration::from_millis(1));
         }
+        held.recv_timeout(Duration::from_secs(15)).unwrap();
         let started = std::time::Instant::now();
         for _ in 0..8 {
             frame(&mut workbench, &mut document, true, "slow-tick UI latency");
@@ -4999,17 +5279,51 @@ pub fn update(ctx: &mut ScriptContext) {
             "UI waited for slow tick/catch-up: {:?}",
             started.elapsed()
         );
-        let edited = format!("{source}\n// compatible live edit\n");
+        let edited = format!(
+            "{}\n// compatible live edit\n",
+            source.replace("json!(false)", "json!(true)")
+        );
         document.custom_sources.insert(id.into(), edited.clone());
         workbench.request_custom(id, &edited, &root);
         assert!(workbench.pending.is_some());
+        let compile_deadline = std::time::Instant::now() + Duration::from_secs(90);
+        while workbench.pending.is_some() {
+            frame(
+                &mut workbench,
+                &mut document,
+                true,
+                "compile while Host held",
+            );
+            assert!(
+                std::time::Instant::now() < compile_deadline,
+                "real compilation did not finish while Host held"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            workbench
+                .worker_requests
+                .values()
+                .any(|request| matches!(request, WorkerRequest::Custom(_))),
+            "compiled candidate must await publication by its Host"
+        );
+        assert!(
+            workbench
+                .game_snapshot()
+                .unwrap()
+                .custom
+                .iter()
+                .all(|instance| instance.source != edited)
+        );
+        assert!(workbench.custom_errors.is_empty());
+        gate.release();
         let apply_deadline = std::time::Instant::now() + Duration::from_secs(90);
         while !workbench
             .game_snapshot()
             .unwrap()
             .custom
             .iter()
-            .any(|instance| instance.source == edited)
+            .any(|instance| instance.source == edited && instance.state["live"] == true)
         {
             frame(&mut workbench, &mut document, true, "compile/apply");
             assert!(
