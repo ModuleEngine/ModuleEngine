@@ -89,6 +89,11 @@ impl Fixture {
                     .as_nanos()
             ));
         fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join(".first-slots-parent"),
+            b"ModuleEngine isolated slot-ownership test fixture\n",
+        )
+        .unwrap();
         Self(root.canonicalize().unwrap())
     }
 }
@@ -116,6 +121,11 @@ fn slot_owner_child() {
         .unwrap();
     let root = root.canonicalize().unwrap();
     assert!(root.starts_with(&parent) && root != parent);
+    assert!(
+        matches!(fs::read(root.join(".first-slots-parent")).as_deref(),
+        Ok(bytes) if bytes == b"ModuleEngine isolated slot-ownership test fixture\n"),
+        "Missing or invalid parent isolation marker"
+    );
     if std::env::var_os("MODULE_ENGINE_SLOT_PROBE").is_some() {
         let result = match build(&root.join("profile"), "shared") {
             Ok(service) => json!({"acquired":true,"loaded":service.initial_module_data().unwrap()}),
@@ -428,6 +438,24 @@ fn probe_process(root: &Path) -> Value {
         String::from_utf8_lossy(&result.stderr)
     );
     serde_json::from_slice(&fs::read(root.join("probe.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn child_refuses_an_unmarked_parent_fixture_before_profile_access() {
+    let fixture = Fixture::new("unmarked-child");
+    fs::remove_file(fixture.0.join(".first-slots-parent")).unwrap();
+    let result = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "slot_owner_child", "--ignored", "--nocapture"])
+        .env("MODULE_ENGINE_SLOT_OWNER_FIXTURE", &fixture.0)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("Missing or invalid parent isolation marker")
+    );
+    assert!(!fixture.0.join("profile").exists());
 }
 
 #[test]

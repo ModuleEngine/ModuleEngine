@@ -10,11 +10,55 @@ import subprocess
 import sys
 import threading
 import time
+import wave
 from PIL import ImageGrab
 
 from mf72_player_ab import digest, read, require, run, write, verified_manifest
 from player_help import silence, windows, USER
 from verified_editor import prepare_editor
+
+
+def validate_baseline(baseline_input, queue_root):
+    baseline = Path(baseline_input).resolve()
+    require(baseline.is_relative_to(queue_root / "results"), "Baseline must be retained queue evidence")
+    inventory_path = os.environ.get("MODULE_ENGINE_FIRST_SLOTS_INVENTORY")
+    expected_inventory = os.environ.get("MODULE_ENGINE_FIRST_SLOTS_INVENTORY_SHA256")
+    require(inventory_path and expected_inventory, "An explicit baseline needs its pinned fixture inventory")
+    inventory_path = Path(inventory_path).resolve()
+    require(inventory_path.is_relative_to(queue_root / "fixtures") and digest(inventory_path) == expected_inventory,
+            "Unpinned baseline fixture inventory")
+    inventory = read(inventory_path)
+    request_path = baseline.parent.parent / "request.json"
+    report_path = baseline.parent.parent / "report.json"
+    request, report, summary = read(request_path), read(report_path), read(baseline / "summary.json")
+    require(request["author"] == "first-slots" and request["check"] == "first-slots-before"
+            and report["status"] == "passed" and report["commit"] == request["commit"]
+            and report["source_digest_before"] == report["source_digest_after"]
+            and summary["mode"] == "before" and summary["head"] == report["commit"]
+            and inventory["schema_version"] == 1 and inventory["baseline_commit"] == report["commit"]
+            and inventory["report_sha256"] == digest(report_path), "Unverified baseline reproduction")
+    fixture = baseline / "fixture"
+    require(not fixture.is_symlink() and fixture.resolve().is_relative_to(baseline), "Foreign baseline fixture root")
+    for entry in fixture.rglob("*"):
+        require(not entry.is_symlink(), "A baseline fixture may not contain symlinks")
+    files = {p.relative_to(fixture).as_posix(): digest(p) for p in fixture.rglob("*") if p.is_file()}
+    require(files == inventory["fixture_files"], "Baseline fixture files changed or unexpected files appeared")
+    seal = verified_manifest(baseline / "package")
+    package_files = {p.relative_to(baseline / "package").as_posix()
+                     for p in (baseline / "package").rglob("*") if p.is_file()}
+    require(package_files == set(seal["files"]) | {"player.json"} and seal == summary["seal"]
+            and digest(baseline / "package/Player.exe") == summary["player_sha256"], "Foreign baseline package files")
+    return baseline, inventory, files, expected_inventory
+
+
+def verify_silent_package(package, audio):
+    require(len(audio) == 8, "Expected the eight controlled G1 WAVs")
+    for relative, hashes in audio.items():
+        clip = package / relative
+        require(digest(clip) == hashes["silent"], "Export changed the controlled WAV bytes")
+        with wave.open(str(clip), "rb") as stream:
+            require(stream.getsampwidth() == 2 and stream.getcomptype() == "NONE"
+                    and not any(stream.readframes(stream.getnframes())), "Actual package WAV is not controlled zero PCM16")
 
 
 class Player:
@@ -72,6 +116,18 @@ class Player:
         self.reader.join(timeout=10)
         self.stderr.close()
         self.log.close()
+
+
+def require_refused(player):
+    require(player.receive() is None, "Second packaged Player acquired an owned slot")
+    require(player.process.wait(timeout=30) != 0, "Refused Player reported success")
+    player.stderr.flush()
+    error = Path(player.stderr.name).read_text(encoding="utf-8")
+    require("already owned" in error and "slot" in error and "state" in error,
+            "A different failure cannot establish slot ownership: " + error)
+    require(not windows(player.process.pid), "Refused diagnostic Player created a visible window")
+    return {"process_id":player.process.pid,"exit_code":player.process.returncode,
+            "error":error,"visible_windows_after_refusal":[]}
 
 
 def owned_save(profile):
@@ -137,6 +193,13 @@ def after_checks(package, profile, output, env):
                 "Confirmed current reset failed")
         require(Path(status["recovery_file"]).read_bytes() == original, "Reset did not preserve original bytes")
         require(not saved_win(read(path)["data"]), "Confirmed reset did not publish the fresh profile")
+        reset_bytes = path.read_bytes()
+        reset_probe = Player(package, profile, output / "reset-ownership-probe.jsonl", env)
+        try:
+            cases["ownership_after_reset"] = require_refused(reset_probe)
+            require(path.read_bytes() == reset_bytes, "Refused process changed the reset slot")
+        finally:
+            reset_probe.close()
         f.step("g1.play")
         accepted = path.read_bytes()
         writes = read(path)
@@ -195,8 +258,7 @@ def ordinary_window(package, output, env):
                 time.sleep(.1)
             require(hwnd, "Ordinary Player did not publish its own window and slot ownership")
             probe = Player(package, profile, output / "second-owner.jsonl", env)
-            require(probe.receive() is None and probe.process.wait(timeout=30) != 0,
-                    "Ordinary Player did not own its slot")
+            refusal = require_refused(probe)
             time.sleep(1)
             require(not contention(), "Physical input is active; capture deferred")
             require(hwnd in windows(process.pid), "Player's window ownership changed")
@@ -211,7 +273,8 @@ def ordinary_window(package, output, env):
             if process.poll() is None:
                 process.kill()
                 process.wait(timeout=30)
-    return {"process_id": process.pid, "screenshot_sha256": digest(output / "ordinary-player.png"),
+    return {"process_id": process.pid, "refused_second_process":refusal,
+            "screenshot_sha256": digest(output / "ordinary-player.png"),
             "scope": "Normal packaged window, no forced focus or synthetic input; image requires visual inspection"}
 
 
@@ -231,9 +294,11 @@ def main():
     temp.mkdir()
     env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"), TEMP=str(temp), TMP=str(temp),
                MODULE_ENGINE_RESOURCE_ROOT=str(source))
+    baseline_input = (sys.argv[4] if len(sys.argv) == 5 else os.environ.get("MODULE_ENGINE_FIRST_SLOTS_BASELINE"))
+    baseline_info = validate_baseline(baseline_input, queue_root) if mode == "after" and baseline_input else None
     editor, head, editor_hash = prepare_editor(queue_root, output, env)
     fixture = output / "fixture" / "project.json"
-    baseline_input = (sys.argv[4] if len(sys.argv) == 5 else os.environ.get("MODULE_ENGINE_FIRST_SLOTS_BASELINE"))
+    binding_delta = None
     if mode == "before" or not baseline_input:
         run([editor, "--new", "g1", fixture], source, env, output / "new.log", 240)
         audio = silence(fixture.parent)
@@ -243,16 +308,32 @@ def main():
                 asset["sha256"] = audio[asset["path"]]["silent"]
         write(fixture, document)
     else:
-        baseline = Path(baseline_input).resolve()
-        require(baseline.is_relative_to(queue_root / "results"), "Baseline must be retained queue evidence")
-        baseline_request = read(baseline.parent.parent / "request.json")
-        baseline_report = read(baseline.parent.parent / "report.json")
-        require(baseline_request["author"] == "first-slots" and baseline_request["check"] == "first-slots-before"
-                and baseline_report["status"] == "passed" and baseline_report["commit"] == baseline_request["commit"]
-                and baseline_report["source_digest_before"] == baseline_report["source_digest_after"],
-                "Baseline is not a completed unchanged first-slots reproduction")
-        require(read(baseline / "summary.json")["mode"] == "before", "Missing baseline reproduction")
-        shutil.copytree(baseline / "fixture", fixture.parent)
+        baseline, inventory, baseline_files, inventory_sha256 = baseline_info
+        # A copied binding would select the old source tree even for a newly
+        # built Editor. Let normal --new grant the current Full binding, then
+        # copy only authored inputs. Never rewrite or ignore a binding.
+        run([editor, "--new", "g1", fixture], source, env, output / "new-current-binding.log", 240)
+        binding_name = fixture.name + ".module-engine-project.json"
+        previous_binding = read(baseline / "fixture" / binding_name)
+        current_binding = read(fixture.parent / binding_name)
+        require(current_binding["profile"] == "full" and Path(current_binding["package_root"]).samefile(source),
+                "Current fixture is not bound to the candidate Full source")
+        require({k:v for k,v in previous_binding.items() if k != "package_root"} ==
+                {k:v for k,v in current_binding.items() if k != "package_root"}, "Binding rights or metadata changed")
+        generated_files = {p.relative_to(fixture.parent).as_posix() for p in fixture.parent.rglob("*") if p.is_file()}
+        require(generated_files == baseline_files.keys(), "Baseline contains files outside the fresh stock fixture")
+        for relative in baseline_files:
+            if relative != binding_name:
+                target = fixture.parent / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(baseline / "fixture" / relative, target)
+        current_files = {p.relative_to(fixture.parent).as_posix(): digest(p)
+                         for p in fixture.parent.rglob("*") if p.is_file()}
+        require(current_files.keys() == baseline_files.keys(), "Unexpected authored fixture membership change")
+        changed = [p for p in baseline_files if baseline_files[p] != current_files[p]]
+        require(changed == [binding_name], "Unexpected fixture delta beyond its generated Full locator")
+        binding_delta = {"previous":previous_binding,"current":current_binding,"changed_files":changed,
+                         "baseline_inventory_sha256":inventory_sha256}
         audio = read(baseline / "summary.json")["silent_inputs"]
         require(digest(fixture) == digest(baseline / "fixture/project.json"), "Changed authored fixture")
     fixture_bytes = {p.relative_to(fixture.parent).as_posix(): digest(p)
@@ -260,8 +341,11 @@ def main():
     package = output / "package"
     reserve(24)
     run([editor, "--export-game", fixture, package], source, env, output / "export.log", 2400)
-    require(all(digest(fixture.parent / p) == value for p, value in fixture_bytes.items()), "Export changed input bytes")
+    after_export = {p.relative_to(fixture.parent).as_posix(): digest(p)
+                    for p in fixture.parent.rglob("*") if p.is_file()}
+    require(after_export == fixture_bytes, "Export changed input bytes or created unexpected operation files")
     seal = verified_manifest(package)
+    verify_silent_package(package, audio)
     native = env.copy()
     native.pop("MODULE_ENGINE_RESOURCE_ROOT", None)
     profile = output / "profile"
@@ -297,13 +381,15 @@ def main():
             b.stderr.flush()
             error = (output / "b.stderr.log").read_text()
             require("already owned" in error and "slot" in error, "No useful ownership diagnostic")
+            require(not windows(b.process.pid), "Refused diagnostic Player created a visible window")
             a.step("g1.play")
             a.step("g1.north")
         write(output / "summary.json", {"head": head, "mode": mode, "editor_sha256": editor_hash,
               "player_sha256": digest(package / "Player.exe"), "seal": seal, "silent_inputs": audio,
               "a_pid": a.process.pid, "b_pid": b.process.pid, "ready_a": ready_a, "ready_b": ready_b,
               "neutral_a": neutral_a, "passed": mode == "before", "initial_free_bytes": initial_free,
-              "paths":{"work":str(work),"target":env["CARGO_TARGET_DIR"],"temp":str(temp)}})
+              "paths":{"work":str(work),"target":env["CARGO_TARGET_DIR"],"temp":str(temp)},
+              "binding_delta":binding_delta})
     finally:
         if b: b.close()
         a.close()
