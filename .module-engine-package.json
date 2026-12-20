@@ -11634,8 +11634,7 @@
       "crates/physics-aabb/src/lib.rs",
       "crates/physics-aabb/src/queries.rs",
       "crates/physics-aabb/src/schema.rs",
-      "crates/physics-aabb/src/step.rs",
-      "crates/player/tests/rust_prototype_routes.rs"
+      "crates/physics-aabb/src/step.rs"
     ],
     "physics.rapier": [
       "crates/custom-rust/Cargo.toml",
