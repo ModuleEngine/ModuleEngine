@@ -116,6 +116,7 @@ impl CanvasState {
         self.last_primary = self.selected.clone();
     }
     pub fn home(&mut self) {
+        self.node_drag_active = false;
         self.pan = Vec2::new(28.0, 35.0);
         self.zoom = 1.0;
         self.pending = None;
