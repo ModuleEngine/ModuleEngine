@@ -83,6 +83,22 @@
         "--",
         "--nocapture",
         "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "history-probe",
+        "--bin",
+        "module-engine-editor",
+        "file_draft_is_resolved_before_other_views_edit_the_document",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
       ]
     ]
   },
