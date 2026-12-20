@@ -1,4 +1,10 @@
 {
+  "first-history-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 10800,
+    "steps": [["cargo", "test", "--offline", "--locked", "-p", "module-engine-editor", "--bin", "module-engine-editor", "first_history_", "--", "--nocapture", "--test-threads=1"]]
+  },
   "v052-composition": {
     "group": "gpu",
     "render": "window",
