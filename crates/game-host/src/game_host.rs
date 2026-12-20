@@ -375,6 +375,26 @@ fn build_session(
         }
     }
 }
+fn script_asset_paths(
+    manifest: &Value,
+    inputs: Option<&ScriptWorldInputs>,
+) -> Result<BTreeMap<String, String>, String> {
+    let Some(ids) = inputs.and_then(|inputs| inputs.resources.as_ref()) else {
+        return Ok(module_engine_project::AssetManifest::from_value(manifest)?.asset_paths());
+    };
+    let mut paths = BTreeMap::new();
+    for id in ids {
+        let entry = manifest
+            .get("assets")
+            .and_then(|assets| assets.get(id))
+            .ok_or_else(|| format!("Custom resource '{id}' is missing from asset_manifest"))?;
+        let entry: module_engine_project::AssetEntry = serde_json::from_value(entry.clone())
+            .map_err(|error| format!("Custom resource '{id}': {error}"))?;
+        paths.insert(id.clone(), entry.path);
+    }
+    Ok(paths)
+}
+
 struct RustSystem {
     slot: ScriptSlot,
     document: Arc<Mutex<GraphDocument>>,
@@ -401,6 +421,14 @@ impl ExecutableSystem for RustSystem {
         state: &mut Value,
     ) -> Result<(), String> {
         let mut script = self.slot.lock().map_err(|_| "Custom slot poisoned")?;
+        let document = self
+            .document
+            .lock()
+            .map_err(|_| "Game configuration poisoned")?;
+        let paths = script_asset_paths(&document.asset_manifest, script.world_inputs())?;
+        CompiledScript::validate_asset_paths(&paths)
+            .map_err(|error| format!("Custom '{}': {error}", self.instance))?;
+        drop(document);
         if script.asset_root() != self.root {
             *script = script
                 .clone()
@@ -417,11 +445,7 @@ impl ExecutableSystem for RustSystem {
         let document = self
             .document
             .lock()
-            .map_err(|_| "Game configuration poisoned")?
-            .clone();
-        let asset_paths =
-            module_engine_project::AssetManifest::from_value(&document.asset_manifest)?
-                .asset_paths();
+            .map_err(|_| "Game configuration poisoned")?;
         let script_input = document
             .game
             .as_ref()
@@ -457,7 +481,7 @@ impl ExecutableSystem for RustSystem {
             &self.active_components,
             script.world_inputs(),
         );
-        input.asset_paths = asset_paths;
+        input.asset_paths = script_asset_paths(&document.asset_manifest, script.world_inputs())?;
         input.input = script_input(ctx.input);
         input.ui_actions = script_ui_actions(ctx.input, &self.instance);
         input.settings = settings;

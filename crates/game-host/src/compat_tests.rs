@@ -7,6 +7,125 @@ use super::test_support::{
 use super::*;
 use module_engine_script::{ScriptCompiler, ScriptKind};
 use module_engine_vulkan::{RenderPath, VulkanRenderer};
+
+#[test]
+fn declared_resource_inputs_bound_packets_without_truncating_dynamic_access() {
+    let mut manifest = module_engine_project::AssetManifest::default();
+    manifest.assets.insert(
+        "used".into(),
+        module_engine_project::AssetEntry {
+            path: "assets/used.txt".into(),
+            sha256: "0".repeat(64),
+            dependencies: vec![],
+        },
+    );
+    let small = serde_json::to_value(&manifest).unwrap();
+    for index in 0..20_000 {
+        manifest.assets.insert(
+            format!("unreachable-{index:05}"),
+            module_engine_project::AssetEntry {
+                path: format!("assets/unreachable/{index:05}/{}.txt", "x".repeat(32)),
+                sha256: "0".repeat(64),
+                dependencies: vec![],
+            },
+        );
+    }
+    let large = serde_json::to_value(&manifest).unwrap();
+    let context_bytes = |manifest, inputs| {
+        let mut context = ScriptContext::new(0., 1. / 60., vec![]);
+        context.asset_paths = script_asset_paths(manifest, inputs).unwrap();
+        // Same request envelope as Worker::exchange, before its trailing newline.
+        serde_json::to_vec(&json!({"request_id":1,"sdk":SdkIdentity::current(),"context":context}))
+            .unwrap()
+    };
+    let none = ScriptWorldInputs {
+        resources: Some(BTreeSet::new()),
+        ..Default::default()
+    };
+    let exact = ScriptWorldInputs {
+        resources: Some(BTreeSet::from(["used".into()])),
+        ..Default::default()
+    };
+    eprintln!(
+        "resource input packet bytes: none small={} large={}; exact small={} large={}; dynamic small={} large={}",
+        context_bytes(&small, Some(&none)).len(),
+        context_bytes(&large, Some(&none)).len(),
+        context_bytes(&small, Some(&exact)).len(),
+        context_bytes(&large, Some(&exact)).len(),
+        context_bytes(&small, None).len(),
+        context_bytes(&large, None).len()
+    );
+    assert_eq!(
+        context_bytes(&small, Some(&none)),
+        context_bytes(&large, Some(&none))
+    );
+    assert_eq!(
+        context_bytes(&small, Some(&exact)),
+        context_bytes(&large, Some(&exact))
+    );
+    let all = script_asset_paths(&large, None).unwrap();
+    assert_eq!(all.len(), 20_001);
+    assert!(
+        CompiledScript::validate_asset_paths(&all)
+            .unwrap_err()
+            .to_string()
+            .contains("asset_paths static field")
+    );
+    assert_eq!(
+        all,
+        script_asset_paths(&large, Some(&ScriptWorldInputs::default())).unwrap()
+    );
+    assert!(context_bytes(&large, None).len() > 1024 * 1024);
+    let mut renamed = small;
+    renamed["assets"]["used"]["path"] = json!("assets/renamed.txt");
+    assert_eq!(
+        script_asset_paths(&renamed, Some(&exact)).unwrap()["used"],
+        "assets/renamed.txt"
+    );
+    renamed["assets"].as_object_mut().unwrap().remove("used");
+    assert!(
+        script_asset_paths(&renamed, Some(&exact))
+            .unwrap_err()
+            .contains("used")
+    );
+}
+
+#[test]
+fn scheduled_custom_resource_selection_reaches_the_real_worker() {
+    module_engine_script::requires_offline_sdk!();
+    module_engine_vulkan::requires_capabilities!(Vulkan, Dxc);
+    let root = super::test_support::workspace_root();
+    let mut document = demo_document();
+    document.asset_manifest = json!({"schema_version":1,"assets":{
+        "used":{"path":"assets/selected.txt","sha256":"0".repeat(64)},
+        "unrelated":{"path":"assets/unrelated.txt","sha256":"0".repeat(64)}
+    }});
+    document.custom_sources.insert(
+        "game-controller".into(),
+        r#"// module-engine-inputs: {"resources":["used"]}
+// module-engine-state: {"schema":"resources.v1","initial":{"path":"","count":0}}
+fn update(ctx: &mut ScriptContext) {
+    assert!(ctx.asset_path("unrelated").is_none());
+    ctx.state["path"] = serde_json::json!(ctx.asset_path("asset://used").unwrap());
+    ctx.state["count"] = serde_json::json!(ctx.asset_paths.len());
+}
+"#
+        .into(),
+    );
+    let mut host = new_host(document, &root, Some(&root), WorldKind::Ecs).unwrap();
+    host.services.set_enabled(false);
+    host.step_budget(1. / 60., &GameInput::default(), 1)
+        .unwrap();
+    let slot = host.slots["game-controller"].clone();
+    assert_eq!(
+        slot.lock().unwrap().state().unwrap(),
+        json!({"path":"assets/selected.txt","count":1})
+    );
+    slot.lock().unwrap().stop_worker().unwrap();
+    host.step_budget(1. / 60., &GameInput::default(), 1)
+        .unwrap();
+    assert_eq!(slot.lock().unwrap().state().unwrap()["count"], 1);
+}
 #[test]
 fn invalid_active_renderer_route_never_falls_back_to_unused_vulkan() {
     let original = demo_document();
