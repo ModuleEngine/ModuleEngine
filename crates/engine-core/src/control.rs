@@ -151,6 +151,9 @@ pub struct ScriptWorldInputs {
     pub objects: bool,
     pub references: bool,
     pub components: BTreeSet<String>,
+    /// Omission preserves dynamic access to the complete asset manifest.
+    /// An explicit list requests only those exact stable IDs; [] requests none.
+    pub resources: Option<BTreeSet<String>>,
 }
 
 /// Owned worker input and accumulated output commands. Editing the objects list

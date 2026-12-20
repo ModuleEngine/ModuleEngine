@@ -284,7 +284,7 @@ impl Collector {
         if is_artifact {
             unit.kinds = kinds;
             unit.manifest_path = value["manifest_path"].as_str().unwrap_or("").into();
-            unit.fresh = value["fresh"].as_bool().unwrap_or(false);
+            let event_fresh = value["fresh"].as_bool().unwrap_or(false);
             let files = value["filenames"]
                 .as_array()
                 .map(Vec::as_slice)
@@ -299,11 +299,27 @@ impl Collector {
                     .get_or_insert_with(|| "Cargo dependency artifact limit exceeded".into());
                 return;
             }
-            unit.artifacts = files
+            // One package/target kind can produce distinct host/target or
+            // feature/profile artifacts in the same Cargo invocation. Their
+            // event order is not an identity and must not discard a variant.
+            let artifacts = unit
+                .artifacts
                 .iter()
-                .filter_map(Value::as_str)
-                .map(PathBuf::from)
-                .collect();
+                .cloned()
+                .chain(files.iter().filter_map(Value::as_str).map(PathBuf::from))
+                .collect::<BTreeSet<_>>();
+            if artifacts.len() > 64 {
+                self.output
+                    .error
+                    .get_or_insert_with(|| "Cargo dependency artifact limit exceeded".into());
+                return;
+            }
+            unit.fresh = if unit.artifacts.is_empty() {
+                event_fresh
+            } else {
+                unit.fresh && event_fresh
+            };
+            unit.artifacts = artifacts.into_iter().collect();
         } else {
             unit.kinds = vec!["custom-build".into()];
             if let Some(out) = value["out_dir"].as_str().filter(|s| s.len() <= 16384) {
@@ -613,6 +629,35 @@ mod tests {
     fn feed(collector: &mut Collector, value: Value) {
         collector.feed(value.to_string().as_bytes());
         collector.feed(b"\n");
+    }
+
+    #[test]
+    fn dependency_variants_keep_all_products_independent_of_cargo_event_order() {
+        let (guard, selector) = fixture();
+        let first = guard.path().join("libequivalent-host.rlib");
+        let second = guard.path().join("libequivalent-target.rlib");
+        for reverse in [false, true] {
+            let mut collector = Collector::new(selector.clone());
+            let events = [(&first, false), (&second, true)];
+            for index in if reverse { [1, 0] } else { [0, 1] } {
+                let (path, fresh) = events[index];
+                feed(
+                    &mut collector,
+                    json!({"reason":"compiler-artifact", "package_id":"equivalent-id",
+                    "manifest_path":guard.path().join("Cargo.toml"), "target":{"name":"equivalent","kind":["lib"]},
+                    "filenames":[path],"fresh":fresh}),
+                );
+            }
+            let unit = &collector.output.units[0];
+            assert_eq!(
+                unit.artifacts.iter().cloned().collect::<BTreeSet<_>>(),
+                BTreeSet::from([first.clone(), second.clone()])
+            );
+            assert!(
+                !unit.fresh,
+                "a rebuilt variant must not be hidden by a fresh event"
+            );
+        }
     }
 
     fn proof(collector: &mut Collector, host: &str, target: &str) {

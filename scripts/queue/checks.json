@@ -82,6 +82,346 @@
       ]
     ]
   },
+  "first-custom-sdk-hit": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "render": "offscreen",
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-script", "program_store::tests::real_cached_sdk_final_read_rejects_mutation_and_cancellation", "--", "--exact", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-script", "program_store::tests::real_missing_and_corrupt_root_and_sdk_products_repair_in_owned_scopes", "--", "--exact", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-script", "program_store::tests::real_program_coalesces_preserves_independent_state_and_outlives_eviction", "--", "--exact", "--nocapture", "--test-threads=1"],
+      ["python", "-B", "scripts/verify.py", "--profile", "first-custom-reuse", "--output-root", "outputs/verification"],
+      ["python", "-B", "scripts/verify.py", "--profile", "first-custom-control", "--output-root", "outputs/verification"]
+    ]
+  },
+  "first-custom-ui-and-boundary": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "snapshot_artifacts": [
+      "outputs/verification"
+    ],
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-script",
+        "persistent::tests::static_resource_preflight_accounts_for_the_real_request_envelope",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "python",
+        "-B",
+        "scripts/verify.py",
+        "--profile",
+        "first-custom-ui",
+        "--output-root",
+        "outputs/verification"
+      ]
+    ]
+  },
+  "first-custom-resource": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-host",
+        "game_host::compat_tests::scheduled_custom_resource_selection_reaches_the_real_worker",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    ]
+  },
+  "first-custom-control": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "snapshot_artifacts": [
+      "outputs/verification"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/verify.py",
+        "--profile",
+        "first-custom-control",
+        "--output-root",
+        "outputs/verification"
+      ]
+    ]
+  },
+  "first-custom-cargo-facts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-script",
+        "cargo_build::tests::dependency_variants_keep_all_products_independent_of_cargo_event_order",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    ]
+  },
+  "first-custom-reuse": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "snapshot_artifacts": [
+      "outputs/verification"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/verify.py",
+        "--profile",
+        "first-custom-reuse",
+        "--output-root",
+        "outputs/verification"
+      ]
+    ]
+  },
+  "first-custom-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 10800,
+    "snapshot_artifacts": [
+      "outputs/verification"
+    ],
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-script",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-host",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification",
+        "--bin",
+        "module-engine-editor",
+        "game_worker_verification::tests::",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "python",
+        "-B",
+        "scripts/verify.py",
+        "--profile",
+        "first-custom-ui",
+        "--output-root",
+        "outputs/verification"
+      ],
+      [
+        "python",
+        "-B",
+        "scripts/verify.py",
+        "--profile",
+        "first-custom-reuse",
+        "--output-root",
+        "outputs/verification"
+      ],
+      [
+        "python",
+        "-B",
+        "scripts/verify.py",
+        "--profile",
+        "first-custom-control",
+        "--output-root",
+        "outputs/verification"
+      ]
+    ]
+  },
+  "first-history-regressions": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 10800,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "history-probe",
+        "--bin",
+        "module-engine-editor",
+        "first_history_",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "history-probe",
+        "--bin",
+        "module-engine-editor",
+        "composition_edit::tests",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "history-probe",
+        "--bin",
+        "module-engine-editor",
+        "scene_workspace::tests",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "history-probe",
+        "--bin",
+        "module-engine-editor",
+        "preservation_",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "history-probe",
+        "--bin",
+        "module-engine-editor",
+        "first_index_keeps_redo",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "history-probe",
+        "--bin",
+        "module-engine-editor",
+        "file_draft_is_resolved_before_other_views_edit_the_document",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    ]
+  },
+  "first-history-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 10800,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "module-engine-editor",
+        "--bin",
+        "module-engine-editor",
+        "first_history_",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    ]
+  },
   "v053-player-preflight": {
     "group": "gpu",
     "render": "offscreen",

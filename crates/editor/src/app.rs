@@ -126,6 +126,9 @@ pub struct Editor {
     code_positions: BTreeMap<String, [f32; 2]>,
     json_draft: String,
     json_dirty: bool,
+    json_revision: u64,
+    #[cfg(test)]
+    json_formats: usize,
     node_drafts: node_drafts::NodeDrafts,
     playing: bool,
     time: f64,
@@ -557,6 +560,9 @@ impl Editor {
             state_migration: "{}".into(),
             code_positions: BTreeMap::new(),
             json_dirty: false,
+            json_revision: 0,
+            #[cfg(test)]
+            json_formats: 0,
             node_drafts: Default::default(),
             playing: true,
             time: 0.,
@@ -774,12 +780,32 @@ impl Editor {
         Ok(())
     }
 
+    fn finish_released_graph_drag(&mut self, primary_down: bool) {
+        if primary_down {
+            return;
+        }
+        let mut released = self.graph_canvas.node_drag_active;
+        self.graph_canvas.node_drag_active = false;
+        for pane in self
+            .engine_panes
+            .values_mut()
+            .chain(self.project_panes.values_mut())
+        {
+            released |= pane.graph_canvas.node_drag_active;
+            pane.graph_canvas.node_drag_active = false;
+        }
+        if released {
+            self.flush_history();
+        }
+    }
+
     fn flush_history(&mut self) {
         if self.scene_gesture_before.is_some() {
             return;
         }
         if self.history_dirty {
             self.history.record("Project change", &self.document);
+            self.prune_asset_history();
             self.history_dirty = false;
         }
     }
@@ -859,6 +885,9 @@ impl Editor {
             return;
         }
         self.flush_history();
+        if !self.history.can_undo() {
+            return;
+        }
         if self.asset_history_replay(false) {
             return;
         }
@@ -1025,7 +1054,16 @@ impl Editor {
             self.last_render = -1.;
             self.status = "Renderer configuration applied".into();
         }
-        if self.history_dirty && self.last_tick - self.history_edit_time > 0.45 {
+        let graph_drag_active = self.graph_canvas.node_drag_active
+            || self
+                .engine_panes
+                .values()
+                .chain(self.project_panes.values())
+                .any(|pane| pane.graph_canvas.node_drag_active);
+        if !graph_drag_active
+            && self.history_dirty
+            && self.last_tick - self.history_edit_time > 0.45
+        {
             self.flush_history();
         }
         let ready = self
@@ -1121,9 +1159,6 @@ impl Editor {
         self.dirty = true;
         self.history_dirty = true;
         self.history_edit_time = self.last_tick;
-        if !self.json_dirty {
-            self.json_draft = serde_json::to_string_pretty(&self.document).unwrap_or_default();
-        }
         if rebuild {
             self.rebuild();
         }
@@ -1329,6 +1364,7 @@ impl Editor {
     }
 
     fn apply_json(&mut self) -> bool {
+        self.refresh_json_draft();
         if let Err(error) = self.require_resolved_module_tools("applying JSON") {
             self.status = error;
             return false;
@@ -1889,7 +1925,12 @@ impl Editor {
         if self.json_dirty {
             return;
         }
+        let mut moved = false;
         for action in actions {
+            if moved && !matches!(&action, CanvasAction::Move(..)) {
+                self.changed(false);
+                moved = false;
+            }
             match action {
                 CanvasAction::Add(module, position) => self.add_node_at(&module, Some(position)),
                 CanvasAction::DeleteSelection { nodes, edges } => {
@@ -1899,9 +1940,11 @@ impl Editor {
                     self.graph_canvas.selected = Some(id);
                 }
                 CanvasAction::Move(id, pos) => {
-                    if let Some(node) = self.graph_mut().nodes.iter_mut().find(|n| n.id == id) {
+                    if let Some(node) = self.graph_mut().nodes.iter_mut().find(|n| n.id == id)
+                        && node.position != pos
+                    {
                         node.position = pos;
-                        self.changed(false);
+                        moved = true;
                     }
                 }
                 CanvasAction::Open(id) => {
@@ -1992,6 +2035,9 @@ impl Editor {
                     }
                 }
             }
+        }
+        if moved {
+            self.changed(false);
         }
     }
 
@@ -2669,7 +2715,19 @@ impl Editor {
         self.engine_actions(actions);
     }
 
+    fn refresh_json_draft(&mut self) {
+        if !self.json_dirty && self.json_revision != self.document_revision {
+            self.json_draft = serde_json::to_string_pretty(&self.document).unwrap_or_default();
+            self.json_revision = self.document_revision;
+            #[cfg(test)]
+            {
+                self.json_formats += 1;
+            }
+        }
+    }
+
     fn file_panel(&mut self, ui: &mut egui::Ui) {
+        self.refresh_json_draft();
         ui.label(egui::RichText::new("Project data — expanded JSON").strong());
         ui.label("Includes loaded scene bodies for editing. Save writes separate scene files when external storage is enabled.");
         ui.horizontal(|ui| {
