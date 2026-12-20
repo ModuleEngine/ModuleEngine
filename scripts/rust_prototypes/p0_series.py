@@ -91,7 +91,8 @@ def sample(output, index, role, source, root, exe, executable_sha):
     destination = output / f'{index:02d}-{role}'
     destination.mkdir()
     env = os.environ.copy()
-    env.update(MODULE_ENGINE_P0_OUTPUT=str(destination), MODULE_ENGINE_P0_OBSERVER=role,
+    env.update(MODULE_ENGINE_VERIFY_SERIAL='1', CARGO_INCREMENTAL='0',
+               MODULE_ENGINE_P0_OUTPUT=str(destination), MODULE_ENGINE_P0_OBSERVER=role,
                MODULE_ENGINE_P0_SOURCE_SHA=source['head'],
                MODULE_ENGINE_P0_SOURCE_DIGEST=source['source_digest'])
     if os.name == 'nt':
