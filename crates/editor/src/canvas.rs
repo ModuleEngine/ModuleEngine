@@ -70,6 +70,7 @@ pub struct CanvasState {
     pub layout: CanvasLayout,
     pub message: Option<String>,
     pub selected_nodes: BTreeSet<String>,
+    pub node_drag_active: bool,
     pub selected_edges: BTreeSet<usize>,
     edge_basis: Vec<(String, String, String, String)>,
     last_primary: Option<String>,
@@ -92,6 +93,7 @@ impl CanvasState {
             layout: CanvasLayout::default(),
             message: None,
             selected_nodes: BTreeSet::new(),
+            node_drag_active: false,
             selected_edges: BTreeSet::new(),
             edge_basis: vec![],
             last_primary: None,
@@ -114,6 +116,7 @@ impl CanvasState {
         self.last_primary = self.selected.clone();
     }
     pub fn home(&mut self) {
+        self.node_drag_active = false;
         self.pan = Vec2::new(28.0, 35.0);
         self.zoom = 1.0;
         self.pending = None;
@@ -207,6 +210,7 @@ pub fn draw(
     nodes: &[CanvasNode],
     edges: &[CanvasEdge],
 ) -> Vec<CanvasAction> {
+    state.node_drag_active = false;
     let mut actions = Vec::new();
     let size = ui.available_size().max(Vec2::new(100.0, 100.0));
     let (canvas, background) = ui.allocate_exact_size(size, Sense::click_and_drag());
@@ -604,6 +608,7 @@ pub fn draw(
             }
         }
         if response.dragged_by(egui::PointerButton::Primary) {
+            state.node_drag_active = true;
             let delta = response.drag_delta() / state.zoom;
             for moved in nodes
                 .iter()

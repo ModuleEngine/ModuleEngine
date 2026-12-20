@@ -984,8 +984,26 @@ impl Editor {
             job.material_apply = material_apply;
         }
     }
+    /// The first snapshot is a boundary, not a reachable file transition.
+    /// Only IDs are inspected; pruning never traverses retained documents.
+    pub(super) fn prune_asset_history(&mut self) {
+        let retained: std::collections::BTreeSet<_> = self
+            .history
+            .entries()
+            .iter()
+            .skip(1)
+            .map(|entry| entry.id)
+            .collect();
+        self.workflow
+            .asset_history
+            .retain(|id, _| retained.contains(id));
+    }
+
     /// Returns true when a filesystem boundary was handled (including rejection).
     pub(super) fn asset_history_replay(&mut self, forward: bool) -> bool {
+        if !forward && !self.history.can_undo() {
+            return false;
+        }
         let id = if forward {
             self.history.redo_id()
         } else {
@@ -1262,11 +1280,7 @@ impl Editor {
                             let entry =
                                 self.history.record_transaction(&label, &operation.document);
                             self.workflow.asset_history.insert(entry, operation.record);
-                            let retained: std::collections::BTreeSet<_> =
-                                self.history.entries().iter().map(|e| e.id).collect();
-                            self.workflow
-                                .asset_history
-                                .retain(|id, _| retained.contains(id));
+                            self.prune_asset_history();
                             self.workflow.saved = self.document.clone();
                             self.dirty = false;
                             self.assets.invalidate();
@@ -1428,6 +1442,7 @@ impl Editor {
                     Ok(candidate) => {
                         self.history
                             .record("Publish Engine profile and exact contracts", &candidate);
+                        self.prune_asset_history();
                         self.document = candidate;
                         self.authoring_intent = true;
                         self.changed(true);
@@ -2606,6 +2621,10 @@ pub(crate) mod workflow_tests {
     use eframe::egui::{Event, Id, Pos2, Rect, Sense, Vec2};
     use module_engine_core::{WorldKind, demo_document};
 
+    pub(crate) fn save_fixture(editor: &mut Editor) -> bool {
+        editor.save_workflow()
+    }
+
     pub(crate) struct Fixture {
         owner: PathBuf,
         pub(crate) root: PathBuf,
@@ -3367,6 +3386,688 @@ pub(crate) mod workflow_tests {
         editor.changed(false);
         assert!(editor.save_workflow(), "{}", editor.status);
         (fixture, editor, id, untouched)
+    }
+
+    #[test]
+    fn first_history_group_motion_measurement() {
+        use crate::canvas::CanvasAction;
+        for payload in [8_192, 262_144] {
+            for count in [1, 20, 100] {
+                let (_fixture, mut editor) = Fixture::new(false);
+                editor
+                    .document
+                    .legacy_archive
+                    .insert("weight".into(), serde_json::json!("x".repeat(payload)));
+                let prototype = editor.document.root.nodes[0].clone();
+                editor.document.root.edges.clear();
+                editor.document.root.nodes = (0..count)
+                    .map(|index| {
+                        let mut node = prototype.clone();
+                        node.id = format!("motion-{index}");
+                        node
+                    })
+                    .collect();
+                editor.history =
+                    module_engine_project::SnapshotHistory::new(editor.document.clone(), 200);
+                assert!(editor.can_author_engine());
+                let before = editor.document.clone();
+                let revision = editor.document_revision;
+                let mut elapsed = Vec::new();
+                for frame in 0..20 {
+                    let actions = (0..count)
+                        .map(|index| {
+                            CanvasAction::Move(
+                                format!("motion-{index}"),
+                                [frame as f32 + 1., index as f32],
+                            )
+                        })
+                        .collect();
+                    let started = Instant::now();
+                    editor.authoring_intent = true;
+                    editor.engine_actions(actions);
+                    editor.authoring_intent = false;
+                    elapsed.push(started.elapsed().as_secs_f64() * 1000.);
+                    assert_eq!(editor.policy_baseline, editor.document);
+                }
+                let commit_started = Instant::now();
+                editor.flush_history();
+                let history_commit_ms = commit_started.elapsed().as_secs_f64() * 1000.;
+                elapsed.sort_by(f64::total_cmp);
+                println!(
+                    "FIRST_HISTORY_MOTION {}",
+                    serde_json::json!({"payload":payload,"nodes":count,"frames":20,"engine_authoring":true,"history_commit_ms":history_commit_ms,"actual_json_formats":editor.json_formats,"snapshots":editor.history.entries().len(),"notifications":editor.document_revision-revision,"p95_ms":elapsed[18],"max_ms":elapsed[19],"serialized_document_bytes":serde_json::to_vec(&editor.document).unwrap().len()})
+                );
+                assert_eq!(editor.history.entries().len(), 2);
+                let after = editor.document.clone();
+                assert_eq!(editor.history.undo().unwrap(), before);
+                assert_eq!(editor.history.redo().unwrap(), after);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn first_history_working_set() -> usize {
+        #[repr(C)]
+        struct Counters {
+            cb: u32,
+            faults: u32,
+            values: [usize; 8],
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        }
+        #[link(name = "psapi")]
+        unsafe extern "system" {
+            fn GetProcessMemoryInfo(
+                handle: *mut std::ffi::c_void,
+                counters: *mut Counters,
+                size: u32,
+            ) -> i32;
+        }
+        let mut counters = Counters {
+            cb: std::mem::size_of::<Counters>() as u32,
+            faults: 0,
+            values: [0; 8],
+        };
+        // The pseudohandle remains owned by the OS; the buffer covers the declared C layout.
+        assert_ne!(
+            unsafe {
+                GetProcessMemoryInfo(
+                    GetCurrentProcess(),
+                    &mut counters,
+                    std::mem::size_of::<Counters>() as u32,
+                )
+            },
+            0
+        );
+        counters.values[1]
+    }
+
+    #[test]
+    fn first_history_eviction_releases_file_documents_and_reports_working_set() {
+        let (_fixture, mut editor, id, _) = preservation_asset_fixture(
+            serde_json::json!({"payload":"x".repeat(1_048_576)}),
+            b"exact",
+        );
+        editor.history = module_engine_project::SnapshotHistory::new(editor.document.clone(), 1);
+        let ctx = egui::Context::default();
+        editor.request_asset_action(
+            BrowserAction::Rename {
+                id,
+                name: "renamed.bin".into(),
+            },
+            &ctx,
+        );
+        complete_asset_job(&mut editor, &ctx);
+        let retained_before: usize = editor
+            .workflow
+            .asset_history
+            .values()
+            .map(|record| {
+                serde_json::to_vec(&record.before).unwrap().len()
+                    + serde_json::to_vec(&record.after).unwrap().len()
+            })
+            .sum();
+        #[cfg(windows)]
+        let working_set_before = first_history_working_set();
+        for index in 0..3 {
+            editor.document.name = format!("ordinary edit {index}");
+            editor.changed(false);
+            editor.flush_history();
+        }
+        assert!(editor.workflow.asset_history.is_empty());
+        assert_eq!(editor.history.entries().len(), 2);
+        #[cfg(not(windows))]
+        println!("FIRST_HISTORY_MEMORY serialized_file_documents_before={retained_before} after=0");
+        #[cfg(windows)]
+        println!(
+            "FIRST_HISTORY_MEMORY {}",
+            serde_json::json!({"file_document_serialized_bytes_before":retained_before,"file_document_serialized_bytes_after":0,"process_working_set_before":working_set_before,"process_working_set_after":first_history_working_set(),"note":"working set includes allocator and unrelated Editor state; serialized bytes are not heap bytes"})
+        );
+    }
+
+    #[test]
+    fn first_history_material_and_large_file_journal_cost() {
+        let (fixture, mut editor) = Fixture::new(false);
+        let ctx = egui::Context::default();
+        editor.request_asset_action(
+            BrowserAction::NewMaterial {
+                path: "assets/cost.material".into(),
+            },
+            &ctx,
+        );
+        complete_asset_job(&mut editor, &ctx);
+        let manifest = AssetManifest::from_value(&editor.document.asset_manifest).unwrap();
+        let id = manifest
+            .assets
+            .iter()
+            .find(|(_, a)| a.path == "assets/cost.material")
+            .unwrap()
+            .0
+            .clone();
+        let mut elapsed = Vec::new();
+        for i in 0..200 {
+            let document = editor.document.clone();
+            editor
+                .assets
+                .test_material_details(&fixture.root)
+                .test_edit(&document, &id, if i % 2 == 0 { 0.21 } else { 0.79 });
+            let action = editor
+                .assets
+                .test_material_details(&fixture.root)
+                .test_apply(&id);
+            let began = Instant::now();
+            editor.request_asset_action(action, &ctx);
+            complete_asset_job(&mut editor, &ctx);
+            elapsed.push(began.elapsed().as_secs_f64() * 1000.);
+        }
+        let exact = fs::read(fixture.root.join("assets/cost.material")).unwrap();
+        let began = Instant::now();
+        editor.undo();
+        let undo_ms = began.elapsed().as_secs_f64() * 1000.;
+        editor.redo();
+        assert_eq!(
+            fs::read(fixture.root.join("assets/cost.material")).unwrap(),
+            exact
+        );
+        fs::write(
+            fixture.root.join("assets/large.bin"),
+            vec![173u8; 16 * 1024 * 1024],
+        )
+        .unwrap();
+        let infos = AssetWorkspace::new(&fixture.root, Vec::<String>::new())
+            .unwrap()
+            .synchronize(&mut editor.document)
+            .unwrap();
+        let large = infos
+            .iter()
+            .find(|a| a.path == "assets/large.bin")
+            .unwrap()
+            .id
+            .clone();
+        editor.changed(false);
+        assert!(editor.save_workflow());
+        let began = Instant::now();
+        editor.request_asset_action(
+            BrowserAction::Rename {
+                id: large,
+                name: "large-moved.bin".into(),
+            },
+            &ctx,
+        );
+        complete_asset_job(&mut editor, &ctx);
+        let move_ms = began.elapsed().as_secs_f64() * 1000.;
+        let began = Instant::now();
+        editor.undo();
+        let file_undo_ms = began.elapsed().as_secs_f64() * 1000.;
+        assert_eq!(
+            fs::read(fixture.root.join("assets/large.bin")).unwrap(),
+            vec![173u8; 16 * 1024 * 1024]
+        );
+        editor.redo();
+        assert_eq!(
+            fs::read(fixture.root.join("assets/large-moved.bin")).unwrap(),
+            vec![173u8; 16 * 1024 * 1024]
+        );
+        fn disk(path: &Path) -> u64 {
+            fs::read_dir(path)
+                .unwrap()
+                .map(|entry| {
+                    let p = entry.unwrap().path();
+                    if p.is_dir() {
+                        disk(&p)
+                    } else {
+                        fs::metadata(p).unwrap().len()
+                    }
+                })
+                .sum()
+        }
+        elapsed.sort_by(f64::total_cmp);
+        println!(
+            "FIRST_HISTORY_FILE_COST {}",
+            serde_json::json!({"material_applies":200,"apply_p95_ms":elapsed[189],"apply_max_ms":elapsed[199],"material_undo_ms":undo_ms,"resource_bytes":16*1024*1024,"rename_ms":move_ms,"file_undo_ms":file_undo_ms,"retained_snapshots":editor.history.entries().len(),"file_records":editor.workflow.asset_history.len(),"journal_disk_bytes":disk(&fixture.root.join(".asset-history"))})
+        );
+    }
+
+    #[test]
+    fn first_history_scene_history_memory_scaling() {
+        for scene_count in [1, 10, 100] {
+            let (_fixture, mut editor) = Fixture::new(true);
+            let mut template = editor
+                .document
+                .game
+                .as_ref()
+                .unwrap()
+                .scenes
+                .values()
+                .next()
+                .unwrap()
+                .clone();
+            template.objects.truncate(1);
+            editor.document.game.as_mut().unwrap().scenes = (0..scene_count)
+                .map(|i| (format!("scene-{i}"), template.clone()))
+                .collect();
+            editor.history =
+                module_engine_project::SnapshotHistory::new(editor.document.clone(), 200);
+            for transition in 1..=201 {
+                editor
+                    .document
+                    .game
+                    .as_mut()
+                    .unwrap()
+                    .scenes
+                    .get_mut("scene-0")
+                    .unwrap()
+                    .objects[0]
+                    .object
+                    .transform
+                    .translation[0] = transition as f32;
+                editor.changed(false);
+                editor.flush_history();
+                if [1, 10, 100, 200, 201].contains(&transition) {
+                    let serialized: usize = editor
+                        .history
+                        .entries()
+                        .iter()
+                        .map(|entry| serde_json::to_vec(&entry.document).unwrap().len())
+                        .sum();
+                    #[cfg(windows)]
+                    let working_set = first_history_working_set();
+                    #[cfg(not(windows))]
+                    let working_set = 0;
+                    println!(
+                        "FIRST_HISTORY_SCENE_MEMORY {}",
+                        serde_json::json!({"scenes":scene_count,"transition":transition,"retained_snapshots":editor.history.entries().len(),"serialized_history_bytes":serialized,"process_working_set":working_set,"scope":"serialized volume is distinct from heap allocation, process working set includes caches and allocator"})
+                    );
+                }
+            }
+            assert_eq!(editor.history.entries().len(), 201);
+            assert_eq!(editor.history.cursor(), 200);
+        }
+    }
+
+    #[test]
+    fn first_history_raw_group_gesture_release_and_json_visibility() {
+        for payload in [8_192, 262_144] {
+            for count in [1, 20, 100] {
+                for visible in [false, true] {
+                    let (_fixture, mut editor) = Fixture::new(false);
+                    assert!(editor.can_author_engine());
+                    editor
+                        .document
+                        .legacy_archive
+                        .insert("weight".into(), serde_json::json!("x".repeat(payload)));
+                    let prototype = editor.document.root.nodes[0].clone();
+                    editor.document.root.edges.clear();
+                    editor.document.root.nodes = (0..count)
+                        .map(|i| {
+                            let mut n = prototype.clone();
+                            n.id = format!("gesture-{i}");
+                            n.position = [60., 60. + i as f32 * 160.];
+                            n
+                        })
+                        .collect();
+                    editor.history =
+                        module_engine_project::SnapshotHistory::new(editor.document.clone(), 200);
+                    let before = editor.document.clone();
+                    let ctx = egui::Context::default();
+                    let frame = |editor: &mut Editor, events| {
+                        let formats_before = editor.json_formats;
+                        ctx.run_ui(
+                            egui::RawInput {
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    egui::vec2(1200., 720.),
+                                )),
+                                events,
+                                ..Default::default()
+                            },
+                            |ui| {
+                                editor.finish_released_graph_drag(
+                                    ui.input(|input| input.pointer.primary_down()),
+                                );
+                                editor.authoring_intent = true;
+                                editor.graph_panel(ui);
+                                editor.authoring_intent = false;
+                            },
+                        )
+                        .drop_without_applying_deltas();
+                        if visible {
+                            editor.refresh_json_draft();
+                        }
+                        assert!(
+                            editor.json_formats - formats_before <= 1,
+                            "more than one format per UI frame"
+                        );
+                    };
+                    frame(&mut editor, vec![]);
+                    editor.graph_canvas.selected_nodes = editor
+                        .document
+                        .root
+                        .nodes
+                        .iter()
+                        .map(|n| n.id.clone())
+                        .collect();
+                    let start = editor.graph_canvas.layout.headers["gesture-0"].center();
+                    frame(&mut editor, vec![egui::Event::PointerMoved(start)]);
+                    frame(
+                        &mut editor,
+                        vec![egui::Event::PointerButton {
+                            pos: start,
+                            button: egui::PointerButton::Primary,
+                            pressed: true,
+                            modifiers: Default::default(),
+                        }],
+                    );
+                    let formats = editor.json_formats;
+                    let mut times = Vec::new();
+                    for i in 1..=20 {
+                        let began = Instant::now();
+                        frame(
+                            &mut editor,
+                            vec![egui::Event::PointerMoved(
+                                start + egui::vec2(i as f32 * 2., i as f32),
+                            )],
+                        );
+                        times.push(began.elapsed().as_secs_f64() * 1000.);
+                        if i == 10 {
+                            editor.last_tick += 1.;
+                            frame(&mut editor, vec![]);
+                            editor.poll_candidates();
+                            assert_eq!(
+                                editor.history.entries().len(),
+                                1,
+                                "held stationary drag must not debounce into an Undo boundary"
+                            );
+                        }
+                    }
+                    let release_started = Instant::now();
+                    frame(
+                        &mut editor,
+                        vec![egui::Event::PointerButton {
+                            pos: start + egui::vec2(40., 20.),
+                            button: egui::PointerButton::Primary,
+                            pressed: false,
+                            modifiers: Default::default(),
+                        }],
+                    );
+                    let release_ms = release_started.elapsed().as_secs_f64() * 1000.;
+                    if visible {
+                        assert_eq!(
+                            serde_json::from_str::<GraphDocument>(&editor.json_draft).unwrap(),
+                            editor.document
+                        );
+                    }
+                    let gesture_formats = editor.json_formats - formats;
+                    assert_eq!(editor.policy_baseline, editor.document);
+                    let snapshots = editor.history.entries().len();
+                    let after = editor.document.clone();
+                    assert_ne!(after, before);
+                    assert!(
+                        after
+                            .root
+                            .nodes
+                            .iter()
+                            .zip(&before.root.nodes)
+                            .all(|(a, b)| a.position != b.position)
+                    );
+                    assert_eq!(editor.history.entries().len(), 2);
+                    if count == 1 && !visible {
+                        let drag = |editor: &mut Editor, back: bool| {
+                            frame(editor, vec![]);
+                            let start = editor.graph_canvas.layout.headers["gesture-0"].center();
+                            frame(editor, vec![egui::Event::PointerMoved(start)]);
+                            frame(
+                                editor,
+                                vec![egui::Event::PointerButton {
+                                    pos: start,
+                                    button: egui::PointerButton::Primary,
+                                    pressed: true,
+                                    modifiers: Default::default(),
+                                }],
+                            );
+                            frame(
+                                editor,
+                                vec![egui::Event::PointerMoved(start + egui::vec2(30., 0.))],
+                            );
+                            if back {
+                                frame(editor, vec![egui::Event::PointerMoved(start)]);
+                            }
+                            frame(
+                                editor,
+                                vec![egui::Event::PointerButton {
+                                    pos: if back {
+                                        start
+                                    } else {
+                                        start + egui::vec2(30., 0.)
+                                    },
+                                    button: egui::PointerButton::Primary,
+                                    pressed: false,
+                                    modifiers: Default::default(),
+                                }],
+                            );
+                        };
+                        drag(&mut editor, false);
+                        let second = editor.document.clone();
+                        assert_ne!(second, after);
+                        assert_eq!(
+                            editor.history.entries().len(),
+                            3,
+                            "two quick releases must be distinct Undo transitions"
+                        );
+                        editor.undo();
+                        assert_eq!(editor.document, after);
+                        editor.undo();
+                        assert_eq!(editor.document, before);
+                        editor.redo();
+                        assert_eq!(editor.document, after);
+                        editor.redo();
+                        assert_eq!(editor.document, second);
+                        drag(&mut editor, true);
+                        assert_eq!(
+                            editor.document, second,
+                            "out-and-back changes no authored positions"
+                        );
+                        assert_eq!(editor.history.entries().len(), 3);
+                        editor.undo();
+                        assert_eq!(editor.document, after);
+                    }
+                    // An unfinished out-and-back edit is equal to the accepted boundary.
+                    editor.engine_actions(
+                        after
+                            .root
+                            .nodes
+                            .iter()
+                            .map(|n| {
+                                crate::canvas::CanvasAction::Move(
+                                    n.id.clone(),
+                                    [n.position[0] + 10., n.position[1]],
+                                )
+                            })
+                            .collect(),
+                    );
+                    editor.engine_actions(
+                        after
+                            .root
+                            .nodes
+                            .iter()
+                            .map(|n| crate::canvas::CanvasAction::Move(n.id.clone(), n.position))
+                            .collect(),
+                    );
+                    editor.undo();
+                    assert_eq!(editor.document, before);
+                    editor.redo();
+                    assert_eq!(editor.document, after);
+                    times.sort_by(f64::total_cmp);
+                    println!(
+                        "FIRST_HISTORY_RAW_GESTURE {}",
+                        serde_json::json!({"nodes":count,"payload":payload,"engine_authoring":true,"json_visible":visible,"actual_json_formats":gesture_formats,"release_ms":release_ms,"snapshots":snapshots,"p95_ms":times[18],"max_ms":times[19],"scope":"egui raw pointer gesture, not native input latency"})
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn first_history_group_batch_preserves_noops_order_and_pending_json() {
+        use crate::canvas::CanvasAction;
+        let (_fixture, mut editor) = Fixture::new(false);
+        let ids: Vec<_> = editor
+            .document
+            .root
+            .nodes
+            .iter()
+            .take(3)
+            .map(|node| node.id.clone())
+            .collect();
+        let revision = editor.document_revision;
+        let old_json = editor.json_draft.clone();
+        let actions = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| CanvasAction::Move(id.clone(), [100. + i as f32, 250.]))
+            .collect();
+        editor.engine_actions(actions);
+        assert_eq!(editor.document_revision, revision + 1);
+        assert_eq!(
+            editor.json_draft, old_json,
+            "hidden JSON must not be formatted per move"
+        );
+        editor.refresh_json_draft();
+        assert_eq!(
+            serde_json::from_str::<GraphDocument>(&editor.json_draft).unwrap(),
+            editor.document
+        );
+        let revision = editor.document_revision;
+        editor.engine_actions(
+            ids.iter()
+                .enumerate()
+                .map(|(i, id)| CanvasAction::Move(id.clone(), [100. + i as f32, 250.]))
+                .collect(),
+        );
+        assert_eq!(
+            editor.document_revision, revision,
+            "no-op positions must not dirty the document"
+        );
+        editor.json_draft = "{ unfinished author input".into();
+        editor.json_dirty = true;
+        let document = editor.document.clone();
+        editor.engine_actions(vec![CanvasAction::Move(ids[0].clone(), [999., 999.])]);
+        editor.refresh_json_draft();
+        assert_eq!(editor.document, document);
+        assert_eq!(editor.json_draft, "{ unfinished author input");
+        assert!(!editor.apply_json());
+        assert_eq!(editor.json_draft, "{ unfinished author input");
+        assert_eq!(editor.document, document);
+        let mut authored = document.clone();
+        authored.name = "Explicit manual JSON edit".into();
+        editor.json_draft = serde_json::to_string_pretty(&authored).unwrap();
+        editor.json_dirty = true;
+        editor.refresh_json_draft();
+        assert!(editor.apply_json(), "{}", editor.status);
+        assert_eq!(editor.document, authored);
+    }
+
+    #[test]
+    fn first_history_file_boundary_never_replays_without_cursor_transition() {
+        let (fixture, mut editor, id, _) = preservation_asset_fixture(
+            serde_json::json!({"unknown": [null, {"x": 7}]}),
+            b"exact\0author\xffbytes",
+        );
+        editor.history = module_engine_project::SnapshotHistory::new(editor.document.clone(), 1);
+        let ctx = egui::Context::default();
+        for name in ["one.bin", "two.bin"] {
+            editor.request_asset_action(
+                BrowserAction::Rename {
+                    id: id.clone(),
+                    name: name.into(),
+                },
+                &ctx,
+            );
+            complete_asset_job(&mut editor, &ctx);
+        }
+        editor.undo();
+        assert_eq!(editor.history.cursor(), 0);
+        let document = editor.document.clone();
+        let files = fixture_files(&fixture.root);
+        let revision = editor.document_revision;
+        editor.changed(false);
+        editor.undo();
+        assert_eq!(editor.document, document);
+        assert_eq!(fixture_files(&fixture.root), files);
+        assert_eq!(editor.document_revision, revision + 1);
+        assert!(editor.history.can_redo());
+        editor.redo();
+        assert_eq!(
+            fs::read(fixture.root.join("assets/two.bin")).unwrap(),
+            b"exact\0author\xffbytes"
+        );
+        editor.undo();
+        assert_eq!(editor.document, document);
+        let restored = fixture_files(&fixture.root);
+        let authored = |items: &BTreeMap<PathBuf, String>| {
+            items
+                .iter()
+                .filter(|(path, _)| !path.starts_with(".asset-history"))
+                .map(|(path, hash)| (path.clone(), hash.clone()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        assert_eq!(authored(&restored), authored(&files));
+        for (path, hash) in &files {
+            assert_eq!(
+                restored.get(path),
+                Some(hash),
+                "pre-existing authored or recovery bytes changed: {path:?}"
+            );
+        }
+        for path in restored.keys().filter(|path| !files.contains_key(*path)) {
+            assert!(
+                path.starts_with(".asset-history"),
+                "unexpected replay file: {path:?}"
+            );
+            let relative = path.strip_prefix(".asset-history").unwrap();
+            let parts: Vec<_> = relative.components().collect();
+            assert!(parts.len() >= 2);
+            if parts.len() == 2 {
+                assert_eq!(parts[1].as_os_str(), "record.json");
+                let record: serde_json::Value =
+                    serde_json::from_slice(&fs::read(fixture.root.join(path)).unwrap()).unwrap();
+                assert_eq!(record["id"].as_str(), parts[0].as_os_str().to_str());
+            } else {
+                assert_eq!(parts.len(), 3);
+                assert!(parts[1].as_os_str() == "before" || parts[1].as_os_str() == "after");
+                assert_eq!(path.extension().unwrap(), "bin");
+            }
+        }
+    }
+
+    #[test]
+    fn first_history_prunes_file_documents_on_plain_branch_and_eviction() {
+        let (fixture, mut editor, id, _) =
+            preservation_asset_fixture(serde_json::json!({"opaque":null}), b"bytes");
+        editor.history = module_engine_project::SnapshotHistory::new(editor.document.clone(), 1);
+        let ctx = egui::Context::default();
+        editor.request_asset_action(
+            BrowserAction::Rename {
+                id,
+                name: "renamed.bin".into(),
+            },
+            &ctx,
+        );
+        complete_asset_job(&mut editor, &ctx);
+        assert_eq!(editor.workflow.asset_history.len(), 1);
+        editor.undo();
+        edit_name(&mut editor);
+        editor.flush_history();
+        assert!(
+            editor.workflow.asset_history.is_empty(),
+            "plain branch retained unreachable documents"
+        );
+        assert_eq!(
+            fs::read(fixture.root.join("assets/original.bin")).unwrap(),
+            b"bytes"
+        );
     }
 
     #[test]
