@@ -29,11 +29,11 @@ mod native_tools;
 mod program_store;
 mod reproducible;
 pub use reproducible::{SDK_CORE_ROLE_SOURCE, sdk_workspace_manifest};
-mod runtime;
-mod sdk_cache;
 #[cfg(feature = "rust-prototype-observation")]
 #[doc(hidden)]
 pub mod p0_observation;
+mod runtime;
+mod sdk_cache;
 pub use runtime::{
     SCRIPT_RUNTIME_CONTRACT, ScriptInput, ScriptRuntime, ScriptRuntimeRegistry,
     install_rust_runtime, install_rust_system,
