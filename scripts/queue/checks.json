@@ -1,4 +1,14 @@
 {
+  "first-custom-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 10800,
+    "steps": [
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-script", "--", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-host", "--", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "game_worker_verification::tests::", "--", "--nocapture", "--test-threads=1"]
+    ]
+  },
   "v052-composition": {
     "group": "gpu",
     "render": "window",

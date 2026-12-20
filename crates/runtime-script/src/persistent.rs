@@ -174,6 +174,7 @@ pub(super) struct ScriptInstance {
     revision: u64,
     state: Value,
     worker: Option<Worker>,
+    last_failure: Option<ScriptError>,
 }
 
 pub(super) fn new_instance(declaration: &StateDeclaration) -> Arc<Mutex<ScriptInstance>> {
@@ -182,6 +183,7 @@ pub(super) fn new_instance(declaration: &StateDeclaration) -> Arc<Mutex<ScriptIn
         revision: 0,
         state: declaration.initial.clone(),
         worker: None,
+        last_failure: None,
     }))
 }
 
@@ -220,6 +222,12 @@ impl CompiledScript {
         Ok(self.lock_instance()?.state.clone())
     }
 
+    /// Typed outcome of the last attempted worker exchange, for diagnostics.
+    /// This is instance-local and is cleared by an explicit state reset.
+    pub fn last_failure(&self) -> Result<Option<ScriptError>, ScriptError> {
+        Ok(self.lock_instance()?.last_failure.clone())
+    }
+
     /// Retain state when installing a compatible candidate. The caller keeps
     /// the old CompiledScript installed if this returns an incompatibility.
     pub fn inherit_state_from(&self, previous: &Self) -> Result<(), ScriptError> {
@@ -252,6 +260,7 @@ impl CompiledScript {
         instance.state = state;
         instance.revision = instance.revision.wrapping_add(1);
         instance.worker = None;
+        instance.last_failure = None;
         Ok(())
     }
 
@@ -413,6 +422,7 @@ impl CompiledScript {
                 }
                 Ok(tick)
             });
+        instance.last_failure = result.as_ref().err().cloned();
         if let Err(error) = &result {
             self.retain_diagnostics(&error.to_string());
             instance.worker = None;
