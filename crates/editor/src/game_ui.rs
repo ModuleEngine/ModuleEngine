@@ -5154,8 +5154,8 @@ pub fn update(ctx: &mut ScriptContext) {
                     after: vec![],
                 },
             );
-        let composition =
-            CompositionContext::new(composition.modules, composition.systems).unwrap();
+        // Both catalogs were explicitly extended above. Retain the installed
+        // animation/runtime composition and its exact module versions.
         let previous_profile =
             module_engine_project::EngineProfile::from_document(&document).unwrap();
         let mut blueprint = previous_profile.blueprint.clone();
