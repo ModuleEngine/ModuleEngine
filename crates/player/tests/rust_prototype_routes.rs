@@ -327,10 +327,29 @@ fn rust_prototype_routes() {
     fs::create_dir_all(&parent).unwrap();
     assert_eq!(parent.canonicalize().unwrap(), parent);
     let output = parent.join("rust-routes");
-    fs::create_dir(&output).unwrap();
-    save_rows(&output, "garden-a.json", &garden(&output.join("g1-a")));
-    save_rows(&output, "garden-b.json", &garden(&output.join("g1-b")));
     let package = output.join("package");
+    // Entity lifetime tokens are allocated by a process-global counter. Give
+    // both hosts the same starting sequence. Never mask tokens in the journal.
+    const REPLAY: &str = "MODULE_ENGINE_PROTOTYPE_REPLAY";
+    let here = env::current_exe().unwrap();
+    assert!(
+        here.canonicalize()
+            .unwrap()
+            .starts_with(root.join("target"))
+    );
+    if let Some(value) = env::var_os(REPLAY) {
+        assert_eq!(value, env::var_os("MODULE_ENGINE_QUEUE_SOURCE").unwrap());
+        assert_eq!(package.canonicalize().unwrap(), package);
+        let replay = output.join("arena-precompiled.json");
+        assert!(!replay.exists());
+        save_rows(
+            &output,
+            "arena-precompiled.json",
+            &combat(arena(&root, &package, false)),
+        );
+        return;
+    }
+    fs::create_dir(&output).unwrap();
     fs::create_dir(&package).unwrap();
     let host = arena(&root, &package, true);
     host.slots[CONTROLLER]
@@ -339,9 +358,18 @@ fn rust_prototype_routes() {
         .export_precompiled(&package.join("scripts").join(CONTROLLER))
         .unwrap();
     save_rows(&output, "arena-authored.json", &combat(host));
-    save_rows(
-        &output,
-        "arena-precompiled.json",
-        &combat(arena(&root, &package, false)),
-    );
+    let result = std::process::Command::new(here)
+        .args([
+            "--exact",
+            "rust_prototype_routes",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(REPLAY, env::var_os("MODULE_ENGINE_QUEUE_SOURCE").unwrap())
+        .status()
+        .unwrap();
+    assert!(result.success() && output.join("arena-precompiled.json").is_file());
+    save_rows(&output, "garden-a.json", &garden(&output.join("g1-a")));
+    save_rows(&output, "garden-b.json", &garden(&output.join("g1-b")));
 }
