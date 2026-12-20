@@ -292,6 +292,7 @@ or a successful small test change without a new reason is unnecessary.
 The registry gives each `#[ignore]` test a purpose and either a profile or
 manual execution instructions. [Verification registry](../scripts/verification.json).
 
+- [Rust prototype controls](rust-prototypes.md) use the Windows queue route `rust-prototype-routes`. It runs the ignored Player integration test on isolated profiles, then validates both replays. No default profile runs the probe.
 - `runtime_delivery::tests::emit_stage4_software_inactive_vulkan_fixture` — only
   fixture preparation; requires a new absolute `MODULE_ENGINE_STAGE4_FIXTURE_PATH`.
 - `compat_tests::audit_slow_custom_catchup_wall_time` — historical diagnostics;
@@ -511,7 +512,7 @@ New native/package profiles also do not complete the open goals from
 Fixtures are created only in `work/verification-tests`. Tests use synthetic
 CargoJSON/PE/ELF, mocked test processes, and their own short Python children
 for exit/timeout; Rust/Cargo/native engine are not launched. They check profile
-isolation, all fifteen ignored entries, OS skip, selector failures, zero-test
+isolation, the current ignored inventory, OS skip, selector failures, zero-test
 rejection, normal environment, lock, failure reporting, and author-file preservation.
 This is unit verification of the launcher; real profiles must pass separately in the
 target Windows/Linux environment on the current source snapshot.

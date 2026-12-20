@@ -300,7 +300,7 @@
     "crates/player/src/source_modules.rs": "11d6649a8764cd8108acc9547f35816e5a2397436c8944eba0ab85805c9e94ce",
     "crates/player/src/ui.rs": "9382e9c462c4534667ab329a05edc586395c1d69d5f5751d6537e6b1e21f811e",
     "crates/player/tests/physics_slot.rs": "5139befc028d38edc950eb19cf69d4ed5c9a0e4f1a51996dcdbc641427c32a93",
-    "crates/player/tests/rust_prototype_routes.rs": "198bbfab54a203fa66821b60eaa55537d22ba6ed8bc7d52d791e416ca07c282c",
+    "crates/player/tests/rust_prototype_routes.rs": "482efeb977f39909cbe7a7939104f7523b512b0a6caf441d5fbb0b6429e789d1",
     "crates/project-g1/Cargo.toml": "c8a803155ee69c898b77a2b70f2f359486a6fe9672f6987c26f1f68247bf8d8d",
     "crates/project-g1/src/authoring.rs": "2414871ba08a0d4f0f1413ef692928d7057cf61e7559e53bd5cd9198c272c989",
     "crates/project-g1/src/components.rs": "eb681877101c627596e9d0cde28c2fb1660758e3342b6141e7e578144d6b2edd",
@@ -490,7 +490,7 @@
     "scripts/test_v050_practical.py": "70a550f2af3c98b7c66e3e4e2768c01537d4971aa1a381c90cb646721af60826",
     "scripts/test_v050_workflow_followup.py": "ab673b0f6862192584d88f800cca2bbab5e1b7d7b742b721e31a6ed456967e40",
     "scripts/test_v051_usage.py": "c09deb2ceab755b904ab9c3e1a3c30fc4b3ddf9ab66ae99f7243af1319acde34",
-    "scripts/verification.json": "10ba4c42e457c5685874cef31d0e5eede7d47e6fa3810b82cfe7da3ed0a0d6b1"
+    "scripts/verification.json": "0793ceff9521e1b43a93894a4e77977a9f4a031ca59e771b8285a8e469049f07"
   },
   "module_sources": {
     "clock.time": [
@@ -16348,7 +16348,7 @@
     "docs/ru/settings.md": "2330b52d70edda2e25cfa90a781430f2348730563ce485100afbee3175751522",
     "docs/ru/shared-game-host.md": "cb77ba6889a6fd303c369d539b4bfd8e35c46543fa4c0f329659aae901916941",
     "docs/ru/toolchain.md": "2afb971402d29d19cd05e99716d66a266bf44ca41e8c8eaeb9936c5e066c2c4a",
-    "docs/ru/verification.md": "68abbbfe1fe73411a9403918b1bd7f4feb3f654cd79103c2772132418be2da65",
+    "docs/ru/verification.md": "6a27e9e0ea6df63c3103e48c92751f351f0a7eb7411e0ae800c40c977ef6afa6",
     "docs/ru/visibility-route.md": "6ac45f0df85bb171bf196ffef739c16595a7b90f8a25766ad2d4043d5bf12f3c",
     "docs/ru/workflow-integration.md": "c5d6cf2daa388fe8934499e1153ed0ee0bced4f5105789e46e407aef7cb14382",
     "docs/ru/workspace-ci-pilot.md": "1922b4ab5647f92fe3cb3cbf0de459504fa1e8780c7ff629302c2795a4f5ea1c",
@@ -16369,7 +16369,7 @@
     "docs/ui-catalog/catalog.json": "63165b271329096cd71cdc0ecd58a0ca98072184a4b04f3198a58a680950cd95",
     "docs/ui-catalog/generate.py": "ddc5693ce89572914b8838a0ed703c04a1bf38c1601589a6f59cb3e64553ac9e",
     "docs/ui-catalog/hierarchy.py": "f5ab5494fc14644f3f21664f53ec5062b6ef2280759b43492c59f5b112d82a9c",
-    "docs/verification.md": "3cf2df95f2e22340c3486ac02d60826ba599d077e058798dc8c6fb00e5a510ef",
+    "docs/verification.md": "9cd9650d7424d750462e459c98267b2656e3f372d4a0ea45fb426d7f6eae66da",
     "docs/visibility-route.md": "8419b6cfb7ac42422108fe294ef305a66794ff4226c78dc7db5267a69fe347ac",
     "docs/workflow-integration.md": "e7fe94552c360c51165d5ec7bbe894dee39d40a3bb78f297c2af55168f05895e",
     "docs/workspace-ci-pilot.md": "821e70d4cd74bc24a5b217ddd989d0e51b161ea62a4bfa64986044a7d26de350",
@@ -16547,10 +16547,10 @@
     "scripts/test_temporal_capture.py": "fc4d9bcce277372eee803fd9ce7187bfd07f23f80b019c96dad58feeef0119b4",
     "scripts/test_third_party_licenses.py": "b8816f0abd765624058129d7c0dbe3d0ec392835e44f9d378a0f72a081da6c93",
     "scripts/test_v051_usage.py": "c09deb2ceab755b904ab9c3e1a3c30fc4b3ddf9ab66ae99f7243af1319acde34",
-    "scripts/test_verify.py": "5093a730a70462d80c53995354da438232e49563113ac9efff7e51d0d8865983",
+    "scripts/test_verify.py": "6a69d514ede67afdf2330679af6a06f5de660b160f63f2bfd5dbea6d1694602e",
     "scripts/test_visibility_route.py": "9cfc7bdf34571a45262f5d139ef4a3e84dfc5ece2998462fc148f38163156efa",
     "scripts/third_party_licenses.py": "c8e8dd370de0710525f7482cab5a253bb7048f2a0151bf48233c2bcc468fa7df",
-    "scripts/verification.json": "10ba4c42e457c5685874cef31d0e5eede7d47e6fa3810b82cfe7da3ed0a0d6b1",
+    "scripts/verification.json": "0793ceff9521e1b43a93894a4e77977a9f4a031ca59e771b8285a8e469049f07",
     "scripts/verify-animation-load.ps1": "0f6206e9f037c8a246c789e56570e2c8c12b2831f2c38de9ae15712b6799a779",
     "scripts/verify-export-reproducibility.ps1": "bfe933be6c7d703f126ffede83ccfbb8d650b6595329ca51524f9e91b4cd15da",
     "scripts/verify-post-effect.ps1": "5721044350afb95241f59843063150428341b8140c2a03931c93d9a97ef55b9e",
