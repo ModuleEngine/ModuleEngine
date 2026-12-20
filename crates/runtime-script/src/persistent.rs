@@ -355,6 +355,19 @@ impl CompiledScript {
         timeout: Duration,
         physics: Option<QueryPhysics<'_>>,
     ) -> Result<ScriptTick, ScriptError> {
+        let mut instance = self.lock_instance()?;
+        let result = self.evaluate_inner(context, timeout, physics, &mut instance);
+        instance.last_failure = result.as_ref().err().cloned();
+        result
+    }
+
+    fn evaluate_inner(
+        &self,
+        context: &ScriptContext,
+        timeout: Duration,
+        physics: Option<QueryPhysics<'_>>,
+        instance: &mut ScriptInstance,
+    ) -> Result<ScriptTick, ScriptError> {
         validate_supported_sdk(&self.sdk_identity)?;
         if !context.time.is_finite()
             || !context.dt.is_finite()
@@ -365,7 +378,6 @@ impl CompiledScript {
                 "time/dt/base must be finite and dt nonnegative".into(),
             ));
         }
-        let mut instance = self.lock_instance()?;
         let mut context = context.clone();
         context.state = instance.state.clone();
         context.state_schema = self.state_declaration.schema.clone();
@@ -446,7 +458,6 @@ impl CompiledScript {
                 }
                 Ok(tick)
             });
-        instance.last_failure = result.as_ref().err().cloned();
         if let Err(error) = &result {
             self.retain_diagnostics(&error.to_string());
             instance.worker = None;
@@ -792,6 +803,31 @@ mod tests {
         assert_eq!(
             script_world_inputs(&format!("// module-engine-inputs: {{}}\n{plain}")).unwrap(),
             Some(ScriptWorldInputs::default())
+        );
+        assert_eq!(
+            script_world_inputs(&format!(
+                "// module-engine-inputs: {{\"resources\":null}}\n{plain}"
+            ))
+            .unwrap(),
+            Some(ScriptWorldInputs::default())
+        );
+        assert_eq!(
+            script_world_inputs(&format!(
+                "// module-engine-inputs: {{\"resources\":[]}}\n{plain}"
+            ))
+            .unwrap()
+            .unwrap()
+            .resources,
+            Some(Default::default())
+        );
+        assert_eq!(
+            script_world_inputs(&format!(
+                "// module-engine-inputs: {{\"resources\":[\"used\"]}}\n{plain}"
+            ))
+            .unwrap()
+            .unwrap()
+            .resources,
+            Some(std::collections::BTreeSet::from(["used".into()]))
         );
         let header = r#"// module-engine-inputs: {"objects":true,"components":["actor"]}"#;
         let inputs = script_world_inputs(&format!("\u{feff}{header}\n{plain}"))
