@@ -370,6 +370,7 @@ impl Editor {
             if self.document != before {
                 self.history
                     .record("Scene transform gesture", &self.document);
+                self.prune_asset_history();
             }
             self.history_dirty = false;
         }
@@ -584,6 +585,79 @@ mod tests {
         editor.game_workbench.select(Some(1));
         editor
     }
+    #[cfg(feature = "history-probe")]
+    #[test]
+    fn first_history_scene_preview_cost_and_cancel() {
+        module_engine_script::requires_offline_sdk!();
+        crate::requires_editor_vulkan!();
+        for visible in [false, true] {
+            let mut editor = editor();
+            let (root, compile, kind) = editor.game_context().unwrap();
+            if visible {
+                editor
+                    .game_workbench
+                    .ensure_preview(&editor.document, &root, compile.as_deref(), kind)
+                    .unwrap();
+            }
+            let before = editor.document.clone();
+            let original = before.game.as_ref().unwrap().scenes["arena"]
+                .objects
+                .iter()
+                .find(|o| o.object.id == 1)
+                .unwrap()
+                .object
+                .transform;
+            let builds = module_engine_host::history_session_build_attempts();
+            let mut times = Vec::new();
+            editor
+                .apply_scene_action(SceneAction::BeginGesture { id: 1 })
+                .unwrap();
+            for i in 1..=20 {
+                let began = std::time::Instant::now();
+                editor
+                    .apply_scene_action(SceneAction::SetTransform {
+                        id: 1,
+                        transform: Transform {
+                            translation: [
+                                i as f32 * 0.1,
+                                original.translation[1],
+                                original.translation[2],
+                            ],
+                            ..original
+                        },
+                    })
+                    .unwrap();
+                times.push(began.elapsed().as_secs_f64() * 1000.);
+            }
+            editor
+                .apply_scene_action(SceneAction::CommitGesture)
+                .unwrap();
+            let builds_after = module_engine_host::history_session_build_attempts();
+            let after = editor.document.clone();
+            assert_eq!(editor.history.entries().len(), 2);
+            editor.undo();
+            assert_eq!(editor.document, before);
+            editor.redo();
+            assert_eq!(editor.document, after);
+            editor
+                .apply_scene_action(SceneAction::BeginGesture { id: 1 })
+                .unwrap();
+            editor
+                .apply_scene_action(SceneAction::SetTransform {
+                    id: 1,
+                    transform: original,
+                })
+                .unwrap();
+            editor.cancel_active_scene_gestures();
+            assert_eq!(editor.document, after);
+            times.sort_by(f64::total_cmp);
+            println!(
+                "FIRST_HISTORY_SCENE_COST {}",
+                serde_json::json!({"preview_visible":visible,"session_build_attempts":builds_after-builds,"p95_ms":times[18],"max_ms":times[19],"scope":"transform update through Editor, separate from native input and GPU rendering"})
+            );
+        }
+    }
+
     #[test]
     fn initial_scene_preparation_draws_waiting_ui_before_host_is_ready() {
         crate::requires_editor_vulkan!();

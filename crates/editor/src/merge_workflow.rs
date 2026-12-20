@@ -57,6 +57,7 @@ impl Editor {
         self.merge_result = None;
         self.flush_history();
         self.history.record("Merge projects", &document);
+        self.prune_asset_history();
         self.restore_document(document);
         Ok(())
     }

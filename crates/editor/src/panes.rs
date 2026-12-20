@@ -687,6 +687,7 @@ impl Editor {
         }
         self.history.record("Before module tool", &before);
         self.history.record(&label, &self.document);
+        self.prune_asset_history();
         self.history_dirty = false;
         self.status = label;
         Ok(true)
@@ -1222,6 +1223,7 @@ impl Editor {
                 (now - self.last_tick).clamp(0.0, 0.1)
             };
             self.last_tick = now;
+            self.finish_released_graph_drag(ctx.input(|input| input.pointer.primary_down()));
             self.poll_candidates();
             if !self.workflow.blocks_document_edits() {
                 self.tick_simulation(dt);

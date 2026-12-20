@@ -340,6 +340,14 @@ fn preference_requests(
     }
     Ok(request.into_iter().collect())
 }
+#[cfg(feature = "history-probe")]
+static HISTORY_SESSION_BUILDS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(feature = "history-probe")]
+pub fn history_session_build_attempts() -> usize {
+    HISTORY_SESSION_BUILDS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn build_session(
     game: GameProject,
     registry: SystemRegistry,
@@ -354,6 +362,8 @@ fn build_session(
         .world_metadata(&world.module)
         .ok_or("Missing world metadata")?;
     (metadata.validate_params)(&world.params)?;
+    #[cfg(feature = "history-probe")]
+    HISTORY_SESSION_BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     match metadata.game_policy {
         GameWorldPolicy::CanonicalEcs => {
             GameSession::new_with_registry_and_context(game, metadata.kind, registry, context)
