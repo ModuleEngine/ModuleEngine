@@ -491,7 +491,7 @@
     "scripts/test_v051_usage.py": "c09deb2ceab755b904ab9c3e1a3c30fc4b3ddf9ab66ae99f7243af1319acde34",
     "scripts/verification.json": "902c1a40632b3d9eebeb0746d3ceb712c8828627767fd7d64eca5abc99dbad81",
     "crates/player/src/persistence_check.rs": "975ac1c164d5d725d38ebe4324dd5d5fb881773bc2bc0034cd8f4dcba734c62e",
-    "scripts/queue/first_slots.py": "36403c686d9a549f8dd4a61fefb45849624641cff1ae9f2ab62bb1e446a61be5",
+    "scripts/queue/first_slots.py": "6afc280dfa963a0eacefa51416c16f1e50a2095a49dcec6fabd44f6270bf2c49",
     "crates/host-services/tests/slot_ownership.rs": "93fc83b680f4e9620036618e1139659f0c46b634ab51821a120145f69a68e1e2"
   },
   "module_sources": {
@@ -16577,6 +16577,6 @@
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
     "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
-    "scripts/queue/first_slots.py": "36403c686d9a549f8dd4a61fefb45849624641cff1ae9f2ab62bb1e446a61be5"
+    "scripts/queue/first_slots.py": "6afc280dfa963a0eacefa51416c16f1e50a2095a49dcec6fabd44f6270bf2c49"
   }
 }
