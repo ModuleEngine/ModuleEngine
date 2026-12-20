@@ -706,6 +706,7 @@ impl CompiledProgramStore {
                                     SealOutcome::Cacheable(post_seal) => {
                                         if let Err((field, file)) = seal.compare_products(&post_seal) {
                                             self.trace.log(format_args!("cached worker product seal changed: field={field} file={file:?}"));
+                                            seal.trace_product_difference(&post_seal, self.trace);
                                         } else {
                                             let publication = sdk_lease.as_ref().unwrap().publish(&prepared, cancel)?;
                                             if matches!(publication, crate::sdk_cache::Publication::Published) {

@@ -159,6 +159,15 @@ pub(crate) struct FreshnessSeal {
     hints: DependencyHints,
 }
 impl FreshnessSeal {
+    pub(crate) fn trace_product_difference(&self, other: &Self, trace: crate::program_store::ReuseTrace) {
+        for path in self.extra_sdk_files.keys().chain(other.extra_sdk_files.keys()).collect::<BTreeSet<_>>() {
+            let before = self.extra_sdk_files.get(path);
+            let after = other.extra_sdk_files.get(path);
+            if before != after {
+                trace.log(format_args!("SDK seal difference path={} before={before:?} after={after:?}", path.display()));
+            }
+        }
+    }
     /// A warm Cargo check must prove the same immutable program, rather than
     /// silently sealing different runnable bytes after the precheck succeeded.
     pub(crate) fn compare_products<'a>(
