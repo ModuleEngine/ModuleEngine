@@ -125,6 +125,14 @@ pub(super) fn script_world_inputs(source: &str) -> Result<Option<ScriptWorldInpu
             "module-engine-inputs component IDs must be nonempty".into(),
         ));
     }
+    if inputs.resources.as_ref().is_some_and(|ids| {
+        ids.iter()
+            .any(|id| id.trim().is_empty() || id.starts_with("asset://"))
+    }) {
+        return Err(ScriptError::Compile(
+            "module-engine-inputs resource IDs must be nonempty stable IDs without asset://".into(),
+        ));
+    }
     Ok(Some(inputs))
 }
 
@@ -226,6 +234,22 @@ impl CompiledScript {
     /// This is instance-local and is cleared by an explicit state reset.
     pub fn last_failure(&self) -> Result<Option<ScriptError>, ScriptError> {
         Ok(self.lock_instance()?.last_failure.clone())
+    }
+
+    /// Fail during host preparation if the static resource table alone cannot fit
+    /// the existing wire limit. The complete dynamic request is checked on send.
+    pub fn validate_asset_paths(
+        paths: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(), ScriptError> {
+        let bytes =
+            serde_json::to_vec(paths).map_err(|error| ScriptError::Packet(error.to_string()))?;
+        if bytes.len() > MAX_PACKET {
+            return Err(ScriptError::Packet(format!(
+                "asset_paths static field is {} bytes, exceeds 1 MiB; declare module-engine-inputs resources explicitly",
+                bytes.len()
+            )));
+        }
+        Ok(())
     }
 
     /// Retain state when installing a compatible candidate. The caller keeps
@@ -786,6 +810,9 @@ mod tests {
             r#"{"objects":"true"}"#,
             r#"{"object":true}"#,
             r#"{"components":[" "]}"#,
+            r#"{"resources":[" "]}"#,
+            r#"{"resources":["asset://id"]}"#,
+            r#"{"resources":true}"#,
         ] {
             assert!(script_world_inputs(&format!("// module-engine-inputs: {bad}")).is_err());
         }
