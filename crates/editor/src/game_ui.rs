@@ -4733,135 +4733,6 @@ mod tests {
     }
 
     #[test]
-    fn game_ui_callbacks_progress_while_a_deterministic_host_step_is_held() {
-        crate::requires_editor_vulkan!();
-        use module_engine_core::{
-            ExecutableSystem, GameSession, SystemContext, SystemDescriptor, SystemNode, SystemStage,
-        };
-        use std::sync::{Condvar, Mutex};
-        struct Gate(Arc<(Mutex<bool>, Condvar)>);
-        impl Drop for Gate {
-            fn drop(&mut self) {
-                *self.0.0.lock().unwrap() = true;
-                self.0.1.notify_all();
-            }
-        }
-        struct HeldStep {
-            gate: Arc<(Mutex<bool>, Condvar)>,
-            entered: mpsc::Sender<()>,
-            left: Arc<std::sync::atomic::AtomicBool>,
-        }
-        impl ExecutableSystem for HeldStep {
-            fn step(&mut self, _: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
-                self.entered.send(()).map_err(|error| error.to_string())?;
-                let (released, _) = self
-                    .gate
-                    .1
-                    .wait_timeout_while(
-                        self.gate.0.lock().unwrap(),
-                        Duration::from_secs(12),
-                        |released| !*released,
-                    )
-                    .unwrap();
-                self.left.store(true, std::sync::atomic::Ordering::Release);
-                if !*released {
-                    return Err("deterministic UI gate was not released".into());
-                }
-                Ok(())
-            }
-        }
-        let (mut document, mut workbench, root) = g1_game_pane_fixture();
-        let gate = Gate(Arc::new((Mutex::new(false), Condvar::new())));
-        let (entered, started) = mpsc::channel();
-        let left = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let step_left = left.clone();
-        let mut systems = SystemRegistry::builtin();
-        let worker_gate = gate.0.clone();
-        systems
-            .register(
-                SystemDescriptor {
-                    id: "fixture.held".into(),
-                    state_schema: "fixture.held/1".into(),
-                    ports: vec![],
-                    components: vec![],
-                    requires: vec![],
-                },
-                move |_| {
-                    Ok(Box::new(HeldStep {
-                        gate: worker_gate.clone(),
-                        entered: entered.clone(),
-                        left: step_left.clone(),
-                    }))
-                },
-            )
-            .unwrap();
-        let mut game = document.game.as_ref().unwrap().clone();
-        game.execution = Default::default();
-        game.execution.stages.push(SystemStage {
-            name: "held".into(),
-            nodes: vec![SystemNode {
-                id: "held".into(),
-                module: "fixture.held".into(),
-                params: json!({}),
-                bindings: BTreeMap::new(),
-                after: vec![],
-            }],
-        });
-        workbench.host.as_mut().unwrap().session =
-            GameSession::new_with_registry(game, WorldKind::Ecs, systems).unwrap();
-        workbench.worker = Some(GameWorker::spawn(workbench.host.take().unwrap(), None));
-        let deadline = std::time::Instant::now() + Duration::from_secs(12);
-        while workbench.worker_snapshot.is_none() {
-            workbench.poll_worker();
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::yield_now();
-        }
-        workbench
-            .worker
-            .as_ref()
-            .unwrap()
-            .try_command(WorkerCommand::SetPlaying(true))
-            .unwrap();
-        started.recv_timeout(Duration::from_secs(12)).unwrap();
-        let context = egui::Context::default();
-        for _ in 0..8 {
-            workbench.tick(0.25, true).unwrap();
-            let mut playing = true;
-            let output = context.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        Vec2::new(640., 480.),
-                    )),
-                    ..Default::default()
-                },
-                |ui| {
-                    workbench.scene_ui(
-                        ui,
-                        &mut document,
-                        &root,
-                        None,
-                        WorldKind::Ecs,
-                        &mut playing,
-                    );
-                },
-            );
-            assert!(!output.shapes.is_empty());
-            output.drop_without_applying_deltas();
-            assert!(
-                !*gate.0.0.lock().unwrap(),
-                "UI returned only after the held step timed out"
-            );
-            assert!(
-                !left.load(std::sync::atomic::Ordering::Acquire),
-                "held step finished before UI callbacks"
-            );
-        }
-        workbench.stop();
-        drop(gate);
-    }
-
-    #[test]
     #[ignore = "addressed native repeated Play measurement, not a new latency threshold"]
     fn repeated_play_records_first_accepted_control_frame_and_ui_intervals() {
         module_engine_script::requires_offline_sdk!();
@@ -5186,7 +5057,7 @@ pub fn update(ctx: &mut ScriptContext) {
             std::process::id()
         ));
         let source = format!(
-            "// module-engine-state: {{\"schema\":\"async.ui\",\"initial\":{{\"ticks\":0}}}}\nfn update(ctx: &mut ScriptContext) {{ std::fs::write({:?}, b\"tick\").unwrap(); std::thread::sleep(std::time::Duration::from_millis(80)); ctx.state[\"ticks\"] = serde_json::json!(ctx.state[\"ticks\"].as_u64().unwrap()+1); }}",
+            "// module-engine-state: {{\"schema\":\"async.ui\",\"initial\":{{\"ticks\":0}}}}\nfn update(ctx: &mut ScriptContext) {{ std::fs::write({:?}, b\"tick\").unwrap(); ctx.state[\"ticks\"] = serde_json::json!(ctx.state[\"ticks\"].as_u64().unwrap()+1); }}",
             marker.to_string_lossy()
         );
         let mut document = native_test_document();
@@ -5195,13 +5066,108 @@ pub fn update(ctx: &mut ScriptContext) {
         let ctx = egui::Context::default();
         let mut workbench = GameWorkbench::default();
         workbench.set_background_game(true, Some(&ctx));
-        workbench
-            .ensure(&document, &root, Some(&root), kind)
+        // Hold the Host before its second Custom exchange, outside the real
+        // worker's unchanged 150 ms deadline. The first exchange proves IPC.
+        use std::sync::{Condvar, Mutex};
+        struct Gate(Arc<(Mutex<bool>, Condvar)>);
+        impl Gate {
+            fn release(&self) {
+                *self.0.0.lock().unwrap() = true;
+                self.0.1.notify_all();
+            }
+        }
+        impl Drop for Gate {
+            fn drop(&mut self) {
+                self.release();
+            }
+        }
+        struct HeldHostStep {
+            calls: usize,
+            gate: Arc<(Mutex<bool>, Condvar)>,
+            entered: mpsc::Sender<()>,
+        }
+        impl ExecutableSystem for HeldHostStep {
+            fn step(&mut self, _: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
+                self.calls += 1;
+                if self.calls == 2 {
+                    self.entered.send(()).map_err(|error| error.to_string())?;
+                    let (released, _) = self
+                        .gate
+                        .1
+                        .wait_timeout_while(
+                            self.gate.0.lock().unwrap(),
+                            Duration::from_secs(180),
+                            |released| !*released,
+                        )
+                        .unwrap();
+                    if !*released {
+                        return Err("UI fixture Host gate was not released".into());
+                    }
+                }
+                Ok(())
+            }
+        }
+        let gate = Gate(Arc::new((Mutex::new(false), Condvar::new())));
+        let (entered, held) = mpsc::channel();
+        let step_gate = gate.0.clone();
+        let mut composition = crate::host::composition_at(&root).unwrap();
+        composition
+            .systems
+            .register(
+                SystemDescriptor {
+                    id: "fixture.ui_hold".into(),
+                    state_schema: "fixture.ui_hold/1".into(),
+                    ports: vec![],
+                    components: vec![],
+                    requires: vec![],
+                },
+                move |_| {
+                    Ok(Box::new(HeldHostStep {
+                        calls: 0,
+                        gate: step_gate.clone(),
+                        entered: entered.clone(),
+                    }))
+                },
+            )
             .unwrap();
-        assert_eq!(
-            workbench.game_preparation.as_ref().unwrap().context.kind,
-            kind
-        );
+        document.game.as_mut().unwrap().execution.stages[0]
+            .nodes
+            .insert(
+                0,
+                SystemNode {
+                    id: "ui-hold".into(),
+                    module: "fixture.ui_hold".into(),
+                    params: json!({}),
+                    bindings: BTreeMap::new(),
+                    after: vec![],
+                },
+            );
+        composition
+            .capture_lock(
+                &document,
+                ProfileIdentity::from_payload("fixture.ui-hold", "1", &json!({})).unwrap(),
+                None,
+            )
+            .unwrap()
+            .apply_to(&mut document);
+        let host = GameHost::build(
+            document.clone(),
+            composition,
+            module_engine_host::HostOptions {
+                asset_root: root.clone(),
+                backend_root: Some(root.clone()),
+                compile_root: Some(root.clone()),
+                render: module_engine_host::RenderMode::Graph,
+                services: module_engine_host_services::HostServiceRegistry::new(),
+                script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
+                services_enabled: false,
+            },
+            None,
+        )
+        .unwrap();
+        workbench.game_document = Some(document.clone());
+        workbench.compile_root = Some(root.clone());
+        workbench.install_worker(host);
         let deadline = std::time::Instant::now() + Duration::from_secs(90);
         while workbench.game_snapshot().is_none() {
             workbench.poll_preparation(&document).unwrap();
@@ -5266,6 +5232,7 @@ pub fn update(ctx: &mut ScriptContext) {
             );
             std::thread::sleep(Duration::from_millis(1));
         }
+        held.recv_timeout(Duration::from_secs(15)).unwrap();
         let started = std::time::Instant::now();
         for _ in 0..8 {
             frame(&mut workbench, &mut document, true, "slow-tick UI latency");
@@ -5279,6 +5246,37 @@ pub fn update(ctx: &mut ScriptContext) {
         document.custom_sources.insert(id.into(), edited.clone());
         workbench.request_custom(id, &edited, &root);
         assert!(workbench.pending.is_some());
+        let compile_deadline = std::time::Instant::now() + Duration::from_secs(90);
+        while workbench.pending.is_some() {
+            frame(
+                &mut workbench,
+                &mut document,
+                true,
+                "compile while Host held",
+            );
+            assert!(
+                std::time::Instant::now() < compile_deadline,
+                "real compilation did not finish while Host held"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            workbench
+                .worker_requests
+                .values()
+                .any(|request| matches!(request, WorkerRequest::Custom(_))),
+            "compiled candidate must await publication by its Host"
+        );
+        assert!(
+            workbench
+                .game_snapshot()
+                .unwrap()
+                .custom
+                .iter()
+                .all(|instance| instance.source != edited)
+        );
+        assert!(workbench.custom_errors.is_empty());
+        gate.release();
         let apply_deadline = std::time::Instant::now() + Duration::from_secs(90);
         while !workbench
             .game_snapshot()
