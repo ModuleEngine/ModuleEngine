@@ -285,6 +285,7 @@ pub struct CustomSnapshot {
     pub source: String,
     pub state: Value,
     pub error: Option<String>,
+    pub worker_failure: Option<module_engine_script::ScriptError>,
 }
 #[derive(Clone, Debug)]
 pub struct RejectedCustomSnapshot {
@@ -1556,6 +1557,7 @@ impl Actor {
                             source_id: source_id.clone(),
                             source: active.source().into(),
                             state: state.clone().unwrap_or(Value::Null),
+                            worker_failure: active.last_failure().ok().flatten(),
                             error: state
                                 .err()
                                 .or_else(|| self.custom_errors.get(source_id).cloned()),
@@ -1572,6 +1574,7 @@ impl Actor {
                         source: String::new(),
                         state: Value::Null,
                         error: Some(error),
+                        worker_failure: None,
                     },
                 }
             })
