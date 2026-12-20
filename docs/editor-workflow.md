@@ -4,6 +4,16 @@
 
 [English](editor-workflow.md) | [Русский](ru/editor-workflow.md) | [Documentation](README.md)
 
+<a id="history-file-boundaries"></a>
+
+## History and File Boundaries
+
+Undo can replay a file transaction only when the history cursor has a previous snapshot. The oldest retained snapshot is a boundary, even when it originally came from a file transaction. Returning an unfinished edit to the same document does not create another Undo transition. Redo preserves the exact file bytes and authored payload.
+
+Every history insertion prunes unreachable file records, including an ordinary edit that replaces a Redo branch or evicts a snapshot. Before/after documents remain only while their transition is reachable; on-disk recovery journals are preserved. This does not change the 200-transition document history or introduce scene streaming.
+
+Moves emitted together for a group of Engine graph nodes update the document once, while other actions retain their order. A no-op position does not create an edit. Formatted JSON is refreshed when the Project File panel needs it; a pending JSON draft is never replaced by graph movement. A completed drag remains one Undo step.
+
 The top **File / Edit / Tools / Windows** bar brings together project, build, and layout commands. Beneath it remain **Project / Engine**, **Play / Pause**, **Stop**, **Save**, and the project name. Hovering over the name shows the path to the open JSON; **● unsaved** means authored data or a draft has not yet been saved. Changes to the Play copy of the scene do not count as authored edits.
 
 Menus and shortcuts invoke the same commands. This preserves identical project and Full / Team restriction checks regardless of how an action is started.
