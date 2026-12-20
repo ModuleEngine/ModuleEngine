@@ -14,6 +14,7 @@
     "documentation": "always"
   },
   "profiles": {
+    "first-custom-ui": {"steps": ["native-slow-ui"], "require_capabilities": true, "scope": "Real Workbench callbacks and Custom compilation/IPC/Apply with Host held outside the unchanged gameplay deadline; no OS input or new threshold."},
     "first-custom-control": {"steps": ["first-custom-control"], "require_capabilities": true, "scope": "Cold and five repeated Play requests through actual background workbench, first acknowledged control frame and UI callback intervals; no OS input/scanout or new latency threshold."},
     "first-custom-reuse": {"steps": ["native-reuse"], "require_capabilities": true, "scope": "Addressed Game/Scene/Stop/Game native reuse control with phase wall times; no new latency threshold."},
     "feature-subsets": {"steps": ["feature-subsets"], "require_all_steps": true, "scope": "Build and audit isolated Editor and Player native feature subsets. Checks the normal/build dependency graphs, runs Editor composition probes and checks neutral project authoring with authoring-min."},
