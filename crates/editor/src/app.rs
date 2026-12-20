@@ -127,6 +127,8 @@ pub struct Editor {
     json_draft: String,
     json_dirty: bool,
     json_revision: u64,
+    #[cfg(test)]
+    json_formats: usize,
     node_drafts: node_drafts::NodeDrafts,
     playing: bool,
     time: f64,
@@ -559,6 +561,8 @@ impl Editor {
             code_positions: BTreeMap::new(),
             json_dirty: false,
             json_revision: 0,
+            #[cfg(test)]
+            json_formats: 0,
             node_drafts: Default::default(),
             playing: true,
             time: 0.,
@@ -2686,6 +2690,10 @@ impl Editor {
         if !self.json_dirty && self.json_revision != self.document_revision {
             self.json_draft = serde_json::to_string_pretty(&self.document).unwrap_or_default();
             self.json_revision = self.document_revision;
+            #[cfg(test)]
+            {
+                self.json_formats += 1;
+            }
         }
     }
 
