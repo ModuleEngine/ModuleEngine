@@ -3370,13 +3370,72 @@ pub(crate) mod workflow_tests {
     }
 
     #[test]
+    fn first_history_group_motion_measurement() {
+        use crate::canvas::CanvasAction;
+        for payload in [8_192, 262_144] {
+            for count in [1, 20, 100] {
+                let (_fixture, mut editor) = Fixture::new(false);
+                editor
+                    .document
+                    .legacy_archive
+                    .insert("weight".into(), serde_json::json!("x".repeat(payload)));
+                let prototype = editor.document.root.nodes[0].clone();
+                editor.document.root.edges.clear();
+                editor.document.root.nodes = (0..count)
+                    .map(|index| {
+                        let mut node = prototype.clone();
+                        node.id = format!("motion-{index}");
+                        node
+                    })
+                    .collect();
+                editor.history =
+                    module_engine_project::SnapshotHistory::new(editor.document.clone(), 200);
+                let before = editor.document.clone();
+                let revision = editor.document_revision;
+                let mut elapsed = Vec::new();
+                for frame in 0..20 {
+                    let actions = (0..count)
+                        .map(|index| {
+                            CanvasAction::Move(
+                                format!("motion-{index}"),
+                                [frame as f32 + 1., index as f32],
+                            )
+                        })
+                        .collect();
+                    let started = Instant::now();
+                    editor.engine_actions(actions);
+                    elapsed.push(started.elapsed().as_secs_f64() * 1000.);
+                }
+                elapsed.sort_by(f64::total_cmp);
+                println!(
+                    "FIRST_HISTORY_MOTION {}",
+                    serde_json::json!({"payload":payload,"nodes":count,"frames":20,"notifications":editor.document_revision-revision,"p95_ms":elapsed[18],"max_ms":elapsed[19],"serialized_document_bytes":serde_json::to_vec(&editor.document).unwrap().len()})
+                );
+                editor.flush_history();
+                assert_eq!(editor.history.entries().len(), 2);
+                let after = editor.document.clone();
+                assert_eq!(editor.history.undo().unwrap(), before);
+                assert_eq!(editor.history.redo().unwrap(), after);
+            }
+        }
+    }
+
+    #[test]
     fn first_history_file_boundary_never_replays_without_cursor_transition() {
         let (fixture, mut editor, id, _) = preservation_asset_fixture(
-            serde_json::json!({"unknown": [null, {"x": 7}]}), b"exact\0author\xffbytes");
+            serde_json::json!({"unknown": [null, {"x": 7}]}),
+            b"exact\0author\xffbytes",
+        );
         editor.history = module_engine_project::SnapshotHistory::new(editor.document.clone(), 1);
         let ctx = egui::Context::default();
         for name in ["one.bin", "two.bin"] {
-            editor.request_asset_action(BrowserAction::Rename { id: id.clone(), name: name.into() }, &ctx);
+            editor.request_asset_action(
+                BrowserAction::Rename {
+                    id: id.clone(),
+                    name: name.into(),
+                },
+                &ctx,
+            );
             complete_asset_job(&mut editor, &ctx);
         }
         editor.undo();
@@ -3391,7 +3450,10 @@ pub(crate) mod workflow_tests {
         assert_eq!(editor.document_revision, revision + 1);
         assert!(editor.history.can_redo());
         editor.redo();
-        assert_eq!(fs::read(fixture.root.join("assets/two.bin")).unwrap(), b"exact\0author\xffbytes");
+        assert_eq!(
+            fs::read(fixture.root.join("assets/two.bin")).unwrap(),
+            b"exact\0author\xffbytes"
+        );
         editor.undo();
         assert_eq!(editor.document, document);
         assert_eq!(fixture_files(&fixture.root), files);
@@ -3399,17 +3461,30 @@ pub(crate) mod workflow_tests {
 
     #[test]
     fn first_history_prunes_file_documents_on_plain_branch_and_eviction() {
-        let (fixture, mut editor, id, _) = preservation_asset_fixture(serde_json::json!({"opaque":null}), b"bytes");
+        let (fixture, mut editor, id, _) =
+            preservation_asset_fixture(serde_json::json!({"opaque":null}), b"bytes");
         editor.history = module_engine_project::SnapshotHistory::new(editor.document.clone(), 1);
         let ctx = egui::Context::default();
-        editor.request_asset_action(BrowserAction::Rename { id, name: "renamed.bin".into() }, &ctx);
+        editor.request_asset_action(
+            BrowserAction::Rename {
+                id,
+                name: "renamed.bin".into(),
+            },
+            &ctx,
+        );
         complete_asset_job(&mut editor, &ctx);
         assert_eq!(editor.workflow.asset_history.len(), 1);
         editor.undo();
         edit_name(&mut editor);
         editor.flush_history();
-        assert!(editor.workflow.asset_history.is_empty(), "plain branch retained unreachable documents");
-        assert_eq!(fs::read(fixture.root.join("assets/original.bin")).unwrap(), b"bytes");
+        assert!(
+            editor.workflow.asset_history.is_empty(),
+            "plain branch retained unreachable documents"
+        );
+        assert_eq!(
+            fs::read(fixture.root.join("assets/original.bin")).unwrap(),
+            b"bytes"
+        );
     }
 
     #[test]
