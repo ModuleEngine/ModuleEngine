@@ -492,6 +492,7 @@ impl Editor {
                             }
                             self.flush_history();
                             self.history.record("Restore version", &entry.document);
+                            self.prune_asset_history();
                             self.restore_document(entry.document.clone());
                         }
                     });

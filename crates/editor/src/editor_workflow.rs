@@ -984,8 +984,26 @@ impl Editor {
             job.material_apply = material_apply;
         }
     }
+    /// The first snapshot is a boundary, not a reachable file transition.
+    /// Only IDs are inspected; pruning never traverses retained documents.
+    pub(super) fn prune_asset_history(&mut self) {
+        let retained: std::collections::BTreeSet<_> = self
+            .history
+            .entries()
+            .iter()
+            .skip(1)
+            .map(|entry| entry.id)
+            .collect();
+        self.workflow
+            .asset_history
+            .retain(|id, _| retained.contains(id));
+    }
+
     /// Returns true when a filesystem boundary was handled (including rejection).
     pub(super) fn asset_history_replay(&mut self, forward: bool) -> bool {
+        if !forward && !self.history.can_undo() {
+            return false;
+        }
         let id = if forward {
             self.history.redo_id()
         } else {
@@ -1262,11 +1280,7 @@ impl Editor {
                             let entry =
                                 self.history.record_transaction(&label, &operation.document);
                             self.workflow.asset_history.insert(entry, operation.record);
-                            let retained: std::collections::BTreeSet<_> =
-                                self.history.entries().iter().map(|e| e.id).collect();
-                            self.workflow
-                                .asset_history
-                                .retain(|id, _| retained.contains(id));
+                            self.prune_asset_history();
                             self.workflow.saved = self.document.clone();
                             self.dirty = false;
                             self.assets.invalidate();
@@ -1428,6 +1442,7 @@ impl Editor {
                     Ok(candidate) => {
                         self.history
                             .record("Publish Engine profile and exact contracts", &candidate);
+                        self.prune_asset_history();
                         self.document = candidate;
                         self.authoring_intent = true;
                         self.changed(true);
@@ -3418,6 +3433,138 @@ pub(crate) mod workflow_tests {
                 assert_eq!(editor.history.redo().unwrap(), after);
             }
         }
+    }
+
+    #[cfg(windows)]
+    fn first_history_working_set() -> usize {
+        #[repr(C)]
+        struct Counters {
+            cb: u32,
+            faults: u32,
+            values: [usize; 8],
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        }
+        #[link(name = "psapi")]
+        unsafe extern "system" {
+            fn GetProcessMemoryInfo(
+                handle: *mut std::ffi::c_void,
+                counters: *mut Counters,
+                size: u32,
+            ) -> i32;
+        }
+        let mut counters = Counters {
+            cb: std::mem::size_of::<Counters>() as u32,
+            faults: 0,
+            values: [0; 8],
+        };
+        // The pseudohandle remains owned by the OS; the buffer covers the declared C layout.
+        assert_ne!(
+            unsafe {
+                GetProcessMemoryInfo(
+                    GetCurrentProcess(),
+                    &mut counters,
+                    std::mem::size_of::<Counters>() as u32,
+                )
+            },
+            0
+        );
+        counters.values[1]
+    }
+
+    #[test]
+    fn first_history_eviction_releases_file_documents_and_reports_working_set() {
+        let (_fixture, mut editor, id, _) = preservation_asset_fixture(
+            serde_json::json!({"payload":"x".repeat(1_048_576)}),
+            b"exact",
+        );
+        editor.history = module_engine_project::SnapshotHistory::new(editor.document.clone(), 1);
+        let ctx = egui::Context::default();
+        editor.request_asset_action(
+            BrowserAction::Rename {
+                id,
+                name: "renamed.bin".into(),
+            },
+            &ctx,
+        );
+        complete_asset_job(&mut editor, &ctx);
+        let retained_before: usize = editor
+            .workflow
+            .asset_history
+            .values()
+            .map(|record| {
+                serde_json::to_vec(&record.before).unwrap().len()
+                    + serde_json::to_vec(&record.after).unwrap().len()
+            })
+            .sum();
+        #[cfg(windows)]
+        let working_set_before = first_history_working_set();
+        for index in 0..3 {
+            editor.document.name = format!("ordinary edit {index}");
+            editor.changed(false);
+            editor.flush_history();
+        }
+        assert!(editor.workflow.asset_history.is_empty());
+        assert_eq!(editor.history.entries().len(), 2);
+        #[cfg(not(windows))]
+        println!("FIRST_HISTORY_MEMORY serialized_file_documents_before={retained_before} after=0");
+        #[cfg(windows)]
+        println!(
+            "FIRST_HISTORY_MEMORY {}",
+            serde_json::json!({"file_document_serialized_bytes_before":retained_before,"file_document_serialized_bytes_after":0,"process_working_set_before":working_set_before,"process_working_set_after":first_history_working_set(),"note":"working set includes allocator and unrelated Editor state; serialized bytes are not heap bytes"})
+        );
+    }
+
+    #[test]
+    fn first_history_group_batch_preserves_noops_order_and_pending_json() {
+        use crate::canvas::CanvasAction;
+        let (_fixture, mut editor) = Fixture::new(false);
+        let ids: Vec<_> = editor
+            .document
+            .root
+            .nodes
+            .iter()
+            .take(3)
+            .map(|node| node.id.clone())
+            .collect();
+        let revision = editor.document_revision;
+        let old_json = editor.json_draft.clone();
+        let actions = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| CanvasAction::Move(id.clone(), [100. + i as f32, 250.]))
+            .collect();
+        editor.engine_actions(actions);
+        assert_eq!(editor.document_revision, revision + 1);
+        assert_eq!(
+            editor.json_draft, old_json,
+            "hidden JSON must not be formatted per move"
+        );
+        editor.refresh_json_draft();
+        assert_eq!(
+            serde_json::from_str::<GraphDocument>(&editor.json_draft).unwrap(),
+            editor.document
+        );
+        let revision = editor.document_revision;
+        editor.engine_actions(
+            ids.iter()
+                .enumerate()
+                .map(|(i, id)| CanvasAction::Move(id.clone(), [100. + i as f32, 250.]))
+                .collect(),
+        );
+        assert_eq!(
+            editor.document_revision, revision,
+            "no-op positions must not dirty the document"
+        );
+        editor.json_draft = "{ unfinished author input".into();
+        editor.json_dirty = true;
+        let document = editor.document.clone();
+        editor.engine_actions(vec![CanvasAction::Move(ids[0].clone(), [999., 999.])]);
+        editor.refresh_json_draft();
+        assert_eq!(editor.document, document);
+        assert_eq!(editor.json_draft, "{ unfinished author input");
     }
 
     #[test]

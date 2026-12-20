@@ -687,6 +687,7 @@ impl Editor {
         }
         self.history.record("Before module tool", &before);
         self.history.record(&label, &self.document);
+        self.prune_asset_history();
         self.history_dirty = false;
         self.status = label;
         Ok(true)
