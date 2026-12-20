@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+[package]
+name = "module-engine-rust-p2"
+version = "0.0.0"
+edition = "2024"
+publish = false
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
+parry3d = { version = "0.31.1", default-features = false, features = ["required-features", "std", "alloc", "enhanced-determinism"] }
+[profile.release]
+codegen-units = 1
+debug = false
+incremental = false
+[[bin]]
+name = "rust-p2"
+path = "main.rs"
+[lib]
+path = "lib.rs"

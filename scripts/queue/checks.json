@@ -1,4 +1,22 @@
 {
+  "rust-p2-series": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 7200,
+    "steps": [["python", "-B", "scripts/rust_prototypes/p2_series_all.py", "{artifacts}/p2"]]
+  },
+  "rust-p2-smoke": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "steps": [["python", "-B", "scripts/rust_prototypes/p2_run.py", "{artifacts}/p2", "smoke"]]
+  },
+  "rust-p2-pilot": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 900,
+    "steps": [["python", "-B", "scripts/rust_prototypes/p2_run.py", "{artifacts}/p2", "pilot"]]
+  },
   "rust-prototype-routes": {
     "group": "gpu",
     "timeout_seconds": 5400,
