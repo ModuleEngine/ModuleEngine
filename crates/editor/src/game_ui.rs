@@ -4763,11 +4763,16 @@ pub fn update(ctx: &mut ScriptContext) {
                 .collect::<BTreeSet<_>>()
         };
         eprintln!("native-reuse phase: Game");
+        let phase_started = std::time::Instant::now();
         let original_environment = std::env::vars_os().collect::<BTreeMap<_, _>>();
         workbench
             .ensure(&document, &root, Some(&root), WorldKind::Ecs)
             .unwrap();
         let game_programs = workbench.program_store_stats();
+        eprintln!(
+            "native-reuse wall: Game {} us",
+            phase_started.elapsed().as_micros()
+        );
         let game_environment = std::env::vars_os().collect::<BTreeMap<_, _>>();
         let old_slot = workbench.host.as_ref().unwrap().slots["game-controller"].clone();
         for _ in 0..4 {
@@ -4783,9 +4788,14 @@ pub fn update(ctx: &mut ScriptContext) {
             changed_environment_keys(&original_environment, &game_environment),
             changed_environment_keys(&game_environment, &before_scene),
         );
+        let phase_started = std::time::Instant::now();
         workbench
             .ensure_preview(&document, &root, Some(&root), WorldKind::Ecs)
             .unwrap();
+        eprintln!(
+            "native-reuse wall: Scene {} us",
+            phase_started.elapsed().as_micros()
+        );
         let scene_programs = workbench.program_store_stats();
         let scene_environment = std::env::vars_os().collect::<BTreeMap<_, _>>();
         let preview_slot =
@@ -4804,9 +4814,14 @@ pub fn update(ctx: &mut ScriptContext) {
         let stopped_environment = std::env::vars_os().collect::<BTreeMap<_, _>>();
         assert!(scene_environment == stopped_environment);
         eprintln!("native-reuse phase: Game after Stop");
+        let phase_started = std::time::Instant::now();
         workbench
             .ensure(&document, &root, Some(&root), WorldKind::Ecs)
             .unwrap();
+        eprintln!(
+            "native-reuse wall: Game after Stop {} us",
+            phase_started.elapsed().as_micros()
+        );
         let new_slot = workbench.host.as_ref().unwrap().slots["game-controller"].clone();
         assert!(!Arc::ptr_eq(&old_slot, &new_slot));
         assert!(!Arc::ptr_eq(&preview_slot, &new_slot));

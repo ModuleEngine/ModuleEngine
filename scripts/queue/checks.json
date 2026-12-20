@@ -1,4 +1,11 @@
 {
+  "first-custom-reuse": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "first-custom-reuse", "--output-root", "outputs/verification"]]
+  },
   "first-custom-contracts": {
     "group": "gpu",
     "render": "offscreen",
