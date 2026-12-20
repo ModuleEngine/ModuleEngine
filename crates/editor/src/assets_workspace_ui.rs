@@ -1756,6 +1756,10 @@ mod tests {
             "index adoption does not discard redo"
         );
         assert_eq!(editor.history.entries().len(), 2);
+        let context = egui::Context::default();
+        context
+            .run_ui(egui::RawInput::default(), |ui| editor.file_panel(ui))
+            .drop_without_applying_deltas();
         let json: GraphDocument = serde_json::from_str(&editor.json_draft).unwrap();
         assert_eq!(json.asset_manifest, metadata);
         editor.redo();

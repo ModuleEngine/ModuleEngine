@@ -3518,6 +3518,107 @@ pub(crate) mod workflow_tests {
     }
 
     #[test]
+    fn first_history_raw_group_gesture_release_and_json_visibility() {
+        for count in [1, 20, 100] {
+            for visible in [false, true] {
+                let (_fixture, mut editor) = Fixture::new(false);
+                let prototype = editor.document.root.nodes[0].clone();
+                editor.document.root.edges.clear();
+                editor.document.root.nodes = (0..count)
+                    .map(|i| {
+                        let mut n = prototype.clone();
+                        n.id = format!("gesture-{i}");
+                        n.position = [60., 60. + i as f32 * 160.];
+                        n
+                    })
+                    .collect();
+                editor.history =
+                    module_engine_project::SnapshotHistory::new(editor.document.clone(), 200);
+                let before = editor.document.clone();
+                let ctx = egui::Context::default();
+                let frame = |editor: &mut Editor, events| {
+                    ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(1200., 720.),
+                            )),
+                            events,
+                            ..Default::default()
+                        },
+                        |ui| editor.graph_panel(ui),
+                    )
+                    .drop_without_applying_deltas();
+                    if visible {
+                        editor.refresh_json_draft();
+                    }
+                };
+                frame(&mut editor, vec![]);
+                editor.graph_canvas.selected_nodes = editor
+                    .document
+                    .root
+                    .nodes
+                    .iter()
+                    .map(|n| n.id.clone())
+                    .collect();
+                let start = editor.graph_canvas.layout.headers["gesture-0"].center();
+                frame(&mut editor, vec![egui::Event::PointerMoved(start)]);
+                frame(
+                    &mut editor,
+                    vec![egui::Event::PointerButton {
+                        pos: start,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Default::default(),
+                    }],
+                );
+                let formats = editor.json_formats;
+                let mut times = Vec::new();
+                for i in 1..=20 {
+                    let began = Instant::now();
+                    frame(
+                        &mut editor,
+                        vec![egui::Event::PointerMoved(
+                            start + egui::vec2(i as f32 * 2., i as f32),
+                        )],
+                    );
+                    times.push(began.elapsed().as_secs_f64() * 1000.);
+                }
+                frame(
+                    &mut editor,
+                    vec![egui::Event::PointerButton {
+                        pos: start + egui::vec2(40., 20.),
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: Default::default(),
+                    }],
+                );
+                editor.flush_history();
+                let after = editor.document.clone();
+                assert_ne!(after, before);
+                assert!(
+                    after
+                        .root
+                        .nodes
+                        .iter()
+                        .zip(&before.root.nodes)
+                        .all(|(a, b)| a.position != b.position)
+                );
+                assert_eq!(editor.history.entries().len(), 2);
+                editor.undo();
+                assert_eq!(editor.document, before);
+                editor.redo();
+                assert_eq!(editor.document, after);
+                times.sort_by(f64::total_cmp);
+                println!(
+                    "FIRST_HISTORY_RAW_GESTURE {}",
+                    serde_json::json!({"nodes":count,"json_visible":visible,"actual_json_formats":editor.json_formats-formats,"p95_ms":times[18],"max_ms":times[19],"scope":"egui raw pointer gesture, not native input latency"})
+                );
+            }
+        }
+    }
+
+    #[test]
     fn first_history_group_batch_preserves_noops_order_and_pending_json() {
         use crate::canvas::CanvasAction;
         let (_fixture, mut editor) = Fixture::new(false);

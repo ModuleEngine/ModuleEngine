@@ -22,6 +22,52 @@ pub(super) enum SceneCommand {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn first_history_hierarchy_branch_releases_file_redo() {
+        use crate::assets_ui::BrowserAction;
+        use module_engine_project::AssetWorkspace;
+        let (fixture, mut editor) = Fixture::new(true);
+        std::fs::create_dir_all(fixture.root.join("assets")).unwrap();
+        std::fs::write(
+            fixture.root.join("assets/history-note.bin"),
+            b"exact\0bytes",
+        )
+        .unwrap();
+        let infos = AssetWorkspace::new(&fixture.root, Vec::<String>::new())
+            .unwrap()
+            .synchronize(&mut editor.document)
+            .unwrap();
+        let id = infos
+            .iter()
+            .find(|asset| asset.path == "assets/history-note.bin")
+            .unwrap()
+            .id
+            .clone();
+        assert!(editor.save_workflow());
+        let ctx = egui::Context::default();
+        editor.request_asset_action(
+            BrowserAction::Rename {
+                id,
+                name: "renamed-note.bin".into(),
+            },
+            &ctx,
+        );
+        complete_asset_job(&mut editor, &ctx);
+        editor.undo();
+        assert!(editor.history.can_redo());
+        let mut candidate = editor.document.clone();
+        candidate.name.push_str(" hierarchy branch");
+        editor
+            .commit_hierarchy_document(candidate, "Hierarchy edit")
+            .unwrap();
+        assert!(!editor.workflow.has_asset_history());
+        assert!(!editor.history.can_redo());
+        assert_eq!(
+            std::fs::read(fixture.root.join("assets/history-note.bin")).unwrap(),
+            b"exact\0bytes"
+        );
+    }
+
     use super::super::editor_workflow::workflow_tests::{Fixture, complete_asset_job};
     use super::*;
     fn frame(editor: &mut Editor, ctx: &egui::Context, events: Vec<egui::Event>) {
@@ -286,6 +332,7 @@ impl Editor {
         if before != self.document {
             self.history.record("Project change", &before);
             self.history.record(label, &self.document);
+            self.prune_asset_history();
             self.history_dirty = false;
         }
         Ok(())
