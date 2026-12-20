@@ -385,7 +385,7 @@
     "crates/runtime-script/src/freshness.rs": "7fca37c84e72d43bada00289276955b6b1e21d61910999ffc5c66b1c998511c3",
     "crates/runtime-script/src/freshness/audited_dependencies.rs": "fd9096a22d615fec60f02a662c0ef4c18e3704ecbc7c08ee534d7174ae428dd3",
     "crates/runtime-script/src/jobs.rs": "14148daaa2b9afd6ead4b625807bc00f50b4a70cacea479b1beb2db13d3b2f5b",
-    "crates/runtime-script/src/lib.rs": "cce4029cbf87c8c80b4c76ef64b6e499da9fe28f34a88158986a428d7f6b0ec9",
+    "crates/runtime-script/src/lib.rs": "888337eaf40e785b4b164a65df0e2165f204a00c289bd7e3b0c0f78b3e538f32",
     "crates/runtime-script/src/native_tools.rs": "36a6284b7465be4e584cff1beafce6a67aeb1b98549ba56afb5c8f9616da387b",
     "crates/runtime-script/src/p0_observation.rs": "06c976fe1e841f86aee82c694fe21d452e04be08e91ca97228a48dc6a5db94ff",
     "crates/runtime-script/src/persistent.rs": "3ddfbf692da0fe143aa712ae87b96395e74f41c91d8d66fca4db0bbc176fdf0c",
