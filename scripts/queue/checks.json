@@ -4,11 +4,11 @@
     "render": "offscreen",
     "timeout_seconds": 10800,
     "steps": [
-      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-editor", "--bin", "module-engine-editor", "first_history_", "--", "--nocapture", "--test-threads=1"],
-      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-editor", "--bin", "module-engine-editor", "composition_edit::tests", "--", "--nocapture", "--test-threads=1"],
-      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-editor", "--bin", "module-engine-editor", "scene_workspace::tests", "--", "--nocapture", "--test-threads=1"],
-      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-editor", "--bin", "module-engine-editor", "preservation_", "--", "--nocapture", "--test-threads=1"],
-      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-editor", "--bin", "module-engine-editor", "first_index_keeps_redo", "--", "--nocapture", "--test-threads=1"]
+      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-editor", "--features", "history-probe", "--bin", "module-engine-editor", "first_history_", "--", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-editor", "--features", "history-probe", "--bin", "module-engine-editor", "composition_edit::tests", "--", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-editor", "--features", "history-probe", "--bin", "module-engine-editor", "scene_workspace::tests", "--", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-editor", "--features", "history-probe", "--bin", "module-engine-editor", "preservation_", "--", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "-p", "module-engine-editor", "--features", "history-probe", "--bin", "module-engine-editor", "first_index_keeps_redo", "--", "--nocapture", "--test-threads=1"]
     ]
   },
   "first-history-contracts": {
