@@ -10,7 +10,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
@@ -93,6 +93,8 @@ pub fn install_persistence_at(
 struct PersistenceService {
     config: PersistenceConfig,
     path: PathBuf,
+    _lease: Arc<SlotLease>,
+    source: SaveRevision,
     data: Option<Value>,
     retired: Arc<AtomicBool>,
     enabled: bool,
@@ -142,10 +144,20 @@ impl PersistenceService {
         let path = root
             .join(format!("ns-{}", hex(config.namespace.as_bytes())))
             .join(format!("slot-{}.json", hex(config.slot.as_bytes())));
+        let lease = acquire_slot(&path, &config)?;
+        let path = lease.path.clone();
         let _guard = publication_lock()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (data, write_blocked, last_error, error_kind) = match read_envelope(&path, &config) {
+        let observed = observe_save(&path);
+        let (source, loaded) = match observed {
+            Ok(source) => {
+                let loaded = decode_envelope(&path, &source, &config);
+                (source, loaded)
+            }
+            Err(error) => (SaveRevision::Unavailable, Err(error)),
+        };
+        let (data, write_blocked, last_error, error_kind) = match loaded {
             Ok(data) => (data, false, None, None),
             Err(error) if config.invalid_save == InvalidSavePolicy::ReadOnly => {
                 let kind = error.kind();
@@ -156,6 +168,8 @@ impl PersistenceService {
         Ok(Self {
             config,
             path,
+            _lease: lease,
+            source,
             data,
             retired,
             enabled: true,
@@ -188,21 +202,31 @@ impl PersistenceService {
                 "Persistence writes are blocked until a confirmed reset".into()
             }));
         }
-        // Recheck the published identity/version every time: an external corrupt
-        // or future-version save must not be overwritten by an older live host.
-        let current = match read_envelope(&self.path, &self.config) {
-            Ok(current) => current,
+        // Multiple instances in this process share the OS lease. Compare the
+        // exact observed source under the publication mutex, including absence.
+        let observed = match observe_save(&self.path) {
+            Ok(observed) => observed,
             Err(error) => {
                 let kind = error.kind();
                 self.write_blocked = self.config.invalid_save == InvalidSavePolicy::ReadOnly;
                 return Err(self.latch(kind, error.message));
             }
         };
-        if current.as_ref() == Some(data) {
-            self.data = current;
+        if self.source != observed || matches!(self.source, SaveRevision::Unavailable) {
+            // Preserve the existing invalid-format/IO diagnostics. Exact bytes
+            // already validated by this owner need no repeated JSON decode.
+            if let Err(error) = decode_envelope(&self.path, &observed, &self.config) {
+                let kind = error.kind();
+                self.write_blocked = self.config.invalid_save == InvalidSavePolicy::ReadOnly;
+                return Err(self.latch(kind, error.message));
+            }
+            self.require_source(&observed)?;
+        }
+        if self.data.as_ref() == Some(data) {
             self.clear_error();
             return Ok(());
         }
+        drop(observed);
         let result = (|| {
             let envelope = Envelope {
                 format_version: FORMAT_VERSION,
@@ -215,16 +239,21 @@ impl PersistenceService {
             if bytes.len() > MAX_SAVE_BYTES {
                 return Err(format!("Persistence save exceeds {MAX_SAVE_BYTES} bytes"));
             }
-            publish_atomic(&self.path, &bytes, &self.retired, publish)
+            if publish_atomic(&self.path, &bytes, &self.retired, publish)? {
+                Ok(Some(bytes))
+            } else {
+                Ok(None)
+            }
         })();
         match result {
-            Ok(true) => {
+            Ok(Some(bytes)) => {
+                self.source = SaveRevision::Bytes(bytes);
                 self.data = Some(data.clone());
                 self.writes = self.writes.saturating_add(1);
                 self.clear_error();
                 Ok(())
             }
-            Ok(false) => Ok(()),
+            Ok(None) => Ok(()),
             Err(error) => Err(self.latch("write", error)),
         }
     }
@@ -237,6 +266,15 @@ impl PersistenceService {
         self.last_error = None;
         self.error_kind = None;
     }
+    fn require_source(&mut self, observed: &SaveRevision) -> Result<(), String> {
+        if matches!(self.source, SaveRevision::Unavailable) || &self.source != observed {
+            return Err(self.latch("stale_save", format!(
+                "Persistence slot '{}' changed since this owner loaded or published it; previous save preserved. Reopen the profile before writing or resetting it",
+                self.config.slot
+            )));
+        }
+        Ok(())
+    }
     fn reset_save_with(
         &mut self,
         quarantine: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
@@ -244,6 +282,12 @@ impl PersistenceService {
         let _guard = publication_lock()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.retired.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let observed =
+            observe_save(&self.path).map_err(|error| self.latch("reset", error.message))?;
+        self.require_source(&observed)?;
         match quarantine_existing(&self.path, &self.retired, quarantine) {
             Ok(QuarantineResult::Retired) => Ok(()),
             Ok(QuarantineResult::Complete(recovery)) => {
@@ -251,6 +295,7 @@ impl PersistenceService {
                     self.recovery_file = recovery;
                 }
                 self.data = None;
+                self.source = SaveRevision::Absent;
                 self.write_blocked = false;
                 self.resets = self.resets.saturating_add(1);
                 self.clear_error();
@@ -347,6 +392,98 @@ fn publication_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
 }
+
+struct SlotLease {
+    path: PathBuf,
+    _file: fs::File,
+}
+
+fn acquire_slot(path: &Path, config: &PersistenceConfig) -> Result<Arc<SlotLease>, String> {
+    let parent = path
+        .parent()
+        .ok_or("Persistence slot has no parent directory")?;
+    fs::create_dir_all(parent)
+        .map_err(|error| format!("Cannot create persistence directory: {error}"))?;
+    // Resolve parent aliases before using the per-process registry. The on-disk
+    // file lock still arbitrates separate processes and other path spellings.
+    let key = parent
+        .canonicalize()
+        .map_err(|error| format!("Cannot resolve persistence slot directory: {error}"))?
+        .join(
+            path.file_name()
+                .ok_or("Persistence slot has no file name")?,
+        );
+    static LEASES: OnceLock<Mutex<BTreeMap<PathBuf, Weak<SlotLease>>>> = OnceLock::new();
+    let mut leases = LEASES
+        .get_or_init(|| Mutex::new(BTreeMap::new()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    leases.retain(|_, lease| lease.strong_count() != 0);
+    if let Some(lease) = leases.get(&key).and_then(Weak::upgrade) {
+        return Ok(lease);
+    }
+    // Never remove/replace this sidecar: its inode/handle, not a PID or marker
+    // contents, owns the lock. Save publication and quarantine use another file.
+    let lock_path = key.with_extension("json.lock");
+    match fs::symlink_metadata(&lock_path) {
+        Ok(metadata) if !metadata.file_type().is_file() => {
+            return Err(format!(
+                "Persistence lock '{}' is not a regular file; original preserved",
+                lock_path.display()
+            ));
+        }
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!(
+                "Cannot inspect persistence lock '{}': {error}",
+                lock_path.display()
+            ));
+        }
+        _ => {}
+    }
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_READ | FILE_SHARE_WRITE, without FILE_SHARE_DELETE. A live
+        // Windows owner cannot have its lock marker unlinked underneath it.
+        options.share_mode(0x1 | 0x2);
+    }
+    let file = options.open(&lock_path).map_err(|error| {
+        format!(
+            "Cannot open persistence slot '{}' in namespace '{}' for exclusive ownership: {error}",
+            config.slot, config.namespace
+        )
+    })?;
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => {
+            return Err(format!(
+                "Persistence slot '{}' in namespace '{}' is already owned by an active writer; close that session and retry. Previous save preserved",
+                config.slot, config.namespace
+            ));
+        }
+        Err(fs::TryLockError::Error(error)) => {
+            return Err(format!(
+                "Cannot lock persistence slot '{}' in namespace '{}': {error}; previous save preserved",
+                config.slot, config.namespace
+            ));
+        }
+    }
+    let lease = Arc::new(SlotLease {
+        path: key.clone(),
+        _file: file,
+    });
+    leases.insert(key, Arc::downgrade(&lease));
+    Ok(lease)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SaveRevision {
+    Absent,
+    Bytes(Vec<u8>),
+    Unavailable,
+}
 #[derive(Debug)]
 struct ReadError {
     message: String,
@@ -357,10 +494,12 @@ impl ReadError {
         if self.io { "io" } else { "invalid_save" }
     }
 }
-fn read_envelope(path: &Path, config: &PersistenceConfig) -> Result<Option<Value>, ReadError> {
+fn observe_save(path: &Path) -> Result<SaveRevision, ReadError> {
     let file = match fs::File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(SaveRevision::Absent);
+        }
         Err(error) => {
             return Err(ReadError {
                 message: format!("Cannot read persistence save '{}': {error}", path.display()),
@@ -381,7 +520,24 @@ fn read_envelope(path: &Path, config: &PersistenceConfig) -> Result<Option<Value
             io: false,
         });
     }
-    let envelope: Envelope = serde_json::from_slice(&bytes).map_err(|error| ReadError {
+    Ok(SaveRevision::Bytes(bytes))
+}
+fn decode_envelope(
+    path: &Path,
+    source: &SaveRevision,
+    config: &PersistenceConfig,
+) -> Result<Option<Value>, ReadError> {
+    let bytes = match source {
+        SaveRevision::Absent => return Ok(None),
+        SaveRevision::Bytes(bytes) => bytes,
+        SaveRevision::Unavailable => {
+            return Err(ReadError {
+                message: "Persistence source revision is unavailable; reopen the profile".into(),
+                io: true,
+            });
+        }
+    };
+    let envelope: Envelope = serde_json::from_slice(bytes).map_err(|error| ReadError {
         message: format!(
             "Invalid persistence save '{}': {error}; original preserved",
             path.display()
@@ -578,6 +734,7 @@ mod tests {
             service(&root, "profile").initial_module_data()["fixture.resume/1"],
             json!({"new":2})
         );
+        drop(saved);
         cleanup(&root);
     }
     fn confirmed_reset() -> GameEvent {
@@ -636,6 +793,8 @@ mod tests {
             service(&root, "profile").initial_module_data()["fixture.resume/1"],
             json!({"fresh":2})
         );
+        drop(recover);
+        drop(original);
         cleanup(&root);
     }
     #[test]
@@ -661,6 +820,7 @@ mod tests {
             assert_eq!(recover.diagnostics()["error_kind"], json!("invalid_save"));
             assert_eq!(fs::read(&original.path).unwrap(), bytes);
         }
+        drop(original);
         cleanup(&root);
     }
     #[test]
@@ -685,6 +845,8 @@ mod tests {
             fs::read(original.path.join("unrelated.txt")).unwrap(),
             b"preserve"
         );
+        drop(recover);
+        drop(original);
         cleanup(&root);
     }
     #[test]
@@ -721,6 +883,8 @@ mod tests {
             service(&root, "profile").initial_module_data()["fixture.resume/1"],
             json!({"source_owned_default":true})
         );
+        drop(recover);
+        drop(original);
         cleanup(&root);
     }
     #[test]
@@ -741,10 +905,7 @@ mod tests {
         assert!(saved.write_blocked);
         assert_eq!(saved.diagnostics()["error_kind"], json!("reset"));
         assert_eq!(fs::read(&saved.path).unwrap(), bytes);
-        assert_eq!(
-            fs::read_dir(saved.path.parent().unwrap()).unwrap().count(),
-            1
-        );
+        assert_eq!(publication_entries(saved.path.parent().unwrap()), 1);
         saved.consume(&[]).unwrap();
         saved.reset().unwrap();
         assert_eq!(saved.last_error.as_deref(), Some(error.as_str()));
@@ -759,6 +920,7 @@ mod tests {
             bytes
         );
         assert!(!saved.path.exists());
+        drop(saved);
         cleanup(&root);
     }
     #[test]
@@ -787,6 +949,7 @@ mod tests {
             service(&root, "profile").initial_module_data()["fixture.resume/1"],
             json!({"new":2})
         );
+        drop(saved);
         cleanup(&root);
     }
     #[test]
@@ -810,12 +973,43 @@ mod tests {
         assert_eq!(recover.last_error, error);
         assert!(recover.write_blocked);
         assert_eq!(fs::read(&original.path).unwrap(), b"corrupt");
-        assert_eq!(
-            fs::read_dir(original.path.parent().unwrap())
-                .unwrap()
-                .count(),
-            1
-        );
+        assert_eq!(publication_entries(original.path.parent().unwrap()), 1);
+        drop(recover);
+        drop(original);
+        cleanup(&root);
+    }
+    fn publication_entries(parent: &Path) -> usize {
+        fs::read_dir(parent)
+            .unwrap()
+            .filter(|entry| {
+                !entry
+                    .as_ref()
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext == "lock")
+            })
+            .count()
+    }
+    #[test]
+    fn oversized_load_has_no_reset_revision_and_preserves_the_original() {
+        let root = root("oversized-recovery");
+        let original = service(&root, "profile");
+        let bytes = vec![b'x'; MAX_SAVE_BYTES + 1];
+        fs::write(&original.path, &bytes).unwrap();
+        let mut recover = PersistenceService::new(
+            &root,
+            recoverable("profile"),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        assert!(recover.write_blocked);
+        assert!(recover.consume(&[confirmed_reset()]).is_err());
+        assert!(recover.recovery_file.is_none());
+        assert_eq!(fs::read(&original.path).unwrap(), bytes);
+        assert_eq!(publication_entries(original.path.parent().unwrap()), 1);
+        drop(recover);
+        drop(original);
         cleanup(&root);
     }
     fn cleanup(root: &Path) {
@@ -834,7 +1028,7 @@ mod tests {
         let root = root("roundtrip");
         let mut a = service(&root, "project/profile-A");
         assert!(a.initial_module_data().is_empty());
-        assert!(!root.exists());
+        assert!(!a.path.exists());
         let data =
             json!({"board":[1,2],"undo":[{"literal.key":null}],"unknown":{"future":[false,3]}});
         a.consume(&[GameEvent::new("fixture.save", json!({"data":data}))])
@@ -860,6 +1054,8 @@ mod tests {
             service(&root, "project/profile-A").initial_module_data()["fixture.resume/1"],
             data
         );
+        drop(a);
+        drop(b);
         cleanup(&root);
     }
     #[test]
@@ -877,10 +1073,7 @@ mod tests {
         .unwrap_err();
         assert!(error.contains("previous save preserved"));
         assert_eq!(fs::read(&saved.path).unwrap(), good);
-        assert_eq!(
-            fs::read_dir(saved.path.parent().unwrap()).unwrap().count(),
-            1
-        );
+        assert_eq!(publication_entries(saved.path.parent().unwrap()), 1);
         let mut incompatible = config("one");
         incompatible.version = 2;
         assert!(PersistenceService::new(&root, incompatible, saved.retired.clone()).is_err());
@@ -889,6 +1082,7 @@ mod tests {
         assert!(saved.write(&json!({"good":2})).is_err());
         assert_eq!(fs::read(&saved.path).unwrap(), b"corrupt");
         assert!(PersistenceService::new(&root, config("one"), saved.retired.clone()).is_err());
+        drop(saved);
         cleanup(&root);
     }
     #[test]
@@ -902,7 +1096,7 @@ mod tests {
         saved
             .consume(&[GameEvent::new("fixture.save", json!({"data":1}))])
             .unwrap();
-        assert!(!root.exists());
+        assert!(!saved.path.exists());
         saved.set_enabled(true);
         saved.write(&json!(7)).unwrap();
         let bytes = fs::read(&saved.path).unwrap();
@@ -913,7 +1107,8 @@ mod tests {
             .unwrap();
         saved.stop();
         assert_eq!(fs::read(&saved.path).unwrap(), bytes);
-        assert!(saved.path.starts_with(&root));
+        assert!(saved.path.starts_with(root.canonicalize().unwrap()));
+        drop(saved);
         cleanup(&root);
     }
     #[test]

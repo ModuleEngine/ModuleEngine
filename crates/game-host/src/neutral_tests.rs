@@ -2642,6 +2642,7 @@ fn real_registered_persistence_round_trips_committed_host_state_and_rejects_unco
     assert!(!state_root.exists());
     let mut services = HostServiceRegistry::new();
     install_persistence_at(&mut services, state_root.clone()).unwrap();
+    assert!(!state_root.exists());
     let mut host = GameHost::build(
         document.clone(),
         fixture.composition.clone(),
@@ -2649,7 +2650,19 @@ fn real_registered_persistence_round_trips_committed_host_state_and_rejects_unco
         None,
     )
     .unwrap();
-    assert!(!state_root.exists());
+    assert!(state_root.exists());
+    assert_eq!(
+        host.services.diagnostics()[PERSISTENCE_SERVICE_ID]["loaded"],
+        json!(false)
+    );
+    assert!(host.services.initial_module_data().unwrap().is_empty());
+    assert!(
+        !host
+            .session
+            .state()
+            .module_data
+            .contains_key("fixture.real-profile/1")
+    );
     let data =
         json!({"undo":[{"literal.key":null}],"future":{"x":[false,3]},"formation":[[0,0],[1,0]]});
     let accepted = GameInput {
@@ -2669,10 +2682,9 @@ fn real_registered_persistence_round_trips_committed_host_state_and_rejects_unco
         .path();
     let save = fs::read_dir(namespace)
         .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .unwrap();
     let bytes = fs::read(&save).unwrap();
     assert_eq!(
         serde_json::from_slice::<Value>(&bytes).unwrap()["data"],

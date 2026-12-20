@@ -116,6 +116,7 @@ class RegistryTests(Fixture):
             "stabilize-material-filtering-mip-probe",
             "r16-s3-vulkan", "r71-gltf-playback",
             "r61-custom-physics", "r61-s2-physics",
+            "first-slots-process-child",
         })
         script_runtime = verify.plan(self.data, self.steps, "script-runtime")["steps"]
         self.assertEqual([s["id"] for s in script_runtime if s.get("ignored")], [
