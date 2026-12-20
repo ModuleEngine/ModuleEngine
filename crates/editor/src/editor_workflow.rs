@@ -2621,6 +2621,10 @@ pub(crate) mod workflow_tests {
     use eframe::egui::{Event, Id, Pos2, Rect, Sense, Vec2};
     use module_engine_core::{WorldKind, demo_document};
 
+    pub(crate) fn save_fixture(editor: &mut Editor) -> bool {
+        editor.save_workflow()
+    }
+
     pub(crate) struct Fixture {
         owner: PathBuf,
         pub(crate) root: PathBuf,

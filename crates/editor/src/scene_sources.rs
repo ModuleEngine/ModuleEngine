@@ -43,7 +43,9 @@ mod tests {
             .unwrap()
             .id
             .clone();
-        assert!(editor.save_workflow());
+        assert!(super::super::editor_workflow::workflow_tests::save_fixture(
+            &mut editor
+        ));
         let ctx = egui::Context::default();
         editor.request_asset_action(
             BrowserAction::Rename {
