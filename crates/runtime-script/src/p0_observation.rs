@@ -8,14 +8,6 @@ use std::{
 
 const MAX_SPANS: usize = 262_144;
 
-pub fn stage_core_sdk(
-    root: &std::path::Path,
-    workspace: &std::path::Path,
-) -> Result<std::path::PathBuf, crate::ScriptError> {
-    crate::reproducible::stage_sdk(root, workspace)?;
-    Ok(workspace.join("sdk"))
-}
-
 #[derive(Clone, Debug, Serialize)]
 pub struct SpanRecord {
     pub id: u64,
