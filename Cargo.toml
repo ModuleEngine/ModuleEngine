@@ -298,6 +298,7 @@ module-engine-player = [
     "src/main.rs",
     "src/native_features.rs",
     "src/package.rs",
+    "src/persistence_check.rs",
     "src/presentations.rs",
     "src/script_ui.rs",
     "src/settings_check.rs",
