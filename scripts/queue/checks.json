@@ -23,11 +23,14 @@
     "group": "gpu",
     "render": "offscreen",
     "timeout_seconds": 10800,
+    "snapshot_artifacts": ["outputs/verification"],
     "steps": [
       ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-script", "--", "--nocapture", "--test-threads=1"],
       ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-host", "--", "--nocapture", "--test-threads=1"],
       ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "game_worker_verification::tests::", "--", "--nocapture", "--test-threads=1"],
-      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "game_ui::tests::game_ui_callbacks_progress_while_a_deterministic_host_step_is_held", "--", "--exact", "--nocapture", "--test-threads=1"]
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "game_ui::tests::game_ui_callbacks_progress_while_a_deterministic_host_step_is_held", "--", "--exact", "--nocapture", "--test-threads=1"],
+      ["python", "-B", "scripts/verify.py", "--profile", "first-custom-reuse", "--output-root", "outputs/verification"],
+      ["python", "-B", "scripts/verify.py", "--profile", "first-custom-control", "--output-root", "outputs/verification"]
     ]
   },
   "v052-composition": {
