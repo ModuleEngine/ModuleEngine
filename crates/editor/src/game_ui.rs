@@ -5154,14 +5154,32 @@ pub fn update(ctx: &mut ScriptContext) {
                     after: vec![],
                 },
             );
+        let composition =
+            CompositionContext::new(composition.modules, composition.systems).unwrap();
+        let previous_profile =
+            module_engine_project::EngineProfile::from_document(&document).unwrap();
+        let mut blueprint = previous_profile.blueprint.clone();
+        blueprint.available_modules.insert("fixture.ui_hold".into());
+        blueprint.default_execution = document.game.as_ref().unwrap().execution.clone();
+        let mut fixture_profile =
+            module_engine_project::EngineProfile::new("fixture.ui-hold", "1", blueprint).unwrap();
+        if previous_profile.has_world_store_binding() {
+            fixture_profile = fixture_profile.with_world_store_reader().unwrap();
+        }
+        let sdk = module_engine_script::read_sdk_identity(&root).unwrap();
+        document.engine_profile = Some(fixture_profile.document_value().unwrap());
         composition
             .capture_lock(
                 &document,
-                ProfileIdentity::from_payload("fixture.ui-hold", "1", &json!({})).unwrap(),
-                Some(module_engine_script::read_sdk_identity(&root).unwrap()),
+                fixture_profile.identity.clone(),
+                Some(sdk.clone()),
             )
             .unwrap()
             .apply_to(&mut document);
+        fixture_profile
+            .validate_with_sdk(&document, &composition, Some(&sdk))
+            .unwrap();
+        composition.validate_lock(&document, Some(&sdk)).unwrap();
         let profile = module_engine_script::TestArtifactGuard::new(
             &root.join(".work/test-temp"),
             "ui-held-profile",
