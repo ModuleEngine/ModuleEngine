@@ -1,4 +1,11 @@
 {
+  "first-custom-control": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [["python", "-B", "scripts/verify.py", "--profile", "first-custom-control", "--output-root", "outputs/verification"]]
+  },
   "first-custom-cargo-facts": {
     "group": "gpu",
     "render": "offscreen",

@@ -2643,6 +2643,9 @@ fn update(ctx: &mut ScriptContext) {
 #[cfg(not(debug_assertions))]
 compile_error!("The stock Custom worker preserves development assertions");
 fn update(ctx: &mut ScriptContext) {
+    if let Some(delay) = ctx.input["intentional_delay_ms"].as_u64() {
+        std::thread::sleep(std::time::Duration::from_millis(delay));
+    }
     let count = ctx.state["count"].as_u64().unwrap() + 1;
     ctx.state["count"] = serde_json::json!(count);
     ctx.state["asset"] = serde_json::json!(std::fs::read_to_string("assets/marker.txt").unwrap_or_default());
@@ -2778,6 +2781,27 @@ fn update(ctx: &mut ScriptContext) {
         assert_eq!(active.state().unwrap()["count"], 2);
         assert!(active.worker_process_id().unwrap().is_none());
 
+        assert!(matches!(
+            active.last_failure().unwrap(),
+            Some(ScriptError::Packet(_))
+        ));
+        let mut delayed = context.clone();
+        delayed.input["intentional_delay_ms"] = serde_json::json!(240);
+        for budget in [150, 200] {
+            let failure = active
+                .tick(&delayed, Duration::from_millis(budget))
+                .unwrap_err();
+            assert!(
+                matches!(failure, ScriptError::Timeout(actual) if actual == u128::from(budget)),
+                "{failure:?}"
+            );
+            assert!(
+                matches!(active.last_failure().unwrap(), Some(ScriptError::Timeout(actual)) if actual == u128::from(budget))
+            );
+            assert!(active.worker_process_id().unwrap().is_none());
+            assert_eq!(active.state().unwrap()["count"], 2);
+        }
+
         let mut invalid_context = context.clone();
         invalid_context.input["bad_transform"] = serde_json::json!(true);
         let error = active
@@ -2802,6 +2826,7 @@ fn update(ctx: &mut ScriptContext) {
         assert!(active.worker_process_id().unwrap().is_none());
         assert_eq!(active.state().unwrap()["count"], 2);
         let retry = active.tick(&context, Duration::from_secs(2)).unwrap();
+        assert!(active.last_failure().unwrap().is_none());
         assert_eq!(retry.state["count"], 3);
 
         let export = work.join("export/scripts/counter");
