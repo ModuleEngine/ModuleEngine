@@ -62,6 +62,7 @@ fn run() -> Result<(), String> {
                 command == "--benchmark-preset",
             )
         }
+        #[cfg(feature = "g1")]
         Some("--persistence-check") if args.len() == 1 => {
             module_engine_player::persistence_check::run(
                 &own_root()?,
