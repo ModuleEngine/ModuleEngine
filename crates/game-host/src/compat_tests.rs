@@ -125,6 +125,58 @@ fn update(ctx: &mut ScriptContext) {
     host.step_budget(1. / 60., &GameInput::default(), 1)
         .unwrap();
     assert_eq!(slot.lock().unwrap().state().unwrap()["count"], 1);
+    let accepted = host.accepted_document().clone();
+    let mut removed = accepted.clone();
+    removed.asset_manifest["assets"]
+        .as_object_mut()
+        .unwrap()
+        .remove("used");
+    let before_state = host.session.state().clone();
+    for deferred in [false, true] {
+        let result = if deferred {
+            host.sync_document_deferred(&removed)
+        } else {
+            host.sync_document(&removed)
+        };
+        assert!(result.unwrap_err().contains("Custom resource 'used'"));
+        assert_eq!(host.accepted_document(), &accepted);
+        assert_eq!(*host.live_document.lock().unwrap(), accepted);
+        assert_eq!(host.session.state(), &before_state);
+    }
+    let fixture = module_engine_script::TestArtifactGuard::new(
+        &root.join(".work/test-temp"),
+        "resource-preflight",
+    )
+    .unwrap();
+    let source = slot.lock().unwrap().source().to_owned();
+    let candidate = ScriptCompiler::new(root.clone(), fixture.path().join("compile"))
+        .compile_kind(
+            &source.replacen("[\"used\"]", "[\"missing\"]", 1),
+            ScriptKind::Update,
+        )
+        .unwrap();
+    for reset in [false, true] {
+        assert!(
+            host.apply_candidate("game-controller", candidate.clone(), reset)
+                .unwrap_err()
+                .contains("Custom resource 'missing'")
+        );
+        assert_eq!(slot.lock().unwrap().source(), source);
+        assert_eq!(host.session.state(), &before_state);
+    }
+    let candidate_state = slot.lock().unwrap().state().unwrap();
+    assert!(
+        host.apply_candidate_migrated("game-controller", &candidate, candidate_state)
+            .unwrap_err()
+            .contains("Custom resource 'missing'")
+    );
+    assert_eq!(host.accepted_document(), &accepted);
+    // An unconnected source has no resource consumer and must not block edits.
+    let mut unused = accepted.clone();
+    unused
+        .custom_sources
+        .insert("unconnected".into(), candidate.source().into());
+    host.sync_document(&unused).unwrap();
     host.live_document.lock().unwrap().asset_manifest["assets"]["used"]["path"] =
         json!("assets/renamed.txt");
     host.step_budget(1. / 60., &GameInput::default(), 1)

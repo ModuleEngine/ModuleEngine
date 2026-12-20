@@ -1,4 +1,10 @@
 {
+  "first-custom-resource": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "steps": [["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-host", "game_host::compat_tests::scheduled_custom_resource_selection_reaches_the_real_worker", "--", "--exact", "--nocapture", "--test-threads=1"]]
+  },
   "first-custom-control": {
     "group": "gpu",
     "render": "offscreen",
