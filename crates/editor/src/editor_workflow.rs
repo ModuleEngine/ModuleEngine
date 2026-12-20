@@ -3775,6 +3775,28 @@ pub(crate) mod workflow_tests {
                         .all(|(a, b)| a.position != b.position)
                 );
                 assert_eq!(editor.history.entries().len(), 2);
+                // An unfinished out-and-back edit is equal to the accepted boundary.
+                editor.engine_actions(
+                    after
+                        .root
+                        .nodes
+                        .iter()
+                        .map(|n| {
+                            crate::canvas::CanvasAction::Move(
+                                n.id.clone(),
+                                [n.position[0] + 10., n.position[1]],
+                            )
+                        })
+                        .collect(),
+                );
+                editor.engine_actions(
+                    after
+                        .root
+                        .nodes
+                        .iter()
+                        .map(|n| crate::canvas::CanvasAction::Move(n.id.clone(), n.position))
+                        .collect(),
+                );
                 editor.undo();
                 assert_eq!(editor.document, before);
                 editor.redo();
