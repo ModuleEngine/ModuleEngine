@@ -1,4 +1,13 @@
 {
+  "rust-prototype-routes": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "snapshot_artifacts": ["outputs/rust-routes"],
+    "steps": [
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-player", "--features", "arpg,g1,persistence,rapier-physics", "--test", "rust_prototype_routes", "--", "--ignored", "--exact", "rust_prototype_routes", "--nocapture", "--test-threads=1"],
+      ["python", "-B", "scripts/rust_prototypes/routes.py"]
+    ]
+  },
   "first-custom-sdk-hit": {
     "group": "gpu",
     "timeout_seconds": 7200,
