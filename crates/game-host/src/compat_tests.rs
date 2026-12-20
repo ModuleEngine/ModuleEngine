@@ -149,7 +149,8 @@ fn update(ctx: &mut ScriptContext) {
     )
     .unwrap();
     let source = slot.lock().unwrap().source().to_owned();
-    let candidate = ScriptCompiler::new(root.clone(), fixture.path().join("compile"))
+    let compiler = ScriptCompiler::new(root.clone(), fixture.path().join("compile"));
+    let candidate = compiler
         .compile_kind(
             &source.replacen("[\"used\"]", "[\"missing\"]", 1),
             ScriptKind::Update,
@@ -177,6 +178,32 @@ fn update(ctx: &mut ScriptContext) {
         .custom_sources
         .insert("unconnected".into(), candidate.source().into());
     host.sync_document(&unused).unwrap();
+    let mut huge = unused;
+    for index in 0..20_000 {
+        huge.asset_manifest["assets"][format!("unused-{index:05}")] = json!({
+            "path":format!("unused/{index:05}/{}.txt", "x".repeat(64)), "sha256":"0".repeat(64)
+        });
+    }
+    // Unrequested entries are allowed for the installed exact-ID consumer.
+    host.sync_document(&huge).unwrap();
+    let dynamic = compiler
+        .compile_kind(
+            &source.replacen("[\"used\"]", "null", 1),
+            ScriptKind::Update,
+        )
+        .unwrap();
+    let old_state = slot.lock().unwrap().state().unwrap();
+    let error = host
+        .apply_candidate("game-controller", dynamic.clone(), false)
+        .unwrap_err();
+    assert!(
+        error.contains("asset_paths static field") && error.contains("exceeds 1 MiB"),
+        "{error}"
+    );
+    assert_eq!(slot.lock().unwrap().source(), source);
+    assert_eq!(slot.lock().unwrap().state().unwrap(), old_state);
+    assert_eq!(host.accepted_document(), &huge);
+    assert_eq!(*host.live_document.lock().unwrap(), huge);
     host.live_document.lock().unwrap().asset_manifest["assets"]["used"]["path"] =
         json!("assets/renamed.txt");
     host.step_budget(1. / 60., &GameInput::default(), 1)
