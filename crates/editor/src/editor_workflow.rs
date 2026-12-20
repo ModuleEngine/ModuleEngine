@@ -3370,6 +3370,49 @@ pub(crate) mod workflow_tests {
     }
 
     #[test]
+    fn first_history_file_boundary_never_replays_without_cursor_transition() {
+        let (fixture, mut editor, id, _) = preservation_asset_fixture(
+            serde_json::json!({"unknown": [null, {"x": 7}]}), b"exact\0author\xffbytes");
+        editor.history = module_engine_project::SnapshotHistory::new(editor.document.clone(), 1);
+        let ctx = egui::Context::default();
+        for name in ["one.bin", "two.bin"] {
+            editor.request_asset_action(BrowserAction::Rename { id: id.clone(), name: name.into() }, &ctx);
+            complete_asset_job(&mut editor, &ctx);
+        }
+        editor.undo();
+        assert_eq!(editor.history.cursor(), 0);
+        let document = editor.document.clone();
+        let files = fixture_files(&fixture.root);
+        let revision = editor.document_revision;
+        editor.changed(false);
+        editor.undo();
+        assert_eq!(editor.document, document);
+        assert_eq!(fixture_files(&fixture.root), files);
+        assert_eq!(editor.document_revision, revision + 1);
+        assert!(editor.history.can_redo());
+        editor.redo();
+        assert_eq!(fs::read(fixture.root.join("assets/two.bin")).unwrap(), b"exact\0author\xffbytes");
+        editor.undo();
+        assert_eq!(editor.document, document);
+        assert_eq!(fixture_files(&fixture.root), files);
+    }
+
+    #[test]
+    fn first_history_prunes_file_documents_on_plain_branch_and_eviction() {
+        let (fixture, mut editor, id, _) = preservation_asset_fixture(serde_json::json!({"opaque":null}), b"bytes");
+        editor.history = module_engine_project::SnapshotHistory::new(editor.document.clone(), 1);
+        let ctx = egui::Context::default();
+        editor.request_asset_action(BrowserAction::Rename { id, name: "renamed.bin".into() }, &ctx);
+        complete_asset_job(&mut editor, &ctx);
+        assert_eq!(editor.workflow.asset_history.len(), 1);
+        editor.undo();
+        edit_name(&mut editor);
+        editor.flush_history();
+        assert!(editor.workflow.asset_history.is_empty(), "plain branch retained unreachable documents");
+        assert_eq!(fs::read(fixture.root.join("assets/original.bin")).unwrap(), b"bytes");
+    }
+
+    #[test]
     fn preservation_save_as_matrix_keeps_source_and_opaque_drafts_on_cancel_conflict_and_copy() {
         for (key, value, bytes) in preservation_cases() {
             for mode in ["cancel", "conflict", "copy"] {
