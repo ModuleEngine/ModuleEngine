@@ -9,6 +9,14 @@ The [scripts/verification.json](../scripts/verification.json) registry and stdli
 change Rust, Cargo profiles, product watchdogs, or performance criteria.
 The new route does not replace full acceptance from historical reports.
 
+The opt-in Rust P0 checks are queue-only: `rust-p0-sdk`, `rust-p0-journal` and
+`rust-p0-control` explicitly run their new ignored Editor tests in Release with
+`rust-prototype-observation`. `rust-p0-team`, `rust-p0-stale` and `rust-p0-cancel`
+run existing negative controls on that same executable. The reviewed `rust-p0-*`
+queue route supplies isolated output, source provenance and process role; do not
+run these profiles directly against author data. A missing capability, empty test
+selection, changed binary or failed journal blocks timing. See the [P0 contract](rust-prototype-p0.md).
+
 [Editor diagnostics](editor-diagnostics.md) is a separate bounded route using a supplied
 normal executable, generated fixtures and validated native captures; it does not build an Editor.
 

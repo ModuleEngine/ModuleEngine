@@ -29,6 +29,7 @@ bench = ["vulkan", "module-engine-vulkan/bench"]
 mf-hot-path-probe = ["verification", "arpg", "module-engine-core/mf-hot-path-probe", "module-engine-host-services/mf-hot-path-probe", "module-engine-content/gltf-playback"]
 history-probe = ["module-engine-host/history-probe"]
 verification = ["desktop", "module-engine-editor-composition/verification"]
+rust-prototype-observation = ["verification", "module-engine-script/rust-prototype-observation"]
 
 [dependencies]
 module-engine-native-ui = { path = "../native-ui" }

@@ -229,6 +229,8 @@ type HandoffTestHook = Arc<dyn Fn(HandoffTestPoint) + Send + Sync>;
 /// while active scripts retain their independent artifact leases.
 pub struct CompiledProgramStore {
     trace: ReuseTrace,
+    #[cfg(feature = "rust-prototype-observation")]
+    p0_observation: Option<Arc<crate::p0_observation::Recorder>>,
     #[cfg(test)]
     handoff_test_hook: Mutex<Option<HandoffTestHook>>,
     limits: ProgramStoreLimits,
@@ -265,6 +267,8 @@ impl CompiledProgramStore {
         }
         Ok(Self {
             trace: ReuseTrace::default(),
+            #[cfg(feature = "rust-prototype-observation")]
+            p0_observation: None,
             #[cfg(test)]
             handoff_test_hook: Mutex::new(None),
             limits,
@@ -276,6 +280,12 @@ impl CompiledProgramStore {
     /// Emit cache decisions for this owner to the native verification log.
     pub fn enable_reuse_diagnostics(&mut self) {
         self.trace = ReuseTrace(true);
+    }
+
+    #[cfg(feature = "rust-prototype-observation")]
+    #[doc(hidden)]
+    pub fn enable_p0_observation(&mut self, recorder: Arc<crate::p0_observation::Recorder>) {
+        self.p0_observation = Some(recorder);
     }
 
     /// Atomic snapshot only: safe for progress/UI reporting without filesystem IO.
@@ -577,6 +587,10 @@ impl CompiledProgramStore {
         cancel: &AtomicBool,
         mut pending_handoff: Option<Handoff>,
     ) -> Result<CompiledScript, ScriptError> {
+        #[cfg(feature = "rust-prototype-observation")]
+        let _p0_scope = crate::p0_observation::Scope::enter(self.p0_observation.clone());
+        #[cfg(feature = "rust-prototype-observation")]
+        let _p0_span = crate::p0_observation::span("compile");
         if source.len() > MAX_PACKET {
             return Err(ScriptError::Compile("source exceeds 1 MiB".into()));
         }
@@ -690,14 +704,18 @@ impl CompiledProgramStore {
                     .fetch_add(elapsed(started), Ordering::Relaxed);
                 if matches!(validation, Validation::Hit) {
                     let started = Instant::now();
-                    let fresh = build.compiler.check_cargo_fresh(
-                        &build.facts,
-                        &build.directory,
-                        program.artifacts.as_deref(),
-                        cancel,
-                        &self.counters.cargo_build_invocations,
-                        self.trace,
-                    )?;
+                    let fresh = {
+                        #[cfg(feature = "rust-prototype-observation")]
+                        let _p0_span = crate::p0_observation::span("cargo_fresh_check");
+                        build.compiler.check_cargo_fresh(
+                            &build.facts,
+                            &build.directory,
+                            program.artifacts.as_deref(),
+                            cancel,
+                            &self.counters.cargo_build_invocations,
+                            self.trace,
+                        )?
+                    };
                     self.counters
                         .build_micros
                         .fetch_add(elapsed(started), Ordering::Relaxed);
