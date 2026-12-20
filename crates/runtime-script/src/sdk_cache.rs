@@ -20,6 +20,8 @@ pub(crate) struct Lease {
     directory: PathBuf,
     _lock: fs::File,
     baseline: std::cell::RefCell<Option<BTreeMap<PathBuf, String>>>,
+    output_scans: std::cell::Cell<u64>,
+    output_scan_micros: std::cell::Cell<u64>,
 }
 #[derive(Debug)]
 pub(crate) enum Publication {
@@ -60,6 +62,8 @@ impl Lease {
                         directory: directory.into(),
                         _lock: file,
                         baseline: std::cell::RefCell::new(None),
+                        output_scans: std::cell::Cell::new(0),
+                        output_scan_micros: std::cell::Cell::new(0),
                     }));
                 }
                 Err(fs::TryLockError::WouldBlock) if started.elapsed() < timeout => {
@@ -108,7 +112,7 @@ impl Lease {
             trace.log(format_args!("SDK receipt schema, key or target mismatch"));
             return Ok(false);
         }
-        let current = freshness::sdk_outputs(prepared, &self.directory, cancel)?;
+        let current = self.scan_outputs(prepared, cancel)?;
         let valid = match current {
             Ok(files) if files == receipt.files => true,
             Ok(_) => {
@@ -131,7 +135,7 @@ impl Lease {
         cancel: &AtomicBool,
     ) -> Result<Publication, ScriptError> {
         check(cancel)?;
-        let files = match freshness::sdk_outputs(prepared, &self.directory, cancel)? {
+        let files = match self.scan_outputs(prepared, cancel)? {
             Ok(files) => files,
             Err(_) => {
                 return Ok(if self.baseline.borrow().is_some() {
@@ -200,7 +204,7 @@ impl Lease {
         let Some(before) = baseline.as_ref() else {
             return Ok(true);
         };
-        match freshness::sdk_outputs(prepared, &self.directory, cancel)? {
+        match self.scan_outputs(prepared, cancel)? {
             Ok(after) if &after == before => Ok(true),
             Ok(_after) => {
                 #[cfg(test)]
@@ -221,6 +225,25 @@ impl Lease {
             }
             Err(_) => Ok(false),
         }
+    }
+    pub(crate) fn scan_metrics(&self) -> (u64, u64) {
+        (self.output_scans.get(), self.output_scan_micros.get())
+    }
+    fn scan_outputs(
+        &self,
+        prepared: &PreparedInputs,
+        cancel: &AtomicBool,
+    ) -> Result<Result<BTreeMap<PathBuf, String>, freshness::MissReason>, ScriptError> {
+        let started = Instant::now();
+        self.output_scans
+            .set(self.output_scans.get().saturating_add(1));
+        let result = freshness::sdk_outputs(prepared, &self.directory, cancel);
+        self.output_scan_micros.set(
+            self.output_scan_micros
+                .get()
+                .saturating_add(started.elapsed().as_micros().min(u64::MAX as u128) as u64),
+        );
+        result
     }
 }
 struct Temporary {

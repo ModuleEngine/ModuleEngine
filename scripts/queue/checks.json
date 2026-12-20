@@ -1,4 +1,17 @@
 {
+  "first-custom-sdk-hit": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "render": "offscreen",
+    "snapshot_artifacts": ["outputs/verification"],
+    "steps": [
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-script", "program_store::tests::real_cached_sdk_final_read_rejects_mutation_and_cancellation", "--", "--exact", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-script", "program_store::tests::real_missing_and_corrupt_root_and_sdk_products_repair_in_owned_scopes", "--", "--exact", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-script", "program_store::tests::real_program_coalesces_preserves_independent_state_and_outlives_eviction", "--", "--exact", "--nocapture", "--test-threads=1"],
+      ["python", "-B", "scripts/verify.py", "--profile", "first-custom-reuse", "--output-root", "outputs/verification"],
+      ["python", "-B", "scripts/verify.py", "--profile", "first-custom-control", "--output-root", "outputs/verification"]
+    ]
+  },
   "first-custom-ui-and-boundary": {
     "group": "gpu",
     "render": "offscreen",
