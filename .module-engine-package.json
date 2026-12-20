@@ -289,8 +289,8 @@
     "crates/player/src/gpu_presentation.rs": "53003aced2d8e9b9ea03ab994b58e65cb481b05d37589edea3aafcdae55fb181",
     "crates/player/src/image_trace.rs": "5faf50874e22d5fc37667f84a5b7fecdbcbe7a04c7c4ff3ac7cb23b43da42e31",
     "crates/player/src/install.rs": "34a59611571615d14ba8dad84768555f0e743e0531d967c3caa70991de0ec9a6",
-    "crates/player/src/lib.rs": "83672027d1cca4591540238d5bc0b2e31f41f183d0b8eded95bfda338f1e1597",
-    "crates/player/src/main.rs": "85fc8581511f1b264a805858f661eae0e409c50b33129e0a3beec2bb9df658c9",
+    "crates/player/src/lib.rs": "abe5085d865ce80c449e9a893d8f018252059073ef1bb11feb3333fcac4011e8",
+    "crates/player/src/main.rs": "6fc389434e82cdfd0747bcee35835d186fadcd2afb77f2d6a9a566f8a1f79c8a",
     "crates/player/src/native_features.rs": "b38ec17fed49ce52363d05b5a0be184a3536524ab910a617a5a8ef3f0ab6d09d",
     "crates/player/src/package.rs": "ef9d969dd8b9dab11acb53cdcec2364c5a6c4c7d156cf42e8d71aef202cea158",
     "crates/player/src/present_mode.rs": "ab4691eeb2852b66a2d6c765ba5e1327834deb180efd95bbd341d505a7a7d5fb",
@@ -465,7 +465,7 @@
     "docs/ru/evidence/v050-practical/README.md": "094ac73f28b8e58b0fbde1786326fda1f30ed65a6d73cc2b0b8574c8db338e90",
     "engine-sdk.json": "4bd64f5cc1a61f4528836c46f1c2fca9864e27a0a9ff56e67b9c6f374ebf40f7",
     "examples/bench/visibility/camera-route-v1.json": "c8fa25a2b6f473dd0a7b9e979fdc7452e6adc72c5d574e3e4047aa1b2cbd31e9",
-    "scripts/queue/checks.json": "e3bb74b6ec96c7c855bc54996e7ba0d50134ab3c26c0f0bd4b464fdc8f818357",
+    "scripts/queue/checks.json": "56d20b5f715e477a1a01cf289b913cebc1cd5cbde4f8af0573b77d6cc2abbd80",
     "scripts/queue/material_filtering.py": "1f67754dfb171af4cd0c7be1ce2de167979561ff9502d19828cfe4614b5da957",
     "scripts/queue/temporal_replay/archive-audit.json": "3daae2a248a4ab79fe8927137a66931eef9f1a7e2fb0b335a7d82e904d8c5930",
     "scripts/queue/temporal_replay/capture_patch.py": "7f7167601e085d924791a72a065e44c62dde4386013ce16a0dcdcf2da2285ade",
@@ -488,7 +488,9 @@
     "scripts/test_v050_practical.py": "70a550f2af3c98b7c66e3e4e2768c01537d4971aa1a381c90cb646721af60826",
     "scripts/test_v050_workflow_followup.py": "ab673b0f6862192584d88f800cca2bbab5e1b7d7b742b721e31a6ed456967e40",
     "scripts/test_v051_usage.py": "c09deb2ceab755b904ab9c3e1a3c30fc4b3ddf9ab66ae99f7243af1319acde34",
-    "scripts/verification.json": "21561641b7a53bbb6ca5e264833d2d0ddfa54a1a8c8608188fb34f9e05a5311a"
+    "scripts/verification.json": "21561641b7a53bbb6ca5e264833d2d0ddfa54a1a8c8608188fb34f9e05a5311a",
+    "crates/player/src/persistence_check.rs": "bebb0a98a1faf823f1cb19f456fb591dab9a19c3b823d831c9e4a59144fdb21b",
+    "scripts/queue/first_slots.py": "1b83ff56107ecec7521b298019b4592fa6527bfcb577ecb22fdd6a49199e45eb"
   },
   "module_sources": {
     "clock.time": [
@@ -16413,7 +16415,7 @@
     "scripts/queue/audio-loopback.ps1": "b28afe8db87fdeffccd8674877482530db89e3aee2c2e9d4ac8dfe62060cf91a",
     "scripts/queue/audit_retention.py": "a2a622da743d7b13e39e3143f1fdb06a31ea307a1d58c9fec250a634862907ca",
     "scripts/queue/check-storage.ps1": "ccdc2d74ab9b6c0f765813ca46624a22006c1bc0bc56de6ec3bf0cc60e67c7b8",
-    "scripts/queue/checks.json": "e3bb74b6ec96c7c855bc54996e7ba0d50134ab3c26c0f0bd4b464fdc8f818357",
+    "scripts/queue/checks.json": "56d20b5f715e477a1a01cf289b913cebc1cd5cbde4f8af0573b77d6cc2abbd80",
     "scripts/queue/common.ps1": "d23d7a81280981a3752262c3434f2c20ac177408adee04be428cf8fc694b4a35",
     "scripts/queue/docs_navigation.py": "98e1fef5fc7a1645bbdb294bfac212644c4d596735a783f80fbdba50514c86fc",
     "scripts/queue/experiment_gate.py": "fe8bb71b953af21d5667767941eed51839294c7f96e08148e713adca9c43b6d0",
@@ -16531,6 +16533,7 @@
     "tools/dxc/lib/libdxcompiler.so": "d40e4a7b3b46490313f4bfd08101946483a673831b3ea65c93d746de1c2f9216",
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
-    "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca"
+    "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
+    "scripts/queue/first_slots.py": "1b83ff56107ecec7521b298019b4592fa6527bfcb577ecb22fdd6a49199e45eb"
   }
 }

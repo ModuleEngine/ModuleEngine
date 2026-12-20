@@ -1,4 +1,16 @@
 {
+  "first-slots-before": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 10800,
+    "steps": [["python", "-B", "scripts/queue/first_slots.py", "{artifacts}/first-slots", "{tools}/../../../..", "before"]]
+  },
+  "first-slots-after": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 10800,
+    "steps": [["python", "-B", "scripts/queue/first_slots.py", "{artifacts}/first-slots", "{tools}/../../../..", "after"]]
+  },
   "v052-composition": {
     "group": "gpu",
     "render": "window",
