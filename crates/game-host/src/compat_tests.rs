@@ -125,6 +125,24 @@ fn update(ctx: &mut ScriptContext) {
     host.step_budget(1. / 60., &GameInput::default(), 1)
         .unwrap();
     assert_eq!(slot.lock().unwrap().state().unwrap()["count"], 1);
+    host.live_document.lock().unwrap().asset_manifest["assets"]["used"]["path"] =
+        json!("assets/renamed.txt");
+    host.step_budget(1. / 60., &GameInput::default(), 1)
+        .unwrap();
+    assert_eq!(
+        slot.lock().unwrap().state().unwrap()["path"],
+        "assets/renamed.txt"
+    );
+    host.live_document.lock().unwrap().asset_manifest["assets"]
+        .as_object_mut()
+        .unwrap()
+        .remove("used");
+    let before = slot.lock().unwrap().state().unwrap();
+    let error = host
+        .step_budget(1. / 60., &GameInput::default(), 1)
+        .unwrap_err();
+    assert!(error.contains("Custom resource 'used'"), "{error}");
+    assert_eq!(slot.lock().unwrap().state().unwrap(), before);
 }
 #[test]
 fn invalid_active_renderer_route_never_falls_back_to_unused_vulkan() {
