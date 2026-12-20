@@ -370,6 +370,7 @@ impl Editor {
             if self.document != before {
                 self.history
                     .record("Scene transform gesture", &self.document);
+                self.prune_asset_history();
             }
             self.history_dirty = false;
         }
