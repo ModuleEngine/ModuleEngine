@@ -221,6 +221,7 @@ enum HandoffTestPoint {
     OwnerClaimed,
     WaiterEnrolled,
     BeforeSuccessWitness,
+    BeforeCachedSdkPublication,
 }
 #[cfg(test)]
 type HandoffTestHook = Arc<dyn Fn(HandoffTestPoint) + Send + Sync>;
@@ -716,7 +717,23 @@ impl CompiledProgramStore {
                             self.counters
                                 .proof_micros
                                 .fetch_add(elapsed(started), Ordering::Relaxed);
-                            if !sdk_lease.as_ref().unwrap().unchanged(&prepared, cancel)? {
+                            // Only the fully matching hit can use publish's final
+                            // SDK read instead of two consecutive identical reads.
+                            // Failed/uncacheable branches retain their old check.
+                            let matching_products = matches!(&sealed,
+                                SealOutcome::Cacheable(post_seal)
+                                if seal.compare_products(post_seal).is_ok());
+                            let lease = sdk_lease.as_ref().unwrap();
+                            let before_scans = lease.scan_metrics();
+                            let unchanged =
+                                matching_products || lease.unchanged(&prepared, cancel)?;
+                            let after_scans = lease.scan_metrics();
+                            self.trace.log(format_args!(
+                                "cached SDK intermediate check: scans={} scan_us={} matching_products={matching_products}",
+                                after_scans.0 - before_scans.0,
+                                after_scans.1 - before_scans.1,
+                            ));
+                            if !unchanged {
                                 self.trace.log(format_args!(
                                     "cached SDK outputs changed during Cargo verification"
                                 ));
@@ -725,11 +742,21 @@ impl CompiledProgramStore {
                             } else {
                                 match sealed {
                                     SealOutcome::Cacheable(post_seal) => {
+                                        let mut rejection = freshness::MissReason::InvalidArtifact;
                                         if let Err((field, file)) = seal.compare_products(&post_seal) {
                                             self.trace.log(format_args!("cached worker product seal changed: field={field} file={file:?}"));
                                             seal.trace_product_difference(&post_seal, self.trace);
                                         } else {
-                                            let publication = sdk_lease.as_ref().unwrap().publish(&prepared, cancel)?;
+                                            #[cfg(test)]
+                                            self.handoff_test_point(HandoffTestPoint::BeforeCachedSdkPublication);
+                                            let before_scans = lease.scan_metrics();
+                                            let publication = lease.publish(&prepared, cancel)?;
+                                            let after_scans = lease.scan_metrics();
+                                            self.trace.log(format_args!(
+                                                "cached SDK final publication: scans={} scan_us={} result={publication:?}",
+                                                after_scans.0 - before_scans.0,
+                                                after_scans.1 - before_scans.1,
+                                            ));
                                             if matches!(publication, crate::sdk_cache::Publication::Published) {
                                                 check_cancel(cancel)?;
                                                 self.counters.program_hits.fetch_add(1, Ordering::Relaxed);
@@ -737,8 +764,11 @@ impl CompiledProgramStore {
                                                 return Ok(program.instantiate());
                                             }
                                             self.trace.log(format_args!("cached SDK receipt publication: {publication:?}"));
+                                            if matches!(publication, crate::sdk_cache::Publication::Changed) {
+                                                rejection = freshness::MissReason::ChangedDuringBuild;
+                                            }
                                         }
-                                        self.reject(&freshness::MissReason::InvalidArtifact);
+                                        self.reject(&rejection);
                                         force_fresh_sdk = true;
                                     }
                                     SealOutcome::ChangedDuringBuild => return Err(ScriptError::Compile(
@@ -1308,6 +1338,7 @@ mod tests {
             }
             HandoffTestPoint::WaiterEnrolled => enrolled_sender.try_send(()).unwrap(),
             HandoffTestPoint::BeforeSuccessWitness => hook_cancel.store(true, Ordering::Release),
+            HandoffTestPoint::BeforeCachedSdkPublication => {}
         }));
         let owner_store = store.clone();
         let owner_compiler = compiler.clone();
@@ -2029,6 +2060,114 @@ fn update(ctx: &mut ScriptContext) {
         drop(replacement);
         finish_artifact_cleanup(Duration::from_secs(10)).unwrap();
         assert!(!old.exists());
+    }
+    #[test]
+    fn real_cached_sdk_final_read_rejects_mutation_and_cancellation() {
+        crate::requires_offline_sdk!();
+        if crate::cache_context::native_cache_test_child(
+            "program_store::tests::real_cached_sdk_final_read_rejects_mutation_and_cancellation",
+            false,
+        ) {
+            return;
+        }
+        let fixture =
+            TestArtifactGuard::new(&std::env::temp_dir(), "cached-sdk-final-read").unwrap();
+        let mut owner = CompiledProgramStore::default();
+        owner.enable_reuse_diagnostics();
+        let store = Arc::new(owner);
+        let mut compiler = ScriptCompiler::new(root(), fixture.path().join("work"))
+            .with_program_store(store.clone());
+        compiler.target_dir = Some(fixture.reproducible_target("target").unwrap());
+        let source = "fn speed(_:f64,_:f64)->f64{7.0}";
+        let first = compiler.compile(source).unwrap();
+        let warm = compiler.compile(source).unwrap();
+        assert_eq!(store.stats().program_hits, 1);
+        let core = store
+            .lock()
+            .entries
+            .values()
+            .next()
+            .unwrap()
+            .build
+            .facts
+            .units
+            .iter()
+            .flat_map(|unit| &unit.artifacts)
+            .find(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| {
+                        name.starts_with("libmodule_engine_core-") && name.ends_with(".rlib")
+                    })
+            })
+            .unwrap()
+            .clone();
+        let mutated = Arc::new(AtomicBool::new(false));
+        let hook_mutated = mutated.clone();
+        *store.handoff_test_hook.lock().unwrap() = Some(Arc::new(move |point| {
+            if matches!(point, HandoffTestPoint::BeforeCachedSdkPublication)
+                && !hook_mutated.swap(true, Ordering::AcqRel)
+            {
+                let old_time = fs::metadata(&core).unwrap().modified().unwrap();
+                fs::write(&core, b"mutation after Cargo and matching worker seal").unwrap();
+                fs::File::options()
+                    .write(true)
+                    .open(&core)
+                    .unwrap()
+                    .set_times(fs::FileTimes::new().set_modified(old_time))
+                    .unwrap();
+            }
+        }));
+        let repaired = compiler.compile(source).unwrap();
+        store.handoff_test_hook.lock().unwrap().take();
+        assert!(mutated.load(Ordering::Acquire));
+        assert_eq!(store.stats().program_hits, 1, "mutated hit must not escape");
+        assert_ne!(warm.executable(), repaired.executable());
+        assert_eq!(store.stats().root_artifacts_built, 2);
+        let context = ScriptContext::new(0.0, 0.016, Vec::new());
+        assert_eq!(
+            repaired
+                .tick(&context, Duration::from_secs(2))
+                .unwrap()
+                .speed,
+            Some(7.0)
+        );
+
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let hook_cancelled = cancelled.clone();
+        *store.handoff_test_hook.lock().unwrap() = Some(Arc::new(move |point| {
+            if matches!(point, HandoffTestPoint::BeforeCachedSdkPublication) {
+                hook_cancelled.store(true, Ordering::Release);
+            }
+        }));
+        let error = store
+            .compile(&compiler, source, ScriptKind::Speed, &cancelled)
+            .unwrap_err();
+        store.handoff_test_hook.lock().unwrap().take();
+        assert!(cancelled.load(Ordering::Acquire));
+        assert!(error.to_string().contains("cancelled"));
+        assert_eq!(
+            store.stats().program_hits,
+            1,
+            "cancelled hit must not escape"
+        );
+        let recovered = compiler.compile(source).unwrap();
+        assert_eq!(recovered.executable(), repaired.executable());
+        assert_eq!(store.stats().program_hits, 2);
+        assert_eq!(
+            recovered
+                .tick(&context, Duration::from_secs(2))
+                .unwrap()
+                .speed,
+            Some(7.0)
+        );
+        drop(first);
+        drop(warm);
+        drop(repaired);
+        drop(recovered);
+        drop(compiler);
+        drop(store);
+        finish_artifact_cleanup(Duration::from_secs(10)).unwrap();
     }
     #[test]
     fn real_missing_and_corrupt_root_and_sdk_products_repair_in_owned_scopes() {
