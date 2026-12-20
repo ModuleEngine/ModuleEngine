@@ -28,11 +28,8 @@ fn p0_core_sdk_preflight() {
     module_engine_script::requires_offline_sdk!();
     let fixture =
         module_engine_script::TestArtifactGuard::new(&std::env::temp_dir(), "p0sdk").unwrap();
-    let sdk = module_engine_script::p0_observation::stage_core_sdk(
-        &crate::project::source_root(),
-        fixture.path(),
-    )
-    .unwrap();
+    crate::project::create_custom_sdk(&crate::project::source_root(), fixture.path()).unwrap();
+    let sdk = fixture.path().join(".sdk");
     assert!(!sdk.join("crates/runtime-script").exists());
     assert!(
         !sdk.join("crates/engine-core/src/p0_observation.rs")
