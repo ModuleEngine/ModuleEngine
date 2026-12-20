@@ -3926,6 +3926,16 @@ pub(crate) mod workflow_tests {
         editor.refresh_json_draft();
         assert_eq!(editor.document, document);
         assert_eq!(editor.json_draft, "{ unfinished author input");
+        assert!(!editor.apply_json());
+        assert_eq!(editor.json_draft, "{ unfinished author input");
+        assert_eq!(editor.document, document);
+        let mut authored = document.clone();
+        authored.name = "Explicit manual JSON edit".into();
+        editor.json_draft = serde_json::to_string_pretty(&authored).unwrap();
+        editor.json_dirty = true;
+        editor.refresh_json_draft();
+        assert!(editor.apply_json(), "{}", editor.status);
+        assert_eq!(editor.document, authored);
     }
 
     #[test]
@@ -3964,7 +3974,41 @@ pub(crate) mod workflow_tests {
         );
         editor.undo();
         assert_eq!(editor.document, document);
-        assert_eq!(fixture_files(&fixture.root), files);
+        let restored = fixture_files(&fixture.root);
+        let authored = |items: &BTreeMap<PathBuf, String>| {
+            items
+                .iter()
+                .filter(|(path, _)| !path.starts_with(".asset-history"))
+                .map(|(path, hash)| (path.clone(), hash.clone()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        assert_eq!(authored(&restored), authored(&files));
+        for (path, hash) in &files {
+            assert_eq!(
+                restored.get(path),
+                Some(hash),
+                "pre-existing authored or recovery bytes changed: {path:?}"
+            );
+        }
+        for path in restored.keys().filter(|path| !files.contains_key(*path)) {
+            assert!(
+                path.starts_with(".asset-history"),
+                "unexpected replay file: {path:?}"
+            );
+            let relative = path.strip_prefix(".asset-history").unwrap();
+            let parts: Vec<_> = relative.components().collect();
+            assert!(parts.len() >= 2);
+            if parts.len() == 2 {
+                assert_eq!(parts[1].as_os_str(), "record.json");
+                let record: serde_json::Value =
+                    serde_json::from_slice(&fs::read(fixture.root.join(path)).unwrap()).unwrap();
+                assert_eq!(record["id"].as_str(), parts[0].as_os_str().to_str());
+            } else {
+                assert_eq!(parts.len(), 3);
+                assert!(parts[1].as_os_str() == "before" || parts[1].as_os_str() == "after");
+                assert_eq!(path.extension().unwrap(), "bin");
+            }
+        }
     }
 
     #[test]

@@ -1364,6 +1364,7 @@ impl Editor {
     }
 
     fn apply_json(&mut self) -> bool {
+        self.refresh_json_draft();
         if let Err(error) = self.require_resolved_module_tools("applying JSON") {
             self.status = error;
             return false;
