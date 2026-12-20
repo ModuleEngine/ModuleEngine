@@ -2071,13 +2071,13 @@ fn update(ctx: &mut ScriptContext) {
             return;
         }
         // Recovery adds uncached-generations to MSVC build-script output paths.
-        let fixture = TestArtifactGuard::new(&std::env::temp_dir(), "sdk-hit").unwrap();
+        let fixture = TestArtifactGuard::new(&std::env::temp_dir(), "sdkf").unwrap();
         let mut owner = CompiledProgramStore::default();
         owner.enable_reuse_diagnostics();
         let store = Arc::new(owner);
-        let mut compiler = ScriptCompiler::new(root(), fixture.path().join("w"))
+        let mut compiler = ScriptCompiler::new(root(), fixture.path().join("work"))
             .with_program_store(store.clone());
-        compiler.target_dir = Some(fixture.reproducible_target("t").unwrap());
+        compiler.target_dir = Some(fixture.reproducible_target("target").unwrap());
         let source = "fn speed(_:f64,_:f64)->f64{7.0}";
         let first = compiler.compile(source).unwrap();
         let warm = compiler.compile(source).unwrap();
