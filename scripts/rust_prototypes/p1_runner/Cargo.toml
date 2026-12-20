@@ -1,0 +1,12 @@
+[package]
+name = "moduleengine-rust-prototype-p1"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+module-engine-script = { path = "../../../crates/runtime-script" }
+module-engine-core = { path = "../../../crates/engine-core" }
+serde_json = "=1.0.154"
