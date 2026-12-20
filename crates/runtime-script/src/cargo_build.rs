@@ -615,6 +615,35 @@ mod tests {
         collector.feed(b"\n");
     }
 
+    #[test]
+    fn dependency_variants_keep_all_products_independent_of_cargo_event_order() {
+        let (guard, selector) = fixture();
+        let first = guard.path().join("libequivalent-host.rlib");
+        let second = guard.path().join("libequivalent-target.rlib");
+        for reverse in [false, true] {
+            let mut collector = Collector::new(selector.clone());
+            let events = [(&first, false), (&second, true)];
+            for index in if reverse { [1, 0] } else { [0, 1] } {
+                let (path, fresh) = events[index];
+                feed(
+                    &mut collector,
+                    json!({"reason":"compiler-artifact", "package_id":"equivalent-id",
+                    "manifest_path":guard.path().join("Cargo.toml"), "target":{"name":"equivalent","kind":["lib"]},
+                    "filenames":[path],"fresh":fresh}),
+                );
+            }
+            let unit = &collector.output.units[0];
+            assert_eq!(
+                unit.artifacts.iter().cloned().collect::<BTreeSet<_>>(),
+                BTreeSet::from([first.clone(), second.clone()])
+            );
+            assert!(
+                !unit.fresh,
+                "a rebuilt variant must not be hidden by a fresh event"
+            );
+        }
+    }
+
     fn proof(collector: &mut Collector, host: &str, target: &str) {
         feed(
             collector,
