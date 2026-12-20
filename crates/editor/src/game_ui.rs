@@ -5112,6 +5112,18 @@ pub fn update(ctx: &mut ScriptContext) {
         let step_gate = gate.0.clone();
         let mut composition = crate::host::composition_at(&root).unwrap();
         composition
+            .modules
+            .register_module(ModuleDescriptor {
+                id: "fixture.ui_hold".into(),
+                label: "Held Host step".into(),
+                description: "Test-only Host gate outside Custom exchange".into(),
+                inputs: vec![],
+                outputs: vec![],
+                properties: vec![],
+                roles: vec![],
+            })
+            .unwrap();
+        composition
             .systems
             .register(
                 SystemDescriptor {
