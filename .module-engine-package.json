@@ -210,7 +210,7 @@
     "crates/game-host/src/game_wait.rs": "f0ae83d6821e1148fd316e1e0bf79e74f7bb1eee1dd80ac1667ab82028c6bed9",
     "crates/game-host/src/game_worker.rs": "a3634a0fd66f86f631247dbe08f8090600512a898813e9b95e21044bf8ffd778",
     "crates/game-host/src/lib.rs": "64153926ef53dce5de24c92535f0224af2939d4bb1335c092372ee332773c9be",
-    "crates/game-host/src/neutral_tests.rs": "3680c4c9af3effdaa2b4c898d248366e53ad045fa9fbded1f013af0e259f49ac",
+    "crates/game-host/src/neutral_tests.rs": "e41269392e12ecbe7ce5dac1d3939a961c891382adddb096ab985a899ca6277b",
     "crates/game-host/src/player_settings.rs": "a01efc8a0c4f7289cd147e7c0399fd5f979b6ea45b4b09c627af66818d392cdc",
     "crates/game-host/src/presentation_tests.rs": "75fb7f6b3e80b6c08eac81688f9066e70f4108fd0b7125d6b355bf29fa85bff7",
     "crates/game-host/src/render_extraction_tests.rs": "ea0156cdc43e34f77ed7277e9758b9d33b592aabfeb6fba6d8dc6b8f01f14c48",
@@ -252,7 +252,7 @@
     "crates/host-services/src/audio_tests.rs": "a3063be6ba1d6d12ca05cc044e8b4084282d63526722f5abcf0712f347f19fc9",
     "crates/host-services/src/lib.rs": "034f16d9db53cd3ba4aff79ea9e9b05e6d85dad047630334633d752ec6c8f3c8",
     "crates/host-services/src/manifest.rs": "634e1d74afce83f275e9da2ef1370a3470fa2c2bf61fce61b564566391ee1313",
-    "crates/host-services/src/persistence.rs": "ecc66c17e9ae9b42a70dc8865325ecfc8e20197389e8a2e9d6efa388fb27cdbf",
+    "crates/host-services/src/persistence.rs": "1e2b5fa9a2a4d51895f558b4c811f7df348071f447b9dca27dbe4fad53e70561",
     "crates/host-services/src/wav.rs": "5c3180d71317cce123e6a1bc62eab4c732de8a0e160157a2689a3e1225a3c7b8",
     "crates/native-ui/Cargo.toml": "a347556f8677302874a68faf1f773b252a894bf622553eb007af788d146ffa25",
     "crates/native-ui/src/gpu.rs": "d9a295a97b5634bb092fc0bd31f9ab1a3c790d117e511c8329575c3450a3bc07",
@@ -289,8 +289,8 @@
     "crates/player/src/gpu_presentation.rs": "53003aced2d8e9b9ea03ab994b58e65cb481b05d37589edea3aafcdae55fb181",
     "crates/player/src/image_trace.rs": "5faf50874e22d5fc37667f84a5b7fecdbcbe7a04c7c4ff3ac7cb23b43da42e31",
     "crates/player/src/install.rs": "34a59611571615d14ba8dad84768555f0e743e0531d967c3caa70991de0ec9a6",
-    "crates/player/src/lib.rs": "abe5085d865ce80c449e9a893d8f018252059073ef1bb11feb3333fcac4011e8",
-    "crates/player/src/main.rs": "6fc389434e82cdfd0747bcee35835d186fadcd2afb77f2d6a9a566f8a1f79c8a",
+    "crates/player/src/lib.rs": "1b47f09c593e196ce03f0014daff3d556ef767151c956e5b812cfbaeac9543ee",
+    "crates/player/src/main.rs": "04d4813578f08c40b7f21d4cd58379fc1ee5a513408d68f238b43cf46a8f3b60",
     "crates/player/src/native_features.rs": "b38ec17fed49ce52363d05b5a0be184a3536524ab910a617a5a8ef3f0ab6d09d",
     "crates/player/src/package.rs": "ef9d969dd8b9dab11acb53cdcec2364c5a6c4c7d156cf42e8d71aef202cea158",
     "crates/player/src/present_mode.rs": "ab4691eeb2852b66a2d6c765ba5e1327834deb180efd95bbd341d505a7a7d5fb",
@@ -465,7 +465,7 @@
     "docs/ru/evidence/v050-practical/README.md": "094ac73f28b8e58b0fbde1786326fda1f30ed65a6d73cc2b0b8574c8db338e90",
     "engine-sdk.json": "4bd64f5cc1a61f4528836c46f1c2fca9864e27a0a9ff56e67b9c6f374ebf40f7",
     "examples/bench/visibility/camera-route-v1.json": "c8fa25a2b6f473dd0a7b9e979fdc7452e6adc72c5d574e3e4047aa1b2cbd31e9",
-    "scripts/queue/checks.json": "56d20b5f715e477a1a01cf289b913cebc1cd5cbde4f8af0573b77d6cc2abbd80",
+    "scripts/queue/checks.json": "36b100c96cc9f68dd09756ec13f62da78e3cdff09aea9fb24280b47da4d078d3",
     "scripts/queue/material_filtering.py": "1f67754dfb171af4cd0c7be1ce2de167979561ff9502d19828cfe4614b5da957",
     "scripts/queue/temporal_replay/archive-audit.json": "3daae2a248a4ab79fe8927137a66931eef9f1a7e2fb0b335a7d82e904d8c5930",
     "scripts/queue/temporal_replay/capture_patch.py": "7f7167601e085d924791a72a065e44c62dde4386013ce16a0dcdcf2da2285ade",
@@ -489,8 +489,9 @@
     "scripts/test_v050_workflow_followup.py": "ab673b0f6862192584d88f800cca2bbab5e1b7d7b742b721e31a6ed456967e40",
     "scripts/test_v051_usage.py": "c09deb2ceab755b904ab9c3e1a3c30fc4b3ddf9ab66ae99f7243af1319acde34",
     "scripts/verification.json": "21561641b7a53bbb6ca5e264833d2d0ddfa54a1a8c8608188fb34f9e05a5311a",
-    "crates/player/src/persistence_check.rs": "bebb0a98a1faf823f1cb19f456fb591dab9a19c3b823d831c9e4a59144fdb21b",
-    "scripts/queue/first_slots.py": "1b83ff56107ecec7521b298019b4592fa6527bfcb577ecb22fdd6a49199e45eb"
+    "crates/player/src/persistence_check.rs": "975ac1c164d5d725d38ebe4324dd5d5fb881773bc2bc0034cd8f4dcba734c62e",
+    "scripts/queue/first_slots.py": "def1238fe72e2ce28a60204add37964c6440262ec9df1afce7816be78dfaa2a8",
+    "crates/host-services/tests/slot_ownership.rs": "6c96be9c46d7e912cbfe011140a420d0e2297bb8990203ae68b265880d2805cc"
   },
   "module_sources": {
     "clock.time": [
@@ -15889,7 +15890,7 @@
     "docs/combat-feedback.md": "2793392ba6e0e31ef6237629b8e4db9005c515292f1f523855fc6e513c65a8d5",
     "docs/component-schemas.md": "9da893cc91df24dc044ef89afc027e68fb7e7b527781d8a4deb53c2e5d8dd24f",
     "docs/content.md": "1ea5b04899f34e1481fd94010f86f4a7485b6a019bb275d8d51b224bde69d3bf",
-    "docs/current-status.md": "3d01cdd13ce156e1668b2d2113a22dec95e89284a06efdf3607eb29b00b5b1bd",
+    "docs/current-status.md": "eb9d35df599f97896c1af245a5bab203a852e3f55015cd12bed4174d761f0d07",
     "docs/custom-program-store.md": "9adb2f79a2285cd2bf16abe8d2a6eb74ea40317accb7aa43825a7f6d0bed0300",
     "docs/custom-rust.md": "0295bed730135f5c1a7232c595b57371f575c7b85e141579db5fee209b7b0f5d",
     "docs/custom-state.md": "e6c9591529974ba8b3c9f08f005a53c3b8337d7e155142510d653fc4ef9c3759",
@@ -16226,7 +16227,7 @@
     "docs/ru/combat-feedback.md": "f5e9222dda210bb164c103b0c779bd0235ad891e0a14d1ebc15871ecd61d213a",
     "docs/ru/component-schemas.md": "8a8fd9163cca18ad3d53e6c2de60fc48fe334d163380ee4d836eb08040cfaad7",
     "docs/ru/content.md": "226d24e4507b5d908dc18d7ccb523fbd805f721b99cb293d2297082c7ab85496",
-    "docs/ru/current-status.md": "0059b066ce9b085d078b2d634c47e62bc2572969fe141c34525db7c11aebfe1f",
+    "docs/ru/current-status.md": "3e7ad81c25abab7fb91bd91925c4be80699beccaaa0e68cffceeed0d1709e965",
     "docs/ru/custom-program-store.md": "d0e16783a8f678c9b9fda07360b46b63b932f818392c2826eeab9e98c1394853",
     "docs/ru/custom-rust.md": "48a754fbacb2d7e777af80f71bbde9d41ef71d1331b149bc1eb576358a3f890a",
     "docs/ru/custom-state.md": "86873778e9f4c7787370ba6c6c914bccbbd2b6d2a699dba177aef0e87de3a8ff",
@@ -16415,7 +16416,7 @@
     "scripts/queue/audio-loopback.ps1": "b28afe8db87fdeffccd8674877482530db89e3aee2c2e9d4ac8dfe62060cf91a",
     "scripts/queue/audit_retention.py": "a2a622da743d7b13e39e3143f1fdb06a31ea307a1d58c9fec250a634862907ca",
     "scripts/queue/check-storage.ps1": "ccdc2d74ab9b6c0f765813ca46624a22006c1bc0bc56de6ec3bf0cc60e67c7b8",
-    "scripts/queue/checks.json": "56d20b5f715e477a1a01cf289b913cebc1cd5cbde4f8af0573b77d6cc2abbd80",
+    "scripts/queue/checks.json": "36b100c96cc9f68dd09756ec13f62da78e3cdff09aea9fb24280b47da4d078d3",
     "scripts/queue/common.ps1": "d23d7a81280981a3752262c3434f2c20ac177408adee04be428cf8fc694b4a35",
     "scripts/queue/docs_navigation.py": "98e1fef5fc7a1645bbdb294bfac212644c4d596735a783f80fbdba50514c86fc",
     "scripts/queue/experiment_gate.py": "fe8bb71b953af21d5667767941eed51839294c7f96e08148e713adca9c43b6d0",
@@ -16534,6 +16535,6 @@
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
     "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
-    "scripts/queue/first_slots.py": "1b83ff56107ecec7521b298019b4592fa6527bfcb577ecb22fdd6a49199e45eb"
+    "scripts/queue/first_slots.py": "def1238fe72e2ce28a60204add37964c6440262ec9df1afce7816be78dfaa2a8"
   }
 }

@@ -7,9 +7,20 @@
   },
   "first-slots-after": {
     "group": "gpu",
-    "render": "offscreen",
+    "render": "window",
+    "interactive": true,
     "timeout_seconds": 10800,
     "steps": [["python", "-B", "scripts/queue/first_slots.py", "{artifacts}/first-slots", "{tools}/../../../..", "after"]]
+  },
+  "first-slots-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 10800,
+    "steps": [
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-host-services", "--features", "persistence", "--tests", "--", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-host", "--lib", "neutral_tests::real_registered_persistence_round_trips_committed_host_state_and_rejects_uncommitted_payload", "--", "--exact", "--nocapture"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-g1", "--lib"]
+    ]
   },
   "v052-composition": {
     "group": "gpu",
