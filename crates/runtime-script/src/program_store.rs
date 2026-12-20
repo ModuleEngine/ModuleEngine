@@ -2102,6 +2102,11 @@ fn update(ctx: &mut ScriptContext) {
             })
             .unwrap()
             .clone();
+        assert!(
+            fs::canonicalize(&core)
+                .unwrap()
+                .starts_with(fs::canonicalize(compiler.target_dir.as_ref().unwrap()).unwrap())
+        );
         let mutated = Arc::new(AtomicBool::new(false));
         let hook_mutated = mutated.clone();
         *store.handoff_test_hook.lock().unwrap() = Some(Arc::new(move |point| {
