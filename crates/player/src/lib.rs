@@ -5,6 +5,8 @@ mod install;
 pub use module_engine_animation_composition::EXTENSION_SOURCE_FILES as ANIMATION_EXTENSION_SOURCE_FILES;
 pub mod native_features;
 pub mod package;
+#[cfg(feature = "g1")]
+pub mod persistence_check;
 pub mod source_modules;
 
 #[cfg(feature = "ui")]
