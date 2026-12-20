@@ -588,14 +588,17 @@ impl CompiledProgramStore {
             let admission = self.admit(cancel)?;
             let proof_started = Instant::now();
             let resolved = crate::cache_context::resolve(compiler, cancel)?;
+            self.trace.log(format_args!("resolve context {} us", elapsed(proof_started)));
             let hint_key = Self::hint_key(&resolved.context, source, kind);
             let hints = self
                 .lock()
                 .hints
                 .get(&hint_key)
                 .map(|(hints, _)| hints.clone());
+            let inputs_started = Instant::now();
             let prepared =
                 freshness::prepare(&resolved.context, source, kind, hints.as_ref(), cancel)?;
+            self.trace.log(format_args!("prepare inputs {} us", elapsed(inputs_started)));
             self.counters
                 .proof_micros
                 .fetch_add(elapsed(proof_started), Ordering::Relaxed);
@@ -647,12 +650,16 @@ impl CompiledProgramStore {
                     cancel,
                     compiler.compile_timeout,
                 )?;
+                self.trace.log(format_args!("SDK lease wait {} us", elapsed(started)));
+                let sdk_started = Instant::now();
                 let sdk_proven = if let Some(lease) = &sdk_lease {
                     lease.verify(&prepared, cancel, false, self.trace)?
                 } else {
                     self.trace.log(format_args!("cached SDK lease unavailable"));
                     false
                 };
+                self.trace.log(format_args!("SDK receipt verification {} us", elapsed(sdk_started)));
+                let validation_started = Instant::now();
                 let validation = if sdk_proven {
                     freshness::validate(&prepared, &seal, cancel)?
                 } else {
@@ -663,6 +670,7 @@ impl CompiledProgramStore {
                         hints: hints.clone().unwrap_or_default(),
                     }
                 };
+                self.trace.log(format_args!("validate sealed inputs {} us", elapsed(validation_started)));
                 self.counters
                     .proof_micros
                     .fetch_add(elapsed(started), Ordering::Relaxed);

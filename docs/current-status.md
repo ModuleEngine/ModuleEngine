@@ -60,6 +60,8 @@ Custom Rust builds wait up to one second in total for both output readers after 
 
 A [scheduled Custom Rust Update](custom-rust.md#ecs-inputs-for-scheduled-rust-update) can declare the ECS inputs it reads. Existing sources without a declaration receive the full ECS view. The generated Two Arenas controller and empty scheduled Update slots in new Team projects declare that they need no ECS inputs.
 
+Scheduled Custom can separately declare exact resource IDs or an empty resource list. Existing declarations retain dynamic resource access. Oversized static path tables fail during preparation with the field identified; export selection is unchanged. Worker diagnostics retain the actual error kind and budget, and timeout acceptance requires `Timeout(150)`. See the [Custom input contract](custom-rust.md#ecs-inputs-for-scheduled-rust-update).
+
 <a id="открыто-и-не-подтверждено"></a>
 
 ## Open and unconfirmed
