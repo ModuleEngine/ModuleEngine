@@ -3518,6 +3518,63 @@ pub(crate) mod workflow_tests {
     }
 
     #[test]
+    fn first_history_scene_history_memory_scaling() {
+        for scene_count in [1, 10, 100] {
+            let (_fixture, mut editor) = Fixture::new(true);
+            let mut template = editor
+                .document
+                .game
+                .as_ref()
+                .unwrap()
+                .scenes
+                .values()
+                .next()
+                .unwrap()
+                .clone();
+            template.objects.truncate(1);
+            editor.document.game.as_mut().unwrap().scenes = (0..scene_count)
+                .map(|i| (format!("scene-{i}"), template.clone()))
+                .collect();
+            editor.history =
+                module_engine_project::SnapshotHistory::new(editor.document.clone(), 200);
+            for transition in 1..=201 {
+                editor
+                    .document
+                    .game
+                    .as_mut()
+                    .unwrap()
+                    .scenes
+                    .get_mut("scene-0")
+                    .unwrap()
+                    .objects[0]
+                    .object
+                    .transform
+                    .translation[0] = transition as f32;
+                editor.changed(false);
+                editor.flush_history();
+                if [1, 10, 100, 200, 201].contains(&transition) {
+                    let serialized: usize = editor
+                        .history
+                        .entries()
+                        .iter()
+                        .map(|entry| serde_json::to_vec(&entry.document).unwrap().len())
+                        .sum();
+                    #[cfg(windows)]
+                    let working_set = first_history_working_set();
+                    #[cfg(not(windows))]
+                    let working_set = 0;
+                    println!(
+                        "FIRST_HISTORY_SCENE_MEMORY {}",
+                        serde_json::json!({"scenes":scene_count,"transition":transition,"retained_snapshots":editor.history.entries().len(),"serialized_history_bytes":serialized,"process_working_set":working_set,"scope":"serialized volume is distinct from heap allocation, process working set includes caches and allocator"})
+                    );
+                }
+            }
+            assert_eq!(editor.history.entries().len(), 201);
+            assert_eq!(editor.history.cursor(), 200);
+        }
+    }
+
+    #[test]
     fn first_history_raw_group_gesture_release_and_json_visibility() {
         for count in [1, 20, 100] {
             for visible in [false, true] {
