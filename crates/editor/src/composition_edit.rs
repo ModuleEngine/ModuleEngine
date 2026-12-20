@@ -268,6 +268,7 @@ impl Editor {
         self.commit_scene_document_with_mode(candidate, "Change Engine library", true)?;
         self.history.record("Before Engine library change", &before);
         self.history.record("Change Engine library", &self.document);
+        self.prune_asset_history();
         self.history_dirty = false;
         self.composition_edit = Default::default();
         self.status = "Engine library changed as one Undo step. Save Project to store it; installed native code is unchanged.".into();

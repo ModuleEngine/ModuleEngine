@@ -1,22 +1,196 @@
 {
+  "first-history-regressions": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 10800,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "history-probe",
+        "--bin",
+        "module-engine-editor",
+        "first_history_",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "history-probe",
+        "--bin",
+        "module-engine-editor",
+        "composition_edit::tests",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "history-probe",
+        "--bin",
+        "module-engine-editor",
+        "scene_workspace::tests",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "history-probe",
+        "--bin",
+        "module-engine-editor",
+        "preservation_",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "history-probe",
+        "--bin",
+        "module-engine-editor",
+        "first_index_keeps_redo",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "history-probe",
+        "--bin",
+        "module-engine-editor",
+        "file_draft_is_resolved_before_other_views_edit_the_document",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    ]
+  },
+  "first-history-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 10800,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "module-engine-editor",
+        "--bin",
+        "module-engine-editor",
+        "first_history_",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    ]
+  },
   "v053-player-preflight": {
     "group": "gpu",
     "render": "offscreen",
     "timeout_seconds": 5400,
-    "steps": [["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "--", "v053_", "runtime_delivery_keeps_team_asset_library_and_player_prunes_unused_assets", "generated_player_paths_are_rejected_before_creating_destination", "case_aliases_and_conflicting_backend_bytes_fail_preflight", "--nocapture", "--test-threads=1"]]
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification",
+        "--bin",
+        "module-engine-editor",
+        "--",
+        "v053_",
+        "runtime_delivery_keeps_team_asset_library_and_player_prunes_unused_assets",
+        "generated_player_paths_are_rejected_before_creating_destination",
+        "case_aliases_and_conflicting_backend_bytes_fail_preflight",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    ]
   },
   "v053-player-package": {
     "group": "gpu",
     "render": "window",
     "interactive": true,
     "timeout_seconds": 18000,
-    "steps": [["python", "-B", "scripts/queue/v053_player.py", "{artifacts}/v053"]]
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/v053_player.py",
+        "{artifacts}/v053"
+      ]
+    ]
   },
   "v053-player-assets": {
     "group": "gpu",
     "render": "offscreen",
     "timeout_seconds": 5400,
-    "steps": [["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "v053_", "--", "--nocapture", "--test-threads=1"]]
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification",
+        "--bin",
+        "module-engine-editor",
+        "v053_",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    ]
   },
   "v052-composition": {
     "group": "gpu",
