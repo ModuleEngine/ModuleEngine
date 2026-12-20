@@ -3409,6 +3409,7 @@ pub(crate) mod workflow_tests {
                     .collect();
                 editor.history =
                     module_engine_project::SnapshotHistory::new(editor.document.clone(), 200);
+                assert!(editor.can_author_engine());
                 let before = editor.document.clone();
                 let revision = editor.document_revision;
                 let mut elapsed = Vec::new();
@@ -3422,15 +3423,20 @@ pub(crate) mod workflow_tests {
                         })
                         .collect();
                     let started = Instant::now();
+                    editor.authoring_intent = true;
                     editor.engine_actions(actions);
+                    editor.authoring_intent = false;
                     elapsed.push(started.elapsed().as_secs_f64() * 1000.);
+                    assert_eq!(editor.policy_baseline, editor.document);
                 }
+                let commit_started = Instant::now();
+                editor.flush_history();
+                let history_commit_ms = commit_started.elapsed().as_secs_f64() * 1000.;
                 elapsed.sort_by(f64::total_cmp);
                 println!(
                     "FIRST_HISTORY_MOTION {}",
-                    serde_json::json!({"payload":payload,"nodes":count,"frames":20,"notifications":editor.document_revision-revision,"p95_ms":elapsed[18],"max_ms":elapsed[19],"serialized_document_bytes":serde_json::to_vec(&editor.document).unwrap().len()})
+                    serde_json::json!({"payload":payload,"nodes":count,"frames":20,"engine_authoring":true,"history_commit_ms":history_commit_ms,"actual_json_formats":editor.json_formats,"snapshots":editor.history.entries().len(),"notifications":editor.document_revision-revision,"p95_ms":elapsed[18],"max_ms":elapsed[19],"serialized_document_bytes":serde_json::to_vec(&editor.document).unwrap().len()})
                 );
-                editor.flush_history();
                 assert_eq!(editor.history.entries().len(), 2);
                 let after = editor.document.clone();
                 assert_eq!(editor.history.undo().unwrap(), before);
@@ -3683,197 +3689,222 @@ pub(crate) mod workflow_tests {
 
     #[test]
     fn first_history_raw_group_gesture_release_and_json_visibility() {
-        for count in [1, 20, 100] {
-            for visible in [false, true] {
-                let (_fixture, mut editor) = Fixture::new(false);
-                let prototype = editor.document.root.nodes[0].clone();
-                editor.document.root.edges.clear();
-                editor.document.root.nodes = (0..count)
-                    .map(|i| {
-                        let mut n = prototype.clone();
-                        n.id = format!("gesture-{i}");
-                        n.position = [60., 60. + i as f32 * 160.];
-                        n
-                    })
-                    .collect();
-                editor.history =
-                    module_engine_project::SnapshotHistory::new(editor.document.clone(), 200);
-                let before = editor.document.clone();
-                let ctx = egui::Context::default();
-                let frame = |editor: &mut Editor, events| {
-                    ctx.run_ui(
-                        egui::RawInput {
-                            screen_rect: Some(egui::Rect::from_min_size(
-                                egui::Pos2::ZERO,
-                                egui::vec2(1200., 720.),
-                            )),
-                            events,
-                            ..Default::default()
-                        },
-                        |ui| {
-                            editor.finish_released_graph_drag(
-                                ui.input(|input| input.pointer.primary_down()),
-                            );
-                            editor.graph_panel(ui);
-                        },
-                    )
-                    .drop_without_applying_deltas();
-                    if visible {
-                        editor.refresh_json_draft();
-                    }
-                };
-                frame(&mut editor, vec![]);
-                editor.graph_canvas.selected_nodes = editor
-                    .document
-                    .root
-                    .nodes
-                    .iter()
-                    .map(|n| n.id.clone())
-                    .collect();
-                let start = editor.graph_canvas.layout.headers["gesture-0"].center();
-                frame(&mut editor, vec![egui::Event::PointerMoved(start)]);
-                frame(
-                    &mut editor,
-                    vec![egui::Event::PointerButton {
-                        pos: start,
-                        button: egui::PointerButton::Primary,
-                        pressed: true,
-                        modifiers: Default::default(),
-                    }],
-                );
-                let formats = editor.json_formats;
-                let mut times = Vec::new();
-                for i in 1..=20 {
-                    let began = Instant::now();
-                    frame(
-                        &mut editor,
-                        vec![egui::Event::PointerMoved(
-                            start + egui::vec2(i as f32 * 2., i as f32),
-                        )],
-                    );
-                    times.push(began.elapsed().as_secs_f64() * 1000.);
-                    if i == 10 {
-                        editor.last_tick += 1.;
-                        frame(&mut editor, vec![]);
-                        editor.poll_candidates();
-                        assert_eq!(
-                            editor.history.entries().len(),
-                            1,
-                            "held stationary drag must not debounce into an Undo boundary"
+        for payload in [8_192, 262_144] {
+            for count in [1, 20, 100] {
+                for visible in [false, true] {
+                    let (_fixture, mut editor) = Fixture::new(false);
+                    assert!(editor.can_author_engine());
+                    editor
+                        .document
+                        .legacy_archive
+                        .insert("weight".into(), serde_json::json!("x".repeat(payload)));
+                    let prototype = editor.document.root.nodes[0].clone();
+                    editor.document.root.edges.clear();
+                    editor.document.root.nodes = (0..count)
+                        .map(|i| {
+                            let mut n = prototype.clone();
+                            n.id = format!("gesture-{i}");
+                            n.position = [60., 60. + i as f32 * 160.];
+                            n
+                        })
+                        .collect();
+                    editor.history =
+                        module_engine_project::SnapshotHistory::new(editor.document.clone(), 200);
+                    let before = editor.document.clone();
+                    let ctx = egui::Context::default();
+                    let frame = |editor: &mut Editor, events| {
+                        let formats_before = editor.json_formats;
+                        ctx.run_ui(
+                            egui::RawInput {
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    egui::vec2(1200., 720.),
+                                )),
+                                events,
+                                ..Default::default()
+                            },
+                            |ui| {
+                                editor.finish_released_graph_drag(
+                                    ui.input(|input| input.pointer.primary_down()),
+                                );
+                                editor.authoring_intent = true;
+                                editor.graph_panel(ui);
+                                editor.authoring_intent = false;
+                            },
+                        )
+                        .drop_without_applying_deltas();
+                        if visible {
+                            editor.refresh_json_draft();
+                        }
+                        assert!(
+                            editor.json_formats - formats_before <= 1,
+                            "more than one format per UI frame"
                         );
-                    }
-                }
-                frame(
-                    &mut editor,
-                    vec![egui::Event::PointerButton {
-                        pos: start + egui::vec2(40., 20.),
-                        button: egui::PointerButton::Primary,
-                        pressed: false,
-                        modifiers: Default::default(),
-                    }],
-                );
-                let after = editor.document.clone();
-                assert_ne!(after, before);
-                assert!(
-                    after
+                    };
+                    frame(&mut editor, vec![]);
+                    editor.graph_canvas.selected_nodes = editor
+                        .document
                         .root
                         .nodes
                         .iter()
-                        .zip(&before.root.nodes)
-                        .all(|(a, b)| a.position != b.position)
-                );
-                assert_eq!(editor.history.entries().len(), 2);
-                if count == 1 && !visible {
-                    let drag = |editor: &mut Editor, back: bool| {
-                        frame(editor, vec![]);
-                        let start = editor.graph_canvas.layout.headers["gesture-0"].center();
-                        frame(editor, vec![egui::Event::PointerMoved(start)]);
-                        frame(
-                            editor,
-                            vec![egui::Event::PointerButton {
-                                pos: start,
-                                button: egui::PointerButton::Primary,
-                                pressed: true,
-                                modifiers: Default::default(),
-                            }],
-                        );
-                        frame(
-                            editor,
-                            vec![egui::Event::PointerMoved(start + egui::vec2(30., 0.))],
-                        );
-                        if back {
-                            frame(editor, vec![egui::Event::PointerMoved(start)]);
-                        }
-                        frame(
-                            editor,
-                            vec![egui::Event::PointerButton {
-                                pos: if back {
-                                    start
-                                } else {
-                                    start + egui::vec2(30., 0.)
-                                },
-                                button: egui::PointerButton::Primary,
-                                pressed: false,
-                                modifiers: Default::default(),
-                            }],
-                        );
-                    };
-                    drag(&mut editor, false);
-                    let second = editor.document.clone();
-                    assert_ne!(second, after);
-                    assert_eq!(
-                        editor.history.entries().len(),
-                        3,
-                        "two quick releases must be distinct Undo transitions"
+                        .map(|n| n.id.clone())
+                        .collect();
+                    let start = editor.graph_canvas.layout.headers["gesture-0"].center();
+                    frame(&mut editor, vec![egui::Event::PointerMoved(start)]);
+                    frame(
+                        &mut editor,
+                        vec![egui::Event::PointerButton {
+                            pos: start,
+                            button: egui::PointerButton::Primary,
+                            pressed: true,
+                            modifiers: Default::default(),
+                        }],
                     );
-                    editor.undo();
-                    assert_eq!(editor.document, after);
+                    let formats = editor.json_formats;
+                    let mut times = Vec::new();
+                    for i in 1..=20 {
+                        let began = Instant::now();
+                        frame(
+                            &mut editor,
+                            vec![egui::Event::PointerMoved(
+                                start + egui::vec2(i as f32 * 2., i as f32),
+                            )],
+                        );
+                        times.push(began.elapsed().as_secs_f64() * 1000.);
+                        if i == 10 {
+                            editor.last_tick += 1.;
+                            frame(&mut editor, vec![]);
+                            editor.poll_candidates();
+                            assert_eq!(
+                                editor.history.entries().len(),
+                                1,
+                                "held stationary drag must not debounce into an Undo boundary"
+                            );
+                        }
+                    }
+                    let release_started = Instant::now();
+                    frame(
+                        &mut editor,
+                        vec![egui::Event::PointerButton {
+                            pos: start + egui::vec2(40., 20.),
+                            button: egui::PointerButton::Primary,
+                            pressed: false,
+                            modifiers: Default::default(),
+                        }],
+                    );
+                    let release_ms = release_started.elapsed().as_secs_f64() * 1000.;
+                    if visible {
+                        assert_eq!(
+                            serde_json::from_str::<GraphDocument>(&editor.json_draft).unwrap(),
+                            editor.document
+                        );
+                    }
+                    let gesture_formats = editor.json_formats - formats;
+                    assert_eq!(editor.policy_baseline, editor.document);
+                    let snapshots = editor.history.entries().len();
+                    let after = editor.document.clone();
+                    assert_ne!(after, before);
+                    assert!(
+                        after
+                            .root
+                            .nodes
+                            .iter()
+                            .zip(&before.root.nodes)
+                            .all(|(a, b)| a.position != b.position)
+                    );
+                    assert_eq!(editor.history.entries().len(), 2);
+                    if count == 1 && !visible {
+                        let drag = |editor: &mut Editor, back: bool| {
+                            frame(editor, vec![]);
+                            let start = editor.graph_canvas.layout.headers["gesture-0"].center();
+                            frame(editor, vec![egui::Event::PointerMoved(start)]);
+                            frame(
+                                editor,
+                                vec![egui::Event::PointerButton {
+                                    pos: start,
+                                    button: egui::PointerButton::Primary,
+                                    pressed: true,
+                                    modifiers: Default::default(),
+                                }],
+                            );
+                            frame(
+                                editor,
+                                vec![egui::Event::PointerMoved(start + egui::vec2(30., 0.))],
+                            );
+                            if back {
+                                frame(editor, vec![egui::Event::PointerMoved(start)]);
+                            }
+                            frame(
+                                editor,
+                                vec![egui::Event::PointerButton {
+                                    pos: if back {
+                                        start
+                                    } else {
+                                        start + egui::vec2(30., 0.)
+                                    },
+                                    button: egui::PointerButton::Primary,
+                                    pressed: false,
+                                    modifiers: Default::default(),
+                                }],
+                            );
+                        };
+                        drag(&mut editor, false);
+                        let second = editor.document.clone();
+                        assert_ne!(second, after);
+                        assert_eq!(
+                            editor.history.entries().len(),
+                            3,
+                            "two quick releases must be distinct Undo transitions"
+                        );
+                        editor.undo();
+                        assert_eq!(editor.document, after);
+                        editor.undo();
+                        assert_eq!(editor.document, before);
+                        editor.redo();
+                        assert_eq!(editor.document, after);
+                        editor.redo();
+                        assert_eq!(editor.document, second);
+                        drag(&mut editor, true);
+                        assert_eq!(
+                            editor.document, second,
+                            "out-and-back changes no authored positions"
+                        );
+                        assert_eq!(editor.history.entries().len(), 3);
+                        editor.undo();
+                        assert_eq!(editor.document, after);
+                    }
+                    // An unfinished out-and-back edit is equal to the accepted boundary.
+                    editor.engine_actions(
+                        after
+                            .root
+                            .nodes
+                            .iter()
+                            .map(|n| {
+                                crate::canvas::CanvasAction::Move(
+                                    n.id.clone(),
+                                    [n.position[0] + 10., n.position[1]],
+                                )
+                            })
+                            .collect(),
+                    );
+                    editor.engine_actions(
+                        after
+                            .root
+                            .nodes
+                            .iter()
+                            .map(|n| crate::canvas::CanvasAction::Move(n.id.clone(), n.position))
+                            .collect(),
+                    );
                     editor.undo();
                     assert_eq!(editor.document, before);
                     editor.redo();
                     assert_eq!(editor.document, after);
-                    editor.redo();
-                    assert_eq!(editor.document, second);
-                    drag(&mut editor, true);
-                    assert_eq!(
-                        editor.document, second,
-                        "out-and-back changes no authored positions"
+                    times.sort_by(f64::total_cmp);
+                    println!(
+                        "FIRST_HISTORY_RAW_GESTURE {}",
+                        serde_json::json!({"nodes":count,"payload":payload,"engine_authoring":true,"json_visible":visible,"actual_json_formats":gesture_formats,"release_ms":release_ms,"snapshots":snapshots,"p95_ms":times[18],"max_ms":times[19],"scope":"egui raw pointer gesture, not native input latency"})
                     );
-                    assert_eq!(editor.history.entries().len(), 3);
-                    editor.undo();
-                    assert_eq!(editor.document, after);
                 }
-                // An unfinished out-and-back edit is equal to the accepted boundary.
-                editor.engine_actions(
-                    after
-                        .root
-                        .nodes
-                        .iter()
-                        .map(|n| {
-                            crate::canvas::CanvasAction::Move(
-                                n.id.clone(),
-                                [n.position[0] + 10., n.position[1]],
-                            )
-                        })
-                        .collect(),
-                );
-                editor.engine_actions(
-                    after
-                        .root
-                        .nodes
-                        .iter()
-                        .map(|n| crate::canvas::CanvasAction::Move(n.id.clone(), n.position))
-                        .collect(),
-                );
-                editor.undo();
-                assert_eq!(editor.document, before);
-                editor.redo();
-                assert_eq!(editor.document, after);
-                times.sort_by(f64::total_cmp);
-                println!(
-                    "FIRST_HISTORY_RAW_GESTURE {}",
-                    serde_json::json!({"nodes":count,"json_visible":visible,"actual_json_formats":editor.json_formats-formats,"p95_ms":times[18],"max_ms":times[19],"scope":"egui raw pointer gesture, not native input latency"})
-                );
             }
         }
     }
