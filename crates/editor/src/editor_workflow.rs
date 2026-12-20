@@ -3518,6 +3518,109 @@ pub(crate) mod workflow_tests {
     }
 
     #[test]
+    fn first_history_material_and_large_file_journal_cost() {
+        let (fixture, mut editor) = Fixture::new(false);
+        let ctx = egui::Context::default();
+        editor.request_asset_action(
+            BrowserAction::NewMaterial {
+                path: "assets/cost.material".into(),
+            },
+            &ctx,
+        );
+        complete_asset_job(&mut editor, &ctx);
+        let manifest = AssetManifest::from_value(&editor.document.asset_manifest).unwrap();
+        let id = manifest
+            .assets
+            .iter()
+            .find(|(_, a)| a.path == "assets/cost.material")
+            .unwrap()
+            .0
+            .clone();
+        let mut elapsed = Vec::new();
+        for i in 0..200 {
+            let document = editor.document.clone();
+            editor
+                .assets
+                .test_material_details(&fixture.root)
+                .test_edit(&document, &id, if i % 2 == 0 { 0.21 } else { 0.79 });
+            let action = editor
+                .assets
+                .test_material_details(&fixture.root)
+                .test_apply(&id);
+            let began = Instant::now();
+            editor.request_asset_action(action, &ctx);
+            complete_asset_job(&mut editor, &ctx);
+            elapsed.push(began.elapsed().as_secs_f64() * 1000.);
+        }
+        let exact = fs::read(fixture.root.join("assets/cost.material")).unwrap();
+        let began = Instant::now();
+        editor.undo();
+        let undo_ms = began.elapsed().as_secs_f64() * 1000.;
+        editor.redo();
+        assert_eq!(
+            fs::read(fixture.root.join("assets/cost.material")).unwrap(),
+            exact
+        );
+        fs::write(
+            fixture.root.join("assets/large.bin"),
+            vec![173u8; 16 * 1024 * 1024],
+        )
+        .unwrap();
+        let infos = AssetWorkspace::new(&fixture.root, Vec::<String>::new())
+            .unwrap()
+            .synchronize(&mut editor.document)
+            .unwrap();
+        let large = infos
+            .iter()
+            .find(|a| a.path == "assets/large.bin")
+            .unwrap()
+            .id
+            .clone();
+        editor.changed(false);
+        assert!(editor.save_workflow());
+        let began = Instant::now();
+        editor.request_asset_action(
+            BrowserAction::Rename {
+                id: large,
+                name: "large-moved.bin".into(),
+            },
+            &ctx,
+        );
+        complete_asset_job(&mut editor, &ctx);
+        let move_ms = began.elapsed().as_secs_f64() * 1000.;
+        let began = Instant::now();
+        editor.undo();
+        let file_undo_ms = began.elapsed().as_secs_f64() * 1000.;
+        assert_eq!(
+            fs::read(fixture.root.join("assets/large.bin")).unwrap(),
+            vec![173u8; 16 * 1024 * 1024]
+        );
+        editor.redo();
+        assert_eq!(
+            fs::read(fixture.root.join("assets/large-moved.bin")).unwrap(),
+            vec![173u8; 16 * 1024 * 1024]
+        );
+        fn disk(path: &Path) -> u64 {
+            fs::read_dir(path)
+                .unwrap()
+                .map(|entry| {
+                    let p = entry.unwrap().path();
+                    if p.is_dir() {
+                        disk(&p)
+                    } else {
+                        fs::metadata(p).unwrap().len()
+                    }
+                })
+                .sum()
+        }
+        elapsed.sort_by(f64::total_cmp);
+        println!(
+            "FIRST_HISTORY_FILE_COST {}",
+            serde_json::json!({"material_applies":200,"apply_p95_ms":elapsed[189],"apply_max_ms":elapsed[199],"material_undo_ms":undo_ms,"resource_bytes":16*1024*1024,"rename_ms":move_ms,"file_undo_ms":file_undo_ms,"retained_snapshots":editor.history.entries().len(),"file_records":editor.workflow.asset_history.len(),"journal_disk_bytes":disk(&fixture.root.join(".asset-history"))})
+        );
+    }
+
+    #[test]
     fn first_history_scene_history_memory_scaling() {
         for scene_count in [1, 10, 100] {
             let (_fixture, mut editor) = Fixture::new(true);
@@ -3640,6 +3743,16 @@ pub(crate) mod workflow_tests {
                         )],
                     );
                     times.push(began.elapsed().as_secs_f64() * 1000.);
+                    if i == 10 {
+                        editor.last_tick += 1.;
+                        frame(&mut editor, vec![]);
+                        editor.poll_candidates();
+                        assert_eq!(
+                            editor.history.entries().len(),
+                            1,
+                            "held stationary drag must not debounce into an Undo boundary"
+                        );
+                    }
                 }
                 frame(
                     &mut editor,

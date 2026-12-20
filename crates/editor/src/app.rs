@@ -1035,7 +1035,16 @@ impl Editor {
             self.last_render = -1.;
             self.status = "Renderer configuration applied".into();
         }
-        if self.history_dirty && self.last_tick - self.history_edit_time > 0.45 {
+        let graph_drag_active = self.graph_canvas.node_drag_active
+            || self
+                .engine_panes
+                .values()
+                .chain(self.project_panes.values())
+                .any(|pane| pane.graph_canvas.node_drag_active);
+        if !graph_drag_active
+            && self.history_dirty
+            && self.last_tick - self.history_edit_time > 0.45
+        {
             self.flush_history();
         }
         let ready = self

@@ -1223,6 +1223,16 @@ impl Editor {
                 (now - self.last_tick).clamp(0.0, 0.1)
             };
             self.last_tick = now;
+            if !ctx.input(|input| input.pointer.primary_down()) {
+                self.graph_canvas.node_drag_active = false;
+                for pane in self
+                    .engine_panes
+                    .values_mut()
+                    .chain(self.project_panes.values_mut())
+                {
+                    pane.graph_canvas.node_drag_active = false;
+                }
+            }
             self.poll_candidates();
             if !self.workflow.blocks_document_edits() {
                 self.tick_simulation(dt);
