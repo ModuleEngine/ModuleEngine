@@ -85,7 +85,7 @@ fn p0_fixed_tick_journal_preflight() {
         "game-controller".into(),
         format!(
             r#"// module-engine-inputs: {{"resources":[]}}
-// module-engine-state: {{"schema":"p0.fixed.v1","initial":{{"handled":false}}}}
+// module-engine-state: {{"schema":"p0.fixed.v1","initial":{{"handled":false,"must_not_commit":false}}}}
 fn update(ctx: &mut ScriptContext) {{
     if ctx.input["interact"].as_bool() == Some(true) {{
         ctx.state["handled"] = serde_json::json!(true);
@@ -99,6 +99,30 @@ fn update(ctx: &mut ScriptContext) {{
 }}
 "#
         ),
+    );
+    // Reproduce the old fixture's early schema refusal with the real validator;
+    // the late-command probe must instead return a valid candidate ScriptTick.
+    let old = module_engine_script::StateDeclaration::from_source(
+        "// module-engine-state: {\"schema\":\"p0.fixed.v1\",\"initial\":{\"handled\":false}}",
+    )
+    .unwrap();
+    assert!(matches!(
+        old.validate(&json!({"handled":true,"must_not_commit":true})),
+        Err(module_engine_script::ScriptError::Packet(message))
+            if message == "state does not match declared schema p0.fixed.v1"
+    ));
+    let declaration = module_engine_script::StateDeclaration::from_source(
+        &document.custom_sources["game-controller"],
+    )
+    .unwrap();
+    declaration.validate(&declaration.initial).unwrap();
+    declaration
+        .validate(&json!({"handled":true,"must_not_commit":true}))
+        .unwrap();
+    assert!(
+        declaration
+            .validate(&json!({"handled":false,"must_not_commit":false,"undeclared":true}))
+            .is_err()
     );
     let authored = serde_json::to_vec(&document).unwrap();
     let observed = p0_observed();
@@ -161,7 +185,7 @@ fn update(ctx: &mut ScriptContext) {{
                 .collect::<Vec<_>>();
             assert!(
                 !candidates.is_empty(),
-                "real script response was not observed"
+                "real script response was not observed at seq={seq}, result={result:?}"
             );
             let after = p0_session_state(host);
             let (outcome, commands, events, outputs) = if seq == 12 {
