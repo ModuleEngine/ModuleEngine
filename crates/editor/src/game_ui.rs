@@ -5158,7 +5158,7 @@ pub fn update(ctx: &mut ScriptContext) {
             .capture_lock(
                 &document,
                 ProfileIdentity::from_payload("fixture.ui-hold", "1", &json!({})).unwrap(),
-                None,
+                Some(module_engine_script::read_sdk_identity(&root).unwrap()),
             )
             .unwrap()
             .apply_to(&mut document);
