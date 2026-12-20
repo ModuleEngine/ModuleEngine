@@ -1461,6 +1461,7 @@ impl GameHost {
     /// and document; loading a candidate may merely warm the content cache.
     pub fn refresh_author_preview(&mut self, document: &GraphDocument) -> Result<(), String> {
         validate_host_contracts(&self.composition, document, &self.options.render)?;
+        self.validate_script_asset_manifest(document)?;
         if self.simulation_started
             || self.session.state().tick != 0
             || self.session.state().time != 0.
@@ -2826,6 +2827,10 @@ impl GameHost {
         let mut replacements = vec![];
         for (instance, source) in &self.script_sources {
             if source == id {
+                let paths =
+                    script_asset_paths(&self.document.asset_manifest, candidate.world_inputs())?;
+                CompiledScript::validate_asset_paths(&paths)
+                    .map_err(|error| format!("Custom '{instance}': {error}"))?;
                 let slot = &self.slots[instance];
                 let active = slot.lock().map_err(|_| "Custom slot poisoned")?;
                 let replacement = candidate
@@ -2858,6 +2863,10 @@ impl GameHost {
         let mut replacements = vec![];
         for (instance, source) in &self.script_sources {
             if source == id {
+                let paths =
+                    script_asset_paths(&self.document.asset_manifest, candidate.world_inputs())?;
+                CompiledScript::validate_asset_paths(&paths)
+                    .map_err(|error| format!("Custom '{instance}': {error}"))?;
                 let replacement = candidate
                     .fork_instance()
                     .with_asset_root(&self.root)
@@ -2928,6 +2937,7 @@ impl GameHost {
         if document == &self.document {
             return Ok(());
         }
+        self.validate_script_asset_manifest(document)?;
         validate_host_contracts(&self.composition, document, &self.options.render)?;
         self.validate_session_compatibility(document)?;
         if !self.simulation_started
@@ -3039,6 +3049,7 @@ impl GameHost {
         }
     }
     pub fn sync_document_deferred(&mut self, document: &GraphDocument) -> Result<(), String> {
+        self.validate_script_asset_manifest(document)?;
         validate_host_contracts(&self.composition, document, &self.options.render)?;
         self.validate_session_compatibility(document)?;
         if !self.simulation_started
@@ -3215,11 +3226,26 @@ impl GameHost {
         self.document
             .execution_eq_with_registry(document, &self.composition.modules)
     }
+    fn validate_script_asset_manifest(&self, document: &GraphDocument) -> Result<(), String> {
+        if document.asset_manifest == self.document.asset_manifest {
+            return Ok(());
+        }
+        // Only installed scheduled instances consume this table. An unused
+        // Custom declaration must not impose a requirement on project edits.
+        for (instance, slot) in &self.slots {
+            let active = slot.lock().map_err(|_| "Custom slot poisoned")?;
+            let paths = script_asset_paths(&document.asset_manifest, active.world_inputs())?;
+            CompiledScript::validate_asset_paths(&paths)
+                .map_err(|error| format!("Custom '{instance}': {error}"))?;
+        }
+        Ok(())
+    }
     fn accept_render_document(
         &mut self,
         document: &GraphDocument,
         controls: RenderOverrides,
     ) -> Result<(), String> {
+        self.validate_script_asset_manifest(document)?;
         let mut live = self
             .live_document
             .lock()
@@ -3242,6 +3268,7 @@ impl GameHost {
         Ok(())
     }
     fn accept_document(&mut self, document: &GraphDocument) -> Result<(), String> {
+        self.validate_script_asset_manifest(document)?;
         let mut live = self
             .live_document
             .lock()
