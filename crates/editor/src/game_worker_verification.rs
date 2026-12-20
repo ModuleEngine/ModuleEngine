@@ -683,6 +683,26 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
     )
 }
 
+fn require_game_timeout(
+    failure: Option<&module_engine_script::ScriptError>,
+) -> Result<u128, String> {
+    match failure {
+        Some(module_engine_script::ScriptError::Timeout(150)) => Ok(150),
+        other => Err(format!(
+            "Expected actual Custom Timeout(150), observed {other:?}"
+        )),
+    }
+}
+
+fn snapshot_timeout(snapshot: &GameSnapshot) -> Result<u128, String> {
+    let custom = snapshot
+        .custom
+        .iter()
+        .find(|custom| custom.instance == "game-controller")
+        .ok_or("Timeout fixture lost game-controller instance")?;
+    require_game_timeout(custom.worker_failure.as_ref())
+}
+
 fn fault_latch(backend: &Path, compile: &Path, output: &Path) -> Result<Value, String> {
     let folder = case_folder(output, "fault-latch")?;
     let marker = folder.join("worker-started.txt");
@@ -703,6 +723,7 @@ fn fault_latch(backend: &Path, compile: &Path, output: &Path) -> Result<Value, S
         "actual Custom timeout",
         |snapshot| snapshot.fault.is_some(),
     )?;
+    let observed_timeout_ms = snapshot_timeout(&failed)?;
     ensure(worker.is_alive(), "Custom failure killed the actor")?;
     // The actual 240ms worker fault is already latched in this epoch. No further
     // acknowledgement can arrive until an explicit restart; preserve its reason.
@@ -777,6 +798,7 @@ fn fault_latch(backend: &Path, compile: &Path, output: &Path) -> Result<Value, S
         "explicit Restart retries fault",
         |snapshot| snapshot.epoch > failed.epoch && snapshot.fault.is_some(),
     )?;
+    snapshot_timeout(&retried)?;
     ensure(
         counter(&marker) == attempts + 1,
         "Explicit Restart did not retry exactly once",
@@ -817,12 +839,13 @@ fn fault_latch(backend: &Path, compile: &Path, output: &Path) -> Result<Value, S
         "R did not reset failed Custom state while paused",
     )?;
     command(&worker, WorkerCommand::SetPlaying(true), &mut timings)?;
-    wait_snapshot(
+    let input_retried = wait_snapshot(
         &mut worker,
         &mut timings,
         "R permits exactly one fault retry",
         |snapshot| snapshot.epoch == recovered_by_input.epoch && snapshot.fault.is_some(),
     )?;
+    snapshot_timeout(&input_retried)?;
     ensure(
         counter(&marker) == attempts + 2,
         "R recovery did not retry the failed code exactly once",
@@ -837,7 +860,7 @@ fn fault_latch(backend: &Path, compile: &Path, output: &Path) -> Result<Value, S
         thread::sleep(Duration::from_millis(1));
     }
     Ok(
-        json!({"passed":true,"custom_delay_ms":240,"host_timeout_ms":150,"failure":failed.fault,
+        json!({"passed":true,"custom_delay_ms":240,"host_timeout_ms":observed_timeout_ms,"failure":failed.fault,
         "attempts_before_restart":attempts,"attempts_after_command_restart":attempts+1,"attempts_after_input_restart":counter(&marker),"last_good_frame_retained":true,
         "paused_R_recovered_fault":true,"repaint_and_set_playing_did_not_retry":true,"actor_survived_fault":true,"poll":statistics(&timings.poll)}),
     )
@@ -877,6 +900,23 @@ pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn timeout_acceptance_rejects_other_failures_and_wrong_budget() {
+        use module_engine_script::ScriptError;
+        assert_eq!(
+            require_game_timeout(Some(&ScriptError::Timeout(150))).unwrap(),
+            150
+        );
+        for failure in [
+            ScriptError::Timeout(200),
+            ScriptError::Worker("stopped".into()),
+            ScriptError::Packet("invalid output".into()),
+            ScriptError::Compile("bad source".into()),
+        ] {
+            assert!(require_game_timeout(Some(&failure)).is_err(), "{failure:?}");
+        }
+        assert!(require_game_timeout(None).is_err());
+    }
     #[test]
     fn progress_wait_preserves_ready_fault_and_restart_boundaries() {
         // An already satisfied fault/recovery predicate wins, preserving negative controls.
