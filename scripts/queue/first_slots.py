@@ -5,6 +5,7 @@ from ctypes import wintypes
 import os
 from pathlib import Path
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -18,11 +19,9 @@ from player_help import silence, windows, USER
 from verified_editor import prepare_editor
 
 
-def validate_baseline(baseline_input, queue_root):
+def validate_baseline(baseline_input, queue_root, inventory_path, expected_inventory):
     baseline = Path(baseline_input).resolve()
     require(baseline.is_relative_to(queue_root / "results"), "Baseline must be retained queue evidence")
-    inventory_path = os.environ.get("MODULE_ENGINE_FIRST_SLOTS_INVENTORY")
-    expected_inventory = os.environ.get("MODULE_ENGINE_FIRST_SLOTS_INVENTORY_SHA256")
     require(inventory_path and expected_inventory, "An explicit baseline needs its pinned fixture inventory")
     inventory_path = Path(inventory_path).resolve()
     require(inventory_path.is_relative_to(queue_root / "fixtures") and digest(inventory_path) == expected_inventory,
@@ -49,6 +48,23 @@ def validate_baseline(baseline_input, queue_root):
     require(package_files == set(seal["files"]) | {"player.json"} and seal == summary["seal"]
             and digest(baseline / "package/Player.exe") == summary["player_sha256"], "Foreign baseline package files")
     return baseline, inventory, files, expected_inventory
+
+
+def fixture_membership(files):
+    groups, normalized = set(), set()
+    scene_count = 0
+    for name in files:
+        if name.startswith("scenes/"):
+            match = re.fullmatch(r"scenes/Crate-Garden-([0-9a-f]{12})/([^/]+\.scene\.json)", name)
+            require(match, "Unexpected scene fixture path: " + name)
+            groups.add(match[1])
+            normalized.add("scenes/<generated-group>/" + match[2])
+            scene_count += 1
+        else:
+            normalized.add(name)
+    require(len(groups) == 1 and scene_count == 10, "Expected one generated group and ten G1 scenes")
+    require(len(normalized) == len(files), "Ambiguous normalized fixture membership")
+    return normalized
 
 
 def verify_silent_package(package, audio):
@@ -279,6 +295,7 @@ def ordinary_window(package, output, env):
 
 
 def main():
+    require(len(sys.argv) in (4, 7), "Expected output, queue, mode and optional explicit baseline/inventory/SHA")
     output, queue_root, mode = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3]
     require(mode in ("before", "after"), "Expected before/after")
     output.mkdir(parents=True)
@@ -294,8 +311,8 @@ def main():
     temp.mkdir()
     env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"), TEMP=str(temp), TMP=str(temp),
                MODULE_ENGINE_RESOURCE_ROOT=str(source))
-    baseline_input = (sys.argv[4] if len(sys.argv) == 5 else os.environ.get("MODULE_ENGINE_FIRST_SLOTS_BASELINE"))
-    baseline_info = validate_baseline(baseline_input, queue_root) if mode == "after" and baseline_input else None
+    baseline_input = sys.argv[4] if len(sys.argv) == 7 else None
+    baseline_info = validate_baseline(baseline_input, queue_root, sys.argv[5], sys.argv[6]) if mode == "after" and baseline_input else None
     editor, head, editor_hash = prepare_editor(queue_root, output, env)
     fixture = output / "fixture" / "project.json"
     binding_delta = None
@@ -312,16 +329,20 @@ def main():
         # A copied binding would select the old source tree even for a newly
         # built Editor. Let normal --new grant the current Full binding, then
         # copy only authored inputs. Never rewrite or ignore a binding.
-        run([editor, "--new", "g1", fixture], source, env, output / "new-current-binding.log", 240)
+        binding_seed = output / "binding-seed/project.json"
+        run([editor, "--new", "g1", binding_seed], source, env, output / "new-current-binding.log", 240)
         binding_name = fixture.name + ".module-engine-project.json"
         previous_binding = read(baseline / "fixture" / binding_name)
-        current_binding = read(fixture.parent / binding_name)
+        current_binding = read(binding_seed.parent / binding_name)
         require(current_binding["profile"] == "full" and Path(current_binding["package_root"]).samefile(source),
                 "Current fixture is not bound to the candidate Full source")
         require({k:v for k,v in previous_binding.items() if k != "package_root"} ==
                 {k:v for k,v in current_binding.items() if k != "package_root"}, "Binding rights or metadata changed")
-        generated_files = {p.relative_to(fixture.parent).as_posix() for p in fixture.parent.rglob("*") if p.is_file()}
-        require(generated_files == baseline_files.keys(), "Baseline contains files outside the fresh stock fixture")
+        generated_files = {p.relative_to(binding_seed.parent).as_posix() for p in binding_seed.parent.rglob("*") if p.is_file()}
+        require(fixture_membership(generated_files) == fixture_membership(baseline_files),
+                "Baseline contains files outside the fresh stock fixture")
+        fixture.parent.mkdir()
+        shutil.copy2(binding_seed.parent / binding_name, fixture.parent / binding_name)
         for relative in baseline_files:
             if relative != binding_name:
                 target = fixture.parent / relative
@@ -333,7 +354,9 @@ def main():
         changed = [p for p in baseline_files if baseline_files[p] != current_files[p]]
         require(changed == [binding_name], "Unexpected fixture delta beyond its generated Full locator")
         binding_delta = {"previous":previous_binding,"current":current_binding,"changed_files":changed,
-                         "baseline_inventory_sha256":inventory_sha256}
+                         "baseline_inventory_sha256":inventory_sha256,
+                         "generated_file_names":sorted(generated_files),
+                         "membership_normalization":"only the single 12-hex scene directory; authored bytes and links copied exactly"}
         audio = read(baseline / "summary.json")["silent_inputs"]
         require(digest(fixture) == digest(baseline / "fixture/project.json"), "Changed authored fixture")
     fixture_bytes = {p.relative_to(fixture.parent).as_posix(): digest(p)
