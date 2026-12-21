@@ -430,7 +430,7 @@ def main():
                 exe=str(exe), exe_sha256=seal,
                 source_sha=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
                 source_digest=os.environ["MODULE_ENGINE_QUEUE_SOURCE"],
-                cases=CASES, blocks=5, warmup=30, attempts=600,
+                cases=CASES, planned_blocks=5 if args.stage == "series" else 0, warmup=30, attempts=600,
                 order="forward/reverse alternation", fixed_simulation_step_hz=60,
                 pacing="hz=0 unpaced synthetic throughput; command gate hz=60",
                 observer="emulated client; process memory sampled at 10ms",
@@ -444,7 +444,7 @@ def main():
     save_json(out / "gate.json", gate)
     blocks = []
     if args.stage == "series":
-        for index in range(5):
+        for index in range(plan["planned_blocks"]):
             order = list(CASES if index % 2 == 0 else reversed(CASES))
             block = dict(index=index, order=order, cases={})
             for variant in order:

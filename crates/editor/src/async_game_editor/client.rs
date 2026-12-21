@@ -83,8 +83,8 @@ fn event(view: &mut View, value: Value) -> Result<(), String> {
 impl Core {
     fn reset(&mut self, view: &mut View, generation: u64) {
         self.session = 0;
-        self.tick = 0;
-        self.revision = 0;
+        // This client is bound to one game. Drop the displayed frame but keep
+        // its lower bounds so a new connection cannot replay an older world.
         view.generation = generation;
         view.connected = false;
         view.snapshot = None;
@@ -105,6 +105,7 @@ impl Core {
                 || self.session != 0
                 || session <= self.last_session
                 || next == 0
+                || next < self.next_seq
                 || next > 257
             {
                 return Err("Stale or invalid welcome".into());
@@ -181,7 +182,7 @@ impl Core {
             }
             "accepted" => {
                 let seq = number(&value, "seq")?;
-                if !self.pending.as_ref().is_some_and(|p| p.seq == seq) {
+                if self.pending.as_ref().is_none_or(|p| p.seq != seq) {
                     return Err("Unexpected admission".into());
                 }
                 event(
@@ -238,6 +239,113 @@ fn send(socket: &mut TcpStream, value: &Value) -> Result<(), String> {
     socket.set_nonblocking(true).map_err(|e| e.to_string())?;
     result
 }
+#[derive(Default)]
+struct Connection {
+    socket: Option<TcpStream>,
+    decoder: Decoder,
+    core: Core,
+}
+impl Connection {
+    fn cycle(
+        &mut self,
+        rx: &mpsc::Receiver<Action>,
+        shared: &Mutex<View>,
+        port: u16,
+        game: &str,
+        token: &str,
+    ) -> Result<(), String> {
+        if let Ok(action) = rx.try_recv() {
+            match action {
+                Action::Connect(generation) => {
+                    self.socket = None;
+                    self.decoder = Decoder::default();
+                    self.core.reset(&mut shared.lock().unwrap(), generation);
+                    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+                    let mut stream =
+                        TcpStream::connect_timeout(&address, Duration::from_millis(500))
+                            .map_err(|e| e.to_string())?;
+                    stream.set_nodelay(true).map_err(|e| e.to_string())?;
+                    send(
+                        &mut stream,
+                        &json!({"op":"hello","game_id":game,"token":token,"image":true}),
+                    )?;
+                    self.socket = Some(stream);
+                }
+                Action::Disconnect(generation) => {
+                    self.socket = None;
+                    self.decoder = Decoder::default();
+                    self.core.reset(&mut shared.lock().unwrap(), generation);
+                }
+                Action::Command {
+                    intent,
+                    kind,
+                    speed,
+                } => {
+                    if self.core.pending.is_some()
+                        || self.core.session == 0
+                        || self.core.next_seq > 256
+                    {
+                        return Err("Cannot admit command in current client state".into());
+                    }
+                    if !matches!(kind.as_str(), "pause" | "resume" | "speed")
+                        || (kind == "speed" && speed.is_none_or(|n| !(1..=4).contains(&n)))
+                        || (kind != "speed" && speed.is_some())
+                    {
+                        return Err("Invalid local command".into());
+                    }
+                    let command = Command {
+                        intent,
+                        seq: self.core.next_seq,
+                        kind,
+                        speed,
+                    };
+                    let packet = command.packet(self.core.session);
+                    self.core.pending = Some(command);
+                    send(self.socket.as_mut().ok_or("Disconnected")?, &packet)?;
+                }
+            }
+        }
+        if let Some(stream) = self.socket.as_mut() {
+            let mut bytes = [0u8; 8192];
+            match stream.read(&mut bytes) {
+                Ok(0) => return Err("Game connection closed".into()),
+                Ok(n) => self.decoder.feed(&bytes[..n])?,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e.to_string()),
+            }
+            while let Some((header, rgba)) = self.decoder.next_packet()? {
+                let reply = self
+                    .core
+                    .message(header, rgba, game, &mut shared.lock().unwrap())?;
+                if let Some(reply) = reply {
+                    send(stream, &reply)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+fn network_loop(
+    port: u16,
+    game: String,
+    token: String,
+    rx: mpsc::Receiver<Action>,
+    shared: Arc<Mutex<View>>,
+    stopping: Arc<AtomicBool>,
+) {
+    let mut connection = Connection::default();
+    while !stopping.load(Ordering::Acquire) {
+        if let Err(error) = connection.cycle(&rx, &shared, port, &game, &token) {
+            connection.socket = None;
+            connection.decoder = Decoder::default();
+            let mut view = shared.lock().unwrap();
+            let generation = view.generation;
+            connection.core.reset(&mut view, generation);
+            view.error = Some(error);
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+}
 impl Client {
     pub fn new(port: u16, game: String, token: String) -> Result<Self, String> {
         let (tx, rx) = mpsc::sync_channel(1);
@@ -245,60 +353,10 @@ impl Client {
         let shared = view.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
-        let worker=thread::Builder::new().name("async-game-editor-client".into()).spawn(move|| {
-            let mut socket: Option<TcpStream>=None;let mut decoder=Decoder::default();let mut core=Core::default();
-            while !stopping.load(Ordering::Acquire) {
-                let cycle=(|| -> Result<(),String> {
-                    if let Ok(action)=rx.try_recv() {
-                        match action {
-                            Action::Connect(generation)=> {
-                                socket=None;decoder=Decoder::default();
-                                core.reset(&mut shared.lock().unwrap(),generation);
-                                let address=SocketAddr::from((Ipv4Addr::LOCALHOST,port));
-                                let mut stream=TcpStream::connect_timeout(&address,Duration::from_millis(500)).map_err(|e|e.to_string())?;
-                                stream.set_nodelay(true).map_err(|e|e.to_string())?;
-                                send(&mut stream,&json!({"op":"hello","game_id":game,"token":token,"image":true}))?;
-                                socket=Some(stream);
-                            }
-                            Action::Disconnect(generation)=> {
-                                socket=None;decoder=Decoder::default();core.reset(&mut shared.lock().unwrap(),generation);
-                            }
-                            Action::Command {intent,kind,speed}=> {
-                                if core.pending.is_some() || core.session==0 || core.next_seq>256 {
-                                    return Err("Cannot admit command in current client state".into());
-                                }
-                                if !matches!(kind.as_str(),"pause"|"resume"|"speed") || (kind=="speed" && !speed.is_some_and(|n|(1..=4).contains(&n)))
-                                    || (kind!="speed"&&speed.is_some()) {
-                                    return Err("Invalid local command".into());
-                                }
-                                let command=Command{intent,seq:core.next_seq,kind,speed};
-                                let packet=command.packet(core.session);core.pending=Some(command);
-                                send(socket.as_mut().ok_or("Disconnected")?,&packet)?;
-                            }
-                        }
-                    }
-                    if let Some(stream)=socket.as_mut() {
-                        let mut bytes=[0u8;8192];
-                        match stream.read(&mut bytes) {
-                            Ok(0)=>return Err("Game connection closed".into()),
-                            Ok(n)=>decoder.feed(&bytes[..n])?,
-                            Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{},
-                            Err(e)=>return Err(e.to_string()),
-                        }
-                        while let Some((header,rgba))=decoder.next_packet()? {
-                            let reply=core.message(header,rgba,&game,&mut shared.lock().unwrap())?;
-                            if let Some(reply)=reply {send(stream,&reply)?;}
-                        }
-                    }
-                    Ok(())
-                })();
-                if let Err(error)=cycle {
-                    socket=None;decoder=Decoder::default();let mut view=shared.lock().unwrap();
-                    let generation=view.generation;core.reset(&mut view,generation);view.error=Some(error);
-                }
-                thread::sleep(Duration::from_millis(2));
-            }
-        }).map_err(|e|e.to_string())?;
+        let worker = thread::Builder::new()
+            .name("async-game-editor-client".into())
+            .spawn(move || network_loop(port, game, token, rx, shared, stopping))
+            .map_err(|e| e.to_string())?;
         Ok(Self {
             tx,
             view,
@@ -424,12 +482,34 @@ mod tests {
                 .is_err()
         );
         assert_eq!(view.snapshot.as_ref().unwrap().tick, 5);
-        let mut wrong = state;
+        let mut wrong = state.clone();
         wrong["game_id"] = json!("other");
         assert!(core.message(wrong, vec![], "g", &mut view).is_err());
         core.reset(&mut view, 2);
         assert!(view.snapshot.is_none());
         assert!(!view.connected);
+        core.message(
+            json!({"op":"welcome","game_id":"g","session":2,"next_seq":1}),
+            vec![],
+            "g",
+            &mut view,
+        )
+        .unwrap();
+        let mut fresh = state;
+        fresh["session"] = json!(2);
+        for (key, past) in [("tick", 4), ("revision", 1)] {
+            let mut replay = fresh.clone();
+            replay[key] = json!(past);
+            assert!(
+                core.message(replay, vec![255; transport::FRAME_BYTES], "g", &mut view)
+                    .is_err()
+            );
+            assert!(view.snapshot.is_none());
+        }
+        // The same tick and revision are valid when reconnecting during a pause.
+        core.message(fresh, vec![255; transport::FRAME_BYTES], "g", &mut view)
+            .unwrap();
+        assert_eq!(view.snapshot.as_ref().unwrap().tick, 5);
     }
     #[test]
     fn wrong_ack_cannot_complete_an_intent_and_duplicate_result_does_not_repeat_it() {
