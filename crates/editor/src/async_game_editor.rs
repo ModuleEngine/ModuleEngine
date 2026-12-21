@@ -307,7 +307,7 @@ impl Viewer {
         self.presented_since.get_or_insert_with(Instant::now);
         let phase_changed = self.capture_phase != Some(self.phase);
         let live = matches!(self.phase, "observing" | "resumed" | "reconnected");
-        if !phase_changed && !(live && self.last_capture.elapsed() >= Duration::from_millis(500)) {
+        if !(phase_changed || live && self.last_capture.elapsed() >= Duration::from_millis(500)) {
             return Ok(());
         }
         if self.capture_count >= 64 {
@@ -362,40 +362,36 @@ impl Viewer {
                 .add_enabled(ready, egui::Button::new("Pause"))
                 .on_hover_text("Pause Game; Editor stays responsive")
                 .clicked()
+                && let Err(e) = self.command("pause", None)
             {
-                if let Err(e) = self.command("pause", None) {
-                    self.view.error = Some(e);
-                }
+                self.view.error = Some(e);
             }
-            if ui.add_enabled(ready, egui::Button::new("Resume")).clicked() {
-                if let Err(e) = self.command("resume", None) {
-                    self.view.error = Some(e);
-                }
+            if ui.add_enabled(ready, egui::Button::new("Resume")).clicked()
+                && let Err(e) = self.command("resume", None)
+            {
+                self.view.error = Some(e);
             }
             ui.add(egui::DragValue::new(&mut self.speed).range(1..=4));
             if ui
                 .add_enabled(ready, egui::Button::new("Apply speed"))
                 .clicked()
+                && let Err(e) = self.command("speed", Some(self.speed))
             {
-                if let Err(e) = self.command("speed", Some(self.speed)) {
-                    self.view.error = Some(e);
-                }
+                self.view.error = Some(e);
             }
             if ui
                 .add_enabled(self.desired_connected, egui::Button::new("Disconnect"))
                 .clicked()
+                && let Err(e) = self.connection(false)
             {
-                if let Err(e) = self.connection(false) {
-                    self.view.error = Some(e);
-                }
+                self.view.error = Some(e);
             }
             if ui
                 .add_enabled(!self.view.connected, egui::Button::new("Reconnect"))
                 .clicked()
+                && let Err(e) = self.connection(true)
             {
-                if let Err(e) = self.connection(true) {
-                    self.view.error = Some(e);
-                }
+                self.view.error = Some(e);
             }
         });
         let ppp = ui.ctx().pixels_per_point();

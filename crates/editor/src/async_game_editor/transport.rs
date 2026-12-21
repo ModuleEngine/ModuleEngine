@@ -9,7 +9,7 @@ pub(super) const FRAME_BYTES: usize = WIDTH * HEIGHT * 4;
 
 pub(super) fn write_header(writer: &mut impl Write, value: &Value) -> Result<(), String> {
     let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
-    if bytes.len() + 1 > 1024 {
+    if bytes.len() >= 1024 {
         return Err("Outgoing header exceeds limit".into());
     }
     writer.write_all(&bytes).map_err(|e| e.to_string())?;
@@ -39,7 +39,7 @@ impl Decoder {
                 }
                 return Ok(None);
             };
-            if end + 1 > MAX_HEADER {
+            if end >= MAX_HEADER {
                 return Err("Header limit exceeded".into());
             }
             let value: Value =
