@@ -82,6 +82,82 @@
       ]
     ]
   },
+  "rust-p1-series": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "steps": [["python", "-B", "scripts/rust_prototypes/p1_series.py", "{artifacts}/p1-series"]]
+  },
+  "rust-p1-preflight": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "steps": [["python", "-B", "scripts/rust_prototypes/p1_preflight.py", "{artifacts}/p1-preflight"]]
+  },
+  "rust-p1-build": {
+    "group": "gpu",
+    "timeout_seconds": 2400,
+    "steps": [["python", "-B", "scripts/rust_prototypes/p1_build.py", "{artifacts}/p1-build"]]
+  },
+  "rust-p1-prepare": {
+    "group": "gpu",
+    "timeout_seconds": 1200,
+    "steps": [["python", "-B", "scripts/rust_prototypes/p1_prepare.py", "{artifacts}/p1-prepare"]]
+  },
+  "rust-p2-controls": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 1800,
+    "artifacts": ["p2/summary.json", "p2/negative-controls.json"],
+    "steps": [["python", "-B", "scripts/rust_prototypes/p2_series_all.py", "{artifacts}/p2", "--controls-only"]]
+  },
+  "rust-p0-series": {
+    "group": "gpu",
+    "timeout_seconds": 14400,
+    "render": "offscreen",
+    "snapshot_artifacts": ["outputs/rust-p0"],
+    "artifacts": ["p0/series.json", "p0/criteria.json", "p0/gates/preflight.json"],
+    "steps": [
+      ["python", "-B", "-m", "unittest", "discover", "-s", "scripts/rust_prototypes", "-p", "p0_test_*.py", "-v"],
+      ["python", "-B", "scripts/rust_prototypes/p0_series.py", "{artifacts}/p0"]
+    ]
+  },
+  "rust-p0-preflight": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "render": "offscreen",
+    "snapshot_artifacts": ["outputs/rust-p0"],
+    "artifacts": ["p0/preflight.json"],
+    "steps": [
+      ["python", "-B", "-m", "unittest", "discover", "-s", "scripts/rust_prototypes", "-p", "p0_test_*.py", "-v"],
+      ["python", "-B", "scripts/rust_prototypes/p0_preflight.py", "{artifacts}/p0"]
+    ]
+  },
+  "rust-p2-series": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 7200,
+    "steps": [["python", "-B", "scripts/rust_prototypes/p2_series_all.py", "{artifacts}/p2"]]
+  },
+  "rust-p2-smoke": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "steps": [["python", "-B", "scripts/rust_prototypes/p2_run.py", "{artifacts}/p2", "smoke"]]
+  },
+  "rust-p2-pilot": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 900,
+    "steps": [["python", "-B", "scripts/rust_prototypes/p2_run.py", "{artifacts}/p2", "pilot"]]
+  },
+  "rust-prototype-routes": {
+    "group": "gpu",
+    "timeout_seconds": 5400,
+    "snapshot_artifacts": ["outputs/rust-routes"],
+    "steps": [
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-player", "--features", "arpg,g1,persistence,rapier-physics", "--test", "rust_prototype_routes", "--", "--ignored", "--exact", "rust_prototype_routes", "--nocapture", "--test-threads=1"],
+      ["python", "-B", "scripts/rust_prototypes/routes.py"]
+    ]
+  },
   "first-custom-sdk-hit": {
     "group": "gpu",
     "timeout_seconds": 7200,

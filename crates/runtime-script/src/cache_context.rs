@@ -208,6 +208,8 @@ pub(crate) fn resolve(
     compiler: &ScriptCompiler,
     cancel: &AtomicBool,
 ) -> Result<Resolved, ScriptError> {
+    #[cfg(feature = "rust-prototype-observation")]
+    let _p0_span = crate::p0_observation::span("resolve_context");
     if cancel.load(Ordering::Acquire) {
         return Err(ScriptError::Worker("compilation cancelled".into()));
     }

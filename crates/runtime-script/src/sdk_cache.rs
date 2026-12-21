@@ -35,6 +35,8 @@ impl Lease {
         cancel: &AtomicBool,
         timeout: Duration,
     ) -> Result<Option<Self>, ScriptError> {
+        #[cfg(feature = "rust-prototype-observation")]
+        let _p0_span = crate::p0_observation::span("sdk_lease_acquire");
         let path = directory.join(LOCK);
         if path
             .symlink_metadata()
@@ -67,6 +69,8 @@ impl Lease {
                     }));
                 }
                 Err(fs::TryLockError::WouldBlock) if started.elapsed() < timeout => {
+                    #[cfg(feature = "rust-prototype-observation")]
+                    let _p0_wait = crate::p0_observation::span("explicit_lease_sleep");
                     thread::sleep(Duration::from_millis(20))
                 }
                 Err(_) => return Ok(None),
@@ -80,6 +84,8 @@ impl Lease {
         allow_empty: bool,
         trace: crate::program_store::ReuseTrace,
     ) -> Result<bool, ScriptError> {
+        #[cfg(feature = "rust-prototype-observation")]
+        let _p0_span = crate::p0_observation::span("sdk_receipt_verify");
         check(cancel)?;
         let path = self.directory.join(RECEIPT);
         if !path.exists() {
@@ -134,6 +140,8 @@ impl Lease {
         prepared: &PreparedInputs,
         cancel: &AtomicBool,
     ) -> Result<Publication, ScriptError> {
+        #[cfg(feature = "rust-prototype-observation")]
+        let _p0_span = crate::p0_observation::span("sdk_receipt_publish");
         check(cancel)?;
         let files = match self.scan_outputs(prepared, cancel)? {
             Ok(files) => files,
@@ -234,6 +242,8 @@ impl Lease {
         prepared: &PreparedInputs,
         cancel: &AtomicBool,
     ) -> Result<Result<BTreeMap<PathBuf, String>, freshness::MissReason>, ScriptError> {
+        #[cfg(feature = "rust-prototype-observation")]
+        let _p0_span = crate::p0_observation::span("sdk_output_scan");
         let started = Instant::now();
         self.output_scans
             .set(self.output_scans.get().saturating_add(1));

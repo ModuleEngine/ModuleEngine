@@ -115,6 +115,7 @@ class RegistryTests(Fixture):
             "stabilize-material-filtering-probe",
             "stabilize-material-filtering-mip-probe",
             "r16-s3-vulkan", "r71-gltf-playback",
+            "rust-prototype-routes",
             "r61-custom-physics", "r61-s2-physics",
             "first-slots-process-child",
         })
