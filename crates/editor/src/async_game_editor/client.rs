@@ -164,7 +164,7 @@ impl Core {
                 {
                     return Err("Invalid or stale snapshot".into());
                 }
-                if rgba.chunks_exact(4).any(|pixel| pixel[3] != 255) {
+                if rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 255) {
                     return Err("Game RGBA must be opaque".into());
                 }
                 self.tick = tick;
