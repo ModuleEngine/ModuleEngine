@@ -2,7 +2,7 @@
 mod client;
 mod transport;
 use client::{Action, Client, Snapshot, View};
-use eframe::egui::{self, TextureHandle};
+use eframe::egui;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -86,8 +86,6 @@ struct Viewer {
     first_tick: Option<u64>,
     phase_session: u64,
     disconnected_tick: u64,
-    texture: Option<TextureHandle>,
-    texture_key: Option<(u64, u64)>,
     painted: Option<Painted>,
     capture_count: usize,
     capture_phase: Option<&'static str>,
@@ -96,6 +94,37 @@ struct Viewer {
     present_mode: String,
     terminal: Arc<Mutex<Option<Result<(), String>>>>,
 }
+// The shell samples managed textures through an sRGB view with a linear sampler.
+// Represent each opaque scanline as flat runs of the transmitted RGB values.
+// Integer pixel boundaries avoid filtering. At 160x90 even a frame with no
+// constant runs needs at most 14,400 quads, in one mesh on the Editor side.
+fn image_mesh(rgba: &[u8], bounds: egui::Rect, ppp: f32) -> egui::Mesh {
+    debug_assert_eq!(rgba.len(), transport::FRAME_BYTES);
+    let point = |x: usize, y: usize| {
+        egui::pos2(
+            (bounds.left() + x as f32 * bounds.width() / 160.0) / ppp,
+            (bounds.top() + y as f32 * bounds.height() / 90.0) / ppp,
+        )
+    };
+    let mut mesh = egui::Mesh::default();
+    for (y, row) in rgba.chunks_exact(160 * 4).enumerate() {
+        let mut x = 0;
+        while x < 160 {
+            let px = &row[4 * x..4 * x + 4];
+            let mut end = x + 1;
+            while end < 160 && &row[4 * end..4 * end + 4] == px {
+                end += 1;
+            }
+            mesh.add_colored_rect(
+                egui::Rect::from_min_max(point(x, y), point(end, y + 1)),
+                egui::Color32::from_rgb(px[0], px[1], px[2]),
+            );
+            x = end;
+        }
+    }
+    mesh
+}
+
 impl Viewer {
     fn new(
         config: Config,
@@ -119,8 +148,6 @@ impl Viewer {
             first_tick: None,
             phase_session: 0,
             disconnected_tick: 0,
-            texture: None,
-            texture_key: None,
             painted: None,
             capture_count: 0,
             capture_phase: None,
@@ -159,8 +186,6 @@ impl Viewer {
         self.desired_connected = connect;
         self.view.connected = false;
         self.view.snapshot = None;
-        self.texture = None;
-        self.texture_key = None;
         self.painted = None;
         self.log(json!({"event":"connect_action","connect":connect,"generation":next}))
     }
@@ -206,16 +231,6 @@ impl Viewer {
             .is_some_and(|id| self.view.completed_intent >= id)
         {
             self.pending = None;
-        }
-        if !self.view.connected
-            || self
-                .view
-                .snapshot
-                .as_ref()
-                .is_none_or(|s| s.rgba.is_empty())
-        {
-            self.texture = None;
-            self.texture_key = None;
         }
         if self.started.elapsed() > Duration::from_millis(self.config.timeout_ms) {
             return Err("Prototype timeout before completion".into());
@@ -397,33 +412,26 @@ impl Viewer {
         let ppp = ui.ctx().pixels_per_point();
         let mut rect = None;
         if let Some(snapshot) = self.view.snapshot.clone().filter(|s| !s.rgba.is_empty()) {
-            let key = (self.generation, snapshot.serial);
-            if self.texture_key != Some(key) {
-                let image = egui::ColorImage::from_rgba_unmultiplied([160, 90], &snapshot.rgba);
-                if let Some(texture) = &mut self.texture {
-                    texture.set(image, egui::TextureOptions::NEAREST);
-                } else {
-                    self.texture = Some(ui.ctx().load_texture(
-                        "async-game-image",
-                        image,
-                        egui::TextureOptions::NEAREST,
-                    ));
-                }
-                self.texture_key = Some(key);
-            }
             let scale = ((ui.available_width() * ppp) / 160.0)
                 .floor()
                 .min(((ui.available_height() - 60.0).max(90.0 / ppp) * ppp / 90.0).floor())
                 .clamp(1.0, 4.0);
-            let response = ui.image((
-                self.texture.as_ref().unwrap().id(),
+            let (viewport, _) = ui.allocate_exact_size(
                 egui::vec2(160.0 * scale / ppp, 90.0 * scale / ppp),
-            ));
+                egui::Sense::hover(),
+            );
+            let origin = egui::pos2(
+                (viewport.min.x * ppp).round(),
+                (viewport.min.y * ppp).round(),
+            );
+            let bounds = egui::Rect::from_min_size(origin, egui::vec2(160.0 * scale, 90.0 * scale));
+            ui.painter()
+                .add(egui::Shape::mesh(image_mesh(&snapshot.rgba, bounds, ppp)));
             rect = Some([
-                (response.rect.min.x * ppp).round() as i64,
-                (response.rect.min.y * ppp).round() as i64,
-                (response.rect.max.x * ppp).round() as i64,
-                (response.rect.max.y * ppp).round() as i64,
+                bounds.min.x as i64,
+                bounds.min.y as i64,
+                bounds.max.x as i64,
+                bounds.max.y as i64,
             ]);
             ui.label(format!(
                 "tick {} · revision {} · paused {} · speed {}",
@@ -550,5 +558,36 @@ pub(crate) fn run(path: &Path) -> Result<(), String> {
         Some(result) => result,
         None if mode == Mode::Manual => Ok(()),
         None => Err("Editor closed before automation completed".into()),
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+    #[test]
+    fn scanlines_preserve_exact_opaque_edges_at_fractional_dpi() {
+        let mut rgba = [42, 48, 58, 255].repeat(160 * 90);
+        rgba[4..8].copy_from_slice(&[14, 24, 32, 255]);
+        let bounds = egui::Rect::from_min_size(egui::pos2(5., 10.), egui::vec2(640., 360.));
+        let mesh = image_mesh(&rgba, bounds, 1.25);
+        assert_eq!(mesh.vertices.len(), (90 + 2) * 4);
+        let patch = &mesh.vertices[4..8];
+        assert!(
+            patch
+                .iter()
+                .all(|v| v.color == egui::Color32::from_rgb(14, 24, 32))
+        );
+        let physical = patch
+            .iter()
+            .map(|v| {
+                (
+                    (v.pos.x * 1.25).round() as i32,
+                    (v.pos.y * 1.25).round() as i32,
+                )
+            })
+            .collect::<Vec<_>>();
+        for corner in [(9, 10), (9, 14), (13, 10), (13, 14)] {
+            assert!(physical.contains(&corner));
+        }
     }
 }
