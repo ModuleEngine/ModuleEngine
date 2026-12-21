@@ -1,4 +1,5 @@
 //! Standalone experimental Game; neither production Player nor Editor runtime.
+#![recursion_limit = "512"]
 mod core;
 mod network;
 use core::{GameCore, GameScenario};
