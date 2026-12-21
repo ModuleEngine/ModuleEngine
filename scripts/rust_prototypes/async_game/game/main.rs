@@ -152,6 +152,7 @@ fn state_frame(
 }
 fn apply_commands(game: &mut GameCore, server: &Server, commands: &mut Vec<Value>, last: &mut u64) {
     for command in server.commands.try_iter().take(network::COMMAND_CAPACITY) {
+        let applying = Instant::now();
         let before_revision = game.revision;
         match command.kind.as_str() {
             "pause" => game.set_paused(true),
@@ -166,18 +167,23 @@ fn apply_commands(game: &mut GameCore, server: &Server, commands: &mut Vec<Value
             game.revision += 1;
         }
         *last = command.seq;
+        let applied = Instant::now();
         let result = json!({"op":"result","seq":command.seq,"tick":game.tick(),"revision":game.revision,"paused":game.paused,"speed":game.speed()});
-        let row = json!({"seq":command.seq,"kind":command.kind,"tick":game.tick(),"revision":game.revision,"paused":game.paused,"speed":game.speed()});
-        commands.push(row);
-        server
-            .shared
-            .ledger
-            .lock()
-            .expect("ledger")
-            .entries
-            .get_mut(&command.seq)
-            .expect("reserved admission")
-            .result = Some(result);
+        let submitted = {
+            let mut ledger = server.shared.ledger.lock().expect("ledger");
+            let entry = ledger
+                .entries
+                .get_mut(&command.seq)
+                .expect("reserved admission");
+            entry.result = Some(result);
+            entry.submitted
+        };
+        commands.push(json!({
+            "seq":command.seq,"kind":command.kind,"tick":game.tick(),
+            "revision":game.revision,"paused":game.paused,"speed":game.speed(),
+            "submission_to_apply_ns":applied.duration_since(submitted).as_nanos(),
+            "apply_ns":applied.duration_since(applying).as_nanos()
+        }));
         server.shared.refresh.store(true, Ordering::Release);
     }
 }
