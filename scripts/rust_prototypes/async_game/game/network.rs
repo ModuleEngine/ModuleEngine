@@ -26,6 +26,7 @@ pub struct Command {
 }
 pub struct Entry {
     pub command: Command,
+    pub submitted: Instant,
     pub result: Option<Value>,
 }
 pub struct Ledger {
@@ -312,7 +313,7 @@ fn admit(
     tx: &SyncSender<Command>,
 ) -> Result<(), String> {
     let seq = v["seq"].as_u64().unwrap_or(0);
-    let answer = (|| {
+    let answer: Result<Value, String> = (|| {
         let command = parse_command(v, peer.session)?;
         if shared.session.load(Ordering::Acquire) != peer.session {
             return Err("stale_session".into());
@@ -338,12 +339,14 @@ fn admit(
         if ledger.entries.len() >= LEDGER_CAPACITY {
             return Err("ledger_full".into());
         }
+        let submitted = Instant::now();
         tx.try_send(command.clone())
             .map_err(|_| "overloaded".to_string())?;
         ledger.entries.insert(
             seq,
             Entry {
                 command,
+                submitted,
                 result: None,
             },
         );
