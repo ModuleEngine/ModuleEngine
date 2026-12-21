@@ -6,6 +6,8 @@ mod animation_bench;
 mod app;
 mod app_icon;
 mod assets_ui;
+#[cfg(feature = "verification")]
+mod async_game_editor;
 mod authoring;
 #[cfg(feature = "bench")]
 mod bench;
@@ -154,6 +156,17 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let (args, requested_profile) = parse_profile(std::env::args().skip(1).collect())?;
+    #[cfg(not(feature = "verification"))]
+    if args.first().is_some_and(|arg| arg == "--async-game-editor") {
+        return Err("Async Game Editor prototype requires verification feature".into());
+    }
+    #[cfg(feature = "verification")]
+    if args.first().is_some_and(|arg| arg == "--async-game-editor") {
+        if args.len() != 2 || requested_profile.is_some() {
+            return Err("Usage: Editor --async-game-editor <absolute isolated config.json>".into());
+        }
+        return async_game_editor::run(Path::new(&args[1]));
+    }
     let player_root = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
