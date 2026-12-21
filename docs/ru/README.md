@@ -81,6 +81,7 @@ cargo run --locked -p module-engine-editor -- projects/first-game/project.json
 - [Программируемые игровые команды и команды рендера](custom-rust.md)
 - [Состояние Custom и воркеры Player](custom-state.md)
 - [Повторное использование программ Custom](custom-program-store.md)
+- [Сравнение подготовки и исполнения Rust](rust-prototypes.md)
 
 ### Игровые пакеты
 

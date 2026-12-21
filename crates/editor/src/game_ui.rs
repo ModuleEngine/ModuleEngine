@@ -4562,6 +4562,8 @@ fn connect_pins(
 }
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "rust-prototype-observation")]
+    include!("rust_prototype_p0.rs");
     fn game_pane_text(output: &egui::FullOutput) -> Vec<String> {
         output
             .shapes

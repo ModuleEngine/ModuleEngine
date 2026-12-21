@@ -7,6 +7,15 @@
 меняют Rust, Cargo profiles, продуктовые watchdogs или критерии производительности.
 Новый маршрут не заменяет полную приёмку из исторических отчётов.
 
+Проверки Rust P0 запускаются только через очередь: `rust-p0-sdk`, `rust-p0-journal`
+и `rust-p0-control` явно исполняют новые ignored-тесты Editor в Release с
+`rust-prototype-observation`. `rust-p0-team`, `rust-p0-stale` и `rust-p0-cancel`
+исполняют существующие отрицательные контроли на том же executable. Проверенный
+маршрут очереди `rust-p0-*` передаёт изолированные выходы, привязку к исходникам и
+роль процесса; не запускайте эти профили напрямую на авторских данных. Отсутствие
+возможности, пустой выбор тестов, иной бинарник или отказ журнала блокируют замеры.
+См. [контракт P0](rust-prototype-p0.md).
+
 [Диагностика редактора](editor-diagnostics.md) — отдельный ограниченный маршрут с
 предоставленным обычным executable, сгенерированными fixtures и проверенными native
 captures; он не собирает Editor.
@@ -283,6 +292,7 @@ picker error, same-path publication failure, copy и invalid JSON.
 Для каждого теста с `#[ignore]` в реестре указаны назначение и профиль либо
 условия ручного запуска. [Реестр проверок](../../scripts/verification.json).
 
+- [Контрольные сценарии прототипов Rust](rust-prototypes.md) запускаются в очереди Windows по маршруту `rust-prototype-routes`. Он выполняет интеграционный тест Player с пометкой `ignore` на изолированных профилях и сверяет оба повтора. По умолчанию проверка отключена.
 - `runtime_delivery::tests::emit_stage4_software_inactive_vulkan_fixture` - только
   подготовка fixture; требует нового абсолютного `MODULE_ENGINE_STAGE4_FIXTURE_PATH`.
 - `compat_tests::audit_slow_custom_catchup_wall_time` - историческая диагностика;
@@ -497,7 +507,7 @@ legacy benchmark на единственном авторском проекте
 Fixtures создаются только в `work/verification-tests`. Тесты используют synthetic
 CargoJSON/PE/ELF, mocked test processes и собственные короткие Python children
 для exit/timeout; Rust/Cargo/native engine не запускаются. Они проверяют profile
-isolation, все пятнадцать ignored entries, OS skip, selector failures, zero-test
+isolation, текущий реестр пропускаемых тестов, OS skip, selector failures, zero-test
 rejection, normal environment, lock, отчёт отказа и сохранность author files.
 Это unit проверка launcher; реальные профили должны проходить отдельно на
 целевом Windows/Linux окружении и текущем source snapshot.

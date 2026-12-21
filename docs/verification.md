@@ -9,6 +9,14 @@ The [scripts/verification.json](../scripts/verification.json) registry and stdli
 change Rust, Cargo profiles, product watchdogs, or performance criteria.
 The new route does not replace full acceptance from historical reports.
 
+The opt-in Rust P0 checks are queue-only: `rust-p0-sdk`, `rust-p0-journal` and
+`rust-p0-control` explicitly run their new ignored Editor tests in Release with
+`rust-prototype-observation`. `rust-p0-team`, `rust-p0-stale` and `rust-p0-cancel`
+run existing negative controls on that same executable. The reviewed `rust-p0-*`
+queue route supplies isolated output, source provenance and process role; do not
+run these profiles directly against author data. A missing capability, empty test
+selection, changed binary or failed journal blocks timing. See the [P0 contract](rust-prototype-p0.md).
+
 [Editor diagnostics](editor-diagnostics.md) is a separate bounded route using a supplied
 normal executable, generated fixtures and validated native captures; it does not build an Editor.
 
@@ -292,6 +300,7 @@ or a successful small test change without a new reason is unnecessary.
 The registry gives each `#[ignore]` test a purpose and either a profile or
 manual execution instructions. [Verification registry](../scripts/verification.json).
 
+- [Rust prototype controls](rust-prototypes.md) use the Windows queue route `rust-prototype-routes`. It runs the ignored Player integration test on isolated profiles, then validates both replays. No default profile runs the probe.
 - `runtime_delivery::tests::emit_stage4_software_inactive_vulkan_fixture` — only
   fixture preparation; requires a new absolute `MODULE_ENGINE_STAGE4_FIXTURE_PATH`.
 - `compat_tests::audit_slow_custom_catchup_wall_time` — historical diagnostics;
@@ -511,7 +520,7 @@ New native/package profiles also do not complete the open goals from
 Fixtures are created only in `work/verification-tests`. Tests use synthetic
 CargoJSON/PE/ELF, mocked test processes, and their own short Python children
 for exit/timeout; Rust/Cargo/native engine are not launched. They check profile
-isolation, all fifteen ignored entries, OS skip, selector failures, zero-test
+isolation, the current ignored inventory, OS skip, selector failures, zero-test
 rejection, normal environment, lock, failure reporting, and author-file preservation.
 This is unit verification of the launcher; real profiles must pass separately in the
 target Windows/Linux environment on the current source snapshot.
