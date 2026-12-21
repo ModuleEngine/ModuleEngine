@@ -125,8 +125,9 @@ class Run:
             self.memory_thread = threading.Thread(target=sample, daemon=True)
             self.memory_thread.start()
         self.started_ns = time.perf_counter_ns()
-        self.process.stdin.write("go\n")
-        self.process.stdin.flush()
+        # The one-shot gate uses a literal LF, including on Windows.
+        self.process.stdin.buffer.write(b"go\n")
+        self.process.stdin.buffer.flush()
         if self.variant == "disconnect":
             self.client.close()
 
