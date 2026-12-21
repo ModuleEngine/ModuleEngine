@@ -28,7 +28,12 @@ CASES = ("standalone", "sync", "state", "image", "slow", "hung", "disconnect")
 def load_module(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # Resolve sibling imports such as bench.py's review_snapshot in its own directory.
+    sys.path.insert(0, str(path.resolve().parent))
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.pop(0)
     return module
 
 
@@ -406,6 +411,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--stage", choices=("gate", "series"), required=True)
     args = parser.parse_args()
+    bench = load_module("async_trials_bench", Path(__file__).resolve().parents[3] / "bench.py")
     exe = args.exe.resolve()
     out = args.out.resolve()
     work = Path(os.environ["MODULE_ENGINE_QUEUE_WORK"]).resolve()
@@ -480,7 +486,6 @@ def main():
     confirmation = {}
     observer_comparisons = {}
     if blocks:
-        bench = load_module("async_trials_bench", Path(__file__).parents[3] / "bench.py")
         pairs = [("standalone", c) for c in CASES[1:]] + [
             ("state", "image"), ("sync", "image"),
             ("image", "slow"), ("image", "hung"), ("image", "disconnect")]
