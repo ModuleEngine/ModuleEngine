@@ -107,7 +107,7 @@ fn image_mesh(rgba: &[u8], bounds: egui::Rect, ppp: f32) -> egui::Mesh {
         )
     };
     let mut mesh = egui::Mesh::default();
-    for (y, row) in rgba.chunks_exact(160 * 4).enumerate() {
+    for (y, row) in rgba.as_chunks::<{ 160 * 4 }>().0.iter().enumerate() {
         let mut x = 0;
         while x < 160 {
             let px = &row[4 * x..4 * x + 4];
