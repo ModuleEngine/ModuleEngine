@@ -1,5 +1,5 @@
 //! Opt-in asynchronous Game viewer in the real Editor shell; no Project session.
-mod client;
+pub(crate) mod client;
 mod transport;
 use client::{Action, Client, Snapshot, View};
 use eframe::egui;
