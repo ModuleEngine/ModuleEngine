@@ -22,6 +22,8 @@ GAME_STOP 1 1
             self.LOG.replace("Temporary breakpoint 1,", "Temporary breakpoint 1 pending,"),
             self.LOG.replace("recovery_debug_probe", "some_other_function"),
             self.LOG.replace("GAME_STOP 1 1", "GAME_STOP 0 0"),
+            self.LOG.replace("GAME_STOP 1 1", "GAME_STOP 2 3"),
+            self.LOG.replace("GAME_STOP 1 1", "GAME_STOP 1 2"),
             self.LOG.replace("#0", "#2"),
             self.LOG.replace("exited normally", "exited with code 01"),
             self.LOG + "GAME_STOP 2 2\n",
