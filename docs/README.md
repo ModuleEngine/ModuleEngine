@@ -80,6 +80,7 @@ For a packaged Windows Editor, run `ModuleEngine.exe` from its directory. Choose
 - [Custom state and Player workers](custom-state.md)
 - [Reuse compiled Custom programs](custom-program-store.md)
 - [Compare Rust execution and preparation](rust-prototypes.md)
+- [Connect the Editor to an independent native game](async-game-editor.md)
 
 ### Game packages
 

@@ -1,4 +1,102 @@
 {
+  "async-game-gate": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "artifacts": [
+      "async-game/build.json",
+      "async-game/Game.exe",
+      "async-game/trials/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "scripts/rust_prototypes/async_game/trials",
+        "-p",
+        "test_*.py",
+        "-v"
+      ],
+      [
+        "python",
+        "-B",
+        "scripts/rust_prototypes/async_game/verify.py",
+        "gate",
+        "{artifacts}/async-game"
+      ]
+    ]
+  },
+  "async-game-editor": {
+    "group": "gpu",
+    "timeout_seconds": 10800,
+    "artifacts": [
+      "async-game/build.json",
+      "async-game/Game.exe",
+      "async-game/editor/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/rust_prototypes/async_game/verify.py",
+        "editor",
+        "{artifacts}/async-game"
+      ]
+    ]
+  },
+  "async-game-window": {
+    "group": "gpu",
+    "timeout_seconds": 10800,
+    "render": "window",
+    "interactive": true,
+    "artifacts": [
+      "async-game/build.json",
+      "async-game/Game.exe",
+      "async-game/editor/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/rust_prototypes/async_game/verify.py",
+        "window",
+        "{artifacts}/async-game"
+      ]
+    ]
+  },
+  "async-game-series": {
+    "group": "gpu",
+    "timeout_seconds": 7200,
+    "artifacts": [
+      "async-game/build.json",
+      "async-game/Game.exe",
+      "async-game/trials/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "scripts/rust_prototypes/async_game/trials",
+        "-p",
+        "test_*.py",
+        "-v"
+      ],
+      [
+        "python",
+        "-B",
+        "scripts/rust_prototypes/async_game/verify.py",
+        "series",
+        "{artifacts}/async-game"
+      ]
+    ]
+  },
   "first-slots-before": {
     "group": "gpu",
     "render": "offscreen",
