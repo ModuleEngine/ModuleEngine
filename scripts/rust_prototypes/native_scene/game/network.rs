@@ -31,6 +31,7 @@ pub struct Entry {
 }
 pub struct Ledger {
     pub accepting: bool,
+    pub remaining_ticks: u64,
     pub next_seq: u64,
     pub entries: BTreeMap<u64, Entry>,
 }
@@ -38,9 +39,54 @@ impl Default for Ledger {
     fn default() -> Self {
         Self {
             accepting: true,
+            remaining_ticks: 0,
             next_seq: 1,
             entries: BTreeMap::new(),
         }
+    }
+}
+
+impl Ledger {
+    fn admission_capacity(&self, command: &Command) -> Result<(), String> {
+        if !self.accepting {
+            return Err("game_stopping".into());
+        }
+        if self.entries.len() >= LEDGER_CAPACITY {
+            return Err("ledger_full".into());
+        }
+        // Keep one terminal slot for resume after the last admissible pause.
+        if self.entries.len() >= LEDGER_CAPACITY - 1 && command.kind != "resume" {
+            return Err("resume_reserved".into());
+        }
+        let pending_inputs = self
+            .entries
+            .values()
+            .filter(|e| e.result.is_none() && e.command.kind == "input")
+            .count() as u64;
+        if command.kind == "input" && pending_inputs >= self.remaining_ticks.saturating_sub(1) {
+            return Err("insufficient_ticks".into());
+        }
+        Ok(())
+    }
+    /// Admission and final-step closure share this lock with the IO thread.
+    pub fn begin_step(&mut self, has_chosen_input: bool) -> bool {
+        if self.remaining_ticks == 0 {
+            return false;
+        }
+        // IO can reserve and enqueue after the owner's try_iter. Do not spend
+        // the input's reserved tick on an empty tape step in that window.
+        // This also drains newly accepted pause/resume before advancing.
+        if !has_chosen_input && self.entries.values().any(|e| e.result.is_none()) {
+            return false;
+        }
+        if self.remaining_ticks == 1 {
+            if self.entries.values().any(|e| e.result.is_none()) {
+                return false;
+            }
+            self.accepting = false;
+        }
+        self.remaining_ticks -= 1;
+        true
     }
 }
 
@@ -80,7 +126,7 @@ pub struct Server {
     handle: Option<JoinHandle<()>>,
 }
 impl Server {
-    pub fn start(game_id: String, token: String) -> Result<Self, String> {
+    pub fn start(game_id: String, token: String, ticks: u64) -> Result<Self, String> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -92,7 +138,10 @@ impl Server {
             completed_tick: AtomicU64::new(0),
             socket_blocked: AtomicBool::new(false),
             latest: Mutex::new(None),
-            ledger: Mutex::new(Ledger::default()),
+            ledger: Mutex::new(Ledger {
+                remaining_ticks: ticks,
+                ..Ledger::default()
+            }),
             stats: Stats::default(),
         });
         let (tx, commands) = mpsc::sync_channel(COMMAND_CAPACITY);
@@ -357,12 +406,7 @@ fn admit(
         if seq != ledger.next_seq {
             return Err("sequence_gap".into());
         }
-        if !ledger.accepting {
-            return Err("game_stopping".into());
-        }
-        if ledger.entries.len() >= LEDGER_CAPACITY {
-            return Err("ledger_full".into());
-        }
+        ledger.admission_capacity(&command)?;
         let submitted = Instant::now();
         tx.try_send(command.clone())
             .map_err(|_| "overloaded".to_string())?;
@@ -570,5 +614,90 @@ mod tests {
         ] {
             assert!(parse_command(&v, 1).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod final_boundary_tests {
+    use super::*;
+    fn command(seq: u64, kind: &str) -> Command {
+        Command {
+            seq,
+            kind: kind.into(),
+            action: (kind == "input").then(|| "g1.east".into()),
+        }
+    }
+    fn reserve(l: &mut Ledger, c: Command) {
+        l.admission_capacity(&c).unwrap();
+        l.entries.insert(
+            c.seq,
+            Entry {
+                command: c,
+                submitted: Instant::now(),
+                result: None,
+            },
+        );
+    }
+    #[test]
+    fn native_scene_final_boundary() {
+        let mut l = Ledger {
+            remaining_ticks: 2,
+            ..Ledger::default()
+        };
+        reserve(&mut l, command(1, "input"));
+        assert_eq!(
+            l.admission_capacity(&command(2, "input")).unwrap_err(),
+            "insufficient_ticks"
+        );
+        // Owner already polled an empty channel; IO then accepted seq1.
+        assert!(!l.begin_step(false));
+        assert_eq!(l.remaining_ticks, 2);
+        // The next poll drains seq1. Its actual input can still consume the
+        // penultimate tick, then publish a result before terminal closure.
+        assert!(l.begin_step(true));
+        assert_eq!(l.remaining_ticks, 1);
+        assert!(!l.begin_step(false));
+        l.entries.get_mut(&1).unwrap().result = Some(json!({"op":"result","seq":1}));
+        reserve(&mut l, command(2, "pause"));
+        assert!(!l.begin_step(false));
+        l.entries.get_mut(&2).unwrap().result = Some(json!({"op":"result","seq":2}));
+        assert!(l.admission_capacity(&command(3, "resume")).is_ok());
+        reserve(&mut l, command(3, "resume"));
+        assert!(!l.begin_step(false));
+        l.entries.get_mut(&3).unwrap().result = Some(json!({"op":"result","seq":3}));
+        assert!(l.begin_step(false));
+        assert_eq!(
+            l.admission_capacity(&command(4, "resume")).unwrap_err(),
+            "game_stopping"
+        );
+        assert!(l.entries.values().all(|e| e.result.is_some()));
+        // Retry lookup precedes the closed admission gate; exact outcomes remain.
+        assert_eq!(l.entries[&1].command, command(1, "input"));
+        assert_ne!(l.entries[&1].command, command(1, "pause"));
+    }
+    #[test]
+    fn native_scene_final_boundary_multiple_and_controls() {
+        let mut l = Ledger {
+            remaining_ticks: 3,
+            ..Ledger::default()
+        };
+        reserve(&mut l, command(1, "input"));
+        reserve(&mut l, command(2, "input"));
+        assert!(!l.begin_step(false));
+        assert_eq!(l.remaining_ticks, 3);
+        assert!(l.begin_step(true));
+        l.entries.get_mut(&1).unwrap().result = Some(json!({"seq":1}));
+        assert!(l.begin_step(true));
+        l.entries.get_mut(&2).unwrap().result = Some(json!({"seq":2}));
+        reserve(&mut l, command(3, "pause"));
+        assert!(!l.begin_step(false));
+        assert_eq!(l.remaining_ticks, 1);
+        l.entries.get_mut(&3).unwrap().result = Some(json!({"seq":3}));
+        reserve(&mut l, command(4, "resume"));
+        assert!(!l.begin_step(false));
+        assert_eq!(l.remaining_ticks, 1);
+        l.entries.get_mut(&4).unwrap().result = Some(json!({"seq":4}));
+        assert!(l.begin_step(false));
+        assert!(l.entries.values().all(|e| e.result.is_some()));
     }
 }

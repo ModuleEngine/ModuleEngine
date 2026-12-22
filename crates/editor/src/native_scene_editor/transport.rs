@@ -5,10 +5,11 @@ use super::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     io::{BufRead, BufReader, Read, Write},
     net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpStream},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, SyncSender},
     },
@@ -19,6 +20,122 @@ use std::{
 const PROTOCOL: &str = "moduleengine.native_scene.v1";
 const HEADER_LIMIT: usize = 256 * 1024;
 
+#[derive(Default)]
+struct Replies {
+    sent: BTreeMap<u64, (Value, bool, bool)>,
+}
+
+impl Replies {
+    fn sent(&mut self, command: &Value) -> Result<(), String> {
+        let seq = command["seq"]
+            .as_u64()
+            .filter(|&seq| seq > 0)
+            .ok_or("Invalid outgoing command sequence")?;
+        if self.sent.len() >= 256 || seq != self.sent.len() as u64 + 1 {
+            return Err("Outgoing scene command ledger capacity or order violated".into());
+        }
+        self.sent.insert(seq, (command.clone(), false, false));
+        Ok(())
+    }
+
+    fn complete(&self) -> bool {
+        self.sent.values().all(|(_, _, result)| *result)
+    }
+
+    fn final_ready(&self, last_applied: u64) -> Result<bool, String> {
+        if !self.complete() {
+            return Ok(false);
+        }
+        if last_applied != self.sent.len() as u64 {
+            return Err("Final scene does not reflect the completed command sequence".into());
+        }
+        Ok(true)
+    }
+}
+
+/// Only states carry a raw image. Control replies are correlated with commands
+/// actually sent on this authenticated connection, never interpreted as frames.
+fn is_state(
+    row: &Value,
+    game_id: &str,
+    session: &Value,
+    replies: &mut Replies,
+) -> Result<bool, String> {
+    for (key, expected) in [
+        ("protocol", json!(PROTOCOL)),
+        ("game_id", json!(game_id)),
+        ("session", session.clone()),
+    ] {
+        if row.get(key).is_some_and(|actual| actual != &expected) {
+            return Err(format!("Unexpected scene reply {key}"));
+        }
+    }
+    if row["op"] == "state" {
+        if row["protocol"] != PROTOCOL || row["game_id"] != game_id || &row["session"] != session {
+            return Err("Unexpected scene state identity".into());
+        }
+        return Ok(true);
+    }
+    let op = row["op"].as_str().ok_or("Missing scene response op")?;
+    if !["accepted", "result", "rejected"].contains(&op) {
+        return Err("Unknown scene response op".into());
+    }
+    if op != "rejected" && &row["session"] != session {
+        return Err("Missing scene control session".into());
+    }
+    let seq = row["seq"]
+        .as_u64()
+        .ok_or("Invalid scene control sequence")?;
+    let (command, accepted, result) = replies
+        .sent
+        .get_mut(&seq)
+        .ok_or("Scene reply names an unsent command")?;
+    if *result {
+        return Err("Duplicate scene command result".into());
+    }
+    match op {
+        "accepted" => {
+            if *accepted {
+                return Err("Duplicate scene command acceptance".into());
+            }
+            *accepted = true;
+        }
+        "rejected" => {
+            // The current server omits session on rejected. Correlate its seq
+            // with this stream's sent ledger; reject any supplied stale identity.
+            let reason = row["reason"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or("Missing scene rejection reason")?;
+            return Err(format!("Scene command {seq} rejected: {reason}"));
+        }
+        "result" => {
+            if !*accepted || row["kind"] != command["kind"] || row["action"] != command["action"] {
+                return Err("Scene command result differs from accepted command".into());
+            }
+            for key in ["applied_tick", "revision", "applied_qpc"] {
+                if row[key].as_u64().is_none() {
+                    return Err(format!("Invalid scene result {key}"));
+                }
+            }
+            let ok = row["ok"].as_bool().ok_or("Missing scene command outcome")?;
+            if !ok {
+                let reason = row["reason"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or("Missing scene failure reason")?;
+                return Err(format!("Scene command {seq} failed: {reason}"));
+            }
+            if !row["reason"].is_null() {
+                return Err("Successful scene result has a failure reason".into());
+            }
+            *result = true;
+        }
+        _ => unreachable!(),
+    }
+    Ok(false)
+}
+
 pub(super) struct Connection {
     pub commands: SyncSender<Value>,
     socket: TcpStream,
@@ -27,8 +144,8 @@ pub(super) struct Connection {
     writer: JoinHandle<()>,
 }
 
-fn header(
-    reader: &mut BufReader<TcpStream>,
+fn header<R: BufRead>(
+    reader: &mut R,
     stop: &AtomicBool,
     deadline: Instant,
 ) -> Result<Value, String> {
@@ -70,8 +187,8 @@ fn header(
     }
 }
 
-fn payload(
-    reader: &mut BufReader<TcpStream>,
+fn payload<R: Read>(
+    reader: &mut R,
     stop: &AtomicBool,
     deadline: Instant,
 ) -> Result<Vec<u8>, String> {
@@ -143,17 +260,38 @@ impl Connection {
         let reader_stop = stop.clone();
         let reader_shared = shared.clone();
         let reader_session = session.clone();
+        let replies = Arc::new(Mutex::new(Replies::default()));
+        let reader_replies = replies.clone();
         let mut writer_socket = socket.try_clone().map_err(|e| e.to_string())?;
         let reader = thread::spawn(move || {
             let result = (|| {
                 let mut previous: Option<(u64, u64, u64)> = None;
+                let mut final_received = None;
                 loop {
                     let mut row = header(&mut reader, &reader_stop, deadline)?;
-                    if row["op"] != "state"
-                        || row["protocol"] != PROTOCOL
-                        || row["game_id"] != game_id
-                        || row["session"] != reader_session
-                        || row["width"] != viewer::WIDTH
+                    let mut replies = reader_replies
+                        .lock()
+                        .map_err(|_| "Scene replies lock poisoned")?;
+                    if !is_state(&row, &game_id, &reader_session, &mut replies)? {
+                        if let Some(last) = final_received
+                            && replies.final_ready(last)?
+                        {
+                            reader_shared.completed.store(true, Ordering::Release);
+                            return Ok(());
+                        }
+                        continue;
+                    }
+                    if row["last_applied"]
+                        .as_u64()
+                        .is_none_or(|last| last > replies.sent.len() as u64)
+                    {
+                        return Err("Scene state names an unsent applied command".into());
+                    }
+                    drop(replies);
+                    if final_received.is_some() {
+                        return Err("Scene state arrived after final frame".into());
+                    }
+                    if row["width"] != viewer::WIDTH
                         || row["height"] != viewer::HEIGHT
                         || row["frame_len"] != viewer::FRAME_BYTES
                     {
@@ -177,14 +315,24 @@ impl Connection {
                     let completed = row["completed"]
                         .as_bool()
                         .ok_or("Missing scene completed flag")?;
+                    let last_applied = row["last_applied"]
+                        .as_u64()
+                        .ok_or("Invalid final applied command")?;
                     reader_shared.publish(Arc::new(SceneFrame {
                         header: row,
                         rgba: Arc::new(rgba),
                     }))?;
                     previous = Some((seq, tick, revision));
                     if completed {
-                        reader_shared.completed.store(true, Ordering::Release);
-                        return Ok(());
+                        final_received = Some(last_applied);
+                        if reader_replies
+                            .lock()
+                            .map_err(|_| "Scene replies lock poisoned")?
+                            .final_ready(last_applied)?
+                        {
+                            reader_shared.completed.store(true, Ordering::Release);
+                            return Ok(());
+                        }
                     }
                 }
             })();
@@ -204,7 +352,12 @@ impl Connection {
                 match incoming.recv_timeout(Duration::from_millis(50)) {
                     Ok(mut command) => {
                         command["session"] = session.clone();
-                        if let Err(error) = write_json(&mut writer_socket, &command) {
+                        let result = replies
+                            .lock()
+                            .map_err(|_| "Scene replies lock poisoned".to_string())
+                            .and_then(|mut replies| replies.sent(&command))
+                            .and_then(|_| write_json(&mut writer_socket, &command));
+                        if let Err(error) = result {
                             *shared.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(error);
                             break;
                         }
@@ -229,5 +382,156 @@ impl Connection {
         self.reader.join().map_err(|_| "Scene reader panicked")?;
         self.writer.join().map_err(|_| "Scene writer panicked")?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn command(seq: u64) -> Value {
+        json!({"op":"command","session":7,"seq":seq,"kind":"input","action":"g1.restart"})
+    }
+    fn result(seq: u64) -> Value {
+        json!({"op":"result","session":7,"seq":seq,"kind":"input","action":"g1.restart",
+            "ok":true,"reason":null,"applied_tick":60,"revision":1,"applied_qpc":1234})
+    }
+    fn frame(seq: u64, last: u64) -> Value {
+        json!({"op":"state","protocol":PROTOCOL,"game_id":"game","session":7,"frame_seq":seq,
+            "frame_len":viewer::FRAME_BYTES,"last_applied":last})
+    }
+    fn append(bytes: &mut Vec<u8>, row: &Value, image: bool) {
+        bytes.extend(serde_json::to_vec(row).unwrap());
+        bytes.push(b'\n');
+        if image {
+            bytes.resize(bytes.len() + viewer::FRAME_BYTES, 255);
+        }
+    }
+
+    #[test]
+    fn interleaved_frames_and_command_replies_preserve_identity_and_completion() {
+        let session = json!(7);
+        let mut replies = Replies::default();
+        replies.sent(&command(1)).unwrap();
+        let mut wire = Vec::new();
+        append(&mut wire, &frame(1, 0), true);
+        append(
+            &mut wire,
+            &json!({"op":"accepted","session":7,"seq":1}),
+            false,
+        );
+        append(&mut wire, &frame(2, 1), true);
+        append(&mut wire, &result(1), false);
+        let mut reader = Cursor::new(wire);
+        let stop = AtomicBool::new(false);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let first = header(&mut reader, &stop, deadline).unwrap();
+        assert!(is_state(&first, "game", &session, &mut replies).unwrap());
+        assert_eq!(
+            payload(&mut reader, &stop, deadline).unwrap().len(),
+            viewer::FRAME_BYTES
+        );
+        let accepted = header(&mut reader, &stop, deadline).unwrap();
+        assert!(!is_state(&accepted, "game", &session, &mut replies).unwrap());
+        assert!(
+            !replies.final_ready(1).unwrap(),
+            "Acceptance is not an applied result"
+        );
+        let final_frame = header(&mut reader, &stop, deadline).unwrap();
+        assert!(is_state(&final_frame, "game", &session, &mut replies).unwrap());
+        assert_eq!(
+            payload(&mut reader, &stop, deadline).unwrap().len(),
+            viewer::FRAME_BYTES
+        );
+        assert!(
+            !replies.final_ready(1).unwrap(),
+            "Final pixels do not replace the command result"
+        );
+        let applied = header(&mut reader, &stop, deadline).unwrap();
+        assert!(!is_state(&applied, "game", &session, &mut replies).unwrap());
+        assert!(replies.final_ready(1).unwrap());
+        assert!(
+            replies.final_ready(0).is_err(),
+            "An old final snapshot is not completion"
+        );
+        assert_eq!(reader.position(), reader.get_ref().len() as u64);
+
+        replies.sent(&command(2)).unwrap();
+        let refusal = json!({"op":"rejected","seq":2,"reason":"overloaded"});
+        append(reader.get_mut(), &refusal, false);
+        let refusal = header(&mut reader, &stop, deadline).unwrap();
+        let error = is_state(&refusal, "game", &session, &mut replies).unwrap_err();
+        assert!(error.contains("command 2 rejected: overloaded"));
+        assert!(
+            !replies.complete(),
+            "Rejection cannot produce successful completion"
+        );
+        assert_eq!(reader.position(), reader.get_ref().len() as u64);
+    }
+
+    #[test]
+    fn command_replies_reject_substituted_identity_sequence_and_results() {
+        let session = json!(7);
+        let mut stale = frame(1, 0);
+        stale["protocol"] = json!("other");
+        for row in [
+            json!({"op":"accepted","session":8,"seq":1}),
+            json!({"op":"accepted","session":7,"seq":2}),
+            json!({"op":"accepted","session":7,"seq":1,"game_id":"other"}),
+            json!({"op":"rejected","session":8,"seq":1,"reason":"no"}),
+            json!({"op":"rejected","seq":1}),
+            json!({"op":"unrecognised","session":7,"seq":1}),
+            stale,
+        ] {
+            let mut replies = Replies::default();
+            replies.sent(&command(1)).unwrap();
+            assert!(
+                is_state(&row, "game", &session, &mut replies).is_err(),
+                "{row}"
+            );
+            assert!(!replies.complete());
+        }
+        let mut replies = Replies::default();
+        replies.sent(&command(1)).unwrap();
+        assert!(is_state(&result(1), "game", &session, &mut replies).is_err());
+        let accepted = json!({"op":"accepted","session":7,"seq":1});
+        is_state(&accepted, "game", &session, &mut replies).unwrap();
+        assert!(is_state(&accepted, "game", &session, &mut replies).is_err());
+        let mut failed = result(1);
+        failed["ok"] = json!(false);
+        failed["reason"] = json!("input_rejected");
+        assert!(
+            is_state(&failed, "game", &session, &mut replies)
+                .unwrap_err()
+                .contains("failed: input_rejected")
+        );
+        assert!(!replies.complete());
+        is_state(&result(1), "game", &session, &mut replies).unwrap();
+        assert!(is_state(&result(1), "game", &session, &mut replies).is_err());
+        for field in ["session", "seq", "kind", "action", "applied_qpc", "ok"] {
+            let mut replies = Replies::default();
+            replies.sent(&command(1)).unwrap();
+            is_state(
+                &json!({"op":"accepted","session":7,"seq":1}),
+                "game",
+                &session,
+                &mut replies,
+            )
+            .unwrap();
+            let mut row = result(1);
+            row[field] = match field {
+                "session" => json!(8),
+                "seq" => json!(2),
+                "kind" => json!("pause"),
+                "action" => json!("g1.east"),
+                _ => Value::Null,
+            };
+            assert!(
+                is_state(&row, "game", &session, &mut replies).is_err(),
+                "{field}"
+            );
+            assert!(!replies.complete());
+        }
     }
 }

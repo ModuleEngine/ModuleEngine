@@ -153,6 +153,7 @@ fn result(
             .get_mut(&pending.command.seq)
     {
         value["admission_to_apply_ns"] = json!(ns(entry.submitted.elapsed()));
+        assert!(entry.result.is_none(), "accepted command resolved twice");
         entry.result = Some(value.clone());
     }
     records.push(value);
@@ -163,7 +164,11 @@ fn run_game(
     local: mpsc::Receiver<Value>,
 ) -> Result<(), String> {
     let mut server = if c.mode == "stream" {
-        Some(network::Server::start(c.game_id.clone(), c.token.clone())?)
+        Some(network::Server::start(
+            c.game_id.clone(),
+            c.token.clone(),
+            c.ticks,
+        )?)
     } else {
         None
     };
@@ -315,6 +320,7 @@ fn run_game(
         }
         let stopped = paused || hold_end.is_some();
         let mut step_ns = 0;
+        let mut host_step_ns = 0;
         if stopped {
             paused_since.get_or_insert(iteration);
             next_step = iteration + dt;
@@ -322,6 +328,21 @@ fn run_game(
             if let Some(since) = paused_since.take() {
                 paused_ns =
                     paused_ns.saturating_add(ns(iteration.saturating_duration_since(since)));
+            }
+            // A command accepted during the previous render must be drained and
+            // resolved before the terminal step closes admission atomically.
+            if let Some(s) = &server
+                && !s
+                    .shared
+                    .ledger
+                    .lock()
+                    .expect("ledger")
+                    .begin_step(chosen.is_some())
+            {
+                if let Some(p) = chosen {
+                    queued.push_front(p);
+                }
+                continue;
             }
             let step_start = Instant::now();
             tick += 1;
@@ -336,9 +357,11 @@ fn run_game(
             let bytes = serde_json::to_vec(&input).map_err(|e| e.to_string())?;
             input_digest.update(tick.to_le_bytes());
             input_digest.update(&bytes);
+            let host_start = Instant::now();
             if host.step_budget(1.0 / 60.0, &input, 1)? != 1 {
                 return Err("fixed simulation did not advance exactly one step".into());
             }
+            host_step_ns = ns(host_start.elapsed());
             tick_done_qpc = clock::now();
             if let Some(s) = &server {
                 s.shared.completed_tick.store(tick, Ordering::Release);
@@ -460,7 +483,7 @@ fn run_game(
         let handoff_ns = ns(handoff_start.elapsed());
         row(
             &mut samples,
-            &json!({"frame_seq":frame_seq,"tick":tick,"measured":tick>c.warmup,"step_ns":step_ns,"render_ns":render_ns,"handoff_ns":handoff_ns,"validation_ns":validation_ns,"newframe_interval_ns":ns(iteration.saturating_duration_since(last_frame)),"render_done_qpc":render_done_qpc,"tick_done_qpc":tick_done_qpc,"cpu_readback_bytes_delta":after.cpu_readback_bytes-before.cpu_readback_bytes,"renderer_performance":after,"frame_timings":frame.timings,"paused":stopped||hold_end.is_some()}),
+            &json!({"frame_seq":frame_seq,"tick":tick,"measured":tick>c.warmup,"step_ns":step_ns,"host_step_ns":host_step_ns,"render_ns":render_ns,"handoff_ns":handoff_ns,"validation_ns":validation_ns,"newframe_interval_ns":ns(iteration.saturating_duration_since(last_frame)),"render_done_qpc":render_done_qpc,"tick_done_qpc":tick_done_qpc,"cpu_readback_bytes_delta":after.cpu_readback_bytes-before.cpu_readback_bytes,"renderer_performance":after,"frame_timings":frame.timings,"paused":stopped||hold_end.is_some()}),
         )?;
         last_frame = iteration;
         if completed {
@@ -470,6 +493,10 @@ fn run_game(
     let elapsed_ns = ns(start.elapsed());
     if let Some(s) = &server {
         s.close_admission();
+        let ledger = s.shared.ledger.lock().expect("ledger");
+        if ledger.entries.values().any(|e| e.result.is_none()) {
+            return Err("accepted command missing terminal result".into());
+        }
     }
     // Bounded final drain, excluded from active run elapsed. Slow/hung clients
     // cannot hold the game open; a lost final frame is not a successful display.
