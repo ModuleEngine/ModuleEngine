@@ -1,0 +1,259 @@
+--- a/crates/editor/src/bench/mod.rs
++++ b/crates/editor/src/bench/mod.rs
+@@ -327,7 +327,7 @@
+     let retained_started = Instant::now();
+     let retained = if r81 == Some(meshlets::PathUnderTest::Indirect) {
+         Some(meshlets::retained(std::mem::take(&mut fixture.scene))?)
+-    } else if s3 {
++    } else if s3 || (id == "S4" && std::env::var_os("S4_RETAINED").is_some()) {
+         let mut scene = ResidentScene::default();
+         scene.apply(SceneUpdate::Reset {
+             revision: 0,
+@@ -418,7 +418,7 @@
+             renderer.set_culling_stats(s3 || r81 == Some(meshlets::PathUnderTest::Indirect));
+             // S3 measures overlap. S4 and S5 keep the original one-request
+             // protocol and S5's single expanded-stream memory preflight.
+-            let frame_window = if s3 { renderer.frame_capacity() } else { 1 };
++            let frame_window = if id == "S4" && std::env::var_os("S4_TWO").is_some() { 2.min(renderer.frame_capacity()) } else if s3 { renderer.frame_capacity() } else { 1 };
+             let probe = r81
+                 .is_none()
+                 .then(|| renderer.probe_vertex_allocation(triangles));
+@@ -595,6 +595,8 @@
+             "after_warmup": self.performance_after_warmup,
+             "after_completion": counters,
+         });
++        report["requested_window"] = json!(self.frame_window);
++        report["retained_input"] = json!(self.retained.is_some());
+         report["producer_frame_slots"] = json!(self.renderer.frame_capacity());
+         report["producer_max_pending"] = json!(self.max_pending);
+         report["producer_allocator"] = json!(self.renderer.allocator_stats().map(
+@@ -702,7 +704,7 @@
+         {
+             let tick = if let Some(retry) = self.retry_tick.take() {
+                 retry
+-            } else if self.static_s3 || self.r81.is_some() {
++            } else if self.static_s3 || self.r81.is_some() || (self.retained.is_some() && self.fixture.ecs.is_none()) {
+                 TickWork::default()
+             } else {
+                 let ecs = self.fixture.tick(self.submitted);
+@@ -808,6 +810,9 @@
+             );
+         }
+         if self.finished {
++            if std::env::var_os("S4_FINAL_CAPTURE").is_some() {
++                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
++            }
+             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+         } else {
+             ctx.request_repaint();
+--- a/crates/native-ui/src/shell.rs
++++ b/crates/native-ui/src/shell.rs
+@@ -152,7 +152,9 @@
+         if self.info.close_requested() {
+             self.window.request_redraw();
+         }
+-        let capture_file = self.capture_path.is_some() && self.presented_frames >= 1;
++        let capture_file = self.capture_path.is_some() && self.presented_frames >= 1
++            && (std::env::var_os("S4_FINAL_CAPTURE").is_none() ||
++                actions.iter().any(|a| matches!(a, ActionRequested::Screenshot(_))));
+         let capture = capture_file
+             || actions
+                 .iter()
+--- a/crates/render-vulkan/src/geometry.rs
++++ b/crates/render-vulkan/src/geometry.rs
+@@ -144,14 +144,19 @@
+     scene: &SceneSnapshot,
+     rects: &BTreeMap<usize, [f32; 4]>,
+     view: [f32; 3],
++    mut bytes: Vec<u8>,
++    allocation_ms: &mut f64,
+ ) -> (Vec<u8>, usize, Vec<(u32, u32)>) {
+-    let mut bytes = Vec::with_capacity(
++    let reserve_started = std::time::Instant::now();
++    bytes.clear();
++    bytes.reserve_exact(
+         scene
+             .items
+             .iter()
+             .map(|i| i.mesh.triangles.len() * 3 * VERTEX_BYTES)
+             .sum(),
+     );
++    *allocation_ms = reserve_started.elapsed().as_secs_f64() * 1000.;
+     let mut triangle = 0;
+     let mut blended = Vec::new();
+     for (object, item) in scene.items.iter().enumerate() {
+--- a/crates/render-vulkan/src/vulkan.rs
++++ b/crates/render-vulkan/src/vulkan.rs
+@@ -552,6 +552,13 @@
+     #[cfg(feature = "bench")]
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub meshlets: Option<meshlet_probe::MeshletWork>,
++    pub s4_reserve_ms: f64,
++    pub s4_legacy_including_reserve_ms: f64,
++    pub s4_copy_ms: f64,
++    pub s4_materials_ms: f64,
++    pub s4_resident_prepare_ms: f64,
++    pub s4_buffer_grew: bool,
++    pub s4_fallback: &'static str,
+     pub vertex_write_bytes: usize,
+     /// CPU-to-GPU writes to persistent mesh indices, excluding GPU-local growth copies.
+     pub mesh_index_write_bytes: usize,
+@@ -695,6 +702,7 @@
+ }
+ 
+ pub struct VulkanRenderer {
++    s4_scratch: Vec<u8>,
+     resource_root: std::path::PathBuf,
+     context: Arc<DeviceLifetime>,
+     instance: ash::Instance,
+@@ -1147,6 +1155,7 @@
+                 #[cfg(any(test, feature = "bench"))]
+                 exhaustive_light_reference: false,
+                 timestamp_valid_bits,
++                s4_scratch: Vec::new(),
+                 timestamp_period_ns: f64::from(properties.limits.timestamp_period),
+                 prepared_inputs: None,
+                 rejected_inputs: None,
+@@ -1712,6 +1721,8 @@
+                     requirements.memory_type_bits,
+                     vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                 )?
++            } else if usage == vk::BufferUsageFlags::VERTEX_BUFFER && std::env::var_os("S4_LOCAL").is_some() {
++                self.memory_type(requirements.memory_type_bits, host | vk::MemoryPropertyFlags::DEVICE_LOCAL)?
+             } else if usage.contains(vk::BufferUsageFlags::TRANSFER_DST) {
+                 self.memory_type(
+                     requirements.memory_type_bits,
+@@ -1741,6 +1752,11 @@
+             self.device
+                 .bind_buffer_memory(buffer, memory, offset)
+                 .map_err(VulkanError::api("bind buffer memory"))?;
++            if usage == vk::BufferUsageFlags::VERTEX_BUFFER || (device_local && size > 65536) {
++                let ty = self.memory.memory_types[memory_type as usize];
++                let heap = self.memory.memory_heaps[ty.heap_index as usize];
++                eprintln!("S4 bound buffer usage={usage:?} size={size} type={memory_type} properties={:?} heap={} heap_flags={:?} heap_bytes={}", ty.property_flags, ty.heap_index, heap.flags, heap.size);
++            }
+             Ok(allocated)
+         }
+     }
+@@ -3019,6 +3035,7 @@
+         let meshlet_frame = meshlets.is_some();
+         #[cfg(not(feature = "bench"))]
+         let meshlet_frame = false;
++        let resident_started = Instant::now();
+         let resident = match &input {
+             SceneInput::Retained(source)
+                 if self.capabilities.resident_scene
+@@ -3035,10 +3052,21 @@
+             }
+             _ => None,
+         };
++        let s4_resident_prepare_ms = resident_started.elapsed().as_secs_f64() * 1000.;
++        let s4_fallback = match &input {
++            SceneInput::Snapshot(_) => "snapshot input",
++            SceneInput::Retained(_) if resident.is_some() => "none",
++            SceneInput::Retained(_) if !self.capabilities.resident_scene => "device",
++            SceneInput::Retained(_) if clustered && !resident_lights => "light variant",
++            SceneInput::Retained(_) if !active_passes().any(Pass::geometry)
++                || !active_passes().filter(|p| p.geometry()).all(Pass::resident_geometry) => "graph",
++            _ => "scene data or range",
++        };
+         let scene = input.snapshot()?;
+         let objects = scene.items.len();
+         let wants_indexed =
+             self.material_layout.is_some() && active_passes().any(Pass::has_bindless_variant);
++        let materials_started = Instant::now();
+         let indexed = if resident.is_none() && wants_indexed && (!clustered || indexed_lights) {
+             self.prepare_materials(scene)?
+         } else {
+@@ -3108,6 +3136,9 @@
+                 )?;
+             }
+         }
++        let s4_materials_ms = materials_started.elapsed().as_secs_f64() * 1000.;
++        let mut s4_reserve_ms = 0.;
++        let legacy_started = Instant::now();
+         let no_rects = BTreeMap::new();
+         let rects = atlas.as_ref().map_or(&no_rects, |a| &a.atlas.rects);
+         let (vertex_bytes, submitted, blend_draws) = match &resident {
+@@ -3120,9 +3151,10 @@
+             ),
+             None => {
+                 let camera = geometry::camera_constants(camera, width, height);
+-                geometry::legacy_vertices(scene, rects, [camera[12], camera[13], camera[14]])
++                geometry::legacy_vertices(scene, rects, [camera[12], camera[13], camera[14]], std::mem::take(&mut self.s4_scratch), &mut s4_reserve_ms)
+             }
+         };
++        let s4_legacy_including_reserve_ms = legacy_started.elapsed().as_secs_f64() * 1000.;
+         let readback = if direct {
+             Vec::new()
+         } else {
+@@ -3197,17 +3229,21 @@
+         } else {
+             None
+         };
++        let mut s4_buffer_grew = false;
++        let mut s4_copy_ms = 0.;
+         if resident.is_none() && !meshlet_frame {
+             if vertex
+                 .as_ref()
+                 .is_none_or(|buffer| buffer.size < vertex_bytes.len() as u64)
+             {
++                s4_buffer_grew = true;
+                 vertex = Some(self.buffer(
+                     vertex_bytes.len() as u64 * VERTEX_BUFFER_MULTIPLIER,
+                     vk::BufferUsageFlags::VERTEX_BUFFER,
+                 )?);
+             }
+             let buffer = vertex.as_ref().unwrap();
++            let copy_started = Instant::now();
+             // SAFETY: The staging data is separate from the mapped buffer and
+             // fits its allocation. The frame slot is available for CPU writes
+             // because any previous GPU submission using this slot completed.
+@@ -3224,6 +3260,7 @@
+                         );
+                     })?;
+             }
++            s4_copy_ms = copy_started.elapsed().as_secs_f64() * 1000.;
+         }
+         let mut images = reused
+             .as_mut()
+@@ -3287,6 +3324,8 @@
+                 .and_then(|resources| resources.staging.as_ref())
+         });
+         let mut frame_work = FrameWork {
++            s4_buffer_grew, s4_copy_ms, s4_materials_ms, s4_reserve_ms,
++            s4_resident_prepare_ms, s4_legacy_including_reserve_ms, s4_fallback,
+             vertex_write_bytes: vertex_bytes.len(),
+             asynchronous_compute,
+             resident_scene: resident.is_some(),
+@@ -3300,6 +3339,9 @@
+             },
+             ..Default::default()
+         };
++        if std::env::var_os("S4_REUSE").is_some() {
++            self.s4_scratch = vertex_bytes;
++        }
+         let atlas_upload = atlas_needs_upload
+             .then(|| self.stage_atlas(&atlas.as_ref().unwrap().atlas.rgba))
+             .transpose()?;
+@@ -4045,6 +4087,11 @@
+                                 },
+                             }],
+                         );
++                        if pass.geometry() && std::env::var_os("S4_SCISSOR").is_some() {
++                            self.device.cmd_set_scissor(command, 0, &[vk::Rect2D {
++                                offset: vk::Offset2D::default(), extent: vk::Extent2D { width: 1, height: 1 },
++                            }]);
++                        }
+                         let draws = match pipeline.geometry {
+                             #[cfg(feature = "bench")]
+                             Geometry::Meshlets => {
+@@ -4091,7 +4138,7 @@
+                                     } else {
+                                         self.device.cmd_draw(
+                                             command,
+-                                            (submitted * 3) as u32,
++                                            if std::env::var_os("S4_ZERO").is_some() { 0 } else { (submitted * 3) as u32 },
+                                             1,
+                                             0,
+                                             0,
