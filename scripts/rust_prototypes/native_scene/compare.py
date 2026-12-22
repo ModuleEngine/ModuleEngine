@@ -101,6 +101,7 @@ def summary(path):
                         transport=result["transport"], mailbox=result["mailbox"],
                         tempo=result["tempo"], reader=None)
     measurements["tick"] = distribution([s["step_ns"] / MS for s in unique.values()], "ms")
+    measurements["host_step"] = distribution([s["host_step_ns"] / MS for s in unique.values()], "ms")
     for name in ("render", "handoff", "validation"):
         measurements[name] = distribution([x[name + "_ns"] / MS for x in active], "ms")
     memory = [m for m in evidence["memory"] if active[0]["tick_done_qpc"] <= m["qpc"]

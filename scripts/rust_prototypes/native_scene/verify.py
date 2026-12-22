@@ -75,6 +75,12 @@ def compile_pair(work, target, directory, receipt, run):
     receipt["probe_lock_sha256"] = digest(lock)
     shutil.copyfile(lock, directory / "Cargo.lock")
     flags = ["--release", "--offline", "--locked", "--target", TARGET]
+    run(["cargo", "test", *flags, *spec, "--", "--test-threads=1"],
+        "game-tests", timeout=7200)
+    tests = (directory / "game-tests.log").read_text(errors="replace")
+    require("native_scene_final_boundary ... ok" in tests and
+            "native_scene_final_boundary_multiple_and_controls ... ok" in tests,
+            "Missing final-step admission controls")
     run(["cargo", "build", *flags, *spec], "game-build", timeout=7200)
     run(["cargo", "test", *flags, "-p", "module-engine-native-ui",
          "opaque_upload_checks_capacity_packing_and_alpha_before_accepting_frame",
@@ -83,6 +89,13 @@ def compile_pair(work, target, directory, receipt, run):
             "Missing or failed opaque upload regression")
     run(["cargo", "build", *flags, "-p", "module-engine-editor", "--features", "verification"],
         "editor-build", timeout=7200)
+    run(["cargo", "test", *flags, "-p", "module-engine-editor", "--bin", "module-engine-editor",
+         "--features", "verification", "native_scene_editor::transport::tests::",
+         "--", "--test-threads=1"], "editor-transport", timeout=7200)
+    tests = (directory / "editor-transport.log").read_text(errors="replace")
+    require("interleaved_frames_and_command_replies_preserve_identity_and_completion ... ok" in tests
+            and "command_replies_reject_substituted_identity_sequence_and_results ... ok" in tests,
+            "Missing command stream controls")
     for name, binary in NAMES.items():
         src = target / TARGET / "release" / binary
         receipt["files"][name] = digest(src)
