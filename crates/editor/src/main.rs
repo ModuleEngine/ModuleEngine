@@ -34,6 +34,8 @@ mod layout;
 mod material_asset_ui;
 mod material_preview;
 mod native_dialogs;
+#[cfg(feature = "verification")]
+mod native_scene_editor;
 mod player;
 #[cfg(feature = "verification")]
 mod player_settings_verification;
@@ -156,6 +158,22 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let (args, requested_profile) = parse_profile(std::env::args().skip(1).collect())?;
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--native-scene-editor")
+    {
+        #[cfg(feature = "verification")]
+        {
+            if args.len() != 2 || requested_profile.is_some() {
+                return Err(
+                    "Usage: Editor --native-scene-editor <absolute isolated config.json>".into(),
+                );
+            }
+            return native_scene_editor::run(Path::new(&args[1]));
+        }
+        #[cfg(not(feature = "verification"))]
+        return Err("Native scene Editor prototype requires verification feature".into());
+    }
     #[cfg(not(feature = "verification"))]
     if args.first().is_some_and(|arg| arg == "--async-game-editor") {
         return Err("Async Game Editor prototype requires verification feature".into());

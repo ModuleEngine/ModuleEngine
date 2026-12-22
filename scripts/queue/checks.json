@@ -47,6 +47,47 @@
       ]
     ]
   },
+  "native-scene-contracts": {
+    "group": "gpu",
+    "timeout_seconds": 10800,
+    "render": "offscreen",
+    "artifacts": [
+      "native-scene/build.json",
+      "native-scene/Editor.exe",
+      "native-scene/Game.exe",
+      "native-scene/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/rust_prototypes/native_scene/verify.py",
+        "contracts",
+        "{artifacts}/native-scene"
+      ]
+    ]
+  },
+  "native-scene-window": {
+    "group": "gpu",
+    "timeout_seconds": 10800,
+    "render": "window",
+    "interactive": true,
+    "artifacts": [
+      "native-scene/build.json",
+      "native-scene/Editor.exe",
+      "native-scene/Game.exe",
+      "native-scene/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/rust_prototypes/native_scene/verify.py",
+        "window",
+        "{artifacts}/native-scene"
+      ]
+    ]
+  },
   "async-game-window": {
     "group": "gpu",
     "timeout_seconds": 10800,
