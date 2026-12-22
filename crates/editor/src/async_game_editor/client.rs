@@ -14,7 +14,7 @@ use std::{
 };
 
 #[derive(Clone)]
-pub(super) struct Snapshot {
+pub(crate) struct Snapshot {
     pub tick: u64,
     pub revision: u64,
     pub paused: bool,
@@ -24,7 +24,7 @@ pub(super) struct Snapshot {
     pub serial: u64,
 }
 #[derive(Clone, Default)]
-pub(super) struct View {
+pub(crate) struct View {
     pub generation: u64,
     pub connected: bool,
     pub session: u64,
@@ -34,7 +34,7 @@ pub(super) struct View {
     pub events: VecDeque<Value>,
 }
 #[derive(Clone, Debug)]
-pub(super) struct Command {
+pub(crate) struct Command {
     pub intent: u64,
     pub seq: u64,
     pub kind: String,
@@ -49,7 +49,7 @@ impl Command {
         value
     }
 }
-pub(super) enum Action {
+pub(crate) enum Action {
     Connect(u64),
     Disconnect(u64),
     Command {
@@ -224,7 +224,7 @@ impl Core {
     }
 }
 
-pub(super) struct Client {
+pub(crate) struct Client {
     tx: SyncSender<Action>,
     view: Arc<Mutex<View>>,
     stop: Arc<AtomicBool>,

@@ -81,7 +81,16 @@ pub struct Server {
 }
 impl Server {
     pub fn start(game_id: String, token: String) -> Result<Self, String> {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
+        Self::start_restored(game_id, token, 0, 0, Ledger::default())
+    }
+    pub fn start_restored(
+        game_id: String,
+        token: String,
+        port: u16,
+        session_floor: u64,
+        ledger: Ledger,
+    ) -> Result<Self, String> {
+        let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| e.to_string())?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let shared = Arc::new(Shared {
@@ -92,12 +101,13 @@ impl Server {
             completed_tick: AtomicU64::new(0),
             socket_blocked: AtomicBool::new(false),
             latest: Mutex::new(None),
-            ledger: Mutex::new(Ledger::default()),
+            ledger: Mutex::new(ledger),
             stats: Stats::default(),
         });
         let (tx, commands) = mpsc::sync_channel(COMMAND_CAPACITY);
         let io = shared.clone();
-        let handle = thread::spawn(move || serve(listener, &game_id, &token, io, tx));
+        let handle =
+            thread::spawn(move || serve(listener, &game_id, &token, io, tx, session_floor));
         Ok(Self {
             port,
             shared,
@@ -402,10 +412,11 @@ fn serve(
     token: &str,
     shared: Arc<Shared>,
     tx: SyncSender<Command>,
+    session_floor: u64,
 ) {
     let mut active: Option<Peer> = None;
     let mut pending: Option<Peer> = None;
-    let mut session = 0u64;
+    let mut session = session_floor;
     let mut drain_deadline = None;
     loop {
         if shared.stop.load(Ordering::Acquire) && drain_deadline.is_none() {
@@ -460,6 +471,9 @@ fn serve(
             pending = None;
         }
         if authenticated {
+            if session_floor > 0 && session - session_floor >= crate::recovery::SESSION_RANGE - 1 {
+                break;
+            }
             shared.socket_blocked.store(false, Ordering::Release);
             session = match session.checked_add(1) {
                 Some(s) => s,

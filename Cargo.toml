@@ -139,6 +139,7 @@ module-engine-editor = [
     "src/async_game_editor.rs",
     "src/async_game_editor/client.rs",
     "src/async_game_editor/transport.rs",
+    "src/native_recovery.rs",
     "src/authoring.rs",
     "src/bench/lighting.rs",
     "src/bench/meshlets.rs",
