@@ -120,26 +120,26 @@ pub(crate) fn run(path: &Path) -> Result<(), String> {
                 json!({"event":"client","elapsed_ns":start.elapsed().as_nanos(),"data":event}),
             )?;
         }
-        if let Some(snapshot) = view.snapshot {
-            if snapshot.serial != serial {
-                serial = snapshot.serial;
+        if let Some(snapshot) = view.snapshot
+            && snapshot.serial != serial
+        {
+            serial = snapshot.serial;
+            record(
+                &mut log,
+                json!({"event":"snapshot","elapsed_ns":start.elapsed().as_nanos(),"session":view.session,"tick":snapshot.tick,"revision":snapshot.revision,"paused":snapshot.paused,"speed":snapshot.speed,"world":snapshot.world}),
+            )?;
+            if snapshot.paused || serial % 60 == 0 {
+                let name = format!("frame-{}-{}.rgba", view.session, serial);
+                let mut f = OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(&name)
+                    .map_err(|e| e.to_string())?;
+                f.write_all(&snapshot.rgba).map_err(|e| e.to_string())?;
                 record(
                     &mut log,
-                    json!({"event":"snapshot","elapsed_ns":start.elapsed().as_nanos(),"session":view.session,"tick":snapshot.tick,"revision":snapshot.revision,"paused":snapshot.paused,"speed":snapshot.speed,"world":snapshot.world}),
+                    json!({"event":"frame","file":name,"tick":snapshot.tick,"revision":snapshot.revision,"session":view.session}),
                 )?;
-                if snapshot.paused || serial % 60 == 0 {
-                    let name = format!("frame-{}-{}.rgba", view.session, serial);
-                    let mut f = OpenOptions::new()
-                        .create_new(true)
-                        .write(true)
-                        .open(&name)
-                        .map_err(|e| e.to_string())?;
-                    f.write_all(&snapshot.rgba).map_err(|e| e.to_string())?;
-                    record(
-                        &mut log,
-                        json!({"event":"frame","file":name,"tick":snapshot.tick,"revision":snapshot.revision,"session":view.session}),
-                    )?;
-                }
             }
         }
         if heartbeat.elapsed() >= Duration::from_millis(100) {
