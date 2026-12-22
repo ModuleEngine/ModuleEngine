@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "module-engine-async-game-prototype"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+module-engine-rust-p2 = { path = "../../p2" }
+serde_json = "1"
+sha2 = "0.10.9"
+
+[[bin]]
+name = "Game"
+path = "main.rs"
+
+[profile.release]
+codegen-units = 1
+debug = false
+incremental = false

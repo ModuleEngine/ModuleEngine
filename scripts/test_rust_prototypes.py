@@ -1,4 +1,4 @@
-"""Discover fast P0/P1/P2 verification tests without launching a game or compiler."""
+"""Discover fast Rust prototype verification tests without launching a game or compiler."""
 import importlib
 from pathlib import Path
 import sys
@@ -32,7 +32,17 @@ def load_tests(loader, tests, pattern):
             tests.addTests(part)
     finally:
         sys.path.remove(str(directory))
+    # The async trial client and its evidence module use script-local imports.
+    # Discover them in their own interpreter so generic names cannot shadow scripts/.
+    tests.addTest(unittest.FunctionTestCase(check_async_evidence))
     return tests
+
+
+def check_async_evidence():
+    import subprocess
+
+    trial = Path(__file__).resolve().parent / "rust_prototypes/async_game/trials/test_evidence.py"
+    subprocess.run([sys.executable, "-B", str(trial)], check=True)
 
 
 if __name__ == "__main__":
