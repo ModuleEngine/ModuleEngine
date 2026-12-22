@@ -1,11 +1,15 @@
 //! Fixed-tick input for an explicit preset run. Neither arming nor the render
 //! clock advances this track. Observations are published only after commit.
-use module_engine_core::{GameEvent, GameInput, GameState};
+use module_engine_core::{Frame, GameEvent, GameInput, GameState, RendererPerformance};
 use module_engine_host::game_worker::FixedInputReplay;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::OnceLock,
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Instant,
 };
 
 #[derive(Deserialize)]
@@ -42,6 +46,82 @@ pub(super) struct Replay {
     entity: u64,
     packets: Vec<GameInput>,
     steps: Vec<(usize, OnceLock<Observation>)>,
+    probe: Option<ReplayProbe>,
+}
+
+/// One writer (the game thread), one reader (the final benchmark report).
+/// Bound storage by the recording length. No frame or GPU resource is retained.
+struct ReplayProbe {
+    packet_sha256: Vec<String>,
+    times: Vec<OnceLock<(Instant, Instant)>>,
+    last_serial: AtomicU64,
+    first_invalid: AtomicU64,
+}
+
+impl ReplayProbe {
+    fn new(packets: &[GameInput], ticks: usize) -> Result<Self, String> {
+        let packet_sha256 = packets
+            .iter()
+            .map(|p| {
+                serde_json::to_vec(p)
+                    .map(|bytes| module_engine_project::hash_bytes(&bytes))
+                    .map_err(|e| e.to_string())
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            packet_sha256,
+            times: (0..ticks).map(|_| OnceLock::new()).collect(),
+            last_serial: AtomicU64::new(0),
+            first_invalid: AtomicU64::new(0),
+        })
+    }
+
+    fn produced(&self, serial: u64, gpu: bool, rgba: usize, counters: RendererPerformance) {
+        // Vulkan performance counters are cumulative from construction. Every
+        // accepted serial must have a GPU image, even if the UI skipped it.
+        if !gpu
+            || rgba != 0
+            || counters.cpu_readback_bytes != 0
+            || counters.gpu_presentation_frames < serial
+            || self.last_serial.load(Ordering::Relaxed).checked_add(1) != Some(serial)
+        {
+            let _ = self.first_invalid.compare_exchange(
+                0,
+                serial,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
+        }
+        self.last_serial.store(serial, Ordering::Release);
+    }
+
+    fn report(&self, tick: u64, started: Instant) -> serde_json::Value {
+        let count = self.last_serial.load(Ordering::Acquire);
+        let invalid = self.first_invalid.load(Ordering::Relaxed);
+        let samples: Vec<_> = self.times.iter().take(tick as usize).map_while(OnceLock::get)
+            .enumerate().map(|(i, &(start, end))| serde_json::json!({
+                "tick":i+1, "start_ms": start.checked_duration_since(started).map(|v| v.as_secs_f64()*1000.),
+                "duration_ms": end.duration_since(start).as_secs_f64()*1000.
+            })).collect();
+        serde_json::json!({
+            "through_serial": count, "first_invalid_serial": (invalid != 0).then_some(invalid),
+            "all_produced_gpu": count != 0 && invalid == 0,
+            "step_scope":"Committed worker steps from input sampling through GameHost return. Start relative to the benchmark clock, null before arming.",
+            "step_series_complete": tick > 0 && samples.len() as u64 == tick,
+            "steps": samples
+        })
+    }
+}
+
+#[derive(Clone, Serialize)]
+pub(super) struct InputLink {
+    replay_sha256: String,
+    entity: u64,
+    tick: u64,
+    segment: usize,
+    packet_sha256: String,
+    committed: bool,
+    position: Option<[f32; 3]>,
 }
 
 impl Replay {
@@ -82,15 +162,34 @@ impl Replay {
                 restart: false,
             });
         }
+        let probe = (std::env::var("MODULE_ENGINE_BENCH_GPU_EVIDENCE").as_deref() == Ok("1"))
+            .then(|| ReplayProbe::new(&packets, steps.len()))
+            .transpose()?;
         Ok(Self {
             sha256: module_engine_project::hash_bytes(data),
             entity: recording.entity,
             packets,
             steps,
+            probe,
         })
     }
 
-    pub(super) fn report(&self, tick: u64) -> (serde_json::Value, bool) {
+    pub(super) fn input_link(&self, tick: u64) -> Option<InputLink> {
+        let (segment, row) = self
+            .steps
+            .get(usize::try_from(tick.checked_sub(1)?).ok()?)?;
+        Some(InputLink {
+            replay_sha256: self.sha256.clone(),
+            entity: self.entity,
+            tick,
+            segment: *segment,
+            packet_sha256: self.probe.as_ref()?.packet_sha256.get(*segment)?.clone(),
+            committed: row.get().is_some(),
+            position: row.get().and_then(|r| r.position),
+        })
+    }
+
+    pub(super) fn report(&self, tick: u64, started: Instant) -> (serde_json::Value, bool) {
         let observed: Vec<_> = self
             .steps
             .iter()
@@ -100,14 +199,15 @@ impl Replay {
         let valid = tick > 0
             && observed.len() as u64 == tick
             && observed.iter().all(|s| s.position.is_some());
-        (
-            serde_json::json!({
-                "version":1, "sha256":self.sha256, "entity":self.entity,
-                "available_ticks":self.steps.len(), "through_tick":tick,
-                "complete_prefix":valid, "committed":observed
-            }),
-            valid,
-        )
+        let mut report = serde_json::json!({
+            "version":1, "sha256":self.sha256, "entity":self.entity,
+            "available_ticks":self.steps.len(), "through_tick":tick,
+            "complete_prefix":valid, "committed":observed
+        });
+        if let Some(probe) = &self.probe {
+            report["worker"] = probe.report(tick, started);
+        }
+        (report, valid)
     }
 }
 
@@ -117,6 +217,21 @@ impl FixedInputReplay for Replay {
             .steps
             .get(usize::try_from(tick.checked_sub(1)?).ok()?)?;
         self.packets.get(*index)
+    }
+
+    fn step_finished(&self, tick: u64, start: Instant, end: Instant) {
+        if let Some(probe) = &self.probe
+            && let Some(index) = tick.checked_sub(1)
+            && let Some(slot) = probe.times.get(index as usize)
+        {
+            let _ = slot.set((start, end));
+        }
+    }
+
+    fn frame_produced(&self, serial: u64, frame: &Frame, counters: RendererPerformance) {
+        if let Some(probe) = &self.probe {
+            probe.produced(serial, frame.gpu.is_some(), frame.rgba.len(), counters);
+        }
     }
 
     fn committed(&self, state: &GameState, events: &[GameEvent]) {
@@ -137,6 +252,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn producer_proof_rejects_missing_serial_cpu_frame_and_readback_even_between_ui_samples() {
+        let start = Instant::now();
+        let counters = RendererPerformance {
+            gpu_presentation_frames: 3,
+            ..Default::default()
+        };
+        for (serial, gpu, rgba, readback) in [
+            (3, true, 0, 0),
+            (2, false, 4, 0),
+            (2, true, 4, 0),
+            (2, true, 0, 4),
+        ] {
+            let probe = ReplayProbe::new(&[], 1).unwrap();
+            assert_eq!(probe.report(1, start)["all_produced_gpu"], false);
+            probe.produced(1, true, 0, counters);
+            assert_eq!(probe.report(1, start)["all_produced_gpu"], true);
+            probe.produced(
+                serial,
+                gpu,
+                rgba,
+                RendererPerformance {
+                    cpu_readback_bytes: readback,
+                    ..counters
+                },
+            );
+            probe.produced(
+                serial + 1,
+                true,
+                0,
+                RendererPerformance {
+                    gpu_presentation_frames: serial + 1,
+                    ..counters
+                },
+            );
+            let receipt = probe.report(1, start);
+            assert_eq!(receipt["first_invalid_serial"], serial);
+            assert_eq!(receipt["all_produced_gpu"], false);
+            assert_eq!(receipt["step_series_complete"], false);
+        }
+    }
+
+    #[test]
     fn replay_uses_committed_tick_and_does_not_repeat_edges() {
         let replay = Replay::parse(br#"{"version":1,"entity":1,"segments":[{"ticks":2,"values":{"movement":[1,0]}},{"ticks":1,"actions":["attack"]},{"ticks":1}]}"#).unwrap();
         assert!(replay.packet(0).is_none());
@@ -149,7 +306,7 @@ mod tests {
         assert!(replay.packet(3).unwrap().pressed("attack"));
         assert_eq!(replay.packet(4), Some(&GameInput::default()));
         assert!(replay.packet(5).is_none());
-        assert!(!replay.report(4).1);
+        assert!(!replay.report(4, Instant::now()).1);
     }
 
     #[test]

@@ -431,6 +431,14 @@ fn finish_registered(workers: Vec<RegisteredWorker>) -> Result<(), String> {
 pub trait FixedInputReplay: Send + Sync {
     fn packet(&self, tick: u64) -> Option<&GameInput>;
     fn committed(&self, state: &GameState, events: &[module_engine_core::GameEvent]);
+
+    /// Replay-only observation of a committed step, including input and services.
+    /// The timestamps already bracket the step for the worker's own scheduling.
+    fn step_finished(&self, _tick: u64, _start: Instant, _end: Instant) {}
+
+    /// Observe every accepted render, including ones replaced before UI polling.
+    /// The producer retains ownership. Observers must not wait for the UI.
+    fn frame_produced(&self, _serial: u64, _frame: &Frame, _counters: RendererPerformance) {}
 }
 
 /// Dropping a handle only signals shutdown. The host, queued candidates, native
@@ -812,6 +820,7 @@ impl Actor {
                     );
                     let committed = after_tick > before_tick;
                     if committed && let Some(replay) = &self.replay {
+                        replay.step_finished(after_tick, now, step_ended);
                         replay.committed(self.host.session.state(), self.host.session.events());
                     }
                     if (committed || (input.restart && result.is_ok()))
@@ -1510,6 +1519,9 @@ impl Actor {
             camera: rendered.camera,
             provenance: rendered.provenance,
         });
+        if let Some(replay) = &self.replay {
+            replay.frame_produced(serial, &rendered.frame, self.host.renderer_performance());
+        }
         self.frame = Some(rendered.frame);
         self.frame_settings = settings;
         self.render_error = None;
