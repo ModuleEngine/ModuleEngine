@@ -39,7 +39,7 @@ fn validate_rgba(dimensions: [usize; 2], rgba: &[u8]) -> Result<(), String> {
     if rgba.len() != byte_count(dimensions)? {
         return Err("Native opaque texture byte count differs from dimensions".into());
     }
-    if rgba.chunks_exact(4).any(|pixel| pixel[3] != 255) {
+    if rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 255) {
         return Err("Native opaque texture requires alpha 255".into());
     }
     Ok(())
