@@ -1,7 +1,12 @@
 """Fast CPU-only regressions for the full-resolution prototype's evidence checks."""
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
 from native_scene.metrics import WIDTH, HEIGHT, check_identity, compare_frames, intervals, score
+
+from native_scene.verify import copy_fixture, digest, fixture_seal, inventory
 
 
 class FlatFrame:
@@ -19,6 +24,37 @@ class FlatFrame:
 
 
 class TestNativeScene(unittest.TestCase):
+    def test_window_reuses_the_sealed_project_and_rejects_changed_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp).resolve()
+            prior = job / "artifacts/native-scene"
+            source = prior / "fixture"
+            (source / "assets").mkdir(parents=True)
+            project, asset = source / "project.json", source / "assets/test.bin"
+            project.write_bytes(b'{"asset":"a-unique"}')
+            asset.write_bytes(b"pixels")
+            expected = inventory(source)
+            protocol = prior / "protocol.json"
+            protocol.write_text(json.dumps(dict(stage="contracts", stimulus=expected)),
+                                encoding="utf8")
+            log = job / "log.txt"
+            log.write_bytes(fixture_seal(protocol) + b"\r\n")
+            hashes = digest(log), digest(project)
+            target = job / "window"
+            self.assertEqual(copy_fixture(prior, target, *hashes), digest(protocol))
+            self.assertEqual(inventory(target), expected)
+            with self.assertRaises(FileExistsError):
+                copy_fixture(prior, target, *hashes)
+            with self.assertRaisesRegex(ValueError, "Changed preflight"):
+                copy_fixture(prior, job / "other-project", hashes[0], "0" * 64)
+            asset.write_bytes(b"wrong")
+            with self.assertRaisesRegex(ValueError, "Changed preflight"):
+                copy_fixture(prior, job / "changed-asset", *hashes)
+            protocol.write_text(json.dumps(dict(stage="contracts", stimulus=inventory(source))),
+                                encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "Unsealed"):
+                copy_fixture(prior, job / "changed-index", *hashes)
+
     def test_timing_rejects_a_repaint_or_regression_as_new_work(self):
         rows = [dict(frame_seq=k, shown=t) for k, t in [(4, 3), (4, 4), (5, 8), (7, 20)]]
         result = intervals(rows, "shown", 720)

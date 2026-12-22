@@ -3,7 +3,7 @@ import ctypes
 from pathlib import Path
 import sys
 
-from verify import digest, write
+from verify import inventory, write
 from metrics import check_identity, require, score
 from runs import DISPLAYS, run
 from compare import summary
@@ -11,10 +11,6 @@ from compare import summary
 # The same *measured* ticks, irrespective of how quickly the client drains frames.
 FIELDS = [(name, stat) for name in ("tick", "render", "frame") for stat in ("p50", "p95")]
 FIELDS += [("rss", "maximum")]
-
-
-def inventory(boundary):
-    return {p.relative_to(boundary).as_posix(): digest(p) for p in boundary.rglob("*") if p.is_file()}
 
 
 def pairs(stage, blocks):
