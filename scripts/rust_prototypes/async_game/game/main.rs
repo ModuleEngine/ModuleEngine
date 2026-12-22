@@ -2,6 +2,7 @@
 #![recursion_limit = "512"]
 mod core;
 mod network;
+mod recovery;
 use core::{GameCore, GameScenario};
 use module_engine_rust_p2::{Snapshot, runner, transport::Pipe};
 use network::{Frame, Server};
@@ -31,6 +32,7 @@ struct Config {
     token: String,
     game_id: String,
     timeout_ms: u64,
+    recovery: Option<recovery::Config>,
 }
 fn required_u64(v: &Value, key: &str) -> Result<u64, String> {
     v[key]
@@ -78,6 +80,13 @@ impl Config {
         {
             return Err("configuration exceeds prototype bounds".into());
         }
+        let recovery = v.get("recovery").map(recovery::Config::parse).transpose()?;
+        if recovery.is_some() && mode != "async" {
+            return Err("recovery requires async mode".into());
+        }
+        if recovery.is_some() && gate {
+            return Err("recovery uses handoff stdin; gate must be false".into());
+        }
         Ok(Self {
             mode,
             instances,
@@ -90,6 +99,7 @@ impl Config {
             token: hex("token", 64)?,
             game_id: hex("game_id", 32)?,
             timeout_ms,
+            recovery,
         })
     }
 }
@@ -150,7 +160,13 @@ fn state_frame(
     );
     Ok(())
 }
-fn apply_commands(game: &mut GameCore, server: &Server, commands: &mut Vec<Value>, last: &mut u64) {
+fn apply_commands(
+    game: &mut GameCore,
+    server: &Server,
+    commands: &mut Vec<Value>,
+    last: &mut u64,
+    recovery: &mut Option<recovery::Recovery>,
+) -> Result<(), String> {
     for command in server.commands.try_iter().take(network::COMMAND_CAPACITY) {
         let applying = Instant::now();
         let before_revision = game.revision;
@@ -169,6 +185,13 @@ fn apply_commands(game: &mut GameCore, server: &Server, commands: &mut Vec<Value
         *last = command.seq;
         let applied = Instant::now();
         let result = json!({"op":"result","seq":command.seq,"tick":game.tick(),"revision":game.revision,"paused":game.paused,"speed":game.speed()});
+        if let Some(store) = recovery {
+            let ledger = server.shared.ledger.lock().expect("ledger");
+            store.save(game, &ledger, *last, Some((command.seq, &result)))?;
+            drop(ledger);
+            // Deliberate opt-in fault after durable commit and before publishing its ACK.
+            store.crash_after_durable_command(command.seq);
+        }
         let submitted = {
             let mut ledger = server.shared.ledger.lock().expect("ledger");
             let entry = ledger
@@ -186,6 +209,7 @@ fn apply_commands(game: &mut GameCore, server: &Server, commands: &mut Vec<Value
         }));
         server.shared.refresh.store(true, Ordering::Release);
     }
+    Ok(())
 }
 fn run(c: Config) -> Result<(), String> {
     let result_path = std::env::current_dir()
@@ -195,6 +219,18 @@ fn run(c: Config) -> Result<(), String> {
         return Err("refusing existing result.json".into());
     }
     let mut game = GameCore::new(c.instances, 1)?;
+    let mut recovery = c
+        .recovery
+        .clone()
+        .map(|config| recovery::Recovery::open(config, &c.game_id, c.instances, &mut game))
+        .transpose()?;
+    let mut initial_last = 0;
+    if let Some(store) = &mut recovery {
+        initial_last = store.last_applied;
+        let ledger = std::mem::take(&mut store.restored_ledger);
+        store.save(&game, &ledger, initial_last, None)?;
+        store.restored_ledger = ledger;
+    }
     let mut pipe = if c.mode == "sync" {
         let mut pipe = Pipe::spawn(
             &std::env::current_exe().map_err(|e| e.to_string())?,
@@ -209,7 +245,17 @@ fn run(c: Config) -> Result<(), String> {
         None
     };
     let mut server = if c.mode == "async" {
-        Some(Server::start(c.game_id.clone(), c.token.clone())?)
+        if let Some(store) = &mut recovery {
+            Some(Server::start_restored(
+                c.game_id.clone(),
+                c.token.clone(),
+                c.recovery.as_ref().expect("config").port,
+                store.session_floor,
+                std::mem::take(&mut store.restored_ledger),
+            )?)
+        } else {
+            Some(Server::start(c.game_id.clone(), c.token.clone())?)
+        }
     } else {
         None
     };
@@ -217,6 +263,22 @@ fn run(c: Config) -> Result<(), String> {
     println!("{}", ready);
     std::io::stdout().flush().map_err(|e| e.to_string())?;
     let go = Arc::new(AtomicBool::new(!c.gate));
+    let handoff = Arc::new(AtomicBool::new(false));
+    if recovery.is_some() {
+        let handoff = handoff.clone();
+        thread::spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                match line {
+                    Ok(line) if line == "handoff" => {
+                        handoff.store(true, Ordering::Release);
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+        });
+    }
     if c.gate {
         let go = go.clone();
         thread::spawn(move || {
@@ -234,7 +296,7 @@ fn run(c: Config) -> Result<(), String> {
     let (mut samples, mut intervals) = (vec![], vec![]);
     let (mut trace, mut commands) = (vec![], vec![]);
     let mut produced = Produced::default();
-    let mut last_applied = 0;
+    let mut last_applied = initial_last;
     let mut attempts = 0u64;
     let mut timed_out = false;
     while attempts < c.ticks + c.warmup {
@@ -243,10 +305,19 @@ fn run(c: Config) -> Result<(), String> {
             break;
         }
         if let Some(s) = &server {
-            apply_commands(&mut game, s, &mut commands, &mut last_applied);
+            apply_commands(
+                &mut game,
+                s,
+                &mut commands,
+                &mut last_applied,
+                &mut recovery,
+            )?;
             if s.shared.refresh.swap(false, Ordering::AcqRel) {
                 state_frame(&game, &c, s, last_applied, &mut produced)?;
             }
+        }
+        if handoff.load(Ordering::Acquire) {
+            break;
         }
         if !go.load(Ordering::Acquire) || game.paused {
             next_due = Instant::now();
@@ -262,8 +333,13 @@ fn run(c: Config) -> Result<(), String> {
             continue;
         }
         attempts += 1;
-        let mut input = core::input(attempts);
-        if attempts == c.reject_at {
+        let absolute_attempt = if recovery.is_some() {
+            game.attempts + 1
+        } else {
+            attempts
+        };
+        let mut input = core::input(absolute_attempt);
+        if absolute_attempt == c.reject_at {
             input["late_failure"] = json!(true);
         }
         let begin = Instant::now();
@@ -283,6 +359,20 @@ fn run(c: Config) -> Result<(), String> {
         } else {
             game.advance(&input)
         };
+        if let Some(store) = &mut recovery {
+            let ledger = server
+                .as_ref()
+                .expect("recovery server")
+                .shared
+                .ledger
+                .lock()
+                .expect("ledger");
+            store.save(&game, &ledger, last_applied, None)?;
+            drop(ledger);
+            if snapshot.accepted {
+                recovery::recovery_debug_probe(game.tick(), game.revision);
+            }
+        }
         if let Some(s) = &server {
             state_frame(&game, &c, s, last_applied, &mut produced)?;
         }
@@ -332,7 +422,13 @@ fn run(c: Config) -> Result<(), String> {
         // accepted while the last tick was finishing is now owned by Game.
         s.close_admission();
         let before = commands.len();
-        apply_commands(&mut game, s, &mut commands, &mut last_applied);
+        apply_commands(
+            &mut game,
+            s,
+            &mut commands,
+            &mut last_applied,
+            &mut recovery,
+        )?;
         final_command_count = commands.len() - before;
         let ledger = s.shared.ledger.lock().expect("ledger");
         admission_count = ledger.entries.len();
@@ -388,6 +484,8 @@ fn run(c: Config) -> Result<(), String> {
         "first_would_block_tick":socket_telemetry["first_would_block_tick"],"last_would_block_tick":socket_telemetry["last_would_block_tick"],
         "blocked_counter_scope":"accepted step completions after a socket write WouldBlock and before any subsequent successful write, disconnect or client replacement; atomic counters only on simulation thread",
         "commands":commands,"trace":trace,"timed_out":timed_out,"success":!timed_out,
+        "recovery":recovery.as_ref().map(|r|json!({"restored":r.restored,"initial_tick":r.initial_tick,"initial_revision":r.initial_revision,"session_floor":r.session_floor,"publications":r.publications,"code_id":recovery::CODE_ID,"motion_gain":recovery::MOTION_GAIN,"absolute_attempts":game.attempts})),
+        "handoff":handoff.load(Ordering::Acquire),
         "final_world":game.world,"final_rgba_sha256":format!("{:x}",Sha256::digest(game.rgba())),
         "sync_total_bytes":sync_bytes,"sync_waits_ns":sync_waits,
         "sync_counter_scope":"P2 Pipe aggregate request+reply bytes excluding final shutdown; TCP sent/received only for async",
@@ -416,6 +514,12 @@ fn main() {
         runner::native(&GameScenario)
     } else if args.len() == 2 && args[0] == "--game" {
         Config::read(&PathBuf::from(&args[1])).and_then(run)
+    } else if args.len() == 2 && args[0] == "--recovery-inspect" {
+        Config::read(&PathBuf::from(&args[1])).and_then(|c|{
+            let config=c.recovery.ok_or("recovery config required")?;
+            let payload=recovery::inspect(&config,&c.game_id,c.instances)?;
+            println!("{}",json!({"compatible":true,"tick":payload["world"]["tick"],"revision":payload["revision"],"code_id":recovery::CODE_ID,"motion_gain":recovery::MOTION_GAIN}));Ok(())
+        })
     } else {
         Err("usage: Game --game <absolute config.json> | --native".into())
     };

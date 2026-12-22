@@ -39,6 +39,11 @@ impl Scenario for GameScenario {
         let axis = input["axis"]
             .as_i64()
             .ok_or("invalid deterministic input")?;
+        let gain = if config["native_recovery"] == true {
+            crate::recovery::MOTION_GAIN
+        } else {
+            1
+        };
         if !(-1..=1).contains(&axis) {
             return Err("invalid axis".into());
         }
@@ -48,7 +53,10 @@ impl Scenario for GameScenario {
                 command["x_mm"] = json!(
                     old_plus_one
                         .checked_sub(1)
-                        .and_then(|v| speed.checked_mul(axis).and_then(|d| v.checked_add(d)))
+                        .and_then(|v| speed
+                            .checked_mul(axis)
+                            .and_then(|d| d.checked_mul(gain))
+                            .and_then(|d| v.checked_add(d)))
                         .ok_or("motion overflow")?
                 );
             }

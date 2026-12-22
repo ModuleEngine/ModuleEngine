@@ -1,4 +1,46 @@
 {
+  "native-recovery-contracts": {
+    "group": "gpu",
+    "timeout_seconds": 10800,
+    "artifacts": [
+      "native-recovery/build.json",
+      "native-recovery/summary.json",
+      "native-recovery/observations.json",
+      "native-recovery/debugger/proof.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/rust_prototypes/native_recovery/verify.py",
+        "--mode",
+        "contracts",
+        "--out",
+        "{artifacts}/native-recovery"
+      ]
+    ]
+  },
+  "native-recovery-editor": {
+    "group": "gpu",
+    "timeout_seconds": 10800,
+    "artifacts": [
+      "native-recovery/build.json",
+      "native-recovery/summary.json",
+      "native-recovery/observations.json",
+      "native-recovery/debugger/proof.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/rust_prototypes/native_recovery/verify.py",
+        "--mode",
+        "editor",
+        "--out",
+        "{artifacts}/native-recovery"
+      ]
+    ]
+  },
   "async-game-gate": {
     "group": "gpu",
     "timeout_seconds": 7200,
