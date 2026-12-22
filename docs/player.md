@@ -268,3 +268,55 @@ The comparison covers those observations, the input bytes and accepted document
 hash. Verify package hashes, physical resolution, focus, Immediate mode, simulation
 pace, actual rendering passes and new presents over the same ticks separately.
 Full world equality, pixel agreement and performance require their own checks.
+
+<a id="native-garden"></a>
+
+## A separate native Rust game
+
+[Native Garden](../examples/native-game/README.md) is a standalone Cargo workspace.
+Its entry point calls `build_checked_package_host`. The standard Player validates
+the sealed files, platform, SDK, project and exact feature set first. The game
+can then reject that same document before the Host and services start. The
+ordinary Player adds no game-specific restriction. Neither path changes
+authoring permissions or loads Rust code from the project into the process.
+
+The [Player installer](../crates/player/src/install.rs) registers the linked
+[G1 systems](../crates/project-g1/src/rules.rs) and their presentation.
+GameHost runs `g1.rules` in the game process. The game uses the same window,
+input, worker, Vulkan presentation and shutdown paths as Player. The example
+rejects Custom scripts. Existing Player games retain their separate workers and
+limits. The application needs the intact export, including any sealed Player
+binary. It starts neither Player nor Editor.
+
+### Checking GPU submissions on recorded input
+
+For **both** applications run `--benchmark-preset` with fresh profiles, the
+same sealed G1 package and `MODULE_ENGINE_BENCHMARK_REPLAY` set to the absolute
+path of [first-seed.json](../examples/native-game/first-seed.json). Set
+`MODULE_ENGINE_BENCH_GPU_EVIDENCE=1` to opt into additional receipts. Use
+`MODULE_ENGINE_BENCHMARK_FRAMES=1800` and
+`MODULE_ENGINE_BENCHMARK_PROFILING=off`. Check the common prefix before
+interpreting the runs.
+
+```sh
+python scripts/check_player_replay.py examples/native-game/first-seed.json A/native-frame-report.json B/native-frame-report.json --through 300 --direct-gpu
+```
+
+- `input_replay.worker` records committed step intervals in milliseconds from
+  input sampling through the Host return, including services. It checks every
+  accepted render through the reported serial, including frames replaced before
+  UI polling. A gap, a missing GPU image, CPU RGBA or cumulative pixel readback
+  invalidates the producer proof.
+- `window_swapchain.gpu_path_evidence` records texture bindings, CPU image
+  uploads and links to the replay. Each successful window submission links to
+  the bound texture through `payload_binding_id`. Repeated paints of the same
+  frame contribute one new frame. An unsuccessful binding can reflect backpressure.
+  A default zero in a legacy bridge counter supplies no transfer evidence.
+- These observations end at successful CPU-side `queue_present`. OS presentation,
+  input-to-display delay and process VRAM need external evidence. Match the
+  process, swapchain, frame identity and clocks. Leave missing values unknown.
+  Recorded input enters simulation directly. Check live controls and visible
+  output separately. Compare clean runs with and without evidence collection,
+  calibrate with A/A and follow the [paired Bench rules](bench.md#not-worse).
+  Compare the same tick interval and effective Immediate mode. Report p99 and
+  the detection limit. Inconclusive or missing data cannot establish parity.

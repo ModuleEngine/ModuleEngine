@@ -194,6 +194,14 @@ jobs:
       - name: Test the minimal Player separately
         env: *build_env
         run: cargo test --locked -p module-engine-player --no-default-features --config profile.test.debug=0
+      - name: Check standalone Native Garden formatting
+        run: cargo fmt --manifest-path examples/native-game/Cargo.toml -- --check
+      - name: Test native rules, fixed replay and package policy without opening a window
+        env: *build_env
+        run: cargo test --offline --locked --manifest-path examples/native-game/Cargo.toml --target-dir target --config profile.test.debug=0
+      - name: Build the separate native game in Release
+        env: *build_env
+        run: cargo build --offline --locked --manifest-path examples/native-game/Cargo.toml --target-dir target --release
       - *reports
 
   subsets:

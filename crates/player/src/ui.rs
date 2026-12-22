@@ -25,6 +25,8 @@ const FRAME_BUDGET_MS: f64 = 1000. / 60.;
 mod benchmark_reference;
 #[path = "benchmark_replay.rs"]
 mod benchmark_replay;
+#[path = "ui/gpu_path_evidence.rs"]
+mod gpu_path_evidence;
 
 #[path = "image_trace.rs"]
 mod image_trace;
@@ -604,7 +606,7 @@ pub fn run_benchmark_with_pacing(
                     model_paths,
                     game_frames: vec![],
                     observed_game_frames: vec![],
-                    window_presents: WindowPresentations::default(),
+                    window_presents: WindowPresentations::from_environment(),
                     frame_ages_ms: vec![],
                     missing_completion_timestamps: 0,
                     presentations: vec![],
@@ -885,6 +887,7 @@ impl Player {
                     let dispatch_ms = 0.;
                     let mut conversion_ms = 0.;
                     let mut fresh_frame = false;
+                    let mut texture_update_attempted = false;
                     let mut observed_at = None;
                     let mut presentation_error = None;
                     if let Some(snapshot) = &snapshot {
@@ -895,6 +898,7 @@ impl Player {
                                 .is_none_or(|old| !Arc::ptr_eq(old, frame))
                         {
                             let started = Instant::now();
+                            texture_update_attempted = true;
                             match update_presented_texture(
                                 ui,
                                 &mut self.texture,
@@ -943,6 +947,27 @@ impl Player {
                                     .then(|| "Game worker stopped unexpectedly".to_owned())
                             });
                         if let Some(benchmark) = &mut self.benchmark {
+                            if benchmark.window_presents.path_evidence.enabled
+                                && benchmark.armed
+                                && !benchmark.finished
+                                && texture_update_attempted
+                                && let Some(frame) = &snapshot.frame
+                            {
+                                let input = snapshot.frame_presentation.as_ref().and_then(|p| {
+                                    benchmark
+                                        .replay
+                                        .as_ref()
+                                        .and_then(|r| r.input_link(p.provenance.current_tick))
+                                });
+                                benchmark.window_presents.path_evidence.record(
+                                    frame,
+                                    snapshot.frame_presentation.as_ref(),
+                                    snapshot.renderer_performance,
+                                    fresh_frame,
+                                    benchmark.completed >= BENCHMARK_WARMUP,
+                                    input,
+                                );
+                            }
                             let observation_index = benchmark.presentations.len();
                             benchmark.observe_game_frame(
                                 observed_at.unwrap_or(now),
@@ -1413,6 +1438,7 @@ struct WindowPresentations {
     frames: Vec<WindowPresentSample>,
     worker_requests: usize,
     last_game_frame: Option<Weak<module_engine_core::Frame>>,
+    path_evidence: gpu_path_evidence::Evidence,
 }
 
 #[derive(Serialize)]
@@ -1422,9 +1448,21 @@ struct WindowPresentSample {
     present_cpu_ms: f64,
     pixels: [u32; 2],
     new_game_frame: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    queue_present_seq: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    payload_binding_id: Option<usize>,
 }
 
 impl WindowPresentations {
+    fn from_environment() -> Self {
+        let mut value = Self::default();
+        value.path_evidence.enabled = std::env::var("MODULE_ENGINE_BENCH_GPU_EVIDENCE")
+            .ok()
+            .as_deref()
+            == Some("1");
+        value
+    }
     fn record(
         &mut self,
         frame: module_engine_native_ui::WindowPresentation,
@@ -1448,6 +1486,8 @@ impl WindowPresentations {
             true
         });
         self.frames.push(WindowPresentSample {
+            queue_present_seq: self.path_evidence.enabled.then_some(self.frames.len() + 1),
+            payload_binding_id: self.path_evidence.binding(game_frame),
             since_start_ms: frame.time.saturating_duration_since(started).as_secs_f64() * 1000.,
             paint_through_present_ms: frame.paint_elapsed.as_secs_f64() * 1000.,
             present_cpu_ms: present.as_secs_f64() * 1000.,
@@ -1467,7 +1507,7 @@ impl WindowPresentations {
             .map(|frame| frame.since_start_ms)
             .collect();
         let distinct: Vec<_> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
-        serde_json::json!({
+        let mut report = serde_json::json!({
             "new_frame_budgets": {
                 "intervals": distinct.len(),
                 "over_144fps_budget": distinct.iter().filter(|ms| **ms * 144.0 > 1000.0).count(),
@@ -1482,7 +1522,17 @@ impl WindowPresentations {
             "paint_through_present_ms": timing_summary(self.frames.iter().map(|frame| frame.paint_through_present_ms).collect()),
             "present_cpu_ms": timing_summary(self.frames.iter().map(|frame| frame.present_cpu_ms).collect()),
             "samples": self.frames,
-        })
+        });
+        if self.path_evidence.enabled {
+            report["gpu_path_evidence"] = self.path_evidence.report(
+                &self
+                    .frames
+                    .iter()
+                    .map(|s| s.payload_binding_id)
+                    .collect::<Vec<_>>(),
+            );
+        }
+        report
     }
 }
 
@@ -1493,6 +1543,46 @@ struct NativePresentationObservation {
     observed_since_start_ms: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     timings: Option<Box<module_engine_core::FrameTimings>>,
+}
+
+#[cfg(test)]
+mod gpu_evidence_contract_tests {
+    use super::*;
+    fn present() -> module_engine_native_ui::WindowPresentation {
+        module_engine_native_ui::WindowPresentation {
+            time: Instant::now(),
+            pixels: [64, 64],
+            present_mode: "Immediate",
+            paint_elapsed: Duration::ZERO,
+            present_elapsed: Some(Duration::ZERO),
+        }
+    }
+    #[test]
+    fn legacy_report_omits_optional_evidence() {
+        let mut window = WindowPresentations::default();
+        window.record(present(), None, Instant::now());
+        let report = window.report();
+        assert!(report.get("gpu_path_evidence").is_none());
+        assert!(report["samples"][0].get("queue_present_seq").is_none());
+        assert!(report["samples"][0].get("payload_binding_id").is_none());
+    }
+    #[test]
+    fn successful_queue_present_without_observed_binding_cannot_prove_gpu_path() {
+        let mut window = WindowPresentations::default();
+        window.path_evidence.enabled = true;
+        window.record(present(), None, Instant::now());
+        let report = window.report();
+        assert_eq!(report["queue_presented_frames"], 1);
+        assert_eq!(
+            report["gpu_path_evidence"]["queue_present_unlinked_samples"],
+            1
+        );
+        assert_eq!(
+            report["gpu_path_evidence"]["observed_ui_gpu_path_verified"],
+            false
+        );
+        assert_eq!(report["gpu_path_evidence"]["os_display_observed"], false);
+    }
 }
 
 #[derive(Serialize)]
@@ -1539,7 +1629,9 @@ impl NativeBenchmark {
         self.samples.clear();
         self.game_frames.clear();
         self.observed_game_frames.clear();
+        let evidence_enabled = self.window_presents.path_evidence.enabled;
         self.window_presents = WindowPresentations::default();
+        self.window_presents.path_evidence.enabled = evidence_enabled;
         self.frame_ages_ms.clear();
         self.presentations.clear();
         self.seen_presentations.clear();
@@ -1884,7 +1976,7 @@ impl NativeBenchmark {
                 .count()
                 >= 2;
         let replay_valid = self.replay.as_ref().is_none_or(|track| {
-            let (receipt, valid) = track.report(snapshot.map_or(0, |s| s.state.tick));
+            let (receipt, valid) = track.report(snapshot.map_or(0, |s| s.state.tick), self.started);
             report["input_replay"] = receipt;
             valid
         });

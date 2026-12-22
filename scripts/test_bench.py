@@ -10,6 +10,40 @@ import check_player_replay
 
 
 class PlayerReplayTest(unittest.TestCase):
+    def test_direct_gpu_checks_raw_payload_and_submission_links(self):
+        import copy
+
+        worker = dict(all_produced_gpu=True, first_invalid_serial=None, through_serial=2,
+                      step_series_complete=True, steps=[dict(tick=1, duration_ms=1)])
+        bindings = [dict(binding_id=i, gpu_payload=True, rgba_bytes=0, renderer_snapshot_cpu_readback_bytes=0,
+                         renderer_snapshot_gpu_presentation_frames=i,
+                         identity=dict(serial=i, provenance=dict(current_tick=1)),
+                         input=dict(committed=True, tick=1, segment=0, position=[1, 0, 0],
+                                    entity=7, replay_sha256="same")) for i in (1, 2)]
+        path = dict(observed_ui_gpu_path_verified=True, bindings=bindings, cpu_upload_frames=0,
+                    cpu_upload_bytes=0, unsuccessful_binding_attempts=0,
+                    queue_present_unlinked_samples=0, queue_present_linked_samples=3)
+        samples = [dict(queue_present_seq=i, payload_binding_id=b, new_game_frame=i != 2)
+                   for i, b in enumerate([1, 1, 2], 1)]
+        report = dict(input_replay=dict(worker=worker, entity=7, sha256="same", through_tick=1,
+                                        committed=[dict(tick=1, segment=0, position=[1, 0, 0])]),
+                      window_swapchain=dict(gpu_path_evidence=path, samples=samples,
+                                            queue_presented_frames=3, distinct_game_frames=2))
+        self.assertEqual(check_player_replay.direct_gpu(report)["distinct_submitted"], 2)
+        for field, value in (("rgba_bytes", 4), ("renderer_snapshot_cpu_readback_bytes", 4),
+                             ("gpu_payload", False)):
+            damaged = copy.deepcopy(report)
+            damaged["window_swapchain"]["gpu_path_evidence"]["bindings"][0][field] = value
+            with self.assertRaisesRegex(ValueError, "payload"):
+                check_player_replay.direct_gpu(damaged)
+        samples[2]["payload_binding_id"] = 3
+        with self.assertRaisesRegex(ValueError, "submission"):
+            check_player_replay.direct_gpu(report)
+        samples[2]["payload_binding_id"] = 2
+        worker["first_invalid_serial"] = 1
+        with self.assertRaisesRegex(ValueError, "producer"):
+            check_player_replay.direct_gpu(report)
+
     def test_compare_recorded_input_requires_a_matching_committed_prefix(self):
         import copy
         import hashlib
