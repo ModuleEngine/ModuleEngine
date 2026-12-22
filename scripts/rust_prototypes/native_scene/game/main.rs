@@ -422,7 +422,7 @@ fn run_game(
             || frame.height != HEIGHT
             || frame.rgba.len() != BYTES
             || frame.gpu.is_some()
-            || frame.rgba.chunks_exact(4).any(|p| p[3] != 255)
+            || frame.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 255)
         {
             return Err("expected real opaque Vulkan CPU readback".into());
         }
