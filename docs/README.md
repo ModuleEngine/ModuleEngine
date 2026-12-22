@@ -81,6 +81,7 @@ For a packaged Windows Editor, run `ModuleEngine.exe` from its directory. Choose
 - [Reuse compiled Custom programs](custom-program-store.md)
 - [Compare Rust execution and preparation](rust-prototypes.md)
 - [Connect the Editor to an independent native game](async-game-editor.md)
+- [Observe Crate Garden at native resolution](native-scene.md)
 
 ### Game packages
 

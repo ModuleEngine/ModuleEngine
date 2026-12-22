@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+[package]
+name = "module-engine-native-scene-prototype"
+version = "0.0.0"
+edition = "2024"
+publish = false
+[dependencies]
+module-engine-player = { path = "../../../../crates/player", features = ["ui", "g1", "vulkan", "audio", "persistence"] }
+module-engine-host = { path = "../../../../crates/game-host" }
+module-engine-core = { path = "../../../../crates/engine-core", features = ["mf-hot-path-probe"] }
+module-engine-host-services = { path = "../../../../crates/host-services", features = ["audio", "persistence", "mf-hot-path-probe"] }
+module-engine-g1 = { path = "../../../../crates/project-g1" }
+module-engine-project = { path = "../../../../crates/project-tools" }
+module-engine-native-ui = { path = "../../../../crates/native-ui" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10.9"
+[[bin]]
+name = "NativeSceneGame"
+path = "main.rs"
+[profile.release]
+codegen-units = 1
+debug = false
+incremental = false

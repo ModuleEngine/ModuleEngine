@@ -83,6 +83,7 @@ cargo run --locked -p module-engine-editor -- projects/first-game/project.json
 - [Повторное использование программ Custom](custom-program-store.md)
 - [Сравнение подготовки и исполнения Rust](rust-prototypes.md)
 - [Подключение редактора к самостоятельной нативной игре](async-game-editor.md)
+- [Наблюдение за Crate Garden в исходном разрешении](native-scene.md)
 
 ### Игровые пакеты
 

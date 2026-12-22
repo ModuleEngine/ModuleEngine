@@ -172,6 +172,8 @@ module-engine-editor = [
     "src/material_khronos_sha256.txt",
     "src/material_verification.rs",
     "src/native_dialogs.rs",
+    "src/native_scene_editor.rs",
+    "src/native_scene_editor/transport.rs",
     "src/native_windows.rs",
     "src/node_drafts.rs",
     "src/panels.rs",
@@ -265,7 +267,9 @@ module-engine-host-services = [
 module-engine-native-ui = [
     "src/gpu.rs",
     "src/lib.rs",
+    "src/native_scene_viewer.rs",
     "src/offscreen.rs",
+    "src/opaque.rs",
     "src/painter.rs",
     "src/sampled.rs",
     "src/shell.rs",
