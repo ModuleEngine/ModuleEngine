@@ -1,4 +1,27 @@
 {
+  "native-garden-package": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 18000,
+    "artifacts": [
+      "native-garden/inputs.json",
+      "native-garden/NativeGarden.exe",
+      "native-garden/content/Player.exe",
+      "native-garden/content/player.json",
+      "native-garden/check.log",
+      "native-garden/tamper.log",
+      "native-garden/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/native_garden.py",
+        "{artifacts}/native-garden",
+        "{tools}/../../../.."
+      ]
+    ]
+  },
   "async-game-gate": {
     "group": "gpu",
     "timeout_seconds": 7200,
