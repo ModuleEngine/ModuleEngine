@@ -26,8 +26,8 @@ def observation(text):
             or not re.search(r"(?m)^\[Inferior .*exited normally\]", after)):
         raise ValueError("Missing debugger stop, stack or normal inferior exit")
     tick, revision = map(int, rows[0])
-    if not tick or not revision:
-        raise ValueError("Stopped before a committed game tick")
+    if (tick, revision) != (1, 1):
+        raise ValueError("Expected the first committed game tick and revision (1, 1)")
     return {"symbol": POINT, "tick": tick, "revision": revision}
 
 
@@ -40,7 +40,8 @@ def run(game, config, cwd, env, out):
     config = Path(config).resolve(strict=True)
     cwd = Path(cwd).resolve(strict=True)
     data = json.loads(config.read_bytes())
-    if not data.get("recovery") or data.get("gate") or (cwd / "result.json").exists():
+    if (not data.get("recovery") or data.get("gate") or data.get("ticks") != 8
+            or (cwd / "result.json").exists()):
         raise ValueError("Expected a fresh ungated recovery fixture")
     # Resolve before changing to the isolated launch directory or switching test profiles.
     binary = shutil.which("gdb.exe") or (Path.home() / "gcc/bin/gdb.exe")
@@ -74,7 +75,7 @@ def run(game, config, cwd, env, out):
         raise RuntimeError(f"Debugger exited {process.returncode}, see {log}")
     stop = observation(log.read_text(encoding="utf-8", errors="replace"))
     game_result = json.loads((cwd / "result.json").read_bytes())
-    if (not game_result["success"] or game_result["final_tick"] <= stop["tick"]
+    if (not game_result["success"] or game_result["final_tick"] != 8
             or digest(game) != evidence["game_sha256"]):
         raise ValueError("Missing game progress after the breakpoint")
     result = dict(evidence, **stop, final_tick=game_result["final_tick"], log_sha256=digest(log))
