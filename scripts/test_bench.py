@@ -10,6 +10,33 @@ import check_player_replay
 
 
 class PlayerReplayTest(unittest.TestCase):
+    def test_garden_window_brackets_ticks_without_equating_null_with_visibility(self):
+        import runpy
+        coverage = runpy.run_path(str(Path(__file__).parent / "queue/native_garden_live.py"))["focus_coverage"]
+
+        def frame(tick, at):
+            return dict(metadata=dict(provenance=dict(current_tick=tick)),
+                        completed_since_start_ms=at, observed_since_start_ms=at + 1)
+
+        report = dict(simulation_tick_samples=[60, 61, 300, 301], window_visible_samples=[None] * 4,
+                      measured_completed=4, focused_frames=3,
+                      window_swapchain=dict(samples=[dict(since_start_ms=4600)]),
+                      presentation_samples=[frame(60, 500), frame(61, 516),
+                                            frame(300, 4500), frame(301, 4516)])
+        launch = dict(report_seen_ms=4700,
+                      visibility=[[t, 300 <= t <= 4650] for t in range(0, 4701, 25)])
+        actual = coverage(report, launch)
+        self.assertTrue(actual["eligible"], actual)
+        self.assertEqual(actual["latest_end_ms"], 4617)
+        for patch in (dict(visibility=[]), dict(report_seen_ms=4900),
+                      dict(visibility=[[t, ok and t != 4600] for t, ok in launch["visibility"]]),
+                      dict(visibility=[[t, ok and t > 425] for t, ok in launch["visibility"]]),
+                      dict(visibility=[[t, ok] for t, ok in launch["visibility"] if not 1100 <= t <= 1300])):
+            self.assertFalse(coverage(report, dict(launch, **patch))["eligible"])
+        for patch in (dict(focused_frames=0), dict(window_visible_samples=[None, False, True, True]),
+                      dict(presentation_samples=report["presentation_samples"][:-1])):
+            self.assertFalse(coverage(dict(report, **patch), launch)["eligible"])
+
     def test_direct_gpu_checks_raw_payload_and_submission_links(self):
         import copy
 
