@@ -1,5 +1,6 @@
 """Own just one game and at most one Editor. No global input or focus changes."""
 import ctypes
+import ctypes.wintypes
 import json
 import os
 from pathlib import Path
@@ -46,12 +47,25 @@ def viewport(child, directory, window, record):
     require((right-x, bottom-y) == (WIDTH, HEIGHT) and min(x, y) >= 0
             and right <= window["client"][0] and bottom <= window["client"][1],
             "Expected the complete unscaled client area")
+    # An HWND can contain non-client borders or extend off-screen even when
+    # GetClientRect has exactly the requested dimensions. Check the actual
+    # physical rectangle on the single display used by the test.
+    user = ctypes.windll.user32
+    origin = ctypes.wintypes.POINT()
+    require(user.ClientToScreen(window["hwnd"], ctypes.byref(origin)), "No client origin")
+    desktop = [user.GetSystemMetrics(0), user.GetSystemMetrics(1)]
+    record["placement"] = dict(origin=[origin.x, origin.y], screen=desktop, rect=[x, y, right, bottom])
+    require(0 <= origin.x+x < origin.x+right <= desktop[0]
+            and 0 <= origin.y+y < origin.y+bottom <= desktop[1],
+            "Game image extends outside the primary display")
     try:
         picture = ImageGrab.grab(window=window["hwnd"]).convert("RGB")
     except OSError as exc:
         record.setdefault("capture_errors", []).append(str(exc))
         return False
     require(owned_window(child) == window and controls_available(), "Window changed")
+    record["placement"]["captured"] = list(picture.size)
+    require(list(picture.size) in (window["client"], window["outer"]), "Unknown window frame bounds")
     if list(picture.size) != window["client"]:
         ox, oy = window["offset"]
         x, y, right, bottom = x+ox, y+oy, right+ox, bottom+oy
