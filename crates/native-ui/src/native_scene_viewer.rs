@@ -111,7 +111,15 @@ impl Journal {
     }
 }
 
+#[derive(Clone)]
+struct Capture {
+    seq: u64,
+    source: String,
+}
+
 struct Viewer {
+    observing: bool,
+    requested: bool,
     shared: Arc<SharedView>,
     commands: SyncSender<Value>,
     options: ViewOptions,
@@ -154,6 +162,36 @@ impl Viewer {
         self.next_command = seq.checked_add(1).ok_or("Command sequence exhausted")?;
         self.journal
             .emit(json!({"event":"sent","seq":seq,"kind":kind,"action":action,"sent_qpc":sent_qpc}))
+    }
+
+    // Only the two held, hashed window controls request this extra copy.
+    // The tag follows the actual GPU paint, independently of the OS sample.
+    fn observe(&mut self, ctx: &egui::Context) -> Result<(), String> {
+        let pixels = ctx.input(|i| {
+            i.events.iter().find_map(|event| match event {
+                egui::Event::Screenshot {
+                    viewport_id,
+                    user_data,
+                    image,
+                } if *viewport_id == egui::ViewportId::ROOT => {
+                    let tag = user_data.data.as_ref()?.downcast_ref::<Capture>()?;
+                    Some((tag.clone(), image.clone()))
+                }
+                _ => None,
+            })
+        });
+        if let Some((tag, image)) = pixels {
+            let bytes: Vec<_> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
+            File::create_new("swapchain.rgba")
+                .and_then(|mut f| f.write_all(&bytes))
+                .map_err(|e| e.to_string())?;
+            let info = json!({"extent": image.size, "frame_seq":tag.seq, "sha256":tag.source});
+            File::create_new("swapchain.json")
+                .and_then(|mut f| f.write_all(info.to_string().as_bytes()))
+                .map_err(|e| e.to_string())?;
+            self.observing = false;
+        }
+        Ok(())
     }
 
     fn prepare(&mut self) -> Result<(), String> {
@@ -257,6 +295,12 @@ impl NativeApp for Viewer {
                 )));
             self.resized = true;
         }
+        if self.observing
+            && self.requested
+            && let Err(error) = self.observe(ui.ctx())
+        {
+            self.fail(error);
+        }
         if let Err(error) = self.prepare() {
             self.fail(error);
         }
@@ -296,6 +340,23 @@ impl NativeApp for Viewer {
                     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
                     egui::Color32::WHITE,
                 );
+                if self.observing
+                    && !self.requested
+                    && frame.header["tick"] == 240
+                    && let (Some(seq), Some(hash)) = (
+                        frame.header["frame_seq"].as_u64(),
+                        frame.header["rgba_sha256"].as_str(),
+                    )
+                {
+                    self.requested = true;
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                            Capture {
+                                seq,
+                                source: hash.to_owned(),
+                            },
+                        )));
+                }
                 self.painted = Some(frame.clone());
             }
         } else {
@@ -372,6 +433,9 @@ pub fn run(
             journal.emit(json!({"event":"graphics","adapter":bridge.adapter,"present_mode":bridge.present_mode,
                 "width":WIDTH,"height":HEIGHT,"commands":options.commands}))?;
             Ok(Box::new(Viewer {
+                observing: std::env::var("MODULE_ENGINE_NATIVE_SCENE_CAPTURE").as_deref()
+                    == Ok("1"),
+                requested: false,
                 shared,
                 commands,
                 options,

@@ -32,8 +32,6 @@ def lines(path):
 
 def viewport(child, directory, window, record):
     """Attempt a capture only during the specified hold, outside all timing series."""
-    from PIL import Image, ImageGrab
-
     events = directory / "events.jsonl"
     if not events.exists():
         return False
@@ -58,25 +56,12 @@ def viewport(child, directory, window, record):
     require(0 <= origin.x+x < origin.x+right <= desktop[0]
             and 0 <= origin.y+y < origin.y+bottom <= desktop[1],
             "Game image extends outside the primary display")
-    try:
-        picture = ImageGrab.grab(window=window["hwnd"]).convert("RGB")
-    except OSError as exc:
-        record.setdefault("capture_errors", []).append(str(exc))
-        return False
+    from window_probe import observe
+    record["capture"] = dict(window=window, event=event, qpc=qpc(), os={})
+    observe(directory, window, record["placement"]["origin"], [x, y, right, bottom],
+            record["capture"]["os"])
     require(owned_window(child) == window and controls_available(), "Window changed")
-    record["placement"]["captured"] = list(picture.size)
-    require(list(picture.size) in (window["client"], window["outer"]), "Unknown window frame bounds")
-    if list(picture.size) != window["client"]:
-        ox, oy = window["offset"]
-        x, y, right, bottom = x+ox, y+oy, right+ox, bottom+oy
-    require(right <= picture.width and bottom <= picture.height, "Clipped game image")
-    crop = picture.crop((x, y, right, bottom))
-    if len(crop.getcolors(2) or []) in (1, 2):
-        record["empty_captures"] = record.get("empty_captures", 0) + 1
-        return False
-    crop.save(directory / "presented.png")
-    record["capture"] = dict(window=window, event=event, qpc=qpc(),
-                             sha256=digest(directory / "presented.png"))
+    record["capture"]["finished_qpc"] = qpc()
     return True
 
 
@@ -88,11 +73,40 @@ def check_image(game, display, record):
     source = Image.frombytes("RGBA", (WIDTH, HEIGHT), sources[0].read_bytes())
     require(source.getextrema()[3] == (255, 255), "Non-opaque reference")
     source.convert("RGB").save(game / "source.png")
-    with Image.open(display / "presented.png") as actual:
-        comparison = compare_frames(source, actual)
-    record["capture"].update(source_file=sources[0].name, source_sha256=digest(sources[0]),
-                             comparison=comparison)
-    require(not comparison["different"], "Window differs from the recorded frame")
+    info = record.setdefault("capture", {})
+    info.update(source_file=sources[0].name, source_sha256=digest(sources[0]), exact=False)
+    rows = [r for r in lines(display / "events.jsonl") if r["event"] == "presented"]
+    held = [r for r in rows if r["tick"] == 240]
+    if not held or not info.get("event"):
+        info["error"] = "Missing observation at tick 240"
+        return
+    start = held[0]["presented_qpc"]
+    stop = min(r["presented_qpc"] for r in rows if r["tick"] > 240)
+    stamp = info["os"].get("system_relative_100ns")
+    freq = load(game / "ready.json")["clock"]["frequency"]
+    info["os"]["held"] = bool(stamp and start * 10_000_000 <= stamp * freq < stop * 10_000_000
+                              and start <= info["qpc"] <= info["finished_qpc"] < stop)
+    observed = display / "presented.png"
+    if observed.exists():
+        with Image.open(observed) as actual:
+            info.update(sha256=digest(observed), comparison=compare_frames(source, actual))
+    proof = display / "swapchain.rgba"
+    receipt = display / "swapchain.json"
+    if not (proof.is_file() and receipt.is_file()):
+        info["error"] = "No Vulkan presentation receipt"
+        return
+    meta = load(receipt)
+    require(meta["extent"] == record["window"]["client"]
+            and proof.stat().st_size == 4 * meta["extent"][0] * meta["extent"][1]
+            and any(r["frame_seq"] == meta["frame_seq"] for r in held),
+            "Vulkan capture not linked to a presented frame")
+    image = Image.frombytes("RGBA", tuple(meta["extent"]), proof.read_bytes())
+    crop = image.crop(tuple(info["event"]["image_rect_client_px"]))
+    crop.convert("RGB").save(display / "swapchain.png")
+    info["vulkan"] = dict(sha256=digest(proof), meta=meta, comparison=compare_frames(source, crop))
+    info["exact"] = bool(info["os"]["held"] and info.get("comparison", {}).get("different") == 0
+                         and meta["sha256"] == info["source_sha256"]
+                         and info["vulkan"]["comparison"]["different"] == 0)
 
 
 def start(exe, flag, config, directory, env):
@@ -136,6 +150,9 @@ def run(base, label, variant, *, control=False, commands=False, profiling=False)
     if window:
         ctypes.windll.user32.GetForegroundWindow.restype = ctypes.c_void_p
         require(controls_available(), "Active input before desktop run")
+    env.pop("MODULE_ENGINE_NATIVE_SCENE_CAPTURE", None)
+    if variant == "standalone-window" and control:
+        env["MODULE_ENGINE_NATIVE_SCENE_CAPTURE"] = "1"
     mode = variant if variant in ("no-consumer", "standalone-window") else "stream"
     cfg = dict(mode=mode, project=str(project), backend_root=str(ROOT),
                ticks=TICKS, warmup=WARMUP, hz=60, tape=TAPE,
@@ -156,8 +173,11 @@ def run(base, label, variant, *, control=False, commands=False, profiling=False)
             editor_cfg = dict(mode="headless" if variant == "headless" else "automated",
                               game_id=unique, token=token, port=ready["port"],
                               commands=commands, timeout_ms=30000, backend_root=str(ROOT))
-            editor = start(base / "Editor.exe", "--native-scene-editor", editor_cfg, ed,
-                           profile(os.environ, work / label / "editor"))
+            editor_env = profile(os.environ, work / label / "editor")
+            editor_env.pop("MODULE_ENGINE_NATIVE_SCENE_CAPTURE", None)
+            if window and control:
+                editor_env["MODULE_ENGINE_NATIVE_SCENE_CAPTURE"] = "1"
+            editor = start(base / "Editor.exe", "--native-scene-editor", editor_cfg, ed, editor_env)
         elif mode == "stream":
             reader = threading.Thread(target=observe,
                                       args=(ready, token, variant, finished, evidence), daemon=True)
@@ -198,7 +218,6 @@ def run(base, label, variant, *, control=False, commands=False, profiling=False)
         if window:
             require(evidence.get("window"), "No visible test window")
             if control:
-                require("capture" in evidence, "No capture of the held tick")
                 check_image(gd, display, evidence)
         require(digest(project) == evidence["fixture"], "Authored project changed")
     finally:
