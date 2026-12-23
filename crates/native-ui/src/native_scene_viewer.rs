@@ -356,6 +356,8 @@ pub fn run(
         root,
         egui::ViewportBuilder::default()
             .with_title(options.title.clone())
+            // Avoid a cascaded test window with its lower rows off-screen.
+            .with_position([32., 32.])
             .with_inner_size([WIDTH as f32, (HEIGHT + TOP) as f32])
             .with_resizable(false)
             .with_active(false),
