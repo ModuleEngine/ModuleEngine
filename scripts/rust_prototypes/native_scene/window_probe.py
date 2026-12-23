@@ -35,7 +35,7 @@ def prepare(base):
         receipt.update(exit=result.returncode)
         if result.returncode == 0:
             receipt.update(compiled=True, sha256=digest(probe))
-    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         receipt["error"] = str(error)
     write(base / "probe-build.json", receipt)
 
