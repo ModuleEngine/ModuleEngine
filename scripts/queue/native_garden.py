@@ -1,5 +1,6 @@
 """Build a sealed Crate Garden control and a relocated native game, without a window."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,184 @@ def inventory(root):
             for path in sorted(root.rglob("*")) if path.is_file()}
 
 
+REFERENCE = "1abd3d2f79150d76431030c8eed85aa5eaf85830"
+SERVICE_FILES = {"Player.exe", "README.txt", "LICENSE-MIT", "LICENSE-APACHE",
+                 "THIRD-PARTY-LICENSES.txt"}
+
+
+def raw_reference(source, work, output, env):
+    """Materialize raw blobs, without archive attributes, EOL filters or .git."""
+    actual = subprocess.check_output(["git", "rev-parse", REFERENCE + "^{commit}"],
+                                     cwd=source, text=True).strip()
+    require(actual == REFERENCE, "Reference object is not the approved commit")
+    tree = subprocess.check_output(["git", "rev-parse", REFERENCE + "^{tree}"],
+                                   cwd=source, text=True).strip()
+    fmt = subprocess.check_output(["git", "rev-parse", "--show-object-format"],
+                                  cwd=source, text=True).strip()
+    require(fmt in ("sha1", "sha256"), "Unknown Git object format")
+    raw = subprocess.check_output(["git", "ls-tree", "-rz", "--full-tree", REFERENCE], cwd=source)
+    expected = {}
+    aliases = set()
+    for entry in raw.split(b"\0"):
+        if not entry:
+            continue
+        info, name = entry.split(b"\t", 1)
+        mode, kind, oid = info.decode("ascii").split()
+        name = name.decode("utf-8")
+        parts = name.split("/")
+        require(kind == "blob" and mode in ("100644", "100755")
+                and not any(part in ("", ".", "..") or ":" in part or "\\" in part
+                            for part in parts) and not Path(name).is_absolute()
+                and name.casefold() not in aliases, "Unsupported or unsafe reference entry: " + name)
+        aliases.add(name.casefold())
+        expected[name] = oid
+    root = work / "r"
+    require(not root.exists(), "Never overwrite a reference snapshot")
+    root.mkdir()
+    proof = {}
+    command = ["git", "cat-file", "--batch"]
+    with (output / "reference-cat-file.log").open("wb") as log:
+        process = subprocess.Popen(command, cwd=source, env=env,
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
+        try:
+            for name, oid in expected.items():
+                process.stdin.write((oid + "\n").encode("ascii"))
+                process.stdin.flush()
+                header = process.stdout.readline().decode("ascii").strip().split()
+                require(len(header) == 3 and header[:2] == [oid, "blob"],
+                        "Unexpected cat-file object: " + name)
+                size = int(header[2])
+                require(size >= 0, "Negative Git blob size")
+                git_hash = hashlib.new(fmt, b"blob " + str(size).encode() + b"\0")
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                remaining = size
+                with path.open("xb") as stream:
+                    while remaining:
+                        block = process.stdout.read(min(remaining, 1024 * 1024))
+                        require(bool(block), "Truncated raw Git blob: " + name)
+                        stream.write(block)
+                        git_hash.update(block)
+                        remaining -= len(block)
+                require(process.stdout.read(1) == b"\n" and git_hash.hexdigest() == oid,
+                        "Raw Git blob proof differs: " + name)
+                proof[name] = digest(path)
+            process.stdin.close()
+            require(process.stdout.read(1) == b"" and process.wait(timeout=180) == 0,
+                    "cat-file failed or returned unexpected trailing data")
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+            process.stdout.close()
+            if not process.stdin.closed:
+                process.stdin.close()
+    # The queue provides Windows DXC separately via MODULE_ENGINE_DXC. Validate
+    # all ten declarations against both source manifests, but do not fabricate
+    # absent SDK files or place a private compiler into the raw Git tree.
+    external = json.loads((root / "scripts/full-external-files.json").read_bytes())
+    current_external = json.loads((source / "scripts/full-external-files.json").read_bytes())
+    pins = json.loads((root / ".module-engine-package.json").read_bytes())
+    current_pins = json.loads((source / ".module-engine-package.json").read_bytes())
+    require(len(external) == 10 and external == current_external,
+            "R/A external delivery declarations differ")
+    external_proof = {}
+    for name, declaration in external.items():
+        wanted = declaration["sha256"]
+        require(pins["backend_files"].get(name) == wanted
+                and current_pins["backend_files"].get(name) == wanted,
+                "R/A external pin differs: " + name)
+        external_proof[name] = wanted
+    receipt = {"commit": REFERENCE, "tree": tree, "method": "ls-tree + cat-file --batch",
+               "command": command, "git_object_format": fmt, "git_blobs": expected,
+               "files_sha256": proof, "external_declarations": external_proof,
+               "gitattributes_sha256": proof[".gitattributes"], "root": str(root)}
+    write(output / "reference-source.json", receipt)
+    return root, receipt
+
+
+
+def compiler_delivery(env):
+    raw = env.get("MODULE_ENGINE_DXC")
+    require(raw is not None and Path(raw).is_absolute(), "Pinned MODULE_ENGINE_DXC required")
+    compiler = Path(raw).resolve(strict=True)
+    require(compiler.drive.upper() == "E:" and compiler.name.lower() == "dxc.exe",
+            "Expected the queue's pinned Windows DXC on E:")
+    files = {name: digest(compiler.parent / name)
+             for name in ("dxc.exe", "dxcompiler.dll", "dxil.dll")}
+    return {"MODULE_ENGINE_DXC": raw, "resolved": str(compiler), "files_sha256": files}
+
+def reference_package(source, work, output, project, original, package, env, reserve, delivery):
+    reserve(80)
+    root, receipt = raw_reference(source, work, output, env)
+    require(compiler_delivery(env) == delivery, "DXC changed since A export")
+    target, temp = work / "r-target", work / "r-temp"
+    temp.mkdir()
+    require(all(path.resolve().drive.upper() == "E:" and path.resolve().is_relative_to(work)
+                for path in (root, target, temp, root / ".work/player-native-target")),
+            "Reference source, targets or temporary storage escaped the job on E:")
+    reference_env = dict(env, CARGO_TARGET_DIR=str(target), CARGO_INCREMENTAL="0",
+                         MODULE_ENGINE_RESOURCE_ROOT=str(root),
+                         TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
+    tools = output / "reference-tools"
+    tools.mkdir()
+    command = ["cargo", "build", "--release", "--offline", "--locked", "--target", TRIPLE,
+               "-p", "module-engine-editor"]
+    run(command, root, reference_env, tools / "build.log", 5400)
+    built = target / TRIPLE / "release/module-engine-editor.exe"
+    editor = tools / "Editor.exe"
+    shutil.copy2(built, editor)
+    require(digest(built) == digest(editor), "Reference Editor changed while copying")
+    reference = output / "reference"
+    reserve(40)
+    export = [editor, "--export-game", project, reference]
+    run(export, root, reference_env, tools / "export.log", 5400)
+    require(inventory(project.parent) == original, "Reference export modified the shared project")
+    require(compiler_delivery(reference_env) == delivery, "R/A DXC delivery changed")
+    a, r = verified_manifest(package), verified_manifest(reference)
+    require(sorted(r["native_features"]) == sorted(a["native_features"])
+            and r["project"] == a["project"], "R/A native features or project locator differ")
+    files_a, files_r = inventory(package), inventory(reference)
+    write(output / "reference-comparison.json", {
+        "R": files_r, "A": files_a, "R_seal": r, "A_seal": a,
+        "excluded_from_byte_comparison": sorted(SERVICE_FILES | {"player.json"}),
+        "rule": "All other files, including SPIR-V, require exact byte equality; metadata except files also exact",
+    })
+    require(files_a.keys() == files_r.keys(), "R/A exported file inventories differ")
+    # Shader artifacts, project/settings, assets and every unnamed file must be
+    # byte-identical. Different SPIR-V is a blocker, not an automatic exclusion.
+    exceptions = SERVICE_FILES | {"player.json"}
+    mismatches = {name: {"R": files_r[name], "A": files_a[name]}
+                  for name in files_a if name not in exceptions and files_r[name] != files_a[name]}
+    require(not mismatches, "R/A input differs outside named service files: " + str(mismatches))
+    meta_r = {k: v for k, v in r.items() if k != "files"}
+    meta_a = {k: v for k, v in a.items() if k != "files"}
+    require(meta_r == meta_a, "R/A seal metadata differs")
+    # Source proof is checked again after both compiler/exporter operations.
+    for name, wanted in receipt["files_sha256"].items():
+        require(digest(root / name) == wanted, "Reference source changed during preparation: " + name)
+    record = {"commit": REFERENCE, "tree": receipt["tree"], "source_receipt": "reference-source.json", "dxc_delivery": delivery,
+              "editor": {"path": str(editor), "sha256": digest(editor)},
+              "player": {"path": str(reference / "Player.exe"), "sha256": digest(reference / "Player.exe")},
+              "seal_sha256": digest(reference / "player.json"), "seal": r,
+              "fixture_sha256": original, "R": files_r, "A": files_a,
+              "identical_inputs": sorted(set(files_a) - exceptions),
+              "comparison_exclusions": {name: {"R": files_r[name], "A": files_a[name],
+                  "reason": "Executable/source notices, or their manifest container; never a game input"}
+                  for name in sorted(exceptions) if name in files_a},
+              "commands": [[str(x) for x in command], [str(x) for x in export]],
+              "environment": {k: reference_env[k] for k in ("CARGO_TARGET_DIR", "CARGO_INCREMENTAL", "TEMP", "TMP", "TMPDIR", "MODULE_ENGINE_RESOURCE_ROOT")},
+              "rustc": subprocess.check_output(["rustc", "-vV"], env=reference_env, text=True),
+              "cargo": subprocess.check_output(["cargo", "-vV"], env=reference_env, text=True),
+              "lock_sha256": digest(root / "Cargo.lock"), "root_cargo_sha256": digest(root / "Cargo.toml"),
+              "volumes": {"source": root.drive, "target": target.drive, "temp": temp.drive,
+                          "nested_player_target": str(root / ".work/player-native-target")},
+              "preserve": [str(root), str(target), str(temp), str(reference), str(tools)],
+              "window_tested": False}
+    write(output / "reference.json", record)
+    return record
+
+
 def main(output, queue):
     source = Path.cwd()
     work = Path(os.environ["MODULE_ENGINE_QUEUE_WORK"]).resolve()
@@ -29,21 +208,23 @@ def main(output, queue):
         require(free >= (gib + 2) * 1024 ** 3, f"Need {gib}+2 GiB on E: physical free={free}")
         return free
 
-    available = reserve(64)
+    available = reserve(112)
     output.mkdir()
     target = work / "target"
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_INCREMENTAL="0",
                MODULE_ENGINE_RESOURCE_ROOT=str(source))
     for key in ("TEMP", "TMP", "TMPDIR"):
         require(Path(env[key]).resolve().is_relative_to(work), "Unexpected temporary directory")
+    delivery = compiler_delivery(env)
     example = source / "examples/native-game"
     write(output / "inputs.json", {
         "commit": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}"),
         "source_digest": env["MODULE_ENGINE_QUEUE_SOURCE"], "available": available,
+        "dxc_delivery": delivery,
         "target": str(target), "player_target": str(source / ".work/player-native-target"),
         "triple": TRIPLE, "replay_sha256": digest(example / "first-seed.json"),
         "lock_sha256": digest(example / "Cargo.lock"), "route_sha256": digest(Path(__file__)),
-        "scope": "One export, identical content, relocated validation and negative control. No window or timings.",
+        "scope": "One created project, R/A exports, shared A/B content, relocated validation and negative control. No window or timings.",
     })
     tooling = output / "tools"
     tooling.mkdir()
@@ -55,12 +236,14 @@ def main(output, queue):
     original = inventory(project.parent)
     run([editor, "--export-game", project, package], source, env, output / "export.log", 5400)
     require(inventory(project.parent) == original, "Export changed the project")
+    require(compiler_delivery(env) == delivery, "A DXC delivery changed")
     manifest = verified_manifest(package)
     require(sorted(manifest["native_features"]) == ["audio", "g1", "persistence", "ui", "vulkan"]
             and "Player.exe" in manifest["files"], "Expected the stock G1 Player and feature set")
     before = inventory(package)
     require(manifest["project"] == "project.json", "Unexpected project filename")
 
+    reference = reference_package(source, work, output, project, original, package, env, reserve, delivery)
     reserve(16)
     env.pop("MODULE_ENGINE_RESOURCE_ROOT")
     run(["cargo", "build", "--release", "--offline", "--locked", "--target", TRIPLE,
@@ -95,7 +278,7 @@ def main(output, queue):
             and original == inventory(project.parent), "Validation changed an input")
     write(output / "summary.json", {
         "commit": head, "editor": editor_hash, "native_game": digest(game), "control": before["Player.exe"],
-        "fixture": original, "content": before, "tamper": {"error": expected, "sha256": digest(damaged)},
+        "reference": reference, "fixture": original, "content": before, "tamper": {"error": expected, "sha256": digest(damaged)},
         "free_at_end": reserve(0), "window_tested": False,
     })
 

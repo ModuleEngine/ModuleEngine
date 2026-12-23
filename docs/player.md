@@ -273,6 +273,8 @@ Full world equality, pixel agreement and performance require their own checks.
 
 ## A separate native Rust game
 
+For separate diagnostics, set `MODULE_ENGINE_BENCH_CAPTURE_TICKS=90,120,150,300` with a preset recording and `MODULE_ENGINE_BENCH_GPU_EVIDENCE=1`. Select up to eight distinct ticks from 1 to 36000. The root window capture includes the HUD. `tick-<tick>-<serial>-<binding>-<width>x<height>.rgba` contains premultiplied RGBA. Check the link to the submitted image and `diagnostic_captures` in the report. A neighbouring tick cannot replace a missing target. Capture runs always set `measurement_valid` to false. Measure performance separately without captures.
+
 [Native Garden](../examples/native-game/README.md) is a standalone Cargo workspace.
 Its entry point calls `build_checked_package_host`. The standard Player validates
 the sealed files, platform, SDK, project and exact feature set first. The game

@@ -1,0 +1,353 @@
+"""Ordinary isolated G1 windows. Imported by the stand; never activates a window.
+
+No benchmark/verification input API, SendInput, SetForegroundWindow, cursor warp,
+system volume changes or silent-asset substitution. Retry only by the coordinator
+after a recorded interruption, in a fresh root.
+"""
+from __future__ import annotations
+import ctypes as c
+from ctypes import wintypes as w
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import time
+import uuid
+import wave
+
+
+class Interrupted(RuntimeError):
+    pass
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def digest(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def write(path, value):
+    with path.open("x", encoding="utf8") as file:
+        json.dump(value, file, indent=2, ensure_ascii=False)
+
+
+class GUID(c.Structure):
+    _fields_ = [("data", c.c_ubyte * 16)]
+
+    def __init__(self, text):
+        super().__init__()
+        c.memmove(c.addressof(self), uuid.UUID(text).bytes_le, 16)
+
+
+def com(obj, index, types, *args):
+    table = c.cast(obj, c.POINTER(c.POINTER(c.c_void_p))).contents
+    hr = c.WINFUNCTYPE(c.c_long, c.c_void_p, *types)(table[index])(obj, *args)
+    if hr < 0:
+        raise OSError(f"CoreAudio HRESULT 0x{hr & 0xffffffff:08x}")
+    return hr
+
+
+class Audio:
+    """Read-only default-render-endpoint session meter, filtered by exact PID.
+
+    Peak proves process audio samples, not loudspeaker output or human audibility.
+    COM objects and meter are used only on this calling thread.
+    """
+    def __init__(self, pid):
+        self.pid = pid
+        self.objects = []
+        self.meters = []
+        self.samples = []
+        self.errors = []
+        self.last_scan = -10.
+        self.initialized = False
+        try:
+            ole = c.WinDLL("ole32")
+            ole.CoInitializeEx.argtypes=[c.c_void_p,w.DWORD]
+            ole.CoInitializeEx.restype=c.c_long
+            hr = ole.CoInitializeEx(None, 2)
+            if hr < 0:
+                raise OSError(f"CoInitializeEx {hr}")
+            self.initialized = True
+            ole.CoCreateInstance.argtypes = [c.POINTER(GUID), c.c_void_p, w.DWORD, c.POINTER(GUID), c.POINTER(c.c_void_p)]
+            ole.CoCreateInstance.restype=c.c_long
+            obj = c.c_void_p()
+            hr = ole.CoCreateInstance(c.byref(GUID("bcde0395-e52f-467c-8e3d-c4579291692e")), None, 23,
+                c.byref(GUID("a95664d2-9614-4f35-a746-de8db63617e6")), c.byref(obj))
+            if hr < 0:
+                raise OSError(f"CoCreateInstance {hr}")
+            self.objects.append(obj)
+            device = c.c_void_p()
+            com(obj, 4, [c.c_int, c.c_int, c.POINTER(c.c_void_p)], 0, 0, c.byref(device))
+            self.objects.append(device)
+            self.manager = c.c_void_p()
+            com(device, 3, [c.POINTER(GUID), w.DWORD, c.c_void_p, c.POINTER(c.c_void_p)],
+                c.byref(GUID("77aa99a0-1bd6-484f-8bc7-2c654c9a9b6f")), 23, None, c.byref(self.manager))
+            self.objects.append(self.manager)
+        except Exception as exc:
+            self.errors.append(str(exc))
+            self.manager = None
+
+    def query(self, obj, iid):
+        result = c.c_void_p()
+        com(obj, 0, [c.POINTER(GUID), c.POINTER(c.c_void_p)], c.byref(GUID(iid)), c.byref(result))
+        self.objects.append(result)
+        return result
+
+    def sample(self, elapsed):
+        try:
+            if not self.meters and self.manager and time.monotonic() - self.last_scan > .25:
+                self.last_scan = time.monotonic()
+                sessions = c.c_void_p()
+                com(self.manager, 5, [c.POINTER(c.c_void_p)], c.byref(sessions))
+                try:
+                    count = c.c_int()
+                    com(sessions, 3, [c.POINTER(c.c_int)], c.byref(count))
+                    for index in range(count.value):
+                        control = c.c_void_p()
+                        com(sessions, 4, [c.c_int, c.POINTER(c.c_void_p)], index, c.byref(control))
+                        try:
+                            control2=c.c_void_p()
+                            com(control,0,[c.POINTER(GUID),c.POINTER(c.c_void_p)],c.byref(GUID("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d")),c.byref(control2))
+                            owner = w.DWORD()
+                            try:com(control2, 14, [c.POINTER(w.DWORD)], c.byref(owner))
+                            finally:com(control2,2,[])
+                            if owner.value == self.pid:
+                                meter = self.query(control, "c02216f6-8c67-4b5b-9d00-d008e73e0064")
+                                volume = self.query(control, "87ce5498-68d6-44e5-9215-6da47ef883d8")
+                                self.meters.append((meter, volume))
+                        finally:
+                            com(control, 2, [])
+                finally:
+                    com(sessions, 2, [])
+            for meter, volume in self.meters:
+                peak = c.c_float(); muted = w.BOOL()
+                com(meter, 3, [c.POINTER(c.c_float)], c.byref(peak))
+                com(volume, 6, [c.POINTER(w.BOOL)], c.byref(muted))
+                self.samples.append(dict(elapsed_seconds=elapsed, pid=self.pid,
+                                         peak=float(peak.value), muted=bool(muted.value)))
+        except Exception as exc:
+            if str(exc) not in self.errors:
+                self.errors.append(str(exc))
+
+    def close(self):
+        for obj in reversed(self.objects):
+            try:
+                com(obj, 2, [])
+            except Exception:
+                pass
+        self.objects.clear()
+        self.meters.clear()
+        if self.initialized:
+            ole=c.WinDLL("ole32");ole.CoUninitialize.restype=None;ole.CoUninitialize()
+            self.initialized=False
+
+
+def run_live(label, exe, content, root, env):
+    require(os.name == "nt" and label in ("A", "B", "R"), "Windows A/B/R only")
+    exe, content, root = map(Path, (exe, content, root))
+    require(all(p.is_absolute() for p in (exe, content, root)), "absolute paths required")
+    require(exe.is_file() and content.is_dir() and not root.exists(), "unexpected input/root")
+    require(root.parent.resolve(strict=True).drive.upper() == "E:", "isolated E: root required")
+    for path in (exe, content, root.parent):
+        for node in path.parents:
+            require(not node.is_symlink() and not (getattr(node.stat(), "st_file_attributes", 0) & 0x400), "reparse ancestor")
+        require(not path.is_symlink(), "reparse input")
+    if label != "B":
+        require(exe.parent.resolve() == content.resolve(), "A/R content must be beside EXE")
+    root.mkdir()
+    state = root / "state-root"; state.mkdir()
+    write(state / ".native-garden-live.json", dict(schema="native-garden-live.v1", label=label))
+    user = c.WinDLL("user32", use_last_error=True)
+    user.GetForegroundWindow.restype = w.HWND
+    user.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
+    user.IsWindowVisible.argtypes = [w.HWND]; user.IsIconic.argtypes = [w.HWND]
+    user.GetClientRect.argtypes = [w.HWND, c.POINTER(w.RECT)]
+    user.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
+    user.GetAsyncKeyState.argtypes = [c.c_int]; user.GetAsyncKeyState.restype = c.c_short
+    user.MapVirtualKeyW.argtypes = [w.UINT, w.UINT]
+    enum_type = c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    user.EnumWindows.argtypes = [enum_type, w.LPARAM]
+    prior = int(user.GetForegroundWindow() or 0)
+    started = time.monotonic()
+    report = dict(label=label, passed=False, initial_foreground=prior, exe=str(exe),
+        exe_sha256=digest(exe), content=str(content), state_root=str(state),
+        inputs=[], launches=[], sound_scope="Read-only own-PID CoreAudio peak; not acoustic audibility",
+        focus_policy="No activation, global input, cursor movement or foreground restoration calls")
+    report["wav_inputs"]=[]
+    def observe_wavs():
+        for path in sorted(content.rglob("*.wav")):
+            require(len(report["wav_inputs"])<64,"unexpected audio fixture count")
+            with wave.open(str(path),"rb") as wav:
+                nonzero=False;silence=128 if wav.getsampwidth()==1 else 0
+                while True:
+                    data=wav.readframes(8192)
+                    if not data:break
+                    nonzero=nonzero or any(b!=silence for b in data)
+                report["wav_inputs"].append(dict(path=str(path.relative_to(content)),sha256=digest(path),
+                    frames=wav.getnframes(),channels=wav.getnchannels(),sample_width=wav.getsampwidth(),non_silent=nonzero))
+    process = None; audio = None; hwnd = None; physical_conflict = False
+    journal = (root / "live.jsonl").open("x", encoding="utf8")
+    def event(kind, **data):
+        row=dict(event=kind, elapsed_seconds=time.monotonic()-started, **data)
+        if kind=="posted":report["inputs"].append(row)
+        journal.write(json.dumps(row) + "\n")
+        journal.flush()
+    def keys_active():
+        nonlocal physical_conflict
+        # Mouse motion alone is permitted. Check foreground and ownership again
+        # before each event. No global input hook or key logging.
+        active=any(user.GetAsyncKeyState(key) & 0x8000 for key in range(1, 256))
+        physical_conflict=physical_conflict or active
+        return active
+    def owner():
+        pid = w.DWORD()
+        user.GetWindowThreadProcessId(hwnd, c.byref(pid))
+        require(process.poll() is None and pid.value == process.pid, "owned window/process retired")
+        require(user.IsWindowVisible(hwnd) and not user.IsIconic(hwnd), "owned window not visible")
+        rect = w.RECT(); require(user.GetClientRect(hwnd, c.byref(rect)), "client rect unavailable")
+        require(rect.right >= 640 and rect.bottom >= 360, "unexpected small client")
+        return rect.right, rect.bottom
+    def guard():
+        nonlocal physical_conflict
+        owner()
+        if keys_active() or user.GetForegroundWindow() != hwnd:
+            physical_conflict = True
+            raise Interrupted("Physical input or foreground change; stopped without activation")
+        if audio:
+            audio.sample(time.monotonic()-started)
+    def pause(seconds):
+        end = time.monotonic()+seconds
+        while time.monotonic() < end:
+            guard(); time.sleep(.02)
+    def post(message, first=0, second=0):
+        guard(); require(user.PostMessageW(hwnd, message, first, second), "owned PostMessage failed")
+        event("posted",message=message,first=first,second=second,pid=process.pid,hwnd=int(hwnd))
+    def click(x, y):
+        width,height=owner(); scale=min(width/1280.,height/720.)
+        px=round((width-1280*scale)/2+x*scale);py=round((height-720*scale)/2+y*scale)
+        point=(py << 16) | (px & 0xffff)
+        event("click", canvas=[x,y], client=[px,py], pid=process.pid, hwnd=int(hwnd))
+        post(0x200,0,point);pause(.08);post(0x201,1,point);pause(.08);post(0x202,0,point);pause(.25)
+    def key(vk):
+        scan=user.MapVirtualKeyW(vk,0);bits=1 | (scan << 16) | (1 << 24)
+        event("key", virtual_key=vk, pid=process.pid, hwnd=int(hwnd))
+        post(0x100,vk,bits);pause(.08);post(0x101,vk,bits | (1 << 30) | (1 << 31));pause(.25)
+    def capture(name):
+        from PIL import ImageGrab
+        guard(); geometry=owner()
+        image=ImageGrab.grab(window=int(hwnd))
+        guard();require(owner()==geometry,"window changed while capturing")
+        require(image.width>=geometry[0] and image.height>=geometry[1],"incomplete own-window capture")
+        center=image.convert("RGB").crop((image.width//10,image.height//10,image.width*9//10,image.height*9//10))
+        require(any(lo!=hi for lo,hi in center.getextrema()),"uniform own-window capture is not visual evidence")
+        image.save(root/name)
+        event("capture",file=name,sha256=digest(root/name),pid=process.pid,hwnd=int(hwnd),client=list(geometry),image=[image.width,image.height])
+    def save():
+        files=list(state.rglob("slot-*.json"))
+        require(len(files)<=1,"unexpected multiple profile slots")
+        return files[0] if files else None
+    def wait_save(predicate, seconds=15):
+        end=time.monotonic()+seconds
+        while time.monotonic()<end:
+            guard(); path=save()
+            if path:
+                value=json.loads(path.read_bytes())
+                if predicate(value):return path,value
+            time.sleep(.025)
+        raise RuntimeError("real G1 save condition not reached after ordinary input")
+    def launch(number):
+        nonlocal process,audio,hwnd,physical_conflict
+        if keys_active():raise Interrupted("Physical input active before launch")
+        launch_prior=int(user.GetForegroundWindow() or 0)
+        args=[str(exe),"--state-root",str(state)]
+        if label=="B":args += ["--content-root",str(content)]
+        with (root/f"launch-{number}.log").open("xb") as log:
+            process=sp.Popen(args,cwd=exe.parent,env=dict(env),stdout=log,stderr=sp.STDOUT)
+        report["launches"].append(dict(pid=process.pid,argv=args,prior_foreground=launch_prior))
+        event("launch",pid=process.pid,argv=args)
+        end=time.monotonic()+45
+        while time.monotonic()<end and process.poll() is None:
+            if keys_active():raise Interrupted("Physical input before ready")
+            candidates=[]
+            @enum_type
+            def visit(handle,_):
+                pid=w.DWORD();rect=w.RECT()
+                user.GetWindowThreadProcessId(handle,c.byref(pid))
+                if pid.value==process.pid and user.IsWindowVisible(handle) and not user.IsIconic(handle) and user.GetClientRect(handle,c.byref(rect)) and rect.right>=640 and rect.bottom>=360:
+                    candidates.append(handle)
+                return True
+            require(user.EnumWindows(visit,0),"window enumeration failed")
+            require(len(candidates)<=1,"multiple owned game windows")
+            foreground=user.GetForegroundWindow()
+            if candidates and foreground==candidates[0]:
+                hwnd=candidates[0];audio=Audio(process.pid);pause(1.5);return
+            if foreground not in (launch_prior,0) and foreground not in candidates:
+                physical_conflict=True
+                raise Interrupted("Another window acquired foreground during startup")
+            time.sleep(.05)
+        if process.poll() is not None:
+            raise RuntimeError(f"Game exited before ordinary window readiness: {process.returncode}")
+        raise Interrupted("Game did not naturally acquire its own visible foreground window")
+    def close():
+        guard();post(0x10)
+        code=process.wait(timeout=30)
+        require(code==0,"ordinary game exit was not zero")
+        event("normal_exit",pid=process.pid,exit_code=code)
+        if audio:
+            report.setdefault("audio",[]).append(dict(pid=process.pid,samples=audio.samples,errors=audio.errors))
+            audio.close()
+    try:
+        observe_wavs()
+        launch(1);capture("menu.png")
+        path=save()
+        require(path is None or json.loads(path.read_bytes())["data"]["campaign"]["best"].get("level01") is None,"fresh profile already won")
+        click(219,424)  # G1 Canvas menu Play, no Enter binding exists.
+        path,before=wait_save(lambda v:"campaign" in v.get("data",{}))
+        (root/"before-save.json").write_bytes(path.read_bytes());capture("before-move.png")
+        key(0x26)  # Native G1 ArrowUp -> g1.north, First Seed solves in one move.
+        path,won=wait_save(lambda v:v["data"]["campaign"]["best"].get("level01")==1)
+        accepted=path.read_bytes();(root/"won-save.json").write_bytes(accepted)
+        require(before!=won,"move did not change real saved state")
+        pause(.5);capture("victory.png");close()
+        require(path.read_bytes()==accepted,"normal exit changed accepted progress")
+        hwnd=None;audio=None
+        launch(2);capture("reopened-menu.png")
+        require(path.read_bytes()==accepted,"reopen rewrote accepted save")
+        click(219,424);pause(.4);capture("reopened-game.png")
+        require(json.loads(path.read_bytes())["data"]["campaign"]["best"].get("level01")==1,"reopen lost win")
+        close();require(path.read_bytes()==accepted,"reopen/close changed saved bytes")
+        sound=any(s["peak"]>0 and not s["muted"] for a in report.get("audio",[]) for s in a["samples"]) and any(row["non_silent"] for row in report["wav_inputs"])
+        report.update(passed=sound,real_move=True,win_best=1,normal_exits=2,reopened=True,
+            save_sha256=hashlib.sha256(accepted).hexdigest(),audio_stream_observed=sound,
+            acoustic_audibility_verified=False,final_foreground=int(user.GetForegroundWindow() or 0),
+            focus_restoration="OS-managed after normal owned WM_CLOSE; never forced")
+        if not sound:report["limitation"]="No non-muted positive own-process audio peak observed"
+    except Exception as exc:
+        report.update(passed=False,error_type=type(exc).__name__,error=str(exc),interrupted=isinstance(exc,Interrupted),
+            retry_policy="Coordinator may retry only this interrupted case in a fresh root after conditions restored" if isinstance(exc,Interrupted) else "Not a retry eligibility claim")
+        event("failure",type=type(exc).__name__,message=str(exc))
+    finally:
+        if process is not None and process.poll() is None:
+            # Never post into an unowned/foreign window. No foreground restoration.
+            if hwnd:
+                pid=w.DWORD();user.GetWindowThreadProcessId(hwnd,c.byref(pid))
+                if pid.value==process.pid:user.PostMessageW(hwnd,0x10,0,0)
+            try:process.wait(timeout=10)
+            except sp.TimeoutExpired:
+                process.kill();process.wait(timeout=10);report["forced_cleanup_of_owned_pid"]=True;report["passed"]=False
+        if audio:
+            if not any(a["pid"]==audio.pid for a in report.get("audio",[])):
+                report.setdefault("audio",[]).append(dict(pid=audio.pid,samples=audio.samples,errors=audio.errors))
+            audio.close()
+        report["exe_unchanged"]=digest(exe)==report["exe_sha256"]
+        report["physical_conflict"]=physical_conflict
+        report["elapsed_seconds"]=time.monotonic()-started
+        report["passed"]=report["passed"] and report["exe_unchanged"]
+        write(root/"live.json",report);journal.close()
+    return report
