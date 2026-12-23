@@ -16793,7 +16793,7 @@
     "scripts/queue/native-dialogs-wslg.sh": "026b91db6dfda579bca478c455edcc846ce63b8b830e5d9062d8b984ecb37277",
     "scripts/queue/native_garden.py": "fb3a09ba4653de9fe6341878051b3f95df67a118a61baa1be2446351d0afd8ca",
     "scripts/queue/native_garden_live.py": "391aaf9f0b29d227e914b37341a56e41b0b69ebea402575bed0464fa54eb8f7f",
-    "scripts/queue/native_garden_stand.py": "ea320df71c4cee335876399577177d78dd99716a474aef811f2ba905102b0044",
+    "scripts/queue/native_garden_stand.py": "2443eb626302b5621b234157a949aa6e421bf8459d35885774eba8888a68bee2",
     "scripts/queue/player_help.py": "e3b52b5c36579b95b28cfa84c76c59ae10a6e1098353d5dc2355f987f74dff30",
     "scripts/queue/player_report_provenance.py": "a86a92e0edf4ff909a7911d23883218c21ee7bc300ed3fa55a19d2d66ec3046d",
     "scripts/queue/probe.ps1": "4549bbe1bc8da6b575d961b43fe2c390fed573905165fb2f27b4d92284020fdc",
