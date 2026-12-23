@@ -39,6 +39,31 @@ def idle():
             "Keyboard or button active; do not interfere")
 
 
+def same_package(old, head):
+    """Only allow a preceding delivery across non-build observation changes."""
+    import hashlib
+    import re
+
+    if not re.fullmatch(r"[0-9a-f]{40}", old) or git("merge-base", old, head) != old:
+        return False
+    pins = ".module-engine-package.json"
+    observed = {"scripts/queue/native_garden_stand.py", "scripts/queue/native_garden_live.py",
+                "scripts/test_bench.py", "docs/local-queue.md", "docs/ru/local-queue.md"}
+    changed = set(git("diff", "--no-renames", "--name-only", old, head, "--").splitlines())
+    if changed - observed - {pins}:
+        return False
+    # Pin changes must be the exact consequence of changes to observed files.
+    before, after = (json.loads(subprocess.check_output(["git", "show", f"{sha}:{pins}"]))
+                     for sha in (old, head))
+    for key in ("files", "backend_files"):
+        for name in changed & observed & before[key].keys():
+            for rev, doc in ((old, before), (head, after)):
+                raw = subprocess.check_output(["git", "show", f"{rev}:{name}"])
+                if doc[key].pop(name, None) != hashlib.sha256(raw).hexdigest():
+                    return False
+    return before == after
+
+
 def previous(results, job, check, folder, head, source):
     for path in sorted((p for p in results.iterdir() if p.name.isdecimal() and int(p.name) < job),
                        key=lambda p: int(p.name), reverse=True):
@@ -46,13 +71,26 @@ def previous(results, job, check, folder, head, source):
         if not (root / "summary.json").is_file() or not (path / "report.json").is_file():
             continue
         r = read(path / "report.json")
-        if r["status"] != "passed" or r["commit"] != head or r["check"] != check:
+        if r["status"] != "passed" or r["check"] != check:
             continue
+        revision = r["commit"]
+        expected = source
+        if revision != head:
+            if check != "native-garden-package" or not same_package(revision, head):
+                continue
+            receipt = read(root / "inputs.json")
+            snapshot = read(path / "source.json")
+            require(receipt["commit"] == snapshot["head"] == revision
+                    and receipt["tree"] == git("rev-parse", revision + "^{tree}")
+                    and receipt["source_digest"] == snapshot["source_digest"]
+                    and receipt["route_sha256"] == digest(HERE.with_name("native_garden.py")),
+                    "Package assembly route or source changed")
+            expected = receipt["source_digest"]
         rq = read(path / "request.json")
         require(root.resolve() == root and r["id"] == int(path.name) == rq["id"]
-                and r["token"] == rq["token"] and rq["commit"] == head
+                and r["token"] == rq["token"] and rq["commit"] == revision
                 and r["author"] == rq["author"] == "native-garden"
-                and r["source_digest_before"] == r["source_digest_after"] == source,
+                and r["source_digest_before"] == r["source_digest_after"] == expected,
                 "Unrelated previous job")
         return root
     raise RuntimeError("No eligible prerequisite " + check)
@@ -186,27 +224,65 @@ class Dedicated:
             self.pdh.PdhCloseQuery(self.q)
 
 
-def watch(child, evidence, sample_memory):
-    start = time.perf_counter()
+def watch(child, evidence, sample_memory, folder, start, prior):
+    from native_garden_live import visible_client, window_ticket
+
+    def elapsed():
+        return (time.perf_counter() - start) * 1000
+
+    report = folder / "report/native-frame-report.json"
+    owner = folder / "owner.json"
+    evidence["visibility"] = []
     meter = Dedicated(child.pid) if sample_memory else None
     last = -1.
+    hwnd = None
+    enum = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    USER.EnumWindows.argtypes = [enum, W.LPARAM]
+    USER.IsIconic.argtypes = [W.HWND]
+    USER.GetClientRect.argtypes = [W.HWND, C.POINTER(W.RECT)]
+    USER.ClientToScreen.argtypes = [W.HWND, C.POINTER(W.POINT)]
+    USER.WindowFromPoint.argtypes = [W.POINT]
+    USER.WindowFromPoint.restype = W.HWND
+
+    @enum
+    def visit(handle, _):
+        pid, rect = W.DWORD(), W.RECT()
+        USER.GetWindowThreadProcessId(handle, C.byref(pid))
+        if (pid.value == child.pid and USER.IsWindowVisible(handle) and not USER.IsIconic(handle)
+                and USER.GetClientRect(handle, C.byref(rect)) and rect.right >= 640 and rect.bottom >= 360):
+            candidates.append(handle)
+        return True
+
     try:
         while child.poll() is None:
-            now = time.perf_counter() - start
+            now = elapsed() / 1000
             require(now < 120., "Player timed out")
             idle()
-            hwnd = USER.GetForegroundWindow()
-            pid = W.DWORD()
+            if not hwnd:
+                candidates = []
+                require(USER.EnumWindows(visit, 0) and len(candidates) <= 1, "Ambiguous benchmark window")
+                if candidates and window_ticket(USER, candidates[0], child,
+                                                "ModuleEngine / Native Player benchmark", owner):
+                    hwnd = candidates[0]
+                    evidence["hwnd"] = int(hwnd)
+            foreground = USER.GetForegroundWindow()
+            if report.is_file():
+                evidence.setdefault("report_seen_ms", elapsed())
             if hwnd:
-                USER.GetWindowThreadProcessId(hwnd, C.byref(pid))
-            if pid.value == child.pid:
-                evidence["hwnd"] = hwnd
-            elif evidence.get("hwnd") and USER.IsWindowVisible(evidence["hwnd"]):
-                require(child.poll() is not None, "Own Player lost focus")
+                visible = visible_client(USER, hwnd, child.pid)
+                evidence["visibility"].append([elapsed(), visible])
+                if foreground == hwnd:
+                    evidence.setdefault("first_focus_ms", elapsed())
+                elif "first_focus_ms" in evidence and USER.IsWindowVisible(hwnd):
+                    require(child.poll() is not None, "Own Player lost focus")
+                elif "first_focus_ms" not in evidence and foreground not in (prior, None, 0):
+                    raise RuntimeError("Unrelated foreground during startup")
             if meter and now - last >= .1 and child.poll() is None:
                 last = now
                 evidence["memory"].append(dict(second=now, ram=ram(child), dedicated=meter.sample()))
             time.sleep(.025)
+        if report.is_file():
+            evidence.setdefault("report_seen_ms", elapsed())
     finally:
         if meter:
             evidence["pdh_status"] = meter.status
@@ -222,7 +298,10 @@ def validate(folder, probe, diagnostic, profile):
     win = report["window_swapchain"]
     sound = report["service_diagnostics_final"]["audio.wav"]
     progress = report["simulation_progress"]
-    require(report["complete"] and report["preset_output_valid"] and report["timing_data_valid"]
+    require(report["measured_requested"] == 2400 and report["unique_game_frames"] >= 2400
+            and report["warmup_completed"] == report["warmup_requested"] == 30
+            and report["arming_mode"] == "automatic"
+            and report["complete"] and report["preset_output_valid"] and report["timing_data_valid"]
             and report["physical_resolution_met"] and report["effective_present_mode"] == "Immediate"
             and report["frame_profiling"] is profile and report["user_input_frames"] == report["error_frames"] == 0
             and report["presentation_pacing"] == "uncapped" and not report["native_vsync_requested"]
@@ -239,10 +318,11 @@ def validate(folder, probe, diagnostic, profile):
     require(replay["complete_prefix"] and replay["sha256"] == TAPE
             and replay["through_tick"] >= 300, "Insufficient common replay coverage")
     require(saved_win(read(owned_save(folder / "state"))["data"]), "First Seed not solved")
-    eligible = (report["focused_frames"] == report["measured_completed"]
-                and all(report["window_visible_samples"])
+    from native_garden_live import focus_coverage
+    coverage = focus_coverage(report, read(folder / "launch.json"))
+    eligible = (coverage["eligible"]
                 and .95 <= progress["game_seconds_per_wall_second"] <= 1.05)
-    record = dict(through=replay["through_tick"], tempo=progress["game_seconds_per_wall_second"],
+    record = dict(coverage=coverage, through=replay["through_tick"], tempo=progress["game_seconds_per_wall_second"],
                   focused=report["focused_frames"], samples=report["measured_completed"],
                   new_submissions=win["distinct_game_frames"], conditions_met=eligible,
                   device=report["vulkan_device"], monitor=report["monitor_pixels"],
@@ -285,7 +365,7 @@ def benchmark(label, binaries, root, scratch, quiet, *, probe=False, images=Fals
     shutil.copytree(quiet, state)
     env = isolated(scratch)
     env.update(MODULE_ENGINE_BENCHMARK_REPLAY=str(TRACK), MODULE_ENGINE_BENCHMARK_ARM="automatic",
-               MODULE_ENGINE_BENCHMARK_FRAMES="1800", MODULE_ENGINE_BENCHMARK_PROFILING="on" if profile else "off")
+               MODULE_ENGINE_BENCHMARK_FRAMES="2400", MODULE_ENGINE_BENCHMARK_PROFILING="on" if profile else "off")
     if probe:
         env["MODULE_ENGINE_BENCH_GPU_EVIDENCE"] = "1"
     if images:
@@ -297,10 +377,12 @@ def benchmark(label, binaries, root, scratch, quiet, *, probe=False, images=Fals
                settings={k: v for k, v in env.items() if k.startswith("MODULE_ENGINE_")}, memory=[])
     write(root / "launch.json", run)
     with (root / "process.log").open("xb") as log:
+        prior = USER.GetForegroundWindow()
+        start = time.perf_counter()
         child = subprocess.Popen(cmd, cwd=exe.parent, env=env, stdout=log, stderr=subprocess.STDOUT)
         run["pid"] = child.pid
         try:
-            watch(child, run, memory)
+            watch(child, run, memory, root, start, prior)
         finally:
             write(root / "launch.json", run)
     require(child.returncode == 0, "Player failed; see " + str(root))
@@ -351,6 +433,8 @@ def main(stage, out):
     free(work, 12)
     out.mkdir()
     summary = dict(stage=stage, head=head, source=source, package_job=int(base.parents[1].name),
+                   package_source=read(base / "inputs.json")["source_digest"],
+                   package_head=read(base / "inputs.json")["commit"],
                    display=display_source(), recording=TAPE, trials={}, completed=False)
     write(out / "inputs.json", summary)
     try:

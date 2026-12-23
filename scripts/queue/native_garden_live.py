@@ -148,6 +148,91 @@ class Audio:
             self.initialized=False
 
 
+def window_ticket(user, hwnd, process, title, path):
+    """Publish one read-only ownership receipt. No foreground or input calls."""
+    pid = w.DWORD()
+    name = c.create_unicode_buffer(256)
+    user.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, c.c_int]
+    user.GetWindowThreadProcessId(hwnd, c.byref(pid))
+    if (process.poll() is not None or pid.value != process.pid or not user.IsWindowVisible(hwnd)
+            or not user.GetWindowTextW(hwnd, name, len(name)) or name.value != title):
+        return False
+    temp = path.with_suffix(".tmp")
+    write(temp, dict(pid=pid.value, hwnd=int(hwnd), title=name.value,
+                     exe=str(Path(process.args[0]).resolve(strict=True)), created_ns=time.time_ns()))
+    temp.rename(path)
+    return True
+
+
+def visible_client(user, hwnd, pid):
+    """Sample only the expected client. Do not record any other window."""
+    owner = w.DWORD()
+    rect = w.RECT()
+    user.GetWindowThreadProcessId(hwnd, c.byref(owner))
+    if (owner.value != pid or user.GetForegroundWindow() != hwnd or not user.IsWindowVisible(hwnd)
+            or user.IsIconic(hwnd) or not user.GetClientRect(hwnd, c.byref(rect))
+            or (rect.right, rect.bottom) != (1920, 1080)):
+        return False
+    origin = w.POINT()
+    if not user.ClientToScreen(hwnd, c.byref(origin)):
+        return False
+    for x, y in ((1, 1), (1918, 1), (960, 540), (1, 1078), (1918, 1078)):
+        if user.WindowFromPoint(w.POINT(origin.x + x, origin.y + y)) != hwnd:
+            return False
+    return user.GetForegroundWindow() == hwnd
+
+
+def focus_coverage(report, launch):
+    """Bracket ticks 61..300 without assuming synchronized clock origins.
+
+    The in-process clock starts after Popen begins. Its last relative timestamp
+    precedes the first observation of a finished report. Use the outer bounds,
+    including the previous and next ticks, so startup selection cannot count.
+    """
+    sims = report["simulation_tick_samples"]
+    hints = report["window_visible_samples"]
+    frames = report["presentation_samples"]
+    samples = launch["visibility"]
+    def tick(frame):
+        return frame["metadata"]["provenance"]["current_tick"]
+    before = [f for f in frames if tick(f) <= 60]
+    after = [f for f in frames if tick(f) > 300]
+    count = sum(61 <= t <= 300 for t in sims)
+    reasons = []
+    if not before or not after or not count:
+        reasons.append("incomplete_tick_bracket")
+    if not samples or not launch.get("report_seen_ms"):
+        reasons.append("missing_window_observation")
+    if reasons:
+        return dict(eligible=False, reasons=reasons)
+    first = before[-1]["completed_since_start_ms"]
+    last = max(frames[-1]["observed_since_start_ms"],
+               report["window_swapchain"]["samples"][-1]["since_start_ms"])
+    origin_max = launch["report_seen_ms"] - last
+    end = origin_max + after[0]["observed_since_start_ms"]
+    # Poll every 25 ms. Require a 100 ms lead-in before the earliest possible
+    # start and reject gaps of more than four periods, including both edges.
+    left = [i for i, s in enumerate(samples) if s[0] <= first - 100]
+    right = [i for i, s in enumerate(samples) if s[0] >= end]
+    if not left or not right or origin_max < 0 or end <= first:
+        reasons.append("unbounded_time_or_coverage")
+    if (len(hints) != len(sims) or len(sims) != report["measured_completed"]
+            or report["focused_frames"] < count
+            or any(h is False for h, t in zip(hints, sims) if 61 <= t <= 300)):
+        reasons.append("contradictory_player_evidence")
+    window = samples[left[-1]:right[0]+1] if left and right else []
+    gaps = [b[0] - a[0] for a, b in zip(window, window[1:])]
+    if not gaps or min(gaps) <= 0 or max(gaps) > 100:
+        reasons.append("window_sample_gap")
+    if any(not s[1] for s in window):
+        reasons.append("missing_focus_or_visible_client")
+    return dict(eligible=not reasons, reasons=reasons, callback_count=count,
+                latest_clock_origin_ms=origin_max, earliest_start_ms=first,
+                latest_end_ms=end, samples=len(window), max_gap_ms=max(gaps, default=None),
+                visibility_unknown_in_player=sum(v is None for v in hints),
+                scope="Own foreground, dimensions and client points sampled on Windows. No OS display timing.")
+
+
 def run_live(label, exe, content, root, env):
     require(os.name == "nt" and label in ("A", "B", "R"), "Windows A/B/R only")
     exe, content, root = map(Path, (exe, content, root))
@@ -283,7 +368,8 @@ def run_live(label, exe, content, root, env):
             from garden_display import probe
             report["observation_access"] = probe(process.pid)
             write(root / "observation-access.json", report["observation_access"])
-        end=time.monotonic()+45
+        end=time.monotonic()+120
+        announced=None
         while time.monotonic()<end and process.poll() is None:
             if keys_active():raise Interrupted("Physical input before ready")
             candidates=[]
@@ -297,8 +383,13 @@ def run_live(label, exe, content, root, env):
             require(user.EnumWindows(visit,0),"window enumeration failed")
             require(len(candidates)<=1,"multiple owned game windows")
             foreground=user.GetForegroundWindow()
-            if candidates and foreground==candidates[0]:
-                hwnd=candidates[0];audio=Audio(process.pid);pause(1.5);return
+            if candidates and not announced:
+                if window_ticket(user, candidates[0], process, "Crate Garden", root / f"owner-{number}.json"):
+                    announced=candidates[0]
+                    hwnd=announced
+                    event("window",pid=process.pid,hwnd=int(hwnd),foreground=foreground==hwnd)
+            if candidates and candidates[0]==announced and foreground==announced:
+                audio=Audio(process.pid);pause(1.5);return
             if foreground not in (launch_prior,0) and foreground not in candidates:
                 physical_conflict=True
                 raise Interrupted("Another window acquired foreground during startup")

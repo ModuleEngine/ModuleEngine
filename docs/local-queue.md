@@ -170,6 +170,14 @@ software renderers such as WARP or llvmpipe, and unverified matches. Review the
 route's artifacts and conditions before making any physical-GPU, timing,
 scanout or Linux hardware claim.
 
+### Native Garden window evidence
+
+The live route writes an ownership receipt for each normal launch and waits up to 120 seconds for its focused window. Only the operator may select the verified test window. The driver never changes focus. Stop on conflicting input.
+
+The short control and all series request 2,400 distinct game frames with automatic start. Manual F9 would reset UI statistics while the recorded simulation is already running. Compare ticks 61–300 only, bracketed by earlier and later frames. Sample the owning foreground window, non-minimized 1920×1080 client and five client points every 25 ms. Bound the application clock using process launch and report creation. Require at least 100 ms of prior focus, reject gaps over 100 ms and contradicting Player evidence. Unknown viewport visibility alone cannot establish eligibility. These samples cannot confirm physical display. An incomplete control blocks the series.
+
+Only a successful package from the same revision or an ancestor with identical build inputs is eligible. The latter permits changes only to the stand and live drivers, their Bench tests, these English and Russian queue instructions and their exact pins. Record both revisions and source digests. The short control for a series must match its exact revision, source digest and package ID.
+
 ## Configure and operate the stand
 
 The owner sets up the dedicated queue once on the verification PC. Install
