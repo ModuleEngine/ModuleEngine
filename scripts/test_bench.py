@@ -28,6 +28,13 @@ class PlayerReplayTest(unittest.TestCase):
         actual = coverage(report, launch)
         self.assertTrue(actual["eligible"], actual)
         self.assertEqual(actual["latest_end_ms"], 4617)
+        # Tick 60's rendered frame arrived long after tick 61 could start.
+        # Focus acquired after launch + 1 s cannot be rescued by a late GPU.
+        delayed = dict(report, presentation_samples=[frame(60, 1800), frame(61, 1816),
+                                                    frame(300, 4500), frame(301, 4516)])
+        late = dict(launch, visibility=[[t, t > 1300] for t, _ in launch["visibility"]])
+        self.assertFalse(coverage(delayed, late)["eligible"])
+        self.assertEqual(coverage(delayed, launch)["earliest_start_ms"], 1000)
         for patch in (dict(visibility=[]), dict(report_seen_ms=4900),
                       dict(visibility=[[t, ok and t != 4600] for t, ok in launch["visibility"]]),
                       dict(visibility=[[t, ok and t > 425] for t, ok in launch["visibility"]]),

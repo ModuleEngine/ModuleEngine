@@ -205,7 +205,11 @@ def focus_coverage(report, launch):
         reasons.append("missing_window_observation")
     if reasons:
         return dict(eligible=False, reasons=reasons)
-    first = before[-1]["completed_since_start_ms"]
+    # A delayed GPU completion at tick 60 can follow later simulation steps.
+    # Fresh GameSession starts at tick 0 with an empty accumulator. The actor
+    # starts after process launch and consumes 1/60 s per fixed step. Even with
+    # catch-up, sampling input for step 61 cannot precede launch + 1 s.
+    first = min(1000., before[-1]["completed_since_start_ms"])
     last = max(frames[-1]["observed_since_start_ms"],
                report["window_swapchain"]["samples"][-1]["since_start_ms"])
     origin_max = launch["report_seen_ms"] - last
@@ -216,6 +220,7 @@ def focus_coverage(report, launch):
     right = [i for i, s in enumerate(samples) if s[0] >= end]
     if not left or not right or origin_max < 0 or end <= first:
         reasons.append("unbounded_time_or_coverage")
+    # Aggregate focus can refute the window trace, never establish its timing.
     if (len(hints) != len(sims) or len(sims) != report["measured_completed"]
             or report["focused_frames"] < count
             or any(h is False for h, t in zip(hints, sims) if 61 <= t <= 300)):
