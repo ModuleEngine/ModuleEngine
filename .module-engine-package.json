@@ -16965,7 +16965,7 @@
     "scripts/rust_prototypes/native_scene/trial.py": "9d57317e72fb8c8551982629d632896b42a1f9e221679cf2dba5498c549e3fee",
     "scripts/rust_prototypes/native_scene/verify.py": "b37a667495014b0fa0d0c5df1664db00e4d1f497df2db3f420692a478111fc4e",
     "scripts/rust_prototypes/native_scene/window_probe.cpp": "8a62974194b57d9337a632f2d92c2f158680e2391212908d168866beb0aa7499",
-    "scripts/rust_prototypes/native_scene/window_probe.py": "2aa0552b4faad455b587b7db248c4ac694f6f03ebff86502b2ab57e9c56c7242",
+    "scripts/rust_prototypes/native_scene/window_probe.py": "963ef4277ff223089dda5db7252fb464535f5a2780222c72c0b68aba125cb97d",
     "scripts/rust_prototypes/p0_journal.py": "16a50d30a0ec1be4922d8718ca9369958665c9e9489bab47d8a8a35f2950f523",
     "scripts/rust_prototypes/p0_preflight.py": "a6c381cf1b1cbad3ac162f17374e98e95b4a8f4e219baa0447c27038be61a416",
     "scripts/rust_prototypes/p0_series.py": "8eac7e97e443a69fce1985de35299620f72fc7089b7423c956e757f46eab9972",
