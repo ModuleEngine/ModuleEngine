@@ -76,8 +76,22 @@ def pair(path):
             and digest(job / "retained-builds.json") == retired["manifest_sha256"],
             "Missing retained build inventory")
     known = read(job / "retained-builds.json")["retained"].values()
-    require(all(digest(p) in known for p in (a / "Player.exe", r / "Player.exe", b)),
+    require(all(digest(p) in known for p in (a / "Player.exe", b)),
             "Build inventory lacks a checked executable")
+    # The reference tree carries Full metadata under work/<id>/r. Queue
+    # cleanup deliberately protects nested Cargo directories inside packages.
+    # Verify the retained export snapshot itself when it was not archived.
+    sha = digest(r / "Player.exe")
+    if sha not in known:
+        work = job.parents[1] / "work" / job.name
+        build = work / "r" / ".work" / "player-build"
+        require(work == Path(report["storage"]["work"]) and build.resolve() == build
+                and any(Path(v["path"]) == build and v["reason"] in
+                        ("unrecognized-cargo-layout", "inside-package")
+                        for v in retired.get("preserved", [])), "Unaccounted reference build")
+        copies = list(build.glob("*/" + sha + "/Player.exe"))
+        require(len(copies) == 1 and copies[0].resolve() == copies[0]
+                and digest(copies[0]) == sha, "No matching retained reference Player")
     return {"R": (r / "Player.exe", r), "A": (a / "Player.exe", a), "B": (b, a)}
 
 
