@@ -124,6 +124,40 @@ def compiler_delivery(env):
              for name in ("dxc.exe", "dxcompiler.dll", "dxil.dll")}
     return {"MODULE_ENGINE_DXC": raw, "resolved": str(compiler), "files_sha256": files}
 
+def player_origin(root, package, tools):
+    """Bind the exported binary to this backend's immutable build snapshot."""
+    sha = digest(package / "Player.exe")
+    build = root / ".work/player-build"
+    exe = build / "audio-g1-persistence-ui-vulkan" / sha / "Player.exe"
+    require(exe.resolve(strict=True).is_relative_to(root.resolve(strict=True))
+            and digest(exe) == sha, "Player was not built by the expected backend")
+    log = build / "audio-g1-persistence-ui-vulkan.log"
+    copy = tools / "player-build.log"
+    shutil.copy2(log, copy)
+    require(digest(log) == digest(copy), "Player build log changed")
+    return {"backend": str(root), "immutable": str(exe), "sha256": sha,
+            "log": str(copy), "log_sha256": digest(copy)}
+
+
+def reference_fixture(source, root, project, original, output, binding):
+    # --export-game consults the project sidecar even with an explicit
+    # MODULE_ENGINE_RESOURCE_ROOT. Reuse only R's new, unmodified Full binding.
+    name = project.name + ".module-engine-project.json"
+    a = json.loads((project.parent / name).read_bytes())
+    r = json.loads((binding.parent / name).read_bytes())
+    require(a["profile"] == "full" and not source.samefile(root)
+            and Path(a["package_root"]).samefile(source)
+            and Path(r["package_root"]).samefile(root)
+            and a == dict(r, package_root=a["package_root"]), "R/A Full bindings differ beyond root or alias")
+    copy = output / "reference-fixture" / project.name
+    shutil.copytree(project.parent, copy.parent)
+    require(inventory(copy.parent) == original, "Reference copy changed the fixture")
+    shutil.copy2(binding.parent / name, copy.parent / name)
+    expected = dict(original, **{name: digest(binding.parent / name)})
+    require(inventory(copy.parent) == expected, "Only the Full locator may differ")
+    return copy, expected
+
+
 def reference_package(source, work, output, project, original, package, env, reserve, delivery):
     reserve(80)
     root, receipt = raw_reference(source, work, output, env)
@@ -147,9 +181,20 @@ def reference_package(source, work, output, project, original, package, env, res
     require(digest(built) == digest(editor), "Reference Editor changed while copying")
     reference = output / "reference"
     reserve(40)
-    export = [editor, "--export-game", project, reference]
+    a_build = player_origin(source, package, output / "tools")
+    binding = tools / "binding/project.json"
+    create = [editor, "--new", "g1", binding]
+    run(create, root, reference_env, tools / "create.log", 240)
+    copy, expected = reference_fixture(source, root, project, original, output, binding)
+    export = [editor, "--export-game", copy, reference]
     run(export, root, reference_env, tools / "export.log", 5400)
-    require(inventory(project.parent) == original, "Reference export modified the shared project")
+    require(inventory(project.parent) == original and inventory(copy.parent) == expected,
+            "Reference export modified a project")
+    r_build = player_origin(root, reference, tools)
+    require(a_build["sha256"] != r_build["sha256"]
+            and digest(Path(a_build["immutable"])) == a_build["sha256"]
+            and digest(source / ".work/player-build/audio-g1-persistence-ui-vulkan.log") == a_build["log_sha256"],
+            "Reference reused or overwrote A's native build")
     require(compiler_delivery(reference_env) == delivery, "R/A DXC delivery changed")
     a, r = verified_manifest(package), verified_manifest(reference)
     require(sorted(r["native_features"]) == sorted(a["native_features"])
@@ -177,12 +222,13 @@ def reference_package(source, work, output, project, original, package, env, res
               "editor": {"path": str(editor), "sha256": digest(editor)},
               "player": {"path": str(reference / "Player.exe"), "sha256": digest(reference / "Player.exe")},
               "seal_sha256": digest(reference / "player.json"), "seal": r,
-              "fixture_sha256": original, "R": files_r, "A": files_a,
+              "fixture_sha256": original, "reference_fixture_sha256": expected,
+              "origins": {"R": r_build, "A": a_build}, "R": files_r, "A": files_a,
               "identical_inputs": sorted(set(files_a) - exceptions),
               "comparison_exclusions": {name: {"R": files_r[name], "A": files_a[name],
                   "reason": "Executable/source notices, or their manifest container; never a game input"}
                   for name in sorted(exceptions) if name in files_a},
-              "commands": [[str(x) for x in command], [str(x) for x in export]],
+              "commands": [[str(x) for x in cmd] for cmd in (command, create, export)],
               "environment": {k: reference_env[k] for k in ("CARGO_TARGET_DIR", "CARGO_INCREMENTAL", "TEMP", "TMP", "TMPDIR", "MODULE_ENGINE_RESOURCE_ROOT")},
               "rustc": subprocess.check_output(["rustc", "-vV"], env=reference_env, text=True),
               "cargo": subprocess.check_output(["cargo", "-vV"], env=reference_env, text=True),

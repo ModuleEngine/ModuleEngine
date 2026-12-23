@@ -82,6 +82,9 @@ def pair(path):
     # cleanup deliberately protects nested Cargo directories inside packages.
     # Verify the retained export snapshot itself when it was not archived.
     sha = digest(r / "Player.exe")
+    require(sha != summary["control"] and sha == summary["reference"]["origins"]["R"]["sha256"]
+            and summary["control"] == summary["reference"]["origins"]["A"]["sha256"],
+            "Expected independent baseline and candidate builds")
     if sha not in known:
         work = job.parents[1] / "work" / job.name
         build = work / "r" / ".work" / "player-build"
