@@ -11,6 +11,9 @@ pub(super) struct Painter {
     descriptors: crate::sampled::Descriptors,
     bindings: std::collections::HashMap<TextureId, crate::sampled::Binding>,
     pending_free: Vec<TextureId>,
+    opaque: std::collections::HashMap<TextureId, crate::opaque::Binding>,
+    device: ash::Device,
+    memory: vk::PhysicalDeviceMemoryProperties,
 }
 
 impl Painter {
@@ -37,6 +40,10 @@ impl Painter {
             descriptors: crate::sampled::Descriptors::new(device)?,
             bindings: Default::default(),
             pending_free: Vec::new(),
+            opaque: Default::default(),
+            device: device.clone(),
+            // SAFETY: The physical device belongs to this live instance.
+            memory: unsafe { instance.get_physical_device_memory_properties(physical) },
         })
     }
 
@@ -61,6 +68,32 @@ impl Painter {
         let id = self.renderer.add_graph_texture(set);
         self.bindings
             .insert(id, crate::sampled::Binding { token, set, lease });
+        Ok(id)
+    }
+
+    pub(crate) fn register_opaque(
+        &mut self,
+        dimensions: [usize; 2],
+        pending: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>,
+        upload_ns: std::sync::Arc<std::sync::atomic::AtomicU64>,
+        token: std::sync::Weak<()>,
+    ) -> Result<TextureId, String> {
+        if self.opaque.len() >= 4 {
+            return Err("Native opaque texture limit reached (4)".into());
+        }
+        let image = crate::opaque::Image::new(&self.device, &self.memory, dimensions)?;
+        let set = self.descriptors.image_set(image.view)?;
+        let id = self.renderer.add_graph_texture(set);
+        self.opaque.insert(
+            id,
+            crate::opaque::Binding {
+                token,
+                set,
+                pending,
+                upload_ns,
+                image,
+            },
+        );
         Ok(id)
     }
 
@@ -95,8 +128,41 @@ impl Painter {
         &mut self,
         frames: &Frames,
         delta: &mut TexturesDelta,
+        primitives: &[ClippedPrimitive],
     ) -> Result<(), String> {
         // The shared frame fence already retired every prior draw that sampled these textures.
+        let retired: Vec<_> = self.opaque.iter().filter_map(|(&id, binding)| {
+            let drawn = primitives.iter().any(|primitive| {
+                matches!(&primitive.primitive, egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == id)
+            });
+            (binding.token.strong_count() == 0 && !drawn).then_some(id)
+        }).collect();
+        if !retired.is_empty() {
+            // Other viewports share the painter. Retire their possible reads too.
+            // SAFETY: The caller holds the shared Vulkan queue lock.
+            unsafe { frames.device.queue_wait_idle(frames.queue) }
+                .map_err(|e| format!("Retire native opaque texture: {e:?}"))?;
+            for id in retired {
+                let binding = self.opaque.remove(&id).unwrap();
+                self.descriptors.release(binding.set)?;
+                self.renderer.remove_user_texture(id);
+            }
+        }
+        for binding in self.opaque.values_mut() {
+            let bytes = binding
+                .pending
+                .lock()
+                .map_err(|_| "Native opaque texture lock poisoned")?
+                .take();
+            if let Some(bytes) = bytes {
+                let started = std::time::Instant::now();
+                binding.image.upload(frames, &bytes)?;
+                binding.upload_ns.store(
+                    started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+                    std::sync::atomic::Ordering::Release,
+                );
+            }
+        }
         for id in self.pending_free.drain(..) {
             self.renderer
                 .free_texture(id)

@@ -1,7 +1,10 @@
 //! Vulkan presentation shared by the native Editor and Player windows.
 mod gpu;
 mod offscreen;
+mod opaque;
+pub use opaque::OpaqueTexture;
 mod painter;
+pub use egui;
 pub use offscreen::Offscreen;
 mod sampled;
 pub use sampled::{FrameBridge, FrameTexture};

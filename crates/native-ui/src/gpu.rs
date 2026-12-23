@@ -396,7 +396,7 @@ impl WindowFrames {
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         painter.retire(primitives)?;
-        painter.update_textures(&self.frames, delta)?;
+        painter.update_textures(&self.frames, delta, primitives)?;
         drop(_queue);
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 {
@@ -1202,7 +1202,7 @@ impl HostBuffer {
         })
     }
 
-    fn mapped(&self, count: usize, copy: impl FnOnce(*mut u8)) -> Result<(), String> {
+    pub(super) fn mapped(&self, count: usize, copy: impl FnOnce(*mut u8)) -> Result<(), String> {
         if count == 0 || count > self.capacity {
             return Err("Native painter buffer range is outside its allocation".into());
         }
