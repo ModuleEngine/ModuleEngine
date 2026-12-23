@@ -5,6 +5,8 @@
     "timeout_seconds": 18000,
     "artifacts": [
       "native-garden/inputs.json",
+      "native-garden/reference/Player.exe",
+      "native-garden/reference.json",
       "native-garden/NativeGarden.exe",
       "native-garden/content/Player.exe",
       "native-garden/content/player.json",
@@ -19,6 +21,82 @@
         "scripts/queue/native_garden.py",
         "{artifacts}/native-garden",
         "{tools}/../../../.."
+      ]
+    ]
+  },
+  "native-garden-live": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 2700,
+    "artifacts": [
+      "native-garden-live/inputs.json",
+      "native-garden-live/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/native_garden_stand.py",
+        "live",
+        "{artifacts}/native-garden-live"
+      ]
+    ]
+  },
+  "native-garden-gate": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 2700,
+    "artifacts": [
+      "native-garden-gate/inputs.json",
+      "native-garden-gate/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/native_garden_stand.py",
+        "gate",
+        "{artifacts}/native-garden-gate"
+      ]
+    ]
+  },
+  "native-garden-series": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 7200,
+    "artifacts": [
+      "native-garden-series/inputs.json",
+      "native-garden-series/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/native_garden_stand.py",
+        "series",
+        "{artifacts}/native-garden-series"
+      ]
+    ]
+  },
+  "native-garden-reverse": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 7200,
+    "artifacts": [
+      "native-garden-reverse/inputs.json",
+      "native-garden-reverse/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/native_garden_stand.py",
+        "reverse",
+        "{artifacts}/native-garden-reverse"
       ]
     ]
   },

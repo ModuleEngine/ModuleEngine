@@ -142,9 +142,111 @@ impl Evidence {
     }
 }
 
+use eframe::egui;
+
+/// A separate diagnostic may request a small number of *actual* swapchain
+/// images. Identify the bound owner, never the latest (possibly newer) state.
+#[derive(Default)]
+pub(super) struct Captures {
+    pending: HashSet<u64>,
+    requested: Vec<u64>,
+    saved: Vec<String>,
+    errors: Vec<String>,
+}
+struct CaptureKey {
+    tick: u64,
+    serial: u64,
+    binding: usize,
+}
+
+impl Captures {
+    pub fn parse(spec: Option<&str>) -> Result<Self, String> {
+        let mut plan = Self::default();
+        if let Some(spec) = spec {
+            for item in spec.split(',') {
+                let tick = item.parse::<u64>().map_err(|_| "Invalid capture tick")?;
+                if !(1..=36_000).contains(&tick)
+                    || plan.pending.len() == 8
+                    || !plan.pending.insert(tick)
+                {
+                    return Err("Request one to eight distinct capture ticks in 1..=36000".into());
+                }
+            }
+        }
+        Ok(plan)
+    }
+    pub fn active(&self) -> bool {
+        !self.pending.is_empty() || !self.requested.is_empty()
+    }
+    pub fn update(
+        &mut self,
+        ctx: &egui::Context,
+        evidence: &Evidence,
+        frame: Option<&Arc<Frame>>,
+        folder: &std::path::Path,
+    ) {
+        use std::io::Write;
+        ctx.input(|input| {
+            for event in &input.events {
+                if let egui::Event::Screenshot {
+                    viewport_id,
+                    user_data,
+                    image,
+                } = event
+                    && *viewport_id == egui::ViewportId::ROOT
+                    && let Some(key) = user_data
+                        .data
+                        .as_ref()
+                        .and_then(|v| v.downcast_ref::<CaptureKey>())
+                {
+                    let [w, h] = image.size;
+                    let name = format!(
+                        "tick-{}-{}-{}-{w}x{h}.rgba",
+                        key.tick, key.serial, key.binding
+                    );
+                    let bytes: Vec<_> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
+                    match std::fs::File::create_new(folder.join(&name))
+                        .and_then(|mut f| f.write_all(&bytes))
+                    {
+                        Ok(()) => self.saved.push(name),
+                        Err(e) => self.errors.push(format!("{name}: {e}")),
+                    }
+                }
+            }
+        });
+        if let Some(binding) = evidence.binding(frame)
+            && let Some(meta) = &evidence.bindings[binding - 1].identity
+            && self.pending.remove(&meta.provenance.current_tick)
+        {
+            let tick = meta.provenance.current_tick;
+            self.requested.push(tick);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                CaptureKey {
+                    tick,
+                    serial: meta.serial,
+                    binding,
+                },
+            )));
+        }
+    }
+    pub fn report(&self) -> serde_json::Value {
+        serde_json::json!({"diagnostic_only":true, "requested":self.requested,
+            "not_seen":self.pending,"saved":self.saved,"errors":self.errors,
+            "format":"egui Color32 premultiplied RGBA, root viewport including HUD"})
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn diagnostic_frame_selection_is_bounded_and_opt_in() {
+        assert!(!Captures::parse(None).unwrap().active());
+        assert!(Captures::parse(Some("90,120,150,300")).unwrap().active());
+        for invalid in ["", "0", "1,1", "1,2,3,4,5,6,7,8,9", "36001", "../1"] {
+            assert!(Captures::parse(Some(invalid)).is_err());
+        }
+    }
     #[test]
     fn forbidden_cpu_and_unknown_routes_never_prove_direct_gpu() {
         assert!(direct_payload(true, 0, 0, 1, true));

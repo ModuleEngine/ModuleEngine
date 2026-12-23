@@ -237,6 +237,8 @@ python scripts/check_player_replay.py examples/bench/playing-replay.json A/nativ
 
 ## Отдельная нативная игра на Rust
 
+Для отдельной диагностики укажите `MODULE_ENGINE_BENCH_CAPTURE_TICKS=90,120,150,300` вместе с лентой пресета и `MODULE_ENGINE_BENCH_GPU_EVIDENCE=1`. Допустимы до восьми разных тиков от 1 до 36000. Снимок корневого окна включает HUD. Файл `tick-<tick>-<serial>-<binding>-<width>x<height>.rgba` хранит RGBA с предварительно умноженной альфой. Проверяйте связь кадра с отправкой и `diagnostic_captures` в отчёте. При пропуске требуемого тика нельзя подставить соседний. При чтении снимков `measurement_valid` всегда ложен. Измеряйте скорость отдельным запуском без снимков.
+
 [Native Garden](../../examples/native-game/README.ru.md) — отдельный Cargo workspace.
 Точка входа вызывает `build_checked_package_host`. Сначала штатный Player
 проверяет файлы поставки, платформу, SDK, проект и точный набор фич. Затем

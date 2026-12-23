@@ -547,6 +547,15 @@ pub fn run_benchmark_with_pacing(
     };
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let folder = folder.canonicalize().map_err(|e| e.to_string())?;
+    let captures = gpu_path_evidence::Captures::parse(
+        env_option("MODULE_ENGINE_BENCH_CAPTURE_TICKS")?.as_deref(),
+    )?;
+    if captures.active()
+        && (replay.is_none()
+            || env_option("MODULE_ENGINE_BENCH_GPU_EVIDENCE")?.as_deref() != Some("1"))
+    {
+        return Err("Capture ticks require a preset replay with GPU evidence".into());
+    }
     let project_evidence = project_evidence(host.accepted_document())?;
     let model_paths: BTreeSet<_> = host.session.asset_bindings().into_values().collect();
     let outcome = Arc::new(Mutex::new(None));
@@ -606,6 +615,7 @@ pub fn run_benchmark_with_pacing(
                     model_paths,
                     game_frames: vec![],
                     observed_game_frames: vec![],
+                    captures,
                     window_presents: WindowPresentations::from_environment(),
                     frame_ages_ms: vec![],
                     missing_completion_timestamps: 0,
@@ -1170,6 +1180,14 @@ impl Player {
                 }
             });
         if let Some(benchmark) = &mut self.benchmark {
+            if new_frame && benchmark.captures.active() && benchmark.armed {
+                benchmark.captures.update(
+                    ui.ctx(),
+                    &benchmark.window_presents.path_evidence,
+                    self.uploaded.as_ref(),
+                    &benchmark.folder,
+                );
+            }
             benchmark.record_ui_pass(sample, now.elapsed().as_secs_f64() * 1000., hud_ms);
             if !benchmark.armed {
                 egui::Area::new(egui::Id::new("benchmark-manual-arm"))
@@ -1419,6 +1437,7 @@ struct NativeBenchmark {
     model_paths: BTreeSet<String>,
     game_frames: Vec<Instant>,
     observed_game_frames: Vec<Instant>,
+    captures: gpu_path_evidence::Captures,
     window_presents: WindowPresentations,
     frame_ages_ms: Vec<f64>,
     missing_completion_timestamps: usize,
@@ -1980,7 +1999,11 @@ impl NativeBenchmark {
             report["input_replay"] = receipt;
             valid
         });
+        if self.captures.active() {
+            report["diagnostic_captures"] = self.captures.report();
+        }
         let measurement_valid = report["measurement_valid"] == true
+            && !self.captures.active()
             && (!self.uncapped || preset_output_valid)
             && replay_valid;
         report["measurement_valid"] = serde_json::json!(measurement_valid);
@@ -2319,6 +2342,7 @@ mod timing_tests {
             model_paths: BTreeSet::new(),
             game_frames: vec![],
             observed_game_frames: vec![],
+            captures: Default::default(),
             window_presents: WindowPresentations::default(),
             frame_ages_ms: vec![],
             missing_completion_timestamps: 0,

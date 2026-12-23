@@ -87,7 +87,10 @@ Windows permissions as its daemon.
 | mf-arpg-frame-s2 | gpu | Standard five-round windowed S2 comparison. Both temporary builds mute the test audio master. |
 | mf-arpg-frame-contracts | gpu | Core and ARPG contracts plus a headless Custom Rust/Rapier bridge with a portable control and late rollback/retry. |
 | world-selection | gpu | Registry world selection in the Host and Editor, including saved Objects and ECS examples and Scene/Play with a registered provider. |
-| native-garden-package | gpu | Build [Native Garden](../examples/native-game/README.md) and export one stock G1 Player in isolated Release directories. Check the relocated game against that seal and require a specific refusal on a damaged copy. Preserve the two EXEs, package, inputs, hashes and logs. This route opens no window and makes no timing claim. |
+| native-garden-package | gpu | Export one G1 fixture with the baseline and candidate. Build [Native Garden](../examples/native-game/README.md) in Release, check the inputs, relocated game and rejection of a damaged copy. Preserve binaries, packages, inventories and logs. No windows. |
+| native-garden-live | gpu | Run both Players and the standalone game with window ownership checks. Verify controls, sound, saving and reopening. Test a feature mismatch. |
+| native-garden-gate | gpu | On the same delivery check the recording, active audio at zero gain in an isolated profile, frame bindings, tick-specific captures and profiling. Keep submission and actual display separate. |
+| native-garden-series, native-garden-reverse | gpu | After a successful gate only. Five pairs each for A/A, original and new Player, new Player and standalone game, observation cost and instrumented comparison. Use reverse order only with separate justification under Bench. |
 | player-replay-contracts | gpu | Check the [fixed-tick Player recording](player.md#recorded-input), receipt comparison and idle benchmark isolation. A window run is a separate measurement. |
 | perf-cpu | gpu | Single native Release CPU timing profile with a verification report and raw metrics. |
 | perf-cpu-module-boundary | gpu | [Neutral module-boundary measurement](verification.md#perf-cpu-module-boundary) with stand information and the verification report. |
