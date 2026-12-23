@@ -241,13 +241,21 @@ def run_live(label, exe, content, root, env):
     def capture(name):
         from PIL import ImageGrab
         guard(); geometry=owner()
-        image=ImageGrab.grab(window=int(hwnd))
-        guard();require(owner()==geometry,"window changed while capturing")
-        require(image.width>=geometry[0] and image.height>=geometry[1],"incomplete own-window capture")
-        center=image.convert("RGB").crop((image.width//10,image.height//10,image.width*9//10,image.height*9//10))
-        require(any(lo!=hi for lo,hi in center.getextrema()),"uniform own-window capture is not visual evidence")
-        image.save(root/name)
-        event("capture",file=name,sha256=digest(root/name),pid=process.pid,hwnd=int(hwnd),client=list(geometry),image=[image.width,image.height])
+        try:
+            image = ImageGrab.grab(window=int(hwnd))
+        except OSError as error:
+            report.setdefault("capture_errors", []).append(dict(file=name, error=str(error)))
+            return
+        guard()
+        require(owner() == geometry, "window changed while capturing")
+        center = image.convert("RGB").crop((image.width//10, image.height//10,
+                                            image.width*9//10, image.height*9//10))
+        if (image.width < geometry[0] or image.height < geometry[1]
+                or not any(lo != hi for lo, hi in center.getextrema())):
+            report.setdefault("capture_errors", []).append(dict(file=name, error="incomplete or uniform"))
+        image.save(root / name)
+        event("capture", file=name, sha256=digest(root/name), pid=process.pid,
+              hwnd=int(hwnd), client=list(geometry), image=[image.width, image.height])
     def save():
         files=list(state.rglob("slot-*.json"))
         require(len(files)<=1,"unexpected multiple profile slots")
@@ -271,6 +279,10 @@ def run_live(label, exe, content, root, env):
             process=sp.Popen(args,cwd=exe.parent,env=dict(env),stdout=log,stderr=sp.STDOUT)
         report["launches"].append(dict(pid=process.pid,argv=args,prior_foreground=launch_prior))
         event("launch",pid=process.pid,argv=args)
+        if number == 1 and label == "B":
+            from garden_display import probe
+            report["observation_access"] = probe(process.pid)
+            write(root / "observation-access.json", report["observation_access"])
         end=time.monotonic()+45
         while time.monotonic()<end and process.poll() is None:
             if keys_active():raise Interrupted("Physical input before ready")
@@ -348,6 +360,6 @@ def run_live(label, exe, content, root, env):
         report["exe_unchanged"]=digest(exe)==report["exe_sha256"]
         report["physical_conflict"]=physical_conflict
         report["elapsed_seconds"]=time.monotonic()-started
-        report["passed"]=report["passed"] and report["exe_unchanged"]
+        report["passed"] = report["passed"] and report["exe_unchanged"] and not report.get("capture_errors")
         write(root/"live.json",report);journal.close()
     return report
