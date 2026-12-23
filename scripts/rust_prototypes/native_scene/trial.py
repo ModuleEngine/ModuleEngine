@@ -36,6 +36,8 @@ def suite(stage, path):
     live = stage == "window"
     if live:
         ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        from window_probe import prepare
+        prepare(path)
     variants = (*DISPLAYS, "headless") if live else ("no-consumer", "state", "image", "headless")
     data = dict(stage=stage, stimulus=inventory(path / "fixture"),
                 controls={}, blocks=[], variants=variants, fields=FIELDS, completed=False)
@@ -77,6 +79,11 @@ def suite(stage, path):
                            for m in p["metrics"].values()):
                     break
         data["comparisons"] = pairs(stage, data["blocks"])
+        if live:
+            # Keep independent observations even when colour or capture is invalid.
+            data["windows_exact"] = all(data["controls"][mode]["capture"]["exact"]
+                                        for mode in DISPLAYS)
+            require(data["windows_exact"], "Missing or differing Vulkan/Windows window image")
         data["completed"] = True
     finally:
         write(path / "summary.json", data)
