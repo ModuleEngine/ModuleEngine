@@ -27,6 +27,8 @@ mod benchmark_reference;
 mod benchmark_replay;
 #[path = "ui/gpu_path_evidence.rs"]
 mod gpu_path_evidence;
+#[path = "stand_control.rs"]
+mod stand_control;
 
 #[path = "image_trace.rs"]
 mod image_trace;
@@ -556,6 +558,23 @@ pub fn run_benchmark_with_pacing(
     {
         return Err("Capture ticks require a preset replay with GPU evidence".into());
     }
+    let stand = env_option("MODULE_ENGINE_BENCH_STAND_CONFIG")?
+        .as_deref()
+        .map(|path| stand_control::Control::read(path, &folder))
+        .transpose()?;
+    if stand.is_some() && (!uncapped || replay.is_none() || arm_mode != BenchmarkArmMode::Automatic)
+    {
+        return Err("Stand control requires automatic preset replay".into());
+    }
+    if stand.as_ref().is_some_and(|s| s.config.diagnostic_lockstep) && !captures.active() {
+        return Err("Diagnostic lockstep requires explicit capture ticks".into());
+    }
+    if let (Some(control), Some(track)) = (&stand, &replay) {
+        if track.available_ticks() < (control.config.through_tick + 15) as usize {
+            return Err("Stand replay lacks the required 15-tick completion tail".into());
+        }
+        track.configure_stand(control.config.diagnostic_lockstep);
+    }
     let project_evidence = project_evidence(host.accepted_document())?;
     let model_paths: BTreeSet<_> = host.session.asset_bindings().into_values().collect();
     let outcome = Arc::new(Mutex::new(None));
@@ -586,6 +605,15 @@ pub fn run_benchmark_with_pacing(
             let window_for_size = window.clone();
             let physical_size: Box<dyn Fn() -> Option<[u32; 2]>> =
                 Box::new(move || Some(window_for_size.inner_size().into()));
+            let own_window = window.clone();
+            let own_window_ready: Box<dyn Fn() -> bool> = Box::new(move || {
+                own_window.has_focus()
+                    && own_window.is_visible() == Some(true)
+                    && own_window.is_minimized() != Some(true)
+            });
+            if let Some(control) = &stand {
+                control.announce(format!("{:?}", window.id()))?;
+            }
             let gui_graphics = window_graphics(window, &bridge);
             present_mode::record_window_mode(bridge.present_mode);
             let benchmark_started = Instant::now();
@@ -595,6 +623,9 @@ pub fn run_benchmark_with_pacing(
                 ctx,
                 Some(NativeBenchmark {
                     replay,
+                    own_window_ready,
+                    armed: stand.is_none() && arm_mode == BenchmarkArmMode::Automatic,
+                    stand,
                     project_evidence,
                     uncapped,
                     frame_profiling,
@@ -607,10 +638,10 @@ pub fn run_benchmark_with_pacing(
                     started: benchmark_started,
                     waiting_started: benchmark_started,
                     arm_mode,
-                    armed: arm_mode == BenchmarkArmMode::Automatic,
                     arm_wait_ms: (arm_mode == BenchmarkArmMode::Automatic).then_some(0.),
                     previous: None,
                     completed: 0,
+                    presented_tick_bounds: None,
                     samples: vec![],
                     model_paths,
                     game_frames: vec![],
@@ -706,6 +737,7 @@ impl Player {
         benchmark: Option<NativeBenchmark>,
         target: Option<Arc<dyn module_engine_core::PresentationTarget>>,
     ) -> Self {
+        let waiting_for_stand = benchmark.as_ref().is_some_and(|b| b.stand.is_some());
         Self {
             previous_ui_seconds: None,
             worker: GameWorker::spawn_with_input_replay(
@@ -729,7 +761,11 @@ impl Player {
             displayed_camera: None,
             displayed_settings: Default::default(),
             uploaded: None,
-            pending_commands: VecDeque::from([WorkerCommand::SetPlaying(true)]),
+            pending_commands: if waiting_for_stand {
+                VecDeque::new()
+            } else {
+                VecDeque::from([WorkerCommand::SetPlaying(true)])
+            },
             requested_viewport: None,
             image_trace: image_trace::ImageTrace::from_environment(),
             pending_inputs: VecDeque::new(),
@@ -825,6 +861,24 @@ impl Player {
             );
         }
         if let Some(benchmark) = &mut self.benchmark {
+            if let Some(control) = &mut benchmark.stand {
+                let now = Instant::now();
+                if control.poll(now, (benchmark.own_window_ready)()) {
+                    benchmark.armed = true;
+                    benchmark.started = now;
+                    benchmark.arm_wait_ms =
+                        Some(now.duration_since(benchmark.waiting_started).as_secs_f64() * 1000.);
+                    self.pending_commands
+                        .push_back(WorkerCommand::SetPlaying(true));
+                }
+                if let Some(reason) = control.failure.clone() {
+                    benchmark.finish(
+                        self.snapshot.as_deref(),
+                        Some(&reason),
+                        Some("Stand readiness failed"),
+                    );
+                }
+            }
             if !benchmark.finished
                 && let Some(reason) = benchmark.watchdog_reason(Instant::now())
             {
@@ -854,9 +908,7 @@ impl Player {
             if let Some(benchmark) = &mut self.benchmark {
                 benchmark.observe_arm_key(ui, now);
                 benchmark.complete_previous(now, cpu_usage);
-                if benchmark.samples.len() >= benchmark.target_frames
-                    && benchmark.game_frames.len() >= benchmark.target_frames
-                {
+                if benchmark.completion_reached(snapshot.as_deref()) {
                     benchmark.finish(snapshot.as_deref(), self.error.as_deref(), None);
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     return;
@@ -958,7 +1010,7 @@ impl Player {
                             });
                         if let Some(benchmark) = &mut self.benchmark {
                             if benchmark.window_presents.path_evidence.enabled
-                                && benchmark.armed
+                                && (benchmark.armed || benchmark.stand.is_some())
                                 && !benchmark.finished
                                 && texture_update_attempted
                                 && let Some(frame) = &snapshot.frame
@@ -974,7 +1026,7 @@ impl Player {
                                     snapshot.frame_presentation.as_ref(),
                                     snapshot.renderer_performance,
                                     fresh_frame,
-                                    benchmark.completed >= BENCHMARK_WARMUP,
+                                    benchmark.armed && benchmark.completed >= BENCHMARK_WARMUP,
                                     input,
                                 );
                             }
@@ -1188,13 +1240,30 @@ impl Player {
                     &benchmark.folder,
                 );
             }
+            if let Some(track) = &benchmark.replay
+                && snapshot
+                    .as_ref()
+                    .and_then(|s| s.frame.as_ref())
+                    .zip(self.uploaded.as_ref())
+                    .is_some_and(|(frame, uploaded)| Arc::ptr_eq(frame, uploaded))
+                && let Some(metadata) = snapshot
+                    .as_ref()
+                    .and_then(|s| s.frame_presentation.as_ref())
+                && !benchmark
+                    .captures
+                    .waiting_for_tick(metadata.provenance.current_tick)
+            {
+                track.acknowledge_diagnostic_frame(metadata.provenance.current_tick);
+            }
             benchmark.record_ui_pass(sample, now.elapsed().as_secs_f64() * 1000., hud_ms);
             if !benchmark.armed {
                 egui::Area::new(egui::Id::new("benchmark-manual-arm"))
                     .order(egui::Order::Foreground)
                     .anchor(egui::Align2::LEFT_BOTTOM,Vec2::new(12.,-12.))
                     .show(ui.ctx(),|ui|{egui::Frame::popup(ui.style()).show(ui,|ui|{
-                        ui.label("Benchmark waiting · play normally, then press F9 to start measurement (120 s limit)");
+                        ui.label(if benchmark.stand.is_some() {
+                            "Stand waiting · simulation stopped; verify this window and grant start permission"
+                        } else { "Benchmark waiting · play normally, then press F9 to start measurement (120 s limit)" });
                     });});
             }
         }
@@ -1221,6 +1290,21 @@ impl module_engine_native_ui::NativeApp for Player {
         if let Some(benchmark) = &mut self.benchmark {
             record_window_mode(frame.present_mode);
             if benchmark.armed && !benchmark.finished && benchmark.completed >= BENCHMARK_WARMUP {
+                if benchmark.stand.is_some()
+                    && frame.present_elapsed.is_some()
+                    && let Some(snapshot) = &self.snapshot
+                    && snapshot
+                        .frame
+                        .as_ref()
+                        .zip(self.uploaded.as_ref())
+                        .is_some_and(|(source, uploaded)| Arc::ptr_eq(source, uploaded))
+                    && let Some(metadata) = &snapshot.frame_presentation
+                {
+                    let tick = metadata.provenance.current_tick;
+                    let bounds = benchmark.presented_tick_bounds.get_or_insert((tick, tick));
+                    bounds.0 = bounds.0.min(tick);
+                    bounds.1 = bounds.1.max(tick);
+                }
                 benchmark
                     .window_presents
                     .record(frame, self.uploaded.as_ref(), benchmark.started);
@@ -1417,6 +1501,8 @@ mod project_evidence_tests {
 
 struct NativeBenchmark {
     replay: Option<Arc<benchmark_replay::Replay>>,
+    stand: Option<stand_control::Control>,
+    own_window_ready: Box<dyn Fn() -> bool>,
     project_evidence: serde_json::Value,
     uncapped: bool,
     frame_profiling: bool,
@@ -1433,6 +1519,7 @@ struct NativeBenchmark {
     arm_wait_ms: Option<f64>,
     previous: Option<NativeFrameSample>,
     completed: usize,
+    presented_tick_bounds: Option<(u64, u64)>,
     samples: Vec<NativeFrameSample>,
     model_paths: BTreeSet<String>,
     game_frames: Vec<Instant>,
@@ -1632,6 +1719,18 @@ fn timing_summary(mut values: Vec<f64>) -> Option<TimingSummary> {
 }
 
 impl NativeBenchmark {
+    fn completion_reached(&self, snapshot: Option<&GameSnapshot>) -> bool {
+        if let Some(control) = &self.stand {
+            stand_control::covered(
+                self.presented_tick_bounds.map(|p| p.0),
+                self.presented_tick_bounds.map(|p| p.1),
+                control.config.through_tick,
+                snapshot.map_or(0, |s| s.state.tick),
+            )
+        } else {
+            self.samples.len() >= self.target_frames && self.game_frames.len() >= self.target_frames
+        }
+    }
     fn arm(&mut self, now: Instant) -> bool {
         if self.arm_mode != BenchmarkArmMode::Manual || self.armed || self.finished {
             return false;
@@ -1645,6 +1744,7 @@ impl NativeBenchmark {
         self.armed = true;
         self.previous = None;
         self.completed = 0;
+        self.presented_tick_bounds = None;
         self.samples.clear();
         self.game_frames.clear();
         self.observed_game_frames.clear();
@@ -1686,6 +1786,14 @@ impl NativeBenchmark {
         pressed && self.arm(now)
     }
     fn watchdog_reason(&self, now: Instant) -> Option<&'static str> {
+        if let Some(control) = &self.stand {
+            if self.samples.len() >= 200_000 || self.observed_game_frames.len() >= 200_000 {
+                return Some("Stand observation capacity exceeded before coverage");
+            }
+            return control
+                .watchdog(now)
+                .then_some("Stand run watchdog before requested tick/frame coverage");
+        }
         if !self.armed {
             (now.saturating_duration_since(self.waiting_started)
                 .as_secs()
@@ -1841,10 +1949,7 @@ impl NativeBenchmark {
                 .filter_map(|s| s.framework_cpu_ms)
                 .collect(),
         );
-        let complete = self.armed
-            && self.samples.len() >= self.target_frames
-            && self.game_frames.len() >= self.target_frames
-            && interrupted.is_none();
+        let complete = self.armed && self.completion_reached(snapshot) && interrupted.is_none();
         let ui_fps = callback.as_ref().map(|s| 1000. / s.mean_ms);
         let game_frame_interval = timing_summary(
             self.game_frames
@@ -1999,6 +2104,15 @@ impl NativeBenchmark {
             report["input_replay"] = receipt;
             valid
         });
+        if let Some(control) = &self.stand {
+            report["stand_control"] = control.report();
+            report["stand_control"]["completed_window_tick_bounds"] =
+                serde_json::json!(self.presented_tick_bounds);
+            report["completion_criterion"] = serde_json::json!(format!(
+                "Completed window submission at/before 60 and at/after {}; committed prefix through that successor; bounded stand watchdog",
+                control.config.through_tick + 15
+            ));
+        }
         if self.captures.active() {
             report["diagnostic_captures"] = self.captures.report();
         }
@@ -2322,6 +2436,8 @@ mod timing_tests {
     fn benchmark() -> NativeBenchmark {
         NativeBenchmark {
             replay: None,
+            stand: None,
+            own_window_ready: Box::new(|| true),
             project_evidence: serde_json::Value::Null,
             target_frames: BENCHMARK_FRAMES,
             uncapped: false,
@@ -2338,6 +2454,7 @@ mod timing_tests {
             arm_wait_ms: Some(0.),
             previous: None,
             completed: BENCHMARK_WARMUP,
+            presented_tick_bounds: None,
             samples: vec![],
             model_paths: BTreeSet::new(),
             game_frames: vec![],

@@ -22,17 +22,18 @@ SERVICE_FILES = {"Player.exe", "README.txt", "LICENSE-MIT", "LICENSE-APACHE",
                  "THIRD-PARTY-LICENSES.txt"}
 
 
-def raw_reference(source, work, output, env):
+def raw_reference(source, work, output, env, *, revision=REFERENCE, directory='r'):
     """Materialize raw blobs, without archive attributes, EOL filters or .git."""
-    actual = subprocess.check_output(["git", "rev-parse", REFERENCE + "^{commit}"],
+    require(directory in ('r', 'i', 's') and work.resolve().drive.upper() == 'E:', 'Invalid scratch path')
+    actual = subprocess.check_output(["git", "rev-parse", revision + "^{commit}"],
                                      cwd=source, text=True).strip()
-    require(actual == REFERENCE, "Reference object is not the approved commit")
-    tree = subprocess.check_output(["git", "rev-parse", REFERENCE + "^{tree}"],
+    require(actual == revision, "Reference object is not the approved commit")
+    tree = subprocess.check_output(["git", "rev-parse", revision + "^{tree}"],
                                    cwd=source, text=True).strip()
     fmt = subprocess.check_output(["git", "rev-parse", "--show-object-format"],
                                   cwd=source, text=True).strip()
     require(fmt in ("sha1", "sha256"), "Unknown Git object format")
-    raw = subprocess.check_output(["git", "ls-tree", "-rz", "--full-tree", REFERENCE], cwd=source)
+    raw = subprocess.check_output(["git", "ls-tree", "-rz", "--full-tree", revision], cwd=source)
     expected = {}
     aliases = set()
     for entry in raw.split(b"\0"):
@@ -48,7 +49,7 @@ def raw_reference(source, work, output, env):
                 and name.casefold() not in aliases, "Unsupported or unsafe reference entry: " + name)
         aliases.add(name.casefold())
         expected[name] = oid
-    root = work / "r"
+    root = work / directory
     require(not root.exists(), "Never overwrite a reference snapshot")
     root.mkdir()
     proof = {}
@@ -105,7 +106,7 @@ def raw_reference(source, work, output, env):
                 and current_pins["backend_files"].get(name) == wanted,
                 "R/A external pin differs: " + name)
         external_proof[name] = wanted
-    receipt = {"commit": REFERENCE, "tree": tree, "method": "ls-tree + cat-file --batch",
+    receipt = {"commit": revision, "tree": tree, "method": "ls-tree + cat-file --batch",
                "command": command, "git_object_format": fmt, "git_blobs": expected,
                "files_sha256": proof, "external_declarations": external_proof,
                "gitattributes_sha256": proof[".gitattributes"], "root": str(root)}
@@ -158,11 +159,37 @@ def reference_fixture(source, root, project, original, output, binding):
     return copy, expected
 
 
-def reference_package(source, work, output, project, original, package, env, reserve, delivery):
+def reference_package(source, work, output, project, original, package, env, reserve, delivery,
+                      *, instrument=False):
     reserve(80)
-    root, receipt = raw_reference(source, work, output, env)
+    label = "i" if instrument else "r"
+    root, receipt = raw_reference(source, work, output, env, directory=label)
+    expected_source = dict(receipt["files_sha256"])
+    if instrument:
+        # A distinct fresh snapshot of main, built by its own regular exporter.
+        # Keep the immutable Git receipt next to the exact two-file delta.
+        from garden_reference_control import prepare
+        marker = root / ".garden-reference-disposable.json"
+        write(marker, dict(root=str(root.resolve()), diagnostic_only=True, commit=REFERENCE))
+        prepare(root, source, output / "gate-changes.json")
+        manifest = root / ".module-engine-package.json"
+        pins = json.loads(manifest.read_bytes())
+        ui, control = "crates/player/src/ui.rs", "crates/player/src/stand_control.rs"
+        require(pins["files"][ui] == expected_source[ui] and control not in pins["files"],
+                "Unexpected R source inventory")
+        for name in (ui, control):
+            pins["files"][name] = expected_source[name] = digest(root / name)
+        pins["files"] = dict(sorted(pins["files"].items()))
+        owners = [paths for paths in pins["module_sources"].values() if ui in paths]
+        require(owners and all(control not in paths for paths in pins["module_sources"].values()),
+                "Unexpected R module source lists")
+        for paths in owners:
+            paths.insert(paths.index(ui), control)
+        write(manifest, pins)
+        expected_source[manifest.name] = digest(manifest)
+        write(output / "instrumented-pins.json", {n: expected_source[n] for n in (ui, control, manifest.name)})
     require(compiler_delivery(env) == delivery, "DXC changed since A export")
-    target, temp = work / "r-target", work / "r-temp"
+    target, temp = work / (label + "-target"), work / (label + "-temp")
     temp.mkdir()
     require(all(path.resolve().drive.upper() == "E:" and path.resolve().is_relative_to(work)
                 for path in (root, target, temp, root / ".work/player-native-target")),
@@ -216,9 +243,9 @@ def reference_package(source, work, output, project, original, package, env, res
     meta_a = {k: v for k, v in a.items() if k != "files"}
     require(meta_r == meta_a, "R/A seal metadata differs")
     # Source proof is checked again after both compiler/exporter operations.
-    for name, wanted in receipt["files_sha256"].items():
+    for name, wanted in expected_source.items():
         require(digest(root / name) == wanted, "Reference source changed during preparation: " + name)
-    record = {"commit": REFERENCE, "tree": receipt["tree"], "source_receipt": "reference-source.json", "dxc_delivery": delivery,
+    record = {"basis": "R*" if instrument else "R", "original_commit": REFERENCE, "original_tree": receipt["tree"], "source_receipt": "reference-source.json", "dxc_delivery": delivery,
               "editor": {"path": str(editor), "sha256": digest(editor)},
               "player": {"path": str(reference / "Player.exe"), "sha256": digest(reference / "Player.exe")},
               "seal_sha256": digest(reference / "player.json"), "seal": r,
@@ -237,6 +264,11 @@ def reference_package(source, work, output, project, original, package, env, res
                           "nested_player_target": str(root / ".work/player-native-target")},
               "preserve": [str(root), str(target), str(temp), str(reference), str(tools)],
               "window_tested": False}
+    if instrument:
+        record["instrumentation"] = {name: digest(output / name)
+                                     for name in ("gate-changes.json", "instrumented-pins.json")}
+    else:
+        record.update(commit=REFERENCE, tree=receipt["tree"])
     write(output / "reference.json", record)
     return record
 
@@ -254,7 +286,7 @@ def main(output, queue):
         require(free >= (gib + 2) * 1024 ** 3, f"Need {gib}+2 GiB on E: physical free={free}")
         return free
 
-    available = reserve(112)
+    available = reserve(156)
     output.mkdir()
     target = work / "target"
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_INCREMENTAL="0",
@@ -290,6 +322,15 @@ def main(output, queue):
     require(manifest["project"] == "project.json", "Unexpected project filename")
 
     reference = reference_package(source, work, output, project, original, package, env, reserve, delivery)
+    extra = output / "instrumented"
+    (extra / "tools").mkdir(parents=True)
+    controlled = reference_package(source, work, extra, project, original, package, env, reserve,
+                                   delivery, instrument=True)
+    require(controlled["player"]["sha256"] != reference["player"]["sha256"]
+            and inventory(output / "reference") == reference["R"]
+            and controlled["root_cargo_sha256"] == reference["root_cargo_sha256"]
+            and controlled["lock_sha256"] == reference["lock_sha256"],
+            "R/R* source identity or original Player changed")
     reserve(16)
     env.pop("MODULE_ENGINE_RESOURCE_ROOT")
     run(["cargo", "build", "--release", "--offline", "--locked", "--target", TRIPLE,
@@ -324,7 +365,7 @@ def main(output, queue):
             and original == inventory(project.parent), "Validation changed an input")
     write(output / "summary.json", {
         "commit": head, "editor": editor_hash, "native_game": digest(game), "control": before["Player.exe"],
-        "reference": reference, "fixture": original, "content": before, "tamper": {"error": expected, "sha256": digest(damaged)},
+        "reference": reference, "instrumented": controlled, "fixture": original, "content": before, "tamper": {"error": expected, "sha256": digest(damaged)},
         "free_at_end": reserve(0), "window_tested": False,
     })
 

@@ -136,7 +136,7 @@ impl Evidence {
             "renderer_frame_readback_verified":false,
             "bridge_measured_fields":crate::gpu_presentation::MEASURED_BRIDGE_COUNTER_FIELDS,
             "bridge_default_transfer_counters_measured":false,
-            "cpu_upload_scope":"Benchmark armed binding calls including warmup; payload arrays mark measured bindings separately",
+            "cpu_upload_scope":"Benchmark armed bindings including warmup, plus stopped readiness bindings in explicit stand mode; payload arrays mark measured bindings separately",
             "os_display_observed":false,"os_display_time":null,"os_present_id":null,
             "loss_scope":"Unqueued bindings are not OS-dropped frames; frames replaced before Player observed them cannot be counted here."})
     }
@@ -229,6 +229,13 @@ impl Captures {
             )));
         }
     }
+    pub fn waiting_for_tick(&self, tick: u64) -> bool {
+        self.requested.contains(&tick)
+            && !self
+                .saved
+                .iter()
+                .any(|name| name.starts_with(&format!("tick-{tick}-")))
+    }
     pub fn report(&self) -> serde_json::Value {
         serde_json::json!({"diagnostic_only":true, "requested":self.requested,
             "not_seen":self.pending,"saved":self.saved,"errors":self.errors,
@@ -239,6 +246,17 @@ impl Captures {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn requested_diagnostic_tick_waits_for_its_own_saved_frame() {
+        let mut captures = Captures::default();
+        captures.requested.push(90);
+        assert!(captures.waiting_for_tick(90));
+        captures.saved.push("tick-91-1-1-1920x1080.rgba".into());
+        assert!(captures.waiting_for_tick(90));
+        captures.saved.push("tick-90-2-2-1920x1080.rgba".into());
+        assert!(!captures.waiting_for_tick(90));
+        assert!(!captures.waiting_for_tick(120));
+    }
     #[test]
     fn diagnostic_frame_selection_is_bounded_and_opt_in() {
         assert!(!Captures::parse(None).unwrap().active());
