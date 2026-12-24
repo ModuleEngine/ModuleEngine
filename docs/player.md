@@ -273,6 +273,48 @@ Full world equality, pixel agreement and performance require their own checks.
 
 ## A separate native Rust game
 
+### Explicit stand start and tick coverage
+
+The ordinary launch and frame-count benchmark remain unchanged. For a preset
+recording only, `MODULE_ENGINE_BENCH_STAND_CONFIG` can name a JSON object with
+`version: 1`, a fresh `token` (16–128 ASCII letters, digits, `-` or `_`),
+`through_tick: 300`, `ready_timeout_seconds: 120`, `run_timeout_seconds: 45`,
+and `diagnostic_lockstep: false`. Use a new report directory and automatic arming.
+The recording must include the 15-tick completion tail. This is explicit stand
+instrumentation; compare its effect against an unchanged executable separately.
+
+Before sending Play, the process atomically publishes `stand-ready.json` with
+its PID, executable path, window ID, exact title and token. The external driver
+must verify the actual HWND, owner PID, executable, title, visibility and stable
+focus, then atomically publish `stand-start.json` in the same report directory:
+`{"version":1,"pid":123,"token":"the-same-unique-token"}`. The Player also
+requires its own focused, visible, non-minimized window to remain ready for
+500 ms. A missing or invalid permission, lost readiness or expired deadline
+cannot start the simulation. The protocol neither activates a window nor sends
+input. Live gameplay without a recording does not use this protocol.
+
+The benchmark clock starts when permission and local readiness both hold,
+before dispatching Play. `stand_control` in `native-frame-report.json` records
+permission and simulation-start offsets from creation of the stand control,
+before the window is announced. External timestamps must be retained separately.
+Completion requires a committed recording prefix and completed window submissions
+at or before tick 60 and at or after tick 315. Analyse exactly ticks 61–300;
+the tail is not an extra performance sample. Frame count does not terminate this
+mode. The bounded watchdog and observation capacity reject incomplete coverage.
+`completed_window_tick_bounds` describes successful CPU-side window submission,
+not OS scanout. OS display and input-to-display latency still need independent
+evidence; missing values remain unknown.
+
+For image diagnostics only, `diagnostic_lockstep: true` additionally requires
+explicit capture ticks and GPU evidence. It fixes interpolation alpha to 1 and
+admits the next simulation tick only after the current frame has reached the UI;
+requested captures must first be saved. This bounds the render history to one
+accepted phase per tick. Verify camera, input, frame provenance and capture
+receipts for each repeat. This mode changes timing and is never a performance
+measurement. A separately instrumented reference, R*, receives only the shared
+start/coverage control and rejects diagnostic lockstep; preserve the original R
+and calibrate R versus R* rather than silently replacing the baseline.
+
 For separate diagnostics, set `MODULE_ENGINE_BENCH_CAPTURE_TICKS=90,120,150,300` with a preset recording and `MODULE_ENGINE_BENCH_GPU_EVIDENCE=1`. Select up to eight distinct ticks from 1 to 36000. The root window capture includes the HUD. `tick-<tick>-<serial>-<binding>-<width>x<height>.rgba` contains premultiplied RGBA. Check the link to the submitted image and `diagnostic_captures` in the report. A neighbouring tick cannot replace a missing target. Capture runs always set `measurement_valid` to false. Measure performance separately without captures.
 
 [Native Garden](../examples/native-game/README.md) is a standalone Cargo workspace.

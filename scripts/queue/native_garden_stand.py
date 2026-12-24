@@ -13,6 +13,8 @@ import time
 from first_slots import Player, owned_save, saved_win
 from mf72_player_ab import digest, git, read, require, verified_manifest, write
 from native_garden import inventory, REFERENCE
+from garden_session import TITLE, WaitingWindow, grant, new_config
+from garden_checks import check_reactions, check_start, capture_history, visual_pairs
 
 HERE = Path(__file__).resolve()
 ROOT = HERE.parents[2]
@@ -133,12 +135,23 @@ def pair(path):
         copies = list(build.glob("*/" + sha + "/Player.exe"))
         require(len(copies) == 1 and copies[0].resolve() == copies[0]
                 and digest(copies[0]) == sha, "No matching retained reference Player")
-    return {"R": (r / "Player.exe", r), "A": (a / "Player.exe", a), "B": (b, a)}
+    i = path / "instrumented/reference"
+    ticket = summary["instrumented"]
+    verified_manifest(i)
+    require(ticket["basis"] == "R*" and ticket["original_commit"] == REFERENCE
+            and inventory(i) == ticket["R"] and ticket["A"] == inventory(a)
+            and all(digest(i.parent / name) == value
+                    for name, value in ticket["instrumentation"].items())
+            and ticket["player"]["sha256"] == digest(i / "Player.exe")
+            and ticket["player"]["sha256"] not in (sha, summary["control"]),
+            "Stand-instrumented reference changed or was confused with a control")
+    return {"R": (r / "Player.exe", r), "A": (a / "Player.exe", a), "B": (b, a),
+            "I": (i / "Player.exe", i)}
 
 
 def isolated(root):
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith(("MODULE_ENGINE_", "EFRAME_", "EGUI_"))}
+           if not k.startswith(("MODULE_ENGINE_", "EFRAME_", "EGUI_", "ME_GARDEN_SAVE_"))}
     for name in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP"):
         d = root / name
         d.mkdir(parents=True)
@@ -224,7 +237,7 @@ class Dedicated:
             self.pdh.PdhCloseQuery(self.q)
 
 
-def watch(child, evidence, sample_memory, folder, start, prior):
+def watch(child, evidence, sample_memory, folder, start, prior, config):
     from native_garden_live import visible_client, window_ticket
 
     def elapsed():
@@ -256,13 +269,13 @@ def watch(child, evidence, sample_memory, folder, start, prior):
     try:
         while child.poll() is None:
             now = elapsed() / 1000
-            require(now < 120., "Player timed out")
+            require(now < (195. if config else 120.), "Player timed out")
             idle()
             if not hwnd:
                 candidates = []
                 require(USER.EnumWindows(visit, 0) and len(candidates) <= 1, "Ambiguous benchmark window")
                 if candidates and window_ticket(USER, candidates[0], child,
-                                                "ModuleEngine / Native Player benchmark", owner):
+                                                TITLE, owner):
                     hwnd = candidates[0]
                     evidence["hwnd"] = int(hwnd)
             foreground = USER.GetForegroundWindow()
@@ -271,9 +284,14 @@ def watch(child, evidence, sample_memory, folder, start, prior):
             if hwnd:
                 visible = visible_client(USER, hwnd, child.pid)
                 evidence["visibility"].append([elapsed(), visible])
+                if "permission_ms" in evidence and not report.is_file() and not visible:
+                    require(child.poll() is not None, "Lost own visible client after permission")
+                if config and not report.is_file():
+                    grant(folder, config, child, hwnd, evidence, elapsed,
+                          lambda: visible_client(USER, hwnd, child.pid) and idle() is None)
                 if foreground == hwnd:
                     evidence.setdefault("first_focus_ms", elapsed())
-                elif "first_focus_ms" in evidence and USER.IsWindowVisible(hwnd):
+                elif "first_focus_ms" in evidence and USER.IsWindowVisible(hwnd) and not report.is_file():
                     require(child.poll() is not None, "Own Player lost focus")
                 elif "first_focus_ms" not in evidence and foreground not in (prior, None, 0):
                     raise RuntimeError("Unrelated foreground during startup")
@@ -298,7 +316,13 @@ def validate(folder, probe, diagnostic, profile):
     win = report["window_swapchain"]
     sound = report["service_diagnostics_final"]["audio.wav"]
     progress = report["simulation_progress"]
-    require(report["measured_requested"] == 2400 and report["unique_game_frames"] >= 2400
+    launch = read(folder / "launch.json")
+    if launch["label"] == "R":
+        require("stand_control" not in report and report["unique_game_frames"] >= 2400,
+                "Expected the original frame-count control")
+    else:
+        check_start(report, launch, diagnostic)
+    require(report["measured_requested"] == 2400 and report["unique_game_frames"] > 1
             and report["warmup_completed"] == report["warmup_requested"] == 30
             and report["arming_mode"] == "automatic"
             and report["complete"] and report["preset_output_valid"] and report["timing_data_valid"]
@@ -319,9 +343,9 @@ def validate(folder, probe, diagnostic, profile):
             and replay["through_tick"] >= 300, "Insufficient common replay coverage")
     require(saved_win(read(owned_save(folder / "state"))["data"]), "First Seed not solved")
     from native_garden_live import focus_coverage
-    coverage = focus_coverage(report, read(folder / "launch.json"))
+    coverage = focus_coverage(report, launch)
     eligible = (coverage["eligible"]
-                and .95 <= progress["game_seconds_per_wall_second"] <= 1.05)
+                and (diagnostic or .95 <= progress["game_seconds_per_wall_second"] <= 1.05))
     record = dict(coverage=coverage, through=replay["through_tick"], tempo=progress["game_seconds_per_wall_second"],
                   focused=report["focused_frames"], samples=report["measured_completed"],
                   new_submissions=win["distinct_game_frames"], conditions_met=eligible,
@@ -330,6 +354,7 @@ def validate(folder, probe, diagnostic, profile):
     if probe:
         record["gpu"] = direct_gpu(report)
     if diagnostic:
+        record["history"] = capture_history(report)
         captures = report["diagnostic_captures"]
         require(not report["measurement_valid"] and captures["diagnostic_only"]
                 and not captures["errors"], "Diagnostic capture mixed with measurements")
@@ -366,6 +391,10 @@ def benchmark(label, binaries, root, scratch, quiet, *, probe=False, images=Fals
     env = isolated(scratch)
     env.update(MODULE_ENGINE_BENCHMARK_REPLAY=str(TRACK), MODULE_ENGINE_BENCHMARK_ARM="automatic",
                MODULE_ENGINE_BENCHMARK_FRAMES="2400", MODULE_ENGINE_BENCHMARK_PROFILING="on" if profile else "off")
+    config = None
+    if label != "R":
+        path, config = new_config(root, images)
+        env["MODULE_ENGINE_BENCH_STAND_CONFIG"] = str(path)
     if probe:
         env["MODULE_ENGINE_BENCH_GPU_EVIDENCE"] = "1"
     if images:
@@ -382,7 +411,7 @@ def benchmark(label, binaries, root, scratch, quiet, *, probe=False, images=Fals
         child = subprocess.Popen(cmd, cwd=exe.parent, env=env, stdout=log, stderr=subprocess.STDOUT)
         run["pid"] = child.pid
         try:
-            watch(child, run, memory, root, start, prior)
+            watch(child, run, memory, root, start, prior, config)
         finally:
             write(root / "launch.json", run)
     require(child.returncode == 0, "Player failed; see " + str(root))
@@ -437,29 +466,34 @@ def main(stage, out):
                    package_head=read(base / "inputs.json")["commit"],
                    display=display_source(), recording=TAPE, trials={}, completed=False)
     write(out / "inputs.json", summary)
+    require(stage in ("live", "gate", "series", "reverse"), "Unsupported stage")
     try:
-        if stage == "live":
-            from native_garden_live import run_live
-            invalid_features(base, out, isolated(work / "features"))
-            for label in "BAR":
-                free(work)
-                idle()
-                info = run_live(label, *bins[label], out / label, isolated(work / label))
-                summary["trials"][label] = info
-                require(not info.get("physical_conflict") and not info.get("interrupted")
-                        and not info.get("forced_cleanup_of_owned_pid"), "Interrupted session")
-            require(all(r["passed"] for r in summary["trials"].values()), "Review real windows and audio")
-        elif stage in ("gate", "series", "reverse"):
-            series(stage, bins, base, out, work, queue, job, head, source, summary)
-        else:
-            raise ValueError("Unsupported stage")
-        require(pair(base) == bins, "The tested package changed")
+        # Keep the operator present even when the individual Player would
+        # acquire focus naturally. No launch after closing the waiting window.
+        with WaitingWindow(out, job) as session:
+            if stage == "live":
+                from native_garden_live import run_live
+                invalid_features(base, out, isolated(work / "features"))
+                for label in "BAR":
+                    free(work)
+                    session.confirm()
+                    idle()
+                    info = run_live(label, *bins[label], out / label, isolated(work / label),
+                                    before_launch=session.confirm)
+                    summary["trials"][label] = info
+                    require(not info.get("physical_conflict") and not info.get("interrupted")
+                            and not info.get("forced_cleanup_of_owned_pid"), "Interrupted session")
+                require(all(r["passed"] for r in summary["trials"].values()), "Review real windows and audio")
+            else:
+                series(stage, bins, base, out, work, queue, job, head, source, summary, session)
         summary["completed"] = True
     finally:
+        summary["unchanged"] = pair(base) == bins
         write(out / "summary.json", summary)
+        require(summary["unchanged"], "The tested package changed")
 
 
-def series(stage, bins, base, out, work, queue, job, head, source, summary):
+def series(stage, bins, base, out, work, queue, job, head, source, summary, session):
     if stage == "gate":
         seed = quiet_seed(base / "content", out, isolated(work / "sound"))
         quiet = out / "quiet"
@@ -480,14 +514,16 @@ def series(stage, bins, base, out, work, queue, job, head, source, summary):
     def case(name, label, **options):
         nonlocal canonical
         print(name, label, flush=True)
+        session.confirm()
         report, record = benchmark(label, bins, out / name, work / name, quiet, **options)
         summary["trials"][name] = record
         # The image probe is deliberately ineligible as a timing report.
         rows = report["input_replay"]["committed"][:300]
         if canonical is None:
             canonical = rows
-        require(rows == canonical and all(rows[t-1]["events"] for t in (91, 151, 211, 271))
-                and rows[89]["position"] != rows[90]["position"], "No real game reaction or changed prefix")
+        check_reactions(rows)
+        require(rows == canonical, "Game outcome changed")
+        require(record["conditions_met"], f"Lost focus, visibility or tempo in {name}")
         if not options.get("images"):
             baseline = controls.setdefault(report["frame_profiling"], report)
             record["comparison"] = compare(baseline, report, tape, 300)
@@ -495,7 +531,9 @@ def series(stage, bins, base, out, work, queue, job, head, source, summary):
         return record
 
     if stage == "gate":
-        for label in "RAB":
+        # I is R* with the same bounded start/stop only. It is never R.
+        summary.update(reference="instrumented only", original_R_timing_accepted=False)
+        for label in "ABI":
             case("warm-" + label, label)
         for label in "AB":
             case("proof-" + label, label, probe=True, memory=True)
@@ -503,20 +541,14 @@ def series(stage, bins, base, out, work, queue, job, head, source, summary):
             case(f"capture-{i}-{label}", label, probe=True, images=True)
         for label in "AB":
             case("profile-" + label, label, probe=True, profile=True)
-        groups = {}
-        for row in summary["trials"].values():
-            for tick, frame in row.get("pictures", {}).items():
-                groups.setdefault(tick, []).append(frame["sha256"])
-        summary["visual"] = {tick: dict(observations=len(groups.get(tick, [])),
-                                      hashes=groups.get(tick, []),
-                                      exact=len(groups.get(tick, [])) == 4 and len(set(groups[tick])) == 1)
-                             for tick in TICKS}
-        require(all(entry["exact"] for entry in summary["visual"].values()),
-                "Missing or differing diagnostic captures. Inspect the recorded frames.")
+        summary["visual"] = visual_pairs(out, summary["trials"], TICKS)
+        require(all(t["exact"] for row in summary["visual"].values() for t in row.values()),
+                "Missing or differing diagnostic states. Inspect the recorded histories and frames.")
     else:
-        for label in "RAB":
+        summary.update(reference="instrumented only", original_R_timing_accepted=False)
+        for label in "IAB":
             case("warm-" + label, label)
-        for comparison, pair, options in (("aa", "AA", {}), ("ra", "RA", {}), ("ab", "AB", {}),
+        for comparison, pair, options in (("aa", "AA", {}), ("ia", "IA", {}), ("ab", "AB", {}),
                                           ("instrument", "AA", {"probe": True}),
                                           ("observed", "AB", {"probe": True, "memory": True})):
             for i in range(5):

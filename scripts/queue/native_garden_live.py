@@ -149,7 +149,7 @@ class Audio:
 
 
 def window_ticket(user, hwnd, process, title, path):
-    """Publish one read-only ownership receipt. No foreground or input calls."""
+    from garden_session import owned_process
     pid = w.DWORD()
     name = c.create_unicode_buffer(256)
     user.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, c.c_int]
@@ -157,6 +157,7 @@ def window_ticket(user, hwnd, process, title, path):
     if (process.poll() is not None or pid.value != process.pid or not user.IsWindowVisible(hwnd)
             or not user.GetWindowTextW(hwnd, name, len(name)) or name.value != title):
         return False
+    require(owned_process(process), "Unexpected OS image for the current Player")
     temp = path.with_suffix(".tmp")
     write(temp, dict(pid=pid.value, hwnd=int(hwnd), title=name.value,
                      exe=str(Path(process.args[0]).resolve(strict=True)), created_ns=time.time_ns()))
@@ -164,19 +165,21 @@ def window_ticket(user, hwnd, process, title, path):
     return True
 
 
-def visible_client(user, hwnd, pid):
+def visible_client(user, hwnd, pid, *, expected=(1920, 1080)):
     """Sample only the expected client. Do not record any other window."""
     owner = w.DWORD()
     rect = w.RECT()
     user.GetWindowThreadProcessId(hwnd, c.byref(owner))
     if (owner.value != pid or user.GetForegroundWindow() != hwnd or not user.IsWindowVisible(hwnd)
             or user.IsIconic(hwnd) or not user.GetClientRect(hwnd, c.byref(rect))
-            or (rect.right, rect.bottom) != (1920, 1080)):
+            or (rect.right, rect.bottom) != expected):
         return False
     origin = w.POINT()
     if not user.ClientToScreen(hwnd, c.byref(origin)):
         return False
-    for x, y in ((1, 1), (1918, 1), (960, 540), (1, 1078), (1918, 1078)):
+    width, height = expected
+    for x, y in ((1, 1), (width - 2, 1), (width // 2, height // 2),
+                 (1, height - 2), (width - 2, height - 2)):
         if user.WindowFromPoint(w.POINT(origin.x + x, origin.y + y)) != hwnd:
             return False
     return user.GetForegroundWindow() == hwnd
@@ -210,6 +213,20 @@ def focus_coverage(report, launch):
     # starts after process launch and consumes 1/60 s per fixed step. Even with
     # catch-up, sampling input for step 61 cannot precede launch + 1 s.
     first = min(1000., before[-1]["completed_since_start_ms"])
+    if "stand_control" in report or "permission_ms" in launch:
+        # Permission is sampled *before* its atomic publication. The
+        # simulation can only start later. Require coverage before permission
+        # itself, even for single-step diagnostics that run faster than 60 Hz.
+        gate = report.get("stand_control", {})
+        first = launch.get("permission_ms")
+        grant = gate.get("permission_seen_since_ready_ms")
+        start = gate.get("simulation_start_since_ready_ms")
+        if (first is None or grant is None or start is None or start < grant or grant < 0
+                or first > launch.get("permission_written_ms", -1)
+                or gate.get("failure") is not None or gate.get("through_tick") != 300):
+            return dict(eligible=False, reasons=["missing_or_invalid_start_receipt"])
+        if not all(h is not False for h in hints):
+            reasons.append("negative_player_visibility")
     last = max(frames[-1]["observed_since_start_ms"],
                report["window_swapchain"]["samples"][-1]["since_start_ms"])
     origin_max = launch["report_seen_ms"] - last
@@ -218,7 +235,8 @@ def focus_coverage(report, launch):
     # start and reject gaps of more than four periods, including both edges.
     left = [i for i, s in enumerate(samples) if s[0] <= first - 100]
     right = [i for i, s in enumerate(samples) if s[0] >= end]
-    if not left or not right or origin_max < 0 or end <= first:
+    if not left or not right or origin_max < 0 or end <= first or (
+            "permission_ms" in launch and origin_max < first):
         reasons.append("unbounded_time_or_coverage")
     # Aggregate focus can refute the window trace, never establish its timing.
     if (len(hints) != len(sims) or len(sims) != report["measured_completed"]
@@ -238,7 +256,7 @@ def focus_coverage(report, launch):
                 scope="Own foreground, dimensions and client points sampled on Windows. No OS display timing.")
 
 
-def run_live(label, exe, content, root, env):
+def run_live(label, exe, content, root, env, *, before_launch):
     require(os.name == "nt" and label in ("A", "B", "R"), "Windows A/B/R only")
     exe, content, root = map(Path, (exe, content, root))
     require(all(p.is_absolute() for p in (exe, content, root)), "absolute paths required")
@@ -258,6 +276,9 @@ def run_live(label, exe, content, root, env):
     user.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
     user.IsWindowVisible.argtypes = [w.HWND]; user.IsIconic.argtypes = [w.HWND]
     user.GetClientRect.argtypes = [w.HWND, c.POINTER(w.RECT)]
+    user.ClientToScreen.argtypes = [w.HWND, c.POINTER(w.POINT)]
+    user.WindowFromPoint.argtypes = [w.POINT]
+    user.WindowFromPoint.restype = w.HWND
     user.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
     user.GetAsyncKeyState.argtypes = [c.c_int]; user.GetAsyncKeyState.restype = c.c_short
     user.MapVirtualKeyW.argtypes = [w.UINT, w.UINT]
@@ -305,8 +326,8 @@ def run_live(label, exe, content, root, env):
         return rect.right, rect.bottom
     def guard():
         nonlocal physical_conflict
-        owner()
-        if keys_active() or user.GetForegroundWindow() != hwnd:
+        size = owner()
+        if keys_active() or not visible_client(user, hwnd, process.pid, expected=size):
             physical_conflict = True
             raise Interrupted("Physical input or foreground change; stopped without activation")
         if audio:
@@ -361,6 +382,7 @@ def run_live(label, exe, content, root, env):
         raise RuntimeError("real G1 save condition not reached after ordinary input")
     def launch(number):
         nonlocal process,audio,hwnd,physical_conflict
+        before_launch()
         if keys_active():raise Interrupted("Physical input active before launch")
         launch_prior=int(user.GetForegroundWindow() or 0)
         args=[str(exe),"--state-root",str(state)]
@@ -393,8 +415,12 @@ def run_live(label, exe, content, root, env):
                     announced=candidates[0]
                     hwnd=announced
                     event("window",pid=process.pid,hwnd=int(hwnd),foreground=foreground==hwnd)
-            if candidates and candidates[0]==announced and foreground==announced:
-                audio=Audio(process.pid);pause(1.5);return
+            if (announced and candidates == [announced] and foreground == announced
+                    and visible_client(user, hwnd, process.pid, expected=owner())):
+                audio=Audio(process.pid)
+                pause(1.5)
+                event("verified_ready", pid=process.pid, hwnd=int(hwnd), size=owner())
+                return
             if foreground not in (launch_prior,0) and foreground not in candidates:
                 physical_conflict=True
                 raise Interrupted("Another window acquired foreground during startup")
@@ -445,7 +471,8 @@ def run_live(label, exe, content, root, env):
             # Never post into an unowned/foreign window. No foreground restoration.
             if hwnd:
                 pid=w.DWORD();user.GetWindowThreadProcessId(hwnd,c.byref(pid))
-                if pid.value==process.pid:user.PostMessageW(hwnd,0x10,0,0)
+                if pid.value == process.pid:
+                    user.PostMessageW(hwnd, 0x10, 0, 0)
             try:process.wait(timeout=10)
             except sp.TimeoutExpired:
                 process.kill();process.wait(timeout=10);report["forced_cleanup_of_owned_pid"]=True;report["passed"]=False

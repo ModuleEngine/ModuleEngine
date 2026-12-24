@@ -47,6 +47,8 @@ pub(super) struct Replay {
     packets: Vec<GameInput>,
     steps: Vec<(usize, OnceLock<Observation>)>,
     probe: Option<ReplayProbe>,
+    diagnostic_lockstep: OnceLock<bool>,
+    observed_tick: AtomicU64,
 }
 
 /// One writer (the game thread), one reader (the final benchmark report).
@@ -171,7 +173,23 @@ impl Replay {
             packets,
             steps,
             probe,
+            diagnostic_lockstep: OnceLock::new(),
+            observed_tick: AtomicU64::new(0),
         })
+    }
+
+    pub(super) fn configure_stand(&self, diagnostic: bool) {
+        let _ = self.diagnostic_lockstep.set(diagnostic);
+    }
+
+    pub(super) fn available_ticks(&self) -> usize {
+        self.steps.len()
+    }
+
+    pub(super) fn acknowledge_diagnostic_frame(&self, tick: u64) {
+        if self.diagnostic_lockstep.get() == Some(&true) {
+            self.observed_tick.fetch_max(tick, Ordering::Release);
+        }
     }
 
     pub(super) fn input_link(&self, tick: u64) -> Option<InputLink> {
@@ -212,6 +230,15 @@ impl Replay {
 }
 
 impl FixedInputReplay for Replay {
+    fn diagnostic_step_ready(&self, tick: u64) -> bool {
+        self.diagnostic_lockstep.get() != Some(&true)
+            || self.observed_tick.load(Ordering::Acquire) >= tick
+    }
+
+    fn diagnostic_presentation_alpha(&self) -> Option<f64> {
+        (self.diagnostic_lockstep.get() == Some(&true)).then_some(1.)
+    }
+
     fn packet(&self, tick: u64) -> Option<&GameInput> {
         let (index, _) = self
             .steps
@@ -250,6 +277,25 @@ impl FixedInputReplay for Replay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostic_gate_requires_each_observed_tick_and_leaves_measurement_untouched() {
+        let data = br#"{"version":1,"entity":1,"segments":[{"ticks":320}]}"#;
+        let ordinary = Replay::parse(data).unwrap();
+        assert!(ordinary.diagnostic_step_ready(20));
+        assert_eq!(ordinary.diagnostic_presentation_alpha(), None);
+        let diagnostic = Replay::parse(data).unwrap();
+        diagnostic.configure_stand(true);
+        assert!(diagnostic.diagnostic_step_ready(0));
+        assert!(!diagnostic.diagnostic_step_ready(1));
+        assert_eq!(diagnostic.diagnostic_presentation_alpha(), Some(1.));
+        diagnostic.acknowledge_diagnostic_frame(1);
+        assert!(diagnostic.diagnostic_step_ready(1));
+        assert!(!diagnostic.diagnostic_step_ready(2));
+        diagnostic.acknowledge_diagnostic_frame(0);
+        assert!(!diagnostic.diagnostic_step_ready(2));
+        assert_eq!(diagnostic.available_ticks(), 320);
+    }
 
     #[test]
     fn producer_proof_rejects_missing_serial_cpu_frame_and_readback_even_between_ui_samples() {
