@@ -1,5 +1,6 @@
 """Fail-closed paired save-cost analysis. No acceptance or causality by itself."""
 import argparse
+import bisect
 import hashlib
 import json
 import math
@@ -49,10 +50,13 @@ def validate(trace, schedule):
         if r.get("kind") == "span":
             require(type(r["start_ns"]) is int and type(r["end_ns"]) is int
                     and 0 <= r["start_ns"] <= r["end_ns"], "Invalid interval")
-    confirmed = [r["tick"] for r in trace["rows"] if r.get("kind") == "step" and r["ok"]
-                 and r["tick"] == r["before_tick"] + 1]
-    selected = [t for t in confirmed if 61 <= t <= 300]
-    require(selected == list(range(61, 301)), "Missing/reordered/repeated confirmed step in 61–300")
+    steps = [r for r in trace["rows"] if r.get("kind") == "step"]
+    require(all(r["ok"] is True and r["tick"] == r["before_tick"] + 1 for r in steps),
+            "Failed or unconfirmed worker step")
+    ticks = [r["tick"] for r in steps]
+    require(ticks and 1 <= ticks[0] <= 61 and ticks[-1] >= 300
+            and all(tick == ticks[0] + i for i, tick in enumerate(ticks)),
+            "Missing/reordered/repeated confirmed step in 61–300")
     return output
 
 
@@ -84,8 +88,14 @@ def analyze_pair(disk, memory, schedule, disk_file=None, completed_frame_ticks=N
                 "Physical final save differs from captured publication bytes")
     dr, mr = phase_rows(disk), phase_rows(memory)
     physical = {"write_all", "sync_all", "close", "rename", "candidate_prepare", "candidate_cleanup"}
-    require({k: len(v) for k, v in dr.items() if k[1] not in physical} ==
-            {k: len(v) for k, v in mr.items() if k[1] not in physical}, "Unexpected phase shape change")
+    # UI shutdown can follow a different number of committed idle ticks.
+    # Validate the full save stream but pair only the predeclared interval.
+    def paired_calls(rows):
+        return {k: len(v) for k, v in rows.items() if 61 <= k[0] <= 300 and k[1] not in physical}
+
+    require(paired_calls(dr) == paired_calls(mr), "Unexpected phase shape change")
+    require(all(t in SAVE_TICKS for t, phase in dr if phase in physical),
+            "Unexpected physical IO outside a save tick")
     require(not any(k[1] in physical for k in mr), "Physical IO executed in memory control")
     required_save = {"save_total", "ownership_validation", "publication_lock_wait", "observe_save",
                      "envelope_prepare", "serialize"}
@@ -116,6 +126,9 @@ def analyze_pair(disk, memory, schedule, disk_file=None, completed_frame_ticks=N
                                    if completed_frame_ticks is not None else {"disk": None, "memory": None})
         ticks.append(item)
     return {"schema": 1, "scope": "diagnostic; paired elapsed differences are not isolated disk proof alone",
+            "paired_ticks": [61, 300],
+            "last_confirmed_tick": {side: max(r["tick"] for r in trace["rows"] if r["kind"] == "step")
+                                    for side, trace in (("disk", disk), ("memory", memory))},
             "saves": d, "ticks": ticks, "physical_final_bytes_verified": disk_file is not None,
             "limits": ["Memory control removes observe_save read and publication IO, retains serialization/state preparation.",
                        "Close timing does not imply durability; sync_all and rename are distinct.",
@@ -154,7 +167,7 @@ def load_case(folder, observation=True):
     require([r["tick"] for r in schedule] == SAVE_TICKS, "Wrong save stimulus")
     series = [r for r in report["input_replay"]["worker"]["steps"] if 61 <= r["tick"] <= 300]
     steps = {r["tick"]: r["duration_ms"] for r in series}
-    require(len(series) == len(steps) == 240 and set(steps) == set(range(61, 301))
+    require(len(series) == len(steps) == 240 and list(steps) == list(range(61, 301))
             and all(math.isfinite(v) and v >= 0 for v in steps.values()), "Missing/invalid full worker timing")
     initial = launch["profile"]
     require(initial and all(isinstance(v, str) and len(v) == 64 for v in initial.values()), "Unpinned profile input")
@@ -189,6 +202,48 @@ def same_inputs(left, right):
         require(left["report"][key] == right["report"][key], "Different environment: " + key)
 
 
+def submission_windows(report):
+    """Associate worker steps with new submissions without inventing a display time."""
+    if "window_swapchain" not in report:
+        return None
+    window = report["window_swapchain"]
+    bindings = window["gpu_path_evidence"]["bindings"]
+    times, sequences, exact = [], [], {}
+    for sample in window["samples"]:
+        if not sample["new_game_frame"]:
+            continue
+        key, seq, at = (sample[k] for k in ("payload_binding_id", "queue_present_seq", "since_start_ms"))
+        require(type(key) is int and 0 < key <= len(bindings)
+                and bindings[key-1]["binding_id"] == key, "Invalid frame binding")
+        require(type(seq) is int and math.isfinite(at) and at >= 0
+                and (not times or (seq > sequences[-1] and at >= times[-1])), "Invalid submission order")
+        tick = bindings[key-1]["identity"]["provenance"]["current_tick"]
+        exact.setdefault(tick, []).append(at)
+        times.append(at)
+        sequences.append(seq)
+
+    windows = {}
+    for step in report["input_replay"]["worker"]["steps"]:
+        tick = step["tick"]
+        if not 61 <= tick <= 300:
+            continue
+        start = step["start_ms"]
+        end = start + step["duration_ms"]
+        require(math.isfinite(start) and 0 <= start <= end and math.isfinite(end), "Invalid worker timing")
+        hits = exact.get(tick, [])
+        first, last = bisect.bisect_right(times, start), bisect.bisect_left(times, end)
+        row = dict(exact_new_submissions=len(hits), first_exact_after_start_ms=hits[0]-start if hits else None,
+                   longest_intersecting_gap_ms=None, gap_end_sequence=None)
+        # A single gap can span several steps. Its sequence identifies it, so
+        # callers can count it once. Do not assign its full length to an action.
+        if 0 < first <= last < len(times):
+            index = max(range(first, last + 1), key=lambda i: times[i] - times[i-1])
+            row.update(longest_intersecting_gap_ms=times[index] - times[index-1],
+                       gap_end_sequence=sequences[index])
+        windows[str(tick)] = row
+    return windows
+
+
 def validate_pair(disk_folder, memory_folder):
     disk, memory = load_case(disk_folder), load_case(memory_folder)
     same_inputs(disk, memory)
@@ -196,6 +251,8 @@ def validate_pair(disk_folder, memory_folder):
     result = analyze_pair(disk["trace"], memory["trace"], disk["schedule"], disk["final"],
                           {"disk": disk["frame_ticks"], "memory": memory["frame_ticks"]})
     result["folders"] = {"disk": str(disk_folder), "memory": str(memory_folder)}
+    result["submission_windows"] = {name: submission_windows(case["report"])
+                                    for name, case in (("disk", disk), ("memory", memory))}
     result["worker_step_deltas_ms"] = {str(t): disk["steps"][t] - memory["steps"][t] for t in range(61, 301)}
     return result
 
@@ -204,7 +261,7 @@ def analyze(out):
     """Read five predeclared pairs per group; write diagnostic analysis.json."""
     out = Path(out)
     pilot = validate_pair(out / "pilot-disk", out / "pilot-memory")
-    pairs, observation = [], []
+    pairs, observation, observation_windows = [], [], []
     baseline = load_case(out / "pilot-disk")
     for i in range(5):
         d, m = out / f"pair-{i}-disk", out / f"pair-{i}-memory"
@@ -220,6 +277,8 @@ def analyze(out):
                 "Observation-on physical publication differs from serialized bytes")
         require(off["final"].read_bytes() == on["final"].read_bytes(), "Observation changed final save")
         observation.append({str(t): on["steps"][t] - off["steps"][t] for t in range(61, 301)})
+        observation_windows.append({"off": submission_windows(off["report"]),
+                                    "on": submission_windows(on["report"])})
     by_tick = []
     for t in range(61, 301):
         deltas = [p["worker_step_deltas_ms"][str(t)] for p in pairs]
@@ -228,7 +287,8 @@ def analyze(out):
                         "disk_minus_memory_ms": deltas, "paired_difference": stats(deltas),
                         "observation_on_minus_off_ms": overhead, "observation_difference": stats(overhead)})
     result = {"schema": 1, "status": "observations_only", "pilot": pilot, "pairs": pairs,
-              "by_tick": by_tick, "limitations": [
+              "by_tick": by_tick, "observation_windows": observation_windows, "limitations": [
+                  "An intersecting interval may include multiple steps. Count each gap_end_sequence once per run.",
                   "No automatic causal/performance acceptance: inspect stages, variability and observation effect.",
                   "Write/sync elapsed intervals include scheduling/OS waits; not physical disk active time.",
                   "A disk-minus-memory difference cannot by itself identify sync_all: read, candidate, write, close, publication and waits must be inspected separately across repeated matched ticks.",

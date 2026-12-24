@@ -75,6 +75,52 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(len(result["ticks"]), 240)
         self.assertEqual(result["ticks"][0]["completed_frame"], {"disk": True, "memory": False})
 
+    def test_variable_shutdown_tail_is_outside_pairs_but_never_hides_io(self):
+        disk, schedule = fixture("disk")
+        memory, _ = fixture("memory")
+        for side, end in ((disk, 343), (memory, 321)):
+            for tick in range(301, end + 1):
+                side["rows"].extend([
+                    dict(kind="step", before_tick=tick - 1, tick=tick, ok=True),
+                    dict(kind="span", phase="worker_full_step", tick=tick,
+                         start_ns=tick*10000, end_ns=tick*10000+1000)])
+        result = analysis.analyze_pair(disk, memory, schedule)
+        self.assertEqual(result["last_confirmed_tick"], {"disk": 343, "memory": 321})
+        self.assertEqual([r["tick"] for r in result["ticks"]], list(range(61, 301)))
+        for extra in (dict(kind="publication", tick=333),
+                      dict(kind="span", phase="write_all", tick=333, start_ns=3330000, end_ns=3330010),
+                      dict(kind="step", before_tick=343, tick=343, ok=False)):
+            disk["rows"].append(extra)
+            with self.assertRaises(ValueError):
+                analysis.analyze_pair(disk, memory, schedule)
+            disk["rows"].pop()
+        memory["rows"].append(dict(kind="span", phase="session_logic", tick=212,
+                                   start_ns=2120000, end_ns=2120100))
+        with self.assertRaisesRegex(ValueError, "phase shape"):
+            analysis.analyze_pair(disk, memory, schedule)
+
+    def test_shared_submission_gap_does_not_invent_missing_frame(self):
+        bindings = [dict(binding_id=i, identity={"provenance": {"current_tick": t}})
+                    for i, t in enumerate((60, 62, 63), 1)]
+        samples = [dict(new_game_frame=fresh, payload_binding_id=key, queue_present_seq=i, since_start_ms=ms)
+                   for i, (ms, key, fresh) in enumerate(((1, 1, True), (2, 1, False),
+                                                        (9, 2, True), (10, 3, True)), 1)]
+        steps = [dict(tick=t, start_ms=start, duration_ms=1) for t, start in ((61, 2), (62, 6), (64, 11))]
+        report = dict(window_swapchain=dict(gpu_path_evidence=dict(bindings=bindings), samples=samples),
+                      input_replay=dict(worker=dict(steps=steps)))
+        observed = analysis.submission_windows(report)
+        self.assertEqual(observed["61"]["exact_new_submissions"], 0)
+        self.assertIsNone(observed["61"]["first_exact_after_start_ms"])
+        self.assertEqual(observed["62"]["first_exact_after_start_ms"], 3)
+        for key in ("61", "62"):
+            self.assertEqual(observed[key]["longest_intersecting_gap_ms"], 8)
+            self.assertEqual(observed[key]["gap_end_sequence"], 3)
+        self.assertIsNone(observed["64"]["longest_intersecting_gap_ms"])
+        self.assertIsNone(analysis.submission_windows({}))
+        samples[2]["payload_binding_id"] = 0
+        with self.assertRaisesRegex(ValueError, "binding"):
+            analysis.submission_windows(report)
+
     def test_changed_intermediate_bytes_rejected(self):
         disk, schedule = fixture("disk")
         memory, _ = fixture("memory")
