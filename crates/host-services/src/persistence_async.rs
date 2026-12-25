@@ -68,16 +68,11 @@ impl HostService for PersistenceOwner {
                     .into(),
             );
         }
-        let service = self.synchronous.take().unwrap();
         // Reserve before changing modes; on refusal the synchronous owner stays
         // available. The thread itself is created lazily by submit.
-        match BackgroundPersistence::try_new(service) {
-            Ok(background) => self.background = Some(background),
-            Err((service, error)) => {
-                self.synchronous = Some(service);
-                return Err(error);
-            }
-        }
+        let reservation = BufferReservation::workspace()?;
+        let service = self.synchronous.take().unwrap();
+        self.background = Some(BackgroundPersistence::with_workspace(service, reservation));
         Ok(())
     }
     fn set_persistence_tracing(&mut self, enabled: bool) {
@@ -290,13 +285,9 @@ struct BackgroundPersistence {
 impl BackgroundPersistence {
     #[cfg(test)]
     fn new(service: PersistenceService) -> Self {
-        Self::try_new(service).unwrap_or_else(|(_, error)| panic!("{error}"))
+        Self::with_workspace(service, BufferReservation::workspace().unwrap())
     }
-    fn try_new(mut service: PersistenceService) -> Result<Self, (PersistenceService, String)> {
-        let reservation = match BufferReservation::workspace() {
-            Ok(reservation) => reservation,
-            Err(error) => return Err((service, error)),
-        };
+    fn with_workspace(mut service: PersistenceService, reservation: BufferReservation) -> Self {
         service.background_workspace = Some(reservation);
         if let SaveRevision::Bytes(bytes) = &mut service.source {
             bytes.shrink_to_fit();
@@ -311,7 +302,7 @@ impl BackgroundPersistence {
         // The old worker retains the OS lease until its last write completes.
         service.retired = Arc::new(AtomicBool::new(false));
         service.background_access = true;
-        Ok(Self {
+        Self {
             desired_attempt: 0,
             current_invalid: false,
             loaded: !initial.is_empty(),
@@ -350,7 +341,7 @@ impl BackgroundPersistence {
             observed_ticket: 0,
             requests: 0,
             reset_requests: 0,
-        })
+        }
     }
     fn lock(&self) -> std::sync::MutexGuard<'_, Mailbox> {
         self.shared

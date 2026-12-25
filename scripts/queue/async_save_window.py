@@ -154,6 +154,7 @@ def monitor(session, argv, env, folder, record):
     usage.argtypes = [w.HANDLE, c.POINTER(Memory), w.DWORD]
     session.confirm()
     report = folder / "report/native-frame-report.json"
+    require(not report.parent.exists(), "Expected a fresh benchmark directory")
     with (folder / "process.log").open("xb") as log:
         start = time.perf_counter()
         child = subprocess.Popen(argv, cwd=argv[0].parent, env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -163,6 +164,8 @@ def monitor(session, argv, env, folder, record):
             require(owned_process(child), "Unverified Player binary")
             while child.poll() is None:
                 elapsed = 1000 * (time.perf_counter() - start)
+                if not report.parent.exists():
+                    record["before_report_dir_ms"] = elapsed
                 require(elapsed < 120_000, "Player timed out")
                 require(not any(USER.GetAsyncKeyState(k) & 0x8000 for k in range(1, 256)),
                         "Operator input, stopping this test")

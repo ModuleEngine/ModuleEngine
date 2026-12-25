@@ -1,5 +1,7 @@
 """Compare two launch modes of the exact same sealed G1 Player in one queue job."""
 from pathlib import Path
+import ctypes
+import json
 import os
 import shutil
 import sys
@@ -48,14 +50,15 @@ def eligible_window(report, launch):
             and report["focused_frames"] >= sum(61 <= t <= 300 for t in sims)
             and not any(h is False and 61 <= t <= 300 for h, t in zip(hints, sims)),
             "Negative or missing window evidence")
-    # The actor cannot reach tick 61 before launch + 1 s. The report written
-    # after all samples supplies an upper bound on the clock origin.
+    # Report directory creation precedes the window, which precedes the actor.
+    # Advance the conservative lower bound only while the directory is absent.
     last = max(report["window_swapchain"]["samples"][-1]["since_start_ms"],
                report["presentation_samples"][-1]["observed_since_start_ms"])
     latest_origin = launch["report_seen_ms"] - last
     end = report["worker_steps"][299]
     upper = latest_origin + end["start_ms"] + end["duration_ms"]
-    require(samples[0][0] <= 900 and samples[-1][0] >= upper
+    lower = launch.get("before_report_dir_ms", 0.) + report["worker_steps"][60]["start_ms"]
+    require(samples[0][0] <= lower and samples[-1][0] >= upper
             and all(0 < b[0] - a[0] <= 100 for a, b in zip(samples, samples[1:])),
             "Window ownership observations do not bracket the steps")
     return dict(peak_working_set_bytes=max(r[1] for r in samples),
@@ -72,6 +75,7 @@ def trial(out, work, source, session, label, background, tracing):
     env = isolated(work / label)
     env.update(MODULE_ENGINE_BENCHMARK_REPLAY=str(out / "first-seed.json"),
                MODULE_ENGINE_BENCHMARK_FRAMES="2400", MODULE_ENGINE_BENCHMARK_PROFILING="off",
+               MODULE_ENGINE_BENCHMARK_MIN_TICK="315",
                MODULE_ENGINE_BENCHMARK_ARM="automatic",
                MODULE_ENGINE_BENCHMARK_SAVE_TRACE="1" if tracing else "0")
     exe = package / "Player.exe"
@@ -96,11 +100,14 @@ def trial(out, work, source, session, label, background, tracing):
 def main(output):
     root, work, out = job_paths(output, "async-save-series", 14)
     source, package = delivery(root, work)
-    write(out / "first-seed.json", recording())
+    ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    (out / "first-seed.json").write_bytes((json.dumps(recording(), indent=2) + "\n").encode())
+    require(digest(out / "first-seed.json") == TAPE_SHA, "Recording encoded with unexpected bytes")
     plan = list(orders())
     write(out / "inputs.json", dict(package_job=package["job"], commit=package["commit"],
           source=package["source"], player=package["package"]["Player.exe"], orders=plan,
-          tape=TAPE_SHA, ticks=[61, 300], measurement="Application submissions, no OS scanout"))
+          tape=TAPE_SHA, ticks=[61, 300], minimum_replay_tick=315,
+          measurement="Application submissions, no OS scanout"))
     runs = {}
     with WaitingWindow(out, work.name) as session:
         for label, background, tracing in plan:
