@@ -1,4 +1,22 @@
 {
+  "native-garden-focus": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 240,
+    "artifacts": [
+      "native-garden-focus/waiting-window.json",
+      "native-garden-focus/confirmed.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/garden_session.py",
+        "{artifacts}/native-garden-focus"
+      ]
+    ]
+  },
   "native-garden-package": {
     "group": "gpu",
     "render": "offscreen",

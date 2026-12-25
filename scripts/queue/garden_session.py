@@ -184,3 +184,20 @@ class WaitingWindow:
         self.done.set()
         self.thread.join(timeout=3)
         require(not self.thread.is_alive(), "Waiting window failed to close")
+
+
+if __name__ == "__main__":
+    # Single passive window. The caller selects it. No game, input, or capture.
+    import sys
+    work = Path(os.environ["MODULE_ENGINE_QUEUE_WORK"]).resolve(strict=True)
+    out = Path(sys.argv[1]).resolve()
+    root = Path("E:/ModuleEngine-queue")
+    require(work.name.isdecimal() and work == root / "work" / work.name
+            and out == root / "results" / work.name / "artifacts/native-garden-focus",
+            "Expected own queue job")
+    out.mkdir()
+    with WaitingWindow(out, int(work.name)) as session:
+        selected = dict(job=work.name, pid=os.getpid(), hwnd=session.hwnd, title=session.title,
+                        stable_focus=True, gameplay=False, inputs=0, captured=False)
+    with (out / "confirmed.json").open("x", encoding="utf8") as file:
+        json.dump(dict(selected, closed=True), file)
