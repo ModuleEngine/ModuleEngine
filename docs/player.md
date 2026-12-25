@@ -273,6 +273,19 @@ Full world equality, pixel agreement and performance require their own checks.
 
 ## A separate native Rust game
 
+The queue-only `scripts/queue/garden_calibration.py` controls the separate
+original R versus instrumented R* calibration. It uses one passive waiting
+window, R/R* warmups and five alternating RI/IR pairs, at most twelve Player
+windows. The original executable is unchanged. Every run must independently
+pass the existing focus, visibility, tick coverage, replay outcome and tempo
+checks. A failed original run stops the calibration and preserves its reports;
+R* cannot replace it. `summary.json` records completed trials, failure, input
+integrity and the existing Bench verdicts for run p50/p95/p99 producer,
+consumption and UI callback intervals on ticks 61–300. These timestamps do not
+measure OS scanout, complete worker CPU cost, GPU elapsed time or pixel parity.
+Missing or inconclusive timing blocks calibration. Even a successful calibration
+does not automatically accept an R*/candidate comparison or the full game stage.
+
 ### Explicit stand start and tick coverage
 
 The ordinary launch and frame-count benchmark remain unchanged. For a preset

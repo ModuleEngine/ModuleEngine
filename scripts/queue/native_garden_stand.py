@@ -341,7 +341,17 @@ def validate(folder, probe, diagnostic, profile):
     replay = report["input_replay"]
     require(replay["complete_prefix"] and replay["sha256"] == TAPE
             and replay["through_tick"] >= 300, "Insufficient common replay coverage")
-    require(saved_win(read(owned_save(folder / "state"))["data"]), "First Seed not solved")
+    if launch["label"] == "S" and launch["mode"] == "memory":
+        # Only the diagnostic replica can withhold physical publication.
+        # Require the actual serialized victory, immutable input and one-shot
+        # claim. The paired validator compares all eight saves with disk.
+        from garden_save_analysis import load_case, validate as validate_trace
+        replica = load_case(folder)
+        validate_trace(replica["trace"], replica["schedule"])
+        last = next(r for r in reversed(replica["trace"]["rows"]) if r["kind"] == "save_bytes")
+        require(saved_win(json.loads(bytes(last["bytes"]))["data"]), "Missing memory-control victory")
+    else:
+        require(saved_win(read(owned_save(folder / "state"))["data"]), "First Seed not solved")
     from native_garden_live import focus_coverage
     coverage = focus_coverage(report, launch)
     eligible = (coverage["eligible"]
@@ -381,7 +391,8 @@ def validate(folder, probe, diagnostic, profile):
 
 
 def benchmark(label, binaries, root, scratch, quiet, *, probe=False, images=False, profile=False,
-              memory=False):
+              memory=False, save_case=None):
+    require((label == "S") == (save_case is not None), "Unexpected diagnostic execution mode")
     free(root.parent)
     idle()
     root.mkdir()
@@ -400,10 +411,13 @@ def benchmark(label, binaries, root, scratch, quiet, *, probe=False, images=Fals
     if images:
         env["MODULE_ENGINE_BENCH_CAPTURE_TICKS"] = ",".join(map(str, TICKS))
     cmd = [exe, "--benchmark-preset", output, "--state-root", state]
-    if label == "B":
+    if label in ("B", "S"):
         cmd.extend(["--content-root", data])
     run = dict(label=label, argv=list(map(str, cmd)), sha256=digest(exe), profile=inventory(state),
                settings={k: v for k, v in env.items() if k.startswith("MODULE_ENGINE_")}, memory=[])
+    if save_case is not None:
+        require(probe and not (profile or images or memory), "Mixed diagnostic treatments")
+        save_case.bind(root, exe, run, env)
     write(root / "launch.json", run)
     with (root / "process.log").open("xb") as log:
         prior = USER.GetForegroundWindow()
