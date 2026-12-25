@@ -955,6 +955,7 @@ pub struct GameHost {
     pub last_step_ms: f64,
     pub last_render_ms: f64,
     frame_profiling: bool,
+    persistence_tracing: bool,
     uncapped_presentation: bool,
     pub device: String,
     pub root: PathBuf,
@@ -1062,7 +1063,12 @@ impl GameHost {
 
     /// Diagnostic opt-in for replay benchmarks, never player preferences.
     pub fn set_persistence_tracing(&mut self, enabled: bool) {
+        self.persistence_tracing = enabled;
         self.services.set_persistence_tracing(enabled);
+    }
+
+    pub fn persistence_tracing_enabled(&self) -> bool {
+        self.persistence_tracing
     }
 
     pub fn retry_saves(&mut self) {
@@ -1460,6 +1466,7 @@ impl GameHost {
             last_step_ms: 0.,
             last_render_ms: 0.,
             frame_profiling: false,
+            persistence_tracing: false,
             uncapped_presentation: false,
             device,
             root,

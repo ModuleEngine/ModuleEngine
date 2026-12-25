@@ -38,8 +38,6 @@ Cancellation discards publication and retains in-flight resources. Dropping a re
 
 New async sources require separately bound checks and an independent conclusion in the [async report](archive/gpu-async-20261018.md); passing individual current gates does not establish no regression or final acceptance. The [historical GPU report](archive/gpu-presentation-20261018.md) retains Windows source15/Linux source11 results and earlier failures, including the cold gate open at that time. The [18 October continuation](archive/p0-continuation-20261018.md) separately records the later normal cold PASS 40.906/39.9128549 s, Windows22/16 and WSL Linux23/16 and scoped native/package/lifecycle checks for its own sources. These snapshots do not verify the new async implementation or certify hardware Linux, real device loss or physical scanout.
 
-<a id="запуск"></a>
-
 <a id="async-saves"></a>
 
 ## Optional background saves
@@ -77,6 +75,21 @@ only for `--benchmark-preset` with `MODULE_ENGINE_BENCHMARK_REPLAY`. Both synchr
 and background writes expose bounded `save_trace` receipts in service diagnostics.
 Without that opt-in, disk-phase clocks and receipts are disabled. Compare traced
 and untraced runs separately; recording itself is part of the observed cost.
+
+In this same opt-in mode, `worker_service_polls` reports cumulative wall time
+and call count for `poll_services`, including idle checks and completion collection
+between steps. It is separate from `worker_steps` and is **not full worker CPU**.
+`trace.committed_ticks` records cumulative calls and milliseconds up to each
+committed `(epoch, tick)`; at most 4096 entries are retained and `dropped_ticks`
+reports eviction. Final totals also include polling after the last tick, including
+paused close confirmation. Differences between consecutive entries delimit the
+inter-step polling cost; the final remainder must not be assigned to the last
+step. These wall intervals include scheduling waits and exclude other worker
+work and trace publication overhead. No extra polling clocks, counters or history
+are enabled on the ordinary path. The close handshake must complete before
+`GameWorker::shutdown` retires services; a paused game still polls completions.
+
+<a id="запуск"></a>
 
 ## Launch
 

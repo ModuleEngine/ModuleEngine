@@ -166,6 +166,27 @@ software renderers such as WARP or llvmpipe, and unverified matches. Review the
 route's artifacts and conditions before making any physical-GPU, timing,
 scanout or Linux hardware claim.
 
+### Background progress saves
+
+Use the `async-saves` author for these checks. Run them individually from
+the same clean commit and pinned queue release. `async-save-storage` covers
+the storage service alone. `async-save-contracts` also exercises the Host,
+Player and G1. Both run without a window. `async-save-package` exports
+a private Full G1 project, compares the two modes of one sealed Player,
+tests a competing process and reopens progress. Keep the exact package,
+profile seed and report for the next check.
+
+After arranging exclusive desktop time, run `async-save-series` on the same
+machine and revision. Select only its verified waiting window once. The
+check stops on lost focus, unexpected input or insufficient coverage. It
+uses separate quiet profiles and never changes system volume. Its first
+pair must cover the same ticks and publish the same bytes. Five pairs per
+comparison then measure baseline variation, the mode change, tracing cost
+in each mode and the traced mode change. The pilot stays separate. Compare
+like actions by tick and examine the individual reports in the job's
+`artifacts/async-save-series` directory. Frame submissions cannot establish
+display latency. These checks do not grant automatic acceptance.
+
 ## Configure and operate the stand
 
 The owner sets up the dedicated queue once on the verification PC. Install

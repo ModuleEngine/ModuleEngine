@@ -156,7 +156,15 @@ impl Write for Snapshot {
         Ok(())
     }
 }
+#[cfg(test)]
 fn snapshot(config: &PersistenceConfig, data: &Value) -> Result<Arc<Snapshot>, String> {
+    snapshot_observed(config, data, None)
+}
+fn snapshot_observed(
+    config: &PersistenceConfig,
+    data: &Value,
+    measured: Option<&mut f64>,
+) -> Result<Arc<Snapshot>, String> {
     SNAPSHOT_MEMORY
         .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
             used.checked_add(MAX_SAVE_BYTES as u64)
@@ -182,7 +190,12 @@ fn snapshot(config: &PersistenceConfig, data: &Value) -> Result<Arc<Snapshot>, S
         version: config.version,
         data,
     };
-    serde_json::to_writer_pretty(&mut result, &envelope).map_err(|error| error.to_string())?;
+    let started = measured.as_ref().map(|_| Instant::now());
+    let serialized = serde_json::to_writer_pretty(&mut result, &envelope);
+    if let Some(measured) = measured {
+        *measured += elapsed_ms(started);
+    }
+    serialized.map_err(|error| error.to_string())?;
     Ok(Arc::new(result))
 }
 
@@ -250,6 +263,7 @@ struct Shared {
     wake: Condvar,
 }
 struct BackgroundPersistence {
+    desired_attempt: u64,
     current_invalid: bool,
     loaded: bool,
     tracing: bool,
@@ -298,6 +312,7 @@ impl BackgroundPersistence {
         service.retired = Arc::new(AtomicBool::new(false));
         service.background_access = true;
         Ok(Self {
+            desired_attempt: 0,
             current_invalid: false,
             loaded: !initial.is_empty(),
             tracing: service.tracing,
@@ -428,7 +443,13 @@ impl BackgroundPersistence {
                 session: self.session,
                 ticket,
                 revision: operation.revision,
-                serialize_ms: operation.serialize_ms.unwrap_or(0.),
+                serialize_ms: if retry {
+                    0.
+                } else {
+                    operation.serialize_ms.unwrap_or(0.)
+                },
+                retry,
+                attempt: self.desired_attempt + 1,
                 ..SaveTiming::default()
             });
             if let Some(trace) = &mut trace {
@@ -437,6 +458,7 @@ impl BackgroundPersistence {
                     capture_trace_bytes(trace, &snapshot.bytes, self.trace_count < 8);
                 }
                 trace.submit_ms = elapsed_ms(started);
+                trace.accepted_at = Some(Instant::now());
             }
             mailbox.accepted_snapshots += operation.snapshots();
             mailbox.queue.push_back(Request {
@@ -447,6 +469,7 @@ impl BackgroundPersistence {
             ticket
         };
         self.latest_ticket = Some(ticket);
+        self.desired_attempt += 1;
         self.trace_count += u64::from(self.tracing);
         self.desired_accepted = true;
         self.shared.wake.notify_one();
@@ -524,7 +547,7 @@ impl HostService for BackgroundPersistence {
         if !self.enabled || self.retired.load(Ordering::Acquire) {
             return Ok(());
         }
-        let started = self.tracing.then(Instant::now);
+        let mut serialize_ms = 0.;
         let mut effects = Vec::new();
         let mut snapshots = 0;
         for event in events {
@@ -552,7 +575,11 @@ impl HostService for BackgroundPersistence {
                 if snapshots > 2 {
                     return Err(self.reject_current("snapshot","Persistence batch exceeds two snapshots; no part of this batch was accepted".into()));
                 }
-                let snapshot = match snapshot(&self.config, value) {
+                let snapshot = match snapshot_observed(
+                    &self.config,
+                    value,
+                    self.tracing.then_some(&mut serialize_ms),
+                ) {
                     Ok(snapshot) => snapshot,
                     Err(error) => return Err(self.reject_current("snapshot", error)),
                 };
@@ -596,11 +623,12 @@ impl HostService for BackgroundPersistence {
             return Err(self.reject_current("snapshot","Persistence pending batch exceeds its effect/snapshot limit; prepare a valid current snapshot".into()));
         }
         self.desired = Some(Operation {
-            serialize_ms: self.tracing.then(|| elapsed_ms(started)),
+            serialize_ms: self.tracing.then_some(serialize_ms),
             revision: self.desired_revision,
             effects,
             submitted: Instant::now(),
         });
+        self.desired_attempt = 0;
         self.current_invalid = false;
         self.desired_accepted = false;
         self.submit(false)
@@ -765,6 +793,9 @@ fn worker(writer: &mut PersistenceService, shared: &Shared) {
                 Ok(false) => "already_published",
                 Err(_) => "failed",
             };
+            if result.is_err() {
+                trace.accepted_to_publication_ms = None;
+            }
             push_trace(&mut mailbox.trace, trace);
         }
         mailbox.results.push_back(Completion {
@@ -821,6 +852,9 @@ fn publish_prepared(
     }
     if matches!(&observed, SaveRevision::Bytes(current) if current == bytes) {
         writer.clear_error();
+        if let Some(trace) = &mut trace {
+            record_publication(trace);
+        }
         return Ok(false);
     }
     // Release the bounded read buffer before allocating the new owned revision.
@@ -845,7 +879,7 @@ fn publish_prepared(
     writer.clear_error();
     Ok(true)
 }
-fn observe_background_source(path: &Path) -> Result<SaveRevision, ReadError> {
+pub(super) fn observe_background_source(path: &Path) -> Result<SaveRevision, ReadError> {
     let mut file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -929,6 +963,7 @@ mod tests {
     fn bounded_queue_keeps_accepted_order_and_undo_requires_current_confirmation() {
         let _serial = serial();
         let (root, mut service) = fixture("async-queue");
+        service.set_persistence_tracing(true);
         let lease = service.writer.as_ref().unwrap()._lease.clone();
         let guard = lease.publication.lock().unwrap();
         service
@@ -968,6 +1003,13 @@ mod tests {
         assert_eq!(
             service.effect_result(service.session + 1, 3)["status"],
             json!("unknown")
+        );
+        let trace = service.diagnostics()["save_trace"][2].clone();
+        assert_eq!(trace["retry"], json!(true));
+        assert_eq!(
+            trace["attempt"],
+            json!(1),
+            "busy submission was never accepted"
         );
     }
     #[test]
@@ -1441,5 +1483,86 @@ mod tests {
         service.consume(&[save(json!({"current":4}))]).unwrap();
         drain(&mut service);
         assert!(!service.has_unsaved_effects());
+    }
+    #[test]
+    fn publication_latency_is_separate_from_observation_and_explicit_retry_attempt() {
+        let _serial = serial();
+        let (_root, mut service) = fixture("async-publication-latency");
+        service.set_persistence_tracing(true);
+        let lease = service.writer.as_ref().unwrap()._lease.clone();
+        let guard = lease.publication.lock().unwrap();
+        service.consume(&[save(json!({"first":1}))]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        drop(guard);
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while {
+            let mailbox = service.lock();
+            mailbox.running.is_some() || !mailbox.queue.is_empty()
+        } {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        service.poll().unwrap();
+        let first = service.diagnostics()["save_trace"][0].clone();
+        assert!(first["accepted_to_publication_ms"].as_f64().unwrap() >= 5.);
+        assert!(first["completion_age_ms"].as_f64().unwrap() >= 5.);
+        assert_eq!(first["retry"], json!(false));
+        assert_eq!(first["attempt"], json!(1));
+        // A failure is not a successful publication latency, and retry reuses
+        // prepared bytes without claiming serialization ran a second time.
+        let source = service.writer.as_ref();
+        assert!(source.is_none());
+        let saved_path = lease.path.clone();
+        let original = fs::read(&saved_path).unwrap();
+        fs::write(&saved_path, b"broken").unwrap();
+        service.consume(&[save(json!({"second":2}))]).unwrap();
+        drain(&mut service);
+        let failed = service.diagnostics()["save_trace"][1].clone();
+        assert!(failed["accepted_to_publication_ms"].is_null());
+        assert_eq!(failed["attempt"], json!(1));
+        fs::write(&saved_path, original).unwrap();
+        service.retry_pending().unwrap();
+        drain(&mut service);
+        let retry = service.diagnostics()["save_trace"][2].clone();
+        assert!(retry["accepted_to_publication_ms"].as_f64().is_some());
+        assert_eq!(retry["retry"], json!(true));
+        assert_eq!(retry["attempt"], json!(2));
+        assert_eq!(retry["serialize_ms"], json!(0.));
+    }
+    #[test]
+    fn synchronous_publication_latency_marks_inline_publication_and_identical_return() {
+        let _serial = serial();
+        let root = super::super::tests::root("sync-publication-latency");
+        let mut service = PersistenceService::new(
+            &root,
+            super::super::tests::config("sync-latency"),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        service.set_persistence_tracing(true);
+        service.write(&json!({"first":1})).unwrap();
+        service.write(&json!({"first":1})).unwrap();
+        let diagnostics = service.diagnostics();
+        let trace = &diagnostics["save_trace"];
+        assert_eq!(trace[0]["outcome"], json!("published"));
+        assert_eq!(trace[1]["outcome"], json!("already_published"));
+        for index in 0..2 {
+            assert!(
+                trace[index]["accepted_to_publication_ms"]
+                    .as_f64()
+                    .is_some()
+            );
+            assert_eq!(trace[index]["attempt"], json!(1));
+            assert_eq!(trace[index]["retry"], json!(false));
+            assert_eq!(trace[index]["completion_age_ms"], json!(0.));
+        }
+        let error = service
+            .write_with(&json!({"failed":2}), |_, _| {
+                Err(std::io::Error::other("injected"))
+            })
+            .unwrap_err();
+        assert!(error.contains("injected"));
+        assert!(service.diagnostics()["save_trace"][2]["accepted_to_publication_ms"].is_null());
     }
 }

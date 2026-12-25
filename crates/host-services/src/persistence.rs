@@ -38,11 +38,21 @@ struct SaveTiming {
     close_ms: f64,
     rename_ms: f64,
     completion_age_ms: f64,
+    accepted_to_publication_ms: Option<f64>,
+    retry: bool,
+    attempt: u64,
+    #[serde(skip)]
+    accepted_at: Option<Instant>,
     bytes_hex: Option<String>,
     bytes_complete: bool,
 }
 fn elapsed_ms(started: Option<Instant>) -> f64 {
     started.map_or(0., |started| started.elapsed().as_secs_f64() * 1000.)
+}
+fn record_publication(trace: &mut SaveTiming) {
+    trace.accepted_to_publication_ms = trace
+        .accepted_at
+        .map(|started| started.elapsed().as_secs_f64() * 1000.);
 }
 fn capture_trace_bytes(trace: &mut SaveTiming, bytes: &[u8], capture: bool) {
     trace.snapshot_bytes = bytes.len();
@@ -249,6 +259,7 @@ impl PersistenceService {
     ) -> Result<(), String> {
         let mut trace = self.tracing.then(|| SaveTiming {
             mode: "sync",
+            attempt: 1,
             ticket: self.trace_count + 1,
             revision: self.requests,
             ..SaveTiming::default()
@@ -302,6 +313,8 @@ impl PersistenceService {
                 if let SaveRevision::Bytes(bytes) = &self.source {
                     capture_trace_bytes(&mut trace, bytes, self.trace_count < 8);
                 }
+                trace.accepted_at = Some(Instant::now());
+                record_publication(&mut trace);
                 self.trace_count += 1;
                 push_trace(&mut self.trace, trace);
             }
@@ -312,7 +325,6 @@ impl PersistenceService {
         }
         drop(observed);
         let result = (|| {
-            let started = trace.as_ref().map(|_| Instant::now());
             let envelope = Envelope {
                 format_version: FORMAT_VERSION,
                 namespace: self.config.namespace.clone(),
@@ -320,6 +332,7 @@ impl PersistenceService {
                 version: self.config.version,
                 data: data.clone(),
             };
+            let started = trace.as_ref().map(|_| Instant::now());
             let bytes = serde_json::to_vec_pretty(&envelope).map_err(|error| error.to_string())?;
             if bytes.len() > MAX_SAVE_BYTES {
                 return Err(format!("Persistence save exceeds {MAX_SAVE_BYTES} bytes"));
@@ -327,6 +340,7 @@ impl PersistenceService {
             if let Some(trace) = &mut trace {
                 trace.serialize_ms = elapsed_ms(started);
                 capture_trace_bytes(trace, &bytes, self.trace_count < 8);
+                trace.accepted_at = Some(Instant::now());
             }
             if publish_atomic_observed(&self.path, &bytes, &self.retired, publish, trace.as_mut())?
             {
@@ -389,8 +403,12 @@ impl PersistenceService {
         if self.retired.load(Ordering::Acquire) {
             return Ok(());
         }
-        let observed =
-            observe_save(&self.path).map_err(|error| self.latch("reset", error.message))?;
+        let observed = if self.background_access {
+            background::observe_background_source(&self.path)
+        } else {
+            observe_save(&self.path)
+        }
+        .map_err(|error| self.latch("reset", error.message))?;
         self.require_source(&observed)?;
         match quarantine_existing(&self.path, &self.retired, quarantine) {
             Ok(QuarantineResult::Retired) => Ok(()),
@@ -810,6 +828,9 @@ fn publish_atomic_observed(
         let published = publish(&temporary, path);
         if let Some(trace) = &mut trace {
             trace.rename_ms += elapsed_ms(started);
+            if published.is_ok() {
+                record_publication(trace);
+            }
         }
         published.map_err(|error| {
             format!("Cannot publish persistence save: {error}; previous save preserved")
