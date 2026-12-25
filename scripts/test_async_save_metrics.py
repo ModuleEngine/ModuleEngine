@@ -12,6 +12,34 @@ spec.loader.exec_module(metrics)
 
 
 class SaveSeries(unittest.TestCase):
+    def test_service_polls_distinguish_the_final_drain_and_missing_ticks(self):
+        ticks = [dict(tick=i, epoch=1, cumulative_calls=2*i, cumulative_ms=i/4)
+                 for i in range(1, 302)]
+        row = dict(final_game_tick=301, is_full_worker_cpu=False,
+                   trace=dict(dropped_ticks=0, calls=606, elapsed_ms=77, committed_ticks=ticks))
+        report = dict(worker_service_polls=row)
+        result = metrics.service_polls(report, True)
+        self.assertEqual((result["measured_ms"], result["calls"]), (60., 480))
+        self.assertEqual((result["final_tail_ms"], result["final_tail_calls"]), (1.75, 4))
+        with self.assertRaises(ValueError):
+            metrics.service_polls(report, False)
+        ticks[9]["tick"] += 1
+        with self.assertRaises(ValueError):
+            metrics.service_polls(report, True)
+
+    def test_opposite_move_and_restart_costs_do_not_cancel(self):
+        runs = {}
+        for label, background, trace in metrics.orders():
+            shift = 1 if label.startswith("ab-") and background else 0
+            saves = {tick: dict(step_ms=3 + (shift if i % 2 else -shift), longest_overlap_ms=1)
+                     for i, tick in enumerate(metrics.TICKS)}
+            runs[label] = dict(saves=saves, phases=[dict(serialize_ms=.1, accepted_to_publication_ms=12)]*8)
+        pairs = metrics.event_pairs(runs, lambda *args: {})
+        self.assertEqual(pairs[61]["ab"]["step_ms"]["paired_change_ms"], [-1]*5)
+        self.assertEqual(pairs[91]["ab"]["step_ms"]["paired_change_ms"], [1]*5)
+        self.assertTrue(pairs[61]["ab"]["step_ms"]["outside_control"])
+        self.assertFalse(pairs[91]["ab"]["step_ms"]["outside_control"])
+
     def test_plan_and_stimulus_are_fixed(self):
         data = metrics.recording()
         digest = hashlib.sha256((json.dumps(data, indent=2) + "\n").encode()).hexdigest()

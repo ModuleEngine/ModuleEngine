@@ -2049,6 +2049,14 @@ impl NativeBenchmark {
                 track.timing_report(self.started, snapshot.map_or(0, |s| s.state.tick));
             valid
         });
+        if let Some(trace) = snapshot.and_then(|snapshot| snapshot.service_poll_trace.as_ref()) {
+            report["worker_service_polls"] = serde_json::json!({
+                "scope":"poll_services_wall_time_including_idle_checks",
+                "is_full_worker_cpu":false,
+                "final_game_tick":snapshot.map(|snapshot|snapshot.state.tick),
+                "trace":trace,
+            });
+        }
         let measurement_valid = report["measurement_valid"] == true
             && (!self.uncapped || preset_output_valid)
             && replay_valid;

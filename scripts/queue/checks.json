@@ -51,6 +51,7 @@
         "--lib",
         "save_close_",
         "--",
+        "service_poll_trace_",
         "--test-threads=1"
       ],
       [

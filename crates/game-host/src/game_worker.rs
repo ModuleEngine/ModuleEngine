@@ -26,6 +26,41 @@ use std::{
 const COMMAND_CAPACITY: usize = 32;
 const EDGE_CAPACITY: usize = 128;
 const REPLY_CAPACITY: usize = 64;
+const SERVICE_POLL_TICK_LIMIT: usize = 4096;
+
+/// Opt-in wall time around poll_services, separate from committed step_budget.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct ServicePollTrace {
+    pub calls: u64,
+    pub elapsed_ms: f64,
+    pub committed_ticks: VecDeque<ServicePollTick>,
+    pub dropped_ticks: u64,
+}
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct ServicePollTick {
+    pub epoch: u64,
+    pub tick: u64,
+    pub cumulative_calls: u64,
+    pub cumulative_ms: f64,
+}
+impl ServicePollTrace {
+    fn record(&mut self, elapsed: Duration) {
+        self.calls = self.calls.saturating_add(1);
+        self.elapsed_ms += elapsed.as_secs_f64() * 1000.;
+    }
+    fn committed(&mut self, epoch: u64, tick: u64) {
+        if self.committed_ticks.len() == SERVICE_POLL_TICK_LIMIT {
+            self.committed_ticks.pop_front();
+            self.dropped_ticks += 1;
+        }
+        self.committed_ticks.push_back(ServicePollTick {
+            epoch,
+            tick,
+            cumulative_calls: self.calls,
+            cumulative_ms: self.elapsed_ms,
+        });
+    }
+}
 const FIXED_DT: f64 = 1. / 60.;
 const PRESENTATION_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 120);
 const STOPPED_PRESENTATION_INTERVAL: Duration = Duration::from_millis(250);
@@ -339,6 +374,7 @@ pub struct GameSnapshot {
     pub presentation_ids: Vec<String>,
     pub game_diagnostics: Value,
     pub service_diagnostics: Value,
+    pub service_poll_trace: Option<ServicePollTrace>,
     pub closing_for_save: bool,
     pub save_close_request: Option<u64>,
     pub services_pending: bool,
@@ -642,6 +678,7 @@ struct DocumentRequest {
 }
 struct Actor {
     host: GameHost,
+    service_poll_trace: Option<ServicePollTrace>,
     replay: Option<Arc<dyn FixedInputReplay>>,
     presentation_target: Option<Arc<dyn module_engine_core::PresentationTarget>>,
     actor_id: u64,
@@ -694,8 +731,12 @@ impl Actor {
         repaint: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Self {
         let deadline_wait = DeadlineWait::new(shared.wake.clone());
+        let service_poll_trace = host
+            .persistence_tracing_enabled()
+            .then(ServicePollTrace::default);
         Self {
             host,
+            service_poll_trace,
             replay: None,
             presentation_target: None,
             actor_id,
@@ -769,7 +810,7 @@ impl Actor {
             if self.save_close_previous_playing.is_none() {
                 changed |= self.process_restart_edge();
             }
-            changed |= self.host.poll_services();
+            changed |= self.poll_services();
             if self.shared.shutdown.load(Ordering::Acquire) {
                 return;
             }
@@ -831,6 +872,9 @@ impl Actor {
                         step_ended,
                     );
                     let committed = after_tick > before_tick;
+                    if committed && let Some(trace) = &mut self.service_poll_trace {
+                        trace.committed(self.epoch, after_tick);
+                    }
                     if committed && let Some(replay) = &self.replay {
                         replay.step_finished(after_tick, now, step_ended);
                         replay.committed(self.host.session.state(), self.host.session.events());
@@ -898,6 +942,17 @@ impl Actor {
             } else {
                 self.wait_for_work(wait);
             }
+        }
+    }
+
+    fn poll_services(&mut self) -> bool {
+        if let Some(trace) = &mut self.service_poll_trace {
+            let started = Instant::now();
+            let changed = self.host.poll_services();
+            trace.record(started.elapsed());
+            changed
+        } else {
+            self.host.poll_services()
         }
     }
 
@@ -1706,6 +1761,7 @@ impl Actor {
             cancelled_input_ack: self.cancelled_input_ack,
             activity: self.host.activities(),
             service_diagnostics: self.host.services.diagnostics(),
+            service_poll_trace: self.service_poll_trace.clone(),
             closing_for_save: self.save_close_previous_playing.is_some(),
             save_close_request: self.save_close_request,
             services_pending: self.host.services.has_pending_effects(),
@@ -1725,6 +1781,30 @@ impl Actor {
 mod tests {
     use super::*;
     use crate::neutral_tests::Fixture;
+
+    #[test]
+    fn service_poll_trace_separates_tick_totals_and_completion_without_a_tick() {
+        let fixture = Fixture::new(false);
+        let mut actor = actor(&fixture);
+        assert!(actor.service_poll_trace.is_none());
+        actor.poll_services();
+        assert!(actor.service_poll_trace.is_none());
+        let mut trace = ServicePollTrace::default();
+        trace.record(Duration::from_micros(250));
+        trace.committed(3, 61);
+        trace.record(Duration::from_micros(500)); // Paused completion, no new tick.
+        assert_eq!(trace.calls, 2);
+        assert_eq!(trace.elapsed_ms, 0.75);
+        assert_eq!(trace.committed_ticks[0].cumulative_calls, 1);
+        assert_eq!(trace.committed_ticks[0].cumulative_ms, 0.25);
+        assert_eq!(trace.committed_ticks[0].epoch, 3);
+        assert_eq!(trace.committed_ticks[0].tick, 61);
+        for tick in 62..=62 + SERVICE_POLL_TICK_LIMIT as u64 {
+            trace.committed(3, tick);
+        }
+        assert_eq!(trace.committed_ticks.len(), SERVICE_POLL_TICK_LIMIT);
+        assert_eq!(trace.dropped_ticks, 2);
+    }
 
     #[test]
     fn save_close_pauses_mutations_and_requires_its_own_acknowledgement() {

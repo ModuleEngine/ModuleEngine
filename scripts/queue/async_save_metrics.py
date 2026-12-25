@@ -63,7 +63,13 @@ def saved(status, background, trace, final_sha):
     require(len(rows) == len(TICKS), "Missing save records")
     hashes = []
     for i, row in enumerate(rows, 1):
+        duration = row["accepted_to_publication_ms"]
+        require(duration is not None and math.isfinite(duration) and duration >= 0
+                and row["attempt"] == 1 and not row["retry"]
+                and math.isfinite(row["serialize_ms"]) and row["serialize_ms"] >= 0,
+                "Missing first-attempt save measurements")
         require(row["ticket"] == i and row["revision"] == i and row["bytes_complete"]
+                and row["snapshot_count"] == 1
                 and row["outcome"] == "published", "Missing or stale recorded publication")
         data = bytes.fromhex(row["bytes_hex"])
         require(len(data) == row["snapshot_bytes"] and json.loads(data)["format_version"] == 1,
@@ -80,6 +86,32 @@ def frame_gaps(samples, start, end):
     inside = [t for t in times if start <= t <= end]
     require(len(inside) >= 2, "No fresh frame intervals")
     return times, stats([b-a for a, b in zip(inside, inside[1:])])
+
+
+def service_polls(report, trace):
+    """Elapsed inside poll_services only. No addition to the step_budget interval."""
+    if not trace:
+        require("worker_service_polls" not in report, "Unexpected service observer")
+        return None
+    measure = report["worker_service_polls"]
+    data = measure["trace"]
+    rows = data["committed_ticks"]
+    require(measure["is_full_worker_cpu"] is False and data["dropped_ticks"] == 0
+            and len(rows) >= 300 and measure["final_game_tick"] == len(rows)
+            and len({r["epoch"] for r in rows}) == 1, "Missing poll coverage or changed epoch")
+    calls, elapsed = 0, 0.0
+    costs = []
+    for i, row in enumerate(rows, 1):
+        n, ms = row["cumulative_calls"], row["cumulative_ms"]
+        require(row["tick"] == i and n > calls and math.isfinite(ms) and ms >= elapsed,
+                "Non-monotonic service report")
+        costs.append(ms - elapsed)
+        calls, elapsed = n, ms
+    require(math.isfinite(data["elapsed_ms"]) and data["elapsed_ms"] >= elapsed
+            and data["calls"] >= calls, "Invalid final poll counters")
+    return dict(measured_ms=sum(costs[60:300]), by_step=stats(costs[60:300]),
+                calls=rows[299]["cumulative_calls"] - rows[59]["cumulative_calls"],
+                final_tail_ms=data["elapsed_ms"] - elapsed, final_tail_calls=data["calls"] - calls)
 
 
 def analyze(report, background, trace, final_sha):
@@ -129,7 +161,7 @@ def analyze(report, background, trace, final_sha):
                                  observed_completions=ticks.count(s["tick"]))
     return dict(background=background, trace=trace, first_300=events, saved=hashes, final=final_sha,
                 game_seconds_per_wall_second=progress["game_seconds_per_wall_second"],
-                new_frames=intervals, saves=groups,
+                new_frames=intervals, saves=groups, poll_services=service_polls(report, trace),
                 step=stats([r["duration_ms"] for r in steps]),
                 save_step=stats([r["step_ms"] for r in groups.values()]),
                 other_step=stats([r["duration_ms"] for r in steps if r["tick"] not in TICKS]),
@@ -143,6 +175,38 @@ def same_input(reference, run):
     if run["trace"]:
         require(run["saved"] == reference["saved"] and len(run["saved"]) == 8,
                 "Different serialization at a matched tick")
+
+
+def event_pairs(trials, judge_metric):
+    """Keep a Play, each restart, and each move separate even when all write one slot."""
+    results = {}
+    for index, tick in enumerate(TICKS):
+        pairs = results[tick] = {}
+        for group in ("aa", "ab", "observe-a", "observe-b", "traced"):
+            a = [trials[f"{group}-{i}-left"] for i in range(5)]
+            b = [trials[f"{group}-{i}-right"] for i in range(5)]
+            values = {}
+            for key in ("step_ms", "longest_overlap_ms"):
+                x = [r["saves"][tick][key] for r in a]
+                y = [r["saves"][tick][key] for r in b]
+                require(all(v is not None for v in x+y), "Unbracketed step")
+                delta = [right-left for left, right in zip(x, y)]
+                values[key] = dict(judge_metric("time", x, y, True),
+                                   paired_change_ms=delta, median_change_ms=median(delta))
+            if group == "traced":
+                for key in ("serialize_ms", "accepted_to_publication_ms"):
+                    x = [r["phases"][index][key] for r in a]
+                    y = [r["phases"][index][key] for r in b]
+                    values[key] = dict(sync_ms=x, background_ms=y,
+                                       paired_change_ms=[right-left for left, right in zip(x, y)])
+            pairs[group] = values
+        for key in ("step_ms", "longest_overlap_ms"):
+            noise = max(abs(d) for group in ("aa", "observe-a", "observe-b")
+                        for d in pairs[group][key]["paired_change_ms"])
+            pairs["ab"][key]["largest_control_ms"] = noise
+            pairs["ab"][key]["outside_control"] = all(
+                d < -noise for d in pairs["ab"][key]["paired_change_ms"])
+    return results
 
 
 def compare(trials, judge_metric):
@@ -161,4 +225,5 @@ def compare(trials, judge_metric):
                     paired_change_ms=diff, spread_ms=[max(a)-min(a), max(b)-min(b)],
                     resolution_ms=max(map(abs, diff)) if group == "aa" else
                     result["aa"][key+"_"+pct]["resolution_ms"])
+    result["by_tick"] = event_pairs(trials, judge_metric)
     return result
