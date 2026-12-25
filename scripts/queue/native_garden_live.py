@@ -281,6 +281,24 @@ def live_frame_matches(image, size, menu):
     return not primary and not secondary and not accent
 
 
+def primary_click(post, size):
+    """One addressed click, with a fresh in-button position at each edge."""
+    width, height = size
+    scale = min(width / 1280., height / 720.)
+    x = round((width - 1280*scale)/2 + 219*scale)
+    y = round((height - 720*scale)/2 + 424*scale)
+    require(1 <= x < width and 0 <= y < height, "Menu target outside client")
+    point = (y << 16) | x
+    # winit suppresses duplicate moves. egui-winit uses the last pointer
+    # position for buttons and clears it on CursorLeft. Never warp the cursor.
+    # Use adjacent client pixels inside Play/Continue. Each post rechecks
+    # foreground, visibility, input contention and ownership independently.
+    post(0x200, 0, point-1)
+    post(0x201, 1, point-1)
+    post(0x200, 1, point)
+    post(0x202, 0, point)
+
+
 def run_live(label, exe, content, root, env, *, before_launch):
     require(os.name == "nt" and label in ("A", "B", "R"), "Windows A/B/R only")
     exe, content, root = map(Path, (exe, content, root))
@@ -364,12 +382,11 @@ def run_live(label, exe, content, root, env, *, before_launch):
     def post(message, first=0, second=0):
         guard(); require(user.PostMessageW(hwnd, message, first, second), "owned PostMessage failed")
         event("posted",message=message,first=first,second=second,pid=process.pid,hwnd=int(hwnd))
-    def click(x, y):
-        width,height=owner(); scale=min(width/1280.,height/720.)
-        px=round((width-1280*scale)/2+x*scale);py=round((height-720*scale)/2+y*scale)
-        point=(py << 16) | (px & 0xffff)
-        event("click", canvas=[x,y], client=[px,py], pid=process.pid, hwnd=int(hwnd))
-        post(0x200,0,point);pause(.20);post(0x201,1,point);pause(.10);post(0x202,0,point);pause(.25)
+    def click(menu_size):
+        require(owner() == menu_size, "Window changed since menu verification")
+        event("click", canvas=[219,424], pid=process.pid, hwnd=int(hwnd))
+        primary_click(post, menu_size)
+        pause(.25)
     def key(vk):
         scan=user.MapVirtualKeyW(vk,0);bits=1 | (scan << 16) | (1 << 24)
         event("key", virtual_key=vk, pid=process.pid, hwnd=int(hwnd))
@@ -398,7 +415,7 @@ def run_live(label, exe, content, root, env, *, before_launch):
                     event("capture", file=name, sha256=digest(root/name), pid=process.pid,
                           hwnd=int(hwnd), client=list(geometry), image=list(last.size),
                           attempts=attempts, matched_menu=menu)
-                    return
+                    return geometry
             pause(.20)
         if last is not None:
             last.save(root / ("rejected-" + name))
@@ -476,12 +493,13 @@ def run_live(label, exe, content, root, env, *, before_launch):
             audio.close()
     try:
         observe_wavs()
-        launch(1);capture("menu.png", menu=True)
+        launch(1);menu_size=capture("menu.png", menu=True)
         path=save()
         require(path is None or json.loads(path.read_bytes())["data"]["campaign"]["best"].get("level01") is None,"fresh profile already won")
-        click(219,424)  # G1 Canvas menu Play, no Enter binding exists.
+        click(menu_size)
+        capture("before-move.png")
         path,before=wait_save(lambda v:"campaign" in v.get("data",{}))
-        (root/"before-save.json").write_bytes(path.read_bytes());capture("before-move.png")
+        (root/"before-save.json").write_bytes(path.read_bytes())
         key(0x26)  # Native G1 ArrowUp -> g1.north, First Seed solves in one move.
         path,won=wait_save(lambda v:v["data"]["campaign"]["best"].get("level01")==1)
         accepted=path.read_bytes();(root/"won-save.json").write_bytes(accepted)
@@ -489,9 +507,9 @@ def run_live(label, exe, content, root, env, *, before_launch):
         pause(.5);capture("victory.png");close()
         require(path.read_bytes()==accepted,"normal exit changed accepted progress")
         hwnd=None;audio=None
-        launch(2);capture("reopened-menu.png", menu=True)
+        launch(2);menu_size=capture("reopened-menu.png", menu=True)
         require(path.read_bytes()==accepted,"reopen rewrote accepted save")
-        click(219,424);pause(.4);capture("reopened-game.png")
+        click(menu_size);pause(.4);capture("reopened-game.png")
         require(json.loads(path.read_bytes())["data"]["campaign"]["best"].get("level01")==1,"reopen lost win")
         close();require(path.read_bytes()==accepted,"reopen/close changed saved bytes")
         sound=any(s["peak"]>0 and not s["muted"] for a in report.get("audio",[]) for s in a["samples"]) and any(row["non_silent"] for row in report["wav_inputs"])
