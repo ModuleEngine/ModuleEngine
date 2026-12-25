@@ -51,6 +51,9 @@ def same_package(old, head):
     pins = ".module-engine-package.json"
     observed = {"scripts/queue/native_garden_stand.py", "scripts/queue/native_garden_live.py",
                 "scripts/queue/garden_calibration.py", "scripts/test_garden_calibration.py",
+                # Disposable diagnostic template only. The save-build
+                # prerequisite still requires the exact execution commit.
+                "scripts/queue/garden_save_probe/probe.rs",
                 "scripts/test_bench.py", "docs/local-queue.md", "docs/ru/local-queue.md"}
     changed = set(git("diff", "--no-renames", "--name-only", old, head, "--").splitlines())
     if changed - observed - {pins}:
