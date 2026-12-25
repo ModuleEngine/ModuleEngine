@@ -17,6 +17,59 @@
       ]
     ]
   },
+  "native-garden-reference": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 2100,
+    "artifacts": [
+      "native-garden-reference/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/garden_calibration.py",
+        "{artifacts}/native-garden-reference"
+      ]
+    ]
+  },
+  "native-garden-save-build": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 1800,
+    "artifacts": [
+      "native-garden-save-build/NativeGarden.exe",
+      "native-garden-save-build/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/garden_save_build.py",
+        "{artifacts}/native-garden-save-build"
+      ]
+    ]
+  },
+  "native-garden-save": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 3900,
+    "artifacts": [
+      "native-garden-save/summary.json",
+      "native-garden-save/analysis.json",
+      "native-garden-save/pilot.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/garden_save_run.py",
+        "{artifacts}/native-garden-save"
+      ]
+    ]
+  },
   "native-garden-package": {
     "group": "gpu",
     "render": "offscreen",
