@@ -228,8 +228,22 @@ pub fn build_package_host_with_state_root(
     services_enabled: bool,
     state_root: Option<&Path>,
 ) -> Result<GameHost, String> {
+    build_checked_package_host(root, headless, services_enabled, state_root, |_| Ok(()))
+}
+
+/// Let a standalone game restrict the packages it runs. The callback sees the
+/// validated document that will move into GameHost. It can only reject it.
+/// No runtime, service or renderer is started before this additional check.
+pub fn build_checked_package_host(
+    root: &Path,
+    headless: bool,
+    services_enabled: bool,
+    state_root: Option<&Path>,
+    accept: impl FnOnce(&GraphDocument) -> Result<(), String>,
+) -> Result<GameHost, String> {
     let root = root.canonicalize().map_err(|error| error.to_string())?;
     let document = validate_package(&root)?;
+    accept(&document)?;
     let composition = crate::composition_at(&root)?;
     let render = if headless {
         let world = if let Ok(route) = composition.modules.render_route(&document) {
@@ -461,6 +475,30 @@ mod tests {
             );
             fs::remove_dir_all(root).unwrap();
         }
+    }
+
+    #[test]
+    fn game_policy_runs_after_validation_and_before_render_or_services() {
+        let fixture = Fixture::new();
+        let state = fixture.root.with_extension("private-state");
+        let project = fixture.root.join("project.json");
+        let original = fs::read(&project).unwrap();
+        // A world without a renderer would fail render routing if reached.
+        let result = build_checked_package_host(&fixture.root, false, true, Some(&state), |doc| {
+            assert_eq!(doc, &fixture.document);
+            Err("wrong game".into())
+        });
+        assert_eq!(result.err().as_deref(), Some("wrong game"));
+        assert!(!state.exists());
+        assert_eq!(fs::read(&project).unwrap(), original);
+
+        fs::write(&project, b"{}").unwrap();
+        assert!(
+            build_checked_package_host(&fixture.root, true, false, None, |_| {
+                panic!("must not delegate validation of a broken seal to the game")
+            })
+            .is_err()
+        );
     }
 
     #[test]

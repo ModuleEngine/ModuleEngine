@@ -10,6 +10,74 @@ import check_player_replay
 
 
 class PlayerReplayTest(unittest.TestCase):
+    def test_garden_window_brackets_ticks_without_equating_null_with_visibility(self):
+        import runpy
+        coverage = runpy.run_path(str(Path(__file__).parent / "queue/native_garden_live.py"))["focus_coverage"]
+
+        def frame(tick, at):
+            return dict(metadata=dict(provenance=dict(current_tick=tick)),
+                        completed_since_start_ms=at, observed_since_start_ms=at + 1)
+
+        report = dict(simulation_tick_samples=[60, 61, 300, 301], window_visible_samples=[None] * 4,
+                      measured_completed=4, focused_frames=3,
+                      window_swapchain=dict(samples=[dict(since_start_ms=4600)]),
+                      presentation_samples=[frame(60, 500), frame(61, 516),
+                                            frame(300, 4500), frame(301, 4516)])
+        launch = dict(report_seen_ms=4700,
+                      visibility=[[t, 300 <= t <= 4650] for t in range(0, 4701, 25)])
+        actual = coverage(report, launch)
+        self.assertTrue(actual["eligible"], actual)
+        self.assertEqual(actual["latest_end_ms"], 4617)
+        # Tick 60's rendered frame arrived long after tick 61 could start.
+        # Focus acquired after launch + 1 s cannot be rescued by a late GPU.
+        delayed = dict(report, presentation_samples=[frame(60, 1800), frame(61, 1816),
+                                                    frame(300, 4500), frame(301, 4516)])
+        late = dict(launch, visibility=[[t, t > 1300] for t, _ in launch["visibility"]])
+        self.assertFalse(coverage(delayed, late)["eligible"])
+        self.assertEqual(coverage(delayed, launch)["earliest_start_ms"], 1000)
+        for patch in (dict(visibility=[]), dict(report_seen_ms=4900),
+                      dict(visibility=[[t, ok and t != 4600] for t, ok in launch["visibility"]]),
+                      dict(visibility=[[t, ok and t > 425] for t, ok in launch["visibility"]]),
+                      dict(visibility=[[t, ok] for t, ok in launch["visibility"] if not 1100 <= t <= 1300])):
+            self.assertFalse(coverage(report, dict(launch, **patch))["eligible"])
+        for patch in (dict(focused_frames=0), dict(window_visible_samples=[None, False, True, True]),
+                      dict(presentation_samples=report["presentation_samples"][:-1])):
+            self.assertFalse(coverage(dict(report, **patch), launch)["eligible"])
+
+    def test_direct_gpu_checks_raw_payload_and_submission_links(self):
+        import copy
+
+        worker = dict(all_produced_gpu=True, first_invalid_serial=None, through_serial=2,
+                      step_series_complete=True, steps=[dict(tick=1, duration_ms=1)])
+        bindings = [dict(binding_id=i, gpu_payload=True, rgba_bytes=0, renderer_snapshot_cpu_readback_bytes=0,
+                         renderer_snapshot_gpu_presentation_frames=i,
+                         identity=dict(serial=i, provenance=dict(current_tick=1)),
+                         input=dict(committed=True, tick=1, segment=0, position=[1, 0, 0],
+                                    entity=7, replay_sha256="same")) for i in (1, 2)]
+        path = dict(observed_ui_gpu_path_verified=True, bindings=bindings, cpu_upload_frames=0,
+                    cpu_upload_bytes=0, unsuccessful_binding_attempts=0,
+                    queue_present_unlinked_samples=0, queue_present_linked_samples=3)
+        samples = [dict(queue_present_seq=i, payload_binding_id=b, new_game_frame=i != 2)
+                   for i, b in enumerate([1, 1, 2], 1)]
+        report = dict(input_replay=dict(worker=worker, entity=7, sha256="same", through_tick=1,
+                                        committed=[dict(tick=1, segment=0, position=[1, 0, 0])]),
+                      window_swapchain=dict(gpu_path_evidence=path, samples=samples,
+                                            queue_presented_frames=3, distinct_game_frames=2))
+        self.assertEqual(check_player_replay.direct_gpu(report)["distinct_submitted"], 2)
+        for field, value in (("rgba_bytes", 4), ("renderer_snapshot_cpu_readback_bytes", 4),
+                             ("gpu_payload", False)):
+            damaged = copy.deepcopy(report)
+            damaged["window_swapchain"]["gpu_path_evidence"]["bindings"][0][field] = value
+            with self.assertRaisesRegex(ValueError, "payload"):
+                check_player_replay.direct_gpu(damaged)
+        samples[2]["payload_binding_id"] = 3
+        with self.assertRaisesRegex(ValueError, "submission"):
+            check_player_replay.direct_gpu(report)
+        samples[2]["payload_binding_id"] = 2
+        worker["first_invalid_serial"] = 1
+        with self.assertRaisesRegex(ValueError, "producer"):
+            check_player_replay.direct_gpu(report)
+
     def test_compare_recorded_input_requires_a_matching_committed_prefix(self):
         import copy
         import hashlib

@@ -46,6 +46,7 @@ For a packaged Windows Editor, run `ModuleEngine.exe` from its directory. Choose
 - [Import models, textures and animation](content.md)
 - [Choose Full, Team or standalone delivery](distribution.md)
 - [Build and run Player](player.md)
+- [Run Crate Garden as a separate native Rust application](../examples/native-game/README.md)
 
 <a id="contracts"></a>
 
