@@ -256,6 +256,31 @@ def focus_coverage(report, launch):
                 scope="Own foreground, dimensions and client points sampled on Windows. No OS display timing.")
 
 
+def live_frame_matches(image, size, menu):
+    """Distinguish the G1 primary menu from an early or unchanged surface."""
+    if image.size != size:
+        return False
+    width, height = size
+    rgb = image.convert("RGB")
+    center = rgb.crop((width//10, height//10, width*9//10, height*9//10))
+    if not any(high - low > 8 for low, high in center.getextrema()):
+        return False
+    scale = min(width / 1280., height / 720.)
+
+    def sampled(x, y, expected):
+        point = (round((width - 1280*scale)/2 + x*scale), round((height - 720*scale)/2 + y*scale))
+        return all(abs(value - ref) <= 3 for value, ref in zip(rgb.getpixel(point), expected))
+
+    # G1 ui.rs menu, not an allowance on the benchmark pixel comparisons.
+    primary = all(sampled(x, y, (31, 91, 78)) for x, y in
+                  ((86, 411), (347, 410), (91, 439), (344, 439)))
+    secondary = sampled(80, 483, (249, 244, 227)) and sampled(353, 551, (249, 244, 227))
+    accent = sampled(87, 309, (224, 167, 72))
+    if menu:
+        return primary and secondary and accent
+    return not primary and not secondary and not accent
+
+
 def run_live(label, exe, content, root, env, *, before_launch):
     require(os.name == "nt" and label in ("A", "B", "R"), "Windows A/B/R only")
     exe, content, root = map(Path, (exe, content, root))
@@ -344,29 +369,42 @@ def run_live(label, exe, content, root, env, *, before_launch):
         px=round((width-1280*scale)/2+x*scale);py=round((height-720*scale)/2+y*scale)
         point=(py << 16) | (px & 0xffff)
         event("click", canvas=[x,y], client=[px,py], pid=process.pid, hwnd=int(hwnd))
-        post(0x200,0,point);pause(.08);post(0x201,1,point);pause(.08);post(0x202,0,point);pause(.25)
+        post(0x200,0,point);pause(.20);post(0x201,1,point);pause(.10);post(0x202,0,point);pause(.25)
     def key(vk):
         scan=user.MapVirtualKeyW(vk,0);bits=1 | (scan << 16) | (1 << 24)
         event("key", virtual_key=vk, pid=process.pid, hwnd=int(hwnd))
         post(0x100,vk,bits);pause(.08);post(0x101,vk,bits | (1 << 30) | (1 << 31));pause(.25)
-    def capture(name):
+    def capture(name, *, menu=False):
         from PIL import ImageGrab
-        guard(); geometry=owner()
-        try:
-            image = ImageGrab.grab(window=int(hwnd))
-        except OSError as error:
-            report.setdefault("capture_errors", []).append(dict(file=name, error=str(error)))
-            return
         guard()
-        require(owner() == geometry, "window changed while capturing")
-        center = image.convert("RGB").crop((image.width//10, image.height//10,
-                                            image.width*9//10, image.height*9//10))
-        if (image.width < geometry[0] or image.height < geometry[1]
-                or not any(lo != hi for lo, hi in center.getextrema())):
-            report.setdefault("capture_errors", []).append(dict(file=name, error="incomplete or uniform"))
-        image.save(root / name)
-        event("capture", file=name, sha256=digest(root/name), pid=process.pid,
-              hwnd=int(hwnd), client=list(geometry), image=[image.width, image.height])
+        geometry = owner()
+        deadline = time.monotonic() + 12
+        attempts = consecutive = 0
+        last = None
+        while time.monotonic() < deadline:
+            guard()
+            attempts += 1
+            try:
+                last = ImageGrab.grab(window=int(hwnd))
+            except OSError as error:
+                event("unavailable", file=name, error=str(error))
+                consecutive = 0
+            else:
+                guard()
+                require(owner() == geometry, "window changed while capturing")
+                consecutive = consecutive + 1 if live_frame_matches(last, geometry, menu) else 0
+                if consecutive >= 2:
+                    last.save(root / name)
+                    event("capture", file=name, sha256=digest(root/name), pid=process.pid,
+                          hwnd=int(hwnd), client=list(geometry), image=list(last.size),
+                          attempts=attempts, matched_menu=menu)
+                    return
+            pause(.20)
+        if last is not None:
+            last.save(root / ("rejected-" + name))
+        report.setdefault("capture_errors", []).append(dict(
+            file=name, error="No stable recognizable owned game surface", attempts=attempts))
+        raise RuntimeError("No verified game surface before further input: " + name)
     def save():
         files=list(state.rglob("slot-*.json"))
         require(len(files)<=1,"unexpected multiple profile slots")
@@ -438,7 +476,7 @@ def run_live(label, exe, content, root, env, *, before_launch):
             audio.close()
     try:
         observe_wavs()
-        launch(1);capture("menu.png")
+        launch(1);capture("menu.png", menu=True)
         path=save()
         require(path is None or json.loads(path.read_bytes())["data"]["campaign"]["best"].get("level01") is None,"fresh profile already won")
         click(219,424)  # G1 Canvas menu Play, no Enter binding exists.
@@ -451,7 +489,7 @@ def run_live(label, exe, content, root, env, *, before_launch):
         pause(.5);capture("victory.png");close()
         require(path.read_bytes()==accepted,"normal exit changed accepted progress")
         hwnd=None;audio=None
-        launch(2);capture("reopened-menu.png")
+        launch(2);capture("reopened-menu.png", menu=True)
         require(path.read_bytes()==accepted,"reopen rewrote accepted save")
         click(219,424);pause(.4);capture("reopened-game.png")
         require(json.loads(path.read_bytes())["data"]["campaign"]["best"].get("level01")==1,"reopen lost win")

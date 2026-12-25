@@ -51,6 +51,9 @@ def same_package(old, head):
     pins = ".module-engine-package.json"
     observed = {"scripts/queue/native_garden_stand.py", "scripts/queue/native_garden_live.py",
                 "scripts/queue/garden_calibration.py", "scripts/test_garden_calibration.py",
+                "scripts/queue/garden_save_analysis.py", "scripts/test_garden_save.py",
+                "scripts/test_garden_controls.py",
+                "examples/native-game/save-cost.md", "examples/native-game/save-cost.ru.md",
                 # Disposable diagnostic template only. The save-build
                 # prerequisite still requires the exact execution commit.
                 "scripts/queue/garden_save_probe/probe.rs",

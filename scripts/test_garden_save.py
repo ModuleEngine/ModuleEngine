@@ -226,6 +226,22 @@ class AnalysisTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_binding(launch, trace, "E:/another-case")
 
+    def test_tied_mutex_markers_keep_the_wait_unknown_with_verified_outer_bounds(self):
+        disk, schedule = fixture("disk")
+        memory, _ = fixture("memory")
+        row = next(r for r in memory["rows"] if r.get("phase") == "publication_lock_wait")
+        row["end_ns"] = row["start_ns"]
+        report = analysis.analyze_pair(disk, memory, schedule)
+        self.assertFalse(report["lock_wait_fully_resolved"])
+        self.assertEqual(report["unresolved_lock_waits"], 1)
+        wait = report["ticks"][0]["phases"]["publication_lock_wait"]
+        self.assertIsNone(wait["memory_ms"])
+        self.assertEqual(wait["memory_clock_bounds"]["enclosing_ms"], 40 / 1e6)
+        self.assertGreater(wait["disk_ms"], 0)
+        row["end_ns"] = row["start_ns"] = 1
+        with self.assertRaisesRegex(ValueError, "Unbounded"):
+            analysis.analyze_pair(disk, memory, schedule)
+
     def test_missing_empty_or_misplaced_physical_phase_fails(self):
         for mutation in ("absent", "empty", "outside"):
             disk, schedule = fixture("disk")
