@@ -50,6 +50,7 @@ def same_package(old, head):
         return False
     pins = ".module-engine-package.json"
     observed = {"scripts/queue/native_garden_stand.py", "scripts/queue/native_garden_live.py",
+                "scripts/queue/garden_calibration.py", "scripts/test_garden_calibration.py",
                 "scripts/test_bench.py", "docs/local-queue.md", "docs/ru/local-queue.md"}
     changed = set(git("diff", "--no-renames", "--name-only", old, head, "--").splitlines())
     if changed - observed - {pins}:
