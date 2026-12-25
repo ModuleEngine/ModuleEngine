@@ -281,22 +281,19 @@ def live_frame_matches(image, size, menu):
     return not primary and not secondary and not accent
 
 
-def primary_click(post, size):
-    """One addressed click, with a fresh in-button position at each edge."""
-    width, height = size
-    scale = min(width / 1280., height / 720.)
-    x = round((width - 1280*scale)/2 + 219*scale)
-    y = round((height - 720*scale)/2 + 424*scale)
-    require(1 <= x < width and 0 <= y < height, "Menu target outside client")
-    point = (y << 16) | x
-    # winit suppresses duplicate moves. egui-winit uses the last pointer
-    # position for buttons and clears it on CursorLeft. Never warp the cursor.
-    # Use adjacent client pixels inside Play/Continue. Each post rechecks
-    # foreground, visibility, input contention and ownership independently.
-    post(0x200, 0, point-1)
-    post(0x201, 1, point-1)
-    post(0x200, 1, point)
-    post(0x202, 0, point)
+def primary_action(key, verify_menu):
+    """Fresh window: tab past the clickable canvas to Play or Continue."""
+    key(0x09)
+    key(0x09)
+    verify_menu()
+    key(0x0D)
+
+
+def key_messages(vk, scan):
+    require(vk in (0x09, 0x0D, 0x26) and 0 < scan < 256, "Unexpected G1 key")
+    # Only the dedicated Up arrow has the extended-key flag.
+    bits = 1 | (scan << 16) | ((1 << 24) if vk == 0x26 else 0)
+    return ((0x100, vk, bits), (0x101, vk, bits | (1 << 30) | (1 << 31)))
 
 
 def run_live(label, exe, content, root, env, *, before_launch):
@@ -370,9 +367,11 @@ def run_live(label, exe, content, root, env, *, before_launch):
     def guard():
         nonlocal physical_conflict
         size = owner()
-        if keys_active() or not visible_client(user, hwnd, process.pid, expected=size):
+        if keys_active():
+            raise Interrupted("Physical input active; stopped without activation")
+        if not visible_client(user, hwnd, process.pid, expected=size):
             physical_conflict = True
-            raise Interrupted("Physical input or foreground change; stopped without activation")
+            raise Interrupted("Foreground or client visibility lost; stopped without activation")
         if audio:
             audio.sample(time.monotonic()-started)
     def pause(seconds):
@@ -382,15 +381,10 @@ def run_live(label, exe, content, root, env, *, before_launch):
     def post(message, first=0, second=0):
         guard(); require(user.PostMessageW(hwnd, message, first, second), "owned PostMessage failed")
         event("posted",message=message,first=first,second=second,pid=process.pid,hwnd=int(hwnd))
-    def click(menu_size):
-        require(owner() == menu_size, "Window changed since menu verification")
-        event("click", canvas=[219,424], pid=process.pid, hwnd=int(hwnd))
-        primary_click(post, menu_size)
-        pause(.25)
     def key(vk):
-        scan=user.MapVirtualKeyW(vk,0);bits=1 | (scan << 16) | (1 << 24)
+        down, up = key_messages(vk, user.MapVirtualKeyW(vk,0))
         event("key", virtual_key=vk, pid=process.pid, hwnd=int(hwnd))
-        post(0x100,vk,bits);pause(.08);post(0x101,vk,bits | (1 << 30) | (1 << 31));pause(.25)
+        post(*down);pause(.08);post(*up);pause(.25)
     def capture(name, *, menu=False):
         from PIL import ImageGrab
         guard()
@@ -422,6 +416,11 @@ def run_live(label, exe, content, root, env, *, before_launch):
         report.setdefault("capture_errors", []).append(dict(
             file=name, error="No stable recognizable owned game surface", attempts=attempts))
         raise RuntimeError("No verified game surface before further input: " + name)
+    def select_primary(size, name):
+        def verify_menu():
+            require(capture(name, menu=True) == size == owner(),
+                    "Window changed since menu verification")
+        primary_action(key, verify_menu)
     def save():
         files=list(state.rglob("slot-*.json"))
         require(len(files)<=1,"unexpected multiple profile slots")
@@ -496,7 +495,7 @@ def run_live(label, exe, content, root, env, *, before_launch):
         launch(1);menu_size=capture("menu.png", menu=True)
         path=save()
         require(path is None or json.loads(path.read_bytes())["data"]["campaign"]["best"].get("level01") is None,"fresh profile already won")
-        click(menu_size)
+        select_primary(menu_size, "before-play.png")
         capture("before-move.png")
         path,before=wait_save(lambda v:"campaign" in v.get("data",{}))
         (root/"before-save.json").write_bytes(path.read_bytes())
@@ -509,7 +508,8 @@ def run_live(label, exe, content, root, env, *, before_launch):
         hwnd=None;audio=None
         launch(2);menu_size=capture("reopened-menu.png", menu=True)
         require(path.read_bytes()==accepted,"reopen rewrote accepted save")
-        click(menu_size);pause(.4);capture("reopened-game.png")
+        select_primary(menu_size, "before-continue.png")
+        capture("reopened-game.png")
         require(json.loads(path.read_bytes())["data"]["campaign"]["best"].get("level01")==1,"reopen lost win")
         close();require(path.read_bytes()==accepted,"reopen/close changed saved bytes")
         sound=any(s["peak"]>0 and not s["muted"] for a in report.get("audio",[]) for s in a["samples"]) and any(row["non_silent"] for row in report["wav_inputs"])
