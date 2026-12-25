@@ -1,0 +1,164 @@
+"""Read-only comparison of real synchronous and acknowledged background saves."""
+import hashlib
+import json
+import math
+from statistics import median
+
+TICKS = tuple(range(61, 272, 30))
+TAPE_SHA = "fc238fef9888efc28cf62b14c155e66e5396373a99585fec39c9a2451bd5a03f"
+
+
+def require(value, message):
+    if not value:
+        raise ValueError(message)
+
+
+def recording():
+    segments = [{"ticks": 60}]
+    for i, _ in enumerate(TICKS):
+        action = "g1.play" if i == 0 else "g1.north" if i % 2 else "g1.restart"
+        segments.extend([{"ticks": 1, "actions": [action]}, {"ticks": 29}])
+    segments.append({"ticks": 3300})
+    return dict(version=1, entity=900001, segments=segments)
+
+
+def orders():
+    """Pilot is not a sixth pair. Every entry uses a fresh profile."""
+    for group, a, b in (("pilot", (False, True), (True, True)),
+                        ("aa", (False, False), (False, False)),
+                        ("ab", (False, False), (True, False)),
+                        ("observe-a", (False, False), (False, True)),
+                        ("observe-b", (True, False), (True, True)),
+                        ("traced", (False, True), (True, True))):
+        for pair in range(1 if group == "pilot" else 5):
+            for side in (("right", "left") if pair % 2 else ("left", "right")):
+                background, trace = a if side == "left" else b
+                yield f"{group}-{pair}-{side}", background, trace
+
+
+def stats(values):
+    values = sorted(values)
+    n = len(values)
+    require(n and all(math.isfinite(v) and v >= 0 for v in values), "Invalid metric")
+    return dict(n=n, p50=median(values), p95=values[math.ceil(.95 * n)-1],
+                p99=values[math.ceil(.99 * n)-1], maximum=values[-1],
+                over144=sum(v*144 > 1000 for v in values)/n,
+                over60=sum(v*60 > 1000 for v in values)/n)
+
+
+def saved(status, background, trace, final_sha):
+    require(status["mode"] == ("background" if background else "sync") and status["enabled"]
+            and status["requests"] == status["writes"] == len(TICKS)
+            and not status["last_error"] and not status["write_blocked"], "Wrong publication result")
+    if background:
+        require(not status["pending"] and not status["unsaved"] and not status["queue_len"]
+                and status["running"] is None
+                and status["published_revision"] == status["current_revision"] == len(TICKS)
+                and status["published_ticket"] == status["latest_ticket"] == len(TICKS),
+                "Only a current published revision is a valid result")
+    if not trace:
+        require("save_trace" not in status, "Unexpected observer")
+        return []
+    rows = status["save_trace"]
+    require(len(rows) == len(TICKS), "Missing save records")
+    hashes = []
+    for i, row in enumerate(rows, 1):
+        require(row["ticket"] == i and row["revision"] == i and row["bytes_complete"]
+                and row["outcome"] == "published", "Missing or stale recorded publication")
+        data = bytes.fromhex(row["bytes_hex"])
+        require(len(data) == row["snapshot_bytes"] and json.loads(data)["format_version"] == 1,
+                "Invalid versioned G1 payload")
+        hashes.append(hashlib.sha256(data).hexdigest())
+    require(hashes[-1] == final_sha, "Final profile differs from last serialized bytes")
+    return hashes
+
+
+def frame_gaps(samples, start, end):
+    times = [s["since_start_ms"] for s in samples if s["new_game_frame"]]
+    require(times and times[0] < start < end < times[-1] and
+            all(b > a for a, b in zip(times, times[1:])), "Cannot bracket the comparison")
+    inside = [t for t in times if start <= t <= end]
+    require(len(inside) >= 2, "No fresh frame intervals")
+    return times, stats([b-a for a, b in zip(inside, inside[1:])])
+
+
+def analyze(report, background, trace, final_sha):
+    win = report["window_swapchain"]
+    progress = report["simulation_progress"]
+    require(report["complete"] and report["measurement_valid"] and report["timing_data_valid"]
+            and report["preset_output_valid"] and report["physical_resolution_met"]
+            and report["measured_requested"] == 2400 and report["warmup_completed"] == 30
+            and report["user_input_frames"] == report["error_frames"] == 0
+            and report["effective_present_mode"] == "Immediate"
+            and report["presentation_pacing"] == "uncapped" and not report["native_vsync_requested"]
+            and not report["frame_profiling"] and not win["software_present_worker_requests"]
+            and report["gui_graphics"]["backend"] == "Vulkan"
+            and "4080 SUPER" in report["gui_graphics"]["adapter_name"]
+            and "4080 SUPER" in report["vulkan_device"], "Invalid hardware, input or run")
+    replay = report["input_replay"]
+    require(replay["sha256"] == TAPE_SHA and replay["complete_prefix"] and replay["through_tick"] > 300
+            and abs(progress["fixed_step_seconds"] - 1/60) < 1e-9
+            and .95 <= progress["game_seconds_per_wall_second"] <= 1.05, "Replay coverage or pace")
+    events = replay["committed"][:300]
+    require([r["tick"] for r in events] == list(range(1, 301)) and
+            [r["tick"] for r in events if "g1.save" in r["events"]] == list(TICKS),
+            "Unexpected accepted steps or save ticks")
+    services = report["service_diagnostics_final"]
+    audio = services["audio.wav"]
+    require(audio["played"] > 0 and audio["rendered_blocks"] > 0 and not audio["output_error"]
+            and audio["music_volume"] == audio["sfx_volume"] == 0, "Unexpected test mixer")
+    status = services["persistence.json"]
+    hashes = saved(status, background, trace, final_sha)
+    steps = report["worker_steps"][60:300]
+    require(len(steps) == 240 and all(s and s["tick"] == tick and s["duration_ms"] > 0
+            for tick, s in enumerate(steps, 61)), "Incomplete full worker measurements")
+    start, end = steps[0]["start_ms"], steps[-1]["start_ms"] + steps[-1]["duration_ms"]
+    require(.95 <= 1000*(239/60)/(end-start) <= 1.05, "Incorrect fixed-step pace in measured interval")
+    times, intervals = frame_gaps(win["samples"], start, end)
+    frames = report["presentation_samples"]
+    ticks = [p["metadata"]["provenance"]["current_tick"] for p in frames]
+    require(ticks and min(ticks) < 61 and max(ticks) > 300, "Missing completed frames around interval")
+    groups = {}
+    for s in steps:
+        if s["tick"] not in TICKS:
+            continue
+        lo = s["start_ms"]
+        hi = lo + s["duration_ms"]
+        gaps = [b-a for a, b in zip(times, times[1:]) if a < hi and b > lo]
+        groups[s["tick"]] = dict(step_ms=s["duration_ms"], longest_overlap_ms=max(gaps, default=None),
+                                 observed_completions=ticks.count(s["tick"]))
+    return dict(background=background, trace=trace, first_300=events, saved=hashes, final=final_sha,
+                game_seconds_per_wall_second=progress["game_seconds_per_wall_second"],
+                new_frames=intervals, saves=groups,
+                step=stats([r["duration_ms"] for r in steps]),
+                save_step=stats([r["step_ms"] for r in groups.values()]),
+                other_step=stats([r["duration_ms"] for r in steps if r["tick"] not in TICKS]),
+                phases=status.get("save_trace") and
+                [{k: v for k, v in row.items() if k != "bytes_hex"} for row in status["save_trace"]])
+
+
+def same_input(reference, run):
+    require(run["first_300"] == reference["first_300"] and run["final"] == reference["final"],
+            "Outcomes or final profile differ")
+    if run["trace"]:
+        require(run["saved"] == reference["saved"] and len(run["saved"]) == 8,
+                "Different serialization at a matched tick")
+
+
+def compare(trials, judge_metric):
+    require(list(trials) == [label for label, _, _ in orders()], "Incomplete or reordered series")
+    result = {}
+    for group in ("aa", "ab", "observe-a", "observe-b", "traced"):
+        result[group] = metrics = {}
+        left = [trials[f"{group}-{i}-left"] for i in range(5)]
+        right = [trials[f"{group}-{i}-right"] for i in range(5)]
+        for key in ("step", "save_step", "other_step", "new_frames"):
+            for pct in ("p50", "p95", "p99"):
+                a = [v[key][pct] for v in left]
+                b = [v[key][pct] for v in right]
+                diff = [y-x for x, y in zip(a, b)]
+                metrics[key+"_"+pct] = dict(judge_metric("time", a, b, True),
+                    paired_change_ms=diff, spread_ms=[max(a)-min(a), max(b)-min(b)],
+                    resolution_ms=max(map(abs, diff)) if group == "aa" else
+                    result["aa"][key+"_"+pct]["resolution_ms"])
+    return result

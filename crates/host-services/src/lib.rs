@@ -74,6 +74,9 @@ pub trait HostService: Send {
         Ok(())
     }
     fn set_persistence_tracing(&mut self, _enabled: bool) {}
+    fn background_writes_enabled(&self) -> bool {
+        false
+    }
     /// Collect completions without waiting for disk IO.
     fn poll(&mut self) -> Result<(), String> {
         Ok(())
@@ -91,6 +94,9 @@ pub trait HostService: Send {
     /// Bounded receipt lookup. Missing receipts never imply successful IO.
     fn effect_result(&self, _session: u64, _ticket: u64) -> Value {
         serde_json::json!({"status":"unknown"})
+    }
+    fn acknowledge_effect(&mut self, _session: u64, _ticket: u64) -> bool {
+        false
     }
     fn reset(&mut self) -> Result<(), String>;
     /// Disable external effects while retaining already loaded resources and
@@ -678,6 +684,11 @@ impl HostServices {
             service.set_persistence_tracing(enabled);
         }
     }
+    pub fn background_writes_enabled(&self) -> bool {
+        self.services
+            .values()
+            .any(|service| service.background_writes_enabled())
+    }
     pub fn poll(&mut self) -> Result<(), String> {
         let mut errors = Vec::new();
         for (id, service) in &mut self.services {
@@ -719,6 +730,11 @@ impl HostServices {
             || serde_json::json!({"status":"unknown"}),
             |service| service.effect_result(session, ticket),
         )
+    }
+    pub fn acknowledge_effect(&mut self, service: &str, session: u64, ticket: u64) -> bool {
+        self.services
+            .get_mut(service)
+            .is_some_and(|service| service.acknowledge_effect(session, ticket))
     }
     pub fn reset(&mut self) -> Result<(), String> {
         let mut errors = vec![];

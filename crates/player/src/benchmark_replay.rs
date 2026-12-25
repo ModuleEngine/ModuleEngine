@@ -112,6 +112,7 @@ impl Replay {
                     "duration_ms": elapsed.as_secs_f64() * 1000.
                 }))
             })
+            .map(|row| row.unwrap_or(serde_json::Value::Null))
             .collect();
         serde_json::Value::Array(rows)
     }

@@ -654,6 +654,7 @@ struct Player {
     save_close_permitted: bool,
     benchmark_ready_to_finish: bool,
     save_close_retry_sent: bool,
+    background_saves: bool,
 }
 impl Player {
     fn request_viewport(&mut self, size: [u32; 2]) {
@@ -699,6 +700,7 @@ impl Player {
         benchmark: Option<NativeBenchmark>,
         target: Option<Arc<dyn module_engine_core::PresentationTarget>>,
     ) -> Self {
+        let background_saves = host.background_saves_enabled();
         Self {
             previous_ui_seconds: None,
             worker: GameWorker::spawn_with_input_replay(
@@ -735,6 +737,7 @@ impl Player {
             save_close_permitted: false,
             benchmark_ready_to_finish: false,
             save_close_retry_sent: false,
+            background_saves,
         }
     }
 
@@ -804,7 +807,7 @@ pub fn update_render_diagnostic(
 }
 impl Player {
     fn request_close(&mut self, ctx: &egui::Context) {
-        if self.save_close_permitted {
+        if !self.background_saves || self.save_close_permitted {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         } else if self.save_close.is_none() {
             self.next_save_close += 1;
@@ -820,7 +823,13 @@ impl Player {
 
     /// This runs even while minimized or paused, before shell shutdown retires services.
     fn save_ui(&mut self, ctx: &egui::Context) {
-        if ctx.input(|input| input.viewport().close_requested()) && !self.save_close_permitted {
+        if !self.background_saves {
+            return;
+        }
+        if self.background_saves
+            && ctx.input(|input| input.viewport().close_requested())
+            && !self.save_close_permitted
+        {
             self.request_close(ctx);
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
@@ -927,7 +936,10 @@ impl Player {
     }
 
     fn update_logic(&mut self, ctx: &egui::Context) {
-        if ctx.input(|input| input.viewport().close_requested()) && !self.save_close_permitted {
+        if self.background_saves
+            && ctx.input(|input| input.viewport().close_requested())
+            && !self.save_close_permitted
+        {
             self.request_close(ctx);
         }
         // Suspend graph rendering while minimized. A restored window
@@ -984,16 +996,7 @@ impl Player {
                 if benchmark.samples.len() >= benchmark.target_frames
                     && benchmark.game_frames.len() >= benchmark.target_frames
                 {
-                    if snapshot.as_ref().is_some_and(|snapshot| {
-                        snapshot
-                            .service_diagnostics
-                            .as_object()
-                            .is_some_and(|services| {
-                                services
-                                    .values()
-                                    .any(|service| service["mode"] == "background")
-                            })
-                    }) {
+                    if self.background_saves {
                         self.benchmark_ready_to_finish = true;
                         self.request_close(ui.ctx());
                         return;
@@ -2896,6 +2899,83 @@ mod timing_tests {
 
 #[cfg(all(test, feature = "arpg"))]
 pub use module_engine_arpg::ui::{draw_hud, read_input, screen_point, telegraph_shape};
+
+#[cfg(test)]
+mod save_close_tests {
+    use super::*;
+
+    fn player() -> Player {
+        Player::new_with_target(neutral_test_host(), &egui::Context::default(), None, None)
+    }
+
+    #[test]
+    fn synchronous_player_close_keeps_the_original_direct_path() {
+        let mut player = player();
+        assert!(!player.background_saves);
+        let ctx = egui::Context::default();
+        let output = ctx.run_ui(Default::default(), |ui| player.request_close(ui.ctx()));
+        assert!(player.save_close.is_none());
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close)
+        );
+        player.worker.shutdown();
+    }
+
+    #[test]
+    fn live_worker_with_unsaved_or_failed_retry_cannot_confirm_close() {
+        let mut player = player();
+        player.pending_commands.clear();
+        player.background_saves = true; // UI-only failure fixture, no disk effects.
+        player.save_close = Some(11);
+        player
+            .worker
+            .try_command(WorkerCommand::BeginSaveClose { request: 11 })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let snapshot = loop {
+            if let Some(snapshot) = player.worker.latest()
+                && snapshot.save_close_request == Some(11)
+            {
+                break snapshot;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        };
+        let mut snapshot = (*snapshot).clone();
+        snapshot.services_unsaved = true;
+        snapshot.services_pending = false;
+        snapshot.service_diagnostics = serde_json::json!({"storage":{
+            "mode":"background", "last_error":"retry refused: previous file preserved", "error_kind":"retry"
+        }});
+        player.snapshot = Some(Arc::new(snapshot.clone()));
+        let ctx = egui::Context::default();
+        let output = ctx.run_ui(Default::default(), |ui| player.save_ui(ui.ctx()));
+        assert!(player.worker.is_alive());
+        assert!(!player.save_close_permitted);
+        assert!(
+            !output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close)
+        );
+        // A published-looking flag cannot erase an explicit failure.
+        snapshot.services_unsaved = false;
+        player.snapshot = Some(Arc::new(snapshot.clone()));
+        let _ = ctx.run_ui(Default::default(), |ui| player.save_ui(ui.ctx()));
+        assert!(!player.save_close_permitted);
+        snapshot.service_diagnostics["storage"]["last_error"] = serde_json::Value::Null;
+        player.snapshot = Some(Arc::new(snapshot));
+        let output = ctx.run_ui(Default::default(), |ui| player.save_ui(ui.ctx()));
+        assert!(player.save_close_permitted);
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close)
+        );
+        player.worker.shutdown();
+    }
+}
 
 #[cfg(test)]
 fn neutral_test_host() -> GameHost {

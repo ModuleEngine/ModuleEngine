@@ -26,6 +26,7 @@ struct SaveTiming {
     ticket: u64,
     revision: u64,
     snapshot_bytes: usize,
+    snapshot_count: usize,
     outcome: &'static str,
     serialize_ms: f64,
     submit_ms: f64,
@@ -45,6 +46,7 @@ fn elapsed_ms(started: Option<Instant>) -> f64 {
 }
 fn capture_trace_bytes(trace: &mut SaveTiming, bytes: &[u8], capture: bool) {
     trace.snapshot_bytes = bytes.len();
+    trace.snapshot_count = trace.snapshot_count.max(1);
     if capture && bytes.len() <= 128 * 1024 {
         trace.bytes_hex = Some(hex(bytes));
         trace.bytes_complete = true;
@@ -129,6 +131,9 @@ pub fn install_persistence_at(
 }
 
 struct PersistenceService {
+    background_workspace: Option<background::BufferReservation>,
+    #[cfg(test)]
+    fail_publication_once: bool,
     tracing: bool,
     trace: VecDeque<SaveTiming>,
     trace_count: u64,
@@ -210,6 +215,9 @@ impl PersistenceService {
             Err(error) => return Err(error.message),
         };
         Ok(Self {
+            background_workspace: None,
+            #[cfg(test)]
+            fail_publication_once: false,
             tracing: false,
             trace: VecDeque::new(),
             trace_count: 0,
@@ -775,25 +783,25 @@ fn publish_atomic_observed(
     }
     let (temporary, mut file) = candidate.ok_or("Persistence candidate names are occupied")?;
     if let Some(trace) = &mut trace {
-        trace.create_ms = elapsed_ms(started);
+        trace.create_ms += elapsed_ms(started);
     }
     let result = (|| {
         let started = trace.as_ref().map(|_| Instant::now());
         let written = file.write_all(bytes);
         if let Some(trace) = &mut trace {
-            trace.write_ms = elapsed_ms(started);
+            trace.write_ms += elapsed_ms(started);
         }
         written.map_err(|error| format!("Cannot flush persistence candidate: {error}"))?;
         let started = trace.as_ref().map(|_| Instant::now());
         let synced = file.sync_all();
         if let Some(trace) = &mut trace {
-            trace.sync_ms = elapsed_ms(started);
+            trace.sync_ms += elapsed_ms(started);
         }
         synced.map_err(|error| format!("Cannot flush persistence candidate: {error}"))?;
         let started = trace.as_ref().map(|_| Instant::now());
         drop(file);
         if let Some(trace) = &mut trace {
-            trace.close_ms = elapsed_ms(started);
+            trace.close_ms += elapsed_ms(started);
         }
         if retired.load(Ordering::Acquire) {
             return Ok(false);
@@ -801,7 +809,7 @@ fn publish_atomic_observed(
         let started = trace.as_ref().map(|_| Instant::now());
         let published = publish(&temporary, path);
         if let Some(trace) = &mut trace {
-            trace.rename_ms = elapsed_ms(started);
+            trace.rename_ms += elapsed_ms(started);
         }
         published.map_err(|error| {
             format!("Cannot publish persistence save: {error}; previous save preserved")

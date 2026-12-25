@@ -4,9 +4,27 @@ use super::*;
 use std::{collections::VecDeque, sync::Condvar, time::Instant};
 
 const RESULT_LIMIT: usize = 64;
+const EFFECT_LIMIT: usize = 64;
 const SNAPSHOT_MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 static SNAPSHOT_MEMORY: AtomicU64 = AtomicU64::new(0);
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
+
+pub(super) struct BufferReservation {
+    bytes: u64,
+}
+impl BufferReservation {
+    fn workspace() -> Result<Self, String> {
+        let bytes = (3 * MAX_SAVE_BYTES) as u64;
+        SNAPSHOT_MEMORY.try_update(Ordering::AcqRel,Ordering::Acquire,|used|used.checked_add(bytes).filter(|next|*next<=SNAPSHOT_MEMORY_LIMIT as u64))
+            .map_err(|_|"Persistence working buffers are busy (64 MiB pilot limit); background mode was not enabled".to_string())?;
+        Ok(Self { bytes })
+    }
+}
+impl Drop for BufferReservation {
+    fn drop(&mut self) {
+        SNAPSHOT_MEMORY.fetch_sub(self.bytes, Ordering::AcqRel);
+    }
+}
 
 pub(super) struct PersistenceOwner {
     synchronous: Option<PersistenceService>,
@@ -51,13 +69,25 @@ impl HostService for PersistenceOwner {
             );
         }
         let service = self.synchronous.take().unwrap();
-        // Construction is infallible: the thread is created lazily by submit,
-        // so selection cannot destroy a usable synchronous owner on spawn error.
-        self.background = Some(BackgroundPersistence::new(service));
+        // Reserve before changing modes; on refusal the synchronous owner stays
+        // available. The thread itself is created lazily by submit.
+        match BackgroundPersistence::try_new(service) {
+            Ok(background) => self.background = Some(background),
+            Err((service, error)) => {
+                self.synchronous = Some(service);
+                return Err(error);
+            }
+        }
         Ok(())
     }
     fn set_persistence_tracing(&mut self, enabled: bool) {
         self.service_mut().set_persistence_tracing(enabled);
+    }
+    fn background_writes_enabled(&self) -> bool {
+        self.background.is_some()
+    }
+    fn acknowledge_effect(&mut self, session: u64, ticket: u64) -> bool {
+        self.service_mut().acknowledge_effect(session, ticket)
     }
     fn consume(&mut self, events: &[GameEvent]) -> Result<(), String> {
         self.consumed = true;
@@ -98,6 +128,14 @@ impl HostService for PersistenceOwner {
 
 struct Snapshot {
     bytes: Vec<u8>,
+}
+impl std::fmt::Debug for Snapshot {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Snapshot")
+            .field("bytes", &self.bytes.len())
+            .finish()
+    }
 }
 impl Drop for Snapshot {
     fn drop(&mut self) {
@@ -149,13 +187,36 @@ fn snapshot(config: &PersistenceConfig, data: &Value) -> Result<Arc<Snapshot>, S
 }
 
 #[derive(Clone)]
+enum Effect {
+    Write(Arc<Snapshot>),
+    Reset,
+}
+#[derive(Clone)]
 struct Operation {
     serialize_ms: Option<f64>,
     revision: u64,
-    reset: bool,
-    reset_revision: u64,
-    snapshot: Option<Arc<Snapshot>>,
+    effects: Vec<Effect>,
     submitted: Instant,
+}
+impl Operation {
+    fn snapshots(&self) -> usize {
+        self.effects
+            .iter()
+            .filter(|effect| matches!(effect, Effect::Write(_)))
+            .count()
+    }
+    fn last_snapshot(&self) -> Option<&Arc<Snapshot>> {
+        self.effects.iter().rev().find_map(|effect| {
+            if let Effect::Write(snapshot) = effect {
+                Some(snapshot)
+            } else {
+                None
+            }
+        })
+    }
+    fn has_data(&self) -> bool {
+        matches!(self.effects.last(), Some(Effect::Write(_)))
+    }
 }
 struct Request {
     ticket: u64,
@@ -167,9 +228,12 @@ struct Completion {
     ticket: u64,
     revision: u64,
     result: Result<bool, String>,
+    error_kind: Option<&'static str>,
+    has_data: bool,
     finished: Instant,
 }
 struct Mailbox {
+    accepted_snapshots: usize,
     trace: VecDeque<SaveTiming>,
     queue: VecDeque<Request>,
     running: Option<u64>,
@@ -186,6 +250,8 @@ struct Shared {
     wake: Condvar,
 }
 struct BackgroundPersistence {
+    current_invalid: bool,
+    loaded: bool,
     tracing: bool,
     trace_count: u64,
     config: PersistenceConfig,
@@ -208,14 +274,32 @@ struct BackgroundPersistence {
     reset_requests: u64,
 }
 impl BackgroundPersistence {
-    fn new(mut service: PersistenceService) -> Self {
-        let initial = service.initial_module_data();
+    #[cfg(test)]
+    fn new(service: PersistenceService) -> Self {
+        Self::try_new(service).unwrap_or_else(|(_, error)| panic!("{error}"))
+    }
+    fn try_new(mut service: PersistenceService) -> Result<Self, (PersistenceService, String)> {
+        let reservation = match BufferReservation::workspace() {
+            Ok(reservation) => reservation,
+            Err(error) => return Err((service, error)),
+        };
+        service.background_workspace = Some(reservation);
+        if let SaveRevision::Bytes(bytes) = &mut service.source {
+            bytes.shrink_to_fit();
+        }
+        let initial = service
+            .data
+            .take()
+            .map(|data| BTreeMap::from([(service.config.data_key.clone(), data)]))
+            .unwrap_or_default();
         let retired = service.retired.clone();
         // Accepted operations drain even if the Host is subsequently retired.
         // The old worker retains the OS lease until its last write completes.
         service.retired = Arc::new(AtomicBool::new(false));
         service.background_access = true;
-        Self {
+        Ok(Self {
+            current_invalid: false,
+            loaded: !initial.is_empty(),
             tracing: service.tracing,
             trace_count: 0,
             config: service.config.clone(),
@@ -228,6 +312,7 @@ impl BackgroundPersistence {
             writer: Some(service),
             shared: Arc::new(Shared {
                 mailbox: Mutex::new(Mailbox {
+                    accepted_snapshots: 0,
                     trace: VecDeque::new(),
                     queue: VecDeque::new(),
                     running: None,
@@ -250,7 +335,7 @@ impl BackgroundPersistence {
             observed_ticket: 0,
             requests: 0,
             reset_requests: 0,
-        }
+        })
     }
     fn lock(&self) -> std::sync::MutexGuard<'_, Mailbox> {
         self.shared
@@ -273,6 +358,11 @@ impl BackgroundPersistence {
             let mailbox = self.lock();
             if mailbox.queue.len() + usize::from(mailbox.running.is_some()) >= 2 {
                 return Err("Persistence queue is busy; current state is not yet saved".into());
+            }
+            if mailbox.accepted_snapshots + operation.snapshots() > 2 {
+                return Err(
+                    "Persistence snapshot queue is busy; current state is not yet saved".into(),
+                );
             }
         }
         if let Some(writer) = self.writer.take() {
@@ -342,11 +432,13 @@ impl BackgroundPersistence {
                 ..SaveTiming::default()
             });
             if let Some(trace) = &mut trace {
-                if let Some(snapshot) = &operation.snapshot {
+                trace.snapshot_count = operation.snapshots();
+                if let Some(snapshot) = operation.last_snapshot() {
                     capture_trace_bytes(trace, &snapshot.bytes, self.trace_count < 8);
                 }
                 trace.submit_ms = elapsed_ms(started);
             }
+            mailbox.accepted_snapshots += operation.snapshots();
             mailbox.queue.push_back(Request {
                 ticket,
                 operation,
@@ -364,6 +456,13 @@ impl BackgroundPersistence {
         self.error_kind = Some(kind);
         self.last_error = Some(error.clone());
         error
+    }
+    fn reject_current(&mut self, kind: &'static str, error: String) -> String {
+        self.current_invalid = true;
+        self.desired = None;
+        self.desired_accepted = false;
+        self.desired_revision = self.desired_revision.saturating_add(1);
+        self.latch(kind, error)
     }
     fn collect(&mut self) -> Result<(), String> {
         let completions: Vec<_> = self
@@ -388,15 +487,16 @@ impl BackgroundPersistence {
             self.observed_ticket = result.ticket;
             match result.result {
                 Ok(_) => {
+                    self.loaded = result.has_data;
                     self.published_revision = result.revision;
                     self.published_ticket = Some(result.ticket);
-                    if result.revision == self.desired_revision {
+                    if !self.current_invalid && result.revision == self.desired_revision {
                         self.last_error = None;
                         self.error_kind = None;
                     }
                 }
                 Err(error) => {
-                    new_error = Some(self.latch("write", error));
+                    new_error = Some(self.latch(result.error_kind.unwrap_or("write"), error));
                 }
             }
         }
@@ -408,6 +508,9 @@ impl BackgroundPersistence {
     }
 }
 impl HostService for BackgroundPersistence {
+    fn background_writes_enabled(&self) -> bool {
+        true
+    }
     fn set_persistence_tracing(&mut self, enabled: bool) {
         self.tracing = enabled;
         self.trace_count = 0;
@@ -421,72 +524,84 @@ impl HostService for BackgroundPersistence {
         if !self.enabled || self.retired.load(Ordering::Acquire) {
             return Ok(());
         }
-        let mut reset = false;
-        let mut data = None;
+        let started = self.tracing.then(Instant::now);
+        let mut effects = Vec::new();
+        let mut snapshots = 0;
         for event in events {
             if self.config.reset_event.as_ref() == Some(&event.name) {
                 self.reset_requests = self.reset_requests.saturating_add(1);
                 if event.payload.get("confirm").and_then(Value::as_bool) != Some(true) {
-                    return Err(self.latch(
+                    return Err(self.reject_current(
                         "reset",
                         "Persistence reset requires confirm=true; previous save preserved".into(),
                     ));
                 }
-                reset = true;
-                data = None;
+                effects.push(Effect::Reset);
             } else if event.name == self.config.write_event {
                 self.requests = self.requests.saturating_add(1);
-                data = Some(
-                    event
-                        .payload
-                        .get(&self.config.payload_field)
-                        .ok_or_else(|| {
-                            format!(
-                                "Persistence event '{}' needs field '{}'",
-                                event.name, self.config.payload_field
-                            )
-                        })?,
-                );
+                let Some(value) = event.payload.get(&self.config.payload_field) else {
+                    return Err(self.reject_current(
+                        "snapshot",
+                        format!(
+                            "Persistence event '{}' needs field '{}'",
+                            event.name, self.config.payload_field
+                        ),
+                    ));
+                };
+                snapshots += 1;
+                if snapshots > 2 {
+                    return Err(self.reject_current("snapshot","Persistence batch exceeds two snapshots; no part of this batch was accepted".into()));
+                }
+                let snapshot = match snapshot(&self.config, value) {
+                    Ok(snapshot) => snapshot,
+                    Err(error) => return Err(self.reject_current("snapshot", error)),
+                };
+                effects.push(Effect::Write(snapshot));
+            }
+            if effects.len() > EFFECT_LIMIT {
+                return Err(self.reject_current(
+                    "snapshot",
+                    "Persistence batch exceeds 64 effects; no part of this batch was accepted"
+                        .into(),
+                ));
             }
         }
-        if !reset && data.is_none() {
+        if effects.is_empty() {
             return Ok(());
         }
         self.desired_revision = self
             .desired_revision
             .checked_add(1)
             .ok_or("Persistence revision range exhausted")?;
-        let started = self.tracing.then(Instant::now);
-        let bytes = match data {
-            Some(data) => match snapshot(&self.config, data) {
-                Ok(bytes) => Some(bytes),
-                Err(error) => {
-                    self.desired = None;
-                    self.desired_accepted = false;
-                    return Err(self.latch("snapshot", error));
-                }
-            },
-            None => None,
-        };
-        // An unaccepted reset must precede the latest unaccepted state, including Undo.
-        let inherited_reset = self
-            .desired
-            .as_ref()
-            .filter(|operation| operation.reset && !self.desired_accepted);
-        let reset_revision = if reset {
-            self.desired_revision
-        } else {
-            inherited_reset.map_or(0, |operation| operation.reset_revision)
-        };
-        let reset = reset || inherited_reset.is_some();
+        // Preserve unaccepted reset sequences; an unaccepted ordinary snapshot
+        // may be superseded by the current state, but accepted work is immutable.
+        if let Some(previous) = self.desired.as_ref().filter(|operation| {
+            !self.desired_accepted
+                && operation
+                    .effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::Reset))
+        }) {
+            let mut combined = previous.effects.clone();
+            combined.extend(effects);
+            effects = combined;
+        }
+        if effects.len() > EFFECT_LIMIT
+            || effects
+                .iter()
+                .filter(|effect| matches!(effect, Effect::Write(_)))
+                .count()
+                > 2
+        {
+            return Err(self.reject_current("snapshot","Persistence pending batch exceeds its effect/snapshot limit; prepare a valid current snapshot".into()));
+        }
         self.desired = Some(Operation {
             serialize_ms: self.tracing.then(|| elapsed_ms(started)),
             revision: self.desired_revision,
-            reset,
-            reset_revision,
-            snapshot: bytes,
+            effects,
             submitted: Instant::now(),
         });
+        self.current_invalid = false;
         self.desired_accepted = false;
         self.submit(false)
             .map_err(|error| self.latch("busy", error))
@@ -504,7 +619,7 @@ impl HostService for BackgroundPersistence {
                 .is_some_and(|result| result.ticket > self.observed_ticket)
     }
     fn has_unsaved_effects(&self) -> bool {
-        self.desired_revision != self.published_revision
+        self.current_invalid || self.desired_revision != self.published_revision
     }
     fn retry_pending(&mut self) -> Result<(), String> {
         let _ = self.collect();
@@ -537,6 +652,24 @@ impl HostService for BackgroundPersistence {
         }
         mailbox.results.iter().find(|result|result.ticket == ticket).map_or_else(||json!({"status":"expired"}), |result|json!({"status":"completed","session":session,"ticket":ticket,"revision":result.revision,"result":match &result.result {Ok(true)=>"published",Ok(false)=>"already_published",Err(_)=>"failed"},"error":result.result.as_ref().err()}))
     }
+    fn acknowledge_effect(&mut self, session: u64, ticket: u64) -> bool {
+        if session != self.session {
+            return false;
+        }
+        // Collection updates current confirmation before a caller releases its receipt.
+        let _ = self.collect();
+        let mut mailbox = self.lock();
+        if let Some(position) = mailbox
+            .results
+            .iter()
+            .position(|result| result.ticket == ticket)
+        {
+            mailbox.results.remove(position);
+            true
+        } else {
+            false
+        }
+    }
     fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }
@@ -553,10 +686,10 @@ impl HostService for BackgroundPersistence {
                 .is_some_and(|result| result.ticket > self.observed_ticket);
         let mut value = json!({"mode":"background", "enabled":self.enabled, "namespace":self.config.namespace,"slot":self.config.slot,
             "data_key":self.config.data_key,"version":self.config.version,"session":self.session,
-            "loaded":!self.initial.is_empty(),"requests":self.requests,"writes":mailbox.writes,"reset_requests":self.reset_requests,"resets":mailbox.resets,
+            "loaded":self.loaded,"requests":self.requests,"writes":mailbox.writes,"reset_requests":self.reset_requests,"resets":mailbox.resets,
             "pending":pending,"unsaved":self.has_unsaved_effects(),"queue_len":mailbox.queue.len(),"running":mailbox.running,
             "latest_ticket":self.latest_ticket,"published_ticket":self.published_ticket,"current_revision":self.desired_revision,"published_revision":self.published_revision,
-            "snapshot_bytes":self.desired.as_ref().and_then(|operation| operation.snapshot.as_ref()).map_or(0, |snapshot|snapshot.bytes.len()),
+            "snapshot_bytes":self.desired.as_ref().map_or(0, |operation|operation.effects.iter().map(|effect|if let Effect::Write(snapshot)=effect{snapshot.bytes.len()}else{0}).sum::<usize>()),
             "unsaved_age_ms":self.desired.as_ref().filter(|_|self.has_unsaved_effects()).map(|operation| operation.submitted.elapsed().as_secs_f64()*1000.),
             "write_blocked":self.last_error.is_some(),"last_error":self.last_error,"error_kind":self.error_kind,
             "recovery_file":mailbox.recovery.as_ref().map(|path|path.to_string_lossy().into_owned())});
@@ -576,7 +709,7 @@ impl Drop for BackgroundPersistence {
 }
 
 fn worker(writer: &mut PersistenceService, shared: &Shared) {
-    let mut completed_reset = None;
+    let mut progress: Option<(u64, usize)> = None;
     loop {
         let (mut request, dependency_failed) = {
             let mut mailbox = shared
@@ -599,17 +732,21 @@ fn worker(writer: &mut PersistenceService, shared: &Shared) {
             Err("Persistence failed_dependency: previous accepted request failed".into())
         } else {
             (|| {
-                if request.operation.reset
-                    && completed_reset != Some(request.operation.reset_revision)
-                {
-                    writer.reset_save_with(|from, to| fs::rename(from, to))?;
-                    completed_reset = Some(request.operation.reset_revision);
+                let start = progress
+                    .filter(|(revision, _)| *revision == request.operation.revision)
+                    .map_or(0, |(_, count)| count);
+                let mut published = false;
+                for (index, effect) in request.operation.effects.iter().enumerate().skip(start) {
+                    match effect {
+                        Effect::Reset => writer.reset_save_with(|from, to| fs::rename(from, to))?,
+                        Effect::Write(snapshot) => {
+                            published |=
+                                publish_prepared(writer, &snapshot.bytes, request.trace.as_mut())?;
+                        }
+                    }
+                    progress = Some((request.operation.revision, index + 1));
                 }
-                if let Some(snapshot) = &request.operation.snapshot {
-                    publish_prepared(writer, &snapshot.bytes, request.trace.as_mut())
-                } else {
-                    Ok(true)
-                }
+                Ok(published)
             })()
         };
         let mut mailbox = shared
@@ -618,6 +755,7 @@ fn worker(writer: &mut PersistenceService, shared: &Shared) {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         mailbox.failed |= result.is_err();
         mailbox.running = None;
+        mailbox.accepted_snapshots -= request.operation.snapshots();
         mailbox.writes = writer.writes;
         mailbox.resets = writer.resets;
         mailbox.recovery = writer.recovery_file.clone();
@@ -633,6 +771,12 @@ fn worker(writer: &mut PersistenceService, shared: &Shared) {
             ticket: request.ticket,
             revision: request.operation.revision,
             result,
+            error_kind: if dependency_failed {
+                Some("failed_dependency")
+            } else {
+                writer.error_kind
+            },
+            has_data: request.operation.has_data(),
             finished: Instant::now(),
         });
         while mailbox.results.len() > RESULT_LIMIT {
@@ -652,7 +796,7 @@ fn publish_prepared(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(trace) = &mut trace {
-        trace.publication_lock_ms = elapsed_ms(started);
+        trace.publication_lock_ms += elapsed_ms(started);
     }
     if writer.write_blocked {
         return Err(writer
@@ -661,16 +805,29 @@ fn publish_prepared(
             .unwrap_or("Persistence writes are blocked".into()));
     }
     let started = trace.as_ref().map(|_| Instant::now());
-    let observed = observe_save(&writer.path).map_err(|error| error.message)?;
+    let observed = observe_background_source(&writer.path).map_err(|error| {
+        writer.write_blocked = writer.config.invalid_save == InvalidSavePolicy::ReadOnly;
+        writer.latch(error.kind(), error.message)
+    })?;
     if writer.source != observed || matches!(writer.source, SaveRevision::Unavailable) {
-        decode_envelope(&writer.path, &observed, &writer.config).map_err(|error| error.message)?;
+        decode_envelope(&writer.path, &observed, &writer.config).map_err(|error| {
+            writer.write_blocked = writer.config.invalid_save == InvalidSavePolicy::ReadOnly;
+            writer.latch(error.kind(), error.message)
+        })?;
         writer.require_source(&observed)?;
     }
     if let Some(trace) = &mut trace {
-        trace.source_ms = elapsed_ms(started);
+        trace.source_ms += elapsed_ms(started);
     }
     if matches!(&observed, SaveRevision::Bytes(current) if current == bytes) {
+        writer.clear_error();
         return Ok(false);
+    }
+    // Release the bounded read buffer before allocating the new owned revision.
+    drop(observed);
+    #[cfg(test)]
+    if std::mem::take(&mut writer.fail_publication_once) {
+        return Err(writer.latch("write", "injected publication failure".into()));
     }
     if !publish_atomic_observed(
         &writer.path,
@@ -678,7 +835,9 @@ fn publish_prepared(
         &writer.retired,
         |from, to| fs::rename(from, to),
         trace,
-    )? {
+    )
+    .map_err(|error| writer.latch("write", error))?
+    {
         return Err("Persistence publication was cancelled".into());
     }
     writer.source = SaveRevision::Bytes(bytes.to_vec());
@@ -686,15 +845,56 @@ fn publish_prepared(
     writer.clear_error();
     Ok(true)
 }
+fn observe_background_source(path: &Path) -> Result<SaveRevision, ReadError> {
+    let mut file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(SaveRevision::Absent);
+        }
+        Err(error) => {
+            return Err(ReadError {
+                message: format!("Cannot read persistence save '{}': {error}", path.display()),
+                io: true,
+            });
+        }
+    };
+    let mut bytes = Vec::with_capacity(MAX_SAVE_BYTES);
+    let mut chunk = [0u8; 8192];
+    loop {
+        let read = file.read(&mut chunk).map_err(|error| ReadError {
+            message: format!("Cannot read persistence save: {error}"),
+            io: true,
+        })?;
+        if read == 0 {
+            return Ok(SaveRevision::Bytes(bytes));
+        }
+        if read > MAX_SAVE_BYTES - bytes.len() {
+            return Err(ReadError {
+                message: format!("Persistence save exceeds {MAX_SAVE_BYTES} bytes"),
+                io: false,
+            });
+        }
+        bytes.extend_from_slice(&chunk[..read]);
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     fn serial() -> std::sync::MutexGuard<'static, ()> {
         static SERIAL: Mutex<()> = Mutex::new(());
-        SERIAL
+        let guard = SERIAL
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while SNAPSHOT_MEMORY.load(Ordering::Acquire) != 0 {
+            assert!(
+                Instant::now() < deadline,
+                "previous detached test writer did not release byte budget"
+            );
+            std::thread::yield_now();
+        }
+        guard
     }
     fn fixture(label: &str) -> (PathBuf, BackgroundPersistence) {
         let root = super::super::tests::root(label);
@@ -995,5 +1195,251 @@ mod tests {
         assert!(a["sync_ms"].as_f64().unwrap() >= 0.);
         service.set_persistence_tracing(false);
         assert!(service.diagnostics().get("save_trace").is_none());
+    }
+    #[test]
+    fn explicit_receipt_acknowledgement_expires_only_completed_local_ticket() {
+        let _serial = serial();
+        let (_root, mut service) = fixture("async-ack");
+        let lease = service.writer.as_ref().unwrap()._lease.clone();
+        let guard = lease.publication.lock().unwrap();
+        service.consume(&[save(json!(1))]).unwrap();
+        assert!(!service.acknowledge_effect(service.session, 1));
+        drop(guard);
+        drain(&mut service);
+        let receipt = service.effect_result(service.session, 1);
+        assert_eq!(receipt["result"], json!("published"));
+        assert!(!service.acknowledge_effect(service.session + 1, 1));
+        assert!(service.acknowledge_effect(service.session, 1));
+        assert_eq!(
+            service.effect_result(service.session, 1)["status"],
+            json!("expired")
+        );
+        assert_eq!(
+            receipt["result"],
+            json!("published"),
+            "caller-owned immutable receipt survives ACK"
+        );
+        assert!(!service.has_unsaved_effects());
+    }
+    #[test]
+    fn blocked_publication_in_one_slot_does_not_block_another_slot() {
+        let _serial = serial();
+        let (root, mut blocked) = fixture("async-slots");
+        let mut config = blocked.config.clone();
+        config.slot = "independent".into();
+        let mut independent = BackgroundPersistence::new(
+            PersistenceService::new(&root, config, Arc::new(AtomicBool::new(false))).unwrap(),
+        );
+        let lease = blocked.writer.as_ref().unwrap()._lease.clone();
+        let guard = lease.publication.lock().unwrap();
+        blocked.consume(&[save(json!({"blocked":1}))]).unwrap();
+        independent
+            .consume(&[save(json!({"independent":2}))])
+            .unwrap();
+        drain(&mut independent);
+        assert!(!independent.has_unsaved_effects());
+        assert!(blocked.has_pending_effects());
+        drop(guard);
+        drain(&mut blocked);
+        assert!(!blocked.has_unsaved_effects());
+    }
+    #[test]
+    fn aggregate_snapshot_admission_rejects_and_recovers_without_unbounded_buffers() {
+        let _serial = serial();
+        let config = super::super::tests::config("memory-fixture");
+        let mut snapshots = Vec::new();
+        for _ in 0..8 {
+            snapshots.push(snapshot(&config, &json!({"opaque":null})).unwrap());
+        }
+        assert!(snapshot(&config, &json!(1)).unwrap_err().contains("64 MiB"));
+        snapshots.pop();
+        snapshots.push(snapshot(&config, &json!([1, 2, 3])).unwrap());
+        assert_eq!(snapshots.len(), 8);
+        drop(snapshots);
+        assert_eq!(SNAPSHOT_MEMORY.load(Ordering::Acquire), 0);
+    }
+    #[test]
+    fn large_snapshot_preserves_unknown_values_and_matches_synchronous_file() {
+        let _serial = serial();
+        let (root, mut asynchronous) = fixture("async-large");
+        let sync_root = root.join("sync");
+        let mut synchronous = PersistenceService::new(
+            &sync_root,
+            asynchronous.config.clone(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        let data = json!({"history":[{"opaque":"x".repeat(1024*1024),"null":null}],"maximum":10.0,"foreign":{"id":"Stable/ID"}});
+        asynchronous.consume(&[save(data.clone())]).unwrap();
+        drain(&mut asynchronous);
+        synchronous.consume(&[save(data.clone())]).unwrap();
+        assert_eq!(published(&root), data);
+        let async_path = root
+            .join(format!("ns-{}", hex(b"async-fixture")))
+            .join(format!("slot-{}.json", hex(b"state")));
+        assert_eq!(
+            fs::read(async_path).unwrap(),
+            fs::read(&synchronous.path).unwrap()
+        );
+    }
+    #[test]
+    fn reset_success_then_publication_failure_retries_snapshot_without_repeating_reset() {
+        let _serial = serial();
+        let (root, initial) = fixture("async-partial-reset");
+        let path = initial.writer.as_ref().unwrap().path.clone();
+        // Seed using a separate owner before the background writer is active.
+        let mut seed = PersistenceService::new(
+            &root,
+            initial.config.clone(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        seed.write(&json!({"old":1})).unwrap();
+        let original = fs::read(&path).unwrap();
+        let mut config = initial.config.clone();
+        config.invalid_save = InvalidSavePolicy::ReadOnly;
+        drop(initial);
+        drop(seed);
+        let mut writer =
+            PersistenceService::new(&root, config, Arc::new(AtomicBool::new(false))).unwrap();
+        writer.config.reset_event = Some("fixture.reset".into());
+        writer.fail_publication_once = true;
+        let mut service = BackgroundPersistence::new(writer);
+        service
+            .consume(&[
+                GameEvent::new("fixture.reset", json!({"confirm":true})),
+                save(json!({"new":2})),
+            ])
+            .unwrap();
+        drain(&mut service);
+        assert!(service.has_unsaved_effects());
+        let recovery = service.diagnostics()["recovery_file"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(fs::read(&recovery).unwrap(), original);
+        assert!(!path.exists());
+        service.retry_pending().unwrap();
+        drain(&mut service);
+        assert_eq!(published(&root), json!({"new":2}));
+        assert_eq!(service.diagnostics()["resets"], json!(1));
+        assert_eq!(fs::read(&recovery).unwrap(), original);
+    }
+    #[test]
+    fn malformed_current_events_cannot_confirm_previously_published_state() {
+        let _serial = serial();
+        let (_root, mut service) = fixture("async-malformed");
+        service.consume(&[save(json!({"old":1}))]).unwrap();
+        drain(&mut service);
+        let published = service.published_revision;
+        assert!(
+            service
+                .consume(&[GameEvent::new("fixture.save", json!({"wrong":2}))])
+                .is_err()
+        );
+        assert!(service.has_unsaved_effects());
+        assert!(service.last_error.is_some());
+        assert!(service.retry_pending().is_err());
+        assert_eq!(service.published_revision, published);
+        service.poll().unwrap();
+        assert!(service.has_unsaved_effects());
+        assert!(
+            service
+                .consume(&[GameEvent::new("fixture.reset", json!({"confirm":false}))])
+                .is_err()
+        );
+        assert!(service.has_unsaved_effects());
+        assert!(service.retry_pending().is_err());
+        service.consume(&[save(json!({"new":3}))]).unwrap();
+        drain(&mut service);
+        assert!(!service.has_unsaved_effects());
+        assert!(service.last_error.is_none());
+    }
+    #[test]
+    fn mixed_batches_preserve_every_write_reset_and_recovery_in_sync_order() {
+        let _serial = serial();
+        for (label, events) in [
+            (
+                "write-reset",
+                vec![
+                    save(json!({"a":1})),
+                    GameEvent::new("fixture.reset", json!({"confirm":true})),
+                    save(json!({"b":2})),
+                ],
+            ),
+            (
+                "two-resets",
+                vec![
+                    GameEvent::new("fixture.reset", json!({"confirm":true})),
+                    save(json!({"a":1})),
+                    GameEvent::new("fixture.reset", json!({"confirm":true})),
+                    save(json!({"b":2})),
+                ],
+            ),
+        ] {
+            let root = super::super::tests::root(label);
+            let mut config = super::super::tests::config("async-fixture");
+            config.reset_event = Some("fixture.reset".into());
+            let mut sync = PersistenceService::new(
+                &root.join("sync"),
+                config.clone(),
+                Arc::new(AtomicBool::new(false)),
+            )
+            .unwrap();
+            let mut async_source = PersistenceService::new(
+                &root.join("async"),
+                config,
+                Arc::new(AtomicBool::new(false)),
+            )
+            .unwrap();
+            sync.write(&json!({"c":0})).unwrap();
+            async_source.write(&json!({"c":0})).unwrap();
+            let mut service = BackgroundPersistence::new(async_source);
+            sync.consume(&events).unwrap();
+            service.consume(&events).unwrap();
+            drain(&mut service);
+            assert_eq!(published(&root.join("async")), sync.data.clone().unwrap());
+            let recovery = service.diagnostics()["recovery_file"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert_eq!(
+                fs::read(recovery).unwrap(),
+                fs::read(sync.recovery_file.as_ref().unwrap()).unwrap()
+            );
+            assert_eq!(service.diagnostics()["writes"], json!(sync.writes));
+            assert_eq!(service.diagnostics()["resets"], json!(sync.resets));
+            drop(service);
+            let deadline = Instant::now() + std::time::Duration::from_secs(5);
+            while SNAPSHOT_MEMORY.load(Ordering::Acquire) != 0 {
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+        }
+    }
+    #[test]
+    fn oversized_event_batch_has_no_partial_acceptance_or_metadata_growth() {
+        let _serial = serial();
+        let (_root, mut service) = fixture("async-batch-limit");
+        let path = service.writer.as_ref().unwrap().path.clone();
+        assert!(
+            service
+                .consume(&[save(json!(1)), save(json!(2)), save(json!(3))])
+                .unwrap_err()
+                .contains("two snapshots")
+        );
+        assert_eq!(service.lock().next_ticket, 1);
+        assert!(!path.exists());
+        assert!(service.has_unsaved_effects());
+        let events = (0..=EFFECT_LIMIT)
+            .map(|_| GameEvent::new("fixture.reset", json!({"confirm":true})))
+            .collect::<Vec<_>>();
+        assert!(service.consume(&events).unwrap_err().contains("64 effects"));
+        assert_eq!(service.lock().next_ticket, 1);
+        assert!(!path.exists());
+        assert!(service.retry_pending().is_err());
+        service.consume(&[save(json!({"current":4}))]).unwrap();
+        drain(&mut service);
+        assert!(!service.has_unsaved_effects());
     }
 }
