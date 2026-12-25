@@ -95,6 +95,25 @@
       ]
     ]
   },
+  "native-garden-controls": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 2700,
+    "artifacts": [
+      "native-garden-controls/inputs.json",
+      "native-garden-controls/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/native_garden_stand.py",
+        "controls",
+        "{artifacts}/native-garden-controls"
+      ]
+    ]
+  },
   "native-garden-live": {
     "group": "gpu",
     "render": "window",
