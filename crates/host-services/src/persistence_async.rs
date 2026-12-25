@@ -982,6 +982,7 @@ mod tests {
             service.last_error.is_some(),
             "old publication must not clear current busy error"
         );
+        assert_eq!(service.diagnostics()["error_kind"], "busy");
         service.retry_pending().unwrap();
         drain(&mut service);
         assert_eq!(published(&root), json!({"value":1,"unknown":null}));
@@ -1141,6 +1142,11 @@ mod tests {
                 .unwrap_err()
                 .contains("active background writer")
         );
+        assert_ne!(
+            candidate.diagnostics()["error_kind"],
+            "busy",
+            "an ownership conflict must not permit automatic retry on close"
+        );
         assert_eq!(published(&root), json!({"active":1}));
         let shared = service.shared.clone();
         drop(service);
@@ -1193,6 +1199,11 @@ mod tests {
                 .consume(&[save(json!({"third":3}))])
                 .unwrap_err()
                 .contains("explicitly retry")
+        );
+        assert_ne!(
+            service.diagnostics()["error_kind"],
+            "busy",
+            "a new save after publication failure must still require explicit retry"
         );
         fs::remove_file(&path).unwrap();
         service.retry_pending().unwrap();
