@@ -305,7 +305,7 @@
     "crates/player/src/script_ui.rs": "f9a0146968373ba6d5ff775098584790e4629ceda68761b9cf241045b4b56acc",
     "crates/player/src/settings_check.rs": "abb054e866f6bd7e351767e37f8840875ce8a7743685e6f9446a3b4a9567c86a",
     "crates/player/src/source_modules.rs": "11d6649a8764cd8108acc9547f35816e5a2397436c8944eba0ab85805c9e94ce",
-    "crates/player/src/ui.rs": "4c84ea2a837848311d23688108860dff533d6a21faa1d3fc3e0fe775da3a4f92",
+    "crates/player/src/ui.rs": "4874d8b1c14fb1ef2161fd212172f8ab99d29889ec2ee4a977f340bd89c08d95",
     "crates/player/tests/physics_slot.rs": "5139befc028d38edc950eb19cf69d4ed5c9a0e4f1a51996dcdbc641427c32a93",
     "crates/player/tests/rust_prototype_routes.rs": "482efeb977f39909cbe7a7939104f7523b512b0a6caf441d5fbb0b6429e789d1",
     "crates/project-g1/Cargo.toml": "c8a803155ee69c898b77a2b70f2f359486a6fe9672f6987c26f1f68247bf8d8d",
