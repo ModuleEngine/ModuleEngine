@@ -20,6 +20,27 @@ live = local("native_garden_live")
 
 
 class StandTests(unittest.TestCase):
+    def test_live_gate_requires_recognized_menu_before_input_and_transition_away(self):
+        class Surface:
+            size = (1280, 720)
+            pixels = {}
+            def convert(self, mode): return self
+            def crop(self, bounds): return self
+            def getextrema(self): return [(0, 255)]*3 if self.pixels else [(255, 255)]*3
+            def getpixel(self, point): return self.pixels.get(point, (255, 255, 255))
+
+        surface = Surface()
+        for menu in (False, True):
+            self.assertFalse(live.live_frame_matches(surface, surface.size, menu))
+        surface.pixels = {(x, y): (31, 91, 78) for x, y in
+                          ((86, 411), (347, 410), (91, 439), (344, 439))}
+        self.assertFalse(live.live_frame_matches(surface, surface.size, True))
+        surface.pixels.update({(87, 309): (224, 167, 72), (80, 483): (249, 244, 227),
+                               (353, 551): (249, 244, 227)})
+        self.assertTrue(live.live_frame_matches(surface, surface.size, True))
+        self.assertFalse(live.live_frame_matches(surface, (960, 540), True))
+        self.assertFalse(live.live_frame_matches(surface, surface.size, False))
+
     def test_gate_verifies_identity_and_control_mode(self):
         cfg = dict(version=1, token="0123456789abcdef", through_tick=300, diagnostic_lockstep=False)
         owner = dict(pid=12, hwnd=42, exe=sys.executable, title=session.TITLE)

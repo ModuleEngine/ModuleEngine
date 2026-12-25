@@ -99,12 +99,31 @@ def analyze_pair(disk, memory, schedule, disk_file=None, completed_frame_ticks=N
     require(not any(k[1] in physical for k in mr), "Physical IO executed in memory control")
     required_save = {"save_total", "ownership_validation", "publication_lock_wait", "observe_save",
                      "envelope_prepare", "serialize"}
+    unresolved_locks = {}
     for t in [r["tick"] for r in d]:
         for side, source in (("disk", dr), ("memory", mr)):
             full = source.get((t, "worker_full_step"), [])
             require(len(full) == 1 and full[0]["end_ns"] > full[0]["start_ns"], "Missing/nonpositive confirmed full step")
             for phase in required_save | (physical if side == "disk" else set()):
                 rows = source.get((t, phase), [])
+                if (phase == "publication_lock_wait" and len(rows) == 1
+                        and rows[0]["start_ns"] == rows[0]["end_ns"]):
+                    # An uncontended acquisition can fit in one clock reading.
+                    # Preserve the raw tie. Only adjacent, measured boundaries
+                    # in this very save can delimit the unknown wait.
+                    prev = source.get((t, "ownership_validation"), [])
+                    follow = source.get((t, "observe_save"), [])
+                    total = source.get((t, "save_total"), [])
+                    require(len(prev) == len(follow) == len(total) == 1,
+                            "Missing clock boundary for publication lock")
+                    start, end = prev[0]["end_ns"], follow[0]["start_ns"]
+                    require(total[0]["start_ns"] <= prev[0]["start_ns"] < start
+                            <= rows[0]["start_ns"] <= end < follow[0]["end_ns"]
+                            <= total[0]["end_ns"] and start < end,
+                            "Unbounded publication lock reading")
+                    unresolved_locks[t, side] = dict(start_ns=start, end_ns=end,
+                                                    enclosing_ms=(end - start) / 1e6)
+                    continue
                 require(len(rows) == 1 and full[0]["start_ns"] <= rows[0]["start_ns"]
                         < rows[0]["end_ns"] <= full[0]["end_ns"], "Missing/empty/outside-step phase: " + side + "/" + phase)
     ticks = []
@@ -119,6 +138,10 @@ def analyze_pair(disk, memory, schedule, disk_file=None, completed_frame_ticks=N
                 and item["phases"]["worker_full_step"]["memory_calls"] == 1,
                 f"Ambiguous full step for tick {tick}")
         for mode, source in (("disk", dr), ("memory", mr)):
+            if (tick, mode) in unresolved_locks:
+                wait = item["phases"]["publication_lock_wait"]
+                wait[mode + "_ms"] = None
+                wait[mode + "_clock_bounds"] = unresolved_locks[tick, mode]
             parent = source[(tick, "worker_full_step")][0]
             children = [row for (t, p), rows in source.items() if t == tick and p != "worker_full_step" for row in rows]
             item[mode + "_unattributed_ms"] = exclusive_ms(parent, children)
@@ -127,10 +150,13 @@ def analyze_pair(disk, memory, schedule, disk_file=None, completed_frame_ticks=N
         ticks.append(item)
     return {"schema": 1, "scope": "diagnostic; paired elapsed differences are not isolated disk proof alone",
             "paired_ticks": [61, 300],
+            "lock_wait_fully_resolved": not unresolved_locks,
+            "unresolved_lock_waits": len(unresolved_locks),
             "last_confirmed_tick": {side: max(r["tick"] for r in trace["rows"] if r["kind"] == "step")
                                     for side, trace in (("disk", disk), ("memory", memory))},
             "saves": d, "ticks": ticks, "physical_final_bytes_verified": disk_file is not None,
-            "limits": ["Memory control removes observe_save read and publication IO, retains serialization/state preparation.",
+            "limits": ["Tied clock readings leave lock time unknown inside the measured envelope. Never impute zero or add the envelope.",
+                       "Memory control removes observe_save read and publication IO, retains serialization/state preparation.",
                        "Close timing does not imply durability; sync_all and rename are distinct.",
                        "Nested phase durations must not be summed; unattributed uses interval union.",
                        "Missing completed frame is unknown, never inferred from successful game step."]}
