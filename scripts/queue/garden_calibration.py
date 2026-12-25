@@ -58,8 +58,9 @@ def verdict(trials, judge):
             values = {side: [trials[f"pair-{i}-{side}"]["metrics"][kind][stat] for i in range(5)]
                       for side in "RI"}
             comparisons[f"{kind}.{stat}"] = judge("timing", values["R"], values["I"], True)
-    return dict(metrics=comparisons, accepted=all(row["verdict"] in ("same", "better")
-                                                for row in comparisons.values()))
+    return dict(metrics=comparisons, accepted=all(
+        row["verdict"] in ("same", "better") and row.get("borderline") is False
+        for row in comparisons.values()))
 
 
 def execute(stand, bins, base, out, work, summary, session):
@@ -111,7 +112,7 @@ def main(out):
                    scope="R/R* clean CPU producer/consumption and callback timing only; no images or OS scanout",
                    unavailable=["OS-displayed FPS", "input-to-display latency", "per-tick full CPU cost", "GPU elapsed", "pixel parity"],
                    stop_on="Any launch, input/outcome, focus/visibility, coverage or tempo failure; no retries",
-                   judgement="Existing Bench judge_metric on five run p50/p95/p99; missing/inconclusive blocks calibration")
+                   judgement="Existing Bench judge_metric on five run p50/p95/p99; missing, inconclusive or borderline blocks calibration")
     stand.write(out / "inputs.json", summary)
     stand.write(out / "summary.json", summary)
     try:
@@ -120,7 +121,7 @@ def main(out):
         summary["judgement_result"] = verdict(summary["trials"], judge_metric)
         summary["completed"] = True
         summary["calibration_accepted"] = summary["judgement_result"]["accepted"]
-        stand.require(summary["calibration_accepted"], "R/R* timing calibration worse, missing or inconclusive")
+        stand.require(summary["calibration_accepted"], "R/R* timing calibration worse, missing, inconclusive or borderline")
     except Exception as exc:
         summary["failure"] = str(exc)
         raise

@@ -44,7 +44,21 @@ class CalibrationTests(unittest.TestCase):
         trials = {f"pair-{i}-{side}": dict(metrics=values) for i in range(5) for side in "RI"}
         for status in ("missing", "inconclusive", "worse"):
             self.assertFalse(calibration.verdict(trials, lambda *args: dict(verdict=status))["accepted"])
-        self.assertTrue(calibration.verdict(trials, lambda *args: dict(verdict="same"))["accepted"])
+        self.assertTrue(calibration.verdict(trials, lambda *args: dict(verdict="same", borderline=False))["accepted"])
+
+    def test_borderline_same_leaves_calibration_open(self):
+        from bench import judge_metric
+
+        trials = {f"pair-{i}-{side}": dict(metrics=calibration.metrics(report()))
+                  for i in range(5) for side in "RI"}
+        self.assertTrue(calibration.verdict(trials, judge_metric)["accepted"])
+        for i in range(5):
+            trials[f"pair-{i}-I"]["metrics"]["producer_interval"]["p50_ms"] *= 1.048
+        result = calibration.verdict(trials, judge_metric)
+        metric = result["metrics"]["producer_interval.p50_ms"]
+        self.assertEqual(metric["verdict"], "same")
+        self.assertTrue(metric["borderline"])
+        self.assertFalse(result["accepted"])
 
     def test_first_original_failure_stops_without_instrumented_launch_or_transfer(self):
         launched = []
