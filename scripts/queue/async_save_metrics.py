@@ -128,7 +128,8 @@ def analyze(report, background, trace, final_sha):
             and "4080 SUPER" in report["gui_graphics"]["adapter_name"]
             and "4080 SUPER" in report["vulkan_device"], "Invalid hardware, input or run")
     replay = report["input_replay"]
-    require(replay["sha256"] == TAPE_SHA and replay["complete_prefix"] and replay["through_tick"] > 300
+    require(replay["sha256"] == TAPE_SHA and replay["complete_prefix"]
+            and report["minimum_replay_tick"] == 315 and replay["through_tick"] >= 315
             and abs(progress["fixed_step_seconds"] - 1/60) < 1e-9
             and .95 <= progress["game_seconds_per_wall_second"] <= 1.05, "Replay coverage or pace")
     events = replay["committed"][:300]

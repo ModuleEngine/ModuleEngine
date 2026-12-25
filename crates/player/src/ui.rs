@@ -88,6 +88,18 @@ fn benchmark_arm_mode(value: Option<&str>) -> Result<BenchmarkArmMode, String> {
     }
 }
 
+fn benchmark_min_tick(value: Option<&str>, has_replay: bool) -> Result<u64, String> {
+    match value {
+        None => Ok(0),
+        Some(value) if has_replay => value
+            .parse::<u64>()
+            .ok()
+            .filter(|tick| (1..=2400).contains(tick))
+            .ok_or_else(|| "MODULE_ENGINE_BENCHMARK_MIN_TICK must be in 1..=2400".into()),
+        Some(_) => Err("A minimum tick requires an explicit preset replay".into()),
+    }
+}
+
 fn benchmark_frame_count(value: Option<&str>) -> Result<usize, String> {
     match value {
         None => Ok(BENCHMARK_FRAMES),
@@ -543,6 +555,10 @@ pub fn run_benchmark_with_pacing(
     } else {
         None
     };
+    let min_tick = benchmark_min_tick(
+        env_option("MODULE_ENGINE_BENCHMARK_MIN_TICK")?.as_deref(),
+        replay.is_some(),
+    )?;
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let folder = folder.canonicalize().map_err(|e| e.to_string())?;
     let project_evidence = project_evidence(host.accepted_document())?;
@@ -588,6 +604,7 @@ pub fn run_benchmark_with_pacing(
                     uncapped,
                     frame_profiling,
                     target_frames,
+                    min_tick,
                     folder,
                     outcome,
                     physical_size,
@@ -993,9 +1010,7 @@ impl Player {
             if let Some(benchmark) = &mut self.benchmark {
                 benchmark.observe_arm_key(ui, now);
                 benchmark.complete_previous(now, cpu_usage);
-                if benchmark.samples.len() >= benchmark.target_frames
-                    && benchmark.game_frames.len() >= benchmark.target_frames
-                {
+                if benchmark.reached_target() {
                     if self.background_saves {
                         self.benchmark_ready_to_finish = true;
                         self.request_close(ui.ctx());
@@ -1537,6 +1552,7 @@ struct NativeBenchmark {
     uncapped: bool,
     frame_profiling: bool,
     target_frames: usize,
+    min_tick: u64,
     folder: PathBuf,
     outcome: Arc<Mutex<Option<Result<(), String>>>>,
     physical_size: Box<dyn Fn() -> Option<[u32; 2]>>,
@@ -1682,6 +1698,16 @@ fn timing_summary(mut values: Vec<f64>) -> Option<TimingSummary> {
 }
 
 impl NativeBenchmark {
+    fn reached_target(&self) -> bool {
+        self.samples.len() >= self.target_frames
+            && self.game_frames.len() >= self.target_frames
+            && (self.min_tick == 0
+                || self
+                    .samples
+                    .last()
+                    .is_some_and(|s| s.game_tick >= self.min_tick))
+    }
+
     fn arm(&mut self, now: Instant) -> bool {
         if self.arm_mode != BenchmarkArmMode::Manual || self.armed || self.finished {
             return false;
@@ -1889,10 +1915,7 @@ impl NativeBenchmark {
                 .filter_map(|s| s.framework_cpu_ms)
                 .collect(),
         );
-        let complete = self.armed
-            && self.samples.len() >= self.target_frames
-            && self.game_frames.len() >= self.target_frames
-            && interrupted.is_none();
+        let complete = self.armed && self.reached_target() && interrupted.is_none();
         let ui_fps = callback.as_ref().map(|s| 1000. / s.mean_ms);
         let game_frame_interval = timing_summary(
             self.game_frames
@@ -2049,6 +2072,13 @@ impl NativeBenchmark {
                 track.timing_report(self.started, snapshot.map_or(0, |s| s.state.tick));
             valid
         });
+        if self.min_tick != 0 {
+            report["minimum_replay_tick"] = serde_json::json!(self.min_tick);
+            report["completion_criterion"] = serde_json::json!(format!(
+                "At least {} samples and new Game frames and observed tick {} or later. 45-second watchdog.",
+                self.target_frames, self.min_tick
+            ));
+        }
         if let Some(trace) = snapshot.and_then(|snapshot| snapshot.service_poll_trace.as_ref()) {
             report["worker_service_polls"] = serde_json::json!({
                 "scope":"poll_services_wall_time_including_idle_checks",
@@ -2365,6 +2395,26 @@ mod timing_tests {
     use std::time::Duration;
 
     #[test]
+    fn recorded_minimum_tick_preserves_both_original_frame_requirements() {
+        assert_eq!(benchmark_min_tick(None, false).unwrap(), 0);
+        assert!(benchmark_min_tick(Some("315"), false).is_err());
+        assert!(benchmark_min_tick(Some("2401"), true).is_err());
+        let mut b = benchmark();
+        b.target_frames = 1;
+        b.min_tick = benchmark_min_tick(Some("315"), true).unwrap();
+        let mut s = sample(b.started);
+        s.game_tick = 315;
+        b.samples.push(s);
+        assert!(!b.reached_target());
+        b.game_frames.push(b.started);
+        assert!(b.reached_target());
+        b.samples[0].game_tick = 293;
+        assert!(!b.reached_target());
+        b.min_tick = 0;
+        assert!(b.reached_target());
+    }
+
+    #[test]
     fn longer_interactive_benchmark_is_explicit_and_bounded() {
         assert_eq!(benchmark_frame_count(None).unwrap(), 120);
         assert_eq!(benchmark_frame_count(Some("1800")).unwrap(), 1800);
@@ -2378,6 +2428,7 @@ mod timing_tests {
             replay: None,
             project_evidence: serde_json::Value::Null,
             target_frames: BENCHMARK_FRAMES,
+            min_tick: 0,
             uncapped: false,
             frame_profiling: false,
             folder: PathBuf::new(),

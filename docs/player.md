@@ -89,6 +89,12 @@ work and trace publication overhead. No extra polling clocks, counters or histor
 are enabled on the ordinary path. The close handshake must complete before
 `GameWorker::shutdown` retires services; a paused game still polls completions.
 
+For an explicit preset replay, `MODULE_ENGINE_BENCHMARK_MIN_TICK` may add
+a lower bound of 1 to 2400 on the last observed simulation tick. Both original
+frame counts and the 45-second watchdog still apply. The save comparison
+requests at least 2400 new frames and tick 315 so it can separately verify
+coverage on both sides of ticks 61–300.
+
 <a id="запуск"></a>
 
 ## Launch
