@@ -84,12 +84,18 @@ fn config() -> &'static Config {
             let rel = Path::new(relative);
             assert!(!relative.split(['/', '\\']).any(|p| p.is_empty() || p == "." || p == ".."));
             assert!(!rel.is_absolute() && !rel.components().any(|c| !matches!(c, Component::Normal(_))));
-            let path = root.join(rel); let raw = std::fs::read(&path).unwrap();
+            // The ticket uses slash-delimited inventory keys. Persistence
+            // joins the namespace and slot separately, using native separators.
+            // Match its exact spelling before pinning; never normalize a caller.
+            let path = rel.components().fold(root.clone(), |base, part| base.join(part));
+            let raw = std::fs::read(&path).unwrap();
             assert_eq!(hash.as_str(), Some(format!("{:x}", Sha256::digest(&raw)).as_str()), "Initial profile bytes changed");
             if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("slot-") && n.ends_with(".json")) {
                 let physical = std::fs::canonicalize(&path).unwrap();
                 let plain = physical.to_string_lossy().trim_start_matches("\\\\?\\").to_ascii_lowercase().replace('/', "\\");
                 assert_eq!(plain, path.to_string_lossy().to_ascii_lowercase().replace('/', "\\"), "Slot physical identity mismatch");
+                assert_eq!(path.parent().unwrap().canonicalize().unwrap().join(path.file_name().unwrap()).as_os_str(),
+                           physical.as_os_str(), "Canonical lease mismatch");
                 allowed.push(path); allowed.push(physical);
             }
         }
