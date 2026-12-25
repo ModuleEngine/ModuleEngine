@@ -20,6 +20,25 @@ live = local("native_garden_live")
 
 
 class StandTests(unittest.TestCase):
+    def test_single_menu_click_tracks_positions_and_stops_at_contention(self):
+        for size, x, y in [((1280, 720), 219, 424), ((1920, 1080), 328, 636),
+                           ((1360, 720), 259, 424)]:
+            pos = (y << 16) | x
+            expected = [(0x200, 0, pos-1), (0x201, 1, pos-1),
+                        (0x200, 1, pos), (0x202, 0, pos)]
+            sent = []
+            live.primary_click(lambda *message: sent.append(message), size)
+            self.assertEqual(sent, expected)
+            for stop in range(len(expected)):
+                sent.clear()
+                def guarded_post(*message):
+                    if len(sent) == stop:
+                        raise live.Interrupted("lost ownership or physical input")
+                    sent.append(message)
+                with self.assertRaises(live.Interrupted):
+                    live.primary_click(guarded_post, size)
+                self.assertEqual(sent, expected[:stop])
+
     def test_live_gate_requires_recognized_menu_before_input_and_transition_away(self):
         class Surface:
             size = (1280, 720)
