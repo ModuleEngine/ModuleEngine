@@ -1,4 +1,22 @@
 {
+  "async-save-series": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 3600,
+    "artifacts": [
+      "async-save-series/summary.json",
+      "async-save-series/preflight.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/async_save_series.py",
+        "{artifacts}/async-save-series"
+      ]
+    ]
+  },
   "async-save-contracts": {
     "group": "gpu",
     "render": "offscreen",
@@ -48,7 +66,7 @@
         "--features",
         "ui,g1,vulkan,audio,persistence",
         "--lib",
-        "benchmark_replay",
+        "ui::",
         "--",
         "--test-threads=1"
       ],

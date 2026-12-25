@@ -1056,6 +1056,10 @@ impl GameHost {
         self.services.enable_background_writes()
     }
 
+    pub fn background_saves_enabled(&self) -> bool {
+        self.services.background_writes_enabled()
+    }
+
     /// Diagnostic opt-in for replay benchmarks, never player preferences.
     pub fn set_persistence_tracing(&mut self, enabled: bool) {
         self.services.set_persistence_tracing(enabled);
