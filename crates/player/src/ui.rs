@@ -1357,10 +1357,8 @@ impl module_engine_native_ui::NativeApp for Player {
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &module_engine_native_ui::Window) {
         self.update_logic(ui.ctx());
-        if !ui.ctx().input(|i| i.viewport().minimized == Some(true)) {
-            if self.save_close.is_none() {
-                self.draw_native(ui, self.previous_ui_seconds);
-            }
+        if !ui.ctx().input(|i| i.viewport().minimized == Some(true)) && self.save_close.is_none() {
+            self.draw_native(ui, self.previous_ui_seconds);
         }
         self.save_ui(ui.ctx());
         // Winit input and GameWorker publication request immediate redraws.
