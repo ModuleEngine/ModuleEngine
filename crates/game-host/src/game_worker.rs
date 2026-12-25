@@ -233,6 +233,12 @@ pub enum CustomApplyMode {
 
 #[derive(Debug)]
 pub enum WorkerCommand {
+    /// Stop game mutations before awaiting the current save revision.
+    BeginSaveClose {
+        request: u64,
+    },
+    CancelSaveClose,
+    RetrySaves,
     SetPlaying(bool),
     SetFrameProfiling(bool),
     SetViewport {
@@ -333,6 +339,10 @@ pub struct GameSnapshot {
     pub presentation_ids: Vec<String>,
     pub game_diagnostics: Value,
     pub service_diagnostics: Value,
+    pub closing_for_save: bool,
+    pub save_close_request: Option<u64>,
+    pub services_pending: bool,
+    pub services_unsaved: bool,
     pub device: String,
     pub world_kind: WorldKind,
     pub renderer_performance: RendererPerformance,
@@ -431,6 +441,7 @@ fn finish_registered(workers: Vec<RegisteredWorker>) -> Result<(), String> {
 pub trait FixedInputReplay: Send + Sync {
     fn packet(&self, tick: u64) -> Option<&GameInput>;
     fn committed(&self, state: &GameState, events: &[module_engine_core::GameEvent]);
+    fn step_finished(&self, _tick: u64, _start: Instant, _end: Instant) {}
 }
 
 /// Dropping a handle only signals shutdown. The host, queued candidates, native
@@ -639,6 +650,8 @@ struct Actor {
     sequence: u64,
     epoch: u64,
     playing: bool,
+    save_close_previous_playing: Option<bool>,
+    save_close_request: Option<u64>,
     size: Option<[usize; 2]>,
     frame: Option<Arc<Frame>>,
     frame_tick: Option<u64>,
@@ -691,6 +704,8 @@ impl Actor {
             sequence: 0,
             epoch: 0,
             playing: false,
+            save_close_previous_playing: None,
+            save_close_request: None,
             size: None,
             frame: None,
             frame_tick: None,
@@ -746,10 +761,15 @@ impl Actor {
                 }
                 self.command(command);
             }
-            changed |= self.update_document();
+            if self.save_close_previous_playing.is_none() {
+                changed |= self.update_document();
+            }
             // R is a host command, including while paused or fault-latched.
             // Ordinary gameplay edges still wait for an actual playing tick.
-            changed |= self.process_restart_edge();
+            if self.save_close_previous_playing.is_none() {
+                changed |= self.process_restart_edge();
+            }
+            changed |= self.host.poll_services();
             if self.shared.shutdown.load(Ordering::Acquire) {
                 return;
             }
@@ -812,6 +832,7 @@ impl Actor {
                     );
                     let committed = after_tick > before_tick;
                     if committed && let Some(replay) = &self.replay {
+                        replay.step_finished(after_tick, now, step_ended);
                         replay.committed(self.host.session.state(), self.host.session.events());
                     }
                     if (committed || (input.restart && result.is_ok()))
@@ -861,11 +882,14 @@ impl Actor {
                 )
             });
             let presentation = self.presentation_wait();
-            let wait = owner_wait(
+            let mut wait = owner_wait(
                 simulation,
                 presentation,
                 self.host.has_pending_preparation(),
             );
+            if self.host.services.has_pending_effects() {
+                wait = wait.min(Duration::from_millis(5));
+            }
             if wait.is_zero() {
                 // A due tick still yields between bounded owner turns, without
                 // adding a millisecond after its deadline. The next turn checks
@@ -890,7 +914,52 @@ impl Actor {
     }
 
     fn command(&mut self, command: WorkerCommand) {
+        if self.save_close_previous_playing.is_some() {
+            let refusal = Err(
+                "Game is paused for save completion; return to the game before changing it".into(),
+            );
+            match &command {
+                WorkerCommand::SetPlaying(_) | WorkerCommand::InvalidateContent => return,
+                WorkerCommand::Restart { request } => {
+                    self.reply(*request, WorkerReplyKind::Restart, refusal);
+                    return;
+                }
+                WorkerCommand::UpdateDocument { request, .. } => {
+                    self.reply(*request, WorkerReplyKind::Document, refusal);
+                    return;
+                }
+                WorkerCommand::ApplyCustom { id, request, .. }
+                | WorkerCommand::ApplyRejected { id, request, .. } => {
+                    self.reply(*request, WorkerReplyKind::Custom(id.clone()), refusal);
+                    return;
+                }
+                _ => {}
+            }
+        }
         match command {
+            WorkerCommand::BeginSaveClose { request } => {
+                self.save_close_request = Some(request);
+                if self.save_close_previous_playing.is_none() {
+                    self.save_close_previous_playing = Some(self.playing);
+                    self.playing = false;
+                    self.clock = Instant::now();
+                    self.host.reset_presentation_history();
+                    self.reset_presentation_grid();
+                    if let Ok(mut mailbox) = self.shared.mailbox.lock() {
+                        mailbox.held = GameInput::default();
+                    }
+                }
+            }
+            WorkerCommand::CancelSaveClose => {
+                self.save_close_request = None;
+                if let Some(previous) = self.save_close_previous_playing.take() {
+                    self.playing = previous;
+                    self.clock = Instant::now();
+                    self.host.reset_presentation_history();
+                    self.reset_presentation_grid();
+                }
+            }
+            WorkerCommand::RetrySaves => self.host.retry_saves(),
             WorkerCommand::SetPlaying(playing) => {
                 if self.playing != playing {
                     self.playing = playing;
@@ -1637,6 +1706,10 @@ impl Actor {
             cancelled_input_ack: self.cancelled_input_ack,
             activity: self.host.activities(),
             service_diagnostics: self.host.services.diagnostics(),
+            closing_for_save: self.save_close_previous_playing.is_some(),
+            save_close_request: self.save_close_request,
+            services_pending: self.host.services.has_pending_effects(),
+            services_unsaved: self.host.services.has_unsaved_effects(),
         });
         if let Ok(mut presentation) = self.shared.presentation.lock() {
             *presentation = Some(snapshot);
@@ -1652,6 +1725,60 @@ impl Actor {
 mod tests {
     use super::*;
     use crate::neutral_tests::Fixture;
+
+    #[test]
+    fn save_close_pauses_mutations_and_requires_its_own_acknowledgement() {
+        let fixture = Fixture::new(false);
+        let mut actor = actor(&fixture);
+        actor.command(WorkerCommand::SetPlaying(true));
+        let before = actor.host.session.state().clone();
+        actor.command(WorkerCommand::BeginSaveClose { request: 7 });
+        actor.command(WorkerCommand::SetPlaying(true));
+        actor.command(WorkerCommand::Restart { request: 99 });
+        assert!(!actor.playing);
+        assert_eq!(actor.host.session.state().tick, before.tick);
+        assert!(actor.replies.back().unwrap().result.is_err());
+        actor.publish();
+        let snapshot = actor.shared.presentation.lock().unwrap().clone().unwrap();
+        assert!(snapshot.closing_for_save);
+        assert_eq!(snapshot.save_close_request, Some(7));
+        assert!(!snapshot.services_pending);
+        actor.command(WorkerCommand::CancelSaveClose);
+        assert!(actor.playing);
+        actor.command(WorkerCommand::BeginSaveClose { request: 8 });
+        actor.publish();
+        assert_eq!(snapshot.save_close_request, Some(7));
+        assert_eq!(
+            actor
+                .shared
+                .presentation
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .save_close_request,
+            Some(8)
+        );
+    }
+
+    #[test]
+    fn save_close_works_without_ticks_or_a_visible_game_viewport() {
+        let fixture = Fixture::new(false);
+        let mut actor = actor(&fixture);
+        actor.command(WorkerCommand::SetViewport {
+            width: 0,
+            height: 0,
+        });
+        actor.command(WorkerCommand::BeginSaveClose { request: 1 });
+        actor.command(WorkerCommand::RetrySaves);
+        actor.publish();
+        let snapshot = actor.shared.presentation.lock().unwrap().clone().unwrap();
+        assert_eq!(snapshot.save_close_request, Some(1));
+        assert!(!snapshot.services_pending && !snapshot.services_unsaved);
+        assert_eq!(snapshot.state.tick, 0);
+        actor.command(WorkerCommand::CancelSaveClose);
+        assert!(!actor.playing);
+    }
 
     fn actor(fixture: &Fixture) -> Actor {
         actor_with_host(fixture.host())

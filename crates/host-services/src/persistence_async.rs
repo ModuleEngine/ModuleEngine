@@ -56,6 +56,9 @@ impl HostService for PersistenceOwner {
         self.background = Some(BackgroundPersistence::new(service));
         Ok(())
     }
+    fn set_persistence_tracing(&mut self, enabled: bool) {
+        self.service_mut().set_persistence_tracing(enabled);
+    }
     fn consume(&mut self, events: &[GameEvent]) -> Result<(), String> {
         self.consumed = true;
         self.service_mut().consume(events)
@@ -117,7 +120,7 @@ impl Write for Snapshot {
 }
 fn snapshot(config: &PersistenceConfig, data: &Value) -> Result<Arc<Snapshot>, String> {
     SNAPSHOT_MEMORY
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
             used.checked_add(MAX_SAVE_BYTES as u64)
                 .filter(|next| *next <= SNAPSHOT_MEMORY_LIMIT as u64)
         })
@@ -147,6 +150,7 @@ fn snapshot(config: &PersistenceConfig, data: &Value) -> Result<Arc<Snapshot>, S
 
 #[derive(Clone)]
 struct Operation {
+    serialize_ms: Option<f64>,
     revision: u64,
     reset: bool,
     reset_revision: u64,
@@ -156,6 +160,7 @@ struct Operation {
 struct Request {
     ticket: u64,
     operation: Operation,
+    trace: Option<SaveTiming>,
 }
 #[derive(Clone)]
 struct Completion {
@@ -165,6 +170,7 @@ struct Completion {
     finished: Instant,
 }
 struct Mailbox {
+    trace: VecDeque<SaveTiming>,
     queue: VecDeque<Request>,
     running: Option<u64>,
     results: VecDeque<Completion>,
@@ -180,6 +186,8 @@ struct Shared {
     wake: Condvar,
 }
 struct BackgroundPersistence {
+    tracing: bool,
+    trace_count: u64,
     config: PersistenceConfig,
     initial: BTreeMap<String, Value>,
     retired: Arc<AtomicBool>,
@@ -208,16 +216,19 @@ impl BackgroundPersistence {
         service.retired = Arc::new(AtomicBool::new(false));
         service.background_access = true;
         Self {
+            tracing: service.tracing,
+            trace_count: 0,
             config: service.config.clone(),
             initial,
             retired,
-            enabled: true,
+            enabled: service.enabled,
             session: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
             last_error: service.last_error.clone(),
             error_kind: service.error_kind,
             writer: Some(service),
             shared: Arc::new(Shared {
                 mailbox: Mutex::new(Mailbox {
+                    trace: VecDeque::new(),
                     queue: VecDeque::new(),
                     running: None,
                     results: VecDeque::new(),
@@ -248,6 +259,7 @@ impl BackgroundPersistence {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     fn submit(&mut self, retry: bool) -> Result<(), String> {
+        let started = self.tracing.then(Instant::now);
         if !self.enabled || self.retired.load(Ordering::Acquire) {
             return Err("Persistence is stopped; current state remains unsaved".into());
         }
@@ -321,10 +333,29 @@ impl BackgroundPersistence {
             if retry {
                 mailbox.failed = false;
             }
-            mailbox.queue.push_back(Request { ticket, operation });
+            let mut trace = self.tracing.then(|| SaveTiming {
+                mode: "background",
+                session: self.session,
+                ticket,
+                revision: operation.revision,
+                serialize_ms: operation.serialize_ms.unwrap_or(0.),
+                ..SaveTiming::default()
+            });
+            if let Some(trace) = &mut trace {
+                if let Some(snapshot) = &operation.snapshot {
+                    capture_trace_bytes(trace, &snapshot.bytes, self.trace_count < 8);
+                }
+                trace.submit_ms = elapsed_ms(started);
+            }
+            mailbox.queue.push_back(Request {
+                ticket,
+                operation,
+                trace,
+            });
             ticket
         };
         self.latest_ticket = Some(ticket);
+        self.trace_count += u64::from(self.tracing);
         self.desired_accepted = true;
         self.shared.wake.notify_one();
         Ok(())
@@ -344,6 +375,16 @@ impl BackgroundPersistence {
             .collect();
         let mut new_error = None;
         for result in completions {
+            if self.tracing {
+                let mut mailbox = self.lock();
+                if let Some(trace) = mailbox
+                    .trace
+                    .iter_mut()
+                    .find(|trace| trace.ticket == result.ticket)
+                {
+                    trace.completion_age_ms = result.finished.elapsed().as_secs_f64() * 1000.;
+                }
+            }
             self.observed_ticket = result.ticket;
             match result.result {
                 Ok(_) => {
@@ -367,6 +408,11 @@ impl BackgroundPersistence {
     }
 }
 impl HostService for BackgroundPersistence {
+    fn set_persistence_tracing(&mut self, enabled: bool) {
+        self.tracing = enabled;
+        self.trace_count = 0;
+        self.lock().trace.clear();
+    }
     fn initial_module_data(&self) -> BTreeMap<String, Value> {
         self.initial.clone()
     }
@@ -410,6 +456,7 @@ impl HostService for BackgroundPersistence {
             .desired_revision
             .checked_add(1)
             .ok_or("Persistence revision range exhausted")?;
+        let started = self.tracing.then(Instant::now);
         let bytes = match data {
             Some(data) => match snapshot(&self.config, data) {
                 Ok(bytes) => Some(bytes),
@@ -433,6 +480,7 @@ impl HostService for BackgroundPersistence {
         };
         let reset = reset || inherited_reset.is_some();
         self.desired = Some(Operation {
+            serialize_ms: self.tracing.then(|| elapsed_ms(started)),
             revision: self.desired_revision,
             reset,
             reset_revision,
@@ -503,7 +551,7 @@ impl HostService for BackgroundPersistence {
                 .results
                 .back()
                 .is_some_and(|result| result.ticket > self.observed_ticket);
-        json!({"mode":"background", "enabled":self.enabled, "namespace":self.config.namespace,"slot":self.config.slot,
+        let mut value = json!({"mode":"background", "enabled":self.enabled, "namespace":self.config.namespace,"slot":self.config.slot,
             "data_key":self.config.data_key,"version":self.config.version,"session":self.session,
             "loaded":!self.initial.is_empty(),"requests":self.requests,"writes":mailbox.writes,"reset_requests":self.reset_requests,"resets":mailbox.resets,
             "pending":pending,"unsaved":self.has_unsaved_effects(),"queue_len":mailbox.queue.len(),"running":mailbox.running,
@@ -511,8 +559,11 @@ impl HostService for BackgroundPersistence {
             "snapshot_bytes":self.desired.as_ref().and_then(|operation| operation.snapshot.as_ref()).map_or(0, |snapshot|snapshot.bytes.len()),
             "unsaved_age_ms":self.desired.as_ref().filter(|_|self.has_unsaved_effects()).map(|operation| operation.submitted.elapsed().as_secs_f64()*1000.),
             "write_blocked":self.last_error.is_some(),"last_error":self.last_error,"error_kind":self.error_kind,
-            "recovery_file":mailbox.recovery.as_ref().map(|path|path.to_string_lossy().into_owned()),
-            "results":mailbox.results.iter().map(|result|json!({"session":self.session,"ticket":result.ticket,"revision":result.revision,"result":match &result.result {Ok(true)=>"published",Ok(false)=>"already_published",Err(_)=>"failed"},"error":result.result.as_ref().err(),"age_ms":result.finished.elapsed().as_secs_f64()*1000.})).collect::<Vec<_>>()})
+            "recovery_file":mailbox.recovery.as_ref().map(|path|path.to_string_lossy().into_owned())});
+        if self.tracing {
+            value["save_trace"] = json!(mailbox.trace);
+        }
+        value
     }
 }
 impl Drop for BackgroundPersistence {
@@ -527,7 +578,7 @@ impl Drop for BackgroundPersistence {
 fn worker(writer: &mut PersistenceService, shared: &Shared) {
     let mut completed_reset = None;
     loop {
-        let (request, dependency_failed) = {
+        let (mut request, dependency_failed) = {
             let mut mailbox = shared
                 .mailbox
                 .lock()
@@ -555,7 +606,7 @@ fn worker(writer: &mut PersistenceService, shared: &Shared) {
                     completed_reset = Some(request.operation.reset_revision);
                 }
                 if let Some(snapshot) = &request.operation.snapshot {
-                    publish_prepared(writer, &snapshot.bytes)
+                    publish_prepared(writer, &snapshot.bytes, request.trace.as_mut())
                 } else {
                     Ok(true)
                 }
@@ -570,6 +621,14 @@ fn worker(writer: &mut PersistenceService, shared: &Shared) {
         mailbox.writes = writer.writes;
         mailbox.resets = writer.resets;
         mailbox.recovery = writer.recovery_file.clone();
+        if let Some(mut trace) = request.trace {
+            trace.outcome = match &result {
+                Ok(true) => "published",
+                Ok(false) => "already_published",
+                Err(_) => "failed",
+            };
+            push_trace(&mut mailbox.trace, trace);
+        }
         mailbox.results.push_back(Completion {
             ticket: request.ticket,
             revision: request.operation.revision,
@@ -581,29 +640,45 @@ fn worker(writer: &mut PersistenceService, shared: &Shared) {
         }
     }
 }
-fn publish_prepared(writer: &mut PersistenceService, bytes: &[u8]) -> Result<bool, String> {
+fn publish_prepared(
+    writer: &mut PersistenceService,
+    bytes: &[u8],
+    mut trace: Option<&mut SaveTiming>,
+) -> Result<bool, String> {
+    let started = trace.as_ref().map(|_| Instant::now());
     let lease = writer._lease.clone();
     let _guard = lease
         .publication
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(trace) = &mut trace {
+        trace.publication_lock_ms = elapsed_ms(started);
+    }
     if writer.write_blocked {
         return Err(writer
             .last_error
             .clone()
             .unwrap_or("Persistence writes are blocked".into()));
     }
+    let started = trace.as_ref().map(|_| Instant::now());
     let observed = observe_save(&writer.path).map_err(|error| error.message)?;
     if writer.source != observed || matches!(writer.source, SaveRevision::Unavailable) {
         decode_envelope(&writer.path, &observed, &writer.config).map_err(|error| error.message)?;
         writer.require_source(&observed)?;
     }
+    if let Some(trace) = &mut trace {
+        trace.source_ms = elapsed_ms(started);
+    }
     if matches!(&observed, SaveRevision::Bytes(current) if current == bytes) {
         return Ok(false);
     }
-    if !publish_atomic(&writer.path, bytes, &writer.retired, |from, to| {
-        fs::rename(from, to)
-    })? {
+    if !publish_atomic_observed(
+        &writer.path,
+        bytes,
+        &writer.retired,
+        |from, to| fs::rename(from, to),
+        trace,
+    )? {
         return Err("Persistence publication was cancelled".into());
     }
     writer.source = SaveRevision::Bytes(bytes.to_vec());
@@ -807,5 +882,118 @@ mod tests {
             json!("unknown")
         );
         assert!(service.lock().results.len() <= RESULT_LIMIT);
+    }
+    #[test]
+    fn same_process_sync_and_async_candidates_cannot_publish_over_active_writer() {
+        let _serial = serial();
+        let (root, mut service) = fixture("async-owner");
+        let config = service.config.clone();
+        let mut synchronous =
+            PersistenceService::new(&root, config.clone(), Arc::new(AtomicBool::new(false)))
+                .unwrap();
+        let mut candidate = BackgroundPersistence::new(
+            PersistenceService::new(&root, config, Arc::new(AtomicBool::new(false))).unwrap(),
+        );
+        service.consume(&[save(json!({"active":1}))]).unwrap();
+        drain(&mut service);
+        assert!(
+            synchronous
+                .write(&json!({"overwrite":2}))
+                .unwrap_err()
+                .contains("active background writer")
+        );
+        assert!(
+            candidate
+                .consume(&[save(json!({"overwrite":3}))])
+                .unwrap_err()
+                .contains("active background writer")
+        );
+        assert_eq!(published(&root), json!({"active":1}));
+        let shared = service.shared.clone();
+        drop(service);
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while Arc::strong_count(&shared) > 1 {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        candidate.retry_pending().unwrap();
+        drain(&mut candidate);
+        assert!(
+            candidate
+                .last_error
+                .as_ref()
+                .unwrap()
+                .contains("changed since")
+        );
+        assert_eq!(published(&root), json!({"active":1}));
+    }
+    #[test]
+    fn failed_request_stops_accepted_dependants_and_idle_never_retries() {
+        let _serial = serial();
+        let (_root, mut service) = fixture("async-dependency");
+        let lease = service.writer.as_ref().unwrap()._lease.clone();
+        let path = service.writer.as_ref().unwrap().path.clone();
+        let guard = lease.publication.lock().unwrap();
+        service.consume(&[save(json!({"first":1}))]).unwrap();
+        service.consume(&[save(json!({"second":2}))]).unwrap();
+        fs::write(&path, b"corrupt").unwrap();
+        drop(guard);
+        drain(&mut service);
+        assert_eq!(
+            service.effect_result(service.session, 1)["result"],
+            json!("failed")
+        );
+        assert!(
+            service.effect_result(service.session, 2)["error"]
+                .as_str()
+                .unwrap()
+                .contains("failed_dependency")
+        );
+        let writes = service.diagnostics()["writes"].clone();
+        service.consume(&[]).unwrap();
+        service.reset().unwrap();
+        service.poll().unwrap();
+        assert_eq!(service.diagnostics()["writes"], writes);
+        assert_eq!(fs::read(&path).unwrap(), b"corrupt");
+        assert!(
+            service
+                .consume(&[save(json!({"third":3}))])
+                .unwrap_err()
+                .contains("explicitly retry")
+        );
+        fs::remove_file(&path).unwrap();
+        service.retry_pending().unwrap();
+        drain(&mut service);
+        assert_eq!(service.diagnostics()["writes"], json!(1));
+        assert!(!service.has_unsaved_effects());
+    }
+    #[test]
+    fn trace_is_opt_in_bounded_and_has_exact_same_serialized_bytes_as_sync() {
+        let _serial = serial();
+        let (root, mut service) = fixture("async-trace");
+        assert!(service.diagnostics().get("save_trace").is_none());
+        let sync_root = root.join("sync");
+        let mut sync = PersistenceService::new(
+            &sync_root,
+            service.config.clone(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        service.set_persistence_tracing(true);
+        sync.set_persistence_tracing(true);
+        let data = json!({"unknown":{"explicit":null},"history":[1,2,3],"exact":10.0});
+        service.consume(&[save(data.clone())]).unwrap();
+        drain(&mut service);
+        sync.consume(&[save(data)]).unwrap();
+        let a = service.diagnostics()["save_trace"][0].clone();
+        let b = sync.diagnostics()["save_trace"][0].clone();
+        assert_eq!(a["bytes_complete"], json!(true));
+        assert_eq!(a["bytes_hex"], b["bytes_hex"]);
+        assert_eq!(a["outcome"], json!("published"));
+        assert_eq!(a["mode"], json!("background"));
+        assert_eq!(b["mode"], json!("sync"));
+        assert!(a["sync_ms"].as_f64().unwrap() >= 0.);
+        service.set_persistence_tracing(false);
+        assert!(service.diagnostics().get("save_trace").is_none());
     }
 }

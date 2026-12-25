@@ -73,6 +73,7 @@ pub trait HostService: Send {
     fn enable_background_writes(&mut self) -> Result<(), String> {
         Ok(())
     }
+    fn set_persistence_tracing(&mut self, _enabled: bool) {}
     /// Collect completions without waiting for disk IO.
     fn poll(&mut self) -> Result<(), String> {
         Ok(())
@@ -671,6 +672,11 @@ impl HostServices {
             service.enable_background_writes()?;
         }
         Ok(())
+    }
+    pub fn set_persistence_tracing(&mut self, enabled: bool) {
+        for service in self.services.values_mut() {
+            service.set_persistence_tracing(enabled);
+        }
     }
     pub fn poll(&mut self) -> Result<(), String> {
         let mut errors = Vec::new();

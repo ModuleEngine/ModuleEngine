@@ -5,9 +5,30 @@ use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, Read, Write},
     path::Path,
+    time::{Duration, Instant},
 };
 
+// Only the fixture waits here, outside host.step. Real Player shutdown uses the
+// normal command/poll path. A late or failed write never becomes a successful ack.
+fn observe_completion(host: &mut module_engine_host::GameHost) -> Result<(), String> {
+    let start = Instant::now();
+    while host.services.has_pending_effects() {
+        if start.elapsed() >= Duration::from_secs(30) {
+            return Err("Persistence diagnostic timed out awaiting completion".into());
+        }
+        host.poll_services();
+        if host.services.has_pending_effects() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    Ok(())
+}
+
 pub fn run(root: &Path, state_root: &Path) -> Result<(), String> {
+    run_with_mode(root, state_root, false)
+}
+
+pub fn run_with_mode(root: &Path, state_root: &Path, async_saves: bool) -> Result<(), String> {
     if !state_root.is_absolute() {
         return Err("Persistence diagnostic requires an absolute --state-root".into());
     }
@@ -34,6 +55,9 @@ pub fn run(root: &Path, state_root: &Path) -> Result<(), String> {
     }
     let mut host =
         crate::package::build_package_host_with_state_root(&root, false, true, Some(&state_root))?;
+    if async_saves {
+        host.enable_async_saves()?;
+    }
     let snapshot = |host: &module_engine_host::GameHost| {
         json!({
             "process_id":std::process::id(), "tick":host.session.state().tick,"device":host.device,
@@ -88,8 +112,22 @@ pub fn run(root: &Path, state_root: &Path) -> Result<(), String> {
         {
             return Err("Persistence diagnostic accepts only bounded stock G1 actions".into());
         }
+        let started = Instant::now();
         let result = host.step(1. / 60., &input);
-        emit(json!({"step_error":result.err(), "snapshot":snapshot(&host)}))?;
+        let step_ms = started.elapsed().as_secs_f64() * 1000.;
+        let pending = host.services.has_pending_effects();
+        if async_saves {
+            observe_completion(&mut host)?;
+        }
+        let through_completion_ms = started.elapsed().as_secs_f64() * 1000.;
+        emit(json!({
+            "step_error": result.err(),
+            "snapshot": snapshot(&host),
+            "pending_after_step": pending,
+            "unsaved_after_completion": host.services.has_unsaved_effects(),
+            "step_ms": step_ms,
+            "through_completion_ms": through_completion_ms,
+        }))?;
     }
     Ok(())
 }

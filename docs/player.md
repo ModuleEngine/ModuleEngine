@@ -40,6 +40,44 @@ New async sources require separately bound checks and an independent conclusion 
 
 <a id="запуск"></a>
 
+<a id="async-saves"></a>
+
+## Optional background saves
+
+Player accepts `--async-saves` for ordinary play, `--benchmark`,
+`--benchmark-preset` and the isolated G1 `--persistence-check`. Without it,
+gameplay persistence remains synchronous. The switch changes only the live
+gameplay service owner; it does not edit the project, install an absent service,
+change permissions or move player preferences into the background.
+
+The game thread still prepares history and serializes an immutable bounded
+snapshot. The background owner checks the source and performs disk publication.
+Accepted requests keep their order and slot lease. A full queue leaves the
+latest desired revision visibly unsaved; Undo can therefore differ from an
+earlier in-flight snapshot. `Saved` requires confirmation of the current revision,
+not merely acceptance into the queue. Completion polling also runs while paused
+and with a minimized viewport. Write errors remain visible with an explicit retry.
+
+Closing pauses game mutations before retirement. The responsive window waits for
+the acknowledged current revision, submits an unaccepted snapshot after a busy
+queue drains, and offers Retry, Return to game, or explicit exit without confirmed
+progress. There is no automatic timeout or implicit discard. Emergency exit can
+lose unconfirmed progress; an already running publication can still complete.
+The background writer retains ownership until its accepted work finishes.
+
+The benchmark stops collecting frames before this close handshake and records
+`service_diagnostics_final` after confirmation. Slot diagnostics distinguish
+`current_revision` and `published_revision`, tickets, `pending`, `unsaved`, queue
+occupancy and errors. `worker_steps` covers the full committed host step including
+service consumption; renderer and presentation timings keep their own boundaries.
+These fields do not establish physical display latency or power-loss durability.
+
+Phase recording is separately enabled with `MODULE_ENGINE_BENCHMARK_SAVE_TRACE=1`
+only for `--benchmark-preset` with `MODULE_ENGINE_BENCHMARK_REPLAY`. Both synchronous
+and background writes expose bounded `save_trace` receipts in service diagnostics.
+Without that opt-in, disk-phase clocks and receipts are disabled. Compare traced
+and untraced runs separately; recording itself is part of the observed cost.
+
 ## Launch
 
 Game execution runs in a [persistent background GameWorker](game-worker.md). The window displays completed snapshots, processes input, and does not wait for slow Rust Custom. Under overload, tick cost and simulation lag are shown separately; the speed of the game itself depends on its code.
