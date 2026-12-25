@@ -178,7 +178,7 @@ scanout or Linux hardware claim.
 
 The live route writes an ownership receipt for each normal launch and waits up to 120 seconds for its focused window. Only the operator may select the verified test window. The driver never changes focus. Stop on conflicting input.
 
-Before a Play or Continue click, require two consecutive recognizable menu frames. Check the client size again, then send one click to the owned window with a fresh position inside the button for both press and release. Recheck ownership, focus, visibility and input contention before each message. Record the transition away from the menu independently of the first save. An unchanged menu leaves the click unconfirmed. Do not click again or infer a storage failure from a missing slot.
+In each fresh window, require two consecutive recognizable menu frames. Use Tab twice to navigate from the game canvas to Play or Continue. Verify the menu and client size again before pressing Enter once. Recheck ownership, focus, visibility and input contention before each key message. Record the transition away from the menu independently of the first save. An unchanged menu leaves the action unconfirmed. Do not retry the selection or infer a storage failure from a missing slot.
 
 For each window job the operator selects the waiting window after verifying its PID, HWND, title and path. The window waits at most 180 seconds. The driver never changes focus. Another process can start only after focus returns to this window. Cancellation, a held key, unrelated input or lost foreground interrupts the check.
 
