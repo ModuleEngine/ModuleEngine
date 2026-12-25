@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::OnceLock,
+    time::Instant,
 };
 
 #[derive(Deserialize)]
@@ -42,6 +43,8 @@ pub(super) struct Replay {
     entity: u64,
     packets: Vec<GameInput>,
     steps: Vec<(usize, OnceLock<Observation>)>,
+    // The input tape bounds storage even if the game stalls or runs too long.
+    intervals: Vec<OnceLock<(Instant, Instant)>>,
 }
 
 impl Replay {
@@ -86,8 +89,31 @@ impl Replay {
             sha256: module_engine_project::hash_bytes(data),
             entity: recording.entity,
             packets,
+            intervals: (0..steps.len()).map(|_| OnceLock::new()).collect(),
             steps,
         })
+    }
+
+    // Use the same origin as the window's presentation samples. Keep a missing
+    // observation explicitly null, including a step before manual arming.
+    pub(super) fn timing_report(&self, origin: Instant, through: u64) -> serde_json::Value {
+        let rows: Vec<_> = self
+            .intervals
+            .iter()
+            .take(through as usize)
+            .enumerate()
+            .map(|(index, interval)| {
+                let &(start, end) = interval.get()?;
+                let offset = start.checked_duration_since(origin)?;
+                let elapsed = end.checked_duration_since(start)?;
+                Some(serde_json::json!({
+                    "tick": index + 1,
+                    "start_ms": offset.as_secs_f64() * 1000.,
+                    "duration_ms": elapsed.as_secs_f64() * 1000.
+                }))
+            })
+            .collect();
+        serde_json::Value::Array(rows)
     }
 
     pub(super) fn report(&self, tick: u64) -> (serde_json::Value, bool) {
@@ -112,6 +138,14 @@ impl Replay {
 }
 
 impl FixedInputReplay for Replay {
+    fn step_finished(&self, tick: u64, start: Instant, end: Instant) {
+        if let Some(index) = tick.checked_sub(1).and_then(|t| usize::try_from(t).ok())
+            && let Some(row) = self.intervals.get(index)
+        {
+            let _ = row.set((start, end));
+        }
+    }
+
     fn packet(&self, tick: u64) -> Option<&GameInput> {
         let (index, _) = self
             .steps
@@ -150,6 +184,28 @@ mod tests {
         assert_eq!(replay.packet(4), Some(&GameInput::default()));
         assert!(replay.packet(5).is_none());
         assert!(!replay.report(4).1);
+    }
+
+    #[test]
+    fn step_timings_keep_missing_ticks_and_exclude_time_before_arming() {
+        use std::time::Duration;
+        let replay =
+            Replay::parse(br#"{"version":1,"entity":1,"segments":[{"ticks":4}]}"#).unwrap();
+        let base = Instant::now();
+        let origin = base + Duration::from_millis(5);
+        let end = origin + Duration::from_millis(16);
+        replay.step_finished(0, origin, end);
+        replay.step_finished(1, base, end);
+        replay.step_finished(3, origin, end);
+        replay.step_finished(3, origin, origin);
+        replay.step_finished(4, end, origin);
+        replay.step_finished(5, origin, end);
+        let rows = replay.timing_report(origin, 5);
+        assert_eq!(rows.as_array().unwrap().len(), 4);
+        assert!(rows[0].is_null() && rows[1].is_null() && rows[3].is_null());
+        assert_eq!(rows[2]["tick"], 3);
+        assert_eq!(rows[2]["duration_ms"], 16.);
+        assert_eq!(rows[2]["start_ms"], 0.);
     }
 
     #[test]

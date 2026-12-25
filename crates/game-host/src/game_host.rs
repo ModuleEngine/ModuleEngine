@@ -1051,6 +1051,41 @@ impl GameHost {
             .scheduled_physics_provider(&self.session.project().execution)
     }
 
+    /// Runtime opt-in; authored requests and preference storage stay unchanged.
+    pub fn enable_async_saves(&mut self) -> Result<(), String> {
+        self.services.enable_background_writes()
+    }
+
+    /// Diagnostic opt-in for replay benchmarks, never player preferences.
+    pub fn set_persistence_tracing(&mut self, enabled: bool) {
+        self.services.set_persistence_tracing(enabled);
+    }
+
+    pub fn retry_saves(&mut self) {
+        if let Err(error) = self.services.retry_pending() {
+            self.record_service_error("save retry", error);
+        }
+    }
+
+    /// Collect completions without waiting for disk, including while paused.
+    pub fn poll_services(&mut self) -> bool {
+        if !self.services.has_pending_effects() {
+            return false;
+        }
+        let before = (
+            self.services.has_pending_effects(),
+            self.services.has_unsaved_effects(),
+        );
+        if let Err(error) = self.services.poll() {
+            self.record_service_error("save completion", error);
+        }
+        before
+            != (
+                self.services.has_pending_effects(),
+                self.services.has_unsaved_effects(),
+            )
+    }
+
     pub fn set_services_enabled(&mut self, enabled: bool) {
         self.services.set_enabled(enabled);
         self.preference_services.set_enabled(enabled);

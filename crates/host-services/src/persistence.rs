@@ -17,6 +17,45 @@ use std::{
 
 const MAX_SAVE_BYTES: usize = 8 * 1024 * 1024;
 const FORMAT_VERSION: u32 = 1;
+use std::{collections::VecDeque, time::Instant};
+
+#[derive(Clone, Default, Serialize)]
+struct SaveTiming {
+    mode: &'static str,
+    session: u64,
+    ticket: u64,
+    revision: u64,
+    snapshot_bytes: usize,
+    outcome: &'static str,
+    serialize_ms: f64,
+    submit_ms: f64,
+    publication_lock_ms: f64,
+    source_ms: f64,
+    create_ms: f64,
+    write_ms: f64,
+    sync_ms: f64,
+    close_ms: f64,
+    rename_ms: f64,
+    completion_age_ms: f64,
+    bytes_hex: Option<String>,
+    bytes_complete: bool,
+}
+fn elapsed_ms(started: Option<Instant>) -> f64 {
+    started.map_or(0., |started| started.elapsed().as_secs_f64() * 1000.)
+}
+fn capture_trace_bytes(trace: &mut SaveTiming, bytes: &[u8], capture: bool) {
+    trace.snapshot_bytes = bytes.len();
+    if capture && bytes.len() <= 128 * 1024 {
+        trace.bytes_hex = Some(hex(bytes));
+        trace.bytes_complete = true;
+    }
+}
+fn push_trace(records: &mut VecDeque<SaveTiming>, trace: SaveTiming) {
+    records.push_back(trace);
+    while records.len() > 256 {
+        records.pop_front();
+    }
+}
 #[path = "persistence_async.rs"]
 mod background;
 
@@ -90,6 +129,9 @@ pub fn install_persistence_at(
 }
 
 struct PersistenceService {
+    tracing: bool,
+    trace: VecDeque<SaveTiming>,
+    trace_count: u64,
     background_access: bool,
     config: PersistenceConfig,
     path: PathBuf,
@@ -168,6 +210,9 @@ impl PersistenceService {
             Err(error) => return Err(error.message),
         };
         Ok(Self {
+            tracing: false,
+            trace: VecDeque::new(),
+            trace_count: 0,
             background_access: false,
             config,
             path,
@@ -194,11 +239,21 @@ impl PersistenceService {
         data: &Value,
         publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
     ) -> Result<(), String> {
+        let mut trace = self.tracing.then(|| SaveTiming {
+            mode: "sync",
+            ticket: self.trace_count + 1,
+            revision: self.requests,
+            ..SaveTiming::default()
+        });
+        let started = trace.as_ref().map(|_| Instant::now());
         let publication = self._lease.clone();
         let _guard = publication
             .publication
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(trace) = &mut trace {
+            trace.publication_lock_ms = elapsed_ms(started);
+        }
         if !self.background_access && publication.background_owner.load(Ordering::Acquire) {
             return Err("Persistence slot has an active background writer; close it before transferring ownership".into());
         }
@@ -212,6 +267,7 @@ impl PersistenceService {
         }
         // Multiple instances in this process share the OS lease. Compare the
         // exact observed source under the publication mutex, including absence.
+        let started = trace.as_ref().map(|_| Instant::now());
         let observed = match observe_save(&self.path) {
             Ok(observed) => observed,
             Err(error) => {
@@ -232,10 +288,23 @@ impl PersistenceService {
         }
         if self.data.as_ref() == Some(data) {
             self.clear_error();
+            if let Some(mut trace) = trace {
+                trace.source_ms = elapsed_ms(started);
+                trace.outcome = "already_published";
+                if let SaveRevision::Bytes(bytes) = &self.source {
+                    capture_trace_bytes(&mut trace, bytes, self.trace_count < 8);
+                }
+                self.trace_count += 1;
+                push_trace(&mut self.trace, trace);
+            }
             return Ok(());
+        }
+        if let Some(trace) = &mut trace {
+            trace.source_ms = elapsed_ms(started);
         }
         drop(observed);
         let result = (|| {
+            let started = trace.as_ref().map(|_| Instant::now());
             let envelope = Envelope {
                 format_version: FORMAT_VERSION,
                 namespace: self.config.namespace.clone(),
@@ -247,12 +316,26 @@ impl PersistenceService {
             if bytes.len() > MAX_SAVE_BYTES {
                 return Err(format!("Persistence save exceeds {MAX_SAVE_BYTES} bytes"));
             }
-            if publish_atomic(&self.path, &bytes, &self.retired, publish)? {
+            if let Some(trace) = &mut trace {
+                trace.serialize_ms = elapsed_ms(started);
+                capture_trace_bytes(trace, &bytes, self.trace_count < 8);
+            }
+            if publish_atomic_observed(&self.path, &bytes, &self.retired, publish, trace.as_mut())?
+            {
                 Ok(Some(bytes))
             } else {
                 Ok(None)
             }
         })();
+        if let Some(mut trace) = trace {
+            trace.outcome = match &result {
+                Ok(Some(_)) => "published",
+                Ok(None) => "cancelled",
+                Err(_) => "failed",
+            };
+            self.trace_count += 1;
+            push_trace(&mut self.trace, trace);
+        }
         match result {
             Ok(Some(bytes)) => {
                 self.source = SaveRevision::Bytes(bytes);
@@ -322,6 +405,11 @@ impl PersistenceService {
     }
 }
 impl HostService for PersistenceService {
+    fn set_persistence_tracing(&mut self, enabled: bool) {
+        self.tracing = enabled;
+        self.trace.clear();
+        self.trace_count = 0;
+    }
     fn initial_module_data(&self) -> BTreeMap<String, Value> {
         self.data
             .as_ref()
@@ -381,11 +469,15 @@ impl HostService for PersistenceService {
         self.enabled = false;
     }
     fn diagnostics(&self) -> Value {
-        json!({"enabled":self.enabled,"namespace":self.config.namespace,"slot":self.config.slot,
+        let mut value = json!({"enabled":self.enabled,"namespace":self.config.namespace,"slot":self.config.slot,
             "data_key":self.config.data_key,"version":self.config.version,"loaded":self.data.is_some(),
             "requests":self.requests,"writes":self.writes,"reset_requests":self.reset_requests,"resets":self.resets,
             "write_blocked":self.write_blocked,"last_error":self.last_error,"error_kind":self.error_kind,
-            "recovery_file":self.recovery_file.as_ref().map(|path|path.to_string_lossy().into_owned())})
+            "recovery_file":self.recovery_file.as_ref().map(|path|path.to_string_lossy().into_owned())});
+        if self.tracing {
+            value["save_trace"] = json!(self.trace);
+        }
+        value
     }
 }
 
@@ -638,15 +730,26 @@ fn quarantine_existing(
         }
     }
 }
+#[cfg(test)]
 fn publish_atomic(
     path: &Path,
     bytes: &[u8],
     retired: &AtomicBool,
     publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<bool, String> {
+    publish_atomic_observed(path, bytes, retired, publish, None)
+}
+fn publish_atomic_observed(
+    path: &Path,
+    bytes: &[u8],
+    retired: &AtomicBool,
+    publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+    mut trace: Option<&mut SaveTiming>,
+) -> Result<bool, String> {
     if retired.load(Ordering::Acquire) {
         return Ok(false);
     }
+    let started = trace.as_ref().map(|_| Instant::now());
     let parent = path
         .parent()
         .ok_or("Persistence save has no parent directory")?;
@@ -671,15 +774,36 @@ fn publish_atomic(
         }
     }
     let (temporary, mut file) = candidate.ok_or("Persistence candidate names are occupied")?;
+    if let Some(trace) = &mut trace {
+        trace.create_ms = elapsed_ms(started);
+    }
     let result = (|| {
-        file.write_all(bytes)
-            .and_then(|_| file.sync_all())
-            .map_err(|error| format!("Cannot flush persistence candidate: {error}"))?;
+        let started = trace.as_ref().map(|_| Instant::now());
+        let written = file.write_all(bytes);
+        if let Some(trace) = &mut trace {
+            trace.write_ms = elapsed_ms(started);
+        }
+        written.map_err(|error| format!("Cannot flush persistence candidate: {error}"))?;
+        let started = trace.as_ref().map(|_| Instant::now());
+        let synced = file.sync_all();
+        if let Some(trace) = &mut trace {
+            trace.sync_ms = elapsed_ms(started);
+        }
+        synced.map_err(|error| format!("Cannot flush persistence candidate: {error}"))?;
+        let started = trace.as_ref().map(|_| Instant::now());
         drop(file);
+        if let Some(trace) = &mut trace {
+            trace.close_ms = elapsed_ms(started);
+        }
         if retired.load(Ordering::Acquire) {
             return Ok(false);
         }
-        publish(&temporary, path).map_err(|error| {
+        let started = trace.as_ref().map(|_| Instant::now());
+        let published = publish(&temporary, path);
+        if let Some(trace) = &mut trace {
+            trace.rename_ms = elapsed_ms(started);
+        }
+        published.map_err(|error| {
             format!("Cannot publish persistence save: {error}; previous save preserved")
         })?;
         Ok(true)

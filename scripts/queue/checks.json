@@ -1,4 +1,107 @@
 {
+  "async-save-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 7200,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-host-services",
+        "--features",
+        "persistence",
+        "--tests",
+        "--",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-host",
+        "--lib",
+        "save_close_",
+        "--",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-player",
+        "--features",
+        "ui,g1,vulkan,audio,persistence",
+        "--lib",
+        "benchmark_replay",
+        "--",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-player",
+        "--features",
+        "ui,g1,vulkan,audio,persistence",
+        "--bin",
+        "module-engine-player",
+        "--",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-g1",
+        "--lib",
+        "--",
+        "--test-threads=1"
+      ]
+    ]
+  },
+  "async-save-package": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 7200,
+    "artifacts": [
+      "async-save-package/summary.json",
+      "async-save-package/package/Player.exe"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/async_save_package.py",
+        "{artifacts}/async-save-package"
+      ]
+    ]
+  },
   "async-save-storage": {
     "group": "gpu",
     "timeout_seconds": 3600,

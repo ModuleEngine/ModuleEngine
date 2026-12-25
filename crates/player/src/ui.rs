@@ -649,6 +649,11 @@ struct Player {
     error: Option<String>,
     last_ui_frame: Option<u64>,
     benchmark: Option<NativeBenchmark>,
+    save_close: Option<u64>,
+    next_save_close: u64,
+    save_close_permitted: bool,
+    benchmark_ready_to_finish: bool,
+    save_close_retry_sent: bool,
 }
 impl Player {
     fn request_viewport(&mut self, size: [u32; 2]) {
@@ -725,11 +730,18 @@ impl Player {
             error: None,
             last_ui_frame: None,
             benchmark,
+            save_close: None,
+            next_save_close: 0,
+            save_close_permitted: false,
+            benchmark_ready_to_finish: false,
+            save_close_retry_sent: false,
         }
     }
 
     fn dispatch(&mut self, input: GameInput) {
-        let input = if self.benchmark.as_ref().is_some_and(|b| b.replay.is_some()) {
+        let input = if self.save_close.is_some()
+            || self.benchmark.as_ref().is_some_and(|b| b.replay.is_some())
+        {
             GameInput::default()
         } else {
             input
@@ -791,7 +803,133 @@ pub fn update_render_diagnostic(
     }
 }
 impl Player {
+    fn request_close(&mut self, ctx: &egui::Context) {
+        if self.save_close_permitted {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if self.save_close.is_none() {
+            self.next_save_close += 1;
+            self.save_close = Some(self.next_save_close);
+            self.save_close_retry_sent = false;
+            self.pending_inputs.clear();
+            self.pending_commands
+                .push_back(WorkerCommand::BeginSaveClose {
+                    request: self.next_save_close,
+                });
+        }
+    }
+
+    /// This runs even while minimized or paused, before shell shutdown retires services.
+    fn save_ui(&mut self, ctx: &egui::Context) {
+        if ctx.input(|input| input.viewport().close_requested()) && !self.save_close_permitted {
+            self.request_close(ctx);
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        let snapshot = self.snapshot.clone();
+        let diagnostics = snapshot
+            .as_ref()
+            .map(|snapshot| &snapshot.service_diagnostics);
+        let background = diagnostics
+            .and_then(|diagnostics| diagnostics.as_object())
+            .is_some_and(|services| {
+                services
+                    .values()
+                    .any(|service| service["mode"] == "background")
+            });
+        let pending = snapshot
+            .as_ref()
+            .is_none_or(|snapshot| snapshot.services_pending);
+        let unsaved = snapshot
+            .as_ref()
+            .is_none_or(|snapshot| snapshot.services_unsaved);
+        let error = (!self.worker.is_alive())
+            .then(|| "Game worker stopped before save completion could be confirmed".to_owned())
+            .or_else(|| {
+                diagnostics
+                    .and_then(|diagnostics| diagnostics.as_object())
+                    .and_then(|services| {
+                        services
+                            .values()
+                            .filter(|service| service["mode"] == "background")
+                            .find_map(|service| service["last_error"].as_str().map(str::to_owned))
+                    })
+            });
+        let acknowledged = self.save_close.is_some()
+            && snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.save_close_request == self.save_close);
+        let queue_busy = diagnostics
+            .and_then(|diagnostics| diagnostics.as_object())
+            .is_some_and(|services| {
+                services.values().any(|service| {
+                    service["mode"] == "background" && service["error_kind"] == "busy"
+                })
+            });
+        // A full queue did not accept the latest desired snapshot. Submit it once
+        // after earlier accepted work drains; genuine write failures require Retry.
+        if acknowledged && !pending && unsaved && queue_busy && !self.save_close_retry_sent {
+            self.save_close_retry_sent = true;
+            self.pending_commands.push_back(WorkerCommand::RetrySaves);
+        }
+        if acknowledged && !pending && !unsaved && error.is_none() {
+            if self.benchmark_ready_to_finish
+                && let Some(benchmark) = &mut self.benchmark
+            {
+                benchmark.finish(snapshot.as_deref(), self.error.as_deref(), None);
+            }
+            self.save_close_permitted = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        if self.save_close.is_some() {
+            egui::Window::new("Saving before exit")
+                .collapsible(false).resizable(false).show(ctx, |ui| {
+                    ui.label("The game is paused. Progress is saved only after the current revision is confirmed.");
+                    ui.label(if pending { "Saving…" } else { "Current progress has not been confirmed." });
+                    if let Some(error) = &error { ui.colored_label(egui::Color32::LIGHT_RED, error); }
+                    if ui.add_enabled(acknowledged && !pending, egui::Button::new("Retry save")).clicked() {
+                        self.pending_commands.push_back(WorkerCommand::RetrySaves);
+                    }
+                    if ui.button("Return to game").clicked() {
+                        self.pending_commands.push_back(WorkerCommand::CancelSaveClose);
+                        self.save_close = None;
+                    }
+                    if ui.button("Exit without confirmed progress").clicked() {
+                        self.save_close_permitted = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    ui.label("Unconfirmed progress may be lost. An in-flight publication can still finish during exit.");
+                });
+        } else if background {
+            egui::Area::new(egui::Id::new("save publication status"))
+                .anchor(egui::Align2::LEFT_TOP, Vec2::splat(12.))
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.label(if pending {
+                            "Saving…"
+                        } else if unsaved || error.is_some() {
+                            "Progress not saved"
+                        } else {
+                            "Saved"
+                        });
+                        if let Some(error) = &error {
+                            ui.colored_label(egui::Color32::LIGHT_RED, error);
+                        }
+                        if unsaved && !pending && ui.button("Retry save").clicked() {
+                            self.pending_commands.push_back(WorkerCommand::RetrySaves);
+                        }
+                    });
+                });
+        }
+        if self.save_close.is_some() {
+            self.dispatch(GameInput::default());
+            ctx.request_repaint_after(Duration::from_millis(10));
+        }
+    }
+
     fn update_logic(&mut self, ctx: &egui::Context) {
+        if ctx.input(|input| input.viewport().close_requested()) && !self.save_close_permitted {
+            self.request_close(ctx);
+        }
         // Suspend graph rendering while minimized. A restored window
         // requests its actual canvas extent on the next draw.
         if ctx.input(|i| i.viewport().minimized == Some(true)) {
@@ -814,6 +952,7 @@ impl Player {
         }
         if let Some(benchmark) = &mut self.benchmark {
             if !benchmark.finished
+                && !self.benchmark_ready_to_finish
                 && let Some(reason) = benchmark.watchdog_reason(Instant::now())
             {
                 benchmark.finish(
@@ -823,7 +962,7 @@ impl Player {
                 );
             }
             if benchmark.finished {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.request_close(ctx);
             }
         }
     }
@@ -845,8 +984,22 @@ impl Player {
                 if benchmark.samples.len() >= benchmark.target_frames
                     && benchmark.game_frames.len() >= benchmark.target_frames
                 {
+                    if snapshot.as_ref().is_some_and(|snapshot| {
+                        snapshot
+                            .service_diagnostics
+                            .as_object()
+                            .is_some_and(|services| {
+                                services
+                                    .values()
+                                    .any(|service| service["mode"] == "background")
+                            })
+                    }) {
+                        self.benchmark_ready_to_finish = true;
+                        self.request_close(ui.ctx());
+                        return;
+                    }
                     benchmark.finish(snapshot.as_deref(), self.error.as_deref(), None);
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    self.request_close(ui.ctx());
                     return;
                 }
             }
@@ -876,7 +1029,7 @@ impl Player {
                     && !egui::Popup::is_any_open(ui.ctx())
                     && ui.input(|i| i.focused && i.key_pressed(egui::Key::Escape))
                 {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    self.request_close(ui.ctx());
                 }
                 if new_frame {
                     if ui.input(|i| !i.focused) {
@@ -1093,7 +1246,7 @@ impl Player {
                         &status,
                     );
                     if collected.close_application {
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                        self.request_close(ui.ctx());
                     }
                     input = collected.input;
                     input.actions.extend(script_ui.input.actions);
@@ -1187,8 +1340,11 @@ impl module_engine_native_ui::NativeApp for Player {
     fn ui(&mut self, ui: &mut egui::Ui, _: &module_engine_native_ui::Window) {
         self.update_logic(ui.ctx());
         if !ui.ctx().input(|i| i.viewport().minimized == Some(true)) {
-            self.draw_native(ui, self.previous_ui_seconds);
+            if self.save_close.is_none() {
+                self.draw_native(ui, self.previous_ui_seconds);
+            }
         }
+        self.save_ui(ui.ctx());
         // Winit input and GameWorker publication request immediate redraws.
         // Retry a contended mailbox promptly. The idle wake also checks for
         // worker exit and benchmark deadlines when the scene stops updating.
@@ -1886,6 +2042,8 @@ impl NativeBenchmark {
         let replay_valid = self.replay.as_ref().is_none_or(|track| {
             let (receipt, valid) = track.report(snapshot.map_or(0, |s| s.state.tick));
             report["input_replay"] = receipt;
+            report["worker_steps"] =
+                track.timing_report(self.started, snapshot.map_or(0, |s| s.state.tick));
             valid
         });
         let measurement_valid = report["measurement_valid"] == true
