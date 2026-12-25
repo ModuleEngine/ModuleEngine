@@ -843,10 +843,7 @@ impl Player {
         if !self.background_saves {
             return;
         }
-        if self.background_saves
-            && ctx.input(|input| input.viewport().close_requested())
-            && !self.save_close_permitted
-        {
+        if ctx.input(|input| input.viewport().close_requested()) && !self.save_close_permitted {
             self.request_close(ctx);
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
@@ -883,16 +880,14 @@ impl Player {
             && snapshot
                 .as_ref()
                 .is_some_and(|snapshot| snapshot.save_close_request == self.save_close);
-        let queue_busy = diagnostics
-            .and_then(|diagnostics| diagnostics.as_object())
-            .is_some_and(|services| {
-                services.values().any(|service| {
-                    service["mode"] == "background" && service["error_kind"] == "busy"
-                })
-            });
         // A full queue did not accept the latest desired snapshot. Submit it once
         // after earlier accepted work drains; genuine write failures require Retry.
-        if acknowledged && !pending && unsaved && queue_busy && !self.save_close_retry_sent {
+        if acknowledged
+            && !pending
+            && unsaved
+            && !self.save_close_retry_sent
+            && diagnostics.is_some_and(can_retry_saves_on_close)
+        {
             self.save_close_retry_sent = true;
             self.pending_commands.push_back(WorkerCommand::RetrySaves);
         }
@@ -2957,9 +2952,41 @@ mod timing_tests {
 #[cfg(all(test, feature = "arpg"))]
 pub use module_engine_arpg::ui::{draw_hud, read_input, screen_point, telegraph_shape};
 
+// RetrySaves reaches all services. One full queue must not authorize retrying
+// a different slot that failed, even when that slot is now idle.
+fn can_retry_saves_on_close(diagnostics: &serde_json::Value) -> bool {
+    let Some(services) = diagnostics.as_object() else {
+        return false;
+    };
+    let mut retry = false;
+    for service in services.values().filter(|s| s["mode"] == "background") {
+        if service["unsaved"] == true || !service["last_error"].is_null() {
+            if service["retry_on_close"] != true {
+                return false;
+            }
+            retry = true;
+        }
+    }
+    retry
+}
+
 #[cfg(test)]
 mod save_close_tests {
     use super::*;
+
+    #[test]
+    fn closing_retries_only_a_drained_capacity_refusal_and_no_failed_slot() {
+        let mut services = serde_json::json!({"one": {
+            "mode":"background", "unsaved":true, "error_kind":"busy"
+        }});
+        assert!(!can_retry_saves_on_close(&services));
+        services["one"]["retry_on_close"] = serde_json::json!(true);
+        assert!(can_retry_saves_on_close(&services));
+        services["two"] = serde_json::json!({
+            "mode":"background", "unsaved":true, "last_error":"write failure"
+        });
+        assert!(!can_retry_saves_on_close(&services));
+    }
 
     fn player() -> Player {
         Player::new_with_target(neutral_test_host(), &egui::Context::default(), None, None)

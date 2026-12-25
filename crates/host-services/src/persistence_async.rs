@@ -349,26 +349,44 @@ impl BackgroundPersistence {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
-    fn submit(&mut self, retry: bool) -> Result<(), String> {
+    // Only a genuine capacity refusal can be retried automatically on close.
+    // A fault or an ownership conflict always needs an explicit retry.
+    fn submit(&mut self, retry: bool) -> Result<(), (&'static str, String)> {
         let started = self.tracing.then(Instant::now);
         if !self.enabled || self.retired.load(Ordering::Acquire) {
-            return Err("Persistence is stopped; current state remains unsaved".into());
+            return Err((
+                "stopped",
+                "Persistence is stopped; current state remains unsaved".into(),
+            ));
         }
         let Some(operation) = self.desired.clone() else {
-            return Err("Current persistence snapshot could not be prepared; create a valid current snapshot before retrying".into());
+            return Err(("snapshot","Current persistence snapshot could not be prepared; create a valid current snapshot before retrying".into()));
         };
         if operation.revision != self.desired_revision {
-            return Err("Current persistence snapshot is unavailable".into());
+            return Err((
+                "snapshot",
+                "Current persistence snapshot is unavailable".into(),
+            ));
         }
+        let blocked = || {
+            ("failed_dependency", "Persistence queue is stopped after a failed publication; explicitly retry the current state".to_owned())
+        };
         {
             let mailbox = self.lock();
+            if mailbox.failed && !retry {
+                return Err(blocked());
+            }
             if mailbox.queue.len() + usize::from(mailbox.running.is_some()) >= 2 {
-                return Err("Persistence queue is busy; current state is not yet saved".into());
+                return Err((
+                    "busy",
+                    "Persistence queue is busy; current state is not yet saved".into(),
+                ));
             }
             if mailbox.accepted_snapshots + operation.snapshots() > 2 {
-                return Err(
+                return Err((
+                    "busy",
                     "Persistence snapshot queue is busy; current state is not yet saved".into(),
-                );
+                ));
             }
         }
         if let Some(writer) = self.writer.take() {
@@ -379,7 +397,7 @@ impl BackgroundPersistence {
                 .is_err()
             {
                 self.writer = Some(writer);
-                return Err("Persistence slot already has an active background writer; stop and close the previous owner before transfer".into());
+                return Err(("owner", "Persistence slot already has an active background writer; stop and close the previous owner before transfer".into()));
             }
             let shared = self.shared.clone();
             let holder = Arc::new(Mutex::new(Some(writer)));
@@ -410,22 +428,29 @@ impl BackgroundPersistence {
                         .background_owner
                         .store(false, Ordering::Release);
                     self.writer = Some(writer);
-                    return Err(format!("Cannot start persistence worker: {error}"));
+                    return Err((
+                        "worker",
+                        format!("Cannot start persistence worker: {error}"),
+                    ));
                 }
             }
         }
         let ticket = {
             let mut mailbox = self.lock();
+            // A running operation can have failed between capacity check and enqueue.
             if mailbox.failed && !retry {
-                return Err("Persistence queue is stopped after a failed publication; explicitly retry the current state".into());
+                return Err(blocked());
             }
             if retry && (mailbox.running.is_some() || !mailbox.queue.is_empty()) {
-                return Err("Persistence still has accepted requests in flight".into());
+                return Err((
+                    "pending",
+                    "Persistence still has accepted requests in flight".into(),
+                ));
             }
             let ticket = mailbox.next_ticket;
             mailbox.next_ticket = ticket
                 .checked_add(1)
-                .ok_or("Persistence ticket range exhausted")?;
+                .ok_or_else(|| ("ticket", "Persistence ticket range exhausted".to_owned()))?;
             if retry {
                 mailbox.failed = false;
             }
@@ -623,7 +648,7 @@ impl HostService for BackgroundPersistence {
         self.current_invalid = false;
         self.desired_accepted = false;
         self.submit(false)
-            .map_err(|error| self.latch("busy", error))
+            .map_err(|(kind, error)| self.latch(kind, error))
     }
     fn poll(&mut self) -> Result<(), String> {
         self.collect()
@@ -649,7 +674,7 @@ impl HostService for BackgroundPersistence {
             return Err("Persistence still has accepted requests in flight".into());
         }
         self.submit(true)
-            .map_err(|error| self.latch("retry", error))
+            .map_err(|(_, error)| self.latch("retry", error))
     }
     fn reset(&mut self) -> Result<(), String> {
         self.requests = 0;
@@ -712,6 +737,16 @@ impl HostService for BackgroundPersistence {
             "unsaved_age_ms":self.desired.as_ref().filter(|_|self.has_unsaved_effects()).map(|operation| operation.submitted.elapsed().as_secs_f64()*1000.),
             "write_blocked":self.last_error.is_some(),"last_error":self.last_error,"error_kind":self.error_kind,
             "recovery_file":mailbox.recovery.as_ref().map(|path|path.to_string_lossy().into_owned())});
+        if self.error_kind == Some("busy")
+            && !pending
+            && !mailbox.failed
+            && !self.desired_accepted
+            && self.has_unsaved_effects()
+            && self.enabled
+            && !self.retired.load(Ordering::Acquire)
+        {
+            value["retry_on_close"] = Value::Bool(true);
+        }
         if self.tracing {
             value["save_trace"] = json!(mailbox.trace);
         }
@@ -983,6 +1018,7 @@ mod tests {
             "old publication must not clear current busy error"
         );
         assert_eq!(service.diagnostics()["error_kind"], "busy");
+        assert_eq!(service.diagnostics()["retry_on_close"], true);
         service.retry_pending().unwrap();
         drain(&mut service);
         assert_eq!(published(&root), json!({"value":1,"unknown":null}));
@@ -1147,6 +1183,7 @@ mod tests {
             "busy",
             "an ownership conflict must not permit automatic retry on close"
         );
+        assert!(candidate.diagnostics().get("retry_on_close").is_none());
         assert_eq!(published(&root), json!({"active":1}));
         let shared = service.shared.clone();
         drop(service);
@@ -1205,6 +1242,7 @@ mod tests {
             "busy",
             "a new save after publication failure must still require explicit retry"
         );
+        assert!(service.diagnostics().get("retry_on_close").is_none());
         fs::remove_file(&path).unwrap();
         service.retry_pending().unwrap();
         drain(&mut service);
