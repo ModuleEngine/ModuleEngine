@@ -296,6 +296,24 @@ def key_messages(vk, scan):
     return ((0x100, vk, bits), (0x101, vk, bits | (1 << 30) | (1 << 31)))
 
 
+class StartupVisibility:
+    """Wait only for initial client geometry. Never restore a lost foreground."""
+    def __init__(self):
+        self.acquired = False
+        self.since = None
+        self.size = None
+
+    def update(self, now, current, size):
+        if self.acquired and not current:
+            raise Interrupted("Foreground lost during startup")
+        self.acquired |= current
+        if not current or size is None:
+            self.since = self.size = None
+        elif self.since is None or size != self.size:
+            self.size, self.since = size, now
+        return self.since is not None and now - self.since >= .30
+
+
 def run_live(label, exe, content, root, env, *, before_launch):
     require(os.name == "nt" and label in ("A", "B", "R"), "Windows A/B/R only")
     exe, content, root = map(Path, (exe, content, root))
@@ -451,6 +469,7 @@ def run_live(label, exe, content, root, env, *, before_launch):
             write(root / "observation-access.json", report["observation_access"])
         end=time.monotonic()+120
         announced=None
+        startup = StartupVisibility()
         while time.monotonic()<end and process.poll() is None:
             if keys_active():raise Interrupted("Physical input before ready")
             candidates=[]
@@ -469,10 +488,18 @@ def run_live(label, exe, content, root, env, *, before_launch):
                     announced=candidates[0]
                     hwnd=announced
                     event("window",pid=process.pid,hwnd=int(hwnd),foreground=foreground==hwnd)
-            if (announced and candidates == [announced] and foreground == announced
-                    and visible_client(user, hwnd, process.pid, expected=owner())):
+            current = bool(announced and candidates == [announced] and foreground == announced)
+            size = owner() if current else None
+            if current and not visible_client(user, hwnd, process.pid, expected=size):
+                if user.GetForegroundWindow() != hwnd:
+                    raise Interrupted("Foreground changed during visibility check")
+                size = None
+            if startup.update(time.monotonic(), current, size):
+                event("stable_client", pid=process.pid, hwnd=int(hwnd), size=size,
+                      stable_seconds=time.monotonic()-startup.since)
                 audio=Audio(process.pid)
                 pause(1.5)
+                require(owner() == size, "Client resized before readiness")
                 event("verified_ready", pid=process.pid, hwnd=int(hwnd), size=owner())
                 return
             if foreground not in (launch_prior,0) and foreground not in candidates:

@@ -41,6 +41,19 @@ def idle():
             "Keyboard or button active; do not interfere")
 
 
+def controls_only(old, new):
+    """Allow one extra invocation of the same runner, with no changes to other jobs."""
+    key = "native-garden-controls"
+    original = old.get("native-garden-live")
+    if not original or key in old:
+        return False
+    expected = dict(original,
+                    artifacts=[key + "/inputs.json", key + "/summary.json"],
+                    steps=[["python", "-B", "scripts/queue/native_garden_stand.py",
+                            "controls", "{artifacts}/" + key]])
+    return new == {**old, key: expected}
+
+
 def same_package(old, head):
     """Only allow a preceding delivery across non-build observation changes."""
     import hashlib
@@ -59,6 +72,13 @@ def same_package(old, head):
                 "scripts/queue/garden_save_probe/probe.rs",
                 "scripts/test_bench.py", "docs/local-queue.md", "docs/ru/local-queue.md"}
     changed = set(git("diff", "--no-renames", "--name-only", old, head, "--").splitlines())
+    registry = "scripts/queue/checks.json"
+    if registry in changed:
+        entries = [json.loads(subprocess.check_output(["git", "show", f"{sha}:{registry}"]))
+                   for sha in (old, head)]
+        if not controls_only(*entries):
+            return False
+        observed.add(registry)
     if changed - observed - {pins}:
         return False
     # Pin changes must be the exact consequence of changes to observed files.
@@ -487,15 +507,18 @@ def main(stage, out):
                    package_head=read(base / "inputs.json")["commit"],
                    display=display_source(), recording=TAPE, trials={}, completed=False)
     write(out / "inputs.json", summary)
-    require(stage in ("live", "gate", "series", "reverse"), "Unsupported stage")
+    require(stage in ("live", "controls", "gate", "series", "reverse"), "Unsupported stage")
     try:
         # Keep the operator present even when the individual Player would
         # acquire focus naturally. No launch after closing the waiting window.
         with WaitingWindow(out, job) as session:
-            if stage == "live":
+            if stage in ("live", "controls"):
                 from native_garden_live import run_live
-                invalid_features(base, out, isolated(work / "features"))
-                for label in "BAR":
+                if stage == "live":
+                    invalid_features(base, out, isolated(work / "features"))
+                labels = "BAR" if stage == "live" else "AR"
+                summary["scope"] = labels
+                for label in labels:
                     free(work)
                     session.confirm()
                     idle()

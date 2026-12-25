@@ -20,6 +20,24 @@ live = local("native_garden_live")
 
 
 class StandTests(unittest.TestCase):
+    def test_startup_requires_stable_geometry_and_cannot_reacquire_focus(self):
+        gate = live.StartupVisibility()
+        size = (1280, 720)
+        self.assertFalse(gate.update(0., False, None))
+        self.assertFalse(gate.update(.05, True, size))
+        self.assertFalse(gate.update(.1, True, None))
+        self.assertFalse(gate.update(.4, True, size))
+        self.assertFalse(gate.update(.5, True, (640, 360)))
+        self.assertFalse(gate.update(.6, True, size))
+        self.assertFalse(gate.update(.8, True, size))
+        self.assertTrue(gate.update(.95, True, size))
+        with self.assertRaises(live.Interrupted):
+            gate.update(1., False, None)
+        gate = live.StartupVisibility()
+        self.assertFalse(gate.update(.1, True, None))
+        with self.assertRaises(live.Interrupted):
+            gate.update(.2, False, None)
+
     def test_menu_activation_requires_rechecked_surface_and_no_interruption(self):
         expected = [9, 9, "menu", 13]
         sent = []
