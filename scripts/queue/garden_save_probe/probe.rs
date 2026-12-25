@@ -27,7 +27,9 @@ fn pinned(path: &Path, directory: bool) -> File {
     #[cfg(windows)] {
         use std::os::windows::fs::OpenOptionsExt;
         options.custom_flags(0x00200000 | if directory { 0x02000000 } else { 0 });
-        options.share_mode(1); // Read sharing; pin object against writes/replacement.
+        // Publishing a child requires write sharing on its parent. Keep
+        // DELETE unshared on every handle and immutable files read-only.
+        options.share_mode(if directory { 1 | 2 } else { 1 });
     }
     let file = options.open(path).expect("Cannot pin owned path");
     let meta = file.metadata().unwrap(); no_link(&meta);
@@ -102,7 +104,25 @@ fn config() -> &'static Config {
         let probe = root.join(format!(".save-guard-{launch}")); let renamed = root.join(format!(".save-guard-{launch}-published"));
         let mut file = OpenOptions::new().write(true).create_new(true).open(&probe).unwrap();
         file.write_all(b"guard").unwrap(); file.sync_all().unwrap(); drop(file);
-        assert!(!renamed.exists()); std::fs::rename(&probe, &renamed).unwrap(); std::fs::remove_file(&renamed).unwrap();
+        assert!(!renamed.exists());
+        std::fs::rename(&probe, &renamed).expect("Cannot publish the guard in the pinned profile");
+        #[cfg(windows)]
+        {
+            let marker_pin = pinned(&renamed, false);
+            assert_eq!(OpenOptions::new().write(true).open(&renamed).unwrap_err().raw_os_error(), Some(32));
+            drop(marker_pin);
+        }
+        std::fs::remove_file(&renamed).unwrap();
+        #[cfg(windows)]
+        {
+            // Exercise the same directory pin on a fresh disposable child.
+            std::fs::create_dir(&probe).unwrap();
+            let directory_pin = pinned(&probe, true);
+            assert_eq!(std::fs::rename(&probe, &renamed).unwrap_err().raw_os_error(), Some(32));
+            drop(directory_pin);
+            std::fs::rename(&probe, &renamed).unwrap();
+            std::fs::remove_dir(&renamed).unwrap();
+        }
         Config { memory: mode == "memory", trace: observation == "1", output, root, job, launch, case, results, artifact, allowed, _pins: pins }
     })
 }
