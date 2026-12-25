@@ -17,6 +17,8 @@ use std::{
 
 const MAX_SAVE_BYTES: usize = 8 * 1024 * 1024;
 const FORMAT_VERSION: u32 = 1;
+#[path = "persistence_async.rs"]
+mod background;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -81,16 +83,14 @@ pub fn install_persistence_at(
         move |request, context| {
             let config: PersistenceConfig = serde_json::from_value(request.config.clone())
                 .map_err(|error| format!("Invalid persistence configuration: {error}"))?;
-            Ok(Box::new(PersistenceService::new(
-                &state_root,
-                config,
-                context.retired.clone(),
-            )?))
+            let service = PersistenceService::new(&state_root, config, context.retired.clone())?;
+            Ok(Box::new(background::PersistenceOwner::new(service)?) as Box<dyn HostService>)
         },
     )
 }
 
 struct PersistenceService {
+    background_access: bool,
     config: PersistenceConfig,
     path: PathBuf,
     _lease: Arc<SlotLease>,
@@ -146,7 +146,9 @@ impl PersistenceService {
             .join(format!("slot-{}.json", hex(config.slot.as_bytes())));
         let lease = acquire_slot(&path, &config)?;
         let path = lease.path.clone();
-        let _guard = publication_lock()
+        let publication = lease.clone();
+        let _guard = publication
+            .publication
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let observed = observe_save(&path);
@@ -166,6 +168,7 @@ impl PersistenceService {
             Err(error) => return Err(error.message),
         };
         Ok(Self {
+            background_access: false,
             config,
             path,
             _lease: lease,
@@ -191,9 +194,14 @@ impl PersistenceService {
         data: &Value,
         publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
     ) -> Result<(), String> {
-        let _guard = publication_lock()
+        let publication = self._lease.clone();
+        let _guard = publication
+            .publication
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !self.background_access && publication.background_owner.load(Ordering::Acquire) {
+            return Err("Persistence slot has an active background writer; close it before transferring ownership".into());
+        }
         if self.retired.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -279,9 +287,14 @@ impl PersistenceService {
         &mut self,
         quarantine: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
     ) -> Result<(), String> {
-        let _guard = publication_lock()
+        let publication = self._lease.clone();
+        let _guard = publication
+            .publication
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !self.background_access && publication.background_owner.load(Ordering::Acquire) {
+            return Err("Persistence slot has an active background writer; close it before transferring ownership".into());
+        }
         if self.retired.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -388,12 +401,9 @@ fn hex(bytes: &[u8]) -> String {
         })
         .collect()
 }
-fn publication_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
-
 struct SlotLease {
+    publication: Mutex<()>,
+    background_owner: AtomicBool,
     path: PathBuf,
     _file: fs::File,
 }
@@ -471,6 +481,8 @@ fn acquire_slot(path: &Path, config: &PersistenceConfig) -> Result<Arc<SlotLease
         }
     }
     let lease = Arc::new(SlotLease {
+        publication: Mutex::new(()),
+        background_owner: AtomicBool::new(false),
         path: key.clone(),
         _file: file,
     });
@@ -680,7 +692,7 @@ fn publish_atomic(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn root(label: &str) -> PathBuf {
+    pub(super) fn root(label: &str) -> PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../work/host-service-tests")
@@ -690,7 +702,7 @@ mod tests {
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ))
     }
-    fn config(namespace: &str) -> PersistenceConfig {
+    pub(super) fn config(namespace: &str) -> PersistenceConfig {
         PersistenceConfig {
             namespace: namespace.into(),
             data_key: "fixture.resume/1".into(),
