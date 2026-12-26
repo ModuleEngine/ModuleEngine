@@ -2651,9 +2651,18 @@ mod timing_tests {
         use super::gpu_evidence_contract_tests::present;
         use module_engine_native_ui::NativeApp;
         let ctx = egui::Context::default();
-        let mut player = Player::new_with_target(neutral_test_host(), &ctx, Some(benchmark()), None);
+        let mut player =
+            Player::new_with_target(neutral_test_host(), &ctx, Some(benchmark()), None);
         player.background_saves = true;
-        let count = |player: &Player| player.benchmark.as_ref().unwrap().window_presents.frames.len();
+        let count = |player: &Player| {
+            player
+                .benchmark
+                .as_ref()
+                .unwrap()
+                .window_presents
+                .frames
+                .len()
+        };
         player.frame_presented(present());
         assert_eq!(count(&player), 1);
         let mut output = ctx.run_ui(Default::default(), |ui| {

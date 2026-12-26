@@ -306,7 +306,7 @@
     "crates/player/src/settings_check.rs": "abb054e866f6bd7e351767e37f8840875ce8a7743685e6f9446a3b4a9567c86a",
     "crates/player/src/source_modules.rs": "11d6649a8764cd8108acc9547f35816e5a2397436c8944eba0ab85805c9e94ce",
     "crates/player/src/stand_control.rs": "e8dee2db118b4630f6ed60da53609063f2967fc90226fe9b79f3998cd20aee8f",
-    "crates/player/src/ui.rs": "e19d90e707598475a97b9f1bf82ae20b0128895a5d461c42acdf996777248a88",
+    "crates/player/src/ui.rs": "539fe4910f156a068e5847a8cca3d7aefbb11ec00003909795b45a4712300a77",
     "crates/player/src/ui/gpu_path_evidence.rs": "9fc76ea620b1b4e6377adf6a748c7203e91f70fccfb80b31658608d71d47a854",
     "crates/player/tests/physics_slot.rs": "5139befc028d38edc950eb19cf69d4ed5c9a0e4f1a51996dcdbc641427c32a93",
     "crates/player/tests/rust_prototype_routes.rs": "482efeb977f39909cbe7a7939104f7523b512b0a6caf441d5fbb0b6429e789d1",
