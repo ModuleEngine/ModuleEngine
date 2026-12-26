@@ -34,6 +34,7 @@ mod layout;
 mod material_asset_ui;
 mod material_preview;
 mod native_dialogs;
+mod native_game_panel;
 mod player;
 #[cfg(feature = "verification")]
 mod player_settings_verification;

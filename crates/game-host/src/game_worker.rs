@@ -648,6 +648,12 @@ struct DocumentRequest {
 }
 struct Actor {
     host: GameHost,
+    attachment: Option<crate::native_link::GamePort>,
+    attachment_generation: u64,
+    attachment_edit: u64,
+    attachment_profiling: bool,
+    attachment_profile_baseline: bool,
+    attachment_session: u64,
     replay: Option<Arc<dyn FixedInputReplay>>,
     presentation_target: Option<Arc<dyn module_engine_core::PresentationTarget>>,
     actor_id: u64,
@@ -692,14 +698,31 @@ struct Actor {
 
 impl Actor {
     fn new(
-        host: GameHost,
+        mut host: GameHost,
         actor_id: u64,
         shared: Arc<Shared>,
         repaint: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Self {
         let deadline_wait = DeadlineWait::new(shared.wake.clone());
+        let attachment_profile_baseline = host.native_frame_profiling();
+        let mut attachment = host.native_attachment.take();
+        if let Some(port) = &mut attachment {
+            let weak = Arc::downgrade(&shared);
+            let owner = thread::current();
+            port.set_waker(Arc::new(move || {
+                if let Some(shared) = weak.upgrade() {
+                    shared.wake.notify(&owner);
+                }
+            }));
+        }
         Self {
             host,
+            attachment,
+            attachment_generation: 1,
+            attachment_edit: 0,
+            attachment_profiling: false,
+            attachment_profile_baseline,
+            attachment_session: 0,
             replay: None,
             presentation_target: None,
             actor_id,
@@ -746,6 +769,7 @@ impl Actor {
     fn run(&mut self) {
         self.publish();
         while !self.shared.shutdown.load(Ordering::Acquire) {
+            let mut changed = self.service_attachment();
             self.publish_wait_transition();
             let shared = self.shared.clone();
             let commands = match shared.mailbox.lock() {
@@ -756,7 +780,7 @@ impl Actor {
                     return;
                 }
             };
-            let mut changed = !commands.is_empty();
+            changed |= !commands.is_empty();
             for command in commands {
                 if self.shared.shutdown.load(Ordering::Acquire) {
                     return;
@@ -901,6 +925,143 @@ impl Actor {
         }
     }
 
+    fn attachment_revision(&self) -> crate::native_link::Revision {
+        crate::native_link::Revision {
+            generation: self.attachment_generation,
+            tick: self.host.session.state().tick,
+            edit: self.attachment_edit,
+        }
+    }
+
+    /// Commands and selected snapshots run on the game owner. Transport never
+    /// reads a mutable world, touches a GPU payload or waits for a tick.
+    fn service_attachment(&mut self) -> bool {
+        use crate::native_link::{Action, Inspection, ObjectView};
+        let Some(mut port) = self.attachment.take() else {
+            return false;
+        };
+        let mut changed = false;
+        let session = port.session();
+        if session != self.attachment_session {
+            self.attachment_session = session;
+            if self.attachment_profiling {
+                self.host
+                    .set_frame_profiling(self.attachment_profile_baseline);
+                self.reset_presentation_grid();
+                self.attachment_profiling = false;
+                changed = true;
+            }
+        }
+        for _ in 0..4 {
+            let Some(request) = port.try_command() else {
+                break;
+            };
+            let actual = self.attachment_revision();
+            let result = if request.expected.generation != actual.generation
+                || request.expected.edit != actual.edit
+                || request.expected.tick > actual.tick
+            {
+                Err("Native command revision is stale or from another generation".into())
+            } else {
+                match request.action {
+                    Action::Pause => {
+                        self.command(WorkerCommand::SetPlaying(false));
+                        Ok(())
+                    }
+                    Action::Resume => {
+                        self.command(WorkerCommand::SetPlaying(true));
+                        Ok(())
+                    }
+                    Action::Profile(enabled) => {
+                        if enabled && (request.session == 0 || request.session != port.session()) {
+                            Err("Native profiling client disconnected before application".into())
+                        } else {
+                            self.host
+                                .set_frame_profiling(enabled || self.attachment_profile_baseline);
+                            self.reset_presentation_grid();
+                            self.attachment_profiling = enabled;
+                            Ok(())
+                        }
+                    }
+                    Action::SetColor { id, color } => {
+                        if self.playing || request.expected.tick != actual.tick {
+                            Err("Native object edits require the current paused tick".into())
+                        } else {
+                            self.host.native_set_object_color(id, color)
+                        }
+                    }
+                }
+            };
+            if result.is_ok() {
+                changed = true;
+                self.attachment_edit = self.attachment_edit.wrapping_add(1);
+            }
+            port.finish(request, self.attachment_revision(), result);
+        }
+        if let Some(sub) = port.sample_due() {
+            let object = sub
+                .selected
+                .and_then(|id| {
+                    self.host
+                        .native_inspect_objects(&[id])
+                        .ok()?
+                        .into_iter()
+                        .next()
+                })
+                .map(|object| ObjectView {
+                    id: object.id,
+                    name: format!("Object {}", object.id),
+                    color: object.color,
+                    position: object.transform.translation,
+                });
+            let objects = if sub.list {
+                self.host
+                    .native_object_ids()
+                    .into_iter()
+                    .map(|id| (id, format!("Object {id}")))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let debug = sub.debug.then(|| {
+                let mut value = format!(
+                    "tick={} fault={} render_error={}",
+                    self.host.session.state().tick,
+                    self.fault.as_deref().unwrap_or("none"),
+                    self.render_error.as_deref().unwrap_or("none")
+                );
+                if value.len() > 512 {
+                    let mut end = 512;
+                    while !value.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    value.truncate(end);
+                }
+                value
+            });
+            let profile = self.attachment_profiling.then(|| {
+                format!(
+                    "last_step_ms={:.6} last_render_ms={:.6}",
+                    self.host.last_step_ms, self.host.last_render_ms
+                )
+            });
+            port.publish(
+                sub,
+                Inspection {
+                    revision: self.attachment_revision(),
+                    paused: !self.playing,
+                    profiling: self.attachment_profiling,
+                    object,
+                    objects,
+                    debug,
+                    profile,
+                },
+            );
+        }
+        self.attachment = Some(port);
+        changed
+    }
+
     fn wait_for_work(&mut self, duration: Duration) {
         self.deadline_wait.wait(duration);
         self.publish_wait_transition();
@@ -929,7 +1090,9 @@ impl Actor {
                 }
             }
             WorkerCommand::SetFrameProfiling(enabled) => {
-                self.host.set_frame_profiling(enabled);
+                self.attachment_profile_baseline = enabled;
+                self.host
+                    .set_frame_profiling(enabled || self.attachment_profiling);
                 self.reset_presentation_grid();
             }
             WorkerCommand::SetViewport { width, height } => {
@@ -1089,6 +1252,8 @@ impl Actor {
             return result;
         }
         self.epoch += 1;
+        self.attachment_generation = self.attachment_generation.wrapping_add(1);
+        self.attachment_edit = 0;
         self.presentation_phase
             .reset(self.epoch, self.host.session.state().tick, false);
         self.fault = None;
@@ -1214,6 +1379,10 @@ impl Actor {
         };
         match result {
             Ok(()) if self.host.accepted_execution_eq(&document) => {
+                if !graphics {
+                    self.attachment_generation = self.attachment_generation.wrapping_add(1);
+                    self.attachment_edit = 0;
+                }
                 self.preparation_error = None;
                 self.document = None;
                 if authoring && let Some(target) = self.host.frame_target() {
@@ -1261,6 +1430,19 @@ impl Actor {
         pending_before: Option<PendingPresentationIdentity>,
         ended: Instant,
     ) {
+        if self.attachment.is_some()
+            && succeeded
+            && ticks.1 > ticks.0
+            && self
+                .host
+                .session
+                .events()
+                .iter()
+                .any(|event| event.name == "PresentationReset")
+        {
+            self.attachment_generation = self.attachment_generation.wrapping_add(1);
+            self.attachment_edit = 0;
+        }
         self.presentation_phase
             .observe_step(self.epoch, ticks, succeeded, self.next_render, ended);
         self.presentation_phase.observe_pending_step(
@@ -1684,6 +1866,114 @@ impl Actor {
 mod tests {
     use super::*;
     use crate::neutral_tests::Fixture;
+
+    #[test]
+    fn native_editor_attaches_to_live_owner_without_ui_or_pixels() {
+        use crate::native_link::{Action, Client, Inspection, Outcome};
+        fn state(client: &Client, predicate: impl Fn(&Inspection) -> bool) -> Inspection {
+            let until = Instant::now() + Duration::from_secs(5);
+            loop {
+                let view = client.view();
+                if let Some(state) = view.state.filter(|state| predicate(state)) {
+                    return state;
+                }
+                assert!(
+                    Instant::now() < until,
+                    "Native Inspector state did not arrive"
+                );
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+        fn applied(client: &Client, seq: u64) {
+            let until = Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Some(receipt) = client.view().receipt
+                    && receipt.seq == seq
+                {
+                    match receipt.outcome {
+                        Outcome::Applied(_) => return,
+                        Outcome::Failed(error) | Outcome::Refused(error) => panic!("{error}"),
+                        _ => {}
+                    }
+                }
+                assert!(
+                    Instant::now() < until,
+                    "Native command result did not arrive"
+                );
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+        let fixture = Fixture::new(false);
+        let mut host = fixture.host();
+        let (port, ticket) = crate::native_link::serve().unwrap();
+        host.attach_native_editor(port).unwrap();
+        let worker = GameWorker::spawn(host, None);
+        let client = Client::connect(&ticket).unwrap();
+        client.select(Some(1), false).unwrap();
+        let initial = state(&client, |state| {
+            state.object.as_ref().is_some_and(|object| object.id == 1)
+        });
+        assert!(initial.paused);
+        let pause = client.submit(initial.revision, Action::Pause).unwrap();
+        applied(&client, pause);
+        client.refresh().unwrap();
+        let paused = state(&client, |state| state.revision.edit > initial.revision.edit);
+        let color = [17, 31, 47, 255];
+        let edit = client
+            .submit(paused.revision, Action::SetColor { id: 1, color })
+            .unwrap();
+        applied(&client, edit);
+        client.refresh().unwrap();
+        let edited = state(&client, |state| {
+            state
+                .object
+                .as_ref()
+                .is_some_and(|object| object.color == color)
+        });
+        // The old revision can never silently apply a second mutation.
+        let seq = client
+            .submit(
+                paused.revision,
+                Action::SetColor {
+                    id: 1,
+                    color: [0; 4],
+                },
+            )
+            .unwrap();
+        {
+            let until = Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Some(receipt) = client.view().receipt
+                    && receipt.seq == seq
+                    && matches!(receipt.outcome, Outcome::Failed(_) | Outcome::Refused(_))
+                {
+                    break;
+                }
+                assert!(Instant::now() < until, "Stale command was not refused");
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+        let resume = client.submit(edited.revision, Action::Resume).unwrap();
+        applied(&client, resume);
+        client.refresh().unwrap();
+        let running = state(&client, |state| {
+            !state.paused && state.revision.tick > edited.revision.tick
+        });
+        let profile = client
+            .submit(running.revision, Action::Profile(true))
+            .unwrap();
+        applied(&client, profile);
+        client.refresh().unwrap();
+        state(&client, |state| state.profiling && state.profile.is_some());
+        drop(client);
+        let reconnected = Client::connect(&ticket).unwrap();
+        reconnected.select(Some(1), false).unwrap();
+        let again = state(&reconnected, |state| !state.profiling && !state.paused);
+        assert!(again.profile.is_none());
+        assert_eq!(again.object.unwrap().color, color);
+        drop(reconnected);
+        worker.shutdown();
+    }
 
     fn actor(fixture: &Fixture) -> Actor {
         actor_with_host(fixture.host())

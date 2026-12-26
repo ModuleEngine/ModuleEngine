@@ -96,6 +96,7 @@ enum CustomView {
 
 pub struct Editor {
     interactive_ui: bool,
+    native_game_panel: crate::native_game_panel::NativeGamePanel,
     game_workbench: crate::game_ui::GameWorkbench,
     pub(super) assets: assets_workspace_ui::AssetsWorkbench,
     scene_gesture_before: Option<GraphDocument>,
@@ -528,6 +529,7 @@ impl Editor {
             composition_edit: Default::default(),
             overview_navigation: None,
             interactive_ui: false,
+            native_game_panel: Default::default(),
             game_workbench: {
                 let mut workbench = crate::game_ui::GameWorkbench::with_modules(registry.clone());
                 workbench.set_gpu_presentation(bridge.clone());
@@ -2277,6 +2279,7 @@ impl Editor {
 
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         self.draw_workspaces(ui);
+        self.native_game_panel.show(ui.ctx());
     }
 
     pub(super) fn project_asset_root(&self) -> std::path::PathBuf {

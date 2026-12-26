@@ -13,6 +13,7 @@ struct Options {
     content: PathBuf,
     state: Option<PathBuf>,
     mode: Mode,
+    allow_editor: bool,
 }
 fn options(
     args: impl IntoIterator<Item = String>,
@@ -23,10 +24,12 @@ fn options(
         content: default_content,
         state: None,
         mode: Mode::Play,
+        allow_editor: false,
     };
     let mut content = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--allow-editor" if !result.allow_editor => result.allow_editor = true,
             "--content-root" if !content => {
                 result.content = PathBuf::from(args.next().ok_or("Missing content root")?);
                 content = true;
@@ -55,6 +58,9 @@ fn options(
     if matches!(result.mode, Mode::Play | Mode::Benchmark(_)) && result.state.is_none() {
         return Err("Explicit --state-root is required for this example".into());
     }
+    if result.allow_editor && !matches!(result.mode, Mode::Play | Mode::Benchmark(_)) {
+        return Err("--allow-editor is available only for Play or benchmark-preset".into());
+    }
     Ok(result)
 }
 fn run() -> Result<(), String> {
@@ -67,7 +73,7 @@ fn run() -> Result<(), String> {
     )?;
     if options.mode == Mode::Help {
         println!(
-            "Native Garden: linked native Crate Garden game\n  NativeGarden --state-root <absolute private profile> [--content-root <absolute sealed G1 package>]\n  NativeGarden --check-content [--content-root <absolute sealed G1 package>]\n  NativeGarden --benchmark-preset <absolute output> --state-root <absolute private profile> [--content-root <absolute sealed G1 package>]"
+            "Native Garden: linked native Crate Garden game\n  NativeGarden --state-root <absolute private profile> [--content-root <absolute sealed G1 package>] [--allow-editor]\n  NativeGarden --check-content [--content-root <absolute sealed G1 package>]\n  NativeGarden --benchmark-preset <absolute output> --state-root <absolute private profile> [--content-root <absolute sealed G1 package>] [--allow-editor]\n  --allow-editor prints a private local Editor connection ticket; do not share it."
         );
         return Ok(());
     }
@@ -90,7 +96,7 @@ fn run() -> Result<(), String> {
         policy::outside_content(&content, output)?;
         policy::disjoint(state, output)?;
     }
-    let host = module_engine_player::ui::prepare_host(|| {
+    let mut host = module_engine_player::ui::prepare_host(|| {
         module_engine_player::package::build_checked_package_host(
             &content,
             false,
@@ -102,6 +108,13 @@ fn run() -> Result<(), String> {
     // Defensive check of the prepared native contribution, no change to the game.
     if host.presentation_id() != Some("g1.presentation") || !host.slots.is_empty() {
         return Err("Prepared host is not native Crate Garden".into());
+    }
+    if options.allow_editor {
+        let (port, ticket) = module_engine_host::native_link::serve()?;
+        host.attach_native_editor(port)?;
+        // Explicit consent only. This secret is never copied into a benchmark
+        // report, authored document or profile by the application.
+        eprintln!("Native Editor private ticket: {ticket}");
     }
     match options.mode {
         Mode::Play => module_engine_player::run_host(host),
@@ -141,6 +154,46 @@ mod tests {
                     "--check-content".into(),
                     "--benchmark-preset".into(),
                     root.to_string_lossy().into()
+                ],
+                root
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn editor_permission_is_explicit_and_only_for_a_running_game() {
+        let root = std::env::temp_dir().join("native-game-content");
+        assert!(
+            !options(["--check-content".into()], root.clone())
+                .unwrap()
+                .allow_editor
+        );
+        assert!(
+            options(
+                ["--check-content".into(), "--allow-editor".into()],
+                root.clone()
+            )
+            .is_err()
+        );
+        let profile = std::env::temp_dir().join("native-game-private");
+        let enabled = options(
+            [
+                "--state-root".into(),
+                profile.to_string_lossy().into(),
+                "--allow-editor".into(),
+            ],
+            root.clone(),
+        )
+        .unwrap();
+        assert!(enabled.allow_editor);
+        assert!(
+            options(
+                [
+                    "--state-root".into(),
+                    profile.to_string_lossy().into(),
+                    "--allow-editor".into(),
+                    "--allow-editor".into()
                 ],
                 root
             )

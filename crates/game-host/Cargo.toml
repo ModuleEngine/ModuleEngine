@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+getrandom = "0.3"
 module-engine-core = { path = "../engine-core" }
 module-engine-content = { path = "../engine-content" }
 module-engine-project = { path = "../project-tools" }

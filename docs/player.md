@@ -377,3 +377,47 @@ python scripts/check_player_replay.py examples/native-game/first-seed.json A/nat
   calibrate with A/A and follow the [paired Bench rules](bench.md#not-worse).
   Compare the same tick interval and effective Immediate mode. Report p99 and
   the detection limit. Inconclusive or missing data cannot establish parity.
+
+<a id="native-attachment"></a>
+
+### Attach Editor to a running game
+
+1. Start [Native Garden](../examples/native-game/README.md) with an isolated
+   profile and `--allow-editor`. Keep the game running in its own window.
+   Copy the private ticket printed on standard error into **Tools → Native Game…**
+   in Editor, check **Allow this local runtime connection** and click **Connect**.
+   The ticket grants runtime control for this process. Keep it out of logs and
+   shared reports. The game listens only on IPv4 loopback and accepts one Editor
+   at a time. Without the flag it creates no listener.
+2. Choose an object from the directory or use **Inspect ID**. The directory is
+   limited to the first and last 16 live IDs. For Crate Garden use pawn `900001`.
+   Observe its position in **Live Inspector**. Select **Pause**, wait for the
+   applied receipt, pick a color and click **Apply live color**. Verify the pawn
+   in the game window and select **Resume**. The game owns input, simulation and
+   direct Vulkan presentation. The connection carries no pixels or world dump.
+   Editor Play, the authored project, permissions and saved progress are separate.
+3. **Request debug information** subscribes to tick and fault diagnostics.
+   **Request profile** adds the latest step and render durations. The profile
+   subscription ends on disconnect. A native debugger can attach directly to
+   the game process with matching symbols. Closing or losing Editor leaves the
+   game paused or running as it was. Reattach to the same instance with the ticket.
+
+The protocol checks its version and the game ID before attachment. Each sample
+names a world generation, tick and edit revision. A selection starts with a
+snapshot, followed by changes at most 20 times per second. A missed update,
+generation change, reconnect or **Refresh objects** requests a fresh selection.
+Frames are limited to 16 KiB. The game can have one sample and one command in
+flight. Socket I/O runs on separate threads. A stalled peer times out without
+holding a tick.
+
+**Queued** is local. **Accepted** reserves execution. **Applied** carries the
+resulting revision. **Refused** and **Failed** give the admission or application
+error. Changing color requires the selected object and the exact paused revision.
+Use **Reload live value** after a stale edit. An interrupted connection retries
+an outstanding command with the same client and sequence. The last 32 admitted
+commands retain their results. An expired or conflicting ID cannot execute again.
+This history is local to the game process.
+
+Check live input, actual visibility, on-screen latency and the cost of attaching
+Editor separately on the target machine. Submission time alone cannot establish
+when a frame appeared on screen.
