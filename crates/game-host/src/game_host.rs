@@ -947,6 +947,7 @@ enum CompletedPresentation {
 }
 
 pub struct GameHost {
+    pub(crate) native_attachment: Option<crate::native_link::GamePort>,
     pub session: GameSession,
     pub content: ContentLibrary,
     pub camera: Camera,
@@ -999,6 +1000,20 @@ fn next_presentation_revision() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 impl GameHost {
+    /// Explicit local permission; ordinary Player construction leaves this off.
+    pub fn attach_native_editor(
+        &mut self,
+        port: crate::native_link::GamePort,
+    ) -> Result<(), String> {
+        if self.native_attachment.is_some() {
+            return Err("Native Editor attachment is already configured".into());
+        }
+        self.native_attachment = Some(port);
+        Ok(())
+    }
+    pub(crate) fn native_frame_profiling(&self) -> bool {
+        self.frame_profiling
+    }
     pub fn presentation_ids(&self) -> Vec<String> {
         self.contributions
             .iter()
@@ -1418,6 +1433,7 @@ impl GameHost {
             camera,
             slots,
             script_sources,
+            native_attachment: None,
             last_step_ms: 0.,
             last_render_ms: 0.,
             frame_profiling: false,
