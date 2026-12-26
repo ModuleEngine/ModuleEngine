@@ -70,7 +70,9 @@ an explicit retry. A later save request cannot turn that failure into a capacity
 refusal.
 
 The benchmark stops collecting frames before this close handshake and records
-`service_diagnostics_final` after confirmation. Slot diagnostics distinguish
+`service_diagnostics_final` after confirmation. The waiting dialog, including
+the frame in which the player chooses to return, contributes no game frame
+samples or bindings to the last game image. Slot diagnostics distinguish
 `current_revision` and `published_revision`, tickets, `pending`, `unsaved`, queue
 occupancy and errors. `worker_steps` covers the full committed host step including
 service consumption; renderer and presentation timings keep their own boundaries.

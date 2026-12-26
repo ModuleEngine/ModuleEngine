@@ -23,15 +23,26 @@ def _section(text, start, end):
     return text[text.index(start):text.index(end, text.index(start))]
 
 
-def instrument(original, current):
-    """Pure, fail-closed transformation, also used by light tests."""
-    text = original
-    text = _replace(text, "mod benchmark_replay;", 'mod benchmark_replay;\n#[path = "stand_control.rs"]\nmod stand_control;')
+def stand_sections(current):
+    """Keep the instrumented reference independent of candidate-only save fields."""
     gate = _section(current, '    let stand = env_option("MODULE_ENGINE_BENCH_STAND_CONFIG")?',
                     '    if stand.as_ref().is_some_and(')
     # The gate itself is shared, but R* must reject render instrumentation.
     gate += ('    if stand.as_ref().is_some_and(|s| s.config.diagnostic_lockstep) {\n'
              '        return Err("R* does not support diagnostic lockstep".into());\n    }\n')
+    gate = _replace(gate, "if stand.is_some() && min_tick != 0 {",
+                    'if stand.is_some() && env_option("MODULE_ENGINE_BENCHMARK_MIN_TICK")?.is_some() {')
+    completion = _section(current, "    fn completion_reached(", "    fn arm(")
+    completion = _replace(completion, "self.reached_target()",
+                          "self.samples.len() >= self.target_frames && self.game_frames.len() >= self.target_frames")
+    return gate, completion
+
+
+def instrument(original, current):
+    """Pure, fail-closed transformation, also used by light tests."""
+    text = original
+    text = _replace(text, "mod benchmark_replay;", 'mod benchmark_replay;\n#[path = "stand_control.rs"]\nmod stand_control;')
+    gate, completion = stand_sections(current)
     text = _replace(text, "    let project_evidence = project_evidence(host.accepted_document())?;",
                     gate + "    let project_evidence = project_evidence(host.accepted_document())?;")
     window = _section(current, "            let own_window = window.clone();",
@@ -56,7 +67,6 @@ def instrument(original, current):
     text = _replace(text, "    replay: Option<Arc<benchmark_replay::Replay>>,\n",
                     "    replay: Option<Arc<benchmark_replay::Replay>>,\n    stand: Option<stand_control::Control>,\n    own_window_ready: Box<dyn Fn() -> bool>,\n")
     text = _replace(text, "    completed: usize,", "    completed: usize,\n    presented_tick_bounds: Option<(u64, u64)>,")
-    completion = _section(current, "    fn completion_reached(", "    fn arm(")
     text = _replace(text, "impl NativeBenchmark {\n", "impl NativeBenchmark {\n" + completion)
     text = _replace(text, "        self.completed = 0;", "        self.completed = 0;\n        self.presented_tick_bounds = None;")
     watchdog = _section(current, "        if let Some(control) = &self.stand {\n            if self.samples.len()", "        if !self.armed {\n")
