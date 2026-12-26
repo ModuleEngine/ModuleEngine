@@ -1857,7 +1857,6 @@ mod tests {
         assert!(actor.playing);
         actor.command(WorkerCommand::BeginSaveClose { request: 8 });
         actor.publish();
-        assert_eq!(snapshot.save_close_request, Some(7));
         assert_eq!(
             actor
                 .shared

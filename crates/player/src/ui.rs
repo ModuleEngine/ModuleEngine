@@ -714,6 +714,8 @@ struct Player {
     last_ui_frame: Option<u64>,
     benchmark: Option<NativeBenchmark>,
     save_close: Option<u64>,
+    // The return button can clear the request before this pass is presented.
+    save_close_frame: bool,
     next_save_close: u64,
     save_close_permitted: bool,
     benchmark_ready_to_finish: bool,
@@ -802,6 +804,7 @@ impl Player {
             last_ui_frame: None,
             benchmark,
             save_close: None,
+            save_close_frame: false,
             next_save_close: 0,
             save_close_permitted: false,
             benchmark_ready_to_finish: false,
@@ -899,6 +902,7 @@ impl Player {
             self.request_close(ctx);
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
+        self.save_close_frame = self.save_close.is_some();
         let snapshot = self.snapshot.clone();
         let diagnostics = snapshot
             .as_ref()
@@ -1077,7 +1081,9 @@ impl Player {
                 benchmark.complete_previous(now, cpu_usage);
                 if benchmark.completion_reached(snapshot.as_deref()) {
                     if benchmark.min_tick != 0 {
-                        benchmark.exit_start = Some((Instant::now(), std::time::SystemTime::now()));
+                        benchmark
+                            .exit_start
+                            .get_or_insert_with(|| (Instant::now(), std::time::SystemTime::now()));
                     }
                     if self.background_saves {
                         self.benchmark_ready_to_finish = true;
@@ -1464,6 +1470,9 @@ impl module_engine_native_ui::NativeApp for Player {
     fn frame_presented(&mut self, frame: module_engine_native_ui::WindowPresentation) {
         if let Some(benchmark) = &mut self.benchmark {
             record_window_mode(frame.present_mode);
+            if self.save_close_frame {
+                return;
+            }
             if benchmark.armed && !benchmark.finished && benchmark.completed >= BENCHMARK_WARMUP {
                 if benchmark.stand.is_some()
                     && frame.present_elapsed.is_some()
@@ -1832,7 +1841,7 @@ struct NativePresentationObservation {
 #[cfg(test)]
 mod gpu_evidence_contract_tests {
     use super::*;
-    fn present() -> module_engine_native_ui::WindowPresentation {
+    pub(super) fn present() -> module_engine_native_ui::WindowPresentation {
         module_engine_native_ui::WindowPresentation {
             time: Instant::now(),
             pixels: [64, 64],
@@ -2636,6 +2645,34 @@ mod startup_tests {
 mod timing_tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn close_dialog_and_its_return_frame_are_outside_game_present_samples() {
+        use super::gpu_evidence_contract_tests::present;
+        use module_engine_native_ui::NativeApp;
+        let ctx = egui::Context::default();
+        let mut player = Player::new_with_target(neutral_test_host(), &ctx, Some(benchmark()), None);
+        player.background_saves = true;
+        let count = |player: &Player| player.benchmark.as_ref().unwrap().window_presents.frames.len();
+        player.frame_presented(present());
+        assert_eq!(count(&player), 1);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            player.request_close(ui.ctx());
+            player.save_ui(ui.ctx());
+        });
+        output.textures_delta.clear();
+        player.frame_presented(present());
+        assert_eq!(count(&player), 1);
+        // Return clears the request inside the dialog before the shell presents it.
+        player.save_close = None;
+        player.frame_presented(present());
+        assert_eq!(count(&player), 1);
+        let mut output = ctx.run_ui(Default::default(), |ui| player.save_ui(ui.ctx()));
+        output.textures_delta.clear();
+        player.frame_presented(present());
+        assert_eq!(count(&player), 2);
+        player.worker.shutdown();
+    }
 
     #[test]
     fn recorded_minimum_tick_preserves_both_original_frame_requirements() {
