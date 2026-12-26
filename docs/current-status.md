@@ -4,6 +4,8 @@
 
 [English](current-status.md) | [Русский](ru/current-status.md) | [Documentation](README.md)
 
+Native Garden can explicitly [invite a local Editor](player.md#native-attachment) to inspect and control the running game. The game keeps its own Vulkan window. Window behavior and performance require separate verification.
+
 The [product roadmap](product-roadmap.md#map) owns current priorities, status and user acceptance. This page describes implemented technical boundaries. The Cargo version remains 0.4.0. MF-8.1 documentation, the MF-8.2 audit and two accepted cleanups are delivered. Runtime/PreviewBuilder, scalar and register_module_tool extraction remain separate work. The G1/V0.5.4, V0.7.1 and V0.5.0 cards in the roadmap define independent verification. Technical evidence on this page does not replace user acceptance.
 
 The Release Player provides an uncapped preset benchmark with Immediate window presentation and real-time fixed-step simulation. See the [Player command and measurement boundaries](../crates/player/README.md).

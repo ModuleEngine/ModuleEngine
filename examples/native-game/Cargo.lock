@@ -1994,6 +1994,7 @@ dependencies = [
 name = "module-engine-host"
 version = "0.4.0"
 dependencies = [
+ "getrandom 0.3.4",
  "module-engine-content",
  "module-engine-core",
  "module-engine-host-services",

@@ -35,6 +35,26 @@ require a fresh valid export.
 
 ## Run
 
+### Optional local Editor attachment
+
+Add `--allow-editor` to an ordinary run or a run with `--benchmark-preset` to explicitly
+permit a local Editor connection. NativeGarden prints a private connection
+ticket once to its terminal. Treat it as permission to inspect and control this
+running instance. Do not publish it or include it in measurement reports.
+Without this option no attachment server is created.
+
+The game retains its own Vulkan window, input and simulation. The connection
+carries selected live object values and command receipts, never pixels or a
+whole-world stream. Pause and resume are explicit commands. While paused, the
+Editor can change a selected object's runtime color at the exact inspected
+revision. This does not save an authored edit or alter progress. Crate Garden's
+own solved-crate color remains authoritative. Use its pawn or a wall for the
+visible color control. Profile and diagnostic fields are requested separately.
+Disconnecting the Editor does not change the game's pause mode.
+See [Tools → Native Game…](../../docs/player.md#native-attachment) for selection and retry rules.
+
+### Running from the command line
+
 From the executable directory with a sibling `content/` folder, choose fresh
 profile and report paths outside the package. For example, in PowerShell
 

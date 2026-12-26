@@ -1648,6 +1648,11 @@ impl Editor {
                 .menu_rects
                 .insert("Edit".into(), menu.response.rect);
             let menu = ui.menu_button("Tools", |ui| {
+                if ui.button("Native Game…").clicked() {
+                    self.native_game_panel.open = true;
+                    ui.close();
+                }
+                ui.separator();
                 for (command, label) in [
                     (
                         Command::PlayPause,
