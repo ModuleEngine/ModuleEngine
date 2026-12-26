@@ -143,6 +143,197 @@
       ]
     ]
   },
+  "native-garden-focus": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 240,
+    "artifacts": [
+      "native-garden-focus/waiting-window.json",
+      "native-garden-focus/confirmed.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/garden_session.py",
+        "{artifacts}/native-garden-focus"
+      ]
+    ]
+  },
+  "native-garden-reference": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 2100,
+    "artifacts": [
+      "native-garden-reference/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/garden_calibration.py",
+        "{artifacts}/native-garden-reference"
+      ]
+    ]
+  },
+  "native-garden-save-build": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 1800,
+    "artifacts": [
+      "native-garden-save-build/NativeGarden.exe",
+      "native-garden-save-build/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/garden_save_build.py",
+        "{artifacts}/native-garden-save-build"
+      ]
+    ]
+  },
+  "native-garden-save": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 3900,
+    "artifacts": [
+      "native-garden-save/summary.json",
+      "native-garden-save/analysis.json",
+      "native-garden-save/pilot.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/garden_save_run.py",
+        "{artifacts}/native-garden-save"
+      ]
+    ]
+  },
+  "native-garden-package": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 18000,
+    "artifacts": [
+      "native-garden/inputs.json",
+      "native-garden/reference/Player.exe",
+      "native-garden/reference.json",
+      "native-garden/NativeGarden.exe",
+      "native-garden/content/Player.exe",
+      "native-garden/content/player.json",
+      "native-garden/check.log",
+      "native-garden/tamper.log",
+      "native-garden/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/native_garden.py",
+        "{artifacts}/native-garden",
+        "{tools}/../../../.."
+      ]
+    ]
+  },
+  "native-garden-controls": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 2700,
+    "artifacts": [
+      "native-garden-controls/inputs.json",
+      "native-garden-controls/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/native_garden_stand.py",
+        "controls",
+        "{artifacts}/native-garden-controls"
+      ]
+    ]
+  },
+  "native-garden-live": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 2700,
+    "artifacts": [
+      "native-garden-live/inputs.json",
+      "native-garden-live/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/native_garden_stand.py",
+        "live",
+        "{artifacts}/native-garden-live"
+      ]
+    ]
+  },
+  "native-garden-gate": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 2700,
+    "artifacts": [
+      "native-garden-gate/inputs.json",
+      "native-garden-gate/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/native_garden_stand.py",
+        "gate",
+        "{artifacts}/native-garden-gate"
+      ]
+    ]
+  },
+  "native-garden-series": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 7200,
+    "artifacts": [
+      "native-garden-series/inputs.json",
+      "native-garden-series/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/native_garden_stand.py",
+        "series",
+        "{artifacts}/native-garden-series"
+      ]
+    ]
+  },
+  "native-garden-reverse": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 7200,
+    "artifacts": [
+      "native-garden-reverse/inputs.json",
+      "native-garden-reverse/summary.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/native_garden_stand.py",
+        "reverse",
+        "{artifacts}/native-garden-reverse"
+      ]
+    ]
+  },
   "async-game-gate": {
     "group": "gpu",
     "timeout_seconds": 7200,

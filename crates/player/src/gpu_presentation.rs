@@ -8,6 +8,7 @@ use std::sync::{
 };
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct GpuPresentationCounters {
+    /// Successful native texture bindings, not OS display completions.
     pub gpu_presentations: u64,
     pub busy_skips: u64,
     pub pending_copies: usize,
@@ -16,6 +17,9 @@ pub struct GpuPresentationCounters {
     pub cpu_upload_bytes: u64,
     pub diagnostic_readback_bytes: u64,
 }
+
+/// The remaining legacy transfer fields are defaults, not instrumentation.
+pub const MEASURED_BRIDGE_COUNTER_FIELDS: &[&str] = &["gpu_presentations"];
 
 #[derive(Debug, Default, serde::Serialize)]
 pub struct GpuRetirementReport {
