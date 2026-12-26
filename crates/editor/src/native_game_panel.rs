@@ -14,6 +14,7 @@ pub(crate) struct NativeGamePanel {
     debug: bool,
     error: Option<String>,
     draft: Option<ColorDraft>,
+    submitted_color: Option<u64>,
     generation: Option<u64>,
 }
 
@@ -25,13 +26,30 @@ struct ColorDraft {
 }
 
 impl NativeGamePanel {
+    fn connect(&mut self) {
+        if !self.allow || self.ticket.trim().is_empty() || self.client.is_some() {
+            return;
+        }
+        match Client::connect(self.ticket.trim()) {
+            Ok(client) => {
+                self.client = Some(client);
+                self.error = None;
+                self.allow = false;
+                self.ticket.clear();
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
     fn disconnect(&mut self) {
         self.client = None;
         self.view = View::default();
         self.selected = None;
         self.object_id.clear();
         self.debug = false;
+        self.error = None;
         self.draft = None;
+        self.submitted_color = None;
         self.generation = None;
         self.allow = false;
         self.ticket.clear();
@@ -67,8 +85,36 @@ impl NativeGamePanel {
 
     fn submit(&mut self, expected: Revision, action: Action) {
         if let Some(client) = &self.client {
-            self.error = client.submit(expected, action).err();
+            match client.submit(expected, action) {
+                Ok(seq) => {
+                    self.error = None;
+                    if matches!(action, Action::SetColor { .. }) {
+                        self.submitted_color = Some(seq);
+                    }
+                }
+                Err(error) => self.error = Some(error),
+            }
         }
+    }
+
+    fn receive(&mut self, view: View) {
+        // A slow UI can miss the invalidation between Applied and the fresh
+        // sample. Retire only the draft for this exact successful command.
+        if let Some(receipt) = &view.receipt
+            && self.submitted_color == Some(receipt.seq)
+            && !matches!(receipt.outcome, Outcome::Queued | Outcome::Accepted)
+        {
+            self.submitted_color = None;
+            if matches!(receipt.outcome, Outcome::Applied(_)) {
+                self.draft = None;
+            }
+        }
+        if let Some(state) = &view.state {
+            self.sync_inspection(state);
+        } else {
+            self.draft = None;
+        }
+        self.view = view;
     }
 
     fn command_pending(&self) -> bool {
@@ -83,12 +129,7 @@ impl NativeGamePanel {
             return;
         }
         if let Some(client) = &self.client {
-            self.view = client.view();
-        }
-        if let Some(state) = self.view.state.clone() {
-            self.sync_inspection(&state);
-        } else {
-            self.draft = None;
+            self.receive(client.view());
         }
         let mut open = self.open;
         egui::Window::new("Native Game")
@@ -122,15 +163,7 @@ impl NativeGamePanel {
                 )
                 .clicked()
             {
-                match Client::connect(self.ticket.trim()) {
-                    Ok(client) => {
-                        self.client = Some(client);
-                        self.error = None;
-                        self.allow = false;
-                        self.ticket.clear();
-                    }
-                    Err(error) => self.error = Some(error),
-                }
+                self.connect();
             }
         } else {
             ui.horizontal(|ui| {
@@ -400,6 +433,81 @@ mod tests {
         assert!(panel.view.state.is_none());
         assert!(!panel.allow);
     }
+    #[test]
+    fn malformed_ticket_does_not_open_a_session_or_expose_the_ticket() {
+        let mut panel = NativeGamePanel {
+            open: true,
+            ticket: "malformed-private-value".into(),
+            ..Default::default()
+        };
+        panel.connect();
+        assert!(panel.client.is_none() && panel.error.is_none());
+        panel.allow = true;
+        panel.connect();
+        assert!(panel.client.is_none() && !panel.view.connected);
+        assert!(!panel.error.as_ref().unwrap().contains(&panel.ticket));
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| panel.show(ui.ctx()));
+        output.textures_delta.clear();
+        assert!(panel.error.is_some());
+        panel.disconnect();
+        assert!(panel.error.is_none() && panel.ticket.is_empty());
+    }
+
+    #[test]
+    fn completed_edit_survives_a_missed_ui_refresh_without_rebasing_another_draft() {
+        use module_engine_host::native_link::{ObjectView, Receipt};
+        let mut panel = NativeGamePanel {
+            selected: Some(7),
+            generation: Some(1),
+            submitted_color: Some(3),
+            draft: Some(ColorDraft {
+                id: 7,
+                expected: Revision {
+                    generation: 1,
+                    tick: 5,
+                    edit: 1,
+                },
+                color: [5; 4],
+                dirty: true,
+            }),
+            ..Default::default()
+        };
+        let revision = Revision {
+            generation: 1,
+            tick: 5,
+            edit: 2,
+        };
+        let sample = |seq| View {
+            connected: true,
+            receipt: Some(Receipt {
+                seq,
+                outcome: Outcome::Applied(revision),
+            }),
+            state: Some(Inspection {
+                revision,
+                paused: true,
+                object: Some(ObjectView {
+                    id: 7,
+                    name: "pawn".into(),
+                    color: [5; 4],
+                    position: [0.; 3],
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        panel.receive(sample(2));
+        assert!(panel.draft.as_ref().unwrap().dirty);
+        panel.receive(sample(3));
+        let draft = panel.draft.as_mut().unwrap();
+        assert!(!draft.dirty);
+        assert_eq!(draft.expected, revision);
+        draft.dirty = true;
+        panel.receive(sample(3));
+        assert!(panel.draft.as_ref().unwrap().dirty);
+    }
+
     #[test]
     fn disconnect_clears_credentials_and_live_state() {
         let mut panel = NativeGamePanel {
