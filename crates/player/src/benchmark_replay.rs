@@ -46,6 +46,8 @@ pub(super) struct Replay {
     entity: u64,
     packets: Vec<GameInput>,
     steps: Vec<(usize, OnceLock<Observation>)>,
+    // The input tape bounds storage even if the game stalls or runs too long.
+    intervals: Vec<OnceLock<(Instant, Instant)>>,
     probe: Option<ReplayProbe>,
     diagnostic_lockstep: OnceLock<bool>,
     observed_tick: AtomicU64,
@@ -55,13 +57,12 @@ pub(super) struct Replay {
 /// Bound storage by the recording length. No frame or GPU resource is retained.
 struct ReplayProbe {
     packet_sha256: Vec<String>,
-    times: Vec<OnceLock<(Instant, Instant)>>,
     last_serial: AtomicU64,
     first_invalid: AtomicU64,
 }
 
 impl ReplayProbe {
-    fn new(packets: &[GameInput], ticks: usize) -> Result<Self, String> {
+    fn new(packets: &[GameInput]) -> Result<Self, String> {
         let packet_sha256 = packets
             .iter()
             .map(|p| {
@@ -72,7 +73,6 @@ impl ReplayProbe {
             .collect::<Result<_, _>>()?;
         Ok(Self {
             packet_sha256,
-            times: (0..ticks).map(|_| OnceLock::new()).collect(),
             last_serial: AtomicU64::new(0),
             first_invalid: AtomicU64::new(0),
         })
@@ -97,10 +97,15 @@ impl ReplayProbe {
         self.last_serial.store(serial, Ordering::Release);
     }
 
-    fn report(&self, tick: u64, started: Instant) -> serde_json::Value {
+    fn report(
+        &self,
+        tick: u64,
+        started: Instant,
+        times: &[OnceLock<(Instant, Instant)>],
+    ) -> serde_json::Value {
         let count = self.last_serial.load(Ordering::Acquire);
         let invalid = self.first_invalid.load(Ordering::Relaxed);
-        let samples: Vec<_> = self.times.iter().take(tick as usize).map_while(OnceLock::get)
+        let samples: Vec<_> = times.iter().take(tick as usize).map_while(OnceLock::get)
             .enumerate().map(|(i, &(start, end))| serde_json::json!({
                 "tick":i+1, "start_ms": start.checked_duration_since(started).map(|v| v.as_secs_f64()*1000.),
                 "duration_ms": end.duration_since(start).as_secs_f64()*1000.
@@ -165,17 +170,41 @@ impl Replay {
             });
         }
         let probe = (std::env::var("MODULE_ENGINE_BENCH_GPU_EVIDENCE").as_deref() == Ok("1"))
-            .then(|| ReplayProbe::new(&packets, steps.len()))
+            .then(|| ReplayProbe::new(&packets))
             .transpose()?;
         Ok(Self {
             sha256: module_engine_project::hash_bytes(data),
             entity: recording.entity,
             packets,
+            intervals: (0..steps.len()).map(|_| OnceLock::new()).collect(),
             steps,
             probe,
             diagnostic_lockstep: OnceLock::new(),
             observed_tick: AtomicU64::new(0),
         })
+    }
+
+    // Use the same origin as the window's presentation samples. Keep a missing
+    // observation explicitly null, including a step before manual arming.
+    pub(super) fn timing_report(&self, origin: Instant, through: u64) -> serde_json::Value {
+        let rows: Vec<_> = self
+            .intervals
+            .iter()
+            .take(through as usize)
+            .enumerate()
+            .map(|(index, interval)| {
+                let &(start, end) = interval.get()?;
+                let offset = start.checked_duration_since(origin)?;
+                let elapsed = end.checked_duration_since(start)?;
+                Some(serde_json::json!({
+                    "tick": index + 1,
+                    "start_ms": offset.as_secs_f64() * 1000.,
+                    "duration_ms": elapsed.as_secs_f64() * 1000.
+                }))
+            })
+            .map(|row| row.unwrap_or(serde_json::Value::Null))
+            .collect();
+        serde_json::Value::Array(rows)
     }
 
     pub(super) fn configure_stand(&self, diagnostic: bool) {
@@ -223,7 +252,7 @@ impl Replay {
             "complete_prefix":valid, "committed":observed
         });
         if let Some(probe) = &self.probe {
-            report["worker"] = probe.report(tick, started);
+            report["worker"] = probe.report(tick, started, &self.intervals);
         }
         (report, valid)
     }
@@ -247,9 +276,8 @@ impl FixedInputReplay for Replay {
     }
 
     fn step_finished(&self, tick: u64, start: Instant, end: Instant) {
-        if let Some(probe) = &self.probe
-            && let Some(index) = tick.checked_sub(1)
-            && let Some(slot) = probe.times.get(index as usize)
+        if let Some(index) = tick.checked_sub(1).and_then(|t| usize::try_from(t).ok())
+            && let Some(slot) = self.intervals.get(index)
         {
             let _ = slot.set((start, end));
         }
@@ -277,6 +305,7 @@ impl FixedInputReplay for Replay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn diagnostic_gate_requires_each_observed_tick_and_leaves_measurement_untouched() {
@@ -310,10 +339,10 @@ mod tests {
             (2, true, 4, 0),
             (2, true, 0, 4),
         ] {
-            let probe = ReplayProbe::new(&[], 1).unwrap();
-            assert_eq!(probe.report(1, start)["all_produced_gpu"], false);
+            let probe = ReplayProbe::new(&[]).unwrap();
+            assert_eq!(probe.report(1, start, &[])["all_produced_gpu"], false);
             probe.produced(1, true, 0, counters);
-            assert_eq!(probe.report(1, start)["all_produced_gpu"], true);
+            assert_eq!(probe.report(1, start, &[])["all_produced_gpu"], true);
             probe.produced(
                 serial,
                 gpu,
@@ -332,7 +361,7 @@ mod tests {
                     ..counters
                 },
             );
-            let receipt = probe.report(1, start);
+            let receipt = probe.report(1, start, &[]);
             assert_eq!(receipt["first_invalid_serial"], serial);
             assert_eq!(receipt["all_produced_gpu"], false);
             assert_eq!(receipt["step_series_complete"], false);
@@ -353,6 +382,52 @@ mod tests {
         assert_eq!(replay.packet(4), Some(&GameInput::default()));
         assert!(replay.packet(5).is_none());
         assert!(!replay.report(4, Instant::now()).1);
+    }
+
+    #[test]
+    fn step_timings_keep_missing_ticks_and_exclude_time_before_arming() {
+        let replay =
+            Replay::parse(br#"{"version":1,"entity":1,"segments":[{"ticks":4}]}"#).unwrap();
+        let base = Instant::now();
+        let origin = base + Duration::from_millis(5);
+        let end = origin + Duration::from_millis(16);
+        replay.step_finished(0, origin, end);
+        replay.step_finished(1, base, end);
+        replay.step_finished(3, origin, end);
+        replay.step_finished(3, origin, origin);
+        replay.step_finished(4, end, origin);
+        replay.step_finished(5, origin, end);
+        let rows = replay.timing_report(origin, 5);
+        assert_eq!(rows.as_array().unwrap().len(), 4);
+        assert!(rows[0].is_null() && rows[1].is_null() && rows[3].is_null());
+        assert_eq!(rows[2]["tick"], 3);
+        assert_eq!(rows[2]["duration_ms"], 16.);
+        assert_eq!(rows[2]["start_ms"], 0.);
+    }
+
+    #[test]
+    fn gpu_probe_and_plain_replay_share_the_committed_step_clock() {
+        let mut replay =
+            Replay::parse(br#"{"version":1,"entity":1,"segments":[{"ticks":3}]}"#).unwrap();
+        replay.probe = None;
+        let origin = Instant::now();
+        let end = origin + Duration::from_millis(7);
+        replay.step_finished(1, origin, end);
+        replay.step_finished(3, end, end);
+        let rows = replay.timing_report(origin, 3);
+        assert_eq!(rows[0]["duration_ms"], 7.);
+        assert!(rows[1].is_null());
+        assert_eq!(rows[2]["tick"], 3);
+        assert!(replay.report(3, origin).0.get("worker").is_none());
+
+        replay.probe = Some(ReplayProbe::new(&replay.packets).unwrap());
+        let partial = replay.report(3, origin).0;
+        assert_eq!(partial["worker"]["steps"][0], rows[0]);
+        assert_eq!(partial["worker"]["step_series_complete"], false);
+        replay.step_finished(2, origin, end);
+        let complete = replay.report(3, origin).0;
+        assert_eq!(complete["worker"]["step_series_complete"], true);
+        assert_eq!(complete["worker"]["steps"], replay.timing_report(origin, 3));
     }
 
     #[test]

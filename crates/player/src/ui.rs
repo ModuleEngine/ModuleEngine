@@ -92,6 +92,18 @@ fn benchmark_arm_mode(value: Option<&str>) -> Result<BenchmarkArmMode, String> {
     }
 }
 
+fn benchmark_min_tick(value: Option<&str>, has_replay: bool) -> Result<u64, String> {
+    match value {
+        None => Ok(0),
+        Some(value) if has_replay => value
+            .parse::<u64>()
+            .ok()
+            .filter(|tick| (1..=2400).contains(tick))
+            .ok_or_else(|| "MODULE_ENGINE_BENCHMARK_MIN_TICK must be in 1..=2400".into()),
+        Some(_) => Err("A minimum tick requires an explicit preset replay".into()),
+    }
+}
+
 fn benchmark_frame_count(value: Option<&str>) -> Result<usize, String> {
     match value {
         None => Ok(BENCHMARK_FRAMES),
@@ -547,6 +559,10 @@ pub fn run_benchmark_with_pacing(
     } else {
         None
     };
+    let min_tick = benchmark_min_tick(
+        env_option("MODULE_ENGINE_BENCHMARK_MIN_TICK")?.as_deref(),
+        replay.is_some(),
+    )?;
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let folder = folder.canonicalize().map_err(|e| e.to_string())?;
     let captures = gpu_path_evidence::Captures::parse(
@@ -562,6 +578,9 @@ pub fn run_benchmark_with_pacing(
         .as_deref()
         .map(|path| stand_control::Control::read(path, &folder))
         .transpose()?;
+    if stand.is_some() && min_tick != 0 {
+        return Err("Stand coverage and minimum-tick replay are separate completion modes".into());
+    }
     if stand.is_some() && (!uncapped || replay.is_none() || arm_mode != BenchmarkArmMode::Automatic)
     {
         return Err("Stand control requires automatic preset replay".into());
@@ -630,6 +649,8 @@ pub fn run_benchmark_with_pacing(
                     uncapped,
                     frame_profiling,
                     target_frames,
+                    min_tick,
+                    exit_start: None,
                     folder,
                     outcome,
                     physical_size,
@@ -692,6 +713,14 @@ struct Player {
     error: Option<String>,
     last_ui_frame: Option<u64>,
     benchmark: Option<NativeBenchmark>,
+    save_close: Option<u64>,
+    // The return button can clear the request before this pass is presented.
+    save_close_frame: bool,
+    next_save_close: u64,
+    save_close_permitted: bool,
+    benchmark_ready_to_finish: bool,
+    save_close_retry_sent: bool,
+    background_saves: bool,
 }
 impl Player {
     fn request_viewport(&mut self, size: [u32; 2]) {
@@ -737,6 +766,7 @@ impl Player {
         benchmark: Option<NativeBenchmark>,
         target: Option<Arc<dyn module_engine_core::PresentationTarget>>,
     ) -> Self {
+        let background_saves = host.background_saves_enabled();
         let waiting_for_stand = benchmark.as_ref().is_some_and(|b| b.stand.is_some());
         Self {
             previous_ui_seconds: None,
@@ -773,11 +803,20 @@ impl Player {
             error: None,
             last_ui_frame: None,
             benchmark,
+            save_close: None,
+            save_close_frame: false,
+            next_save_close: 0,
+            save_close_permitted: false,
+            benchmark_ready_to_finish: false,
+            save_close_retry_sent: false,
+            background_saves,
         }
     }
 
     fn dispatch(&mut self, input: GameInput) {
-        let input = if self.benchmark.as_ref().is_some_and(|b| b.replay.is_some()) {
+        let input = if self.save_close.is_some()
+            || self.benchmark.as_ref().is_some_and(|b| b.replay.is_some())
+        {
             GameInput::default()
         } else {
             input
@@ -839,7 +878,138 @@ pub fn update_render_diagnostic(
     }
 }
 impl Player {
+    fn request_close(&mut self, ctx: &egui::Context) {
+        if !self.background_saves || self.save_close_permitted {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if self.save_close.is_none() {
+            self.next_save_close += 1;
+            self.save_close = Some(self.next_save_close);
+            self.save_close_retry_sent = false;
+            self.pending_inputs.clear();
+            self.pending_commands
+                .push_back(WorkerCommand::BeginSaveClose {
+                    request: self.next_save_close,
+                });
+        }
+    }
+
+    /// This runs even while minimized or paused, before shell shutdown retires services.
+    fn save_ui(&mut self, ctx: &egui::Context) {
+        if !self.background_saves {
+            return;
+        }
+        if ctx.input(|input| input.viewport().close_requested()) && !self.save_close_permitted {
+            self.request_close(ctx);
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        self.save_close_frame = self.save_close.is_some();
+        let snapshot = self.snapshot.clone();
+        let diagnostics = snapshot
+            .as_ref()
+            .map(|snapshot| &snapshot.service_diagnostics);
+        let background = diagnostics
+            .and_then(|diagnostics| diagnostics.as_object())
+            .is_some_and(|services| {
+                services
+                    .values()
+                    .any(|service| service["mode"] == "background")
+            });
+        let pending = snapshot
+            .as_ref()
+            .is_none_or(|snapshot| snapshot.services_pending);
+        let unsaved = snapshot
+            .as_ref()
+            .is_none_or(|snapshot| snapshot.services_unsaved);
+        let error = (!self.worker.is_alive())
+            .then(|| "Game worker stopped before save completion could be confirmed".to_owned())
+            .or_else(|| {
+                diagnostics
+                    .and_then(|diagnostics| diagnostics.as_object())
+                    .and_then(|services| {
+                        services
+                            .values()
+                            .filter(|service| service["mode"] == "background")
+                            .find_map(|service| service["last_error"].as_str().map(str::to_owned))
+                    })
+            });
+        let acknowledged = self.save_close.is_some()
+            && snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.save_close_request == self.save_close);
+        // A full queue did not accept the latest desired snapshot. Submit it once
+        // after earlier accepted work drains; genuine write failures require Retry.
+        if acknowledged
+            && !pending
+            && unsaved
+            && !self.save_close_retry_sent
+            && diagnostics.is_some_and(can_retry_saves_on_close)
+        {
+            self.save_close_retry_sent = true;
+            self.pending_commands.push_back(WorkerCommand::RetrySaves);
+        }
+        if acknowledged && !pending && !unsaved && error.is_none() {
+            if self.benchmark_ready_to_finish
+                && let Some(benchmark) = &mut self.benchmark
+            {
+                benchmark.finish(snapshot.as_deref(), self.error.as_deref(), None);
+            }
+            self.save_close_permitted = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        if self.save_close.is_some() {
+            egui::Window::new("Saving before exit")
+                .collapsible(false).resizable(false).show(ctx, |ui| {
+                    ui.label("The game is paused. Progress is saved only after the current revision is confirmed.");
+                    ui.label(if pending { "Saving…" } else { "Current progress has not been confirmed." });
+                    if let Some(error) = &error { ui.colored_label(egui::Color32::LIGHT_RED, error); }
+                    if ui.add_enabled(acknowledged && !pending, egui::Button::new("Retry save")).clicked() {
+                        self.pending_commands.push_back(WorkerCommand::RetrySaves);
+                    }
+                    if ui.button("Return to game").clicked() {
+                        self.pending_commands.push_back(WorkerCommand::CancelSaveClose);
+                        self.save_close = None;
+                    }
+                    if ui.button("Exit without confirmed progress").clicked() {
+                        self.save_close_permitted = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    ui.label("Unconfirmed progress may be lost. An in-flight publication can still finish during exit.");
+                });
+        } else if background {
+            egui::Area::new(egui::Id::new("save publication status"))
+                .anchor(egui::Align2::LEFT_TOP, Vec2::splat(12.))
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.label(if pending {
+                            "Saving…"
+                        } else if unsaved || error.is_some() {
+                            "Progress not saved"
+                        } else {
+                            "Saved"
+                        });
+                        if let Some(error) = &error {
+                            ui.colored_label(egui::Color32::LIGHT_RED, error);
+                        }
+                        if unsaved && !pending && ui.button("Retry save").clicked() {
+                            self.pending_commands.push_back(WorkerCommand::RetrySaves);
+                        }
+                    });
+                });
+        }
+        if self.save_close.is_some() {
+            self.dispatch(GameInput::default());
+            ctx.request_repaint_after(Duration::from_millis(10));
+        }
+    }
+
     fn update_logic(&mut self, ctx: &egui::Context) {
+        if self.background_saves
+            && ctx.input(|input| input.viewport().close_requested())
+            && !self.save_close_permitted
+        {
+            self.request_close(ctx);
+        }
         // Suspend graph rendering while minimized. A restored window
         // requests its actual canvas extent on the next draw.
         if ctx.input(|i| i.viewport().minimized == Some(true)) {
@@ -880,6 +1050,7 @@ impl Player {
                 }
             }
             if !benchmark.finished
+                && !self.benchmark_ready_to_finish
                 && let Some(reason) = benchmark.watchdog_reason(Instant::now())
             {
                 benchmark.finish(
@@ -889,7 +1060,7 @@ impl Player {
                 );
             }
             if benchmark.finished {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.request_close(ctx);
             }
         }
     }
@@ -909,8 +1080,18 @@ impl Player {
                 benchmark.observe_arm_key(ui, now);
                 benchmark.complete_previous(now, cpu_usage);
                 if benchmark.completion_reached(snapshot.as_deref()) {
+                    if benchmark.min_tick != 0 {
+                        benchmark
+                            .exit_start
+                            .get_or_insert_with(|| (Instant::now(), std::time::SystemTime::now()));
+                    }
+                    if self.background_saves {
+                        self.benchmark_ready_to_finish = true;
+                        self.request_close(ui.ctx());
+                        return;
+                    }
                     benchmark.finish(snapshot.as_deref(), self.error.as_deref(), None);
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    self.request_close(ui.ctx());
                     return;
                 }
             }
@@ -940,7 +1121,7 @@ impl Player {
                     && !egui::Popup::is_any_open(ui.ctx())
                     && ui.input(|i| i.focused && i.key_pressed(egui::Key::Escape))
                 {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    self.request_close(ui.ctx());
                 }
                 if new_frame {
                     if ui.input(|i| !i.focused) {
@@ -1180,7 +1361,7 @@ impl Player {
                         &status,
                     );
                     if collected.close_application {
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                        self.request_close(ui.ctx());
                     }
                     input = collected.input;
                     input.actions.extend(script_ui.input.actions);
@@ -1289,6 +1470,9 @@ impl module_engine_native_ui::NativeApp for Player {
     fn frame_presented(&mut self, frame: module_engine_native_ui::WindowPresentation) {
         if let Some(benchmark) = &mut self.benchmark {
             record_window_mode(frame.present_mode);
+            if self.save_close_frame {
+                return;
+            }
             if benchmark.armed && !benchmark.finished && benchmark.completed >= BENCHMARK_WARMUP {
                 if benchmark.stand.is_some()
                     && frame.present_elapsed.is_some()
@@ -1313,9 +1497,10 @@ impl module_engine_native_ui::NativeApp for Player {
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &module_engine_native_ui::Window) {
         self.update_logic(ui.ctx());
-        if !ui.ctx().input(|i| i.viewport().minimized == Some(true)) {
+        if !ui.ctx().input(|i| i.viewport().minimized == Some(true)) && self.save_close.is_none() {
             self.draw_native(ui, self.previous_ui_seconds);
         }
+        self.save_ui(ui.ctx());
         // Winit input and GameWorker publication request immediate redraws.
         // Retry a contended mailbox promptly. The idle wake also checks for
         // worker exit and benchmark deadlines when the scene stops updating.
@@ -1507,6 +1692,8 @@ struct NativeBenchmark {
     uncapped: bool,
     frame_profiling: bool,
     target_frames: usize,
+    min_tick: u64,
+    exit_start: Option<(Instant, std::time::SystemTime)>,
     folder: PathBuf,
     outcome: Arc<Mutex<Option<Result<(), String>>>>,
     physical_size: Box<dyn Fn() -> Option<[u32; 2]>>,
@@ -1654,7 +1841,7 @@ struct NativePresentationObservation {
 #[cfg(test)]
 mod gpu_evidence_contract_tests {
     use super::*;
-    fn present() -> module_engine_native_ui::WindowPresentation {
+    pub(super) fn present() -> module_engine_native_ui::WindowPresentation {
         module_engine_native_ui::WindowPresentation {
             time: Instant::now(),
             pixels: [64, 64],
@@ -1719,6 +1906,16 @@ fn timing_summary(mut values: Vec<f64>) -> Option<TimingSummary> {
 }
 
 impl NativeBenchmark {
+    fn reached_target(&self) -> bool {
+        self.samples.len() >= self.target_frames
+            && self.game_frames.len() >= self.target_frames
+            && (self.min_tick == 0
+                || self
+                    .samples
+                    .last()
+                    .is_some_and(|s| s.game_tick >= self.min_tick))
+    }
+
     fn completion_reached(&self, snapshot: Option<&GameSnapshot>) -> bool {
         if let Some(control) = &self.stand {
             stand_control::covered(
@@ -1728,7 +1925,7 @@ impl NativeBenchmark {
                 snapshot.map_or(0, |s| s.state.tick),
             )
         } else {
-            self.samples.len() >= self.target_frames && self.game_frames.len() >= self.target_frames
+            self.reached_target()
         }
     }
     fn arm(&mut self, now: Instant) -> bool {
@@ -1942,6 +2139,7 @@ impl NativeBenchmark {
             return;
         }
         self.finished = true;
+        let report_started = Instant::now();
         let callback = timing_summary(self.samples.iter().map(|s| s.callback_period_ms).collect());
         let framework = timing_summary(
             self.samples
@@ -2102,8 +2300,32 @@ impl NativeBenchmark {
         let replay_valid = self.replay.as_ref().is_none_or(|track| {
             let (receipt, valid) = track.report(snapshot.map_or(0, |s| s.state.tick), self.started);
             report["input_replay"] = receipt;
+            report["worker_steps"] =
+                track.timing_report(self.started, snapshot.map_or(0, |s| s.state.tick));
             valid
         });
+        if self.min_tick != 0 {
+            report["minimum_replay_tick"] = serde_json::json!(self.min_tick);
+            if let Some((monotonic, wall)) = self.exit_start {
+                report["benchmark_exit"] = serde_json::json!({
+                    "start_unix_ns": wall.duration_since(std::time::UNIX_EPOCH).ok()
+                        .and_then(|t| u64::try_from(t.as_nanos()).ok()),
+                    "to_report_start_ms": report_started.duration_since(monotonic).as_secs_f64()*1000.,
+                });
+            }
+            report["completion_criterion"] = serde_json::json!(format!(
+                "At least {} samples and new Game frames and observed tick {} or later. 45-second watchdog.",
+                self.target_frames, self.min_tick
+            ));
+        }
+        if let Some(trace) = snapshot.and_then(|snapshot| snapshot.service_poll_trace.as_ref()) {
+            report["worker_service_polls"] = serde_json::json!({
+                "scope":"poll_services_wall_time_including_idle_checks",
+                "is_full_worker_cpu":false,
+                "final_game_tick":snapshot.map(|snapshot|snapshot.state.tick),
+                "trace":trace,
+            });
+        }
         if let Some(control) = &self.stand {
             report["stand_control"] = control.report();
             report["stand_control"]["completed_window_tick_bounds"] =
@@ -2425,6 +2647,63 @@ mod timing_tests {
     use std::time::Duration;
 
     #[test]
+    fn close_dialog_and_its_return_frame_are_outside_game_present_samples() {
+        use super::gpu_evidence_contract_tests::present;
+        use module_engine_native_ui::NativeApp;
+        let ctx = egui::Context::default();
+        let mut player =
+            Player::new_with_target(neutral_test_host(), &ctx, Some(benchmark()), None);
+        player.background_saves = true;
+        let count = |player: &Player| {
+            player
+                .benchmark
+                .as_ref()
+                .unwrap()
+                .window_presents
+                .frames
+                .len()
+        };
+        player.frame_presented(present());
+        assert_eq!(count(&player), 1);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            player.request_close(ui.ctx());
+            player.save_ui(ui.ctx());
+        });
+        output.textures_delta.clear();
+        player.frame_presented(present());
+        assert_eq!(count(&player), 1);
+        // Return clears the request inside the dialog before the shell presents it.
+        player.save_close = None;
+        player.frame_presented(present());
+        assert_eq!(count(&player), 1);
+        let mut output = ctx.run_ui(Default::default(), |ui| player.save_ui(ui.ctx()));
+        output.textures_delta.clear();
+        player.frame_presented(present());
+        assert_eq!(count(&player), 2);
+        player.worker.shutdown();
+    }
+
+    #[test]
+    fn recorded_minimum_tick_preserves_both_original_frame_requirements() {
+        assert_eq!(benchmark_min_tick(None, false).unwrap(), 0);
+        assert!(benchmark_min_tick(Some("315"), false).is_err());
+        assert!(benchmark_min_tick(Some("2401"), true).is_err());
+        let mut b = benchmark();
+        b.target_frames = 1;
+        b.min_tick = benchmark_min_tick(Some("315"), true).unwrap();
+        let mut s = sample(b.started);
+        s.game_tick = 315;
+        b.samples.push(s);
+        assert!(!b.completion_reached(None));
+        b.game_frames.push(b.started);
+        assert!(b.completion_reached(None));
+        b.samples[0].game_tick = 293;
+        assert!(!b.completion_reached(None));
+        b.min_tick = 0;
+        assert!(b.completion_reached(None));
+    }
+
+    #[test]
     fn longer_interactive_benchmark_is_explicit_and_bounded() {
         assert_eq!(benchmark_frame_count(None).unwrap(), 120);
         assert_eq!(benchmark_frame_count(Some("1800")).unwrap(), 1800);
@@ -2440,6 +2719,8 @@ mod timing_tests {
             own_window_ready: Box::new(|| true),
             project_evidence: serde_json::Value::Null,
             target_frames: BENCHMARK_FRAMES,
+            min_tick: 0,
+            exit_start: None,
             uncapped: false,
             frame_profiling: false,
             folder: PathBuf::new(),
@@ -2971,6 +3252,124 @@ mod timing_tests {
 
 #[cfg(all(test, feature = "arpg"))]
 pub use module_engine_arpg::ui::{draw_hud, read_input, screen_point, telegraph_shape};
+
+// RetrySaves reaches all services. One full queue must not authorize retrying
+// a different slot that failed, even when that slot is now idle.
+fn can_retry_saves_on_close(diagnostics: &serde_json::Value) -> bool {
+    let Some(services) = diagnostics.as_object() else {
+        return false;
+    };
+    let mut retry = false;
+    for service in services.values().filter(|s| s["mode"] == "background") {
+        if service["unsaved"] == true || !service["last_error"].is_null() {
+            if service["retry_on_close"] != true {
+                return false;
+            }
+            retry = true;
+        }
+    }
+    retry
+}
+
+#[cfg(test)]
+mod save_close_tests {
+    use super::*;
+
+    #[test]
+    fn closing_retries_only_a_drained_capacity_refusal_and_no_failed_slot() {
+        let mut services = serde_json::json!({"one": {
+            "mode":"background", "unsaved":true, "error_kind":"busy"
+        }});
+        assert!(!can_retry_saves_on_close(&services));
+        services["one"]["retry_on_close"] = serde_json::json!(true);
+        assert!(can_retry_saves_on_close(&services));
+        services["two"] = serde_json::json!({
+            "mode":"background", "unsaved":true, "last_error":"write failure"
+        });
+        assert!(!can_retry_saves_on_close(&services));
+    }
+
+    fn player() -> Player {
+        Player::new_with_target(neutral_test_host(), &egui::Context::default(), None, None)
+    }
+
+    #[test]
+    fn synchronous_player_close_keeps_the_original_direct_path() {
+        let mut player = player();
+        assert!(!player.background_saves);
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(Default::default(), |ui| player.request_close(ui.ctx()));
+        output.textures_delta.clear();
+        assert!(player.save_close.is_none());
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close)
+        );
+        player.worker.shutdown();
+    }
+
+    #[test]
+    fn live_worker_with_unsaved_or_failed_retry_cannot_confirm_close() {
+        let mut player = player();
+        player.pending_commands.clear();
+        player.background_saves = true; // UI-only failure fixture, no disk effects.
+        player.save_close = Some(11);
+        player
+            .worker
+            .try_command(WorkerCommand::BeginSaveClose { request: 11 })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let snapshot = loop {
+            if let Some(snapshot) = player.worker.latest()
+                && snapshot.save_close_request == Some(11)
+            {
+                break snapshot;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        };
+        let mut snapshot = (*snapshot).clone();
+        snapshot.services_unsaved = true;
+        snapshot.services_pending = false;
+        snapshot.service_diagnostics = serde_json::json!({"storage":{
+            "mode":"background", "last_error":"retry refused: previous file preserved", "error_kind":"retry"
+        }});
+        player.snapshot = Some(Arc::new(snapshot.clone()));
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(Default::default(), |ui| player.save_ui(ui.ctx()));
+        output.textures_delta.clear();
+        assert!(player.worker.is_alive());
+        assert!(!player.save_close_permitted);
+        assert!(
+            !output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close)
+        );
+        // A published-looking flag cannot erase an explicit failure.
+        snapshot.services_unsaved = false;
+        player.snapshot = Some(Arc::new(snapshot.clone()));
+        let mut output = ctx.run_ui(Default::default(), |ui| player.save_ui(ui.ctx()));
+        output.textures_delta.clear();
+        assert!(!player.save_close_permitted);
+        assert!(
+            !output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close)
+        );
+        snapshot.service_diagnostics["storage"]["last_error"] = serde_json::Value::Null;
+        player.snapshot = Some(Arc::new(snapshot));
+        let mut output = ctx.run_ui(Default::default(), |ui| player.save_ui(ui.ctx()));
+        output.textures_delta.clear();
+        assert!(player.save_close_permitted);
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close)
+        );
+        player.worker.shutdown();
+    }
+}
 
 #[cfg(test)]
 fn neutral_test_host() -> GameHost {

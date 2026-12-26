@@ -78,10 +78,13 @@ def verify_silent_package(package, audio):
 
 
 class Player:
-    def __init__(self, package, profile, evidence, env):
+    def __init__(self, package, profile, evidence, env, *, async_saves=False):
         self.log = evidence.open("w", encoding="utf-8")
         self.stderr = evidence.with_suffix(".stderr.log").open("wb")
-        self.process = subprocess.Popen([package / "Player.exe", "--persistence-check", "--state-root", profile],
+        argv = [package / "Player.exe", "--persistence-check", "--state-root", profile]
+        if async_saves:
+            argv.append("--async-saves")
+        self.process = subprocess.Popen(argv,
                                         cwd=package, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=self.stderr, text=True, encoding="utf-8")
         self.lines = queue.Queue()

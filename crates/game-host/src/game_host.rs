@@ -955,6 +955,7 @@ pub struct GameHost {
     pub last_step_ms: f64,
     pub last_render_ms: f64,
     frame_profiling: bool,
+    persistence_tracing: bool,
     uncapped_presentation: bool,
     pub device: String,
     pub root: PathBuf,
@@ -1049,6 +1050,50 @@ impl GameHost {
         self.composition
             .systems
             .scheduled_physics_provider(&self.session.project().execution)
+    }
+
+    /// Runtime opt-in; authored requests and preference storage stay unchanged.
+    pub fn enable_async_saves(&mut self) -> Result<(), String> {
+        self.services.enable_background_writes()
+    }
+
+    pub fn background_saves_enabled(&self) -> bool {
+        self.services.background_writes_enabled()
+    }
+
+    /// Diagnostic opt-in for replay benchmarks, never player preferences.
+    pub fn set_persistence_tracing(&mut self, enabled: bool) {
+        self.persistence_tracing = enabled;
+        self.services.set_persistence_tracing(enabled);
+    }
+
+    pub fn persistence_tracing_enabled(&self) -> bool {
+        self.persistence_tracing
+    }
+
+    pub fn retry_saves(&mut self) {
+        if let Err(error) = self.services.retry_pending() {
+            self.record_service_error("save retry", error);
+        }
+    }
+
+    /// Collect completions without waiting for disk, including while paused.
+    pub fn poll_services(&mut self) -> bool {
+        if !self.services.has_pending_effects() {
+            return false;
+        }
+        let before = (
+            self.services.has_pending_effects(),
+            self.services.has_unsaved_effects(),
+        );
+        if let Err(error) = self.services.poll() {
+            self.record_service_error("save completion", error);
+        }
+        before
+            != (
+                self.services.has_pending_effects(),
+                self.services.has_unsaved_effects(),
+            )
     }
 
     pub fn set_services_enabled(&mut self, enabled: bool) {
@@ -1421,6 +1466,7 @@ impl GameHost {
             last_step_ms: 0.,
             last_render_ms: 0.,
             frame_profiling: false,
+            persistence_tracing: false,
             uncapped_presentation: false,
             device,
             root,

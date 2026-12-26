@@ -69,6 +69,35 @@ pub trait HostService: Send {
     /// A service can record a failure in its diagnostics and retry on demand.
     fn prepare_for_play(&mut self) {}
     fn consume(&mut self, events: &[GameEvent]) -> Result<(), String>;
+    /// Explicit opt-in before effects. Preferences remain a separate owner.
+    fn enable_background_writes(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn set_persistence_tracing(&mut self, _enabled: bool) {}
+    fn background_writes_enabled(&self) -> bool {
+        false
+    }
+    /// Collect completions without waiting for disk IO.
+    fn poll(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn has_pending_effects(&self) -> bool {
+        false
+    }
+    fn has_unsaved_effects(&self) -> bool {
+        false
+    }
+    /// Explicit retry of the current unconfirmed state; never an idle effect.
+    fn retry_pending(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    /// Bounded receipt lookup. Missing receipts never imply successful IO.
+    fn effect_result(&self, _session: u64, _ticket: u64) -> Value {
+        serde_json::json!({"status":"unknown"})
+    }
+    fn acknowledge_effect(&mut self, _session: u64, _ticket: u64) -> bool {
+        false
+    }
     fn reset(&mut self) -> Result<(), String>;
     /// Disable external effects while retaining already loaded resources and
     /// logical diagnostics. Enabling never creates an omitted service.
@@ -643,6 +672,69 @@ impl HostServices {
         } else {
             Err(errors.join("; "))
         }
+    }
+    pub fn enable_background_writes(&mut self) -> Result<(), String> {
+        for service in self.services.values_mut() {
+            service.enable_background_writes()?;
+        }
+        Ok(())
+    }
+    pub fn set_persistence_tracing(&mut self, enabled: bool) {
+        for service in self.services.values_mut() {
+            service.set_persistence_tracing(enabled);
+        }
+    }
+    pub fn background_writes_enabled(&self) -> bool {
+        self.services
+            .values()
+            .any(|service| service.background_writes_enabled())
+    }
+    pub fn poll(&mut self) -> Result<(), String> {
+        let mut errors = Vec::new();
+        for (id, service) in &mut self.services {
+            if let Err(error) = service.poll() {
+                errors.push(format!("Host service '{id}': {error}"));
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
+    }
+    pub fn has_pending_effects(&self) -> bool {
+        self.services
+            .values()
+            .any(|service| service.has_pending_effects())
+    }
+    pub fn has_unsaved_effects(&self) -> bool {
+        self.services
+            .values()
+            .any(|service| service.has_unsaved_effects())
+    }
+    pub fn retry_pending(&mut self) -> Result<(), String> {
+        let mut errors = Vec::new();
+        for (id, service) in &mut self.services {
+            if let Err(error) = service.retry_pending() {
+                errors.push(format!("Host service '{id}': {error}"));
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
+    }
+    pub fn effect_result(&self, service: &str, session: u64, ticket: u64) -> Value {
+        self.services.get(service).map_or_else(
+            || serde_json::json!({"status":"unknown"}),
+            |service| service.effect_result(session, ticket),
+        )
+    }
+    pub fn acknowledge_effect(&mut self, service: &str, session: u64, ticket: u64) -> bool {
+        self.services
+            .get_mut(service)
+            .is_some_and(|service| service.acknowledge_effect(session, ticket))
     }
     pub fn reset(&mut self) -> Result<(), String> {
         let mut errors = vec![];

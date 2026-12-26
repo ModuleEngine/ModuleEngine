@@ -20,6 +20,20 @@ live = local("native_garden_live")
 
 
 class StandTests(unittest.TestCase):
+    def test_reference_gate_uses_only_reference_fields_and_both_frame_counts(self):
+        reference = local("garden_reference_control")
+        path = Path(__file__).resolve().parents[1] / "crates/player/src/ui.rs"
+        current = path.read_text(encoding="utf-8")
+        gate, completion = reference.stand_sections(current)
+        self.assertNotIn("min_tick", gate + completion)
+        self.assertNotIn("reached_target", completion)
+        self.assertIn("stand_control::covered(", completion)
+        self.assertIn("self.samples.len() >= self.target_frames && self.game_frames.len() >= self.target_frames",
+                      completion)
+        self.assertIn("R* does not support diagnostic lockstep", gate)
+        with self.assertRaisesRegex(ValueError, "anchor"):
+            reference.stand_sections(current.replace("self.reached_target()", "unknown_condition()"))
+
     def test_startup_requires_stable_geometry_and_cannot_reacquire_focus(self):
         gate = live.StartupVisibility()
         size = (1280, 720)
