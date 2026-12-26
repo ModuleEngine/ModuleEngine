@@ -48,6 +48,7 @@ cargo run --locked -p module-engine-editor -- projects/first-game/project.json
 - [Импорт моделей, текстур и анимации](content.md)
 - [Выбор Full, Team или автономной поставки](distribution.md)
 - [Сборка и запуск Player](player.md)
+- [Crate Garden как отдельное нативное приложение на Rust](../../examples/native-game/README.ru.md)
 
 <a id="contracts"></a>
 

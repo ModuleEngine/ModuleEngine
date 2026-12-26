@@ -143,6 +143,20 @@ class Memory(c.Structure):
         (name, c.c_size_t) for name in ("peak", "rss", "pp", "p", "npp", "np", "page", "peak_page", "private")]
 
 
+def exit_unix_ns(child):
+    """Windows termination time for this verified child, after its wait completed."""
+    if child.poll() is None:
+        return None
+    times = c.WinDLL("kernel32").GetProcessTimes
+    times.argtypes = [w.HANDLE] + [c.POINTER(w.FILETIME)] * 4
+    values = [w.FILETIME() for _ in range(4)]
+    if not times(w.HANDLE(int(child._handle)), *(c.byref(v) for v in values)):
+        return None
+    end = values[1]
+    windows_ticks = (end.dwHighDateTime << 32) | end.dwLowDateTime
+    return (windows_ticks - 116444736000000000) * 100 if windows_ticks else None
+
+
 def monitor(session, argv, env, folder, record):
     """Fail closed on input, a foreign surface, a long sampling gap or timeout."""
     USER.GetForegroundWindow.restype = w.HWND
@@ -157,6 +171,8 @@ def monitor(session, argv, env, folder, record):
     require(not report.parent.exists(), "Expected a fresh benchmark directory")
     with (folder / "process.log").open("xb") as log:
         start = time.perf_counter()
+        record.update(parent_start_ns=time.perf_counter_ns(), start_wall_ns=time.time_ns(),
+                      exit_memory=[], exit_missed=0)
         child = subprocess.Popen(argv, cwd=argv[0].parent, env=env, stdout=log, stderr=subprocess.STDOUT)
         record.update(pid=child.pid, observations=[], argv=list(map(str, argv)))
         hwnd = None
@@ -169,8 +185,16 @@ def monitor(session, argv, env, folder, record):
                 require(elapsed < 120_000, "Player timed out")
                 require(not any(USER.GetAsyncKeyState(k) & 0x8000 for k in range(1, 256)),
                         "Operator input, stopping this test")
+                record["last_alive_ms"] = elapsed
                 if report.is_file():
                     record.setdefault("report_seen_ms", elapsed)
+                    # Continue on the same verified process handle until termination.
+                    mem = Memory()
+                    mem.size = c.sizeof(mem)
+                    if usage(w.HANDLE(int(child._handle)), c.byref(mem), mem.size):
+                        record["exit_memory"].append([elapsed, mem.peak, mem.private, mem.rss, mem.peak_page])
+                    else:
+                        record["exit_missed"] += 1
                 elif hwnd is None:
                     matches = []
                     for handle in windows(child.pid):
@@ -193,7 +217,11 @@ def monitor(session, argv, env, folder, record):
                         require(usage(w.HANDLE(int(child._handle)), c.byref(mem), mem.size),
                                 "Player memory unavailable")
                         record["observations"].append([elapsed, mem.peak, mem.private])
-                time.sleep(.025)
+                time.sleep(.002 if "report_seen_ms" in record else .025)
+            record["exit_seen_ms"] = (time.perf_counter() - start) * 1000
+            record["exit_seen_ns"] = time.perf_counter_ns()
+            record["seen_wall_ns"] = time.time_ns()
+            record["exit_wall_ns"] = exit_unix_ns(child)
             require(child.returncode == 0 and report.is_file(), "Missing complete Player report")
             record.setdefault("report_seen_ms", (time.perf_counter() - start)*1000)
         finally:

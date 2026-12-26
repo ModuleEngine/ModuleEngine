@@ -1,0 +1,251 @@
+{
+  "source": "Historical sealed Crate Garden policy projection at engine 93dab93b",
+  "project_sha256": "ceae6ba32ea33994e93fe7740d147ba8197022a7759b28eb1f1de7d7b1775e60",
+  "purpose": "policy-only projection, not a sealed runtime or performance baseline",
+  "native_features": [
+    "audio",
+    "g1",
+    "persistence",
+    "ui",
+    "vulkan"
+  ],
+  "root": {
+    "nodes": [
+      {
+        "id": "world",
+        "module": "world.ecs",
+        "label": "World",
+        "position": [
+          70.0,
+          120.0
+        ],
+        "params": {}
+      },
+      {
+        "id": "extract",
+        "module": "scene.extract",
+        "label": "Extract scene",
+        "position": [
+          325.0,
+          120.0
+        ],
+        "params": {}
+      },
+      {
+        "id": "renderer",
+        "module": "render.vulkan",
+        "label": "Vulkan renderer",
+        "position": [
+          580.0,
+          120.0
+        ],
+        "params": {},
+        "subgraph": {
+          "nodes": [
+            {
+              "id": "scene",
+              "module": "interface.input",
+              "label": "Scene input",
+              "position": [
+                20.0,
+                90.0
+              ],
+              "params": {
+                "data_type": "Scene3D",
+                "port": "scene"
+              }
+            },
+            {
+              "id": "geometry",
+              "module": "gpu.forward",
+              "label": "Geometry GPU pass",
+              "position": [
+                245.0,
+                90.0
+              ],
+              "params": {}
+            },
+            {
+              "id": "ao",
+              "module": "gpu.ssao",
+              "label": "ao",
+              "position": [
+                695.0,
+                90.0
+              ],
+              "params": {
+                "strength": 0.8
+              }
+            },
+            {
+              "id": "tonemap",
+              "module": "gpu.tonemap",
+              "label": "tonemap",
+              "position": [
+                920.0,
+                90.0
+              ],
+              "params": {
+                "exposure": 1.0,
+                "mode": "aces"
+              }
+            },
+            {
+              "id": "aa",
+              "module": "gpu.fxaa",
+              "label": "aa",
+              "position": [
+                1145.0,
+                90.0
+              ],
+              "params": {}
+            },
+            {
+              "id": "encode",
+              "module": "gpu.color_encode",
+              "label": "encode",
+              "position": [
+                1370.0,
+                90.0
+              ],
+              "params": {}
+            },
+            {
+              "id": "frame",
+              "module": "interface.output",
+              "label": "Frame output",
+              "position": [
+                1595.0,
+                90.0
+              ],
+              "params": {
+                "data_type": "Frame3D",
+                "port": "frame"
+              }
+            }
+          ],
+          "edges": [
+            {
+              "from_node": "scene",
+              "from_port": "value",
+              "to_node": "geometry",
+              "to_port": "scene"
+            },
+            {
+              "from_node": "geometry",
+              "from_port": "color",
+              "to_node": "ao",
+              "to_port": "color"
+            },
+            {
+              "from_node": "geometry",
+              "from_port": "normals",
+              "to_node": "ao",
+              "to_port": "normals"
+            },
+            {
+              "from_node": "geometry",
+              "from_port": "depth",
+              "to_node": "ao",
+              "to_port": "depth"
+            },
+            {
+              "from_node": "ao",
+              "from_port": "color",
+              "to_node": "tonemap",
+              "to_port": "color"
+            },
+            {
+              "from_node": "tonemap",
+              "from_port": "color",
+              "to_node": "aa",
+              "to_port": "color"
+            },
+            {
+              "from_node": "aa",
+              "from_port": "color",
+              "to_node": "encode",
+              "to_port": "color"
+            },
+            {
+              "from_node": "encode",
+              "from_port": "frame",
+              "to_node": "frame",
+              "to_port": "value"
+            }
+          ]
+        }
+      },
+      {
+        "id": "viewport",
+        "module": "viewport.output",
+        "label": "Viewport",
+        "position": [
+          840.0,
+          120.0
+        ],
+        "params": {}
+      }
+    ],
+    "edges": [
+      {
+        "from_node": "world",
+        "from_port": "world",
+        "to_node": "extract",
+        "to_port": "world"
+      },
+      {
+        "from_node": "extract",
+        "from_port": "scene",
+        "to_node": "renderer",
+        "to_port": "scene"
+      },
+      {
+        "from_node": "renderer",
+        "from_port": "frame",
+        "to_node": "viewport",
+        "to_port": "frame"
+      }
+    ]
+  },
+  "execution": {
+    "resources": [
+      {
+        "name": "world",
+        "data_type": "GameWorld",
+        "external": true,
+        "initial": null
+      },
+      {
+        "name": "input",
+        "data_type": "GameInput",
+        "external": true,
+        "initial": null
+      },
+      {
+        "name": "events",
+        "data_type": "GameEvents",
+        "external": true,
+        "initial": []
+      }
+    ],
+    "stages": [
+      {
+        "name": "Garden rules",
+        "nodes": [
+          {
+            "id": "garden",
+            "module": "g1.rules",
+            "params": {},
+            "bindings": {
+              "events": "events",
+              "input": "input",
+              "world": "world"
+            },
+            "after": []
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -477,7 +477,23 @@ fn finish_registered(workers: Vec<RegisteredWorker>) -> Result<(), String> {
 pub trait FixedInputReplay: Send + Sync {
     fn packet(&self, tick: u64) -> Option<&GameInput>;
     fn committed(&self, state: &GameState, events: &[module_engine_core::GameEvent]);
+
+    /// Replay-only observation of a committed step, including input and services.
+    /// The timestamps already bracket the step for the worker's own scheduling.
     fn step_finished(&self, _tick: u64, _start: Instant, _end: Instant) {}
+
+    /// Observe every accepted render, including ones replaced before UI polling.
+    /// The producer retains ownership. Observers must not wait for the UI.
+    fn frame_produced(&self, _serial: u64, _frame: &Frame, _counters: RendererPerformance) {}
+
+    /// Explicit diagnostic replay only. Ordinary measurements leave these
+    /// defaults unchanged; observers never gate a shipping game.
+    fn diagnostic_step_ready(&self, _committed_tick: u64) -> bool {
+        true
+    }
+    fn diagnostic_presentation_alpha(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// Dropping a handle only signals shutdown. The host, queued candidates, native
@@ -826,7 +842,13 @@ impl Actor {
                 changed = false;
             }
             let mut step_attempted = false;
-            if self.playing && self.fault.is_none() {
+            if self.playing
+                && self.fault.is_none()
+                && self
+                    .replay
+                    .as_ref()
+                    .is_none_or(|r| r.diagnostic_step_ready(self.host.session.state().tick))
+            {
                 let now = Instant::now();
                 let elapsed = now.duration_since(self.clock).as_secs_f64();
                 if elapsed + self.host.session.pending_time() + 1e-12 >= FIXED_DT {
@@ -1427,6 +1449,11 @@ impl Actor {
             self.clock.elapsed().as_secs_f64(),
             playing,
         );
+        let alpha = self
+            .replay
+            .as_ref()
+            .and_then(|r| r.diagnostic_presentation_alpha())
+            .unwrap_or(alpha);
         let render_deadline = self.next_render;
         let settings = match self.host.player_settings_snapshot() {
             Ok(settings) => settings,
@@ -1634,6 +1661,9 @@ impl Actor {
             camera: rendered.camera,
             provenance: rendered.provenance,
         });
+        if let Some(replay) = &self.replay {
+            replay.frame_produced(serial, &rendered.frame, self.host.renderer_performance());
+        }
         self.frame = Some(rendered.frame);
         self.frame_settings = settings;
         self.render_error = None;

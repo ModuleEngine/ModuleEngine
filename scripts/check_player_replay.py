@@ -41,6 +41,57 @@ def prefix(report, recording, through):
     return rows[:through]
 
 
+def direct_gpu(report):
+    """Check the two ends of the replay. No claim about display by the OS."""
+    replay = report["input_replay"]
+    worker = replay["worker"]
+    window = report["window_swapchain"]
+    path = window["gpu_path_evidence"]
+    require(worker["all_produced_gpu"] is True and worker["first_invalid_serial"] is None
+            and worker["through_serial"] > 0, "Missing or invalid producer frames")
+    require(worker["step_series_complete"] is True
+            and len(worker["steps"]) == replay["through_tick"], "Incomplete worker samples")
+    for tick, row in enumerate(worker["steps"], 1):
+        require(row["tick"] == tick and math.isfinite(row["duration_ms"])
+                and row["duration_ms"] >= 0, "Invalid step sample")
+    require(path["observed_ui_gpu_path_verified"] is True
+            and path["cpu_upload_frames"] == path["cpu_upload_bytes"] == 0
+            and path["unsuccessful_binding_attempts"] == path["queue_present_unlinked_samples"] == 0,
+            "CPU upload, failed binding or missing GPU evidence")
+    bindings = path["bindings"]
+    serial = 0
+    for index, binding in enumerate(bindings, 1):
+        identity = binding["identity"]
+        require(binding["binding_id"] == index and binding["gpu_payload"] is True
+                and binding["rgba_bytes"] == binding["renderer_snapshot_cpu_readback_bytes"] == 0
+                and serial < identity["serial"] <= worker["through_serial"]
+                and binding["renderer_snapshot_gpu_presentation_frames"] >= identity["serial"],
+                "Discontinuous GPU evidence or CPU payload")
+        serial = identity["serial"]
+        tick = identity["provenance"]["current_tick"]
+        if tick > 0:
+            require(tick <= len(replay["committed"]), "Frame beyond observed input")
+            link = binding["input"]
+            row = replay["committed"][tick - 1]
+            require(link["committed"] is True and link["tick"] == row["tick"] == tick
+                    and link["entity"] == replay["entity"] and link["segment"] == row["segment"]
+                    and link["position"] == row["position"] and link["replay_sha256"] == replay["sha256"],
+                    "Frame and committed input differ")
+    samples = window["samples"]
+    require(len(samples) == path["queue_present_linked_samples"] == window["queue_presented_frames"]
+            and samples, "No complete queue of submissions")
+    previous = distinct = 0
+    for index, sample in enumerate(samples, 1):
+        current = sample["payload_binding_id"]
+        require(sample["queue_present_seq"] == index and type(current) is int
+                and 0 < current <= len(bindings) and current >= previous
+                and sample["new_game_frame"] is (current != previous), "Unlinked frame submission")
+        distinct += int(current != previous)
+        previous = current
+    require(distinct == window["distinct_game_frames"] >= 2, "Insufficient new frames")
+    return {"through_serial": serial, "distinct_submitted": distinct, "os_displayed": None}
+
+
 def compare(a, b, recording, through):
     left, right = (prefix(r, recording, through) for r in (a, b))
     require(a["project_evidence"]["accepted_document_sha256"]
@@ -60,10 +111,14 @@ if __name__ == "__main__":
     parser.add_argument("left", type=Path)
     parser.add_argument("right", type=Path)
     parser.add_argument("--through", required=True, type=int)
+    parser.add_argument("--direct-gpu", action="store_true",
+                        help="Also require replay worker and GPU submission receipts on both sides")
     args = parser.parse_args()
     try:
-        result = compare(json.loads(args.left.read_bytes()), json.loads(args.right.read_bytes()),
-                         args.recording.read_bytes(), args.through)
+        reports = [json.loads(path.read_bytes()) for path in (args.left, args.right)]
+        result = compare(*reports, args.recording.read_bytes(), args.through)
+        if args.direct_gpu:
+            result["direct_gpu"] = [direct_gpu(report) for report in reports]
     except (KeyError, TypeError, ValueError, OSError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, indent=2))

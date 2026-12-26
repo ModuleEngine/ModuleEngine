@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "entity": 900001,
+  "segments": [
+    {
+      "ticks": 60
+    },
+    {
+      "ticks": 1,
+      "actions": [
+        "g1.play"
+      ]
+    },
+    {
+      "ticks": 29
+    },
+    {
+      "ticks": 1,
+      "actions": [
+        "g1.north"
+      ]
+    },
+    {
+      "ticks": 29
+    },
+    {
+      "ticks": 1,
+      "actions": [
+        "g1.restart"
+      ]
+    },
+    {
+      "ticks": 29
+    },
+    {
+      "ticks": 1,
+      "actions": [
+        "g1.north"
+      ]
+    },
+    {
+      "ticks": 29
+    },
+    {
+      "ticks": 1,
+      "actions": [
+        "g1.restart"
+      ]
+    },
+    {
+      "ticks": 29
+    },
+    {
+      "ticks": 1,
+      "actions": [
+        "g1.north"
+      ]
+    },
+    {
+      "ticks": 29
+    },
+    {
+      "ticks": 1,
+      "actions": [
+        "g1.restart"
+      ]
+    },
+    {
+      "ticks": 29
+    },
+    {
+      "ticks": 1,
+      "actions": [
+        "g1.north"
+      ]
+    },
+    {
+      "ticks": 29
+    },
+    {
+      "ticks": 3300
+    }
+  ]
+}

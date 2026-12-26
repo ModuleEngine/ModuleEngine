@@ -87,6 +87,15 @@ Windows permissions as its daemon.
 | mf-arpg-frame-s2 | gpu | Standard five-round windowed S2 comparison. Both temporary builds mute the test audio master. |
 | mf-arpg-frame-contracts | gpu | Core and ARPG contracts plus a headless Custom Rust/Rapier bridge with a portable control and late rollback/retry. |
 | world-selection | gpu | Registry world selection in the Host and Editor, including saved Objects and ECS examples and Scene/Play with a registered provider. |
+| native-garden-focus | gpu | Confirm operator selection of a single passive waiting window before the build. The window closes after stable foreground ownership or a bounded timeout. No Player, input or capture. |
+| native-garden-package | gpu | Export identical G1 data for R, A and a separate R* copy. Only the Full locator may differ in the baseline copy. Match each Player to its own backend build and reject reuse of the candidate binary. Build [Native Garden](../examples/native-game/README.md) in Release, check the inputs, relocated game and rejection of a damaged copy. Preserve binaries, packages, inventories and logs. No windows. |
+| native-garden-reference | gpu | Compare the original Player with an instrumented copy on a common tick range. Missing focus or coverage stops this comparison. |
+| native-garden-save-build | gpu | Build an isolated, diagnostic-only copy on E with a 50 GiB minimum and 30-minute limit. No execution. |
+| native-garden-save | gpu | Verify the pilot pair, then compare disk and memory and the cost of observation in separate pairs. Only the diagnostic binary can use this control. Exclude its results from release timing. |
+| native-garden-live | gpu | Run both Players and the standalone game with window ownership checks. Verify controls, sound, saving and reopening. Test a feature mismatch. Check OS timing access as the current user. Query the DxgKrnl security descriptor and try opening a uniquely named empty ETW session, immediately closing only that session. No providers, event collection or settings changes. This does not establish display. |
+| native-garden-controls | gpu | Only the two control Players A and R. Use fresh profiles after an interrupted window check. The standalone B, feature mismatch and OS checks need separate evidence. Both routes require a stable, visible client for 300 ms before the 1.5 s readiness check. Losing foreground after acquisition stops the run. |
+| native-garden-gate | gpu | On the same delivery check the recording, active audio at zero gain in an isolated profile, frame bindings, tick-specific captures and profiling. Keep submission and actual display separate. |
+| native-garden-series, native-garden-reverse | gpu | After a successful gate only. Five pairs each for A/A, R* and new Player, new Player and standalone game, observation cost and instrumented comparison. Use reverse order only with separate justification under Bench. |
 | player-replay-contracts | gpu | Check the [fixed-tick Player recording](player.md#recorded-input), receipt comparison and idle benchmark isolation. A window run is a separate measurement. |
 | perf-cpu | gpu | Single native Release CPU timing profile with a verification report and raw metrics. |
 | perf-cpu-module-boundary | gpu | [Neutral module-boundary measurement](verification.md#perf-cpu-module-boundary) with stand information and the verification report. |
@@ -186,6 +195,29 @@ in each mode and the traced mode change. The pilot stays separate. Compare
 like actions by tick and examine the individual reports in the job's
 `artifacts/async-save-series` directory. Frame submissions cannot establish
 display latency. These checks do not grant automatic acceptance.
+
+`launch.json` records the verified child's memory samples after the frame
+report first appears, missed observations and the last process poll. For
+exit duration compare the Player's `benchmark_exit.start_unix_ns` with
+`exit_wall_ns` from Windows for the same process. Check wall time against
+elapsed time and report any gap or clock discontinuity. File detection alone
+does not establish an exit time. Private committed memory and resident memory
+are distinct. An observation after process termination cannot describe the
+previous working set.
+
+### Native Garden window evidence
+
+The live route writes an ownership receipt for each normal launch and waits up to 120 seconds for its focused window. Only the operator may select the verified test window. The driver never changes focus. Stop on conflicting input.
+
+In each fresh window, require two consecutive recognizable menu frames. Use Tab twice to navigate from the game canvas to Play or Continue. Verify the menu and client size again before pressing Enter once. Recheck ownership, focus, visibility and input contention before each key message. Record the transition away from the menu independently of the first save. An unchanged menu leaves the action unconfirmed. Do not retry the selection or infer a storage failure from a missing slot.
+
+For each window job the operator selects the waiting window after verifying its PID, HWND, title and path. The window waits at most 180 seconds. The driver never changes focus. Another process can start only after focus returns to this window. Cancellation, a held key, unrelated input or lost foreground interrupts the check.
+
+During the gate and series the Player waits for explicit permission before the first step. The driver checks the running executable, PID, HWND, title, one-use token, non-minimized 1920×1080 client and five client points. Sampling every 25 ms requires continuous visibility and focus for 750 ms before permission. Player independently checks focus. Allow 120 seconds before simulation and 45 seconds afterwards. Frames before tick 61 and at or after 315 establish coverage. Analyse exactly ticks 61–300 regardless of FPS. Observation gaps over 100 ms, missing focus at least 100 ms in advance, contradicting Player evidence or an incomplete recording block admission. Unknown visibility alone cannot establish display. Actual display and latency to it require independent OS evidence.
+
+R is the original Player with its 2,400-frame limit. Retain it in the delivery and ordinary input checks. F9 resets statistics while simulation already runs. In the series I denotes the separately instrumented R* with a start gate and tick-based stop. I/A cannot establish no regression for R/A without separate calibration of the instrumentation. A/B captures fix the phase, camera, inputs and history, comparing both repeats within each version and all four cross-version combinations. Exclude this mode from timings. [Save diagnostics](../examples/native-game/save-cost.md) are separate from acceptance.
+
+Only a successful package from the same revision or an ancestor with identical build inputs is eligible. The latter permits changes only to the stand and live drivers, their Bench tests, these English and Russian queue instructions and their exact pins. Record both revisions and source digests. The short control for a series must match its exact revision, source digest and package ID.
 
 ## Configure and operate the stand
 
