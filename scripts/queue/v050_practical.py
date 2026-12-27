@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-BASE = "ce36a49079d04f40f57092738a229db577fbd154"
+BASE = "9686eee27f99aa39acd14db82aff54ffb7794a99"
 MATRIX = ("open-cancel", "recent", "hidden-open", "new", "close", "save-as",
           "apply-cancel", "apply-success", "apply-discard", "apply-failure",
           "open-failure", "write-failure", "picker-cancel")

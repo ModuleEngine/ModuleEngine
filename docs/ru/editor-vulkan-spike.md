@@ -26,12 +26,12 @@ swapchain выделен свой семафор ожидания предъяв
 
 ## Воспроизведение
 
-Используйте отдельный Full checkout на [зачётной ревизии](https://github.com/ModuleEngine/ModuleEngine/commit/25cfddf4c3abb545b749985ae2f9e6f65b803e57)
+Используйте отдельный Full checkout на [зачётной ревизии](https://github.com/ModuleEngine/ModuleEngine/commit/5614963bd2de92b75208eb494c5cea05ccb7688b)
 и эталонный рабочий стол Windows. Команды ниже используют feature и
 скрипт запуска из этого checkout. В актуальных Editor и Player используется
 библиотечный painter. Для сборки без сети используйте `Cargo.lock` исторического
 checkout и реестр Cargo с уже загруженными зависимостями из lock-файла.
-Используйте версии Rust и DXC из его [манифеста инструментов](https://github.com/ModuleEngine/ModuleEngine/blob/25cfddf4c3abb545b749985ae2f9e6f65b803e57/toolchain-manifest.json)
+Используйте версии Rust и DXC из его [манифеста инструментов](https://github.com/ModuleEngine/ModuleEngine/blob/5614963bd2de92b75208eb494c5cea05ccb7688b/toolchain-manifest.json)
 и отдельный каталог сборки. Установите закреплённый DXC в корень Full-пакета
 или укажите путь к его EXE через `MODULE_ENGINE_DXC`.
 
@@ -75,7 +75,7 @@ python -B scripts/verify_r31.py --exe $validationExe --dpi 1.0 --validation --ou
 мелкий текст должен различаться на кадрах в масштабе 1:1 при обоих
 системных масштабах. Для диагностической пары требуется ноль ошибок
 validation до завершения процесса. См. [критерий](bench.md#r24-culling-checks)
-и [исторический скрипт запуска](https://github.com/ModuleEngine/ModuleEngine/blob/25cfddf4c3abb545b749985ae2f9e6f65b803e57/scripts/verify_r31.py).
+и [исторический скрипт запуска](https://github.com/ModuleEngine/ModuleEngine/blob/5614963bd2de92b75208eb494c5cea05ccb7688b/scripts/verify_r31.py).
 
 <a id="r31-results"></a>
 

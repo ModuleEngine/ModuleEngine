@@ -59,7 +59,7 @@ and Engine binding together. The old published checkout EXE was not replaced.
 The audio review (`outputs/reviews/g1-game-20261101/audio-cadence-review.md`, local artifact, unavailable in the repository)
 distinguishes the production mixer's source-clock measurement from device pitch,
 physical latency or universal scheduling guarantees. Nonzero completion counters
-had missed the slowdown. The user confirmed normal native sound after the fix;
+had missed the slowdown. A manual listening check confirmed normal native sound after the fix;
 Source16 retains that Source15 audio implementation and soundtrack unchanged.
 The separate game-owned soundtrack was also revised to an original 20-second
 major-key keyboard phrase. All seven effects and the other assets remain byte-identical;

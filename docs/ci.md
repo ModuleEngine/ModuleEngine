@@ -187,6 +187,23 @@ caused planning failure, a skipped matrix, and failed aggregate; GitHub showed
 failure, not a separate artificial Rust-test failure. Actual results
 for each version must be checked in its [CI run](https://github.com/ModuleEngine/ModuleEngine/actions).
 
+<a id="источники-проверок"></a>
+
+## Verification sources
+
+Git checkouts use the commit IDs in the current history. Historical reports keep
+the IDs of the inputs actually measured. A link to the corresponding revision in
+the current history does not transfer the measurement to that revision.
+
+The [workspace pilot report](../scripts/ci_workspace_pilot_report.py) checks
+each commit and tree as a pair. Use `--archived` only to read a complete set of
+pre-migration results. The report labels the selected history in `source_history`
+and rejects mixed sets. Neither mode grants acceptance.
+
+The [Player provenance check](../scripts/queue/player_report_provenance.py)
+builds both Editors from their selected commits and exports each Player again.
+Previously saved executables and packages remain evidence for their original runs.
+
 <a id="локальная-проверка-политики"></a>
 
 ## Local Policy Verification

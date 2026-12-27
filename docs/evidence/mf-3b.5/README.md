@@ -9,8 +9,8 @@ their hot-path operations.
 
 ## Comparable runs
 
-The baseline is [main after PR #89](https://github.com/ModuleEngine/ModuleEngine/commit/70bc0eeeb42a94070b9b194044aa6013b27231fd).
-The integrated runtime is [main after PR #92](https://github.com/ModuleEngine/ModuleEngine/commit/29810cb4815f5789f526a3c6e1caf7f5a8055923).
+The baseline is [main after PR #89](https://github.com/ModuleEngine/ModuleEngine/commit/04fc7ad3bb04b9f0da032e045a97d0986924dca9).
+The integrated runtime is [main after PR #92](https://github.com/ModuleEngine/ModuleEngine/commit/2b0cefcfdafcbb1f652aab8ebaf919a5b770656d).
 Pueue used tooling `c3076a2409c1947741b95868a33ccc7e06c052d3` and source digest
 `c0fe9edd32881fe93b96203ff1730c02e8418ccb8f7e11dfaa2c0272036997fb` for the series.
 The stand ran Windows 11 build 26300, Ryzen 9 3900X and native x86_64 MSVC

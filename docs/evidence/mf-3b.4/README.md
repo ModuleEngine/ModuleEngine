@@ -2,7 +2,7 @@
 
 [English](README.md) | [Русский](../../ru/evidence/mf-3b.4/README.md) | [Documentation](../../README.md)
 
-Pueue 161 measured the accepted [base source](https://github.com/ModuleEngine/ModuleEngine/commit/6f111a86f9faf9274f55818e1d8b1094c8276e1e) before the runtime change.
+Pueue 161 measured the accepted [base source](https://github.com/ModuleEngine/ModuleEngine/commit/c572aa13e017cacab3fe6b78c05bdd10d1d9394b) before the runtime change.
 The Windows Release Editor ran animated Two Arenas offscreen at 960 × 540
 on a Vulkan RTX 4080 SUPER. Two workloads use 20 living Fox-rigged enemies
 and one fixed 60 Hz tick per frame. Each process warms 150 frames and

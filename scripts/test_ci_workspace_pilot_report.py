@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from ci_workspace_pilot import SCOPES
-from ci_workspace_pilot_report import summarize, job_costs, SOURCES, audit_execution, main
+from ci_workspace_pilot_report import summarize, job_costs, SOURCES, ARCHIVED_SOURCES, audit_execution, main
 
 
 class ReportAdmissionTests(unittest.TestCase):
@@ -17,7 +17,8 @@ class ReportAdmissionTests(unittest.TestCase):
     @staticmethod
     def audit(directory, row, planned):
         return {"cases": {name: dict(state="ignored" if value["ignored"] else "executed", reason=None) for name, value in planned.items()}}
-    def write_fixture(self, root):
+
+    def write_fixture(self, root, sources=SOURCES):
         for system in ("Windows", "Linux"):
             for scope in SCOPES:
                 directory = root / system / scope
@@ -27,7 +28,7 @@ class ReportAdmissionTests(unittest.TestCase):
                     inventory.pop("core/test")
                 elif scope == "rest":
                     inventory.pop("editor/test")
-                row = dict(harness_head="a"*40, source_head=SOURCES[scope][0], source_tree=SOURCES[scope][1], scope=scope,
+                row = dict(harness_head="a"*40, source_head=sources[scope][0], source_tree=sources[scope][1], scope=scope,
                            runner_os=system, status="passed", executor_seconds=2,
                            started="2026-12-17T00:00:00Z", ended="2026-12-17T00:00:02Z")
                 (directory/"result.json").write_text(json.dumps(row))
@@ -40,6 +41,39 @@ class ReportAdmissionTests(unittest.TestCase):
             result = summarize(root)
             self.assertFalse(result["acceptance"])
             self.assertEqual(result["comparisons"]["Windows"]["shard_operation_sum_seconds"], 4)
+
+    def test_archived_sources_require_explicit_selection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write_fixture(root, ARCHIVED_SOURCES)
+            with self.assertRaisesRegex(ValueError, "unexpected historical source"):
+                summarize(root)
+            output = root / "summary.json"
+            with patch("sys.argv", ["pilot-report", str(root), "--archived", "--output", str(output)]):
+                self.assertEqual(main(), 0)
+            result = json.loads(output.read_text())
+            self.assertEqual(result["source_history"], "archived")
+            self.assertFalse(result["acceptance"])
+            self.assertEqual(result["comparisons"]["Linux"]["source_tree"], ARCHIVED_SOURCES["full"][1])
+
+    def test_mixed_histories_and_crossed_pairs_are_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write_fixture(root)
+            self.assertEqual(summarize(root)["source_history"], "current")
+            with self.assertRaisesRegex(ValueError, "unexpected historical source"):
+                summarize(root, archived=True)
+            path = root / "Linux/health/result.json"
+            row = json.loads(path.read_text())
+            old_head, old_tree = ARCHIVED_SOURCES["health"]
+            new_head, new_tree = SOURCES["health"]
+            for head, tree in ((old_head, old_tree), (old_head, new_tree), (new_head, old_tree)):
+                row.update(source_head=head, source_tree=tree)
+                path.write_text(json.dumps(row))
+                for archived in (False, True):
+                    with self.subTest(head=head, tree=tree, archived=archived):
+                        with self.assertRaisesRegex(ValueError, "unexpected historical source"):
+                            summarize(root, archived=archived)
 
     def test_failed_executor_blocks_comparison(self):
         with tempfile.TemporaryDirectory() as temp:

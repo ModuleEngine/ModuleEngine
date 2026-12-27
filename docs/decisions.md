@@ -153,7 +153,7 @@ The R3.2–R3.3 Editor and Player windows require a Vulkan device to paint the U
 
 ## Working Assumptions
 
-The following rules were adopted by the team for implementation; the user did not select every detail individually:
+The team adopted these implementation rules. The individual details have no separate product approval.
 
 1. Changing the renderer and sources preserves the world/time when the world's ID, type, and parameters match. Explicitly replacing the world resets it.
 2. An invalid candidate preserves its text and the last working version, and diagnostics show its rejection.
@@ -200,11 +200,11 @@ Historical 0.3 boundary: the inactive archive was preserved by Full/local histor
 | The criterion is 60 FPS, 1080p, up to 20 active enemies on the current PC and fixed content. | Processing and real window measurements publish load, mean/p95/max, and disclose scope; unit tests or renderer-only FPS do not substitute for verification of the finished game. |
 | Documentation accompanies changes. | API/contracts, the purpose of each module, data, actual editor actions, checks, and boundaries are described in docs. |
 
-Working assumption: long-term game saves are outside this stage. Linux, seamless streaming, networking, temporal AA, and physical exclusion of unused native code remain future tasks. The glTF/GLB and PNG/JPEG assumption was chosen for implementation; the user did not specify particular formats individually. [next-stage.md](next-stage.md) connects the decisions to the implemented subsystems.
+Working assumption: long-term game saves are outside this stage. Linux, seamless streaming, networking, temporal AA, and physical exclusion of unused native code remain future tasks. The glTF/GLB and PNG/JPEG formats are implementation assumptions without a separate product requirement. [next-stage.md](next-stage.md) connects the decisions to the implemented subsystems.
 
 ## Accepted long-term portfolio goal — 17 October 2026
 
-| User decision | Consequence |
+| Product decision | Consequence |
 | --- | --- |
 | Develop 5–10 distinct finished games to demonstrate engine configurability. | Use several playable projects as the product-level proof of reuse; existing technical examples do not automatically satisfy finished-game acceptance. |
 | Cover 2D, 2.5D and 3D, pixel art, polygonal, realistic and simple mobile-style graphics, with different genres and mechanics. | Track visual, spatial and gameplay coverage explicitly; variants of one example are insufficient. |
@@ -213,8 +213,8 @@ Working assumption: long-term game saves are outside this stage. Linux, seamless
 
 The [portfolio roadmap](portfolio-roadmap.md) proposes a minimum five-game matrix,
 up to five additional candidates, capability dependencies and common acceptance
-gates. Those exact genres, game briefs, order and budgets are planning proposals,
-not additional user selections. The finite portfolio demonstrates the named
+gates. Those exact genres, game briefs, order and budgets are planning proposals
+pending separate product decisions. The finite portfolio demonstrates the named
 cases, not universal suitability for every possible project. Each implementation
 increment still needs a bounded goal and checks; this decision does not reopen all
 future subsystems in unrelated tasks or mark existing performance targets passed.
@@ -229,7 +229,7 @@ Acceptance requires a classified inventory of product text, applicable tests and
 
 ## Accepted P0 presentation change — 17 October 2026
 
-The user approved separating fixed 60 Hz simulation from more frequent, genuine
+The approved design separates fixed 60 Hz simulation from more frequent, genuine
 interpolated presentation to address the measured Player cadence failure.
 Conventional interpolation between completed states adds about one fixed tick
 of visual delay. It must preserve authoritative gameplay, input/event/Custom

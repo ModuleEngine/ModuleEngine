@@ -19,7 +19,7 @@ The planning baseline was recorded on 17 November 2026. Current status is dated 
 
 For the final demonstration, a game author selects the required capabilities. A second developer reproduces the configuration from its description and changes a second game. The first game still builds and plays as before. A player receives only what their game needs.
 
-This document records the reviewed sequence and its full acceptance expectations. **The owner closed 0.4.2 on 17 November 2026. On 21 November 2026 the owner started the [engine rebuild track](#rebuild) and paused the 0.5 brief and new UI work. R1, R3, R4 and the [recorded R6 scope](#r5-r6-acceptance) are accepted. The owner subsequently approved the 0.5 start, and V0.5.1 is accepted in `main`. See the current position for the remaining scope.** See [accepted rebuild stages and available next moves](#rebuild-status) and [current P7–P8 status](#mf-p7-p8-status). The 0.4.1 implementation and historical 0.4.2 engineering evidence remain recorded below. Future version numbers and milestone scopes are planning labels: they do not mean those versions have shipped, authorize every implementation, or promise dates. Existing specifications, ownership boundaries and budgets remain in force. Use the agreed [0.5 composition and dependency scope](#compose) for the next brief and the [owner check cards](product-roadmap-checks.md) for short personal checks.
+This document records the reviewed sequence and its full acceptance expectations. **Milestone 0.4.2 closed on 17 November 2026. The [engine rebuild track](#rebuild) began on 21 November 2026. The 0.5 brief and new UI work paused at that point. R1, R3, R4 and the [recorded R6 scope](#r5-r6-acceptance) are accepted. The 0.5 start was subsequently approved. V0.5.1 is accepted in `main`. See the current position for the remaining scope.** See [accepted rebuild stages and available next moves](#rebuild-status) and [current P7–P8 status](#mf-p7-p8-status). The 0.4.1 implementation and historical 0.4.2 engineering evidence remain recorded below. Future version numbers and milestone scopes are planning labels: they do not mean those versions have shipped, authorize every implementation, or promise dates. Existing specifications, ownership boundaries and budgets remain in force. Use the agreed [0.5 composition and dependency scope](#compose) for the next brief and the [owner check cards](product-roadmap-checks.md) for short personal checks.
 
 [Version map](#map) · [Baseline](#baseline) · [Starting handoff](#start) · [Independent use](#usability) · [Release decisions](#decision) · [Engine rebuild](#rebuild) · [AI-assisted live authoring](#ai-authoring)
 
@@ -68,7 +68,7 @@ Basis: [current status](current-status.md), [G1 evidence and acceptance boundari
 
 ## Next brief — 0.5 composition and understandable dependencies
 
-**Entry.** The owner closed 0.4.2 on 17 November 2026. The technical checkpoint and practical V0.5.0 audit have been completed within their recorded limits. The owner approved starting 0.5. V0.5.1 is accepted and V0.5.2 is in progress. The brief follows the [agreed 0.5 scope](#compose): current capabilities, examples with and without audio, rights and actual Player-composition evidence.
+**Entry.** Milestone 0.4.2 closed on 17 November 2026. The technical checkpoint and practical V0.5.0 audit have been completed within their recorded limits. The 0.5 start was approved. V0.5.1 is accepted and V0.5.2 is in progress. The brief follows the [agreed 0.5 scope](#compose): current capabilities, examples with and without audio, rights and actual Player-composition evidence.
 
 1. Preserve the working UI and authored data. Reconcile stage 4 with implemented 2A and complete only confirmed gaps instead of repeating a redesign.
 2. In Full, show the audio consumer and removal consequences. First refuse clearly while the request is needed; after removing the request, carry the change through UI, runtime and a real Player package. Provide restoration of previous values.
@@ -86,12 +86,12 @@ Anti-aliasing already exists. If an author cannot understand this route, ten mor
 **Entry and dependencies (original 0.4.1 scope).** The 0.4 baseline, Overview and 2A exist. This milestone targets editor-plan tasks 3.1–3.6.
 
 1. **Prepare a recognizable example.** In a separate project, place high-contrast diagonal edges; fix camera and resolution and prepare FXAA/off variants. Produce corresponding Full and Team deliveries. Launch by the same route the owner uses. Obtain two reference frames without changing the scene.
-2. **Show where I am and what I can change.** In Full, lead from Engine Overview to the connected renderer and its exact graph. Explain “edge anti-aliasing,” the selected pass and permitted values beside it. In Team, lead through permitted Project settings; do not offer the blocked Overview. Reuse existing commands and support an old saved layout.
+2. **Show the active configuration and permitted changes.** In Full, lead from Engine Overview to the connected renderer and its exact graph. Explain “edge anti-aliasing,” the selected pass and permitted values beside it. In Team, lead through permitted Project settings; do not offer the blocked Overview. Reuse existing commands and support an old saved layout.
 3. **Connect choice, graph and image.** One change updates the authored value and actual rendering. Distinguish “the pass exists, effect disabled” from “the pass is absent.” Remove/restore AA or AO in Full without dangling variants or links. Where the operation is one edit, one Undo restores its related data.
 4. **Show progress and the way back.** Distinguish draft, Apply, readiness and Save to disk. Explain before the operation whether Stop or rebuild is required. Introduce an incompatible link or HLSL error in a tutorial copy; show its cause, preserve the last accepted frame/version and retain access to a correction route.
 5. **Reach the delivered game.** Check Undo/Redo, save, close, reopen and export. Compare the same view in Editor and Player. Check keyboard interaction and a narrow panel without relying on hover help.
 
-**Settings follow-up.** The owner gave positive feedback on settings, quickly found Project Settings and noted excessive permanent text; full human acceptance remains open. Compact sections/fields, help on request and concise statuses are implemented. The author binds their game menu through Custom Rust to a permitted setting by stable ID; choices come from the current configuration. Actual separate Player processes verify FXAA → Off → full exit/restart with Off retained, FXAA in a separate clean profile and unchanged authored/package files. The player's preference is stored separately for that game. The author and player need not know a rendering-pass ID. See the [brief](archive/release-041-plan.md#player-settings) and [scoped engineering evidence](archive/release-041-menu-verification.md); this is not unqualified release acceptance.
+**Settings follow-up.** Initial feedback on settings was positive. Project Settings was easy to find, but too much explanatory text remained on screen. Full human acceptance remains open. Compact sections/fields, help on request and concise statuses are implemented. The author binds their game menu through Custom Rust to a permitted setting by stable ID; choices come from the current configuration. Actual separate Player processes verify FXAA → Off → full exit/restart with Off retained, FXAA in a separate clean profile and unchanged authored/package files. The player's preference is stored separately for that game. The author and player need not know a rendering-pass ID. See the [brief](archive/release-041-plan.md#player-settings) and [scoped engineering evidence](archive/release-041-menu-verification.md); this is not unqualified release acceptance.
 
 **Owner check.** Start with Full and Team copies of “High-contrast edges,” the ordinary shortcut and a verified package. In Team, disable anti-aliasing, compare edges, then enable it again. Save the choice, reopen and launch Player. In Full, remove the pass and restore it with Undo. The change is visible. The choice survives reopening and reaches the game. The participant can explain the difference between disabling and removing a pass. An error leaves the previous image working.
 
@@ -123,7 +123,7 @@ Original detailed brief: [0.4.2 plan](archive/release-042-plan.md). The protocol
 
 Disabling a button while retaining its service, resource requirement and Player dependency does not remove unnecessary engine capabilities.
 
-**Entry and dependencies.** The owner has closed 0.4.2. Preserve the 0.4.1 route. V0.5.0 recorded preparatory verification of existing behavior before implementation. The 0.5 brief follows the scope below. The parallel G1 and G2 checks retain their own entry conditions.
+**Entry and dependencies.** Milestone 0.4.2 is closed. Preserve the 0.4.1 route. V0.5.0 recorded preparatory verification of existing behavior before implementation. The 0.5 brief follows the scope below. The parallel G1 and G2 checks retain their own entry conditions.
 
 **Plan items (revised 27 November 2026).** `V` marks the version route; effort is a rough guess for one developer. The former items 1 and 2 are replaced by an audit: 2A already covers the window/project split and PR #67 (R4.2–R4.3) already selects linked games.
 
@@ -300,9 +300,9 @@ Basis: [G2 decisions](#g2-agreement), [portfolio/game gates](portfolio-roadmap.m
 
 <a id="author"></a>
 
-## 1.0 — the owner and new developers work without accompaniment
+## 1.0 — Independent use by the product owner and new developers
 
-“Someone explained it and I repeated it” does not establish an understandable product. Catalogue size and test counts do not measure independence either.
+Repeating a demonstrated procedure gives no evidence of independent use. Catalogue size and test counts do not measure independence either.
 
 **Entry and dependencies.** Three lines converge: understandable configuration (0.4.1–0.7), handoff/two versions (0.8), and accepted game consumers G1/G2 (0.9). This is the planned 1.0 product boundary, not present implementation status.
 
@@ -320,7 +320,7 @@ Basis: [G2 decisions](#g2-agreement), [portfolio/game gates](portfolio-roadmap.m
 3. **Fix stopping points.** Record expected result, attempted actions and where the participant stopped. First correct the model, label, feedback or refusal; do not treat every problem with a new window or longer instructions. Check substantially revised routes with a new participant in the corresponding role.
 4. **Release a defined scope.** Verify clean Windows G1/G2 delivery, author package/frozen set, update/rollback procedures and previous gameplay/startup budgets. Do not close with data loss, rights violations or an unreproducible mandatory route. Mark undeclared-platform boundaries; run real checks for every declared platform.
 
-**Owner check.** Start with the 1.0 candidate, role cards, authors unfamiliar with internals and a separate clean recipient machine. Give a colleague the goal “change this game's appearance, leave the second game alone and send me the result” without naming buttons. Receive/check the game and ask them to restore the original. Ordinary entry and delivered help suffice under the [protocol below](#usability). The player needs no authoring tools. Mandatory unchecked routes are not declared successful.
+**Owner check.** Start with the 1.0 candidate, role cards, authors unfamiliar with internals and a separate clean recipient machine. Ask a participant to change one game's appearance, leave the second game unchanged and deliver the result. Omit button names from the instructions. Check the delivered game and ask the participant to restore the original. Ordinary entry and delivered help suffice under the [protocol below](#usability). The player needs no authoring tools. Mandatory unchecked routes are not declared successful.
 
 **Team evidence.** Independent-attempt/difficulty records, repeat after fixes, candidate passport, independent report for that snapshot and traceable known limits. 1.0 acceptance does not establish every genre.
 
@@ -436,11 +436,11 @@ Basis: [portfolio gates](portfolio-roadmap.md), [independent review](review.md),
 
 ## Engine rebuild track — a modern Vulkan renderer and ready-made libraries
 
-**Status — the owner started this track on 21 November 2026. It remains the current priority.** The owner chose the high-end rendering route: stay on Vulkan through `ash`, render the editor through Vulkan as well, build the renderer GPU-driven from the start, and then add hybrid ray tracing, mesh shaders and other modern features on top of a solid rasterizer. Runtime pieces that are not this project's value (ECS storage, physics, audio, math) move to proven libraries; the editor, its authored-data rules and the render-graph/HLSL authoring model stay.
+**Status — this track started on 21 November 2026. It remains the current priority.** The agreed high-end rendering plan is to stay on Vulkan through `ash`, render the editor through Vulkan as well, build the renderer GPU-driven from the start, and then add hybrid ray tracing, mesh shaders and other modern features on top of a solid rasterizer. Runtime pieces that are not this project's value (ECS storage, physics, audio, math) move to proven libraries; the editor, its authored-data rules and the render-graph/HLSL authoring model stay.
 
 Phase numbers R0–R10 are planning labels, not versions. Historical effort estimates assume one full-time developer with Vulkan experience; it is speculation until R0 records real throughput (see the [complete route](#map) rule on estimates). The phases are ordered by dependency; independent phases can overlap when there is more than one developer.
 
-**Task status.** The last column records completion, active work, a pending estimate, or a paused estimate such as `Paused · 2–3 w`. Optional tasks keep their `Optional ·` prefix. Implementation chats hand over accepted results and evidence. The dedicated roadmap chat checks `main` and actual starts with the working chats, then records them together in one EN/RU pull request. The [visual roadmap](roadmap-map.md) uses these tables.
+**Task status.** The last column records completion, active work, a pending estimate, or a paused estimate such as `Paused · 2–3 w`. Optional tasks keep their `Optional ·` prefix. Implementers provide accepted results and supporting evidence. The designated roadmap maintainer checks `main` and confirms actual starts with implementers, then records the changes in one EN/RU pull request. The [visual roadmap](roadmap-map.md) uses these tables.
 
 <a id="rebuild-status"></a>
 
@@ -452,7 +452,7 @@ Phase numbers R0–R10 are planning labels, not versions. Historical effort esti
 
 <a id="r5-r6-acceptance"></a>
 
-**Status on 29 November 2026.** R5 is complete in `main`. The accepted R6 scope is complete in [PR #77](https://github.com/ModuleEngine/ModuleEngine/pull/77) (`477945ab`). At that checkpoint no later roadmap task had started, and the map listed R7.2 and R8.2 as available by dependency. The 0.5 technical checkpoint is met within the recorded scope. At that checkpoint the brief, implementation and new UI work were paused pending the owner's separate approval, and V0.5.0 was available as a preparatory audit. The tested audio scenario and both Practice Arena examples are preserved on the [separate 0.5 audio branch at `c199903`](https://github.com/ModuleEngine/ModuleEngine/commit/c19990396a9c5be43309f9d102a992385555d81e).
+**Status on 29 November 2026.** R5 is complete in `main`. The accepted R6 scope is complete in [PR #77](https://github.com/ModuleEngine/ModuleEngine/pull/77) (`477945ab`). At that checkpoint no later roadmap task had started, and the map listed R7.2 and R8.2 as available by dependency. The 0.5 technical checkpoint is met within the recorded scope. At that checkpoint the brief, implementation and new UI work were paused pending the owner's separate approval, and V0.5.0 was available as a preparatory audit. The tested audio scenario and both Practice Arena examples are preserved on the [separate 0.5 audio branch at `c199903`](https://github.com/ModuleEngine/ModuleEngine/commit/820137d1448ac98cca0cb6818525a25c96d161c8).
 
 - **R5.1–R5.2.** Original Khronos materials imported with all core maps, and offscreen Editor and sealed Player captures matched for each saved roughness. At 1080p on the RTX 4080 SUPER, S4 with 256 points measured 1.895 ms p95 in Forward and 0.587 ms in Deferred. Clustered and exhaustive outputs matched. [Materials #78](https://github.com/ModuleEngine/ModuleEngine/pull/78) · [Lighting #80](https://github.com/ModuleEngine/ModuleEngine/pull/80).
 - **R5.3–R5.4.** The controlled S4 repeat met the 2.5 ms shadow budget, with forced-redraw p95 of 0.997 ms in Forward and 0.391 ms in Deferred and pixel parity with cached shadows. IBL passed all four core glTF comparisons on DamagedHelmet and FlightHelmet (1.276–3.648% differing interior pixels, ≤4% per model and path, silhouette IoU 1.000). The FlightHelmet reference uses the core lens fallback with the original asset files. The separate transmission diagnostic measured 5.554–5.555%, above its historical 3% threshold. [Shadows #81](https://github.com/ModuleEngine/ModuleEngine/pull/81) · [IBL #82](https://github.com/ModuleEngine/ModuleEngine/pull/82) · [Comparison method](bench.md#r54-checks).
@@ -495,7 +495,7 @@ The [modular framework plan](modular-framework-plan.md#mf-p7) defines the demons
 
 For V0.7.2, the [versioned Core contracts](https://github.com/ModuleEngine/ModuleEngine/pull/100), [role lookup](https://github.com/ModuleEngine/ModuleEngine/pull/101) and [static Rust pose-provider demonstration](https://github.com/ModuleEngine/ModuleEngine/pull/88) establish the minimum contract and actual registration for the tested examples. The full registration inventory and its game-name exclusion criterion remain open. For V0.7.3, the [HDR post-effect demonstration](https://github.com/ModuleEngine/ModuleEngine/pull/87) verified that a compatible replacement keeps neighbouring links and shared parameters, and an incompatible input is named while the old result survives. These are technical checks for the tested examples. The V0.7.1 handoff and V0.7.4 Deferred route retain their own criteria.
 
-**Relation to the version route.** On 21 November 2026 the owner paused the 0.5 brief and new UI work while R1, R3 and R4 rebuilt the world storage, the editor shell and the editor/game boundary that 0.5 will build on. Those phases and the recorded R6 scope are now accepted. The owner subsequently approved starting 0.5. See the [current position](#current-position). The track does not replace any milestone: R5 is the technical base for [1.3](#real), R6–R7 supply the physics and skeleton that [0.9a](#combat) and the [G2 decisions](#g2-agreement) need, and every phase keeps the G1 and ARPG budgets from [release decisions](#decision) as regression gates. Ray tracing and mesh shaders are optional hardware tiers: G1/G3-style packages must never require them.
+**Relation to the version route.** On 21 November 2026 the 0.5 brief and new UI work paused while R1, R3 and R4 rebuilt the world storage, the editor shell and the editor/game boundary that 0.5 will build on. Those phases and the recorded R6 scope are now accepted. The 0.5 start was subsequently approved. See the [current position](#current-position). The track does not replace any milestone: R5 is the technical base for [1.3](#real), R6–R7 supply the physics and skeleton that [0.9a](#combat) and the [G2 decisions](#g2-agreement) need, and every phase keeps the G1 and ARPG budgets from [release decisions](#decision) as regression gates. Ray tracing and mesh shaders are optional hardware tiers: G1/G3-style packages must never require them.
 
 ### Historical starting point, 0.4.2
 
@@ -541,7 +541,7 @@ Snapshot of `main` at `b6f54c9` before the rebuild. See [current status](current
 
 | # | Task | Acceptance | Effort |
 | --- | --- | --- | --- |
-| R0.1 | Done 21 November 2026: the owner paused the 0.5 brief and new UI work; recorded in [current status](current-status.md) and [decisions](decisions.md). Bug fixes to accepted 0.4.2 remain allowed. | Dated decision in both languages. | Done |
+| R0.1 | Done 21 November 2026: the 0.5 brief and new UI work paused, as recorded in [current status](current-status.md) and [decisions](decisions.md). Bug fixes to accepted 0.4.2 remain allowed. | Dated decision in both languages. | Done |
 | R0.2 | Done 21 November 2026: S3–S5 are reproducible fixtures (S4 on pinned Khronos Sponza) and `scripts/bench.py` writes JSON results to `outputs/bench/<date>/`; see [running benchmarks](bench.md) and the [accepted series](archive/bench-r02-20261121.md) (maximum spread 4.75 %). | Three consecutive runs differ by ≤5 % on mean values. | Done |
 | R0.3 | Added GPU timestamp queries per render-graph pass and CPU spans for tick, extraction, recording and submission. | [Frame timings](bench.md#frame-timings) are available in Editor Game and benchmark JSON. | Done |
 | R0.4 | [Hardware tiers and device evidence](hardware-tiers.md). RTX 4080 SUPER is the development reference. GTX 1660 SUPER 6 GB is the candidate for minimum Windows tier A hardware. | Tier table and full Vulkan dump recorded in `docs/`. Physical qualification is on the [pre-release checklist](hardware-tiers.md#minimum-gpu). | Done |
@@ -573,7 +573,7 @@ Snapshot of `main` at `b6f54c9` before the rebuild. See [current status](current
 +60 %, p95 about +56 %). Both follow from the storage chosen in R1.1/R1.2:
 Bevy rows, JSON columns, the stable-ID index and the rollback copies add
 resident data and per-write bookkeeping that the R0.6 plain maps did not have.
-The product owner accepted this on 23 November 2026 in return for the
+The trade-off was accepted on 23 November 2026 in return for the
 R1.6 change-driven extraction and the transactional tick.
 
 In that snapshot, the combined p99 of 1,200 standalone S3 ECS tick samples
@@ -806,7 +806,7 @@ Each fix starts with a regression test that fails on the current code and runs i
 
 The first useful checkpoint is after R2 + R5: a GPU-driven renderer with PBR and shadows, about 4.5–7 months in (R0, R1, R2 and R5). 0.5 implementation resumes after R1, R3, R4 and R6 are accepted and the owner gives a separate go. R5 and later rendering work can continue in parallel with the version route, and R6–R7 should land before [0.9a](#combat) needs them. Replace these estimates with measured throughput after R0 and again after R2.
 
-**Version route.** Historical estimates, not a delivery schedule. The revised plan items add about 15 weeks of one developer's work for V0.5.0–V0.8.4 (0.5 about 4 w, 0.6 about 3 w, 0.7 about 4 w, 0.8 about 4 w) and about 36 weeks for V0.9a.1–V1.3.x.4 (0.9a 6 w, 0.9b 7 w, 1.0 5.5 w, 1.1 6 w, 1.2 3.5 w, 1.3 4 w, 1.3.x 4 w); these are rough guesses before measured throughput, and the 1.0 and 1.3.x items are mostly human work. Order: V0.5.0 → V0.5.1 → V0.5.2 in parallel with V0.6.1–V0.6.2; V0.5.3 after R6.3; V0.7.1 after R2.5; V0.8 after V0.6; V0.7.4 after R5.2. V0.5.0 was preparatory verification before the owner approved 0.5. Current version-route statuses are recorded in the task tables. V0.6.1–V0.6.2 do not require new UI.
+**Version route.** Historical estimates, not a delivery schedule. The revised plan items add about 15 weeks of one developer's work for V0.5.0–V0.8.4 (0.5 about 4 w, 0.6 about 3 w, 0.7 about 4 w, 0.8 about 4 w) and about 36 weeks for V0.9a.1–V1.3.x.4 (0.9a 6 w, 0.9b 7 w, 1.0 5.5 w, 1.1 6 w, 1.2 3.5 w, 1.3 4 w, 1.3.x 4 w); these are rough guesses before measured throughput, and the 1.0 and 1.3.x items are mostly human work. Order: V0.5.0 → V0.5.1 → V0.5.2 in parallel with V0.6.1–V0.6.2; V0.5.3 after R6.3; V0.7.1 after R2.5; V0.8 after V0.6; V0.7.4 after R5.2. V0.5.0 was preparatory verification before approval of 0.5. Current version-route statuses are recorded in the task tables. V0.6.1–V0.6.2 do not require new UI.
 
 **Stop conditions.** If an R1.1 or R3.1 spike misses its criterion, stop and record the alternative before migrating. If a phase breaks an S1/S2 gate or an authored-data invariant, it returns for correction while the previous path stays active. A modern feature without a consumer or that misses its cost budget is dropped rather than kept as an unused subsystem.
 
@@ -814,9 +814,9 @@ The first useful checkpoint is after R2 + R5: a GPU-driven renderer with PBR and
 
 ## AI-assisted live authoring — build a game by dialogue while it runs
 
-**Status — idea recorded by the owner on 21 November 2026; no implementation has started.** The author types a request in plain language ("add a WASD character", "add a double jump", "make the platforms move"). An AI prepares a change while the game keeps running, the engine applies the ready result, and the author tries it at once and refines it with the next request. "Live" does not mean instant generation: it means the game is not closed while a change is prepared and applied.
+**Status — idea recorded on 21 November 2026. Implementation has not started.** The author types a request in plain language ("add a WASD character", "add a double jump", "make the platforms move"). An AI prepares a change while the game keeps running, the engine applies the ready result, and the author tries it at once and refines it with the next request. "Live" does not mean instant generation: it means the game is not closed while a change is prepared and applied.
 
-Stages AI-A and AI-B are planning labels, not versions. By the owner's decision of 21 November 2026 this work is **not near-term**: no stage starts before [R1](#rebuild-r1), [R4](#rebuild-r4) and [R6](#rebuild-r6) are accepted, and it does not pause or reorder the [rebuild track](#rebuild). Those phases supply what live authoring needs: the change journal and stable-ID index (R1), the editor extension interface (R4) and physics for jump and moving platforms (R6).
+Stages AI-A and AI-B are planning labels, not versions. Under the decision of 21 November 2026 this work is **not near-term**: no stage starts before [R1](#rebuild-r1), [R4](#rebuild-r4) and [R6](#rebuild-r6) are accepted, and it does not pause or reorder the [rebuild track](#rebuild). Those phases supply what live authoring needs: the change journal and stable-ID index (R1), the editor extension interface (R4) and physics for jump and moving platforms (R6).
 
 ### What already exists and what is missing
 
@@ -906,7 +906,7 @@ Basis: [verification](verification.md), [independent review](review.md), [UI rul
 
 ### Preserved G2 decisions of 6 November
 
-The following 27 recorded choices are part of this planning baseline, not requirements obtainable only from a historical audit attachment. The first G2 goal establishes and verifies reusable foundations; the second builds the complete game on that accepted foundation. This does not turn the first vertical slice into acceptance of all foundations still needed by the campaign.
+These 27 decisions define the scope agreed on 6 November 2026. Implementation and acceptance of 0.9a and 0.9b remain planned. The first G2 goal establishes and verifies reusable foundations. The second builds the complete game on that accepted foundation. This does not turn the first vertical slice into acceptance of all foundations still needed by the campaign.
 
 | No. | Agreed decision |
 | --- | --- |
@@ -930,7 +930,7 @@ The following 27 recorded choices are part of this planning baseline, not requir
 | 18 | Both inventory and level-up choice pause the game. |
 | 19 | After exiting, resume at the checkpoint with progress preserved. |
 | 20 | Visual references: Diablo III. |
-| 21 | Use freely available ready-made assets with adaptation and appropriate redistribution rights. |
+| 21 | Adapt freely available models, textures and animations with the appropriate redistribution rights. |
 | 22 | Animation states/transitions have both a visual graph and a text file already in G2. |
 | 23 | Enemy behavior/boss phases have both a behavior graph and a text file already in G2. |
 | 24 | Attacks briefly stop the hero's movement. |
