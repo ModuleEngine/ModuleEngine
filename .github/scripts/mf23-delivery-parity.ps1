@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$Artifacts)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-$baseline = 'b50fd179292f95fd8a15a975d813cd55c9e5e1e8'
+$baseline = '4a9bb4f2b1b6355e6251bbf0822d45f5c031696a'
 $candidate = git rev-parse HEAD
 $checkout = (Get-Location).Path
 $target = 'x86_64-pc-windows-msvc'

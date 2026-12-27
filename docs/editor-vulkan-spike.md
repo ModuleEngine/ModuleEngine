@@ -25,12 +25,12 @@ Production shell migration and Scene and Game image sampling belong to
 
 ## Reproduce
 
-Use a separate Full checkout at the [scored revision](https://github.com/ModuleEngine/ModuleEngine/commit/25cfddf4c3abb545b749985ae2f9e6f65b803e57)
+Use a separate Full checkout at the [scored revision](https://github.com/ModuleEngine/ModuleEngine/commit/5614963bd2de92b75208eb494c5cea05ccb7688b)
 on the reference Windows desktop. The commands below use the feature and
 runner in that checkout. The maintained Editor and Player use the library
 painter. Use the historical checkout's `Cargo.lock` and a Cargo registry with
 the locked dependencies for offline builds. Use the Rust and DXC versions in
-its [toolchain manifest](https://github.com/ModuleEngine/ModuleEngine/blob/25cfddf4c3abb545b749985ae2f9e6f65b803e57/toolchain-manifest.json),
+its [toolchain manifest](https://github.com/ModuleEngine/ModuleEngine/blob/5614963bd2de92b75208eb494c5cea05ccb7688b/toolchain-manifest.json),
 and a target directory owned by the check. Install the pinned DXC under
 the Full package root or set `MODULE_ENGINE_DXC` to its executable.
 
@@ -74,7 +74,7 @@ window cadence. For the timing gate every scored interval must be at
 most `1000/60` ms. The captures must show legible fine text at 1:1 at
 both native scales. The diagnostic pair requires zero validation errors
 through teardown. See the [benchmark gate](bench.md#r24-culling-checks)
-and [historical runner](https://github.com/ModuleEngine/ModuleEngine/blob/25cfddf4c3abb545b749985ae2f9e6f65b803e57/scripts/verify_r31.py).
+and [historical runner](https://github.com/ModuleEngine/ModuleEngine/blob/5614963bd2de92b75208eb494c5cea05ccb7688b/scripts/verify_r31.py).
 
 <a id="r31-results"></a>
 

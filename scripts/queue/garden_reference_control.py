@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import subprocess
 
-REFERENCE = "1abd3d2f79150d76431030c8eed85aa5eaf85830"
+REFERENCE = "681dac23f46c4495176a8287685a7a1dcbf5bb22"
 
 
 def _replace(text, old, new):

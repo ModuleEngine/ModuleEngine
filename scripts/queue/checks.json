@@ -1335,7 +1335,7 @@
     "artifacts": ["comparison.json", "baseline/ModuleEngine.exe", "baseline/gpu_benchmark.exe", "candidate/ModuleEngine.exe", "candidate/gpu_benchmark.exe", "baseline/s4-floor/capture.json", "candidate/s4-floor/capture.json"],
     "steps": [
       ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-vulkan", "--lib", "--", "--test-threads=1"],
-      ["python", "-B", "scripts/queue/mf59_vulkan_ab.py", "3fcfb6349d90ec36a9ccdce083fcd7ce746f7c06", "{artifacts}", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea"]
+      ["python", "-B", "scripts/queue/mf59_vulkan_ab.py", "fbb6f0fdb1ae9c2858e6cc2572749435bdde9134", "{artifacts}", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea"]
     ]
   },
   "mf51-renderer-ab": {
@@ -1346,7 +1346,7 @@
     "artifacts": ["comparison.json", "baseline/stock-plans.json", "candidate/stock-plans.json", "baseline/ModuleEngine.exe", "baseline/gpu_benchmark.exe", "candidate/ModuleEngine.exe", "candidate/gpu_benchmark.exe", "baseline/s4-floor/capture.json", "candidate/s4-floor/capture.json"],
     "steps": [
       ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-vulkan", "--lib", "--", "--test-threads=1"],
-      ["python", "-B", "scripts/queue/mf59_vulkan_ab.py", "e1ba241d3ca72cde460bdfd0933b097e782763d3", "{artifacts}", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "--compare-stock-plans"]
+      ["python", "-B", "scripts/queue/mf59_vulkan_ab.py", "26dd96f7f843c1b89df3939c75ab0f39fd26f8d0", "{artifacts}", "{tools}/../../../../fixtures/sponza/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea", "--compare-stock-plans"]
     ]
   },
   "mf52-pass-roles": {
@@ -1354,7 +1354,7 @@
     "timeout_seconds": 3600,
     "render": "offscreen",
     "artifacts": ["comparison.json", "baseline/bin/gpu_selfcheck.exe", "baseline/bin/image_quality_check.exe", "candidate/bin/gpu_selfcheck.exe", "candidate/bin/image_quality_check.exe"],
-    "steps": [["python", "-B", "scripts/queue/mf52_pass_roles.py", "5ba4a8ec96603188a3e63551c3828cb2b77b7778", "{artifacts}"]]
+    "steps": [["python", "-B", "scripts/queue/mf52_pass_roles.py", "ec3ac7101183033da05117a118f46ac5da935224", "{artifacts}"]]
   },
   "mf53-shader-library": {
     "group": "gpu",
@@ -1362,7 +1362,7 @@
     "render": "offscreen",
     "artifacts": ["comparison.json", "baseline.exe", "candidate.exe", "delivery/binaries.json", "delivery/milestone/milestone.json", "delivery/milestone/player-b-v1/Player.exe", "delivery/milestone/player-evidence/player-frame.png"],
     "steps": [
-      ["python", "-B", "scripts/queue/mf53_shader_library.py", "589fd992a235d4dde5099947ffd4ab65f1c4ead7", "{artifacts}"],
+      ["python", "-B", "scripts/queue/mf53_shader_library.py", "3f046597c2af1184e8255a9f639b6179d4911c8a", "{artifacts}"],
       ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/verify-post-effect.ps1", "-Target", "x86_64-pc-windows-msvc", "-Output", "{artifacts}/delivery"]
     ]
   },
@@ -1372,7 +1372,7 @@
     "render": "offscreen",
     "artifacts": ["comparison.json", "baseline.exe", "candidate.exe", "delivery/binaries.json", "delivery/milestone/milestone.json", "delivery/milestone/player-b-v1/Player.exe", "delivery/milestone/player-evidence/player-frame.png"],
     "steps": [
-      ["python", "-B", "scripts/queue/mf53_shader_library.py", "91f8c2a7d0773fae3b0b14c39b1e55606e0e70de", "{artifacts}", "--derived-variants"],
+      ["python", "-B", "scripts/queue/mf53_shader_library.py", "bbdefe30ce8820add94702af26854138d4dd82f3", "{artifacts}", "--derived-variants"],
       ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/verify-post-effect.ps1", "-Target", "x86_64-pc-windows-msvc", "-Output", "{artifacts}/delivery"]
     ]
   },
@@ -1404,7 +1404,7 @@
     "timeout_seconds": 5400,
     "render": "offscreen",
     "artifacts": ["comparison.json", "old-exe/pass_state_check.exe", "new-exe/pass_state_check.exe", "old/report.json", "new/report.json", "sealed/report.json"],
-    "steps": [["python", "-B", "scripts/queue/mf57_pass_state.py", "4ad03bc5c7f3dc7e7493a30792cf5ef0b26e6685", "{artifacts}"]]
+    "steps": [["python", "-B", "scripts/queue/mf57_pass_state.py", "da88a93fd4e7d642d7c9309b4f46133f60fc1f91", "{artifacts}"]]
   },
   "mf58-lighting-policy": {
     "group": "gpu",
@@ -1412,7 +1412,7 @@
     "render": "offscreen",
     "artifacts": ["comparison.json", "old-exe/lighting_policy_check.exe", "new-exe/lighting_policy_check.exe", "old/report.json", "new/report.json", "sealed-old/report.json", "sealed-new/report.json"],
     "steps": [
-      ["python", "-B", "scripts/queue/mf58_lighting_policy.py", "9973b254837c42d12981bef6273092a82602ce97", "{artifacts}"],
+      ["python", "-B", "scripts/queue/mf58_lighting_policy.py", "d926c80c72c1d08066c3215bdd5d052f3f70d8a9", "{artifacts}"],
       ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--bin", "module-engine-editor", "--", "app::tests::lighting_choices_are_validated_before_editor_save", "--exact", "--nocapture"]
     ]
   },
@@ -1456,13 +1456,13 @@
     "interactive": true,
     "render": "window",
     "snapshot_artifacts": ["outputs/bench"],
-    "steps": [["python", "-B", "scripts/bench.py", "--no-profiling", "--compare", "70bc0eeeb42a94070b9b194044aa6013b27231fd", "--scenes", "S3"]]
+    "steps": [["python", "-B", "scripts/bench.py", "--no-profiling", "--compare", "04fc7ad3bb04b9f0da032e045a97d0986924dca9", "--scenes", "S3"]]
   },
   "mf-typed-columns-cpu": {
     "group": "gpu",
     "timeout_seconds": 3600,
     "artifacts": ["cpu/comparison.json"],
-    "steps": [["python", "-B", "scripts/mf_typed_columns_perf.py", "--baseline", "70bc0eeeb42a94070b9b194044aa6013b27231fd", "--output", "{artifacts}/cpu"]]
+    "steps": [["python", "-B", "scripts/mf_typed_columns_perf.py", "--baseline", "04fc7ad3bb04b9f0da032e045a97d0986924dca9", "--output", "{artifacts}/cpu"]]
   },
   "mf-hot-path": {
     "group": "gpu",
@@ -1490,7 +1490,7 @@
     "timeout_seconds": 6200,
     "render": "offscreen",
     "artifacts": ["ab/comparison.json"],
-    "steps": [["python", "-B", "scripts/mf_arpg_frame_ab.py", "--baseline", "6f111a86f9faf9274f55818e1d8b1094c8276e1e", "--output", "{artifacts}/ab"]]
+    "steps": [["python", "-B", "scripts/mf_arpg_frame_ab.py", "--baseline", "c572aa13e017cacab3fe6b78c05bdd10d1d9394b", "--output", "{artifacts}/ab"]]
   },
   "mf-arpg-frame-s2": {
     "group": "gpu",
@@ -1498,7 +1498,7 @@
     "interactive": true,
     "render": "window",
     "artifacts": ["window/compare.json"],
-    "steps": [["python", "-B", "scripts/mf_arpg_frame_s2.py", "--baseline", "6f111a86f9faf9274f55818e1d8b1094c8276e1e", "--output", "{artifacts}/window"]]
+    "steps": [["python", "-B", "scripts/mf_arpg_frame_s2.py", "--baseline", "c572aa13e017cacab3fe6b78c05bdd10d1d9394b", "--output", "{artifacts}/window"]]
   },
   "script-runtime": {
     "group": "gpu",
@@ -1511,7 +1511,7 @@
     "group": "gpu",
     "timeout_seconds": 5400,
     "artifacts": ["cpu/comparison.json"],
-    "steps": [["python", "-B", "scripts/perf_cpu.py", "--profile", "perf-cpu-custom", "--compare", "c3d2ca8619f883fee5369802db14eeb679358896", "--output", "{artifacts}/cpu"]]
+    "steps": [["python", "-B", "scripts/perf_cpu.py", "--profile", "perf-cpu-custom", "--compare", "430aa773d77e8a011e7b57a4028afed999b1fcbc", "--output", "{artifacts}/cpu"]]
   },
   "perf-cpu": {
     "group": "gpu",
@@ -1543,7 +1543,7 @@
     "group": "gpu",
     "timeout_seconds": 5400,
     "artifacts": ["cpu/comparison.json"],
-    "steps": [["python", "-B", "scripts/perf_cpu.py", "--compare", "70bc0eeeb42a94070b9b194044aa6013b27231fd", "--candidate", "29810cb4815f5789f526a3c6e1caf7f5a8055923", "--instrument-from", "29810cb4815f5789f526a3c6e1caf7f5a8055923", "--output", "{artifacts}/cpu"]]
+    "steps": [["python", "-B", "scripts/perf_cpu.py", "--compare", "04fc7ad3bb04b9f0da032e045a97d0986924dca9", "--candidate", "2b0cefcfdafcbb1f652aab8ebaf919a5b770656d", "--instrument-from", "2b0cefcfdafcbb1f652aab8ebaf919a5b770656d", "--output", "{artifacts}/cpu"]]
   },
   "mf-3b-package-window": {
     "group": "gpu",
@@ -1551,7 +1551,7 @@
     "interactive": true,
     "render": "window",
     "artifacts": ["window/compare.json"],
-    "steps": [["python", "-B", "scripts/mf_arpg_frame_s2.py", "--baseline", "70bc0eeeb42a94070b9b194044aa6013b27231fd", "--candidate", "29810cb4815f5789f526a3c6e1caf7f5a8055923", "--scenes", "S2,S3", "--output", "{artifacts}/window"]]
+    "steps": [["python", "-B", "scripts/mf_arpg_frame_s2.py", "--baseline", "04fc7ad3bb04b9f0da032e045a97d0986924dca9", "--candidate", "2b0cefcfdafcbb1f652aab8ebaf919a5b770656d", "--scenes", "S2,S3", "--output", "{artifacts}/window"]]
   },
   "mf16-system-access": {
     "group": "gpu",
@@ -1559,7 +1559,7 @@
     "artifacts": ["legacy-system.json"],
     "steps": [
       ["cargo", "test", "--offline", "--locked", "-p", "module-engine-core", "-p", "module-engine-arpg", "-p", "module-engine-physics-rapier", "-p", "module-engine-project-puzzle", "-p", "module-engine-project", "--features", "module-engine-core/system-access-checks,module-engine-arpg/system-access-checks,module-engine-physics-rapier/system-access-checks,module-engine-project-puzzle/system-access-checks", "--lib", "--", "--test-threads=1"],
-      ["python", "-B", "scripts/queue/mf16_legacy_source.py", "649d66a83fb0bfc65eb2596d656316cc3fd67999", "{artifacts}"]
+      ["python", "-B", "scripts/queue/mf16_legacy_source.py", "cb28cce5a8aab24b194ba06cfba267e379e20533", "{artifacts}"]
     ]
   },
   "mf16-system-access-window": {
@@ -1568,7 +1568,7 @@
     "interactive": true,
     "render": "window",
     "artifacts": ["window/compare.json"],
-    "steps": [["python", "-B", "scripts/mf_arpg_frame_s2.py", "--baseline", "649d66a83fb0bfc65eb2596d656316cc3fd67999", "--scenes", "S1,S2,S3", "--output", "{artifacts}/window"]]
+    "steps": [["python", "-B", "scripts/mf_arpg_frame_s2.py", "--baseline", "cb28cce5a8aab24b194ba06cfba267e379e20533", "--scenes", "S1,S2,S3", "--output", "{artifacts}/window"]]
   },
   "mf17-jobs-window": {
     "group": "gpu",
@@ -1576,14 +1576,14 @@
     "interactive": true,
     "render": "window",
     "artifacts": ["window/compare.json", "window/window-capacity.json"],
-    "steps": [["python", "-B", "scripts/mf17_jobs_ab.py", "window", "--baseline", "5ba4a8ec96603188a3e63551c3828cb2b77b7778", "--output", "{artifacts}/window"]]
+    "steps": [["python", "-B", "scripts/mf17_jobs_ab.py", "window", "--baseline", "ec3ac7101183033da05117a118f46ac5da935224", "--output", "{artifacts}/window"]]
   },
   "mf17-jobs-replay": {
     "group": "gpu",
     "timeout_seconds": 6600,
     "render": "offscreen",
     "artifacts": ["replay/comparison.json"],
-    "steps": [["python", "-B", "scripts/mf17_jobs_ab.py", "replay", "--baseline", "5ba4a8ec96603188a3e63551c3828cb2b77b7778", "--output", "{artifacts}/replay"]]
+    "steps": [["python", "-B", "scripts/mf17_jobs_ab.py", "replay", "--baseline", "ec3ac7101183033da05117a118f46ac5da935224", "--output", "{artifacts}/replay"]]
   },
   "stabilize-motion-collisions": {
     "group": "gpu",
@@ -1821,7 +1821,7 @@
     "interactive": true,
     "render": "window",
     "artifacts": ["authoring/comparison.json", "authoring/baseline-Editor.exe", "authoring/candidate-Editor.exe"],
-    "steps": [["python", "-B", "scripts/queue/mf67_authoring_ab.py", "707a894b65dd4be91174e85beb28be0d887cf478", "{artifacts}/authoring"]]
+    "steps": [["python", "-B", "scripts/queue/mf67_authoring_ab.py", "031d5da8e16f12c423cfb072fc1b460499df9fb2", "{artifacts}/authoring"]]
   },
   "mf72-player-ab": {
     "group": "gpu",
@@ -1858,7 +1858,7 @@
     "interactive": true,
     "render": "window",
     "artifacts": ["player-report/summary.json"],
-    "steps": [["python", "-B", "scripts/queue/player_report_provenance.py", "{artifacts}/player-report", "{tools}/../../../.."]]
+    "steps": [["python", "-B", "scripts/queue/player_report_provenance.py", "{artifacts}/player-report"]]
   },
   "player-help-after": {
     "group": "gpu",

@@ -2,7 +2,7 @@
 
 [English](../../../evidence/mf-3b.4/README.md) | [Русский](README.md) | [Документация](../../README.md)
 
-Pueue №161 измерил принятую [базу](https://github.com/ModuleEngine/ModuleEngine/commit/6f111a86f9faf9274f55818e1d8b1094c8276e1e) до изменений исполнения.
+Pueue №161 измерил принятую [базу](https://github.com/ModuleEngine/ModuleEngine/commit/c572aa13e017cacab3fe6b78c05bdd10d1d9394b) до изменений исполнения.
 Release Editor на Windows запускал анимированную Two Arenas вне окна
 в 960 × 540 через Vulkan на RTX 4080 SUPER. В обеих нагрузках в сцене
 20 живых врагов Fox и выполняется один фиксированный тик при 60 Гц

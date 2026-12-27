@@ -13,7 +13,7 @@ import sys
 
 from mf72_player_ab import digest, read, require, run, write, verified_manifest, stats
 
-BASE = "27d8137e5e6b07682e333211aab6f5e3f659e0ef"
+BASE = "d6fe183c3320b8d78d9cf2d6d726286add72fd69"
 TARGET = "x86_64-pc-windows-msvc"
 
 
@@ -109,35 +109,24 @@ def authored_game(project):
 def main():
     output = Path(sys.argv[1]).resolve()
     output.mkdir(parents=True, exist_ok=True)
-    checkout = Path.cwd()
-    queue_root = Path(sys.argv[2]).resolve()
     build_root = Path(os.environ["MODULE_ENGINE_QUEUE_WORK"]) / "pr11"
     candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     records = {}
     for side, commit in (("base", BASE), ("candidate", candidate)):
         folder = output / side
         folder.mkdir()
-        legacy = queue_root / "results/620/artifacts/player-report/base"
-        reuse = legacy if side == "base" and (legacy / "Editor.exe").exists() else None
-        source = reuse / "source" if reuse else folder / "source"
-        if reuse:
-            require(subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True).strip() == BASE, "Reused baseline source differs")
-            require(not subprocess.check_output(["git", "-C", source, "status", "--porcelain"], text=True).strip(), "Reused baseline source modified")
-            require(digest(reuse / "Editor.exe") == "425a1313820911f738c10e991db5226cd3679c5dd8a5428f4a61eb4dcd99cf2f", "Reused baseline EXE differs")
-        else:
-            subprocess.run(["git", "worktree", "add", "--detach", str(source), commit], check=True)
+        # Build both sides from their pinned checkouts. Archived binaries belong to the old history.
+        source = folder / "source"
+        subprocess.run(["git", "worktree", "add", "--detach", str(source), commit], check=True)
+        actual = subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True).strip()
+        require(actual == commit, f"Wrong {side} checkout")
         target = build_root / side
         temp = folder / "temp"
         temp.mkdir()
         env = dict(os.environ, CARGO_TARGET_DIR=str(target), MODULE_ENGINE_RESOURCE_ROOT=str(source), TEMP=str(temp), TMP=str(temp))
         editor = folder / "Editor.exe"
-        if reuse:
-            shutil.copy2(reuse / "Editor.exe", editor)
-            shutil.copy2(reuse / "build.log", folder / "build.log")
-            write(folder / "reused-build.json", {"original": str(reuse), "commit": BASE, "sha256": digest(editor)})
-        else:
-            run(["cargo", "build", "--offline", "--locked", "--release", "--target", TARGET, "-p", "module-engine-editor"], source, env, folder / "build.log", 3000)
-            shutil.copy2(target / TARGET / "release/module-engine-editor.exe", editor)
+        run(["cargo", "build", "--offline", "--locked", "--release", "--target", TARGET, "-p", "module-engine-editor"], source, env, folder / "build.log", 3000)
+        shutil.copy2(target / TARGET / "release/module-engine-editor.exe", editor)
         fixtures = folder / "fixtures"
         fixtures.mkdir()
         stock = fixtures / "stock/project.json"
@@ -188,19 +177,14 @@ def main():
         for case in ("stock", "fifty", "stats20", "unrelated"):
             project = fixtures / case / "project.json"
             package = folder / "packages" / case
-            retained_stock = queue_root / "results/626/artifacts/player-report/base/packages/stock"
-            if side == "base" and case == "stock" and retained_stock.exists():
-                verified_manifest(retained_stock)
-                require(digest(retained_stock / "Player.exe") == "7a0b72977d0e4fe159120a847462252fceeafc5ba3eea5d109686d10205923fc", "Retained baseline Player differs")
-                sealed_game = read(retained_stock / "project.json")["game"]
-                sealed_game.pop("scene_assets", None)
-                require(sealed_game == authored_game(project), "Retained baseline authored game differs")
-                require(read(retained_stock / "project.json")["custom_sources"] == read(project)["custom_sources"], "Retained baseline Custom differs")
-                shutil.copytree(retained_stock, package)
-                write(folder / "reused-stock.json", {"original": str(retained_stock), "player_sha256": digest(package / "Player.exe")})
-            else:
-                run([editor, "--export-game", project, package], source, export_env, folder / f"{case}-export.log", 1800)
+            run([editor, "--export-game", project, package], source, export_env, folder / f"{case}-export.log", 1800)
             seal = verified_manifest(package)
+            if case == "stock":
+                exported = read(package / "project.json")
+                sealed_game = exported["game"].copy()
+                sealed_game.pop("scene_assets", None)
+                require(sealed_game == authored_game(project), "Exported stock game differs")
+                require(exported["custom_sources"] == read(project)["custom_sources"], "Exported stock Custom differs")
             measured = folder / "runs" / case
             measured.mkdir(parents=True)
             play_env = dict(env, MODULE_ENGINE_GUI_VSYNC="off", MODULE_ENGINE_BENCHMARK_ARM="automatic", MODULE_ENGINE_BENCHMARK_FRAMES="120", MODULE_ENGINE_BENCHMARK_PROFILING="off", MODULE_ENGINE_DXC=str(folder / "absent/dxc.exe"))

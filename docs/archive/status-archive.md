@@ -119,9 +119,9 @@ The Core ECS tick in S3 averaged 0.756 ms for the upcoming R1.1 spike.
 See the [baseline report](bench-r06-20261122.md) for per-run mean, p95 and
 memory, the comparison with R0.2, and the raw evidence location.
 
-**21 November 2026 — engine rebuild track started; 0.5 paused.** The owner made the
-[engine rebuild track](../product-roadmap.md#rebuild) the current priority and paused the
-0.5 brief and new UI work until its phases R1, R3 and R4 are accepted.
+**21 November 2026 — engine rebuild started, 0.5 paused.** The
+[engine rebuild track](../product-roadmap.md#rebuild) became the priority. The
+0.5 brief and new UI work paused pending acceptance of R1, R3 and R4.
 R0.2 is done: the [native benchmarks S1–S5](../bench.md) run from the source checkout,
 and the [accepted series](bench-r02-20261121.md) of three runs differs by at most 4.75 %.
 R0.3 adds [frame timings](../bench.md#frame-timings) in Game and benchmark JSON.
@@ -135,9 +135,9 @@ validation errors, including producer retirement.
 See the
 [dated decision](../decisions.md#engine-rebuild-20261121).
 
-**17 November 2026 — 0.4.2 accepted and closed by the owner.** The owner checked
-the delivery and asked to close the milestone, having previously personally
-confirmed that the jitter had disappeared. This completes manual product
+**17 November 2026 — 0.4.2 accepted and closed.** Manual review of the
+delivery followed an earlier check that confirmed the disappearance of
+jitter. This completed manual product
 acceptance. The next planned milestone is [0.5: composition and dependencies](../product-roadmap.md#compose);
 implementation has not started and will be separate work after its brief is defined.
 
@@ -207,9 +207,9 @@ The [0.4.1 engineering report](release-041-verification.md) now records the
 implemented rendering explanations/controls, matched FXAA/off frames, native
 Full/Team workflows and actual relocated Players, including export from Team.
 The [owner checks](../product-roadmap-checks.md) define how to exercise each delivery.
-The owner now reports that 0.4.1 settings work and are clear, following the earlier
-quick discovery of Project Settings and comment on excessive permanent explanatory
-text. This is an owner observation; full independent human acceptance
+A manual check found the 0.4.1 settings functional and clear. In an earlier
+check, Project Settings was easy to find, but too much explanatory text stayed
+on screen. These observations have limited scope. Full independent human acceptance
 remains open, not an unqualified release acceptance or new game-performance
 certification. The [compact settings and player-menu follow-up](release-041-menu-verification.md)
 now provides sections, help on request, concise statuses, a stable-ID Custom menu
@@ -235,10 +235,10 @@ checks and native captures are scoped follow-up evidence, not a new storage,
 hardware-DPI or game-performance certification.
 
 
-On 13 November the user accepted the [engine composition and editor direction](../engine-composition-direction.md):
+On 13 November the project adopted the [engine composition and editor direction](../engine-composition-direction.md):
 clarify technical engine/gameplay ownership first, make the Engine overview the
 main entry point, retain an additional architecture map and focused subsystem
-graphs, and make Engine/Project identity explicit. The user then narrowed the
+graphs, and make Engine/Project identity explicit. A subsequent decision narrowed the
 scope to **one configurable ModuleEngine with multiple game projects**.
 Independent Engine management, switching and shared-version update workflows
 are deferred, not prerequisites for UI work. The agreement itself did not
@@ -269,7 +269,7 @@ foreground input and hardware Linux remain unverified; this is not new G1/ARPG
 explicit boundaries. Stage 3 has its separate report above; stages 4–6 are not started; overlapping stage-4 work reuses
 this evidence when that stage is reconciled.
 
-On 14 November the user's queued UI requests were consolidated into an
+On 14 November the proposed UI improvements were consolidated into an
 [editor design with primary-source research](../editor-ui-design.md), a
 [technical geometry/icon/input baseline](../editor-ui-spec.md) and
 [design/review skills](../editor-ui-skills.md). The design includes named layouts,
@@ -312,7 +312,7 @@ retains its historical independent acceptance.
 
 The common audio module's 75% feed slowdown was reproduced and corrected with a
 40 ms bounded queue; native source-clock and owner-lifecycle checks pass, and
-the user confirmed normal sound. Actual Editor authoring, Apply/Undo/Redo,
+a manual listening check confirmed normal sound. Actual Editor authoring, Apply/Undo/Redo,
 Save/reopen and authored/Play separation pass. Current Player warning/recovery
 and the demanding movement/Undo/onscreen UI/sound route pass. Normal presentation
 uses GPU-only transport with no measured render/service errors. This is fixed-PC
