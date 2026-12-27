@@ -1399,6 +1399,13 @@ impl Actor {
         self.playing && self.fault.is_none() && self.host.uncapped_presentation()
     }
 
+    // The save dialog owns the window until cancellation. Keep the viewport
+    // for resuming, but do not allocate a new game frame behind the dialog.
+    fn render_viewport(&self) -> Option<[usize; 2]> {
+        self.size
+            .filter(|_| self.save_close_request.is_none() && self.host.has_renderer())
+    }
+
     fn presentation_wait(&self) -> Option<Duration> {
         if self.host.has_pending_presentation() {
             Some(if self.uncapped() {
@@ -1406,7 +1413,7 @@ impl Actor {
             } else {
                 GPU_COMPLETION_POLL_INTERVAL
             })
-        } else if self.size.is_some() && self.host.has_renderer() {
+        } else if self.render_viewport().is_some() {
             self.next_render
                 .map(|deadline| deadline.saturating_duration_since(Instant::now()))
         } else {
@@ -1415,10 +1422,10 @@ impl Actor {
     }
 
     fn render_if_due(&mut self) -> bool {
-        if !self.host.has_renderer() || self.host.has_pending_presentation() {
+        if self.host.has_pending_presentation() {
             return false;
         }
-        let Some([width, height]) = self.size else {
+        let Some([width, height]) = self.render_viewport() else {
             return false;
         };
         let revision = self.host.presentation_revision();
@@ -1868,6 +1875,30 @@ mod tests {
                 .save_close_request,
             Some(8)
         );
+    }
+
+    #[test]
+    fn save_close_suppresses_game_draws_until_cancel_even_after_resize() {
+        let (host, draws, _temp) = crate::game_host::presentation_tests::gpu_settings_host();
+        let mut actor = actor_with_host(host);
+        assert!(actor.render_if_due());
+        let last = actor.frame.as_ref().unwrap().clone();
+
+        actor.command(WorkerCommand::BeginSaveClose { request: 1 });
+        actor.command(WorkerCommand::SetViewport {
+            width: 320,
+            height: 200,
+        });
+        assert!(!actor.render_if_due());
+        assert_eq!(actor.presentation_wait(), None);
+        assert_eq!(draws.lock().unwrap().attempts, 1);
+        assert!(Arc::ptr_eq(actor.frame.as_ref().unwrap(), &last));
+
+        actor.command(WorkerCommand::CancelSaveClose);
+        assert!(!actor.playing);
+        assert!(actor.render_if_due());
+        assert_eq!(draws.lock().unwrap().attempts, 2);
+        assert_eq!(actor.rendered_size, Some([320, 200]));
     }
 
     #[test]

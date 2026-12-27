@@ -62,6 +62,9 @@ queue drains, and offers Retry, Return to game, or explicit exit without confirm
 progress. There is no automatic timeout or implicit discard. Emergency exit can
 lose unconfirmed progress; an already running publication can still complete.
 The background writer retains ownership until its accepted work finishes.
+While the close dialog is active, GameWorker keeps polling save completions
+and stops submitting new game frames. Returning to the game restores rendering
+at the current viewport size and preserves the previous play or pause state.
 
 The close handler tries an unaccepted snapshot once only when every affected
 slot explicitly signals `retry_on_close` after a capacity refusal. A failed
