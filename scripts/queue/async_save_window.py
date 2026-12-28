@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import time
 
+from async_save_metrics import launching_window
 from first_slots import USER, windows
 from mf72_player_ab import require, write
 
@@ -157,6 +158,13 @@ def exit_unix_ns(child):
     return (windows_ticks - 116444736000000000) * 100 if windows_ticks else None
 
 
+def benchmark_windows(pid):
+    title = c.create_unicode_buffer(256)
+    return [handle for handle in windows(pid)
+            if USER.GetWindowTextW(handle, title, len(title))
+            and title.value == "ModuleEngine / Native Player benchmark"]
+
+
 def monitor(session, argv, env, folder, record):
     """Fail closed on input, a foreign surface, a long sampling gap or timeout."""
     USER.GetForegroundWindow.restype = w.HWND
@@ -196,18 +204,11 @@ def monitor(session, argv, env, folder, record):
                     else:
                         record["exit_missed"] += 1
                 elif hwnd is None:
-                    matches = []
-                    for handle in windows(child.pid):
-                        title = c.create_unicode_buffer(256)
-                        if USER.GetWindowTextW(handle, title, len(title)) and title.value == "ModuleEngine / Native Player benchmark":
-                            matches.append(handle)
-                    require(len(matches) <= 1, "Ambiguous benchmark window")
-                    if matches and visible_client(USER, matches[0], child.pid):
-                        hwnd = matches[0]
+                    candidate = launching_window(session.hwnd, USER.GetForegroundWindow,
+                                                 lambda: benchmark_windows(child.pid))
+                    if candidate and visible_client(USER, candidate, child.pid):
+                        hwnd = candidate
                         record["hwnd"] = int(hwnd)
-                    else:
-                        require(USER.GetForegroundWindow() in (session.hwnd, None, 0, *matches),
-                                "Unexpected foreground during launch")
                 elif child.poll() is None:
                     if not visible_client(USER, hwnd, child.pid):
                         require(report.is_file() or child.poll() is not None, "Foreground or visibility lost")

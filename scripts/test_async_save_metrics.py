@@ -13,6 +13,18 @@ spec.loader.exec_module(metrics)
 
 
 class SaveSeries(unittest.TestCase):
+    def test_player_appearing_during_enumeration_needs_fresh_ownership(self):
+        def launch(handles, scans):
+            return metrics.launching_window(1, iter(handles).__next__, iter(scans).__next__)
+
+        self.assertIsNone(launch([1, 1], [[]]))
+        self.assertEqual(launch([1, 2], [[], [2]]), 2)
+        self.assertEqual(launch([2, 2], [[2]]), 2)
+        for handles, scans in (([3, 1], [[2]]), ([1, 3], [[], [2]]), ([1, 2], [[], []]),
+                               ([1, 2], [[2], [2, 4]]), ([2, 2], [[2, 4]])):
+            with self.assertRaisesRegex(ValueError, "foreground|Ambiguous"):
+                launch(handles, scans)
+
     def test_service_polls_distinguish_the_final_drain_and_missing_ticks(self):
         ticks = [dict(tick=i, epoch=1, cumulative_calls=2*i, cumulative_ms=i/4)
                  for i in range(1, 302)]

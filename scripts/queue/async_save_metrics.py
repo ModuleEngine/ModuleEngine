@@ -26,6 +26,22 @@ def require(value, message):
         raise ValueError(message)
 
 
+def launching_window(waiting, foreground, find):
+    """Compare each foreground sample against a fresh enumeration, never a stale list."""
+    initial = foreground()
+    matches = find()
+    require(len(matches) <= 1, "Ambiguous benchmark window")
+    require(initial in (waiting, None, 0, *matches), "Unexpected foreground before enumeration")
+    latest = foreground()
+    if latest != initial:
+        # A new Player can become visible during EnumWindows. Keep both
+        # checks, including a second PID and title check after that handoff.
+        matches = find()
+        require(len(matches) <= 1, "Ambiguous benchmark window after handoff")
+        require(latest in (waiting, None, 0, *matches), "Unexpected foreground after handoff")
+    return matches[0] if matches else None
+
+
 def recording():
     segments = [{"ticks": 60}]
     for i, _ in enumerate(TICKS):

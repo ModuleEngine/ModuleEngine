@@ -291,6 +291,7 @@ struct Mailbox {
     next_ticket: u64,
     closed: bool,
     failed: bool,
+    write_blocked: bool,
     writes: u64,
     resets: u64,
     recovery: Option<PathBuf>,
@@ -350,6 +351,7 @@ impl BackgroundPersistence {
         // The old worker retains the OS lease until its last write completes.
         service.retired = Arc::new(AtomicBool::new(false));
         service.background_access = true;
+        let write_blocked = service.write_blocked;
         Self {
             desired_attempt: 0,
             current_invalid: false,
@@ -375,6 +377,7 @@ impl BackgroundPersistence {
                     next_ticket: 1,
                     closed: false,
                     failed: false,
+                    write_blocked,
                     writes: 0,
                     resets: 0,
                     recovery: None,
@@ -826,6 +829,9 @@ impl BackgroundPersistence {
         // path conversion and trace expansion must not delay publication.
         let writes = mailbox.writes;
         let resets = mailbox.resets;
+        // A stopped queue may need Retry. Only the slot owner can report
+        // read-only recovery mode to the game's presentation.
+        let write_blocked = mailbox.write_blocked;
         let queued = mailbox.queue.len();
         let running = mailbox.running;
         let recovery = mailbox.recovery.clone();
@@ -867,7 +873,7 @@ impl BackgroundPersistence {
             "published_revision": self.published_revision,
             "snapshot_bytes": self.desired.as_ref().map_or(0, Operation::snapshot_bytes),
             "unsaved_age_ms": unsaved_age_ms,
-            "write_blocked": self.last_error.is_some(),
+            "write_blocked": write_blocked,
             "last_error": self.last_error,
             "error_kind": self.error_kind,
             "recovery_file": recovery.as_ref().map(|path| path.to_string_lossy().into_owned())
@@ -924,6 +930,7 @@ fn fail_terminated_worker(writer: &PersistenceService, shared: &Shared) {
         });
     }
     mailbox.accepted_snapshots = 0;
+    mailbox.write_blocked = writer.write_blocked;
     mailbox.writes = writer.writes;
     mailbox.resets = writer.resets;
     mailbox.recovery = writer.recovery_file.clone();
@@ -982,6 +989,7 @@ fn worker(writer: &mut PersistenceService, shared: &Shared) {
         mailbox.running = None;
         mailbox.running_revision = None;
         mailbox.accepted_snapshots -= request.operation.snapshots();
+        mailbox.write_blocked = writer.write_blocked;
         mailbox.writes = writer.writes;
         mailbox.resets = writer.resets;
         mailbox.recovery = writer.recovery_file.clone();
@@ -1371,6 +1379,37 @@ mod tests {
         assert_eq!(service.diagnostics()["writes"], json!(1));
     }
     #[test]
+    fn background_reports_read_only_until_confirmed_recovery() {
+        let _serial = serial();
+        let root = super::super::tests::root("async-read-only");
+        let mut config = super::super::tests::config("async-fixture");
+        config.reset_event = Some("fixture.reset".into());
+        config.invalid_save = InvalidSavePolicy::ReadOnly;
+        let open = || {
+            PersistenceService::new(&root, config.clone(), Arc::new(AtomicBool::new(false)))
+                .unwrap()
+        };
+        let path = open().path.clone();
+        fs::write(&path, b"broken").unwrap();
+        let mut service = BackgroundPersistence::new(open());
+        assert_eq!(service.diagnostics()["write_blocked"], true);
+        service
+            .consume(&[
+                GameEvent::new("fixture.reset", json!({"confirm":true})),
+                save(json!({"fresh":1})),
+            ])
+            .unwrap();
+        drain(&mut service);
+        let status = service.diagnostics();
+        assert_eq!(status["write_blocked"], false);
+        assert!(status["last_error"].is_null());
+        assert_eq!(
+            fs::read(status["recovery_file"].as_str().unwrap()).unwrap(),
+            b"broken"
+        );
+        assert_eq!(published(&root), json!({"fresh":1}));
+    }
+    #[test]
     fn reset_and_save_are_ordered_with_recovery_and_same_version_one_bytes() {
         let _serial = serial();
         let (root, mut service) = fixture("async-reset");
@@ -1665,6 +1704,7 @@ mod tests {
             assert_eq!(service.observed_ticket, 1);
             assert_eq!(service.has_unsaved_effects(), fail);
             assert_eq!(service.last_error.is_some(), fail);
+            assert_eq!(service.diagnostics()["write_blocked"], false);
             if fail {
                 assert_eq!(service.published_ticket, None);
                 service.retry_pending().unwrap();
