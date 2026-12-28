@@ -6,21 +6,21 @@
 
 ## Scope and order
 
-On 13 November 2026 the user requested this plan to be saved and authorized
-**stage 1, tasks 1.1–1.5 only**. The subsequent request authorizes **stage 2,
+The plan recorded on 13 November 2026 initially covered
+**stage 1, tasks 1.1–1.5 only**. The next approved scope was **stage 2,
 tasks 2.1–2.5**. One configurable ModuleEngine serves multiple
 game projects. The [accepted direction](engine-composition-direction.md) defines
 engine/game responsibility, the overview-first route and deferred multi-engine work.
 
 Stages 1 and 2 are complete within their recorded verification/review scopes.
-On 14 November the user requested implementation planning for the new UI.
-The new [stage 2A](#stage-2a) precedes rendering work; on 15 November the user
-authorized its implementation, now tracked in the [rollout record](archive/editor-ui-rollout.md).
+Planning for the new UI began on 14 November.
+The new [stage 2A](#stage-2a) precedes rendering work. Implementation was
+approved on 15 November and is tracked in the [rollout record](archive/editor-ui-rollout.md).
 Existing stage numbers and anchors 1–6 remain unchanged. Execution order is
 **1 → 2 → 2A → 3 → remaining stage-4 checks → 5 → 6**. The first complete
 rendering route remains **Engine → understand composition → Rendering →
 FXAA/off → apply → save/reopen**, now using the new UI foundation.
-The subsequent 0.4.1 request authorizes stage 3, tasks 3.1–3.6; its
+The 0.4.1 scope subsequently covered stage 3, tasks 3.1–3.6. Its
 [implementation and scoped engineering evidence](archive/release-041-verification.md)
 are recorded separately, with human usability still unverified. Stages 4–6
 remain planned work. Preserve authored data,
@@ -34,7 +34,7 @@ are a proposed baseline, and unresolved product choices remain marked open.
 The follow-up [complete UI catalogue](editor-ui-catalog.md) supplies a traced
 inventory and per-surface requirements, states and layouts. Previously open
 layout/window/address choices now have concrete proposed defaults for review;
-the earlier queued notes remain the historical user agreement. This does not
+the earlier queued notes remain the original agreement. This does not
 authorize implementing stages 3–6 or change existing runtime acceptance.
 
 <a id="stage-1"></a>
@@ -84,8 +84,8 @@ source-bound conclusion. This does not start the rendering-control work of stage
 
 ## 2A. Implement the new native editor UI
 
-**Status: implementation delivered; bounded verification passed.** The user
-requested stage 2A on 15 November. The [rollout record](archive/editor-ui-rollout.md)
+**Status — implementation delivered and bounded verification passed.** Stage 2A
+was approved on 15 November. The [rollout record](archive/editor-ui-rollout.md)
 contains actual Windows/WSLg checks, matching delivery and independent review;
 physical DPI/foreground/native-picker limits remain explicit. Stage 2's Overview
 remains the behavioral baseline. This does not reopen capability work or start
@@ -113,7 +113,7 @@ stage; an unsupported picker must remain visibly unsupported.
 
 | Task | Result | Verification / dependency |
 | --- | --- | --- |
-| 2A.1 — scope and baseline | Build a coverage matrix from the existing 72 catalogue entries: current tool, actual command/owner/rights, proposed/deferred status, implementation task and evidence. Record the current Editor artifact, representative layouts, graph/Scene/Playing workloads and source availability. Do not count menus, native picker purposes or shared specimens as 72 new windows. | Use isolated projects and unchanged-content performance baselines. Validate complete Full fixtures and required-source inventories before tests; stale manifests must not be bypassed. No reset of the user's project/layouts. |
+| 2A.1 — scope and baseline | Build a coverage matrix from the existing 72 catalogue entries: current tool, actual command/owner/rights, proposed/deferred status, implementation task and evidence. Record the current Editor artifact, representative layouts, graph/Scene/Playing workloads and source availability. Do not count menus, native picker purposes or shared specimens as 72 new windows. | Use isolated projects and unchanged-content performance baselines. Validate complete Full fixtures and required-source inventories before tests; stale manifests must not be bypassed. Preserve existing projects and layouts. |
 | 2A.2 — common visual primitives | Implement role-based spacing/type/surfaces, vector icons, fields, sections, selection/focus, disabled/busy states, semantic names, shortcut/reason help and overflow from the tokens. Separate readonly facts, editable values, drafts and origin. | Check actual controls at narrow widths and real DPI; no text shrinking, colour-only state or repeated card outlines. A library of controls must not initialize absent runtime services. Depends on 2A.1. |
 | 2A.3 — shared commands and focus | Route toolbar/menu/shortcut equivalents to the same existing commands. Keep one persistent session controller in the main shell, separate Save and actual state-dependent Play/Pause/Stop/Restart. Remove Game and legacy Start/Pause duplicates; retain the distinct legacy Reset. Centralize input ownership before graph/overlay changes. | Verify same targets, availability and errors from each entry point; text/popups/modals/area borders take priority. No new independent preview clock, duplicated workers or synchronous simulation/GPU waits. Depends on 2A.1–2.2. |
 | 2A.4 — Inspector draft safety | Repair the [known draft-cache lifecycle](editor-ui-hierarchy.md): bind drafts to document/scene/object/component and compatible schema/source, preserve other pending drafts after component Apply and preserve them across ordinary selection. Resolve project replacement, deletion or incompatible schema explicitly; unavailable Apply cannot be offered as a working choice. | Edit Actor and Health, apply one, select another object and return; other authored values and pending drafts survive. Check Apply/Discard/Cancel, Undo/Redo, Save/reopen and project isolation. No-op keeps prefab inheritance, exact null/unknown payloads and stable IDs. Existing guards alone are not evidence of this fix. Depends on 2A.1–2.3. |
@@ -174,7 +174,7 @@ in 2A.18 does not replace those intermediate checks.
 
 ### Follow-up — separate scenes, then Hierarchy (15 November 2026)
 
-The user's selected order is source storage first, then navigation. The contract
+The agreed order is source storage first, then navigation. The contract
 and bounded verification are in [scene files](scene-files.md): Core hydrated
 scenes/names, versioned ProjectTools source IO, Editor/File/Assets history and
 Full/Team/Player projection. Hierarchy follows with full-width collapsible rows,
@@ -206,7 +206,7 @@ Do not implement old stage 4 twice. Its stable task IDs remain traceable:
 
 These mappings do not mark stage 4 complete today. After 2A, and when stage 4 is
 reached, reconcile source/artifact-bound evidence and finish only uncovered
-criteria. The queued notes below retain historical user requests; latest
+criteria. The queued notes below retain the original requirements. The latest
 catalogue/spec defaults and this stage govern the implementation proposal.
 
 <a id="stage-3"></a>
@@ -254,9 +254,9 @@ Team schedule. One game must not inherit another game's unsaved state.
 
 ### Queued UI improvement: named workspace tabs — 14 November 2026
 
-The user requested a Blender-style top strip of named workspaces/layouts and
-explicitly deferred implementation while collecting UI improvements.
-Record this as an addition to stage 4; the current UI is unchanged.
+The proposal adds a Blender-style top strip of named workspaces or layouts.
+Implementation was deferred while the list of UI improvements was being compiled.
+This addition to stage 4 leaves the current UI unchanged.
 
 - Show the available named layouts as tabs across the top, following the reference below.
 - Treat Engine and Project as initial workspace presets; allow adding a custom
@@ -270,7 +270,7 @@ The exact new-layout flow (blank layout, duplicate or preset selection) and any
 rename/reorder/delete controls have not been agreed yet. They are not added to
 the implementation scope by this note.
 
-![User-provided Blender workspace-tab reference](media/blender-workspace-tabs-reference.png)
+![Blender workspace-tab reference](media/blender-workspace-tabs-reference.png)
 
 Future acceptance: add a named layout with **+**, arrange its windows, switch
 between it and the presets, and restore the saved layouts without changing
@@ -301,7 +301,7 @@ Whether the primary command moves the original area or creates an additional
 view, and the exact return/close behavior, remain decisions for implementation;
 do not silently equate detaching with Blender's duplication.
 
-![User-marked current area controls and intended border interaction](media/editor-area-controls-reference.png)
+![Annotated area controls and intended border interaction](media/editor-area-controls-reference.png)
 
 Future acceptance: border-menu targeting, both split directions, neighboring-area
 closure/joining, cancellation and saved layouts; external-window editing/focus,
@@ -312,7 +312,7 @@ No native-window support or changed header controls are implemented by this note
 
 ### Queued UI improvement: graph mouse controls — 14 November 2026
 
-Record the user's final correction: panning uses **MMB or RMB dragging**, not
+The final panning gesture is **MMB or RMB dragging**, without
 LMB. The earlier suggestion to allow only MMB was superseded. Keep ordinary
 LMB node selection/dragging separate from moving the graph view.
 
@@ -351,9 +351,9 @@ These are planned bindings; the current implementation is unchanged.
 
 ### Queued UI improvement: readable Assets browser — 14 November 2026
 
-Use Unity's Project browser as a visual/navigation reference. The user highlighted
-two concrete shortcomings in the current Assets window: the path cannot be
-selected as a text address, and folders look like plain labels rather than folders.
+Use Unity's Project browser as a visual and navigation reference. The current
+Assets browser has two problems. The path cannot be selected as a text address,
+and folder entries look like plain labels.
 Implementation remains deferred while collecting UI improvements.
 
 - Retain clickable breadcrumb segments, and provide the same location as a
@@ -368,11 +368,11 @@ Implementation remains deferred while collecting UI improvements.
 
 The [official Unity Project window reference](https://docs.unity3d.com/6000.0/Documentation/Manual/ProjectView.html)
 documents its folder tree and type-specific icons. Selectable/copyable address
-text is the user's requested behavior; no particular Unity shortcut is assumed.
+text is a design requirement. No particular Unity shortcut is assumed.
 The text/breadcrumb switching gesture, relative/absolute address format and
 manual path entry have not yet been specified.
 
-![User-provided current Assets window reference](media/assets-browser-readability-reference.png)
+![Current Assets window reference](media/assets-browser-readability-reference.png)
 
 Future acceptance: identify folders at a glance, navigate using breadcrumbs,
 select/copy the same current location as text and switch folders without losing
@@ -382,9 +382,9 @@ selection/reference integrity or changing files just by browsing.
 
 ### Queued UI improvement: Scene overlays and standard icons — 14 November 2026
 
-The user requested tools distributed at viewport edges or in floating groups,
-and recognizable icons with hover help for standard tools/controls, including
-Play, Stop and Save. Record these requirements without changing the editor.
+The proposed layout places tools at viewport edges or in floating groups
+and uses recognizable icons with hover help for standard controls, including
+Play, Stop and Save. Implementation remains deferred.
 
 - Scene: edge transform tools and compact overlay groups for coordinate space,
   snapping and framing, with responsive overflow and no input leaking into the

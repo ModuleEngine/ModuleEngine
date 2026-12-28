@@ -6,8 +6,8 @@
 
 ## Status and authority
 
-Design baseline dated **14 November 2026**. This document records the user's
-requests, a source audit and primary-source research. It proposes a coherent
+Design baseline dated **14 November 2026**. This document records interface
+requirements, a source audit and primary-source research. It proposes a coherent
 interface; it **does not implement it**. The [technical specification](editor-ui-spec.md)
 and [tokens](editor-ui-tokens.json) describe proposed measurements, not the
 currently shipped editor. The [clarity plan](editor-clarity-plan.md) remains the
@@ -86,7 +86,7 @@ just because a panel was opened.
 
 ## Current problems and design responses
 
-These observations concern current source and the user's screenshots, not a new
+These observations concern current source and reference screenshots, not a new
 runtime acceptance run. Relevant sources are listed in the technical spec.
 
 | Observed interface | Why it is confusing | Proposed response |
@@ -124,10 +124,10 @@ comparisons, not usability tests or copied pixel measurements.
 | --- | --- | --- |
 | [Blender 4.3 Workspaces](https://docs.blender.org/manual/en/4.3/interface/window_system/workspaces.html): top tabs represent task-oriented area layouts; a + control adds a workspace. | Named tabs and a visible add action make layout switching understandable. | Blender can save workspace data in its document; ModuleEngine retains personal editor layout storage and its own project guards. |
 | [Blender 4.3 Areas](https://docs.blender.org/manual/en/4.3/interface/window_system/areas.html): border context actions manage splitting/joining; “Duplicate Area into New Window” creates another window in the same instance. | Put layout operations at borders and support a real secondary OS window. | Blender duplication is not detaching/moving the original area. ModuleEngine's exact move/duplicate policy remains open. |
-| [Unity 6.0 Project window](https://docs.unity.com/en-us/engine/6000.0/manual/unity-editor/editor-windows-views-reference/project-view): folder hierarchy and type-specific asset icons support browsing. | Folder pictograms, tree structure and consistent Tiles/List identities. | Selectable address text is the user's requirement; this source does not establish its exact gesture. |
+| [Unity 6.0 Project window](https://docs.unity.com/en-us/engine/6000.0/manual/unity-editor/editor-windows-views-reference/project-view): folder hierarchy and type-specific asset icons support browsing. | Folder pictograms, tree structure and consistent Tiles/List identities. | Selectable address text is a design requirement. This source does not establish its exact gesture. |
 | [Unity 6.0 Overlays](https://docs.unity.com/en-us/engine/6000.0/manual/working-with-scenes/scenes-manage-gameobjects/overlays): Scene tools live in configurable panels/toolbars with contextual information. | Group Scene tools close to the viewport and avoid one large settings row. | Arbitrary draggable overlay customization is not required by the initial baseline. |
 | [Unreal 5.6 Viewport Toolbar](https://dev.epicgames.com/documentation/en-us/unreal-engine/viewport-toolbar?application_version=5.6): grouped transform/snap/camera controls and overflow for smaller viewports. | Stable tool locations, grouped settings and explicit overflow. | Unreal documents a toolbar above the viewport. Our floating/edge arrangement is a design choice, not an identical copy. |
-| [Unreal Blueprint Graph Editor](https://dev.epicgames.com/documentation/unreal-engine/graph-editor-for-the-blueprints-visual-scripting-editor-in-unreal-engine): RMB drag pans, wheel zooms and a click opens a context menu. [Node placement](https://dev.epicgames.com/documentation/unreal-engine/placing-nodes-in-unreal-engine?lang=en-US) uses contextual search. | A familiar graph input pattern and catalogue filtered by the current scope. | Keep the user's final MMB-or-RMB panning and Alt+LMB **wire** deletion; do not import Unreal's Alt-click-pin semantics. |
+| [Unreal Blueprint Graph Editor](https://dev.epicgames.com/documentation/unreal-engine/graph-editor-for-the-blueprints-visual-scripting-editor-in-unreal-engine): RMB drag pans, wheel zooms and a click opens a context menu. [Node placement](https://dev.epicgames.com/documentation/unreal-engine/placing-nodes-in-unreal-engine?lang=en-US) uses contextual search. | A familiar graph input pattern and catalogue filtered by the current scope. | Keep the agreed MMB-or-RMB panning and Alt+LMB **wire** deletion; do not import Unreal's Alt-click-pin semantics. |
 
 These patterns support a consistent hypothesis: stable layout, context-specific
 tools and progressive disclosure should reduce the current ambiguity. They do
@@ -161,7 +161,7 @@ never select an object or begin a gizmo drag underneath. Narrow views move
 secondary options into a labelled overflow menu. Preserve G/R/S/F and existing
 single-object, world/local, snap, Escape and one-gesture/one-Undo semantics.
 
-**Graphs.** Keep the user's final bindings: MMB/RMB drag pans; RMB click on the
+**Graphs.** Keep the agreed bindings. MMB/RMB drag pans; RMB click on the
 background searches/adds nodes; RMB click on a node opens its available actions;
 plain wheel zooms at the pointer; Alt+LMB on a wire deletes it. Mixed node/wire
 selection plus Delete is one document operation, including incident wires and
@@ -212,7 +212,7 @@ it cannot establish persistence, permissions, performance or working commands.
 ## Proposed decisions and implementation approval
 
 The catalogue now makes the following choices concrete for design review.
-They are proposed behavior, not a claim of user approval or implementation:
+They describe proposed behavior. Product approval and implementation are separate steps.
 
 | Decision | Recommendation and consequence |
 | --- | --- |

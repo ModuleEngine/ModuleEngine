@@ -20,7 +20,7 @@ Exact JSON, null, unknown payloads, stable IDs, authored/Play separation, Full/T
 
 ## Consolidated proposed choices
 
-These are concrete choices for design review, not a claim that the user accepted a new implementation:
+These options are under design review. Implementation approval is still pending.
 
 - D08: + clones the current layout after naming; available presets are alternatives. D09/D10 affect custom layouts; D12 explicitly resets the selected arrangement.
 - S02: move an area, do not duplicate it; Close returns it to the main window, not closing the project.

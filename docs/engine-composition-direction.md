@@ -8,8 +8,8 @@
 
 ## Agreement and status — 13 November 2026
 
-The user accepted this direction after reviewing the difficulty of understanding
-the editor and its graphs. First clarify engine/game responsibility; use that
+The accepted direction addresses difficulties with the editor and its graphs.
+First clarify the responsibilities of the engine and the game. Use that
 boundary to make the engine-author workflow understandable. The first route is
 **understand the engine's composition → choose a module → configure it**.
 
@@ -21,8 +21,8 @@ deferred; they are not prerequisites for the next UI work.
 
 This records product and architecture direction. It does not implement a new
 editor, independent Engine document, package selector or universal scheduler.
-The conversation's interactive screen is a design proposal, not a screenshot of
-implemented UI or a complete specification. Existing runtime, permissions and
+The interactive mockup illustrates the proposed design. It does not document
+the implemented UI or provide a complete specification. Existing runtime, permissions and
 source-bound acceptance remain governed by their current contracts.
 
 The long-term proof remains [5–10 different finished games](portfolio-roadmap.md).

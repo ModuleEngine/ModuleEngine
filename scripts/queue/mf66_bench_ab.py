@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from bench import SCENES, entry, run_compare, write_json
 from mf_arpg_frame_s2 import mute_test_binary
 
-BASELINE = "562181afecc471d63f506096976244e2987d9ac8"
+BASELINE = "847f8850e4a532041bdadfc45bde7842d27ea0f0"
 CONTROLS = {
     "R52-lighting": "lighting-report.json",
     "R53-shadows": "shadows-report.json",

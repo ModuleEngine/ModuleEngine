@@ -154,7 +154,7 @@ Domain and synthetic egui tests cover source behavior. Actual normal Windows
 Full/Team/selected Player checks verify all ten levels, saved continuation/Undo,
 recovery, selected resources and relocation. Real Editor input covers painting,
 Apply/Undo/Redo, Save/reopen and Play/Stop; standalone input verifies controls,
-menus, persisted settings and recovery. The user confirmed normal sound after
+menus, persisted settings and recovery. A manual listening check confirmed normal sound after
 the common audio feeding fix. Computer Use is actual OS input injection, not a
 physical human keyboard or input-to-display latency test.
 
