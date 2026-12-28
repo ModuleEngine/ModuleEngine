@@ -718,6 +718,7 @@ struct Player {
     save_close_frame: bool,
     next_save_close: u64,
     save_close_permitted: bool,
+    save_notice_right: bool,
     benchmark_ready_to_finish: bool,
     save_close_retry_sent: bool,
     background_saves: bool,
@@ -807,6 +808,7 @@ impl Player {
             save_close_frame: false,
             next_save_close: 0,
             save_close_permitted: false,
+            save_notice_right: false,
             benchmark_ready_to_finish: false,
             save_close_retry_sent: false,
             background_saves,
@@ -976,7 +978,15 @@ impl Player {
                     }
                     ui.label("Unconfirmed progress may be lost. An in-flight publication can still finish during exit.");
                 });
-        } else if background && save_notice(ctx, pending, unsaved, error.as_deref()) {
+        } else if background
+            && save_notice(
+                ctx,
+                pending,
+                unsaved,
+                error.as_deref(),
+                &mut self.save_notice_right,
+            )
+        {
             self.pending_commands.push_back(WorkerCommand::RetrySaves);
         }
         if self.save_close.is_some() {
@@ -3240,41 +3250,61 @@ mod timing_tests {
 #[cfg(all(test, feature = "arpg"))]
 pub use module_engine_arpg::ui::{draw_hud, read_input, screen_point, telegraph_shape};
 
-fn save_notice(ctx: &egui::Context, pending: bool, unsaved: bool, error: Option<&str>) -> bool {
+fn save_notice(
+    ctx: &egui::Context,
+    pending: bool,
+    unsaved: bool,
+    error: Option<&str>,
+    right: &mut bool,
+) -> bool {
     let detailed = error.is_some() || (unsaved && !pending);
     // Area remembers its last size. A failed publication must never inherit
     // the narrow width of the earlier Saved badge, even after a resize.
-    let area = egui::Area::new(egui::Id::new(("save publication status", detailed)));
-    let area = if detailed {
-        // Leave the status and shortcut strips clear. The game owns the HUD,
-        // so the user can move the notice away from game-specific controls.
-        let screen = ctx.content_rect();
-        let inset = (screen.height() * 0.15).min(108.);
-        area.pivot(egui::Align2::LEFT_CENTER)
-            .default_pos(screen.left_center() + Vec2::new(12., -0.1 * screen.height()))
-            .default_size(Vec2::new(316., 120.))
-            .constrain_to(screen.shrink2(Vec2::new(0., inset)))
+    // Keep the game-specific status and control strips clear. The side
+    // belongs to this Player session, never to the authored HUD or save.
+    let screen = ctx.content_rect();
+    let inset = (screen.height() * 0.15).min(108.);
+    let (anchor, x) = if *right {
+        (egui::Align2::RIGHT_CENTER, -12.)
     } else {
-        area.anchor(egui::Align2::LEFT_TOP, Vec2::splat(12.))
-            .interactable(false)
+        (egui::Align2::LEFT_CENTER, 12.)
     };
-    area.order(egui::Order::Foreground)
+    egui::Area::new(egui::Id::new(("save publication status", detailed)))
+        .order(egui::Order::Foreground)
+        .anchor(anchor, Vec2::new(x, -0.1 * screen.height()))
+        .constrain_to(screen.shrink2(Vec2::new(0., inset)))
+        .interactable(detailed)
         .show(ctx, |ui| {
             let frame = egui::Frame::popup(ui.style());
-            let width = ctx.content_rect().width() - 24. - frame.total_margin().sum().x;
+            let width = screen.width() - 24. - frame.total_margin().sum().x;
             frame
                 .show(ui, |ui| {
-                    if detailed {
-                        ui.set_width(width.clamp(0., 300.));
+                    if !detailed {
+                        // The previous frame may have measured a narrower label.
+                        ui.add(
+                            egui::Label::new(if pending { "Saving…" } else { "Saved" }).extend(),
+                        );
+                        return false;
                     }
+                    ui.set_width(width.clamp(0., 300.));
                     ui.label(if pending {
                         "Saving…"
-                    } else if detailed {
-                        "Progress not saved"
                     } else {
-                        "Saved"
+                        "Progress not saved"
                     });
-                    let retry = unsaved && !pending && ui.button("Retry save").clicked();
+                    let retry = ui
+                        .horizontal_wrapped(|ui| {
+                            let retry = unsaved && !pending && ui.button("Retry save").clicked();
+                            if width > 300.
+                                && ui
+                                    .button(if *right { "Move left" } else { "Move right" })
+                                    .clicked()
+                            {
+                                *right = !*right;
+                            }
+                            retry
+                        })
+                        .inner;
                     if let Some(error) = error {
                         egui::ScrollArea::vertical()
                             .max_height((ctx.content_rect().height() - 120.).clamp(40., 120.))
@@ -3315,11 +3345,14 @@ mod save_close_tests {
     fn retry_is_readable_after_a_compact_saved_badge_and_resize() {
         let ctx = egui::Context::default();
         let error = "Cannot publish persistence save: Access is denied (os error 5); previous save preserved";
-        for (width, height, failed) in [
-            (1280., 720., false),
-            (1280., 720., true),
-            (300., 360., true),
-            (640., 360., true),
+        let mut right = false;
+        for (width, height, failed, pending) in [
+            (1280., 720., false, false),
+            (1280., 720., true, false),
+            (300., 360., true, false),
+            (640., 360., true, false),
+            (640., 360., false, true),
+            (640., 360., false, false),
         ] {
             let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height));
             // Let the area finish its sizing pass and observe the settled frame.
@@ -3332,20 +3365,21 @@ mod save_close_tests {
                     |ui| {
                         assert!(!save_notice(
                             ui.ctx(),
-                            false,
+                            pending,
                             failed,
-                            failed.then_some(error)
+                            failed.then_some(error),
+                            &mut right
                         ));
                     },
                 );
                 if frame == 2 {
-                    if failed {
-                        let id = egui::Id::new(("save publication status", true));
-                        let panel = egui::AreaState::load(&ctx, id).unwrap().rect();
-                        assert!(panel.top() >= height * 0.12 && panel.bottom() <= height * 0.88);
-                    }
+                    let id = egui::Id::new(("save publication status", failed));
+                    let panel = egui::AreaState::load(&ctx, id).unwrap().rect();
+                    assert!(panel.top() >= height * 0.12 && panel.bottom() <= height * 0.88);
                     for text in if failed {
                         &["Progress not saved", "Retry save"][..]
+                    } else if pending {
+                        &["Saving…"][..]
                     } else {
                         &["Saved"][..]
                     } {
@@ -3358,6 +3392,59 @@ mod save_close_tests {
                     }
                 }
                 output.drop_without_applying_deltas();
+            }
+        }
+    }
+
+    #[test]
+    fn moving_the_notice_never_requests_a_retry() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
+        let mut right = false;
+        let mut draw = |events, label: &str| {
+            let mut retry = false;
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    retry |= save_notice(ui.ctx(), false, true, Some("Access denied"), &mut right);
+                },
+            );
+            let center = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            });
+            output.drop_without_applying_deltas();
+            (center, retry)
+        };
+        for (label, on_right, expect_retry) in [
+            ("Move right", false, false),
+            ("Move left", true, false),
+            ("Retry save", false, true),
+        ] {
+            for _ in 0..2 {
+                assert!(!draw(vec![], label).1);
+            }
+            let (pos, retry) = draw(vec![], label);
+            assert!(!retry);
+            let pos = pos.expect("visible control");
+            assert_eq!(pos.x > screen.center().x, on_right);
+            for pressed in [true, false] {
+                let events = vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ];
+                assert_eq!(draw(events, label).1, !pressed && expect_retry);
             }
         }
     }

@@ -56,8 +56,10 @@ earlier in-flight snapshot. `Saved` requires confirmation of the current revisio
 not merely acceptance into the queue. Completion polling also runs while paused
 and with a minimized viewport. Write errors remain visible with an explicit retry.
 The failure notice has its own width, separate from the compact `Saved` badge.
-It opens away from the top and bottom edges and can be dragged away from
-game controls. `Retry save` stays above scrollable error details. A failed file replacement
+The notice and the single-line status stay clear of the top and bottom edges.
+When there is room, `Move right` or `Move left` switches sides for this session
+without retrying or changing the profile. `Retry save` stays above the scrollable
+error details. A failed file replacement
 leaves the previous save intact. The game receives `write_blocked` only when
 the slot owner requires recovery. A failed write can require an explicit retry
 while the profile is still valid.
