@@ -54,6 +54,26 @@ class FixedSdkTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "inventory"):
                 sdk.verify(root, pin)
 
+    def test_consumer_accepts_an_equivalent_parent_but_rejects_another_sdk(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            template = root / "template"
+            template.mkdir()
+            (template / "Cargo.toml").write_text("[workspace]\n")
+            sdk.write(template / "template-package.json", {
+                "schema_version": 1, "origin_profile": "full", "files": sdk.inventory(template),
+            })
+            self.package(root / "sdk")
+            other = root / "other"
+            other.mkdir()
+            self.package(other / "sdk")
+            project = other / ".." / "game"
+            with self.assertRaisesRegex(ValueError, "sibling"):
+                sdk.create(other / "sdk", project, "fixture", template)
+            self.assertFalse((root / "game").exists())
+            pin = sdk.create(root / "sdk", project, "fixture", template)
+            self.assertEqual(sdk.verify_consumer(root / "game"), pin)
+
     def test_project_update_is_explicit_and_independent(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)

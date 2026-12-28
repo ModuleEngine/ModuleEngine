@@ -149,8 +149,10 @@ def export_template(source, destination):
 def create(sdk, project, project_id, template):
     sdk = sdk.resolve(strict=True)
     pin = verify(sdk)
-    project = project.absolute()
-    if project.exists() or not project_id or project_id.strip() != project_id:
+    # Canonicalize both existing directories (including short Windows paths).
+    # The final component must remain a new directory, never a followed link.
+    project = project.parent.resolve(strict=True) / project.name
+    if project.exists() or project.is_symlink() or not project_id or project_id.strip() != project_id:
         raise ValueError("Consumer needs a new directory and nonempty project ID")
     # The location is explicit and relocatable; no engine-workspace discovery.
     if sdk != project.parent / "sdk":
