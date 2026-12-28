@@ -58,6 +58,12 @@ def main(output):
     Path(env["TEMP"]).mkdir()
     target = scratch / "target"
     env["CARGO_TARGET_DIR"] = str(target)
+    # Do not inherit a different cross-target from the daemon or user shell.
+    # Windows is the shared MSVC stand. Other platforms use their ordinary host
+    # target and therefore the normal target/release product directory.
+    env.pop("CARGO_BUILD_TARGET", None)
+    target_args = ["--target", "x86_64-pc-windows-msvc"] if os.name == "nt" else []
+    products = target / "x86_64-pc-windows-msvc/release" if os.name == "nt" else target / "release"
     consumers = []
     template = scratch / "counter-template"
     sdk.export_template(ROOT, template)
@@ -71,8 +77,8 @@ def main(output):
         sdk.create(parent / "sdk", project, f"sample.counter.{side}", template)
         sdk.verify_consumer(project)
         # First resolution only adds the new consumer to its seeded lock.
-        run(["cargo", "build", "--offline", "--release"], project, env, output / f"{side}-build.log")
-        run(["cargo", "test", "--offline", "--locked", "--release", "--", "--test-threads=1"], project, env, output / f"{side}-tests.log")
+        run(["cargo", "build", "--offline", "--release", *target_args], project, env, output / f"{side}-build.log")
+        run(["cargo", "test", "--offline", "--locked", "--release", *target_args, "--", "--test-threads=1"], project, env, output / f"{side}-tests.log")
         if "3 passed; 0 failed" not in (output / f"{side}-tests.log").read_text(encoding="utf-8"):
             raise ValueError("External consumer tests were not all executed")
         sdk.verify_consumer(project)
@@ -80,7 +86,7 @@ def main(output):
         product.mkdir()
         filename = "sample-counter-game.exe" if os.name == "nt" else "sample-counter-game"
         exe = product / filename
-        shutil.copy2(target / "release" / filename, exe)
+        shutil.copy2(products / filename, exe)
         run([exe, "--seal", product / "content"], output, env, output / f"{side}-seal.log")
         # Hide this project's SDK and source during runtime. CWD is an unrelated
         # empty directory; executable-relative content is the only launch input.
@@ -134,12 +140,12 @@ def main(output):
     sdk.verify_consumer(a)
     source = a / "src/counter.rs"
     source.write_text(source.read_text(encoding="utf-8").replace('VERSION: &str = "1.0.0"', 'VERSION: &str = "1.1.0"'), encoding="utf-8")
-    run(["cargo", "build", "--offline", "--locked", "--release"], a, env, output / "A-updated-build.log")
-    run(["cargo", "test", "--offline", "--locked", "--release", "--", "--test-threads=1"], a, env, output / "A-updated-tests.log", diagnostic="3 passed; 0 failed")
+    run(["cargo", "build", "--offline", "--locked", "--release", *target_args], a, env, output / "A-updated-build.log")
+    run(["cargo", "test", "--offline", "--locked", "--release", *target_args, "--", "--test-threads=1"], a, env, output / "A-updated-tests.log", diagnostic="3 passed; 0 failed")
     updated = output / "A-updated"
     updated.mkdir()
     updated_exe = updated / filename
-    shutil.copy2(target / "release" / filename, updated_exe)
+    shutil.copy2(products / filename, updated_exe)
     run([updated_exe, "--seal", updated / "content"], output, env, output / "A-updated-seal.log")
     (scratch / "A-hidden").rename(scratch / "A-updated-hidden")
     run([updated_exe], scratch / "cwd-A", runtime_env, output / "A-updated-run.log")
