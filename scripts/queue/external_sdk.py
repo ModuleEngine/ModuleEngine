@@ -19,13 +19,17 @@ def run(args, cwd, env, log, expected_code=0, diagnostic=None):
         sdk.verify_consumer(Path(cwd))
         if Path(cwd).resolve().is_relative_to(ROOT):
             raise ValueError("Standalone Cargo consumer is inside the engine checkout")
-    with log.open("wb") as output:
+    # The game's replay is a single JSON document. Shutdown diagnostics go to
+    # stderr even on a clean exit, and are retained separately for inspection.
+    errors = log.with_suffix(".stderr.log")
+    with log.open("wb") as output, errors.open("wb") as diagnostics:
         result = subprocess.run([str(a) for a in args], cwd=cwd, env=env, stdout=output,
-                                stderr=subprocess.STDOUT, timeout=3600)
+                                stderr=diagnostics, timeout=3600)
     if result.returncode != expected_code:
-        raise ValueError(f"Unexpected result {result.returncode}: {log}")
-    if diagnostic and diagnostic not in log.read_text(encoding="utf-8", errors="replace"):
-        raise ValueError(f"Expected diagnostic {diagnostic!r} missing: {log}")
+        raise ValueError(f"Unexpected result {result.returncode}: {log}, {errors}")
+    evidence = errors if expected_code else log
+    if diagnostic and diagnostic not in evidence.read_text(encoding="utf-8", errors="replace"):
+        raise ValueError(f"Expected diagnostic {diagnostic!r} missing: {evidence}")
     return result.returncode
 
 
@@ -51,9 +55,10 @@ def reject(exe, root, env, output, name, mutate, diagnostic):
         for file in ("project.json", "application.json"):
             manifest["files"][file] = sdk.digest(content / file)
         sdk.write(content / "player.json", manifest)
-        run([exe], root, env, output / f"reject-{name}.log", expected_code=1, diagnostic=diagnostic)
-        rejected = (output / f"reject-{name}.log").read_text(encoding="utf-8")
-        if consumer not in rejected or '"host_started":true' in rejected:
+        log = output / f"reject-{name}.log"
+        run([exe], root, env, log, expected_code=1, diagnostic=diagnostic)
+        rejected = log.with_suffix(".stderr.log").read_text(encoding="utf-8")
+        if consumer not in rejected or log.read_bytes().strip():
             raise ValueError("Rejection did not identify its consumer before Host startup")
     finally:
         for name, data in original.items():

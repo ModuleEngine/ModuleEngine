@@ -1,6 +1,9 @@
 """Small source-only checks for independent SDK pins and immutable inventories."""
 import importlib.util
+import json
+import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -8,9 +11,26 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location("external_sdk", Path(__file__).with_name("external_sdk.py"))
 sdk = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sdk)
+runner_spec = importlib.util.spec_from_file_location(
+    "external_sdk_queue", Path(__file__).parent / "queue" / "external_sdk.py"
+)
+runner = importlib.util.module_from_spec(runner_spec)
+runner_spec.loader.exec_module(runner)
 
 
 class FixedSdkTests(unittest.TestCase):
+    def test_native_diagnostics_do_not_corrupt_replay_or_rejection(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            log = root / "replay.log"
+            program = "import sys; print('{}'); print('GPU retirement', file=sys.stderr)"
+            runner.run([sys.executable, "-I", "-c", program], root, os.environ, log)
+            self.assertEqual(json.loads(log.read_text(encoding="utf8")), {})
+            self.assertIn("GPU retirement", (root / "replay.stderr.log").read_text())
+            error = "import sys; sys.exit('sample.counter.A: incompatible schema')"
+            runner.run([sys.executable, "-I", "-c", error], root, os.environ,
+                       root / "rejected.log", expected_code=1, diagnostic="incompatible schema")
+
     def package(self, root):
         root.mkdir()
         (root / "Cargo.lock").write_text("fixed dependencies\n")

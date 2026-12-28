@@ -121,9 +121,10 @@ The route then explicitly upgrades A to a valid reissue of the same SDK source
 and external module version 1.1.0 with a doubled counter increment, rebuilds and
 launches A, checks counter 240 after 120 simulation ticks, compares all B source,
 lock and delivery bytes and launches B again. The reissue changes package
-revision, not the engine API; compatibility with newer engine code is a separate
-check. Five source-only Python tests cover immutable inventories, unsafe paths,
-Full/Team boundaries, independent pins and a valid explicit repin. The final
+revision while the engine API stays fixed. Compatibility with newer engine code
+requires a separate check. The Python tests cover immutable inventories, unsafe
+paths, Full/Team boundaries, independent pins, explicit upgrades and separation
+of the JSON result on stdout from native diagnostics on stderr. The final
 summary and `inventories.json` contain SHA-256 inventories of every file in A,
 B, the changed-data variant `A-data` and the updated game `A-updated`.
 
