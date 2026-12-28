@@ -1053,8 +1053,9 @@ impl GameHost {
     }
 
     /// Runtime opt-in; authored requests and preference storage stay unchanged.
-    pub fn enable_async_saves(&mut self) -> Result<(), String> {
-        self.services.enable_background_writes()
+    pub fn with_async_saves(mut self) -> Result<Self, String> {
+        self.services = std::mem::take(&mut self.services).with_background_writes()?;
+        Ok(self)
     }
 
     pub fn background_saves_enabled(&self) -> bool {

@@ -43,8 +43,17 @@ struct SaveTiming {
     attempt: u64,
     #[serde(skip)]
     accepted_at: Option<Instant>,
-    bytes_hex: Option<Arc<str>>,
+    #[serde(rename = "bytes_hex", serialize_with = "serialize_trace_bytes")]
+    captured: Option<Arc<[u8]>>,
     bytes_complete: bool,
+}
+// Keep one bounded copy independent of the writer's snapshot lease. Formatting
+// belongs to explicit report queries, outside submission and the mailbox lock.
+fn serialize_trace_bytes<S: serde::Serializer>(
+    bytes: &Option<Arc<[u8]>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    bytes.as_deref().map(hex).serialize(serializer)
 }
 fn elapsed_ms(started: Option<Instant>) -> f64 {
     started.map_or(0., |started| started.elapsed().as_secs_f64() * 1000.)
@@ -58,7 +67,7 @@ fn capture_trace_bytes(trace: &mut SaveTiming, bytes: &[u8], capture: bool) {
     trace.snapshot_bytes = bytes.len();
     trace.snapshot_count = trace.snapshot_count.max(1);
     if capture && bytes.len() <= 128 * 1024 {
-        trace.bytes_hex = Some(hex(bytes).into());
+        trace.captured = Some(Arc::from(bytes));
         trace.bytes_complete = true;
     }
 }
@@ -886,6 +895,30 @@ fn publish_atomic_observed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn captured_bytes_are_frozen_until_report_and_bounded_at_capture() {
+        let mut trace = SaveTiming::default();
+        let mut input = vec![0, 0x1a, 0xff];
+        capture_trace_bytes(&mut trace, &input, true);
+        input.fill(0);
+        assert_eq!(trace.captured.as_deref(), Some(&[0, 0x1a, 0xff][..]));
+        let frozen = trace.clone();
+        drop(trace);
+        let report = json!(frozen);
+        assert_eq!(report["bytes_hex"], "001aff");
+        assert_eq!(report["bytes_complete"], true);
+        assert!(report.get("captured").is_none());
+        for (size, enabled) in [(128 * 1024, false), (128 * 1024 + 1, true)] {
+            let mut row = SaveTiming::default();
+            capture_trace_bytes(&mut row, &vec![0xff; size], enabled);
+            assert!(row.captured.is_none());
+            assert_eq!(row.snapshot_bytes, size);
+            assert!(!row.bytes_complete);
+            assert!(json!(row)["bytes_hex"].is_null());
+        }
+    }
+
     pub(super) fn root(label: &str) -> PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         Path::new(env!("CARGO_MANIFEST_DIR"))

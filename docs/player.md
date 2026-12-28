@@ -94,6 +94,10 @@ It shares immutable receipt history and committed poll rows across unchanged
 frames. A direct service query and the final report include full receipts for
 their own snapshot. Building the report does not sample a newer slot state.
 The background writer lock is released before formatting diagnostics as JSON.
+The first eight eligible observations can each retain up to 128 KiB of exact
+snapshot bytes. The background path copies them before locking the queue for
+submission. Only a full diagnostic query or report formats them as `bytes_hex`.
+An omitted payload has `bytes_complete=false` and `bytes_hex=null`.
 
 In this same opt-in mode, `worker_service_polls` reports cumulative wall time
 and call count for `poll_services`, including idle checks and completion collection
@@ -119,6 +123,27 @@ For minimum-tick replay, `benchmark_exit` records when the completion condition
 is first met and the monotonic interval to the start of report generation. This
 includes waiting for the save acknowledgement in background mode. The Player
 cannot report its own process exit in that file.
+
+### Interpreting the First Seed save comparison
+
+The `async-save-series` route uses `first-seed-balanced-v1`. One unscored
+pilot pair precedes ten rounds. Each round runs five adjacent pairs on fresh
+profiles with the same sealed Player. These compare synchronous saves with
+themselves, synchronous with background saves, tracing off with tracing on in
+each mode, and the two modes with tracing on. Each comparison occupies each
+position once in each direction. The recorded order covers all 102 launches.
+An incomplete or mislabelled sequence cannot supply a comparison.
+
+The report separates game performance, repeatability and tracing costs. For
+each pair type, [Bench](bench.md) compares ten values per side for p50, p95 and
+p99 of all steps, save steps, other steps and intervals between new frame
+submissions. It records the difference of medians and median paired difference
+in milliseconds. With eight saves per process, both upper save percentiles
+select the same maximum. Both rows count toward the 60 required decisions and
+provide a single observation of the tail per process. Missing, worse,
+inconclusive or borderline results block timing acceptance in any category.
+A complete run never grants automatic acceptance. Earlier series retain their
+own protocol and verdict.
 
 <a id="запуск"></a>
 

@@ -463,6 +463,26 @@ impl BackgroundPersistence {
                 }
             }
         }
+        let mut trace = self.tracing.then(|| {
+            let mut row = SaveTiming {
+                mode: "background",
+                session: self.session,
+                revision: operation.revision,
+                serialize_ms: if retry {
+                    0.
+                } else {
+                    operation.serialize_ms.unwrap_or(0.)
+                },
+                retry,
+                attempt: self.desired_attempt + 1,
+                snapshot_count: operation.snapshots(),
+                ..SaveTiming::default()
+            };
+            if let Some(snapshot) = operation.last_snapshot() {
+                capture_trace_bytes(&mut row, &snapshot.bytes, self.trace_count < 8);
+            }
+            row
+        });
         let ticket = {
             let mut mailbox = self.lock();
             if mailbox.closed {
@@ -485,25 +505,8 @@ impl BackgroundPersistence {
             if retry {
                 mailbox.failed = false;
             }
-            let mut trace = self.tracing.then(|| SaveTiming {
-                mode: "background",
-                session: self.session,
-                ticket,
-                revision: operation.revision,
-                serialize_ms: if retry {
-                    0.
-                } else {
-                    operation.serialize_ms.unwrap_or(0.)
-                },
-                retry,
-                attempt: self.desired_attempt + 1,
-                ..SaveTiming::default()
-            });
             if let Some(trace) = &mut trace {
-                trace.snapshot_count = operation.snapshots();
-                if let Some(snapshot) = operation.last_snapshot() {
-                    capture_trace_bytes(trace, &snapshot.bytes, self.trace_count < 8);
-                }
+                trace.ticket = ticket;
                 trace.submit_ms = elapsed_ms(started);
                 trace.accepted_at = Some(Instant::now());
             }

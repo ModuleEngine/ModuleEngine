@@ -1,4 +1,5 @@
 """Offline negative controls for save comparisons, also discovered on Linux."""
+from collections import Counter
 import hashlib
 import importlib.util
 import json
@@ -35,8 +36,8 @@ class SaveSeries(unittest.TestCase):
                      for i, tick in enumerate(metrics.TICKS)}
             runs[label] = dict(saves=saves, phases=[dict(serialize_ms=.1, accepted_to_publication_ms=12)]*8)
         pairs = metrics.event_pairs(runs, lambda *args: {})
-        self.assertEqual(pairs[61]["ab"]["step_ms"]["paired_change_ms"], [-1]*5)
-        self.assertEqual(pairs[91]["ab"]["step_ms"]["paired_change_ms"], [1]*5)
+        self.assertEqual(pairs[61]["ab"]["step_ms"]["paired_change_ms"], [-1]*10)
+        self.assertEqual(pairs[91]["ab"]["step_ms"]["paired_change_ms"], [1]*10)
         self.assertTrue(pairs[61]["ab"]["step_ms"]["outside_control"])
         self.assertFalse(pairs[91]["ab"]["step_ms"]["outside_control"])
 
@@ -52,10 +53,69 @@ class SaveSeries(unittest.TestCase):
             clock += segment["ticks"]
         self.assertEqual(tuple(ticks), metrics.TICKS)
         plan = list(metrics.orders())
-        self.assertEqual(len(plan), 52)
+        self.assertEqual(len(plan), 102)
         self.assertEqual(len({row[0] for row in plan}), len(plan))
-        self.assertEqual([row[1] for row in plan if row[0].startswith("ab-")],
-                         [False, True, True, False, False, True, True, False, False, True])
+        self.assertEqual(plan[:2], [("pilot-0-left", False, True), ("pilot-0-right", True, True)])
+        groups = {"aa", "ab", "traced", "observe-a", "observe-b"}
+        positions, neighbours = Counter(), Counter()
+        for i in range(10):
+            slots = []
+            for j in range(5):
+                offset = 2 + 10*i + 2*j
+                first, second = plan[offset:offset+2]
+                group, index, side = first[0].rsplit("-", 2)
+                self.assertEqual((index, side), (str(i), "right" if i % 2 else "left"))
+                self.assertEqual(second[0], f"{group}-{i}-" + ("left" if i % 2 else "right"))
+                positions[group, j, side] += 1
+                slots.append(group)
+            self.assertEqual(set(slots), groups)
+            neighbours.update(zip(slots, slots[1:]))
+        self.assertEqual((len(positions), set(positions.values())), (50, {1}))
+        self.assertEqual((len(neighbours), set(neighbours.values())), (20, {2}))
+
+    def test_review_keeps_all_groups_and_rejects_late_or_mislabelled_pairs(self):
+        def judge(kind, a, b, blocking):
+            return dict(kind=kind, baseline=a, candidate=b, blocking=blocking,
+                        verdict="same", borderline=False)
+
+        runs = {}
+        for label, background, trace in metrics.orders():
+            value = 2 if label == "ab-9-right" else 1
+            by_tick = {t: dict(step_ms=value, longest_overlap_ms=1) for t in metrics.TICKS}
+            runs[label] = dict(background=background, trace=trace, saves=by_tick,
+                               phases=[dict(serialize_ms=.1, accepted_to_publication_ms=12)]*8,
+                               **{k: metrics.stats([value]*8) for k in metrics.METRICS})
+        result = metrics.compare(runs, judge)
+        summary = metrics.review_metrics(result)
+        self.assertFalse(summary["blocked"])
+        self.assertEqual(sum(c["required"] for c in summary["comparisons"].values()), 60)
+        self.assertEqual(result["ab"]["save_step_p95"]["candidate"], [1]*9+[2])
+        self.assertEqual(result["by_tick"][61]["ab"]["step_ms"]["paired_change_ms"], [0]*9+[1])
+        for group, verdict, borderline, category in (
+                ("ab", "worse", False, "game"), ("traced", "same", True, "game"),
+                ("aa", "inconclusive", False, "repeatability"),
+                ("observe-a", "missing", False, "instrumentation"),
+                ("observe-b", "inconclusive", False, "instrumentation")):
+            with self.subTest(group=group):
+                row = result[group]["save_step_p95"]
+                row.update(verdict=verdict, borderline=borderline)
+                review = metrics.review_metrics(result)
+                self.assertTrue(review["blocked"])
+                self.assertEqual(review["comparisons"][category]["issues"][0]["group"], group)
+                row.update(verdict="same", borderline=False)
+        del result["ab"]["step_p99"]
+        with self.assertRaises(ValueError):
+            metrics.review_metrics(result)
+        runs["ab-9-right"]["background"] = False
+        with self.assertRaises(ValueError):
+            metrics.compare(runs, judge)
+        del runs["ab-9-right"]
+        with self.assertRaises(ValueError):
+            metrics.compare(runs, judge)
+
+    def test_save_tail_is_one_maximum_per_process(self):
+        row = metrics.stats([.5]*7 + [15.])
+        self.assertEqual((row["n"], row["p95"], row["p99"], row["maximum"]), (8, 15., 15., 15.))
 
     def test_old_progress_or_stale_ticket_cannot_substitute_for_completion(self):
         status = dict(mode="background", enabled=True, requests=8, writes=8, pending=False,

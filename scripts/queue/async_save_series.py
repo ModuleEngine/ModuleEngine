@@ -6,7 +6,8 @@ import os
 import shutil
 import sys
 
-from async_save_metrics import analyze, compare, orders, recording, same_input, TAPE_SHA
+from async_save_metrics import (DESIGN, TAPE_SHA, analyze, compare, orders, recording,
+                                review_metrics, same_input)
 from async_save_package import isolated, inventory, job_paths
 from async_save_window import WaitingWindow, monitor
 from first_slots import owned_save, saved_win
@@ -98,14 +99,14 @@ def trial(out, work, source, session, label, background, tracing):
 
 
 def main(output):
-    root, work, out = job_paths(output, "async-save-series", 14)
+    root, work, out = job_paths(output, "async-save-series", 24)
     source, package = delivery(root, work)
     ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     (out / "first-seed.json").write_bytes((json.dumps(recording(), indent=2) + "\n").encode())
     require(digest(out / "first-seed.json") == TAPE_SHA, "Recording encoded with unexpected bytes")
     plan = list(orders())
     write(out / "inputs.json", dict(package_job=package["job"], commit=package["commit"],
-          source=package["source"], player=package["package"]["Player.exe"], orders=plan,
+          source=package["source"], player=package["package"]["Player.exe"], design=DESIGN, orders=plan,
           tape=TAPE_SHA, ticks=[61, 300], minimum_replay_tick=315,
           measurement="Application submissions, no OS scanout"))
     runs = {}
@@ -122,7 +123,7 @@ def main(output):
             inventory(source / "quiet") == package["quiet"], "Changed sealed inputs")
     metrics = compare(runs, judge_metric)
     write(out / "summary.json", dict(trials=list(runs), metrics=metrics, complete=True,
-                                    automatic_acceptance=False))
+                                    review=review_metrics(metrics), automatic_acceptance=False))
 
 
 if __name__ == "__main__":

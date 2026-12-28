@@ -698,11 +698,15 @@ impl HostServices {
             Err(errors.join("; "))
         }
     }
-    pub fn enable_background_writes(&mut self) -> Result<(), String> {
-        for service in self.services.values_mut() {
-            service.enable_background_writes()?;
+    /// Select the mode before play. Never return a partially configured service set.
+    /// Dropping the set stops all its services, including any that already opted in.
+    pub fn with_background_writes(mut self) -> Result<Self, String> {
+        for (id, service) in &mut self.services {
+            service
+                .enable_background_writes()
+                .map_err(|error| format!("Host service '{id}': {error}"))?;
         }
-        Ok(())
+        Ok(self)
     }
     pub fn set_persistence_tracing(&mut self, enabled: bool) {
         for service in self.services.values_mut() {
@@ -819,6 +823,58 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     pub(super) struct SeedService;
+    #[test]
+    fn failed_background_setup_stops_the_whole_candidate_before_play() {
+        type Log = Arc<std::sync::Mutex<Vec<(&'static str, &'static str)>>>;
+        struct Probe {
+            id: &'static str,
+            log: Log,
+        }
+        impl HostService for Probe {
+            fn enable_background_writes(&mut self) -> Result<(), String> {
+                self.log.lock().unwrap().push((self.id, "select"));
+                if self.id == "second" {
+                    return Err("refused".into());
+                }
+                Ok(())
+            }
+            fn consume(&mut self, _: &[GameEvent]) -> Result<(), String> {
+                panic!("A rejected candidate cannot run")
+            }
+            fn reset(&mut self) -> Result<(), String> {
+                Ok(())
+            }
+            fn set_enabled(&mut self, _: bool) {}
+            fn stop(&mut self) {
+                self.log.lock().unwrap().push((self.id, "stop"));
+            }
+            fn diagnostics(&self) -> Value {
+                Value::Null
+            }
+        }
+        let log = Arc::new(std::sync::Mutex::new(vec![]));
+        let mut services = HostServices::default();
+        for id in ["first", "second", "third"] {
+            let probe = Probe {
+                id,
+                log: log.clone(),
+            };
+            services.services.insert(id.into(), Box::new(probe));
+        }
+        let result = services.with_background_writes();
+        assert_eq!(result.err().unwrap(), "Host service 'second': refused");
+        assert_eq!(
+            *log.lock().unwrap(),
+            [
+                ("first", "select"),
+                ("second", "select"),
+                ("first", "stop"),
+                ("second", "stop"),
+                ("third", "stop"),
+            ]
+        );
+    }
+
     struct EffectService {
         failing: bool,
         calls: Arc<AtomicUsize>,

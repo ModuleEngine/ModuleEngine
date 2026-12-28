@@ -165,11 +165,12 @@ fn play(root: &Path, state_root: Option<&Path>, async_saves: bool) -> Result<(),
         module_engine_player::package::build_package_host_with_state_root(
             root, false, true, state_root,
         )
-        .and_then(|mut host| {
+        .and_then(|host| {
             if async_saves {
-                host.enable_async_saves()?;
+                host.with_async_saves()
+            } else {
+                Ok(host)
             }
-            Ok(host)
         })
     })?;
     module_engine_player::run_host(host)
@@ -200,7 +201,7 @@ fn benchmark(
         )
         .and_then(|mut host| {
             if async_saves {
-                host.enable_async_saves()?;
+                host = host.with_async_saves()?;
             }
             if save_trace {
                 host.set_persistence_tracing(true);

@@ -6,6 +6,19 @@ from statistics import median
 
 TICKS = tuple(range(61, 272, 30))
 TAPE_SHA = "fc238fef9888efc28cf62b14c155e66e5396373a99585fec39c9a2451bd5a03f"
+SYNC, BACKGROUND = (False, False), (True, False)
+SYNC_TRACE, BACKGROUND_TRACE = (False, True), (True, True)
+GROUPS = {
+    "aa": (SYNC, SYNC),
+    "ab": (SYNC, BACKGROUND),
+    "observe-a": (SYNC, SYNC_TRACE),
+    "observe-b": (BACKGROUND, BACKGROUND_TRACE),
+    "traced": (SYNC_TRACE, BACKGROUND_TRACE),
+}
+METRICS = ("step", "save_step", "other_step", "new_frames")
+PERCENTILES = ("p50", "p95", "p99")
+PAIRS = 2 * len(GROUPS)
+DESIGN = "first-seed-balanced-v1"
 
 
 def require(value, message):
@@ -23,17 +36,24 @@ def recording():
 
 
 def orders():
-    """Pilot is not a sixth pair. Every entry uses a fresh profile."""
-    for group, a, b in (("pilot", (False, True), (True, True)),
-                        ("aa", (False, False), (False, False)),
-                        ("ab", (False, False), (True, False)),
-                        ("observe-a", (False, False), (False, True)),
-                        ("observe-b", (True, False), (True, True)),
-                        ("traced", (False, True), (True, True))):
-        for pair in range(1 if group == "pilot" else 5):
-            for side in (("right", "left") if pair % 2 else ("left", "right")):
-                background, trace = a if side == "left" else b
-                yield f"{group}-{pair}-{side}", background, trace
+    """Unscored pilot, then ten rounds of five adjacent pairs on fresh profiles."""
+    yield "pilot-0-left", *SYNC_TRACE
+    yield "pilot-0-right", *BACKGROUND_TRACE
+    groups = tuple(GROUPS)
+    # A Williams design for five groups. Each group occurs in each position
+    # once in either direction. Within rounds each ordered neighbour occurs twice.
+    for pair in range(PAIRS):
+        row = (0, 1, 4, 2, 3)
+        for offset in (reversed(row) if pair % 2 else row):
+            group = groups[(pair + offset) % len(groups)]
+            for index in ((1, 0) if pair % 2 else (0, 1)):
+                side = ("left", "right")[index]
+                yield f"{group}-{pair}-{side}", *GROUPS[group][index]
+
+
+def sides(trials, group):
+    return tuple([trials[f"{group}-{i}-{side}"] for i in range(PAIRS)]
+                 for side in ("left", "right"))
 
 
 def stats(values):
@@ -183,9 +203,8 @@ def event_pairs(trials, judge_metric):
     results = {}
     for index, tick in enumerate(TICKS):
         pairs = results[tick] = {}
-        for group in ("aa", "ab", "observe-a", "observe-b", "traced"):
-            a = [trials[f"{group}-{i}-left"] for i in range(5)]
-            b = [trials[f"{group}-{i}-right"] for i in range(5)]
+        for group in GROUPS:
+            a, b = sides(trials, group)
             values = {}
             for key in ("step_ms", "longest_overlap_ms"):
                 x = [r["saves"][tick][key] for r in a]
@@ -211,20 +230,45 @@ def event_pairs(trials, judge_metric):
 
 
 def compare(trials, judge_metric):
-    require(list(trials) == [label for label, _, _ in orders()], "Incomplete or reordered series")
+    require([(label, run["background"], run["trace"]) for label, run in trials.items()]
+            == list(orders()), "Incomplete, reordered or mislabelled series")
     result = {}
-    for group in ("aa", "ab", "observe-a", "observe-b", "traced"):
+    for group in GROUPS:
         result[group] = metrics = {}
-        left = [trials[f"{group}-{i}-left"] for i in range(5)]
-        right = [trials[f"{group}-{i}-right"] for i in range(5)]
-        for key in ("step", "save_step", "other_step", "new_frames"):
-            for pct in ("p50", "p95", "p99"):
+        left, right = sides(trials, group)
+        for key in METRICS:
+            for pct in PERCENTILES:
                 a = [v[key][pct] for v in left]
                 b = [v[key][pct] for v in right]
                 diff = [y-x for x, y in zip(a, b)]
                 metrics[key+"_"+pct] = dict(judge_metric("time", a, b, True),
+                    change_ms=median(b)-median(a), paired_median_ms=median(diff),
                     paired_change_ms=diff, spread_ms=[max(a)-min(a), max(b)-min(b)],
                     resolution_ms=max(map(abs, diff)) if group == "aa" else
                     result["aa"][key+"_"+pct]["resolution_ms"])
     result["by_tick"] = event_pairs(trials, judge_metric)
     return result
+
+
+def review_metrics(metrics):
+    """Explain the gate. A valid run or an empty issue list cannot authorize a merge."""
+    categories = {"game": ("ab", "traced"), "repeatability": ("aa",),
+                  "instrumentation": ("observe-a", "observe-b")}
+    keys = {f"{metric}_{pct}" for metric in METRICS for pct in PERCENTILES}
+    require(set(metrics) == set(GROUPS) | {"by_tick"}, "Missing comparison group")
+    summary = {}
+    for category, groups in categories.items():
+        issues = []
+        for group in groups:
+            require(set(metrics[group]) == keys, "Missing comparison metric")
+            for name, row in metrics[group].items():
+                require(row["blocking"] and len(row["baseline"]) == len(row["candidate"]) == PAIRS,
+                        "Unexpected metric scope or sample count")
+                if row["verdict"] not in ("same", "better") or row["borderline"]:
+                    issues.append(dict(group=group, metric=name, verdict=row["verdict"],
+                                       borderline=row["borderline"], change_ms=row["change_ms"],
+                                       paired_median_ms=row["paired_median_ms"]))
+        summary[category] = dict(required=len(groups)*len(keys), issues=issues)
+    return dict(design=DESIGN, pairs_per_group=PAIRS, comparisons=summary,
+                blocked=any(item["issues"] for item in summary.values()),
+                save_events_per_run=len(TICKS), save_step_p95_p99_are_maxima=True)

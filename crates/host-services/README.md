@@ -49,7 +49,9 @@ The queue checks `first-slots-contracts` and `first-slots-after` cover process o
 
 ### Explicit background publication pilot
 
-Synchronous persistence remains the default, including Player preferences. A gameplay owner can call `HostServices::enable_background_writes()` before its first service consumption; Player's explicit `--async-saves` path uses this runtime selection. The authored request and version-1 save envelope do not change. This selection neither creates an omitted service nor enables a disabled one. No thread starts until an enabled save/reset request is accepted.
+Synchronous persistence remains the default, including Player preferences. Before consuming events, a gameplay owner can select `HostServices::with_background_writes()` or `GameHost::with_async_saves()`. Player selects this mode with `--async-saves`. The call consumes the candidate and returns it only when every service accepts the setting. On error the candidate is dropped and all its services are stopped. Rebuild it before retrying. This prevents use of a partly configured set. Service implementations remain responsible for any external effects of their own setup.
+
+The authored request and version-1 save envelope do not change. This selection neither creates an omitted service nor enables a disabled one. No writer thread starts until an enabled save/reset request is accepted.
 
 The game thread prepares a bounded serialized snapshot; the worker receives bytes, not a live ECS or mutable JSON tree. Source validation, candidate creation, write, file synchronization, close and atomic replacement run in the background. A canonical slot has one active background writer and its own publication mutex. A synchronous or background candidate may read its bootstrap but cannot publish over that writer. Closing the old owner drains its accepted operations while retaining the OS lease; the candidate must still pass its own exact source-revision check. An independent slot does not wait on that slot's disk IO.
 

@@ -56,7 +56,7 @@ pub fn run_with_mode(root: &Path, state_root: &Path, async_saves: bool) -> Resul
     let mut host =
         crate::package::build_package_host_with_state_root(&root, false, true, Some(&state_root))?;
     if async_saves {
-        host.enable_async_saves()?;
+        host = host.with_async_saves()?;
     }
     let snapshot = |host: &module_engine_host::GameHost| {
         json!({
