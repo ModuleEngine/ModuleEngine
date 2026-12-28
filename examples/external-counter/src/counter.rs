@@ -5,6 +5,7 @@ use serde_json::Value;
 
 pub const MODULE: &str = "sample.counter";
 pub const VERSION: &str = "1.0.0";
+pub const STEP: u64 = 1;
 pub const SCHEMA: &str = "sample.counter/state/1";
 
 #[derive(Default, Serialize, Deserialize)]
@@ -21,7 +22,7 @@ impl ExecutableSystem for Counter {
         } else {
             serde_json::from_value(state.clone()).map_err(|e| e.to_string())?
         };
-        counter.ticks = counter.ticks.checked_add(1).ok_or("Counter overflow")?;
+        counter.ticks = counter.ticks.checked_add(STEP).ok_or("Counter overflow")?;
         // The game owns this rule; the same system runs headless and in Player.
         // A periodic motion makes the external system visible in the window.
         let x = (counter.ticks as f32 / 60.).sin();

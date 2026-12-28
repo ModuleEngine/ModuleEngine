@@ -22,3 +22,11 @@ or source discovery. It does not enable audio or persistence. A package for a
 different project ID or SDK pin is rejected; existing content is never repinned.
 Visible-window behavior needs separate verification; no performance claim is
 made by this example.
+
+To vary data without rebuilding, copy the same executable to another new folder
+and call `--seal <new adjacent content directory> --red 17`. Its final-world
+report must show red 17 with the unchanged executable hash. The window title is
+`ModuleEngine / External Counter`. A separate window check confirms the visible
+result. Native code remains in this project: the version 1.1.0 upgrade used by
+the verification changes the counter increment from one to two, producing 240
+after 120 simulation ticks. It never edits the installed SDK.

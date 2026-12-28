@@ -49,6 +49,8 @@ def verify(sdk, expected=None):
     manifest = read(sdk / "sdk-package.json")
     if manifest.get("schema_version") != 1 or not isinstance(manifest.get("files"), dict):
         raise ValueError("Unknown SDK package schema")
+    if manifest.get("origin_profile") != "full":
+        raise ValueError("Native SDK must originate from a checked Full source delivery")
     for name in manifest["files"]:
         relative(name)
     if inventory(sdk) != manifest["files"]:
@@ -137,6 +139,7 @@ def export_template(source, destination):
         path.write_bytes(subprocess.check_output(["git", "show", "HEAD:" + name], cwd=source))
     write(destination / "template-package.json", {
         "schema_version": 1,
+        "origin_profile": "full",
         "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip(),
         "files": inventory(destination),
     })
@@ -156,7 +159,7 @@ def create(sdk, project, project_id, template):
     template_manifest = read(template / "template-package.json")
     actual = inventory(template)
     actual.pop("template-package.json", None)
-    if template_manifest.get("schema_version") != 1 or actual != template_manifest.get("files"):
+    if template_manifest.get("schema_version") != 1 or template_manifest.get("origin_profile") != "full" or actual != template_manifest.get("files"):
         raise ValueError("Consumer template source inventory differs")
     shutil.copytree(template, project)
     write(project / "sdk.lock.json", {"schema_version": 1, "project_id": project_id,

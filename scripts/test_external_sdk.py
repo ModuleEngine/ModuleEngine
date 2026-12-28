@@ -14,7 +14,7 @@ class FixedSdkTests(unittest.TestCase):
     def package(self, root):
         root.mkdir()
         (root / "Cargo.lock").write_text("fixed dependencies\n")
-        sdk.write(root / "sdk-package.json", {"schema_version": 1, "files": sdk.inventory(root)})
+        sdk.write(root / "sdk-package.json", {"schema_version": 1, "origin_profile": "full", "files": sdk.inventory(root)})
 
     def test_source_addition_mutation_and_missing_file_reject(self):
         with tempfile.TemporaryDirectory() as name:
@@ -40,7 +40,7 @@ class FixedSdkTests(unittest.TestCase):
             template = root / "template"
             template.mkdir()
             (template / "Cargo.toml").write_text("[workspace]\n")
-            sdk.write(template / "template-package.json", {"schema_version": 1, "files": sdk.inventory(template)})
+            sdk.write(template / "template-package.json", {"schema_version": 1, "origin_profile": "full", "files": sdk.inventory(template)})
             for side in ("A", "B"):
                 parent = root / side
                 parent.mkdir()

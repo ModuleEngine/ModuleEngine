@@ -76,6 +76,15 @@ sample-counter-game.exe
 sample-counter-game.exe --window
 ```
 
+To change one authored value without compiling code, copy that same executable
+to another new delivery folder and run
+`sample-counter-game.exe --seal E:/my-data-variant/content --red 17`. This changes
+the object's red channel from 220 to 17. The normal 120-tick report includes its
+final world objects, so the value can be checked independently of the image;
+the executable hash must remain identical. Existing delivery folders and their
+authored files are retained. A separate window check is required to confirm
+the visible result.
+
 The default command runs 120 real `GameHost` ticks, checks the game-owned state
 and retains authored project bytes. `--window` runs the same system through
 `Player::run_host` and the stock software renderer. Its rendering is deliberately
@@ -93,24 +102,48 @@ migrate data. Package file hashes remain required, including after relocation.
 
 ## Verification and limits
 
-The queue route `external-sdk-contracts` builds two independent external consumers
+The queue route `external-sdk-contracts` uses
+`MODULE_ENGINE_QUEUE_WORK/external-sdk`, outside the engine checkout, and rejects
+source-checkout ancestors or inherited ancestor Cargo configuration files. SDK
+pin verification runs immediately before every standalone Cargo invocation.
+The route builds two independent external consumers
 from the fixed SDK and runs each from an unrelated directory with its own source
 and SDK hidden. It retains logs, executable hashes, consumer lock hashes and the
 sealed packages. It checks exact repeated outcomes, independent sessions,
 write-access rejection with rollback, absent modules, wrong module versions and
 state schemas, changed SDK fingerprints, unknown features and swapped project
-identity. Negative package controls require exit code 1 and the expected
-diagnostic; they recompute file hashes so simple corruption does not stand in
-for semantic validation. Changing A's SDK pin must reject A and leave B valid.
+identity. Missing providers are rejected by ID before Host construction. Negative
+package controls require exit code 1, the consumer ID and the expected
+diagnostic; they recompute file hashes and the lock envelope so simple corruption
+does not stand in for semantic validation. Changing A's SDK pin must reject A and
+leave B valid.
 The route then explicitly upgrades A to a valid reissue of the same SDK source
-and external module version 1.1.0, rebuilds and launches A, compares all B source,
+and external module version 1.1.0 with a doubled counter increment, rebuilds and
+launches A, checks counter 240 after 120 simulation ticks, compares all B source,
 lock and delivery bytes and launches B again. The reissue changes package
 revision, not the engine API; compatibility with newer engine code is a separate
 check. Five source-only Python tests cover immutable inventories, unsafe paths,
-Full/Team boundaries, independent pins and a valid explicit repin.
+Full/Team boundaries, independent pins and a valid explicit repin. The final
+summary and `inventories.json` contain SHA-256 inventories of every file in A,
+B, the changed-data variant `A-data` and the updated game `A-updated`.
 
-The route does not open windows; the delivered `--window` path needs its own
-visible-window check. A successful source-only check is not evidence of Cargo
+For native debugging, use the external project's ordinary dev build with its
+locked dependencies. On Windows retain the MSVC executable and matching PDB and
+use a PDB-capable debugger; on Linux use the native executable with its debug
+information and a suitable Rust debugger. Break in the external `Counter::step`.
+The game has no per-call worker process. This procedure is not a completed
+debugger acceptance check.
+
+Submit `external-sdk-contracts` with author `sdk`, then `external-sdk-window`
+with that same author and exact source SHA. The second route accepts only the
+successful, source-bound first delivery and its complete file inventories. It
+relocates A, B and A-data, removes SDK/Cargo locators from the launch environment
+and opens their real native Player windows. The stock `EFRAME_SCREENSHOT_TO`
+path captures after two submissions and exits normally. Inspect the object's
+colors in A and A-data; a different UI alone does not establish the data change.
+These captures do not establish OS display timing or physical input.
+
+A successful source-only check is not evidence of Cargo
 compilation, successful runtime launch, arbitrary third-party compatibility,
 publisher authenticity, data migration or an Editor authoring handoff. Keep
 actual queue evidence bound to the tested commit and source snapshot.

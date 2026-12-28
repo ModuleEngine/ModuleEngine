@@ -28,13 +28,14 @@ fn identity(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn seal(root: &Path) -> Result<(), String> {
+fn seal(root: &Path, red: u8) -> Result<(), String> {
     if root.exists() {
         return Err("Seal destination must not already exist".into());
     }
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let installed = composition(root)?;
     let mut doc = demo_document(WorldKind::Ecs);
+    doc.name = "ModuleEngine / External Counter".into();
     doc.root
         .nodes
         .retain(|n| matches!(n.id.as_str(), "world" | "extract" | "renderer" | "viewport"));
@@ -52,7 +53,7 @@ fn seal(root: &Path) -> Result<(), String> {
             id: 1,
             parent: None,
             transform: Transform::default(),
-            color: [220, 90, 40, 255],
+            color: [red, 90, 40, 255],
         }));
     game.execution = ExecutionGraph {
         resources: vec![SystemResource {
@@ -131,12 +132,18 @@ fn run() -> Result<(), String> {
         .ok_or("No executable directory")?
         .join("content");
     if args.len() == 2 && args[0] == "--seal" {
-        return seal(Path::new(&args[1]));
+        return seal(Path::new(&args[1]), 220);
+    }
+    if args.len() == 4 && args[0] == "--seal" && args[2] == "--red" {
+        let red = args[3]
+            .parse::<u8>()
+            .map_err(|_| "--red must be an integer from 0 to 255")?;
+        return seal(Path::new(&args[1]), red);
     }
     let window = args.as_slice() == ["--window"];
     if !args.is_empty() && !window {
         return Err(
-            "Usage: sample-counter-game [--window] | --seal <new content directory>".into(),
+            "Usage: sample-counter-game [--window] | --seal <new content directory> [--red <0..255>]".into(),
         );
     }
     identity(&root)?;
@@ -159,7 +166,7 @@ fn run() -> Result<(), String> {
         host.step(1. / 60., &GameInput::default())?;
     }
     let states = host.session.system_states();
-    if states.get("counter") != Some(&json!({"ticks":120})) {
+    if states.get("counter") != Some(&json!({"ticks":120 * counter::STEP})) {
         return Err(format!("External rules did not execute: {states:?}"));
     }
     if hash_file(&root.join("project.json"))? != before {
@@ -167,14 +174,24 @@ fn run() -> Result<(), String> {
     }
     println!(
         "{}",
-        json!({"sdk":serde_json::from_str::<Value>(SDK_PIN).map_err(|e|e.to_string())?,"states":states,"ticks":host.session.state().tick})
+        json!({"sdk":serde_json::from_str::<Value>(SDK_PIN).map_err(|e|e.to_string())?,"states":states,"ticks":host.session.state().tick,"world":host.session.state().world.objects_snapshot(),"module_version":counter::VERSION,"host_started":true})
     );
     Ok(())
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("{error}");
+    let result = run();
+    let workers = module_engine_host::game_worker::finish_after_ui();
+    let gpu = module_engine_player::gpu_presentation::finish_gpu_retirements()
+        .map(|_| ())
+        .map_err(|error| error.to_string());
+    if let Err(error) = result.and(workers).and(gpu) {
+        let identity = serde_json::from_str::<Value>(SDK_PIN).ok();
+        let project = identity
+            .as_ref()
+            .and_then(|pin| pin["project_id"].as_str())
+            .unwrap_or("sample-counter-game");
+        eprintln!("{project}: {error}");
         std::process::exit(1);
     }
 }
@@ -191,7 +208,7 @@ mod tests {
             let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let root =
                 std::env::temp_dir().join(format!("external-counter-{}-{id}", std::process::id()));
-            seal(&root).unwrap();
+            seal(&root, 220).unwrap();
             Self(root)
         }
     }
