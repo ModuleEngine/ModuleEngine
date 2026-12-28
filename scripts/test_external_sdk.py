@@ -19,6 +19,26 @@ runner_spec.loader.exec_module(runner)
 
 
 class FixedSdkTests(unittest.TestCase):
+    def test_sample_rejects_authoring_templates_and_both_build_path_encodings(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            env = {"CARGO_ENCODED_RUSTFLAGS": "-C\x1fdebuginfo=0"}
+            prefixes = runner.remap_build_paths(env, root)
+            self.assertEqual(env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")[:2], ["-C", "debuginfo=0"])
+            self.assertIn(str(root), prefixes)
+            exe = root / "image.bin"
+            exe.write_bytes(b"precompiled worker protocol")
+            runner.check_release_image(exe, prefixes)
+            for marker in runner.AUTHORING_MARKERS:
+                exe.write_bytes(b"prefix" + marker + b"suffix")
+                with self.assertRaisesRegex(ValueError, "authoring generator"):
+                    runner.check_release_image(exe, prefixes)
+            for path in prefixes:
+                for encoding in ("utf-8", "utf-16-le"):
+                    exe.write_bytes(b"prefix" + path.encode(encoding) + b"suffix")
+                    with self.assertRaisesRegex(ValueError, "local build path"):
+                        runner.check_release_image(exe, prefixes)
+
     def test_native_diagnostics_do_not_corrupt_replay_or_rejection(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)

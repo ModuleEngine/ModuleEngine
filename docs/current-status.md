@@ -14,6 +14,8 @@ Editor and Player use the shared Vulkan shell. The root and detached windows pre
 
 The [external SDK consumer](external-sdk.md) adds an explicit source SDK export and an independent `sample.counter` Cargo project. Player can validate and execute one source-installed composition without replacing external registrations with its stock catalog. `external-sdk-contracts` defines the two-consumer build, relocation and rejection checks; source-only verification does not establish runtime or window acceptance.
 
+Packaged applications use the precompiled-only script provider. Editor Play and export retain the authoring provider. Existing Custom manifests are unchanged.
+
 Editor uses GameHost for all playable projects. Opening a project requires `game`. The root `project.json` contains a neutral scene. See [preview boundaries](architecture.md) for the remaining internal graphs.
 
 <a id="цели-и-границы"></a>

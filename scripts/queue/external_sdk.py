@@ -82,6 +82,47 @@ def reject(exe, root, env, output, name, mutate, diagnostic):
             (root / "content" / name).write_bytes(data)
 
 
+# This fixture has no Custom scripts. These are known generator fragments,
+# not protocol literals used by the precompiled worker loader.
+AUTHORING_MARKERS = (
+    b".work/game-export-scripts",
+    b".work/game-scripts",
+    b"module_engine_export_flags",
+    b"write_packet(&response, &packet)?;",
+    b"// This guard reads no package files",
+)
+
+
+def remap_build_paths(env, scratch):
+    """Keep Cargo profile paths out of this fixture's release diagnostics."""
+    prefixes = []
+    for source, replacement in ((Path.home(), "/developer"), (scratch, "/consumer")):
+        if source == Path(source.anchor):
+            raise ValueError("The filesystem root is not a private build directory")
+        for spelling in dict.fromkeys((str(source), source.as_posix())):
+            if "=" in spelling or "\x1f" in spelling:
+                raise ValueError("Unsupported character in a build path")
+            prefixes.append((spelling, replacement))
+    flags = env.get("CARGO_ENCODED_RUSTFLAGS")
+    existing = flags.split("\x1f") if flags else []
+    if flags is None:
+        existing = env.get("RUSTFLAGS", "").split()
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(
+        existing + [f"--remap-path-prefix={path}={alias}" for path, alias in prefixes]
+    )
+    return [source for source, _ in prefixes]
+
+
+def check_release_image(exe, prefixes):
+    image = exe.read_bytes()
+    if any(token in image for token in AUTHORING_MARKERS):
+        raise ValueError("Release sample still contains a Rust authoring generator")
+    lower = image.lower()
+    for path in prefixes:
+        if any(path.encode(encoding).lower() in lower for encoding in ("utf-8", "utf-16-le")):
+            raise ValueError("Release sample still contains a local build path")
+
+
 def main(output):
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -106,6 +147,7 @@ def main(output):
     Path(env["TEMP"]).mkdir()
     target = scratch / "target"
     env["CARGO_TARGET_DIR"] = str(target)
+    prefixes = remap_build_paths(env, scratch)
     # Do not inherit a different cross-target from the daemon or user shell.
     # Windows is the shared MSVC stand. Other platforms use their ordinary host
     # target and therefore the normal target/release product directory.
@@ -136,6 +178,7 @@ def main(output):
         filename = "sample-counter-game.exe" if os.name == "nt" else "sample-counter-game"
         exe = product / filename
         shutil.copy2(products / filename, exe)
+        check_release_image(exe, prefixes)
         run([exe, "--seal", product / "content"], output, env, output / f"{side}-seal.log")
         # Hide this project's SDK and source during runtime. CWD is an unrelated
         # empty directory; executable-relative content is the only launch input.
@@ -216,6 +259,7 @@ def main(output):
     updated.mkdir()
     updated_exe = updated / filename
     shutil.copy2(products / filename, updated_exe)
+    check_release_image(updated_exe, prefixes)
     run([updated_exe, "--seal", updated / "content"], output, env, output / "A-updated-seal.log")
     (scratch / "A-hidden").rename(scratch / "A-updated-hidden")
     run([updated_exe], scratch / "cwd-A", runtime_env, output / "A-updated-run.log")
@@ -237,6 +281,7 @@ def main(output):
               "data_without_rebuild": {"product": "A-data", "red": 17, "unchanged_exe": True},
               "independent_sdk_update_rejected": True,
               "valid_A_update": {"sdk_pin": new_pin, "module_version": "1.1.0", "counter": 240, "B_late_run_exact": True, "SDK_source_payload_unchanged": True},
+              "release_image_checks": ["known_authoring_markers", "home_and_scratch_prefixes"],
               "window_tested": False})
 
 

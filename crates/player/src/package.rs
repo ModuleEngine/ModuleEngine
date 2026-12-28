@@ -328,7 +328,7 @@ pub fn build_package_host_with_composition(
                 Some(state_root) => crate::service_registry_at(state_root.into())?,
                 None => crate::service_registry()?,
             },
-            script_runtimes: crate::script_runtime_registry()?,
+            script_runtimes: crate::composition::packaged_script_runtimes()?,
             services_enabled,
         },
         None,

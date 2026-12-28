@@ -92,7 +92,7 @@ and retains authored project bytes. `--window` runs the same system through
 small; this route makes no Vulkan, frame-rate or physical-display claim. Runtime
 content is resolved beside the executable, never from the current directory,
 the original engine checkout or an SDK locator. The delivery consists of the
-executable and `content`; it contains no Rust source, Cargo or Editor. It has no
+executable and `content`. It ships no Rust source files, Cargo or Editor. It has no
 persistence or audio service enabled. The content identity prevents accidentally
 running another project's package with this executable.
 
@@ -114,7 +114,19 @@ The format and game rules are unchanged. The five Rust tests include a failed
 partial write followed by a successful retry and two interleaved publications.
 On Unix the latter also checks dangling symlinks created before and during export.
 
+The stock package loader installs a precompiled-only Rust provider. The Editor
+registry retains compilation and export. This sample uses neither a Custom
+worker nor a Custom manifest. Existing Custom packages may still carry source
+in their manifests. A source SDK is a development input.
+
 ## Verification and limits
+
+The queued build remaps the developer home and temporary consumer paths for
+Rust diagnostics. It rejects known generator fragments and those local path
+prefixes in the sample executables. These checks cover the selected byte
+sequences and paths. Other resources, debug symbols and arbitrary applications
+require their own inventory. Local Cargo builds outside this route need their
+own compiler path remapping if the resulting binaries will be shared.
 
 The queue route `external-sdk-contracts` uses
 `MODULE_ENGINE_QUEUE_WORK/external-sdk`, outside the engine checkout, and rejects
