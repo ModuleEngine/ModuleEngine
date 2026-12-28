@@ -8,7 +8,7 @@ The [product roadmap](product-roadmap.md#map) owns current priorities, status an
 
 The Release Player provides an uncapped preset benchmark with Immediate window presentation and real-time fixed-step simulation. See the [Player command and measurement boundaries](../crates/player/README.md).
 
-Player can opt into [background progress saves](player.md#async-saves). The default remains synchronous. The game prepares the snapshot and the slot owner publishes it in order. Only a confirmed current revision counts as saved. This pilot leaves project files and Player preferences unchanged.
+Player can opt into [background progress saves](player.md#async-saves). The default remains synchronous. The game prepares the snapshot and the slot owner publishes it in order. Only a confirmed current revision counts as saved. This pilot leaves project files and Player preferences unchanged. A terminated background writer reports an unknown publication outcome and requires reopening the game before further saves.
 
 Editor and Player use the shared Vulkan shell. The root and detached windows present Scene and Game graph images on the same device. On CPU Vulkan, the interactive shell lets the UI submit a completed image before more work from its producer. The [Player contract](player.md) describes the wait limit, image lifetime and diagnostic checks. The [Windows startup benchmark](bench.md#editor-first-frame) compares the first visible Editor frame with a rebuilt reference. The [paired S1/S2 result](evidence/r26-player/README.md) records the effect of native window pacing against R0.6.
 

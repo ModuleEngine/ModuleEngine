@@ -245,6 +245,7 @@ struct Mailbox {
     trace: VecDeque<SaveTiming>,
     queue: VecDeque<Request>,
     running: Option<u64>,
+    running_revision: Option<(u64, bool)>,
     results: VecDeque<Completion>,
     next_ticket: u64,
     closed: bool,
@@ -256,6 +257,12 @@ struct Mailbox {
 struct Shared {
     mailbox: Mutex<Mailbox>,
     wake: Condvar,
+}
+struct BackgroundOwnerGuard(Arc<SlotLease>);
+impl Drop for BackgroundOwnerGuard {
+    fn drop(&mut self) {
+        self.0.background_owner.store(false, Ordering::Release);
+    }
 }
 struct BackgroundPersistence {
     desired_attempt: u64,
@@ -322,6 +329,7 @@ impl BackgroundPersistence {
                     trace: VecDeque::new(),
                     queue: VecDeque::new(),
                     running: None,
+                    running_revision: None,
                     results: VecDeque::new(),
                     next_ticket: 1,
                     closed: false,
@@ -373,6 +381,9 @@ impl BackgroundPersistence {
         };
         {
             let mailbox = self.lock();
+            if mailbox.closed {
+                return Err(("worker", "Persistence writer terminated with an unknown publication outcome; reopen the game to revalidate the save".into()));
+            }
             if mailbox.failed && !retry {
                 return Err(blocked());
             }
@@ -410,11 +421,14 @@ impl BackgroundPersistence {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .take()
                         .unwrap();
-                    worker(&mut writer, &shared);
-                    writer
-                        ._lease
-                        .background_owner
-                        .store(false, Ordering::Release);
+                    let _owner = BackgroundOwnerGuard(writer._lease.clone());
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        worker(&mut writer, &shared);
+                    }))
+                    .is_err()
+                    {
+                        fail_terminated_worker(&writer, &shared);
+                    }
                 }) {
                 Ok(_) => {}
                 Err(error) => {
@@ -437,6 +451,9 @@ impl BackgroundPersistence {
         }
         let ticket = {
             let mut mailbox = self.lock();
+            if mailbox.closed {
+                return Err(("worker", "Persistence writer terminated with an unknown publication outcome; reopen the game to revalidate the save".into()));
+            }
             // A running operation can have failed between capacity check and enqueue.
             if mailbox.failed && !retry {
                 return Err(blocked());
@@ -762,6 +779,47 @@ impl Drop for BackgroundPersistence {
     }
 }
 
+fn fail_terminated_worker(writer: &PersistenceService, shared: &Shared) {
+    let mut mailbox = shared
+        .mailbox
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    mailbox.closed = true;
+    mailbox.failed = true;
+    if let Some(ticket) = mailbox.running.take() {
+        let (revision, has_data) = mailbox
+            .running_revision
+            .take()
+            .expect("running request metadata");
+        mailbox.results.push_back(Completion {
+            ticket, revision, has_data,
+            result: Err("Persistence worker terminated; publication outcome is unknown; reopen the game to revalidate the save".into()),
+            error_kind: Some("worker"), finished: Instant::now(),
+        });
+    }
+    while let Some(request) = mailbox.queue.pop_front() {
+        if let Some(mut trace) = request.trace {
+            trace.outcome = "failed";
+            trace.accepted_to_publication_ms = None;
+            push_trace(&mut mailbox.trace, trace);
+        }
+        mailbox.results.push_back(Completion {
+            ticket: request.ticket,
+            revision: request.operation.revision,
+            has_data: request.operation.has_data(),
+            result: Err("Persistence failed_dependency: writer terminated; reopen the game".into()),
+            error_kind: Some("failed_dependency"),
+            finished: Instant::now(),
+        });
+    }
+    mailbox.accepted_snapshots = 0;
+    mailbox.writes = writer.writes;
+    mailbox.resets = writer.resets;
+    mailbox.recovery = writer.recovery_file.clone();
+    while mailbox.results.len() > RESULT_LIMIT {
+        mailbox.results.pop_front();
+    }
+}
 fn worker(writer: &mut PersistenceService, shared: &Shared) {
     let mut progress: Option<(u64, usize)> = None;
     loop {
@@ -780,6 +838,8 @@ fn worker(writer: &mut PersistenceService, shared: &Shared) {
                 return;
             };
             mailbox.running = Some(request.ticket);
+            mailbox.running_revision =
+                Some((request.operation.revision, request.operation.has_data()));
             (request, mailbox.failed)
         };
         let result = if dependency_failed {
@@ -809,6 +869,7 @@ fn worker(writer: &mut PersistenceService, shared: &Shared) {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         mailbox.failed |= result.is_err();
         mailbox.running = None;
+        mailbox.running_revision = None;
         mailbox.accepted_snapshots -= request.operation.snapshots();
         mailbox.writes = writer.writes;
         mailbox.resets = writer.resets;
@@ -922,7 +983,7 @@ pub(super) fn observe_background_source(path: &Path) -> Result<SaveRevision, Rea
             });
         }
     };
-    let mut bytes = Vec::with_capacity(MAX_SAVE_BYTES);
+    let mut bytes = Vec::with_capacity(8192);
     let mut chunk = [0u8; 8192];
     loop {
         let read = file.read(&mut chunk).map_err(|error| ReadError {
@@ -937,6 +998,11 @@ pub(super) fn observe_background_source(path: &Path) -> Result<SaveRevision, Rea
                 message: format!("Persistence save exceeds {MAX_SAVE_BYTES} bytes"),
                 io: false,
             });
+        }
+        let needed = bytes.len() + read;
+        if needed > bytes.capacity() {
+            let capacity = needed.next_power_of_two().min(MAX_SAVE_BYTES);
+            bytes.reserve_exact(capacity - bytes.len());
         }
         bytes.extend_from_slice(&chunk[..read]);
     }
@@ -1041,6 +1107,8 @@ mod tests {
         assert_eq!(service.diagnostics()["writes"], writes);
         assert_eq!(fs::read(&path).unwrap(), previous);
         assert!(service.consume(&[save(json!({"automatic":4}))]).is_err());
+        assert!(service.retry_pending().unwrap_err().contains("reopen"));
+        assert!(!service.has_pending_effects());
         assert_eq!(fs::read(&path).unwrap(), previous);
         // A fresh live owner may acquire the same lease after teardown.
         let mut replacement = BackgroundPersistence::new(
@@ -1057,6 +1125,41 @@ mod tests {
         drain(&mut replacement);
         assert!(!replacement.has_unsaved_effects());
         assert_eq!(published(&root), json!({"explicit_new_owner":5}));
+    }
+    #[test]
+    fn background_source_read_grows_for_exact_bytes_but_never_accepts_oversize() {
+        let root = super::super::tests::root("async-read-buffer");
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("source.json");
+        assert!(matches!(
+            observe_background_source(&path).unwrap(),
+            SaveRevision::Absent
+        ));
+        for length in [0, 17, 8192, 8193, MAX_SAVE_BYTES] {
+            let expected: Vec<u8> = (0..length).map(|i| (i % 251) as u8).collect();
+            fs::write(&path, &expected).unwrap();
+            let SaveRevision::Bytes(actual) = observe_background_source(&path).unwrap() else {
+                panic!("existing source must retain every byte");
+            };
+            assert_eq!(actual, expected);
+            assert!(actual.capacity() <= MAX_SAVE_BYTES);
+            if length <= 8192 {
+                assert_eq!(
+                    actual.capacity(),
+                    8192,
+                    "small source must not reserve 8 MiB"
+                );
+            }
+        }
+        fs::write(&path, vec![7; MAX_SAVE_BYTES + 1]).unwrap();
+        let error = observe_background_source(&path).err().unwrap();
+        assert!(!error.io);
+        assert!(error.message.contains("exceeds"));
+        // A same-size edit must not be mistaken for the preceding source.
+        fs::write(&path, b"first").unwrap();
+        let before = observe_background_source(&path).unwrap();
+        fs::write(&path, b"other").unwrap();
+        assert!(before != observe_background_source(&path).unwrap());
     }
     #[test]
     fn bounded_queue_keeps_accepted_order_and_undo_requires_current_confirmation() {

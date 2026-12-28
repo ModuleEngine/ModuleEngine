@@ -56,6 +56,8 @@ earlier in-flight snapshot. `Saved` requires confirmation of the current revisio
 not merely acceptance into the queue. Completion polling also runs while paused
 and with a minimized viewport. Write errors remain visible with an explicit retry.
 
+If the background writer unwinds, its current request fails with an unknown publication outcome and accepted dependants fail with `failed_dependency`. No successful receipt is fabricated. The terminated queue rejects new requests and retries; reopen the game to read and validate the actual save before continuing. Idle polling and close do not restart the writer. The slot is released only after the writer stops. This handles Rust unwinding in this writer, not process abort or power loss. Source reads grow their buffer for the actual bytes up to the existing 8 MiB limit, without trusting file metadata or skipping byte comparison.
+
 Closing pauses game mutations before retirement. The responsive window waits for
 the acknowledged current revision, submits an unaccepted snapshot after a busy
 queue drains, and offers Retry, Return to game, or explicit exit without confirmed
