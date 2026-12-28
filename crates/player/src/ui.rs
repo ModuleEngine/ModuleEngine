@@ -968,7 +968,11 @@ impl Player {
                     if ui.add_enabled(acknowledged && !pending, egui::Button::new("Retry save")).clicked() {
                         self.pending_commands.push_back(WorkerCommand::RetrySaves);
                     }
-                    if ui.button("Return to game").clicked() {
+                    // A completed measurement or interrupted run requests closure
+                    // on every frame. Returning would immediately reopen this dialog.
+                    if self.benchmark_ready_to_finish || self.benchmark.as_ref().is_some_and(|b| b.finished) {
+                        ui.label("The benchmark has ended.");
+                    } else if ui.button("Return to game").clicked() {
                         self.pending_commands.push_back(WorkerCommand::CancelSaveClose);
                         self.save_close = None;
                     }
@@ -2642,6 +2646,35 @@ mod startup_tests {
 mod timing_tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn terminal_benchmark_keeps_save_choices_without_a_close_loop() {
+        let ctx = egui::Context::default();
+        let mut player =
+            Player::new_with_target(neutral_test_host(), &ctx, Some(benchmark()), None);
+        player.background_saves = true;
+        player.save_close = Some(77);
+        for (ready, finished) in [(false, false), (true, false), (false, true)] {
+            player.benchmark_ready_to_finish = ready;
+            player.benchmark.as_mut().unwrap().finished = finished;
+            for frame in 0..3 {
+                let output = ctx.run_ui(Default::default(), |ui| player.save_ui(ui.ctx()));
+                if frame == 2 {
+                    let visible = |label: &str| {
+                        output.shapes.iter().any(|shape| {
+                            matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == label)
+                        })
+                    };
+                    assert_eq!(visible("Return to game"), !(ready || finished));
+                    assert_eq!(visible("The benchmark has ended."), ready || finished);
+                    assert!(visible("Retry save") && visible("Exit without confirmed progress"));
+                    assert!(!player.save_close_permitted);
+                }
+                output.drop_without_applying_deltas();
+            }
+        }
+        player.worker.shutdown();
+    }
 
     #[test]
     fn close_dialog_and_its_return_frame_are_outside_game_present_samples() {
