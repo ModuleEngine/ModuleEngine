@@ -1451,10 +1451,15 @@ impl Player {
         if let Some(benchmark) = &mut self.benchmark
             && !benchmark.finished
         {
+            let reason = if self.benchmark_ready_to_finish {
+                "Native Player closed before save confirmation"
+            } else {
+                "Native Player closed before all measured frames completed"
+            };
             benchmark.finish(
                 self.snapshot.as_deref(),
                 self.error.as_deref(),
-                Some("Native Player closed before all measured frames completed"),
+                Some(reason),
             );
         }
     }
@@ -2674,6 +2679,45 @@ mod timing_tests {
             }
         }
         player.worker.shutdown();
+    }
+
+    #[test]
+    fn terminal_benchmark_reports_missing_save_confirmation_after_collecting_frames() {
+        let ctx = egui::Context::default();
+        let mut run = benchmark();
+        run.folder = std::env::temp_dir().join(format!(
+            "module-engine-save-exit-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&run.folder).unwrap();
+        let file = run.folder.join("native-frame-report.json");
+        run.target_frames = 1;
+        run.samples.push(sample(run.started));
+        run.game_frames.push(run.started);
+        assert!(run.completion_reached(None));
+        let outcome = run.outcome.clone();
+        let mut player = Player::new_with_target(neutral_test_host(), &ctx, Some(run), None);
+        player.background_saves = true;
+        player.benchmark_ready_to_finish = true;
+        player.save_close = Some(77);
+        player.save_close_permitted = true;
+        player.shutdown();
+
+        let report: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir(file.parent().unwrap()).unwrap();
+        assert_eq!(report["measured_completed"], 1);
+        assert_eq!(report["unique_game_frames"], 1);
+        assert_eq!(report["complete"], false);
+        assert_eq!(report["measurement_valid"], false);
+        let reason = "Native Player closed before save confirmation";
+        assert_eq!(report["interrupted"], reason);
+        assert_eq!(*outcome.lock().unwrap(), Some(Err(reason.to_owned())));
     }
 
     #[test]

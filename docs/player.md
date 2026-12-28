@@ -90,14 +90,22 @@ publication, failed dependency, owner conflict or worker startup error requires
 an explicit retry. A later save request cannot turn that failure into a capacity
 refusal.
 
-The benchmark stops collecting frames before this close handshake and records
-`service_diagnostics_final` after confirmation. During normal play or an ongoing
-run, `Return to game` cancels closing. Once the run has reached its target or
-ended early, the dialog offers retry and explicit exit only. A failed save
+The benchmark stops collecting frames before this close handshake. A successful
+run records `service_diagnostics_final` after confirmation. During play or an
+ongoing run, `Return to game` cancels closing. Once the run reaches its target
+or ends early, the dialog offers retry and explicit exit only. A failed save
 still requires a decision. The measurement watchdog does not discard progress.
-The waiting dialog, including
-the frame in which the player chooses to return, contributes no game frame
-samples or bindings to the last game image. Slot diagnostics distinguish
+
+If the frame target has been reached but the Player closes before confirmation,
+shutdown attempts to write an interrupted report. Its `interrupted` field reads
+`Native Player closed before save confirmation`. Both `complete` and
+`measurement_valid` are false. The last observed diagnostics cannot confirm
+the final state on disk. A report already written for an earlier interruption
+keeps its original reason.
+
+The waiting dialog, including the frame in which the player chooses to
+return, contributes no game frame samples or bindings to the last game
+image. Slot diagnostics distinguish
 `current_revision` and `published_revision`, tickets, `pending`, `unsaved`, queue
 occupancy and errors. `worker_steps` covers the full committed host step including
 service consumption; renderer and presentation timings keep their own boundaries.

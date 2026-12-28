@@ -43,12 +43,12 @@ pub(super) struct PersistenceOwner {
     consumed: bool,
 }
 impl PersistenceOwner {
-    pub(super) fn new(service: PersistenceService) -> Result<Self, String> {
-        Ok(Self {
+    pub(super) fn new(service: PersistenceService) -> Self {
+        Self {
             synchronous: Some(service),
             background: None,
             consumed: false,
-        })
+        }
     }
     fn service(&self) -> &dyn HostService {
         if let Some(service) = &self.background {
@@ -1248,7 +1248,7 @@ mod tests {
             PersistenceService::new(&root, config, Arc::new(AtomicBool::new(false))).unwrap();
         let lease = service._lease.clone();
         let path = service.path.clone();
-        let mut owner = PersistenceOwner::new(service).unwrap();
+        let mut owner = PersistenceOwner::new(service);
         owner.prepare_for_play();
         assert!(owner.background.is_none());
         owner.enable_background_writes().unwrap();
@@ -1718,7 +1718,7 @@ mod tests {
         let mut services = crate::HostServices::default();
         services
             .services
-            .insert("a".into(), Box::new(PersistenceOwner::new(sync).unwrap()));
+            .insert("a".into(), Box::new(PersistenceOwner::new(sync)));
         services.services.insert(
             "b".into(),
             Box::new(PersistenceOwner {
