@@ -2108,6 +2108,95 @@ mod tests {
     }
 
     #[test]
+    fn native_resume_already_in_flight_cannot_overtake_save_close_in_the_owner_loop() {
+        use crate::native_link::{Action, Client, Outcome, View};
+        use std::sync::mpsc;
+
+        const TIMEOUT: Duration = Duration::from_secs(5);
+        fn post(worker: &GameWorker, mut command: WorkerCommand) {
+            let until = Instant::now() + TIMEOUT;
+            while let Err(rejected) = worker.try_command(command) {
+                assert!(
+                    Instant::now() < until,
+                    "Game mailbox did not accept command"
+                );
+                command = rejected;
+                thread::yield_now();
+            }
+        }
+        fn wait(client: &Client, ready: impl Fn(&View) -> bool) -> View {
+            let until = Instant::now() + TIMEOUT;
+            loop {
+                let view = client.view();
+                if ready(&view) {
+                    return view;
+                }
+                assert!(Instant::now() < until, "Inspector timed out: {view:?}");
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+
+        let fixture = Fixture::new(false);
+        let mut host = fixture.host().with_async_saves().unwrap();
+        let (port, ticket) = crate::native_link::serve().unwrap();
+        host.attach_native_editor(port).unwrap();
+        // Hold exactly one publication. Both mailboxes must have work before
+        // the next owner turn, regardless of socket or scheduler timing.
+        let armed = Arc::new(AtomicBool::new(false));
+        let arm = armed.clone();
+        let (blocked, reached) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        let resume = Mutex::new(resume);
+        let worker = GameWorker::spawn(
+            host,
+            Some(Arc::new(move || {
+                if arm.swap(false, Ordering::AcqRel) {
+                    let _ = blocked.send(());
+                    let _ = resume.lock().unwrap().recv_timeout(TIMEOUT);
+                }
+            })),
+        );
+        let client = Client::connect(&ticket).unwrap();
+        client.select(Some(1), false).unwrap();
+        let initial = wait(&client, |v| v.state.as_ref().is_some_and(|s| s.paused))
+            .state
+            .unwrap()
+            .revision;
+        armed.store(true, Ordering::Release);
+        post(&worker, WorkerCommand::SetPlaying(false));
+        reached.recv_timeout(TIMEOUT).unwrap();
+        let seq = client.submit(initial, Action::Resume).unwrap();
+        wait(&client, |v| {
+            v.receipt
+                .as_ref()
+                .is_some_and(|r| r.seq == seq && r.outcome == Outcome::Accepted)
+        });
+        post(&worker, WorkerCommand::BeginSaveClose { request: 18 });
+        release.send(()).unwrap();
+        let closed = wait(&client, |v| {
+            v.receipt
+                .as_ref()
+                .is_some_and(|r| r.seq == seq && r.outcome != Outcome::Accepted)
+                && v.state.as_ref().is_some_and(|s| s.closing_for_save)
+        });
+        assert!(
+            matches!(closed.receipt.unwrap().outcome, Outcome::Failed(e) if e.contains("waiting for saves"))
+        );
+        let held = closed.state.unwrap();
+        assert!(held.paused);
+        assert_eq!(held.revision, initial);
+        post(&worker, WorkerCommand::CancelSaveClose);
+        let restored = wait(&client, |v| {
+            v.state.as_ref().is_some_and(|s| !s.closing_for_save)
+        })
+        .state
+        .unwrap();
+        assert!(restored.paused);
+        assert_eq!(restored.revision, initial);
+        worker.shutdown();
+    }
+
+    #[test]
     fn native_editor_attaches_to_live_owner_without_ui_or_pixels() {
         use crate::native_link::{Action, Client, Inspection, Outcome};
         fn state(client: &Client, predicate: impl Fn(&Inspection) -> bool) -> Inspection {
