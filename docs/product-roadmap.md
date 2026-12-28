@@ -336,8 +336,7 @@ Repeating a demonstrated procedure gives no evidence of independent use. Catalog
 
 Basis: [independent review](review.md), [portfolio gates](portfolio-roadmap.md), [independent-use protocol](#usability).
 
-<details>
-<summary>Historical optional capability examples (former 1.1–1.3)</summary>
+## Historical optional capability examples (former 1.1–1.3)
 
 <a id="pixel"></a>
 
@@ -419,7 +418,6 @@ A PBR switch or one attractive frame does not establish that the scene can be ed
 
 Basis: [portfolio gates](portfolio-roadmap.md), [current import capabilities](content.md).
 
-</details>
 
 <a id="portfolio"></a>
 

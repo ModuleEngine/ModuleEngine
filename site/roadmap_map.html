@@ -408,7 +408,7 @@
     v05: { id: '0.5', kicker: 'Рубеж версий · на паузе', title: 'Нужный состав', cls: 'paused', tag: 'НА ПАУЗЕ',
       ttl: 'Нужный состав', meta: 'поставка в main на паузе', goal: 'Добавить, убрать или заменить возможность, понимая последствия. Реализация требует принятой контрольной точки и решения владельца о старте.',
       effort: '—', deps: ['g05'], unlocks: [], tasks: [] },
-    g09: { id: '0.9a', kicker: 'Рубеж версий', title: 'Прежний пример боя', cls: 'ver', tag: 'ВЕРСИИ',
+    g09: { id: 'R6–R7 · пример', kicker: 'Исторический пример', title: 'Прежний пример боя', cls: 'ver', tag: 'ИСТОРИЯ',
       ttl: 'Прежний пример боя', meta: 'нужны R6 и R7', goal: 'Исторический вариант игрового примера с зависимостью от R6–R7. Текущий маршрут внешней игры и SDK описан в продуктовой карте.',
       effort: '—', deps: ['R6', 'R7'], unlocks: [], tasks: [] },
     v13: { id: '1.3', kicker: 'Рубеж версий', title: 'Реалистичный рендер', cls: 'ver', tag: 'ВЕРСИИ',
@@ -610,7 +610,7 @@
   add('R1>aiA', [[r1x + 30, topGap], [1114, topGap], [1114, aib.y + 80], [aib.x, aib.y + 80]], 'edge ai', 'at');
   add('R4>aiA', [[r4b.x + r4b.w - 30, r4b.y], [r4b.x + r4b.w - 30, topGap], [1114, topGap], [1114, aib.y + 80], [aib.x, aib.y + 80]], 'edge ai', 'at');
   add('aiA>aiB', [R('aiA'), L('aiB')], 'edge ai', 'at');
-  // R6 → 0.9a over the top and down the right margin
+  // R6 → historical R6–R7 example over the top and down the right margin
   const r6b = box('R6'), g9 = box('g09');
   add('R6>g09', [[r6b.x + r6b.w / 2, r6b.y], [r6b.x + r6b.w / 2, 64], [g9.x + g9.w + 12, 64], [g9.x + g9.w + 12, g9.y + 30], [g9.x + g9.w, g9.y + 30]], 'edge ver', 'ao');
   // R7 skin refit → R9 (soft)
