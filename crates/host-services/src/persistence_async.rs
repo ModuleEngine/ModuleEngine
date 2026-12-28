@@ -592,6 +592,25 @@ impl BackgroundPersistence {
             Ok(())
         }
     }
+    fn release_collected_receipt(&mut self, ticket: u64) -> bool {
+        // The writer may finish between collect() and this lock. Only the
+        // owner advances observed_ticket, in publication order. Removing a
+        // newer receipt here would lose its confirmation or its error.
+        if ticket > self.observed_ticket {
+            return false;
+        }
+        let mut mailbox = self.lock();
+        if let Some(position) = mailbox
+            .results
+            .iter()
+            .position(|result| result.ticket == ticket)
+        {
+            mailbox.results.remove(position);
+            true
+        } else {
+            false
+        }
+    }
 }
 impl HostService for BackgroundPersistence {
     fn background_writes_enabled(&self) -> bool {
@@ -772,17 +791,7 @@ impl HostService for BackgroundPersistence {
         }
         // Collection updates current confirmation before a caller releases its receipt.
         let _ = self.collect();
-        let mut mailbox = self.lock();
-        if let Some(position) = mailbox
-            .results
-            .iter()
-            .position(|result| result.ticket == ticket)
-        {
-            mailbox.results.remove(position);
-            true
-        } else {
-            false
-        }
+        self.release_collected_receipt(ticket)
     }
     fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
@@ -1607,6 +1616,63 @@ mod tests {
         assert!(a["sync_ms"].as_f64().unwrap() >= 0.);
         service.set_persistence_tracing(false);
         assert!(service.diagnostics().get("save_trace").is_none());
+    }
+    #[test]
+    fn acknowledgement_cannot_erase_a_result_arriving_after_collection() {
+        let _serial = serial();
+        for fail in [false, true] {
+            let (root, mut service) = fixture(if fail {
+                "async-ack-error"
+            } else {
+                "async-ack-ok"
+            });
+            let writer = service.writer.as_mut().unwrap();
+            writer.fail_publication_once = fail;
+            let lease = writer._lease.clone();
+            let guard = lease.publication.lock().unwrap();
+            service.consume(&[save(json!({"progress":42}))]).unwrap();
+
+            // Split the two phases of acknowledge_effect at the precise race
+            // boundary. Let the actual writer finish without polling the owner.
+            service.collect().unwrap();
+            assert_eq!(service.observed_ticket, 0);
+            drop(guard);
+            let deadline = Instant::now() + std::time::Duration::from_secs(5);
+            while service.effect_result(service.session, 1)["status"] == "pending" {
+                assert!(
+                    Instant::now() < deadline,
+                    "writer did not publish a receipt"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            assert_eq!(
+                service.effect_result(service.session, 1)["status"],
+                "completed"
+            );
+            assert!(!service.release_collected_receipt(1));
+            assert!(service.has_pending_effects());
+            assert!(service.has_unsaved_effects());
+
+            assert!(service.acknowledge_effect(service.session, 1));
+            assert_eq!(
+                service.effect_result(service.session, 1)["status"],
+                "expired"
+            );
+            assert!(!service.has_pending_effects());
+            assert_eq!(service.observed_ticket, 1);
+            assert_eq!(service.has_unsaved_effects(), fail);
+            assert_eq!(service.last_error.is_some(), fail);
+            if fail {
+                assert_eq!(service.published_ticket, None);
+                service.retry_pending().unwrap();
+                drain(&mut service);
+                assert_eq!(service.published_ticket, Some(2));
+            } else {
+                assert_eq!(service.published_ticket, Some(1));
+            }
+            assert!(!service.has_unsaved_effects());
+            assert_eq!(published(&root), json!({"progress":42}));
+        }
     }
     #[test]
     fn explicit_receipt_acknowledgement_expires_only_completed_local_ticket() {
