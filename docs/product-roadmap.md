@@ -4,13 +4,13 @@
 
 <a id="current-position"></a>
 
-## Current position · 18 December 2026
+## Current position · 28 December 2026
 
 <!-- roadmap-overview -->
-- **Product.** 0.4.2 remains the latest owner-accepted milestone. 0.5 implementation has started: V0.5.1 is accepted in main. The principal modular framework work remains accepted within its recorded scope.
-- **Stabilization.** Waves 1–4 and findings 07–08 of wave 5 are accepted: 15/17 findings closed. Findings 09–10 remain open; Hi-Z, SSAO and TAA candidate PRs await decision.
-- **In progress.** V0.5.2 (safe removal with named consumers and Undo) has started. V0.5.3 has not started. Option B and all G2 decisions remain in force. The first G2 cycle awaits its own start decision after stabilization.
-- **Waiting.** Practical V0.5.0 Full/Team checks are recorded; unaided discovery by an unfamiliar developer remains unverified. G1/V0.5.4 awaits clean Windows and V0.7.1 awaits an unaided run of both examples by an unfamiliar developer.
+- **Product.** 0.4.2 remains the latest owner-accepted milestone. V0.5.1–V0.5.3 are implemented in main. Owner acceptance of 0.5 and clean-Windows G1/V0.5.4 remain open.
+- **Accepted technical work.** SSAO/TAA (#183/#178), history (#195), Custom preparation (#196), slot ownership (#197), comparison tools (#198), the asynchronous-game prototype (#199) and Native Garden (#202) are in main within their recorded limits.
+- **In progress.** Asynchronous saves (#203) and the separate-game Editor connection (#204) remain open. Uncertainty in blocking performance metrics keeps #203 outside acceptance; #204's real Editor stand check follows accepted #203. Their combined version is unverified.
+- **Direction.** The approved 1.0 target is an external native game, optional connected Editor and a selected static composition. After 0.5, check that an independent game builds and runs with a pinned SDK before MAU. A small independent sample replaces the future G2 obligation alongside MAU. Independent-use, rights, safety and real-delivery gates remain mandatory.
 <!-- /roadmap-overview -->
 
 [Stabilization evidence](#stabilization) · [Modular framework acceptance](#mf-p7-p8-status) · [Owner check cards](product-roadmap-checks.md)
@@ -19,7 +19,7 @@ The planning baseline was recorded on 17 November 2026. Current status is dated 
 
 For the final demonstration, a game author selects the required capabilities. A second developer reproduces the configuration from its description and changes a second game. The first game still builds and plays as before. A player receives only what their game needs.
 
-This document records the reviewed sequence and its full acceptance expectations. **Milestone 0.4.2 closed on 17 November 2026. The [engine rebuild track](#rebuild) began on 21 November 2026. The 0.5 brief and new UI work paused at that point. R1, R3, R4 and the [recorded R6 scope](#r5-r6-acceptance) are accepted. The 0.5 start was subsequently approved. V0.5.1 is accepted in `main`. See the current position for the remaining scope.** See [accepted rebuild stages and available next moves](#rebuild-status) and [current P7–P8 status](#mf-p7-p8-status). The 0.4.1 implementation and historical 0.4.2 engineering evidence remain recorded below. Future version numbers and milestone scopes are planning labels: they do not mean those versions have shipped, authorize every implementation, or promise dates. Existing specifications, ownership boundaries and budgets remain in force. Use the agreed [0.5 composition and dependency scope](#compose) for the next brief and the [owner check cards](product-roadmap-checks.md) for short personal checks.
+This document records the reviewed sequence and its full acceptance expectations. **Milestone 0.4.2 closed on 17 November 2026. The [engine rebuild track](#rebuild) began on 21 November 2026. The 0.5 brief and new UI work paused at that point. R1, R3, R4 and the [recorded R6 scope](#r5-r6-acceptance) are accepted. The 0.5 start was subsequently approved. V0.5.1–V0.5.3 are implemented in `main`. Owner acceptance remains separate. See the current position for the remaining scope.** See [accepted rebuild stages and available next moves](#rebuild-status) and [current P7–P8 status](#mf-p7-p8-status). The 0.4.1 implementation and historical 0.4.2 engineering evidence remain recorded below. Future version numbers and milestone scopes are planning labels. They do not mean those versions have shipped, authorize every implementation, or promise dates. Existing specifications, ownership boundaries and budgets remain in force. Use the agreed [0.5 composition and dependency scope](#compose) for the next brief and the [owner check cards](product-roadmap-checks.md) for short personal checks.
 
 [Version map](#map) · [Baseline](#baseline) · [Starting handoff](#start) · [Independent use](#usability) · [Release decisions](#decision) · [Engine rebuild](#rebuild) · [AI-assisted live authoring](#ai-authoring)
 
@@ -38,17 +38,52 @@ This document records the reviewed sequence and its full acceptance expectations
 | [0.6](#pin) | Identical starting configurations for A and B; changing B does not require updating A. | Stability |
 | [0.7](#extend) | Two distinct tasks: configure an existing function and write a new one. | Extensions |
 | [0.8](#restore) | One entry description, available pinned sources/resources and an understandable refusal. | Handoff |
-| [0.9a](#combat) | A playable segment and a second consumer without progression or loot. | G2 foundation |
-| [0.9b](#campaign) | Three locations, a complete campaign and independent delivery. | G2 game |
+| [0.9a](#combat) | Representative MAU slice and an independent small SDK consumer. | External games |
+| [0.9b](#campaign) | Durable world, recovery and independent delivery of the declared game scope. | Game delivery |
 | [1.0](#author) | One bounded, honestly declared product version for authors. | Tool acceptance |
-| [1.1](#pixel) | Sprite-built levels without mandatory spatial-scene or ARPG components. | G3 breadth |
-| [1.2](#flight) | A spatial course, orientation, camera and collisions. | G4 breadth |
-| [1.3](#real) | A game environment with PBR, lighting and controlled cost. | G5 breadth |
-| [1.3.x](#portfolio) | One common release and a separate decision for each game; games six to ten only answer a new question. | Portfolio |
+| [Optional 1.1](#pixel) | Sprite-built levels without mandatory spatial-scene or ARPG components. | Optional capability demonstration |
+| [Optional 1.2](#flight) | A spatial course, orientation, camera and collisions. | Optional capability demonstration |
+| [Optional 1.3](#real) | A game environment with PBR, lighting and controlled cost. | Optional capability demonstration |
+| [Optional 1.3.x](#portfolio) | Independent checks of needed functions. No fixed game count. | Optional capability demonstration |
 
-The [current position](#current-position) records starts and open checks. G1 clean delivery has a separate acceptance check. The 0.5 composition route leads to 0.6; the first G2 cycle and full V0.9a acceptance have [separate prerequisites](#combat). Before 1.0, tool readiness, full-environment handoff in 0.8 and real games converge. After 1.0, test breadth without delaying the first useful editor.
+The [current position](#current-position) records starts and open checks. G1 clean delivery has a separate acceptance check. The 0.5 composition route leads to 0.6. The external-game route has [explicit prerequisites](#transition-10). Before 1.0, tool readiness, full-environment handoff in 0.8 and real games converge. After 1.0, test breadth without delaying the first useful editor.
 
-There are **two finish lines**. 1.0 answers “can a team work independently in the declared configurations?” The 1.3.x result answers “has that been demonstrated by five substantially different finished games on one foundation?” One answer does not establish the other. After 0.4.1, record actual days spent on tooling, game content and fixes before estimating later work. Without those observations, a calendar estimate for G2 or G5 would be speculation.
+**Independent use and demonstrated capability.** 1.0 requires the independent author, extension and recipient checks below. Test additional capabilities when a concrete user need appears. Demonstrate the required function end to end in an independent project and delivered game, with isolation, rights, safety, budgets and clean delivery. A fixed count of games or numbered genre sequence is not an acceptance criterion. No dates can be inferred without measured work.
+
+<a id="transition-10"></a>
+
+## Approved transition to 1.0 · target and delivery order
+
+The [1.0 architecture decision](decisions.md#native-sdk-10) defines the destination. It does not declare that destination implemented or accept an open PR. This roadmap is the single status record. Technical contracts describe the behavior of their own implemented versions.
+
+| Result | Dependency and acceptance | Current status / fallback |
+| --- | --- | --- |
+| Close 0.5 | Owner follows the consumer/removal/Undo card. Separately run changed-wall G1 on clean Windows, with audible sound, exit and Continue, without checkout, Editor or compiler. | Technical V0.5.1–3 are in main. Owner acceptance and G1/V0.5.4 remain open. Keep the previous delivery. |
+| External game and SDK skeleton | After 0.5, pin the SDK and separate composition resolution from launch. First an external `sample.counter` registers its own system/schema through the public path, then proves windowed and headless sealed launch. An incompatible schema is refused. Changing B leaves A unchanged. No game-specific SDK patch or central stock-game entry. | Technical preparation has started in a separate branch. The external SDK has not passed acceptance and MAU implementation has not started. Native Garden (#202) is a useful accepted technical step, not proof of an independent SDK. Return to the previous pin on failure. This gate precedes MAU implementation. |
+| Author can develop MAU | After the external-game gate, a separate Cargo project owns rules, data and simulation. IDE/debugger launch remains usable. Editor connects to the game in its own window and detaches without stopping it. Measure connection cost and command delay. | Planned game work; #204 is open, its real Editor stand check follows accepted #203. Built-in Play is outside the mandatory path until a concrete need is demonstrated. |
+| Durable long-lived world | Bounded data/tasks, regional loading, exact publication acknowledgements, crash recovery and explicit migration. Prove a representative region/save/disconnect/relaunch sequence without silent loss or a full-history walk on each step. | #203 remains open under its own performance and safety gates; #200 is an open recovery prototype. Keep the prior package and confirmed data generation on failure. |
+| Independent game delivery | Prepared data and selected code only. No author Rust/HLSL, toolchain, unrelated games or unnecessary legacy Player. Clean install, update/rollback, agreed device budgets and genuine presentation/input checks. | Planned. Old acceptance packages remain intact. Do not release an unreproducible candidate. |
+| SDK 1.0 | Declared support contracts, external extension, an independent small sample, the agreed part of MAU with a representative game workload and unaided handoff. Follow V1.0.1–4, including new participants after substantial route changes. | Planned. One successful game does not prove independent extension or genre breadth. Missing mandatory evidence keeps acceptance open. |
+
+**Game obligations.** G1's promised 0.5 checks remain. The future complete G2 campaign is replaced by the agreed part of the MAU project and a small independent SDK consumer. The [old 27-point brief](#g2-agreement) is historical and is not marked completed. This narrows the promised genre evidence. Before retiring an old fixture, retain every unique safety/performance check on minimal data and record its replacement baseline. Do not claim that different games establish a not-worse result. Existing issued packages and owner data require explicit preservation or migration.
+
+**Acceptance stays real.** Keep the owner plus four new developers, the U1–U3 threshold, two participants per role, and a separate U6 recipient in [1.0 acceptance](#author). Full/Team rights, project isolation, rollback, clean delivery and comparable performance/startup/first-frame pairs remain mandatory. The [Bench rule](bench.md#not-worse) is unchanged. Uncertainty is recorded as uncertainty. Sending a Vulkan frame is not proof of OS presentation, audible sound or input-to-screen delay. No calendar promise follows from this target.
+
+<a id="integration-status"></a>
+
+### Integration and open work · 28 December 2026
+
+Statuses below describe the accepted main snapshot `645d25b3`. Older measurements remain bound to their source/artifact snapshots, including pre-migration history. They are not transferred to rewritten commits merely by matching a PR number.
+
+| Work | State and evidence boundary |
+| --- | --- |
+| 0.5 | [#191](https://github.com/ModuleEngine/ModuleEngine/pull/191) and [#193](https://github.com/ModuleEngine/ModuleEngine/pull/193) merged. V0.5.2 removal/Undo and V0.5.3 minimal no-audio export. Technical readiness does not close owner acceptance. |
+| History / Custom / persistence | [#195](https://github.com/ModuleEngine/ModuleEngine/pull/195), [#196](https://github.com/ModuleEngine/ModuleEngine/pull/196), [#197](https://github.com/ModuleEngine/ModuleEngine/pull/197) merged. History boundary/retention, stricter Custom preparation/timeout checks and one writable-slot owner. Natural 150 ms overruns are not explained by the timeout assertion. |
+| Native-game investigation | [#198](https://github.com/ModuleEngine/ModuleEngine/pull/198) comparison tools and [#199](https://github.com/ModuleEngine/ModuleEngine/pull/199) isolated asynchronous-game prototype merged. Synthetic scaling is not Player FPS acceptance. |
+| Native Garden | [#202](https://github.com/ModuleEngine/ModuleEngine/pull/202) merged. A separate Cargo entry uses the shared Player/GPU path. Keyboard Play, one-move victory, save, exit and Continue were checked. Physical audibility, mouse and input-to-OS-presentation delay remain unconfirmed. It is not yet a general external check that the SDK works for independent projects. |
+| Async saves | [#203](https://github.com/ModuleEngine/ModuleEngine/pull/203) open. Acceptance remains open because blocking performance results remain inconclusive. The number and identity of those results depend on the tested source and delivery. Diagnostic A/B/C isolates save-wait pauses but does not replace final-version acceptance. An early memory peak is not fully explained. Default behavior is not changed by this target. |
+| Connected Editor | [#204](https://github.com/ModuleEngine/ModuleEngine/pull/204) open. The real Editor stand and combined #203/#204 version are unverified. Preserve private control authorization without logging it. |
+| Other candidates | [#116](https://github.com/ModuleEngine/ModuleEngine/pull/116) Sponza CPU/geometry, [#176](https://github.com/ModuleEngine/ModuleEngine/pull/176) Hi-Z, [#192](https://github.com/ModuleEngine/ModuleEngine/pull/192) exact-tree verification, [#194](https://github.com/ModuleEngine/ModuleEngine/pull/194) graphics acceptance, [#200](https://github.com/ModuleEngine/ModuleEngine/pull/200) recovery and [#201](https://github.com/ModuleEngine/ModuleEngine/pull/201) full-scene observation remain open. Their presence is not authorization to merge. Full-frame CPU RGBA transfer is not the target production Play path. |
 
 <a id="baseline"></a>
 
@@ -58,9 +93,9 @@ There are **two finish lines**. 1.0 answers “can a team work independently in 
 
 **Configuration.** There is one ModuleEngine and several game documents with local settings. Engine/Project tabs are layouts, not game selectors or the source of rights. Full with validated sources can configure architecture; Team receives only changes permitted to the project. Profile versions, exact bindings, Inherit Current, explicit profile publication within the current document and a separate Player already exist. JSON alone cannot install an absent native implementation.
 
-**Games.** G1 Crate Garden has ten finished levels and an implementation accepted on the current Windows PC. Launching a relocated package on that same machine was checked; a clean environment remains a separate condition. Two Arenas is a technical example, not finished G2. The G2 decisions from 6 November remain in force and are [recorded below](#g2-agreement). G3–G5 are proposed ways to demonstrate the agreed diversity.
+**Games.** G1 Crate Garden has ten finished levels and an implementation accepted on the current Windows PC. Launching a relocated package on that same machine was checked. A clean environment remains a separate condition. Two Arenas is a technical example, not finished G2. The former G2 brief is [preserved as history](#g2-agreement). The [approved transition](#transition-10) supersedes its future product obligation. The former G3–G5 briefs are optional capability examples, not numbered product obligations.
 
-**Still to prove.** Independent work by an unfamiliar author, restoration of the full environment on a clean machine, coexistence of old and new native implementations, and a common release for five games. Old reports do not establish hardware Linux, physical DPI/input or new FPS results. Mobile-style means a PC game, not a phone port.
+**Still to prove.** Independent work by an unfamiliar author, restoration of the full environment on a clean machine, coexistence of old and new native implementations, and independently verified selected compositions on a declared SDK release. Old reports do not establish hardware Linux, physical DPI/input or new FPS results. Mobile-style means a PC game, not a phone port.
 
 Basis: [current status](current-status.md), [G1 evidence and acceptance boundaries](archive/g1-verification-20261101.md), [editor clarity plan](editor-clarity-plan.md), [composition direction](engine-composition-direction.md).
 
@@ -68,14 +103,14 @@ Basis: [current status](current-status.md), [G1 evidence and acceptance boundari
 
 ## Next brief — 0.5 composition and understandable dependencies
 
-**Entry.** Milestone 0.4.2 closed on 17 November 2026. The technical checkpoint and practical V0.5.0 audit have been completed within their recorded limits. The 0.5 start was approved. V0.5.1 is accepted and V0.5.2 is in progress. The brief follows the [agreed 0.5 scope](#compose): current capabilities, examples with and without audio, rights and actual Player-composition evidence.
+**Entry.** Milestone 0.4.2 closed on 17 November 2026. The technical checkpoint and practical V0.5.0 audit have been completed within their recorded limits. The 0.5 start was approved. V0.5.1–V0.5.3 are implemented. The owner card remains open. The brief follows the [agreed 0.5 scope](#compose). Current capabilities, examples with and without audio, rights and actual Player-composition evidence.
 
 1. Preserve the working UI and authored data. Reconcile stage 4 with implemented 2A and complete only confirmed gaps instead of repeating a redesign.
 2. In Full, show the audio consumer and removal consequences. First refuse clearly while the request is needed; after removing the request, carry the change through UI, runtime and a real Player package. Provide restoration of previous values.
 3. Give the owner two identified examples and a short card: attempt to remove a required capability → resolve the dependency → run without the service → restore it. Team receives permitted settings only; technical composition evidence stays separate.
 4. The parallel G1 card relocates the reference package to clean Windows with declared drivers. Launch without checkout, Editor or compilers; complete a level, hear sound, exit, continue and check score/progress. On the developer machine, separately change a level wall, save, reopen and export; observe the new wall on the player machine. Without a second PC or agreed clean image, record “not checked”; G1 retains its previous acceptance scope.
 
-The steps retain their acceptance criteria. See the current position for implementation and acceptance status. The parallel G2 foundation retains its agreed entry conditions and need not wait for all tools.
+The steps retain their acceptance criteria. See the current position for implementation and acceptance status. The external-game route now follows the [approved transition](#transition-10).
 
 <a id="render"></a>
 
@@ -119,11 +154,11 @@ Original detailed brief: [0.4.2 plan](archive/release-042-plan.md). The protocol
 
 ## 0.5 — Selecting capabilities and understanding the impact
 
-**Status — R1, R3, R4 and the recorded R6 scope are accepted. 0.5 implementation has started. V0.5.1 is accepted in `main`. V0.5.2 is in progress. V0.5.3 has not started.**
+**Status — R1, R3, R4 and the recorded R6 scope are accepted. 0.5 implementation has started. V0.5.1–V0.5.3 are implemented in `main`. The owner card and V0.5.4 remain open.**
 
 Disabling a button while retaining its service, resource requirement and Player dependency does not remove unnecessary engine capabilities.
 
-**Entry and dependencies.** Milestone 0.4.2 is closed. Preserve the 0.4.1 route. V0.5.0 recorded preparatory verification of existing behavior before implementation. The 0.5 brief follows the scope below. The parallel G1 and G2 checks retain their own entry conditions.
+**Entry and dependencies.** Milestone 0.4.2 is closed. Preserve the 0.4.1 route. V0.5.0 recorded preparatory verification of existing behavior before implementation. The 0.5 brief follows the scope below. G1 retains its own acceptance conditions. Future game work follows the [approved transition](#transition-10).
 
 **Plan items (revised 27 November 2026).** `V` marks the version route; effort is a rough guess for one developer. The former items 1 and 2 are replaced by an audit: 2A already covers the window/project split and PR #67 (R4.2–R4.3) already selects linked games.
 
@@ -131,11 +166,11 @@ Disabling a button while retaining its service, resource requirement and Player 
 | --- | --- | --- | --- | --- |
 | V0.5.0 | Audit existing behavior: the Open/Recent, hidden-draft, Cancel and error transitions against 2A, and how an author finds input, audio and the other existing functions for the actual composition and rights. | Record the observed routes and confirmed gaps for both parts of the audit. Each failing route has an automated or scripted check. No new UI or 0.5 implementation is part of the audit. | 2A | Practical audit completed · independent discovery unverified |
 | V0.5.1 | Read-only map “who uses this / what stops working”, built from the Overview data. | For the two reference projects (with and without audio) the map matches the actual service requests; test. | R4.3 | Done |
-| V0.5.2 | Refuse removal of a needed capability with the consumer named; after the request is removed, apply as a whole with Undo; inactivation keeps values. | First attempt changes no file; Undo restores the previous values exactly; Full only. | V0.5.1 | In progress (1–1.5 w) |
-| V0.5.3 | Minimal package without an audio request. | The export has no operative audio settings, no service start, no optional audio feature and no unneeded WAV; checked in CI. | V0.5.2, R6.3 | 3–5 d |
+| V0.5.2 | Refuse removal of a needed capability with the consumer named. After the request is removed, apply as a whole with Undo. Inactivation keeps values. | First attempt changes no file. Undo restores the previous values exactly. Full only. | V0.5.1 | Done |
+| V0.5.3 | Minimal package without an audio request. | The export has no operative audio settings, no service start, no optional audio feature and no unneeded WAV. Checked in CI. | V0.5.2, R6.3 | Done |
 | V0.5.4 | Run the parallel [G1 clean-Windows card](product-roadmap-checks.md#g1--player--clean-windows). | Pass only when the delivered Player runs on clean Windows without the checkout, Editor or compiler, a level is completed with the expected sound, and progress is restored on relaunch after exit. Verify the changed wall from the card. “Not checked” leaves this result and acceptance that depends on it open. | none | Awaiting verification on clean Windows |
 
-**Recorded evidence (18 December 2026).** [#179](https://github.com/ModuleEngine/ModuleEngine/pull/179) supplied the practical Full and Team audit (26 material scenarios and 41 workflow scenarios across revisions, including ten targeted repeats in #705). Checked transitions, draft guards, rights and existing capability discovery; three discovery gaps were confirmed. Scripted selection and capture do not establish unaided discovery, physical audio output or manual file-picker use. [#180](https://github.com/ModuleEngine/ModuleEngine/pull/180), [#181](https://github.com/ModuleEngine/ModuleEngine/pull/181) and [#182](https://github.com/ModuleEngine/ModuleEngine/pull/182) add accepted technical measurement routes. [#185](https://github.com/ModuleEngine/ModuleEngine/pull/185) (`0f0814e8`) supplies the [read-only capability usage map](engine-overview.md#capability-usage-v051) in Full and Team (19 tests and four windows in Pueue #761). Removal and Undo are the scope of the active V0.5.2. The minimal exported package remains the unstarted V0.5.3. The owner card remains a separate check.
+**Recorded evidence (18 December 2026).** [#179](https://github.com/ModuleEngine/ModuleEngine/pull/179) supplied the practical Full and Team audit (26 material scenarios and 41 workflow scenarios across revisions, including ten targeted repeats in #705). Checked transitions, draft guards, rights and existing capability discovery. Three discovery gaps were confirmed. Scripted selection and capture do not establish unaided discovery, physical audio output or manual file-picker use. [#180](https://github.com/ModuleEngine/ModuleEngine/pull/180), [#181](https://github.com/ModuleEngine/ModuleEngine/pull/181) and [#182](https://github.com/ModuleEngine/ModuleEngine/pull/182) add accepted technical measurement routes. [#185](https://github.com/ModuleEngine/ModuleEngine/pull/185) (`0f0814e8`) supplies the [read-only capability usage map](engine-overview.md#capability-usage-v051) in Full and Team (19 tests and four windows in Pueue #761). [#191](https://github.com/ModuleEngine/ModuleEngine/pull/191) implements V0.5.2 removal/Undo and [#193](https://github.com/ModuleEngine/ModuleEngine/pull/193) implements the V0.5.3 minimal export. Both are in main. The owner card remains a separate check.
 
 R6.3 brought Kira to `main`. The tested audio scenario at `c199903` used the earlier WinMM mixer. Once 0.5 starts, verify that scenario against Kira. The numbered scope below stays as the description of intent.
 
@@ -186,7 +221,7 @@ Basis: [profiles and pins](engine-profiles.md), [scene sources](scene-files.md),
 
 The owner needs control beyond a catalogue of existing buttons. An external author tests that control without having to guess where the demonstration game is embedded.
 
-**Entry and dependencies.** Clear selection from 0.5 and a way to pin the starting variant. After a separate G2 start, its first real consumer can exercise an extension while environment restoration proceeds.
+**Entry and dependencies.** Clear selection from 0.5 and a way to pin the starting variant. An external native game and an independent small sample must exercise extension contracts while environment restoration proceeds.
 
 **Acceptance status.** The [one-page HLSL and Rust guide](extension-samples.md) and its technical checks are available. V0.7.1 still needs an unfamiliar developer to follow the guide unaided. The [minimum contract and registration work](#mf-p7-p8-status) and the accepted HDR replacement example provide separate evidence for V0.7.2 and V0.7.3. The deeper Deferred replacement remains a separate planned check under V0.7.4.
 
@@ -240,63 +275,38 @@ Basis: [tool restoration](toolchain.md), [Full/Team delivery](distribution.md), 
 
 <a id="combat"></a>
 
-## 0.9a — one complete encounter proves the modules useful
+## 0.9a — external games test the SDK in practice
 
-Otherwise the editor could be polished for months before discovering that a real character cannot be imported or enemy behavior cannot be configured.
-
-**Entry and dependencies.** After stabilization, option B pairs the minimum 0.5 work identified by V0.5.0 with the first G2 cycle. A bounded G2 prototype can begin after a separate start decision while 0.5 proceeds. The 27 G2 decisions below remain in force. Full V0.9a acceptance requires all V0.9a criteria, including the second independent composition in V0.9a.5 with its V0.5.2 dependency. See the [current position](#current-position).
-
-**Plan items (revised 27 November 2026).** What exists: ARPG has `chase` and `boss` AI, melee combat, health, portals and audio events (`gameplay-arpg`, Two Arenas content), movement/collision on a horizontal plane, Rapier 3D physics (R6.1) and glTF skin/clip import with CPU playback (R7.1). Not in code: dash, projectile, a behavior graph editor, character animation in the game. The animation graph is tracked as R7.4 and weapon attachment as R7.5, not repeated here.
+**Revised target · 28 December 2026.** The [approved transition](#transition-10) replaces future G2 production with MAU and a small independent consumer. This is planned work, not MAU code or a claim of completed G2 criteria. The external `sample.counter` gate comes first. It must work without private changes to SDK sources. Preserve the 0.6–0.8 pinning, extension and restoration results.
 
 | ID | Action | Measurable criterion | Depends on | Effort / status |
 | --- | --- | --- | --- | --- |
-| V0.9a.1 | One real episode: arena, hero, one opponent, obstacle, checkpoint, with a redistributable model and clips. | Hero skeleton and clips play in the gameplay camera; asset licenses recorded; readability agreed from the game camera. | R7.1, R7.5 | 1 w |
-| V0.9a.2 | Execution foundations: dash and projectile with independent cooldowns on the existing melee; movement and collision through Rapier. | Tests for miss, hit, wall and stop; the technical module reports events and combat decides damage. | R6.2, R7.3 | 1.5–2 w |
-| V0.9a.3 | Behavior graph with a text source and visible active state, edited during paused Play. | Both animation and behavior graphs execute in gameplay. While Play is paused, edit an animation transition and an enemy condition, then resume and check the changes and Undo. Compatible state is kept, incompatible changes offer reset, and errors keep the accepted version. | R7.4, R1.5 | 1–1.5 w |
-| V0.9a.4 | Close the loop through Player: telegraph, outcome, death, checkpoint return, early 20-enemy load. | S2 frame p95 [not worse](bench.md#not-worse) than R0.6 with animated enemies; a tester plays without schema help. | R6.3, R7.2 | 1 w |
-| V0.9a.5 | Second independent composition without XP or loot. | Same combat in a second project, no Core/Host change; G1 regressions pass. | V0.5.2, V0.9a.2 | 3–5 d |
+| V0.9a.1 | Agree a representative MAU slice after the external SDK gate. | Declare gameplay, world/data load, target devices, licenses and budgets before implementation. No inferred planetary scale or network requirement. | V0.6.1, V0.7.2 | Not started |
+| V0.9a.2 | Game-owned native rules and data in a separate Cargo project. | Own system/schema registers, builds, runs headless and windowed through the same resolved composition. SDK sources unchanged. Incompatible input rejected. | V0.9a.1 | Not started |
+| V0.9a.3 | Author workflow through IDE/debugger and optional connected Editor. | Change a rule, observe it, detach/reconnect without stopping the game. Stale commands rejected. Failed change preserves accepted state. Record cost and delay. Embedded Play is not mandatory. | V0.9a.2 | Not started |
+| V0.9a.4 | Complete the agreed slice and measure its actual load. | An unfamiliar tester reaches its outcome. Real presentation/input and comparable gameplay/startup budgets pass on declared devices. Synthetic callback rates are insufficient. | V0.9a.2, V0.9a.3 | Not started |
+| V0.9a.5 | Independent small SDK consumer. | A different author registers their own system/schema without central game registration or SDK edits. Changing B leaves A unchanged. Affected G1/minimal regressions pass. | V0.5.2, V0.9a.2 | Not started |
 
-### Ordered work
+**Owner check.** Follow the agreed slice, change one rule through the delivered author route and restore it. Ask another author to build the independent small project from public documentation. Check both delivered executables. A built-in stock game is not the second independent consumer.
 
-1. **Take one real episode and assets.** A small arena, hero, one opponent, obstacle and checkpoint. Select a model/clips distributable with the source project; define skeleton, import, pose transition, hit event and weapon attachment. Agree readability from the gameplay camera, not merely the importer preview.
-2. **Build execution foundations on that episode.** Movement/collision, melee hit, interruptible action, dash and projectile with independent cooldowns. The technical module plays the clip and reports an event; combat mechanics decide who takes damage; values and appearance belong to the game. Check miss, hit, wall and stopping.
-3. **Let the author control the actual encounter.** Animation and behavior graphs each have a text source and visible active state. During paused Play, change a transition/condition. Preserve compatible state, offer explicit reset for incompatibility, retain the accepted version on error. A static mockup does not count. The animation graph is tracked as [R7.4](#rebuild); the behavior graph stays here.
-4. **Close the loop through Player.** Audio/visual telegraph, combat outcome, death and checkpoint return. Build Player and let someone play without explaining its schemas. Compare the trial encounter with a 20-active-enemy load early, before multiplying content.
-5. **Obtain a second independent composition.** The same shared combat works in a second project with fixed stats and no XP/loot systems, mandatory fields or dependencies. Finish and verify required reusable first-goal G2 contracts before full campaign production. Run affected G1 regressions.
-
-**Owner check.** Start with two test projects and the arena Player; one project has no progression. Fight, dodge and reach a checkpoint. As author, change one animation transition and one enemy condition, observe effects and restore them. Run the same encounter in the second composition. Behavior visibly changes and returns after reversal. The second game needs neither XP/loot nor changes to Core/Host game rules.
-
-**Team evidence.** Real skeleton import/frame, executable graphs/text, package/save, second consumer, original G2 load and G1 regressions. A new shared module has a consumer, not merely a description.
-
-Basis: [portfolio/game gates](portfolio-roadmap.md), [G1 assessment](archive/g1-engine-assessment.md), the preserved G2 decisions above.
+**Scope change.** The [historical G2 brief](#g2-agreement) and the [previous roadmap](https://github.com/ModuleEngine/ModuleEngine/blob/645d25b396c11a4bfb7b8d7d3a10062167c172ae/docs/product-roadmap.md#combat) preserve the removed encounter/campaign commitments. They are not marked passed. Keep their unique safety and performance regressions on minimal fixtures before retiring old examples.
 
 <a id="campaign"></a>
 
-## 0.9b — the author builds complete G2 on the verified foundation
+## 0.9b — durable world and independent game delivery
 
-One encounter shows how to extend the engine. Only a full game demonstrates that editor, content and saves withstand production.
-
-**Entry and dependencies.** G2's second goal starts after its accepted first-goal foundation. 0.9a is the first complete example, not a substitute for the remaining required foundation.
-
-**Plan items (revised 27 November 2026).** None of progression exists in code yet: no experience, pickups, inventory or slots, no three-location content, no save-slot route for G2. G2's 27 preserved decisions stay the source of detail.
+A successful short slice does not establish long-lived data, recovery or production delivery. Agree the game's actual release scope separately. Do not substitute a promise of MAU without an agreed scenario for the former G2 campaign.
 
 | ID | Action | Measurable criterion | Depends on | Effort / status |
 | --- | --- | --- | --- | --- |
-| V0.9b.1 | Three locations, melee/ranged/heavy enemies, boss with three attacks and two phases, set up in the project. | Each element authored through project tools, not hardcoded; boss phases covered by tests. | V0.9a.1, V0.9a.2, V0.9a.3, V0.9a.4, V0.9a.5 | 2–3 w |
-| V0.9b.2 | Progression: experience, level-up choice, pickups, bonuses, weapon/armor/amulet slots. | Data → UI → save route works; inventory pauses the game; equipment visible. | V0.9b.1 | 2 w |
-| V0.9b.3 | User journey and saves: hints, start, victory, replay, checkpoint restart. | Death and exit keep XP and items; only the unfinished encounter repeats; playthrough measured at 20–30 min. | V0.9b.2 | 1.5 w |
-| V0.9b.4 | Delivery and cost. | Mean and p95 distinguishable-frame interval ≤16.667 ms at 1080p with 20 enemies; edit reaches relocated Player; G1 checks rerun. | V0.9b.3, V0.5.4 | 1 w |
+| V0.9b.1 | Bounded world storage and tasks for the agreed representative load. | Active entities and large typed data have explicit owners, revisioned results and limits. No whole-history scan on an unchanged step. | V0.9a.1, V0.9a.2, V0.9a.3, V0.9a.4, V0.9a.5 | Not started |
+| V0.9b.2 | Progress publication and recovery. | One slot owner, exact current-revision acknowledgements, explicit errors/retry, Undo and shutdown. Crash/relaunch preserves confirmed data. Async implementation requires its own acceptance. | V0.9b.1 | Not started |
+| V0.9b.3 | Complete the agreed game journey and migration. | Region/save/disconnect/relaunch sequence passes, incompatible data is refused or explicitly migrated. Previous package/generation retained for rollback. | V0.9b.2 | Not started |
+| V0.9b.4 | Independent sealed delivery and cost. | Clean machine runs selected game code and prepared data without author Rust/HLSL, tools, unrelated games or unnecessary Player. Update/rollback, declared device budgets and comparable baselines pass. | V0.9b.3, V0.5.4 | Not started |
 
-1. **Expand the agreed content.** Three sequential locations; melee, ranged and heavy enemies; a boss with three attacks/two phases. Configure exact behavior in the project using the new tools. Sword and two-handed hammer differ in tempo. Dash interrupts attacks/projectile preparation and is blocked by walls.
-2. **Connect progression and combat.** Experience, level-up/upgrade choice, ground items/click pickup, one or two random bonuses and three slots: weapon, armor, amulet. Weapon/armor changes are visible. Inventory and upgrade choice pause the game. Carry the route from data through UI and saving.
-3. **Finish the user journey.** Control hints, start, three locations, victory and replay. Death/exit preserve XP/items; the next launch starts at the checkpoint and repeats only the unfinished encounter. Use permitted asset licenses and honor the agreed Diablo III visual direction within the chosen content. Measure the 20–30-minute active-play target through an actual playthrough.
-4. **Check delivery and cost.** Play the full campaign; change one parameter/content item in the ordinary editor, save and observe it in relocated Player. On the agreed PC/content, check mean and p95 distinguishable-frame intervals ≤16.667 ms at 1920×1080 with 20 active enemies. Callback frequency is not visible FPS. Follow the common clean-delivery procedure and rerun affected G1 checks.
+**Owner check.** Play the agreed journey, change a game parameter, save/export and observe the result on the recipient machine. Interrupt, relaunch and recover confirmed progress. Test update and rollback on copies. Retain the clean G1 obligation. The former G2 1080p/20-enemy target is not declared passed by measuring a different game. Record any replacement workload and baseline explicitly before archival.
 
-**Owner check.** Start with the G2 candidate, player instructions, a checkpoint save, content-editing tools and Player package. Complete the locations, change weapon, die in the current encounter, close and continue. Defeat the boss. Change an enemy parameter in Editor, save and check the exported game. Progress/equipment survive; the correct encounter restarts. Edits reach Player. Full playthrough/load results belong to G2 itself, not old Two Arenas.
-
-**Team evidence.** Campaign and both authored graphs; all 27 preserved brief decisions; asset redistribution; saves; measurement; clean delivery; G1 checks and independent acceptance. Do not add multiplayer or new classes by inertia.
-
-Basis: [G2 decisions](#g2-agreement), [portfolio/game gates](portfolio-roadmap.md), [verification boundaries](verification.md).
+**Evidence.** Whole game journey, author-to-delivery changes, licenses, byte/state preservation, comparable timing/memory and real presentation/input evidence, clean recipient and independent acceptance. The former G2 effort estimates do not estimate this revised scope. No new duration is promised.
 
 <a id="author"></a>
 
@@ -304,21 +314,21 @@ Basis: [G2 decisions](#g2-agreement), [portfolio/game gates](portfolio-roadmap.m
 
 Repeating a demonstrated procedure gives no evidence of independent use. Catalogue size and test counts do not measure independence either.
 
-**Entry and dependencies.** Three lines converge: understandable configuration (0.4.1–0.7), handoff/two versions (0.8), and accepted game consumers G1/G2 (0.9). This is the planned 1.0 product boundary, not present implementation status.
+**Entry and dependencies.** Three lines converge. Understandable configuration (0.4.1–0.7), handoff/two versions (0.8), and G1 plus the agreed MAU scope and independent small SDK consumer (0.9). This is the planned 1.0 product boundary, not present implementation status.
 
 **Plan items (revised 27 November 2026).** 1.0 is the convergence point; its items are mostly human work and do not scale with development speed.
 
 | ID | Action | Measurable criterion | Depends on | Effort / status |
 | --- | --- | --- | --- | --- |
-| V1.0.1 | Assemble the handoff candidate: shortcut, EN/RU docs, neutral example, G1/G2, restoration description, previous stable set, known limits. | Real shortcut, Full, Team and Player checked, not only a build EXE. | V0.8.1, V0.9b.4 | 1 w |
+| V1.0.1 | Assemble the handoff candidate. Shortcut, EN/RU docs, neutral example, G1 and the revised external consumers, restoration description, previous stable set, known limits. | Real shortcut, Full, Team and Player checked, not only a build EXE. | V0.8.1, V0.9b.4 | 1 w |
 | V1.0.2 | Independent attempts: owner plus four developers (two game authors, two extension authors), goals without button instructions. | On the shared U1–U3 tasks, the owner and at least 3 of 4 developers pass without observer hints. The mandatory role operations pass for 2 of 2 participants in each role. A separate recipient runs U6 in the clean environment under the [original protocol](#usability). Record stopping points. Data safety, A/B isolation and Team restrictions apply to every attempt. | V1.0.1 | 2 w (people) |
 | V1.0.3 | Fix stopping points; repeat revised routes with a new participant. | Each fixed route passes with a new person in that role. | V1.0.2 | 1–2 w |
-| V1.0.4 | Release scope: clean Windows G1/G2 delivery, update and rollback, budgets. | No data loss or rights violation. Existing mandatory gameplay and startup budgets apply. Compare metrics measured in R0.6 under the [not-worse rule](bench.md#not-worse). R0.6 has no open-to-first-frame measurement. For open-to-first-frame, the candidate must pass the not-worse rule against a comparable reference using the R3.5 method with identical start and end events. V1.0.4 stays open if the pair is missing or the comparison fails. Verify every declared platform and record the boundaries for undeclared ones. | V1.0.3, V0.8.3 | 1 w |
+| V1.0.4 | Release scope. Clean Windows delivery of G1 and the revised external consumers, update and rollback, budgets. | No data loss or rights violation. Existing mandatory gameplay and startup budgets apply. Compare metrics measured in R0.6 under the [not-worse rule](bench.md#not-worse). R0.6 has no open-to-first-frame measurement. For open-to-first-frame, the candidate must pass the not-worse rule against a comparable reference using the R3.5 method with identical start and end events. V1.0.4 stays open if the pair is missing or the comparison fails. Verify every declared platform and record the boundaries for undeclared ones. | V1.0.3, V0.8.3 | 1 w |
 
-1. **Assemble a handoff candidate.** Ordinary launch, public EN/RU documentation, a neutral example, G1/G2, restoration description, previous stable set and known limitations. Check the real shortcut, Full, Team and Player, not only an EXE in a build directory.
+1. **Assemble a handoff candidate.** Ordinary launch, public EN/RU documentation, a neutral example, G1 and the revised external consumers, restoration description, previous stable set and known limitations. Check the real shortcut, Full, Team and Player, not only an EXE in a build directory.
 2. **Give people goals, not button instructions.** The owner plus four developers not previously involved in implementation: two game authors and two extension authors. Each has legitimate rights and delivered help, without observer hints or a specially highlighted route. Start with a shared task, then their role-specific task.
 3. **Fix stopping points.** Record expected result, attempted actions and where the participant stopped. First correct the model, label, feedback or refusal; do not treat every problem with a new window or longer instructions. Check substantially revised routes with a new participant in the corresponding role.
-4. **Release a defined scope.** Verify clean Windows G1/G2 delivery, author package/frozen set, update/rollback procedures and previous gameplay/startup budgets. Do not close with data loss, rights violations or an unreproducible mandatory route. Mark undeclared-platform boundaries; run real checks for every declared platform.
+4. **Release a defined scope.** Verify clean Windows delivery of G1 and the revised external consumers, author package/frozen set, update/rollback procedures and previous gameplay/startup budgets. Do not close with data loss, rights violations or an unreproducible mandatory route. Mark undeclared-platform boundaries. Run real checks for every declared platform.
 
 **Owner check.** Start with the 1.0 candidate, role cards, authors unfamiliar with internals and a separate clean recipient machine. Ask a participant to change one game's appearance, leave the second game unchanged and deliver the result. Omit button names from the instructions. Check the delivered game and ask the participant to restore the original. Ordinary entry and delivered help suffice under the [protocol below](#usability). The player needs no authoring tools. Mandatory unchecked routes are not declared successful.
 
@@ -326,13 +336,18 @@ Repeating a demonstrated procedure gives no evidence of independent use. Catalog
 
 Basis: [independent review](review.md), [portfolio gates](portfolio-roadmap.md), [independent-use protocol](#usability).
 
+<details>
+<summary>Historical optional capability examples (former 1.1–1.3)</summary>
+
 <a id="pixel"></a>
+
+**Optional historical examples · revised 28 December 2026.** The former version labels and G3/G4/G5 names below are historical reference labels, not mandatory game numbers, order or delivery commitments. Select only a needed capability demonstration. Its stated safety, authoring, real-play, budget and clean-delivery checks then remain mandatory. These examples do not block 1.0.
 
 ## 1.1 — Creating a playable 2D pixel-art game
 
 Flat mechanics in a 3D diorama do not establish convenient 2D level authoring.
 
-**Entry and dependencies.** Proposed first new profile after G1/G2. The genre is a candidate; replacing it must preserve complete 2D/pixel-art coverage.
+**Entry and dependencies.** Proposed breadth profile after the accepted 1.0 consumer scope. The genre is a candidate. Replacing it must preserve complete 2D/pixel-art coverage.
 
 **Plan items (revised 27 November 2026).** Nothing for 2D exists: no sprite, atlas or tilemap code, and the R track has no 2D renderer row; Rapier is built with `dim3` only. This is new work, not covered by R2.
 
@@ -344,7 +359,7 @@ Flat mechanics in a 3D diorama do not establish convenient 2D level authoring.
 
 1. **Agree one scene and limits.** For a platformer, choose a short level with a jump, platform and checkpoint. Before production, fix camera, pixel-scaling rules, target resolutions and budgets on the declared PC.
 2. **Derive needed tools from content.** Import sprite/atlas; define frames, transparency, layers, camera and required collisions. Let the author draw/assemble a section in Editor, change a tile/sprite and check it in-game. Do not require ARPG or unnecessary 3D fields from a 2D author.
-3. **Finish the game and check return.** Complete controls, traversal, checkpoints, ending and replay; export to a clean machine. Capture selected scales, check edges/jump predictability, compare composition with G2 and recheck older projects affected by changes.
+3. **Finish the game and check return.** Complete controls, traversal, checkpoints, ending and replay. Export to a clean machine. Capture selected scales, check edges/jump predictability, compare composition with the accepted external 1.0 consumers and recheck older projects affected by changes.
 
 **Owner check.** Start with an empty compatible 2D template, atlas and short G3 level. Place a platform, replace a sprite frame, save, traverse in Player and respawn at the checkpoint. The platform/new frame are visible; scaling follows agreement; the game is completable without 3D/combat settings.
 
@@ -404,33 +419,17 @@ A PBR switch or one attractive frame does not establish that the scene can be ed
 
 Basis: [portfolio gates](portfolio-roadmap.md), [current import capabilities](content.md).
 
+</details>
+
 <a id="portfolio"></a>
 
-## 1.3.x — five different games demonstrate one foundation
+## Optional breadth — checking independent use
 
-Five games on five incomparable forks prove less than five games on one foundation with different selected configurations.
+No fixed game count, genre list or G-number sequence is required. Choose a named unmet author need before starting another example. On one declared SDK release, an independent author must demonstrate the required capability, alternate composition or understandable refusal, authored edit through delivery, intact saves and update/rollback on copies. Keep old pinned projects working.
 
-**Entry and dependencies.** All five small games are functionally complete. Portfolio acceptance is a separate decision after G5, not an automatic consequence of version 1.3.
+A recipient must run the selected game on a clean declared system. Record licenses, hardware, real presentation/input, memory and comparable performance budgets. A template, screenshot, feature switch or another skin is insufficient. Apply the independent-role and retest-after-change requirements from [1.0](#author). Stop when the stated need is demonstrated. Another project requires a new question, not a portfolio quota.
 
-**Plan items (revised 27 November 2026).**
-
-| ID | Action | Measurable criterion | Depends on | Effort / status |
-| --- | --- | --- | --- | --- |
-| V1.3.x.1 | Choose a common release; verified migration of copies for each game. | Old pinned instances still work; refusal leaves a cell open and changes nothing. | V0.6.4, V0.8.4 | 1 w |
-| V1.3.x.2 | Five deliveries on that release. | Per game: reused modules, alternate composition, edit route, saves, target hardware, budget, clean launch. | V1.1.3, V1.2.3, V1.3.3, V1.3.x.1 | 2–3 w |
-| V1.3.x.3 | Coverage check and decision. | Five accepted games across 2D, 2.5D, spatial 3D, pixel art, stylization, realism; owner decides to stop or pick one question. | V1.3.x.2 | 2–3 d |
-| V1.3.x.4 | G6–G10 only for a new question; not planned. | Each needs a named question first. | V1.3.x.3 | not scheduled |
-
-1. **Choose a common version and accept transitions only in verification copies.** Old pinned instances/packages stay usable. For each game, explicitly accept a compatible common release or perform a verified migration of a copy. Refusal leaves an unclosed portfolio cell; it does not force an update of the working project.
-2. **Build and verify five deliveries.** For each, record reused modules and its own policy, alternate composition/refusal, authored-edit route, gameplay loop/saves, target OS/hardware, budget and launch on a clean declared system. Compare one common version with individual configurations.
-3. **Check coverage and decide.** At least five accepted games, not five templates: 2D, 2.5D, spatial 3D, pixel art, stylization, realism and mobile-style on PC. Stop if the goal is met. If a meaningful question remains, choose one next candidate.
-4. **Expand only after defining a new test.** G6 tactics: turn order/pathfinding. G7 racing: vehicle contacts/camera. G8 simulation: its own agent/save budget. G9 rhythm: input/audio latency. G10 procedural world: geometry loading/release. For the selected game, repeat: one real section → missing contract → authored edit → finished game → independent delivery.
-
-**Owner check.** Start with five identified Players, five authored projects on one foundation version and a table of differences. Choose any two unlike games, such as 2D and realistic. Check the foundation version, edit one gameplay parameter in each and launch both. Open all five results in the summary. One foundation has separate configurations and different mechanics/graphics; each has independent delivery, completed loop and retained evidence. A game missing mandatory evidence does not count.
-
-**Team evidence.** G1–G5 matrix on one declared release. Do not relabel old measurements or WSLg as a new platform. This completes the declared minimum; it does not promise support for arbitrary games.
-
-Basis: [portfolio gates](portfolio-roadmap.md), [independent review](review.md), [verification boundaries](verification.md).
+The former five-game and optional six-to-ten matrix is [historical reference](portfolio-roadmap.md), not an active product obligation. Existing accepted-game and promised G1 checks remain. No previous unpassed criterion is declared complete.
 
 <a id="rebuild"></a>
 
@@ -469,9 +468,9 @@ Phase numbers R0–R10 are planning labels, not versions. Historical effort esti
 | 2 | Accepted. 04 [#167](https://github.com/ModuleEngine/ModuleEngine/pull/167) preserves additional health fields. 03 [#168](https://github.com/ModuleEngine/ModuleEngine/pull/168) distinguishes a missing key from explicit null. 05–06 [#169](https://github.com/ModuleEngine/ModuleEngine/pull/169) cover Rapier falling and the thin-wall case. |
 | 3 | Accepted. 12 [#170](https://github.com/ModuleEngine/ModuleEngine/pull/170) makes an inconclusive noisy benchmark block acceptance. 13 [#171](https://github.com/ModuleEngine/ModuleEngine/pull/171) repairs Full pins and checks Git blobs in CI, with external DXC deliveries declared separately. 11 [#172](https://github.com/ModuleEngine/ModuleEngine/pull/172) separates measurement validity, reference match, applicability and outcome in Player report v5. Pueue #629 verified reporting and establishes no new speed reference. |
 | 4 | Accepted. 16 [#174](https://github.com/ModuleEngine/ModuleEngine/pull/174) corrects the exported Player controls guide. Pueue #637 checked the Crate Garden and Two Arenas exports, and #641 checked their Windows controls. 14, 15 and 17 [#175](https://github.com/ModuleEngine/ModuleEngine/pull/175) update Vulkan UI guidance, document migration into a free path on a copy, and validate documentation fragments and links in CI. Pueue #638 and #639 covered links and migration. The Windows controls check leaves G1/V0.5.4 clean-machine and sound acceptance open. |
-| 5 | Partially accepted. 07–08 [#177](https://github.com/ModuleEngine/ModuleEngine/pull/177) fixes mirrored flat normals and semantic texture mip fallback. 09–10 remain open. [#176](https://github.com/ModuleEngine/ModuleEngine/pull/176) (Hi-Z depth seed selection), [#183](https://github.com/ModuleEngine/ModuleEngine/pull/183) (SSAO arithmetic) and [#178](https://github.com/ModuleEngine/ModuleEngine/pull/178) (TAA geometry identity and frustum culling) are reviewed Ready candidates awaiting decision. The outdoor Hi-Z test removed 276,504 triangles, while the interior added 55,296 with no objects rejected. SSAO reduces error against FP64; the paired TAA/SSAO repeats match 600/600 frames but differ from earlier versions in all 600 frames, with higher CPU preparation time for TAA. Whole-frame acceleration and acceptance remain unestablished. |
+| 5 | Partially accepted. [#177](https://github.com/ModuleEngine/ModuleEngine/pull/177) fixed findings 07–08 (mirrored normals and semantic mip fallback). [#183](https://github.com/ModuleEngine/ModuleEngine/pull/183) SSAO arithmetic and [#178](https://github.com/ModuleEngine/ModuleEngine/pull/178) TAA geometry/frustum work are now merged; [#176](https://github.com/ModuleEngine/ModuleEngine/pull/176) Hi-Z remains open. The recorded paired TAA/SSAO repeats match 600/600 frames but differ from all earlier 600 reference frames. CPU preparation increased by 6.86% against the recorded baseline. SSAO reduces error against FP64. Whole-frame Hi-Z acceleration is unproven. These source-bound results do not close every audit finding or owner check. |
 
-**Remaining decisions.** [#189](https://github.com/ModuleEngine/ModuleEngine/pull/189) is a Ready candidate for returning an already reported Custom fault during input waiting. The root cause of the 150 ms gameplay invocation timeout remains open. The parallel follow-up verified the four open PRs #176, #178, #183 and #189 with 19/19 CI jobs each at the checked heads. Passing CI does not establish acceptance of their graphics or timing changes. [#184](https://github.com/ModuleEngine/ModuleEngine/pull/184), [#186](https://github.com/ModuleEngine/ModuleEngine/pull/186), [#187](https://github.com/ModuleEngine/ModuleEngine/pull/187) and [#188](https://github.com/ModuleEngine/ModuleEngine/pull/188) are accepted verification tooling. Batch CI was measured in an isolated trial; the production CI and protection rules remain in force.
+**Status update · 28 December 2026.** [#189](https://github.com/ModuleEngine/ModuleEngine/pull/189), [#178](https://github.com/ModuleEngine/ModuleEngine/pull/178) and [#183](https://github.com/ModuleEngine/ModuleEngine/pull/183) are merged; [#176](https://github.com/ModuleEngine/ModuleEngine/pull/176) remains open. Earlier 19/19 CI results described the candidate heads at that time, not all current acceptance. The natural 150 ms gameplay timeout cause remains unresolved. #184 and #186–188 are accepted verification tooling. Isolated batch-CI trials do not replace production CI or protection rules.
 
 <a id="mf-p7-p8-status"></a>
 
@@ -495,7 +494,7 @@ The [modular framework plan](modular-framework-plan.md#mf-p7) defines the demons
 
 For V0.7.2, the [versioned Core contracts](https://github.com/ModuleEngine/ModuleEngine/pull/100), [role lookup](https://github.com/ModuleEngine/ModuleEngine/pull/101) and [static Rust pose-provider demonstration](https://github.com/ModuleEngine/ModuleEngine/pull/88) establish the minimum contract and actual registration for the tested examples. The full registration inventory and its game-name exclusion criterion remain open. For V0.7.3, the [HDR post-effect demonstration](https://github.com/ModuleEngine/ModuleEngine/pull/87) verified that a compatible replacement keeps neighbouring links and shared parameters, and an incompatible input is named while the old result survives. These are technical checks for the tested examples. The V0.7.1 handoff and V0.7.4 Deferred route retain their own criteria.
 
-**Relation to the version route.** On 21 November 2026 the 0.5 brief and new UI work paused while R1, R3 and R4 rebuilt the world storage, the editor shell and the editor/game boundary that 0.5 will build on. Those phases and the recorded R6 scope are now accepted. The 0.5 start was subsequently approved. See the [current position](#current-position). The track does not replace any milestone: R5 is the technical base for [1.3](#real), R6–R7 supply the physics and skeleton that [0.9a](#combat) and the [G2 decisions](#g2-agreement) need, and every phase keeps the G1 and ARPG budgets from [release decisions](#decision) as regression gates. Ray tracing and mesh shaders are optional hardware tiers: G1/G3-style packages must never require them.
+**Relation to the version route.** On 21 November 2026 the 0.5 brief and new UI work paused while R1, R3 and R4 rebuilt the world storage, the editor shell and the editor/game boundary that 0.5 will build on. Those phases and the recorded R6 scope are now accepted. The 0.5 start was subsequently approved. See the [current position](#current-position). The track does not replace any milestone. R5 is the technical base for [1.3](#real), R6–R7 preserve the physics/animation capabilities originally requested by the [historical G2 brief](#g2-agreement). New consumers are governed by the [transition](#transition-10), and every phase keeps the G1 and ARPG budgets from [release decisions](#decision) as regression gates. Ray tracing and mesh shaders are optional hardware tiers. G1/G3-style packages must never require them.
 
 ### Historical starting point, 0.4.2
 
@@ -806,7 +805,7 @@ Each fix starts with a regression test that fails on the current code and runs i
 
 The first useful checkpoint is after R2 + R5: a GPU-driven renderer with PBR and shadows, about 4.5–7 months in (R0, R1, R2 and R5). 0.5 implementation resumes after R1, R3, R4 and R6 are accepted and the owner gives a separate go. R5 and later rendering work can continue in parallel with the version route, and R6–R7 should land before [0.9a](#combat) needs them. Replace these estimates with measured throughput after R0 and again after R2.
 
-**Version route.** Historical estimates, not a delivery schedule. The revised plan items add about 15 weeks of one developer's work for V0.5.0–V0.8.4 (0.5 about 4 w, 0.6 about 3 w, 0.7 about 4 w, 0.8 about 4 w) and about 36 weeks for V0.9a.1–V1.3.x.4 (0.9a 6 w, 0.9b 7 w, 1.0 5.5 w, 1.1 6 w, 1.2 3.5 w, 1.3 4 w, 1.3.x 4 w); these are rough guesses before measured throughput, and the 1.0 and 1.3.x items are mostly human work. Order: V0.5.0 → V0.5.1 → V0.5.2 in parallel with V0.6.1–V0.6.2; V0.5.3 after R6.3; V0.7.1 after R2.5; V0.8 after V0.6; V0.7.4 after R5.2. V0.5.0 was preparatory verification before approval of 0.5. Current version-route statuses are recorded in the task tables. V0.6.1–V0.6.2 do not require new UI.
+**Version route.** Historical estimates of the former G2 route, not a delivery schedule or an estimate of the revised external-game scope. The revised plan items add about 15 weeks of one developer's work for V0.5.0–V0.8.4 (0.5 about 4 w, 0.6 about 3 w, 0.7 about 4 w, 0.8 about 4 w) and about 36 weeks for V0.9a.1–V1.3.x.4 (0.9a 6 w, 0.9b 7 w, 1.0 5.5 w, 1.1 6 w, 1.2 3.5 w, 1.3 4 w, 1.3.x 4 w). These are rough guesses before measured throughput, and the 1.0 and 1.3.x items are mostly human work. Order. V0.5.0 → V0.5.1 → V0.5.2 in parallel with V0.6.1–V0.6.2. V0.5.3 after R6.3. V0.7.1 after R2.5. V0.8 after V0.6. V0.7.4 after R5.2. V0.5.0 was preparatory verification before approval of 0.5. Current version-route statuses are recorded in the task tables. V0.6.1–V0.6.2 do not require new UI.
 
 **Stop conditions.** If an R1.1 or R3.1 spike misses its criterion, stop and record the alternative before migrating. If a phase breaks an S1/S2 gate or an authored-data invariant, it returns for correction while the previous path stays active. A modern feature without a consumer or that misses its cost budget is dropped rather than kept as an unused subsystem.
 
@@ -896,7 +895,7 @@ Each card step ends in a visible result or explicit refusal. The developer owns 
 
 **Evidence behind the card.** Bind HEAD, a digest including uncommitted files, delivery hashes, selected features and module versions. Preserve original/accepted data references and isolated test saves. For affected contracts, check incompatibility, Cancel, Undo/Redo, no-op, external edits, hidden drafts, Save/reopen, Play/Stop and export. No-op creates neither override nor migration. Choose checks according to the change; a label edit does not require the heavy matrix. Substantial changes require independent review. Technical verification does not replace a person's attempt.
 
-**Budgets and platforms.** Preserve ARPG's 1080p/20-active-enemy criteria: mean and p95 ≤16.667 ms, plus cold Custom preparation in Editor ≤45 seconds for the accepted scenario. For the accepted G1 scenario: 1920×1080 Playing, mean and p95 ≤16.67 ms and peak working set ≤1 GiB. A light menu or offscreen check does not replace those limits. Run GPU/timing checks sequentially and record conditions, driver version and load. Give G3–G5 their own budgets before concrete content work. Declare Linux features separately, including audio, and test on actual target hardware before claiming support. Players and authors require different environments.
+**Budgets and platforms.** Preserve ARPG's 1080p/20-active-enemy criteria. Mean and p95 ≤16.667 ms, plus cold Custom preparation in Editor ≤45 seconds for the accepted scenario. For the accepted G1 scenario: 1920×1080 Playing, mean and p95 ≤16.67 ms and peak working set ≤1 GiB. A light menu or offscreen check does not replace those limits. Run GPU/timing checks sequentially and record conditions, driver version and load. Give any selected optional example its own budgets before concrete content work. Declare Linux features separately, including audio, and test on actual target hardware before claiming support. Players and authors require different environments.
 
 **Stop conditions and limits.** Data destruction, an unrequested change to A, a rights bypass or a failed mandatory scenario returns the candidate for correction while preserving the previous set. If the problem is comprehension, establish what the person expected before expanding functionality. Add a subsystem only with a named consumer (such as G2's skeleton or G3's sprite), a usefulness criterion and a disabling rule. A public marketplace, stable binary ABI, networking, another graphics API, arbitrary interchangeability of every part and a catalogue of independent Engines are not hidden requirements of 1.0.
 
@@ -906,7 +905,7 @@ Basis: [verification](verification.md), [independent review](review.md), [UI rul
 
 ### Preserved G2 decisions of 6 November
 
-These 27 decisions define the scope agreed on 6 November 2026. Implementation and acceptance of 0.9a and 0.9b remain planned. The first G2 goal establishes and verifies reusable foundations. The second builds the complete game on that accepted foundation. This does not turn the first vertical slice into acceptance of all foundations still needed by the campaign.
+These 27 decisions preserve the historical scope agreed on 6 November 2026. The 28 December [transition](#transition-10) replaces the future G2 obligation. None of the unimplemented campaign criteria is declared complete. Retain unique regressions before retiring examples. Historical references to G2 in the rebuild and portfolio plans name their original consumers, not a new start authorization.
 
 | No. | Agreed decision |
 | --- | --- |
