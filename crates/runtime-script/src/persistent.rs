@@ -1127,6 +1127,20 @@ fn update(ctx: &mut ScriptContext) {
         let value = serde_json::to_value(manifest).unwrap();
         fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
         let loaded = CompiledScript::load_precompiled(&path, &root).unwrap();
+        let mut registry = crate::ScriptRuntimeRegistry::default();
+        crate::install_packaged_rust_runtime(&mut registry).unwrap();
+        let prepare = || {
+            registry
+                .resolve()
+                .unwrap()
+                .prepare(crate::ScriptInput::Packaged {
+                    manifest: &path,
+                    asset_root: &root,
+                })
+        };
+        let packaged = prepare().unwrap();
+        assert_eq!(packaged.sdk_identity(), loaded.sdk_identity());
+        assert_eq!(packaged.worker_process_id().unwrap(), None);
         assert_eq!(loaded.sdk_identity(), &SdkIdentity::current());
         assert_eq!(loaded.worker_process_id().unwrap(), None);
         assert_eq!(loaded.state().unwrap(), Value::Null);
@@ -1150,6 +1164,7 @@ fn update(ctx: &mut ScriptContext) {
             fs::write(&path, serde_json::to_vec(&wrong).unwrap()).unwrap();
             let error = CompiledScript::load_precompiled(&path, &root).unwrap_err();
             assert!(error.to_string().contains(expected_error), "{error}");
+            assert_eq!(prepare().unwrap_err(), error.to_string());
         }
         let mut wrong_version = value.clone();
         wrong_version["sdk"]["version"] = serde_json::json!("other");

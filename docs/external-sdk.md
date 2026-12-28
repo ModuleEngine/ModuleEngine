@@ -1,0 +1,185 @@
+# Independent native SDK consumer
+
+[English](external-sdk.md) | [Русский](ru/external-sdk.md) | [Documentation](README.md)
+
+The minimal external path uses a fixed source SDK and a separate Cargo workspace.
+It is source compatibility, not a stable Rust ABI. Native modules are trusted
+code. Opening or copying a project does not build or execute it. Building is an
+explicit developer operation and requires Rust, the platform toolchain and the
+locked dependencies. Launching the resulting application requires none of them.
+
+## Export and create
+
+From the selected committed engine checkout, using Python 3.9 or newer:
+
+```text
+python scripts/external_sdk.py export . E:/my-counter/sdk
+python scripts/external_sdk.py export-template . E:/counter-template
+python scripts/external_sdk.py create E:/my-counter/sdk E:/my-counter/game my.counter E:/counter-template
+python scripts/external_sdk.py verify E:/my-counter/game
+```
+
+Use a new destination for each export. Only a committed `full` delivery with
+valid source pins can export the native SDK or template. Each command resolves
+`HEAD` once and reads the same commit throughout. Staged, unstaged and
+untracked changes are excluded. The SDK includes the Cargo workspace, package
+sources, assets and examples. It excludes build outputs, local author data
+and executable tools. `sdk-package.json` records the
+source commit, SDK identity and every delivered file hash. This first source SDK
+contains the stock source packages too; it is not the final game delivery. The
+external counter template is excluded from SDK files and delivered separately
+with its own source commit and hash inventory. Creating a consumer validates
+that inventory and never overwrites an existing destination.
+The consumer is beside its own `sdk` directory and has its own `[workspace]`,
+`sdk.lock.json` and `Cargo.lock`. The project ID and exact SDK package digest are
+compiled into the application. A second project has independent pins and locks.
+
+Run `verify` before every build. Do not edit installed SDK files to implement a
+game. Replace a fixed SDK only as an explicit project upgrade, review the changed
+SDK digest and dependency resolution, then explicitly run
+`python scripts/external_sdk.py pin E:/my-counter/game <reviewed-sdk-package-sha256>`
+to update this project's `sdk.lock.json`.
+Changing one project's pin leaves the other projects unchanged. Hashes detect
+changes to bytes. They cannot establish publisher identity or isolate native code.
+
+Keep the previous SDK available for rollback until the new build has passed.
+Both `verify` and `pin` require a regular lock file with schema version 1,
+a nonempty project ID and a 64-character lowercase hexadecimal digest. A missing
+or null digest is an error. The updater flushes a temporary file in the same
+directory and checks that the original bytes still match before replacing the
+lock. A failed write or replacement preserves the old pin. Update a project from
+one process at a time. This check cannot exclude a concurrent edit during the
+final replacement or guarantee recovery after power loss.
+
+```text
+cd E:/my-counter/game
+cargo build --offline --release
+cargo test --offline --locked --release -- --test-threads=1
+```
+
+The first build seeds dependency choices from the SDK lock and adds the new root
+package to the consumer lock. Review and retain that lock. Subsequent builds use
+`--locked`. If dependencies are not cached, install them through the developer's
+normal trusted toolchain setup before the offline build.
+
+## Module and sealed application
+
+`examples/external-counter` is the consumer template. Its `sample.counter` module
+owns `CounterState`, `sample.counter/state/1`, a fixed-tick rule and declared world
+write access. It registers through `composition_with`; no stock native-feature
+entry or Core special case names this game. The system moves its object and
+publishes its portable tick count. Source changes belong in the external project.
+
+The Player APIs `validate_package_with_composition` and
+`build_package_host_with_composition` use the same supplied catalog for strict
+package checking and `GameHost` execution. Existing stock APIs retain the stock
+catalog. Native Cargo features still match exactly; external modules are pinned
+through the ordinary module versions and state/component schema locks.
+
+Copy the built `sample-counter-game` executable into a new game-delivery folder.
+On Windows its filename ends with `.exe`. Use that executable once to create a
+new adjacent content directory:
+
+```text
+sample-counter-game.exe --seal E:/my-delivery/content
+sample-counter-game.exe
+sample-counter-game.exe --window
+```
+
+To change one authored value without compiling code, copy that same executable
+to another new delivery folder and run
+`sample-counter-game.exe --seal E:/my-data-variant/content --red 17`. This changes
+the object's red channel from 220 to 17. The normal 120-tick report includes its
+final world objects, so the value can be checked independently of the image;
+the executable hash must remain identical. Existing delivery folders and their
+authored files are retained. A separate window check is required to confirm
+the visible result.
+
+The default command runs 120 real `GameHost` ticks, checks the game-owned state
+and retains authored project bytes. `--window` runs the same system through
+`Player::run_host` and the stock software renderer. Its rendering is deliberately
+small; this route makes no Vulkan, frame-rate or physical-display claim. Runtime
+content is resolved beside the executable, never from the current directory,
+the original engine checkout or an SDK locator. The delivery consists of the
+executable and `content`. It ships no Rust source files, Cargo or Editor. It has no
+persistence or audio service enabled. The content identity prevents accidentally
+running another project's package with this executable.
+
+`--seal` prepares this example's package in a temporary sibling directory.
+It validates the package before publishing it. On Windows and Linux, it shares
+the Editor's atomic directory move, which refuses to overwrite an existing file,
+an empty or nonempty directory, or a symlink, even if it appears during export.
+Linux filesystems that cannot provide that guarantee reject publication. Other
+platforms keep the Editor's existing fallback and lack this guarantee.
+
+A failed write or validation leaves the requested destination untouched. Cleanup
+is limited to the operation's own temporary directory. If cleanup fails, the
+error names the directory to inspect. A retry is allowed while the destination
+remains absent. Atomic publication alone does not guarantee power-loss durability.
+
+The example pins the profile, modules, SDK and state schemas. Ordinary validation
+and launch preserve those pins and require matching file hashes after relocation.
+The format and game rules are unchanged. The five Rust tests include a failed
+partial write followed by a successful retry and two interleaved publications.
+On Unix the latter also checks dangling symlinks created before and during export.
+
+The stock package loader installs a precompiled-only Rust provider. The Editor
+registry retains compilation and export. This sample uses neither a Custom
+worker nor a Custom manifest. Existing Custom packages may still carry source
+in their manifests. A source SDK is a development input.
+
+## Verification and limits
+
+The queued build remaps the developer home and temporary consumer paths for
+Rust diagnostics. It rejects known generator fragments and those local path
+prefixes in the sample executables. These checks cover the selected byte
+sequences and paths. Other resources, debug symbols and arbitrary applications
+require their own inventory. Local Cargo builds outside this route need their
+own compiler path remapping if the resulting binaries will be shared.
+
+The queue route `external-sdk-contracts` uses
+`MODULE_ENGINE_QUEUE_WORK/external-sdk`, outside the engine checkout, and rejects
+source-checkout ancestors or inherited ancestor Cargo configuration files. SDK
+pin verification runs immediately before every standalone Cargo invocation.
+The route builds two independent external consumers
+from the fixed SDK and runs each from an unrelated directory with its own source
+and SDK hidden. It retains logs, executable hashes, consumer lock hashes and the
+sealed packages. It checks exact repeated outcomes, independent sessions,
+write-access rejection with rollback, absent modules, wrong module versions and
+state schemas, changed SDK fingerprints, unknown features and swapped project
+identity. Missing providers are rejected by ID before Host construction. Negative
+package controls require exit code 1, the consumer ID and the expected
+diagnostic; they recompute file hashes and the lock envelope so simple corruption
+does not stand in for semantic validation. Changing A's SDK pin must reject A and
+leave B valid.
+The route then explicitly upgrades A to a valid reissue of the same SDK source
+and external module version 1.1.0 with a doubled counter increment, rebuilds and
+launches A, checks counter 240 after 120 simulation ticks, compares all B source,
+lock and delivery bytes and launches B again. The reissue changes package
+revision while the engine API stays fixed. Compatibility with newer engine code
+requires a separate check. The Python tests cover immutable inventories, unsafe
+paths, Full/Team boundaries, independent pins, explicit upgrades and separation
+of the JSON result on stdout from native diagnostics on stderr. The final
+summary and `inventories.json` contain SHA-256 inventories of every file in A,
+B, the changed-data variant `A-data` and the updated game `A-updated`.
+
+For native debugging, use the external project's ordinary dev build with its
+locked dependencies. On Windows retain the MSVC executable and matching PDB and
+use a PDB-capable debugger; on Linux use the native executable with its debug
+information and a suitable Rust debugger. Break in the external `Counter::step`.
+The game has no per-call worker process. This procedure is not a completed
+debugger acceptance check.
+
+Submit `external-sdk-contracts` with author `sdk`, then `external-sdk-window`
+with that same author and exact source SHA. The second route accepts only the
+successful, source-bound first delivery and its complete file inventories. It
+relocates A, B and A-data, removes SDK/Cargo locators from the launch environment
+and opens their real native Player windows. The stock `EFRAME_SCREENSHOT_TO`
+path captures after two submissions and exits normally. Inspect the object's
+colors in A and A-data; a different UI alone does not establish the data change.
+These captures do not establish OS display timing or physical input.
+
+A successful source-only check is not evidence of Cargo
+compilation, successful runtime launch, arbitrary third-party compatibility,
+publisher authenticity, data migration or an Editor authoring handoff. Keep
+actual queue evidence bound to the tested commit and source snapshot.

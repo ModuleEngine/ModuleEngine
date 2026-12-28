@@ -80,6 +80,12 @@ Feedback is identical in editor Play and Player. Hit data for sparks and numbers
 
 Player builds as a separate package with selected native features; the editor exe is not copied into it. `player.json` v2 pins the exact feature set and SDK API. See [profiles and compatibility](engine-profiles.md). With Custom, prebuilt workers also pin their transport protocol in `script.json`. To replace an older worker protocol, re-export the entire game from a source project that opens with the current SDK. [Worker protocol and SDK](custom-rust.md#worker-protocol).
 
+The packaged Rust provider accepts only `ScriptInput::Packaged`. It rejects
+authored source and export requests before opening an SDK. Editor Play and
+export use the compiler-capable registry. This separates the launch path from
+code generation. It preserves the worker protocol and the contents of existing
+Custom manifests, including any source text they contain.
+
 Player and Team share working-graph preparation. Before selecting native features and dependencies, export validates the authored profile and pins, then retains nodes leading to outputs, recursively processes nested graphs, and retains used Rust/HLSL sources. Scheduled game systems are retained regardless of graphical output. A connected but disabled pass is also retained: the game may enable it through a permitted setting. Unused archived HLSL does not force the distribution to look for its include files.
 
 The Engine profile, exact locks, and explicitly selected enabled modules are not rewritten. Explicitly enabled Vulkan may therefore remain a native capability with an active software renderer; that capability alone does not trigger Vulkan compilation of the software-renderer graph. The package is checked with the actual selected native feature set before building; runtime does not repair an incomplete distribution during loading.

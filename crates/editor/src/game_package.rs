@@ -2,7 +2,7 @@
 use crate::game_host::script_ids;
 use module_engine_content::ContentLibrary;
 use module_engine_core::GraphDocument;
-use module_engine_project::{AssetManifest, hash_file, resolve_relative};
+use module_engine_project::{AssetManifest, hash_file, publish_new_directory, resolve_relative};
 use module_engine_script::{ScriptCompiler, ScriptInput};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -663,76 +663,6 @@ pub fn export(
         let _ = fs::create_dir(&destination);
     }
     result
-}
-
-#[cfg(windows)]
-fn publish_new_directory(stage: &Path, destination: &Path) -> Result<(), String> {
-    use std::os::windows::ffi::OsStrExt;
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn MoveFileExW(existing: *const u16, destination: *const u16, flags: u32) -> i32;
-    }
-    let source: Vec<_> = stage
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let target: Vec<_> = destination
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    // Same-volume rename, write-through, and deliberately NO replace-existing.
-    if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), 0x0000_0008) } == 0 {
-        return Err(format!(
-            "Player destination was not published: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn publish_new_directory(stage: &Path, destination: &Path) -> Result<(), String> {
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
-    let source = CString::new(stage.as_os_str().as_bytes()).map_err(|error| error.to_string())?;
-    let target =
-        CString::new(destination.as_os_str().as_bytes()).map_err(|error| error.to_string())?;
-    // Never replace a racing empty directory: exists()+rename() is not atomic
-    // on Unix. An unsupported kernel/filesystem fails instead of weakening the
-    // established no-replace publication guarantee.
-    let result = unsafe {
-        libc::renameat2(
-            libc::AT_FDCWD,
-            source.as_ptr(),
-            libc::AT_FDCWD,
-            target.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    if result != 0 {
-        let error = std::io::Error::last_os_error();
-        if matches!(
-            error.raw_os_error(),
-            Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
-        ) {
-            return Err(format!(
-                "Player destination filesystem/kernel does not support atomic no-replace directory publication ({error}). Choose a native Linux filesystem such as ext4 instead of this mounted filesystem. Export refused without falling back to replacement."
-            ));
-        }
-        return Err(format!(
-            "Player destination was not published atomically without replacement: {error}"
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-fn publish_new_directory(stage: &Path, destination: &Path) -> Result<(), String> {
-    if destination.exists() {
-        return Err("Player destination appeared during export".into());
-    }
-    fs::rename(stage, destination).map_err(|error| error.to_string())
 }
 
 fn export_into_staging(

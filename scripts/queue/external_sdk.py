@@ -1,0 +1,289 @@
+"""Build two independent SDK consumers and run relocated sealed Host contracts."""
+import importlib.util
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("sdk_export", ROOT / "scripts/external_sdk.py")
+sdk = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sdk)
+
+CONSUMER_TESTS = {
+    "access_violation_rejects_tick_and_preserves_world_and_portable_state",
+    "competing_seals_and_foreign_destinations_are_never_replaced",
+    "failed_seal_removes_only_its_partial_stage_and_allows_retry",
+    "missing_module_version_and_state_schema_reject_before_host_start",
+    "sessions_are_independent_and_replay_is_exact",
+}
+
+
+def run(args, cwd, env, log, expected_code=0, diagnostic=None):
+    if args[0] == "cargo":
+        sdk.verify_consumer(Path(cwd))
+        if Path(cwd).resolve().is_relative_to(ROOT):
+            raise ValueError("Standalone Cargo consumer is inside the engine checkout")
+    # The game's replay is a single JSON document. Shutdown diagnostics go to
+    # stderr even on a clean exit, and are retained separately for inspection.
+    errors = log.with_suffix(".stderr.log")
+    with log.open("wb") as output, errors.open("wb") as diagnostics:
+        result = subprocess.run([str(a) for a in args], cwd=cwd, env=env, stdout=output,
+                                stderr=diagnostics, timeout=3600)
+    if result.returncode != expected_code:
+        raise ValueError(f"Unexpected result {result.returncode}: {log}, {errors}")
+    evidence = errors if expected_code else log
+    if diagnostic and diagnostic not in evidence.read_text(encoding="utf-8", errors="replace"):
+        raise ValueError(f"Expected diagnostic {diagnostic!r} missing: {evidence}")
+    return result.returncode
+
+
+def test_consumer(project, target_args, env, log):
+    run(["cargo", "test", "--offline", "--locked", "--release", *target_args,
+         "--", "--test-threads=1"], project, env, log)
+    lines = set(log.read_text(encoding="utf-8").splitlines())
+    missing = sorted(name for name in CONSUMER_TESTS if f"test tests::{name} ... ok" not in lines)
+    if missing:
+        raise ValueError(f"Missing passing consumer tests in {log.name}: {missing}")
+
+
+def reject(exe, root, env, output, name, mutate, diagnostic):
+    original = {n: (root / "content" / n).read_bytes() for n in ("project.json", "player.json", "application.json")}
+    try:
+        content = root / "content"
+        manifest = sdk.read(content / "player.json")
+        doc = sdk.read(content / "project.json")
+        identity = sdk.read(content / "application.json")
+        consumer = identity["project_id"]
+        mutate(manifest, doc, identity)
+        # Preserve a valid lock envelope while testing incompatible pins. The
+        # Core payload consists of strings/maps here, so canonical sorted JSON
+        # matches canonical_contract_hash without numeric conversion ambiguity.
+        lock = doc["engine_lock"]
+        payload = {key: lock.get(key) for key in ("profile", "component_schemas", "system_state_schemas", "sdk")}
+        payload["module_versions"] = doc["module_versions"]
+        lock["lock_fingerprint"] = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+        sdk.write(content / "project.json", doc)
+        sdk.write(content / "application.json", identity)
+        # Semantic rejection, independent of file-corruption detection.
+        for file in ("project.json", "application.json"):
+            manifest["files"][file] = sdk.digest(content / file)
+        sdk.write(content / "player.json", manifest)
+        log = output / f"reject-{name}.log"
+        run([exe], root, env, log, expected_code=1, diagnostic=diagnostic)
+        rejected = log.with_suffix(".stderr.log").read_text(encoding="utf-8")
+        if consumer not in rejected or log.read_bytes().strip():
+            raise ValueError("Rejection did not identify its consumer before Host startup")
+    finally:
+        for name, data in original.items():
+            (root / "content" / name).write_bytes(data)
+
+
+# This fixture has no Custom scripts. These are known generator fragments,
+# not protocol literals used by the precompiled worker loader.
+AUTHORING_MARKERS = (
+    b".work/game-export-scripts",
+    b".work/game-scripts",
+    b"module_engine_export_flags",
+    b"write_packet(&response, &packet)?;",
+    b"// This guard reads no package files",
+)
+
+
+def remap_build_paths(env, scratch):
+    """Keep Cargo profile paths out of this fixture's release diagnostics."""
+    prefixes = []
+    for source, replacement in ((Path.home(), "/developer"), (scratch, "/consumer")):
+        if source == Path(source.anchor):
+            raise ValueError("The filesystem root is not a private build directory")
+        for spelling in dict.fromkeys((str(source), source.as_posix())):
+            if "=" in spelling or "\x1f" in spelling:
+                raise ValueError("Unsupported character in a build path")
+            prefixes.append((spelling, replacement))
+    flags = env.get("CARGO_ENCODED_RUSTFLAGS")
+    existing = flags.split("\x1f") if flags else []
+    if flags is None:
+        existing = env.get("RUSTFLAGS", "").split()
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(
+        existing + [f"--remap-path-prefix={path}={alias}" for path, alias in prefixes]
+    )
+    return [source for source, _ in prefixes]
+
+
+def check_release_image(exe, prefixes):
+    image = exe.read_bytes()
+    if any(token in image for token in AUTHORING_MARKERS):
+        raise ValueError("Release sample still contains a Rust authoring generator")
+    lower = image.lower()
+    for path in prefixes:
+        if any(path.encode(encoding).lower() in lower for encoding in ("utf-8", "utf-16-le")):
+            raise ValueError("Release sample still contains a local build path")
+
+
+def main(output):
+    output = output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    # All scratch and targets belong to this queued operation on E. They are
+    # separate from both the source snapshot and the final tools-free delivery.
+    queue_work = Path(os.environ["MODULE_ENGINE_QUEUE_WORK"]).resolve(strict=True)
+    scratch = queue_work / "external-sdk"
+    if scratch.is_relative_to(ROOT) or ROOT.is_relative_to(scratch):
+        raise ValueError("External SDK scratch must be outside the engine checkout")
+    if os.name == "nt" and scratch.drive.upper() != "E:":
+        raise ValueError("Shared stand scratch must stay on E")
+    for ancestor in (queue_work, *queue_work.parents):
+        if ancestor.is_symlink() or (ancestor / ".git").exists():
+            raise ValueError("External consumer cannot inherit a source checkout")
+        if any((ancestor / ".cargo" / file).exists() for file in ("config", "config.toml")):
+            raise ValueError("External consumer would inherit an ancestor Cargo configuration")
+    if scratch.exists():
+        raise ValueError("Fresh queued snapshot required; scratch already exists")
+    scratch.mkdir(parents=True)
+    env = os.environ.copy()
+    env["TEMP"] = env["TMP"] = str(scratch / "temp")
+    Path(env["TEMP"]).mkdir()
+    target = scratch / "target"
+    env["CARGO_TARGET_DIR"] = str(target)
+    prefixes = remap_build_paths(env, scratch)
+    # Do not inherit a different cross-target from the daemon or user shell.
+    # Windows is the shared MSVC stand. Other platforms use their ordinary host
+    # target and therefore the normal target/release product directory.
+    env.pop("CARGO_BUILD_TARGET", None)
+    target_args = ["--target", "x86_64-pc-windows-msvc"] if os.name == "nt" else []
+    products = target / "x86_64-pc-windows-msvc/release" if os.name == "nt" else target / "release"
+    consumers = []
+    template = scratch / "counter-template"
+    sdk.export_template(ROOT, template)
+    for side in ("A", "B"):
+        parent = scratch / side
+        parent.mkdir()
+        pin = sdk.export(ROOT, parent / "sdk")
+        project = parent / "game"
+        if (parent / "sdk/examples/external-counter").exists():
+            raise ValueError("External game leaked into installed SDK")
+        sdk.create(parent / "sdk", project, f"sample.counter.{side}", template)
+        sdk.verify_consumer(project)
+        # First resolution only adds the new consumer to its seeded lock.
+        run(["cargo", "build", "--offline", "--release", *target_args], project, env, output / f"{side}-build.log")
+        test_consumer(project, target_args, env, output / f"{side}-tests.log")
+        sdk.verify_consumer(project)
+        # Keep the exact dependency resolution for developer reproducibility,
+        # outside the sealed application and the disposable Cargo target.
+        shutil.copyfile(project / "Cargo.lock", output / f"{side}-Cargo.lock")
+        product = output / side
+        product.mkdir()
+        filename = "sample-counter-game.exe" if os.name == "nt" else "sample-counter-game"
+        exe = product / filename
+        shutil.copy2(products / filename, exe)
+        check_release_image(exe, prefixes)
+        run([exe, "--seal", product / "content"], output, env, output / f"{side}-seal.log")
+        # Hide this project's SDK and source during runtime. CWD is an unrelated
+        # empty directory; executable-relative content is the only launch input.
+        parent.rename(scratch / f"{side}-hidden")
+        unrelated = scratch / f"cwd-{side}"
+        unrelated.mkdir()
+        runtime_env = env.copy()
+        runtime_env["PATH"] = os.pathsep.join([os.environ.get("SystemRoot", "C:/Windows") + "/System32"]) if os.name == "nt" else "/usr/bin:/bin"
+        run([exe], unrelated, runtime_env, output / f"{side}-run1.log")
+        run([exe], unrelated, runtime_env, output / f"{side}-run2.log")
+        if (output / f"{side}-run1.log").read_bytes() != (output / f"{side}-run2.log").read_bytes():
+            raise ValueError("Same consumer replay differs")
+        observed = json.loads((output / f"{side}-run1.log").read_text(encoding="utf-8"))
+        if observed["sdk"]["project_id"] != f"sample.counter.{side}" or observed["sdk"]["sdk_sha256"] != pin:
+            raise ValueError("Common target reused another consumer's identity")
+        if observed["states"] != {"counter": {"ticks": 120}} or observed["ticks"] != 120 or observed["module_version"] != "1.0.0":
+            raise ValueError("Initial consumer did not execute its version 1.0.0 rule")
+        controls = {
+            "sdk": (lambda m, d, i: m.update(sdk_data_api_fingerprint="wrong-sdk"), "SDK data/API fingerprint differs"),
+            "features": (lambda m, d, i: m.update(native_features=["unknown.external"]), "unique known native feature IDs"),
+            "module": (lambda m, d, i: d["module_versions"].update({"sample.counter": "2.0.0"}), "Required module 'sample.counter' differs from its exact pin"),
+            "schema": (lambda m, d, i: d["engine_lock"]["system_state_schemas"].update({"sample.counter": "sample.counter/state/2"}), "Required system state schema 'sample.counter' differs from its exact pin"),
+            "provider": (lambda m, d, i: d["game"]["execution"]["stages"][0]["nodes"][0].update(module="sample.absent"), "No executable factory installed for 'sample.absent'"),
+            "project": (lambda m, d, i: i.update(project_id="another-project"), "Application project/SDK pin differs"),
+        }
+        for name, (mutate, diagnostic) in controls.items():
+            reject(exe, product, runtime_env, output, f"{side}-{name}", mutate, diagnostic)
+        consumers.append({"project": side, "sdk_pin": pin, "exe_sha256": sdk.digest(exe),
+                          "cargo_lock_sha256": sdk.digest(scratch / f"{side}-hidden/game/Cargo.lock"),
+                          "runtime": sdk.read(product / "content/player.json")})
+    # One authored value changes through the producer, with the exact same EXE
+    # and SDK. Both content trees remain available for the later window check.
+    data_product = output / "A-data"
+    data_product.mkdir()
+    data_exe = data_product / filename
+    shutil.copy2(output / "A" / filename, data_exe)
+    run([data_exe, "--seal", data_product / "content", "--red", "17"], output, runtime_env, output / "A-data-seal.log")
+    run([data_exe], scratch / "cwd-A", runtime_env, output / "A-data-run.log")
+    changed_data = json.loads((output / "A-data-run.log").read_text(encoding="utf-8"))
+    if len(changed_data["world"]) != 1 or changed_data["world"][0]["color"] != [17, 90, 40, 255]:
+        raise ValueError("Authored data change did not reach the final Host world")
+    baseline_doc = sdk.read(output / "A/content/project.json")
+    changed_doc = sdk.read(data_product / "content/project.json")
+    changed_doc["game"]["scenes"]["empty"]["objects"][0]["object"]["color"] = [220, 90, 40, 255]
+    if changed_doc != baseline_doc or sdk.digest(data_exe) != sdk.digest(output / "A" / filename):
+        raise ValueError("Changing one authored value changed the EXE or unrelated document fields")
+    # Updating A's project pin does not alter B, its SDK, executable or content.
+    a = scratch / "A-hidden/game"
+    b = scratch / "B-hidden/game"
+    before_b = sdk.verify_consumer(b)
+    pin = sdk.read(a / "sdk.lock.json")
+    pin["sdk_sha256"] = "0" * 64
+    sdk.write(a / "sdk.lock.json", pin)
+    try:
+        sdk.verify_consumer(a)
+    except ValueError:
+        pass
+    else:
+        raise ValueError("A accepted an incompatible SDK pin")
+    if sdk.verify_consumer(b) != before_b:
+        raise ValueError("A's update changed B's independent pin")
+    # A valid, explicit SDK reissue uses unchanged source blobs and a new package
+    # revision. It tests independent SDK selection, not compatibility with newer
+    # engine code. The game-owned module also receives an actual version update.
+    b_source = sdk.inventory(scratch / "B-hidden")
+    b_product = sdk.inventory(output / "B")
+    (scratch / "A-hidden/sdk").rename(scratch / "A-sdk-retained")
+    new_pin = sdk.export(ROOT, scratch / "A-hidden/sdk", package_revision="2")
+    if sdk.inventory(scratch / "A-hidden/sdk") != sdk.inventory(scratch / "A-sdk-retained"):
+        raise ValueError("SDK reissue changed source payload bytes")
+    sdk.pin_project(a, new_pin)
+    sdk.verify_consumer(a)
+    source = a / "src/counter.rs"
+    source.write_text(source.read_text(encoding="utf-8").replace('VERSION: &str = "1.0.0"', 'VERSION: &str = "1.1.0"').replace('STEP: u64 = 1', 'STEP: u64 = 2'), encoding="utf-8")
+    run(["cargo", "build", "--offline", "--locked", "--release", *target_args], a, env, output / "A-updated-build.log")
+    test_consumer(a, target_args, env, output / "A-updated-tests.log")
+    updated = output / "A-updated"
+    updated.mkdir()
+    updated_exe = updated / filename
+    shutil.copy2(products / filename, updated_exe)
+    check_release_image(updated_exe, prefixes)
+    run([updated_exe, "--seal", updated / "content"], output, env, output / "A-updated-seal.log")
+    (scratch / "A-hidden").rename(scratch / "A-updated-hidden")
+    run([updated_exe], scratch / "cwd-A", runtime_env, output / "A-updated-run.log")
+    updated_report = json.loads((output / "A-updated-run.log").read_text(encoding="utf-8"))
+    updated_doc = sdk.read(updated / "content/project.json")
+    if updated_report["sdk"]["project_id"] != "sample.counter.A" or updated_report["sdk"]["sdk_sha256"] != new_pin or updated_doc["module_versions"]["sample.counter"] != "1.1.0":
+        raise ValueError("A did not use its explicit SDK and external module update")
+    if updated_report["states"] != {"counter": {"ticks": 240}} or updated_report["ticks"] != 120:
+        raise ValueError("A's updated rule did not change the observable counter")
+    run([output / "B" / filename], scratch / "cwd-B", runtime_env, output / "B-after-A-update.log")
+    if (output / "B-after-A-update.log").read_bytes() != (output / "B-run1.log").read_bytes():
+        raise ValueError("B changed after A's update")
+    if sdk.inventory(scratch / "B-hidden") != b_source or sdk.inventory(output / "B") != b_product:
+        raise ValueError("A's update changed B's source, lock, identity or delivery bytes")
+    inventories = {name: sdk.inventory(output / name) for name in ("A", "B", "A-data", "A-updated")}
+    sdk.write(output / "inventories.json", inventories)
+    sdk.write(output / "summary.json", {"passed": True, "consumers": consumers,
+              "replays": 4, "negative_package_controls": 12, "delivery_files": inventories,
+              "data_without_rebuild": {"product": "A-data", "red": 17, "unchanged_exe": True},
+              "independent_sdk_update_rejected": True,
+              "valid_A_update": {"sdk_pin": new_pin, "module_version": "1.1.0", "counter": 240, "B_late_run_exact": True, "SDK_source_payload_unchanged": True},
+              "release_image_checks": ["known_authoring_markers", "home_and_scratch_prefixes"],
+              "window_tested": False})
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))
