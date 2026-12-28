@@ -216,7 +216,7 @@
     "crates/game-host/src/lib.rs": "64153926ef53dce5de24c92535f0224af2939d4bb1335c092372ee332773c9be",
     "crates/game-host/src/neutral_tests.rs": "e41269392e12ecbe7ce5dac1d3939a961c891382adddb096ab985a899ca6277b",
     "crates/game-host/src/player_settings.rs": "a01efc8a0c4f7289cd147e7c0399fd5f979b6ea45b4b09c627af66818d392cdc",
-    "crates/game-host/src/presentation_tests.rs": "75fb7f6b3e80b6c08eac81688f9066e70f4108fd0b7125d6b355bf29fa85bff7",
+    "crates/game-host/src/presentation_tests.rs": "b3e4d40625b2747f238a20a7e4bcc6bfeafb31593ee9d234eed442dcf7b50864",
     "crates/game-host/src/render_extraction_tests.rs": "ea0156cdc43e34f77ed7277e9758b9d33b592aabfeb6fba6d8dc6b8f01f14c48",
     "crates/game-host/src/retained_presentation.rs": "aa75e6cfdc65b35dd6f8a88c2663ef709edce8b57bf806b0d5f5458807a6d94e",
     "crates/game-host/src/test_support.rs": "a518d45dac6ec26e592f5851b9de16fa2b5007443ca5b8761573ca1b42e67bea",
