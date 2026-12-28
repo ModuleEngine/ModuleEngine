@@ -38,6 +38,113 @@ Cancellation discards publication and retains in-flight resources. Dropping a re
 
 New async sources require separately bound checks and an independent conclusion in the [async report](archive/gpu-async-20261018.md); passing individual current gates does not establish no regression or final acceptance. The [historical GPU report](archive/gpu-presentation-20261018.md) retains Windows source15/Linux source11 results and earlier failures, including the cold gate open at that time. The [18 October continuation](archive/p0-continuation-20261018.md) separately records the later normal cold PASS 40.906/39.9128549 s, Windows22/16 and WSL Linux23/16 and scoped native/package/lifecycle checks for its own sources. These snapshots do not verify the new async implementation or certify hardware Linux, real device loss or physical scanout.
 
+<a id="async-saves"></a>
+
+## Optional background saves
+
+Player accepts `--async-saves` for ordinary play, `--benchmark`,
+`--benchmark-preset` and the isolated G1 `--persistence-check`. Without it,
+gameplay persistence remains synchronous. The switch changes only the live
+gameplay service owner; it does not edit the project, install an absent service,
+change permissions or move player preferences into the background.
+
+The game thread still prepares history and serializes an immutable bounded
+snapshot. The background owner checks the source and performs disk publication.
+Accepted requests keep their order and slot lease. A full queue leaves the
+latest desired revision visibly unsaved; Undo can therefore differ from an
+earlier in-flight snapshot. `Saved` requires confirmation of the current revision,
+not merely acceptance into the queue. Completion polling also runs while paused
+and with a minimized viewport. Write errors remain visible with an explicit retry.
+
+If the background writer unwinds, its current request fails with an unknown publication outcome and accepted dependants fail with `failed_dependency`. No successful receipt is fabricated. The terminated queue rejects new requests and retries; reopen the game to read and validate the actual save before continuing. Idle polling and close do not restart the writer. The slot is released only after the writer stops. This handles Rust unwinding in this writer, not process abort or power loss. Source reads grow their buffer for the actual bytes up to the existing 8 MiB limit, without trusting file metadata or skipping byte comparison.
+
+Closing pauses game mutations before retirement. The responsive window waits for
+the acknowledged current revision, submits an unaccepted snapshot after a busy
+queue drains, and offers Retry, Return to game, or explicit exit without confirmed
+progress. There is no automatic timeout or implicit discard. Emergency exit can
+lose unconfirmed progress; an already running publication can still complete.
+The background writer retains ownership until its accepted work finishes.
+While the close dialog is active, GameWorker keeps polling save completions
+and stops submitting new game frames. Returning to the game restores rendering
+at the current viewport size and preserves the previous play or pause state.
+
+The close handler tries an unaccepted snapshot once only when every affected
+slot explicitly signals `retry_on_close` after a capacity refusal. A failed
+publication, failed dependency, owner conflict or worker startup error requires
+an explicit retry. A later save request cannot turn that failure into a capacity
+refusal.
+
+The benchmark stops collecting frames before this close handshake and records
+`service_diagnostics_final` after confirmation. The waiting dialog, including
+the frame in which the player chooses to return, contributes no game frame
+samples or bindings to the last game image. Slot diagnostics distinguish
+`current_revision` and `published_revision`, tickets, `pending`, `unsaved`, queue
+occupancy and errors. `worker_steps` covers the full committed host step including
+service consumption; renderer and presentation timings keep their own boundaries.
+These fields do not establish physical display latency or power-loss durability.
+
+Phase recording is separately enabled with `MODULE_ENGINE_BENCHMARK_SAVE_TRACE=1`
+only for `--benchmark-preset` with `MODULE_ENGINE_BENCHMARK_REPLAY`. Both synchronous
+and background writes expose bounded `save_trace` receipts in service diagnostics.
+Without that opt-in, disk-phase clocks and receipts are disabled. Compare traced
+and untraced runs separately; recording itself is part of the observed cost.
+
+The live worker snapshot keeps current fields in `service_diagnostics`.
+It shares immutable receipt history and committed poll rows across unchanged
+frames. A direct service query and the final report include full receipts for
+their own snapshot. Building the report does not sample a newer slot state.
+The background writer lock is released before formatting diagnostics as JSON.
+The first eight eligible observations can each retain up to 128 KiB of exact
+snapshot bytes. The background path copies them before locking the queue for
+submission. Only a full diagnostic query or report formats them as `bytes_hex`.
+An omitted payload has `bytes_complete=false` and `bytes_hex=null`.
+
+In this same opt-in mode, `worker_service_polls` reports cumulative wall time
+and call count for `poll_services`, including idle checks and completion collection
+between steps. It is separate from `worker_steps` and is **not full worker CPU**.
+`trace.committed_ticks` records cumulative calls and milliseconds up to each
+committed `(epoch, tick)`; at most 4096 entries are retained and `dropped_ticks`
+reports eviction. Final totals also include polling after the last tick, including
+paused close confirmation. Differences between consecutive entries delimit the
+inter-step polling cost; the final remainder must not be assigned to the last
+step. These wall intervals include scheduling waits and exclude other worker
+work and trace publication overhead. No extra polling clocks, counters or history
+are enabled on the ordinary path. The close handshake must complete before
+`GameWorker::shutdown` retires services; a paused game still polls completions.
+
+For an explicit preset replay, `MODULE_ENGINE_BENCHMARK_MIN_TICK` may add
+a lower bound of 1 to 2400 on the last observed simulation tick. Both original
+frame counts and the 45-second watchdog still apply. The save comparison
+requests at least 2400 new frames and tick 315 so it can separately verify
+coverage on both sides of ticks 61–300.
+
+Minimum-tick replay and the separate stand coverage mode are mutually exclusive.
+For minimum-tick replay, `benchmark_exit` records when the completion condition
+is first met and the monotonic interval to the start of report generation. This
+includes waiting for the save acknowledgement in background mode. The Player
+cannot report its own process exit in that file.
+
+### Interpreting the First Seed save comparison
+
+The `async-save-series` route uses `first-seed-balanced-v1`. One unscored
+pilot pair precedes ten rounds. Each round runs five adjacent pairs on fresh
+profiles with the same sealed Player. These compare synchronous saves with
+themselves, synchronous with background saves, tracing off with tracing on in
+each mode, and the two modes with tracing on. Each comparison occupies each
+position once in each direction. The recorded order covers all 102 launches.
+An incomplete or mislabelled sequence cannot supply a comparison.
+
+The report separates game performance, repeatability and tracing costs. For
+each pair type, [Bench](bench.md) compares ten values per side for p50, p95 and
+p99 of all steps, save steps, other steps and intervals between new frame
+submissions. It records the difference of medians and median paired difference
+in milliseconds. With eight saves per process, both upper save percentiles
+select the same maximum. Both rows count toward the 60 required decisions and
+provide a single observation of the tail per process. Missing, worse,
+inconclusive or borderline results block timing acceptance in any category.
+A complete run never grants automatic acceptance. Earlier series retain their
+own protocol and verdict.
+
 <a id="запуск"></a>
 
 ## Launch

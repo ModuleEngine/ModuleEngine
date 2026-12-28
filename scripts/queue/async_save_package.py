@@ -1,0 +1,154 @@
+"""Export a real G1 with the candidate Full backend and compare two save modes."""
+import os
+from pathlib import Path
+import shutil
+import sys
+
+from first_slots import Player, owned_save, require_refused, saved_win
+from mf72_player_ab import digest, git, read, require, run, verified_manifest, write
+from verified_editor import prepare_editor
+
+
+def job_paths(output, check, reserve):
+    root = Path("E:/ModuleEngine-queue")
+    work = Path(os.environ["MODULE_ENGINE_QUEUE_WORK"])
+    require(work.name.isdecimal() and work == root / "work" / work.name
+            and work.resolve(strict=True) == work, "Expected queue workspace on E")
+    out = Path(output)
+    require(out == root / "results" / work.name / "artifacts" / check
+            and out.parent.resolve(strict=True) == out.parent, "Foreign result directory")
+    request = read(out.parents[1] / "request.json")
+    require(request["id"] == int(work.name) and request["check"] == check
+            and request["author"] == "async-saves" and request["commit"] == git("rev-parse", "HEAD")
+            and os.environ.get("MODULE_ENGINE_QUEUE_SOURCE"), "Unexpected source or queue owner")
+    require(shutil.disk_usage(work).free >= reserve * 1024**3, "Insufficient free space on E")
+    out.mkdir()
+    return root, work, out
+
+
+def inventory(folder):
+    result = {}
+    for p in folder.rglob("*"):
+        require(p.resolve(strict=True) == p and not p.is_symlink(), "Redirected input")
+        if p.is_file():
+            result[p.relative_to(folder).as_posix()] = digest(p)
+    return result
+
+
+def isolated(scratch):
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith(("MODULE_ENGINE_", "EFRAME_", "EGUI_", "ME_GARDEN_SAVE_"))}
+    for name in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP"):
+        path = scratch / name
+        path.mkdir(parents=True)
+        env[name] = str(path)
+    env["TMP"] = env["TMPDIR"] = env["TEMP"]
+    return env
+
+
+def new_profile(out):
+    out.mkdir()
+    (out / ".first-slots-fixture").write_bytes(b"ModuleEngine isolated G1 persistence fixture\n")
+
+
+def compare(package, out, env, background):
+    label = "background" if background else "sync"
+    profile = out / label
+    new_profile(profile)
+    owner = Player(package, profile, out / (label + ".jsonl"), env, async_saves=background)
+    rows = []
+    try:
+        ready = owner.receive()["ready"]
+        require(ready["services"]["persistence.json"]["mode"] == label, "Unexpected save mode")
+        rival = Player(package, profile, out / (label + "-rival.jsonl"), env,
+                       async_saves=not background)
+        try:
+            refusal = require_refused(rival)
+        finally:
+            rival.close()
+        fresh = owner.step()["snapshot"]["module_data"]["g1.profile/1"]
+        require(not fresh["campaign"]["best"], "New profile already won")
+        for i, action in enumerate(("g1.play", "g1.east", "g1.undo", "g1.north")):
+            item = owner.step(action)
+            storage = item["snapshot"]["services"]["persistence.json"]
+            require(not item["unsaved_after_completion"] and not storage["last_error"],
+                    "Unacknowledged game action")
+            if background:
+                require(storage["published_revision"] == storage["current_revision"]
+                        and storage["latest_ticket"] == storage["published_ticket"]
+                        and storage["published_ticket"] and not storage["pending"], "Stale receipt")
+            slot = owned_save(profile)
+            require(read(slot)["data"] == item["snapshot"]["module_data"]["g1.profile/1"],
+                    "Disk content does not represent the committed game profile")
+            shutil.copy2(slot, out / f"{label}-{i}.json")
+            rows.append(dict(action=action, sha256=digest(slot), status=storage))
+        require(saved_win(read(slot)["data"]), "Expected victory after Undo and one move")
+        require(len(set(r["sha256"] for r in rows[:2])) == 2, "Move had no observed effect")
+    finally:
+        owner.close()
+    reopen = Player(package, profile, out / (label + "-reopen.jsonl"), env, async_saves=background)
+    try:
+        require(reopen.receive()["ready"], "Reopen failed")
+        loaded = reopen.step()["snapshot"]["module_data"]["g1.profile/1"]
+        require(saved_win(loaded) and loaded == read(slot)["data"], "Reopened the wrong revision")
+        require(digest(slot) == rows[-1]["sha256"], "Reopen changed accepted bytes")
+        # Only the private marked test profile. An external valid JSON rewrite
+        # must never be overwritten or silently picked up by the old owner.
+        changed = slot.read_bytes() + b"\n"
+        require(slot.resolve(strict=True).is_relative_to(profile.resolve(strict=True))
+                and not slot.is_symlink() and slot.stat().st_nlink == 1, "Foreign profile path")
+        slot.write_bytes(changed)
+        rejected = reopen.step("g1.reset_progress", confirm=True)
+        status = rejected["snapshot"]["services"]["persistence.json"]
+        require(status["last_error"] and not status["writes"] and not status["resets"]
+                and slot.read_bytes() == changed, "Stale reset accepted")
+        if background:
+            require(rejected["unsaved_after_completion"], "Stale reset reported as saved")
+    finally:
+        reopen.close()
+    return dict(mode=label, writes=rows, refused=refusal, rejected_reset=status), fresh
+
+
+def main(output):
+    root, work, out = job_paths(output, "async-save-package", 84)
+    tmp = work / "export-temp"
+    tmp.mkdir()
+    source = Path.cwd()
+    env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"), TEMP=str(tmp),
+               TMP=str(tmp), TMPDIR=str(tmp), MODULE_ENGINE_RESOURCE_ROOT=str(source))
+    editor, head, editor_sha = prepare_editor(root, out, env)
+    project = out / "fixture" / "project.json"
+    run([editor, "--new", "g1", project], source, env, out / "new.log", 240)
+    inputs = inventory(project.parent)
+    binding = read(project.with_name(project.name + ".module-engine-project.json"))
+    require(binding["profile"] == "full" and Path(binding["package_root"]).samefile(source),
+            "Fixture used a different backend")
+    require(shutil.disk_usage(work).free >= 24 * 1024**3, "Insufficient export reserve")
+    package = out / "package"
+    run([editor, "--export-game", project, package], source, env, out / "export.log", 2400)
+    require(inputs == inventory(project.parent), "Export changed the private input project")
+    seal = verified_manifest(package)
+    initial = inventory(package)
+    require(set(initial) == set(seal["files"]) | {"player.json"}, "Unexpected package content")
+    native = isolated(work / "profiles")
+    # The pipe diagnostic runs headlessly. Turn down only the test profile's
+    # own mixer before the separate window comparisons.
+    sync, fresh = compare(package, out, native, False)
+    background, other = compare(package, out, native, True)
+    require(fresh == other and [i["sha256"] for i in sync["writes"]] ==
+            [i["sha256"] for i in background["writes"]], "Per-action bytes diverge")
+    slot = owned_save(out / "sync")
+    envelope = read(out / "sync-0.json")
+    fresh["settings"].update(music_volume=0., sfx_volume=0.)
+    envelope["data"] = fresh
+    seed = out / "quiet" / slot.relative_to(out / "sync")
+    seed.parent.mkdir(parents=True)
+    write(seed, envelope)
+    require(initial == inventory(package), "Changed delivery")
+    write(out / "summary.json", dict(commit=head, source=os.environ["MODULE_ENGINE_QUEUE_SOURCE"],
+          job=int(work.name), editor=editor_sha, project=inputs, package=initial, quiet=inventory(out / "quiet"),
+          sync=sync, background=background, passed=True))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
