@@ -189,10 +189,13 @@ After arranging exclusive desktop time, run `async-save-series` on the same
 machine and revision. Select only its verified waiting window once. The
 check stops on lost focus, unexpected input or insufficient coverage. It
 uses separate quiet profiles and never changes system volume. Its first
-pair must cover the same ticks and publish the same bytes. Five pairs per
-comparison then measure baseline variation, the mode change, tracing cost
-in each mode and the traced mode change. The pilot stays separate. Compare
-like actions by tick and examine the individual reports in the job's
+pair must cover the same ticks and publish the same bytes. Keep this pilot
+separate. Ten rounds each contain five adjacent pairs to measure baseline
+variation, the mode change, tracing cost in each mode and the traced mode
+change. This gives ten pairs per comparison and 102 launches in total.
+Reserve at least 24 GiB on E for this route in addition to the queue reserve.
+Check the [recorded order and required decisions](player.md#async-saves).
+Compare like actions by tick and examine the individual reports in the job's
 `artifacts/async-save-series` directory. Frame submissions cannot establish
 display latency. These checks do not grant automatic acceptance.
 

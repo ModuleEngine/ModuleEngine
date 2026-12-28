@@ -15,8 +15,15 @@ pub(super) struct BufferReservation {
 impl BufferReservation {
     fn workspace() -> Result<Self, String> {
         let bytes = (3 * MAX_SAVE_BYTES) as u64;
-        SNAPSHOT_MEMORY.try_update(Ordering::AcqRel,Ordering::Acquire,|used|used.checked_add(bytes).filter(|next|*next<=SNAPSHOT_MEMORY_LIMIT as u64))
-            .map_err(|_|"Persistence working buffers are busy (64 MiB pilot limit); background mode was not enabled".to_string())?;
+        SNAPSHOT_MEMORY
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                used.checked_add(bytes)
+                    .filter(|next| *next <= SNAPSHOT_MEMORY_LIMIT as u64)
+            })
+            .map_err(|_| {
+                "Persistence working buffers are busy (64 MiB pilot limit); background mode was not enabled"
+                    .to_string()
+            })?;
         Ok(Self { bytes })
     }
 }
@@ -68,8 +75,8 @@ impl HostService for PersistenceOwner {
                     .into(),
             );
         }
-        // Reserve before changing modes; on refusal the synchronous owner stays
-        // available. The thread itself is created lazily by submit.
+        // A refusal leaves this service untouched until setup drops the
+        // candidate. The thread itself is created lazily by submit.
         let reservation = BufferReservation::workspace()?;
         let service = self.synchronous.take().unwrap();
         self.background = Some(BackgroundPersistence::with_workspace(service, reservation));
@@ -221,6 +228,16 @@ struct Operation {
     submitted: Instant,
 }
 impl Operation {
+    fn snapshot_bytes(&self) -> usize {
+        self.effects
+            .iter()
+            .map(|effect| match effect {
+                Effect::Write(snapshot) => snapshot.bytes.len(),
+                Effect::Reset => 0,
+            })
+            .sum()
+    }
+
     fn snapshots(&self) -> usize {
         self.effects
             .iter()
@@ -717,14 +734,37 @@ impl HostService for BackgroundPersistence {
         }
         let mailbox = self.lock();
         if ticket == 0 || ticket >= mailbox.next_ticket {
+            drop(mailbox);
             return json!({"status":"unknown"});
         }
         if mailbox.running == Some(ticket)
             || mailbox.queue.iter().any(|request| request.ticket == ticket)
         {
+            drop(mailbox);
             return json!({"status":"pending"});
         }
-        mailbox.results.iter().find(|result|result.ticket == ticket).map_or_else(||json!({"status":"expired"}), |result|json!({"status":"completed","session":session,"ticket":ticket,"revision":result.revision,"result":match &result.result {Ok(true)=>"published",Ok(false)=>"already_published",Err(_)=>"failed"},"error":result.result.as_ref().err()}))
+        let completion = mailbox
+            .results
+            .iter()
+            .find(|result| result.ticket == ticket)
+            .cloned();
+        drop(mailbox);
+        let Some(completion) = completion else {
+            return json!({"status":"expired"});
+        };
+        let outcome = match &completion.result {
+            Ok(true) => "published",
+            Ok(false) => "already_published",
+            Err(_) => "failed",
+        };
+        json!({
+            "status": "completed",
+            "session": session,
+            "ticket": ticket,
+            "revision": completion.revision,
+            "result": outcome,
+            "error": completion.result.err()
+        })
     }
     fn acknowledge_effect(&mut self, session: u64, ticket: u64) -> bool {
         if session != self.session {
@@ -783,15 +823,40 @@ impl BackgroundPersistence {
             && self.enabled
             && !self.retired.load(Ordering::Acquire);
         drop(mailbox);
-        let mut value = json!({"mode":"background", "enabled":self.enabled, "namespace":self.config.namespace,"slot":self.config.slot,
-            "data_key":self.config.data_key,"version":self.config.version,"session":self.session,
-            "loaded":self.loaded,"requests":self.requests,"writes":writes,"reset_requests":self.reset_requests,"resets":resets,
-            "pending":pending,"unsaved":self.has_unsaved_effects(),"queue_len":queued,"running":running,
-            "latest_ticket":self.latest_ticket,"published_ticket":self.published_ticket,"current_revision":self.desired_revision,"published_revision":self.published_revision,
-            "snapshot_bytes":self.desired.as_ref().map_or(0, |operation|operation.effects.iter().map(|effect|if let Effect::Write(snapshot)=effect{snapshot.bytes.len()}else{0}).sum::<usize>()),
-            "unsaved_age_ms":self.desired.as_ref().filter(|_|self.has_unsaved_effects()).map(|operation| operation.submitted.elapsed().as_secs_f64()*1000.),
-            "write_blocked":self.last_error.is_some(),"last_error":self.last_error,"error_kind":self.error_kind,
-            "recovery_file":recovery.as_ref().map(|path|path.to_string_lossy().into_owned())});
+        let unsaved = self.has_unsaved_effects();
+        let unsaved_age_ms = self
+            .desired
+            .as_ref()
+            .filter(|_| unsaved)
+            .map(|operation| operation.submitted.elapsed().as_secs_f64() * 1000.);
+        let mut value = json!({
+            "mode": "background",
+            "enabled": self.enabled,
+            "namespace": self.config.namespace,
+            "slot": self.config.slot,
+            "data_key": self.config.data_key,
+            "version": self.config.version,
+            "session": self.session,
+            "loaded": self.loaded,
+            "requests": self.requests,
+            "writes": writes,
+            "reset_requests": self.reset_requests,
+            "resets": resets,
+            "pending": pending,
+            "unsaved": unsaved,
+            "queue_len": queued,
+            "running": running,
+            "latest_ticket": self.latest_ticket,
+            "published_ticket": self.published_ticket,
+            "current_revision": self.desired_revision,
+            "published_revision": self.published_revision,
+            "snapshot_bytes": self.desired.as_ref().map_or(0, Operation::snapshot_bytes),
+            "unsaved_age_ms": unsaved_age_ms,
+            "write_blocked": self.last_error.is_some(),
+            "last_error": self.last_error,
+            "error_kind": self.error_kind,
+            "recovery_file": recovery.as_ref().map(|path| path.to_string_lossy().into_owned())
+        });
         if retry_on_close {
             value["retry_on_close"] = Value::Bool(true);
         }
