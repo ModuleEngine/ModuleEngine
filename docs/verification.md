@@ -20,7 +20,7 @@ selection, changed binary or failed journal blocks timing. See the [P0 contract]
 [Editor diagnostics](editor-diagnostics.md) is a separate bounded route using a supplied
 normal executable, generated fixtures and validated native captures; it does not build an Editor.
 
-The `external-sdk-contracts` queue route builds and tests two independent external Cargo consumers against fixed SDK source deliveries, then checks their sealed applications after hiding the consumer sources and SDK. It includes semantic rejection and project-isolation controls. It does not open windows or claim performance acceptance. See the [external SDK contract](external-sdk.md).
+Submit `external-sdk-contracts` with author `sdk` to build two independent Cargo projects on a fixed SDK. The check runs the five tests of the example, including a failed write with retry and concurrent publication. It hides the project sources and SDK before launching the sealed applications. It verifies project isolation and rejection of incompatible packages. Then run `external-sdk-window` with the same author and commit for the relocated A, B and A-data packages. Inspect the object colors in the captures. These checks establish neither input latency nor display timing or performance. See the [external SDK contract](external-sdk.md).
 
 <a id="запуск-и-окружение"></a>
 

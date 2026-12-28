@@ -29,10 +29,58 @@ fn identity(root: &Path) -> Result<(), String> {
 }
 
 fn seal(root: &Path, red: u8) -> Result<(), String> {
-    if root.exists() {
-        return Err("Seal destination must not already exist".into());
+    seal_staged(root, |stage| write_seal(stage, red))
+}
+
+fn seal_staged(
+    root: &Path,
+    prepare: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let absolute = std::path::absolute(root).map_err(|e| e.to_string())?;
+    let parent = absolute.parent().ok_or("Seal destination has no parent")?;
+    let name = absolute.file_name().ok_or("Seal destination has no name")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let parent = parent.canonicalize().map_err(|e| e.to_string())?;
+    let destination = parent.join(name);
+    match fs::symlink_metadata(&destination) {
+        Ok(_) => return Err("Seal destination must not already exist".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
     }
-    fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_nanos();
+    let stage = parent.join(format!(
+        ".external-counter-seal-{}-{nonce}-{serial}",
+        std::process::id()
+    ));
+    fs::create_dir(&stage).map_err(|e| e.to_string())?;
+    // Once publication succeeds the old name is no longer ours.
+    let Err(failure) = prepare(&stage)
+        .and_then(|_| module_engine_project::publish_new_directory(&stage, &destination))
+    else {
+        return Ok(());
+    };
+    let cleanup = fs::symlink_metadata(&stage).and_then(|metadata| {
+        if metadata.file_type().is_symlink() || !metadata.is_dir() || stage.canonicalize()? != stage
+        {
+            return Err(std::io::Error::other("Seal stage ownership check failed"));
+        }
+        fs::remove_dir_all(&stage)
+    });
+    match cleanup {
+        Ok(()) => Err(failure),
+        Err(error) => Err(format!(
+            "{failure}. Check temporary directory {}: {error}",
+            stage.display()
+        )),
+    }
+}
+
+fn write_seal(root: &Path, red: u8) -> Result<(), String> {
     let installed = composition(root)?;
     let mut doc = demo_document(WorldKind::Ecs);
     doc.name = "ModuleEngine / External Counter".into();
@@ -270,6 +318,115 @@ mod tests {
         assert_eq!(serde_json::to_value(host.session.state()).unwrap(), before);
         assert_eq!(host.session.system_states(), states);
     }
+    #[test]
+    fn failed_seal_removes_only_its_partial_stage_and_allows_retry() {
+        let fixture = Fixture::new();
+        let destination = fixture.0.join("retry");
+        let result = seal_staged(&destination, |stage| {
+            // Fail the real final-manifest write after authored data was written.
+            fs::create_dir(stage.join("player.json")).unwrap();
+            write_seal(stage, 17)
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            fs::symlink_metadata(&destination).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        assert_no_seal_stage(&fixture.0);
+        seal(&destination, 17).unwrap();
+        let document = package::validate_package_with_composition(
+            &destination,
+            &composition(&destination).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            document.game.unwrap().scenes["empty"].objects[0]
+                .object
+                .color,
+            [17, 90, 40, 255]
+        );
+        assert_no_seal_stage(&fixture.0);
+    }
+
+    fn assert_no_seal_stage(parent: &Path) {
+        assert!(fs::read_dir(parent).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".external-counter-seal-")
+        }));
+    }
+
+    #[test]
+    fn competing_seals_and_foreign_destinations_are_never_replaced() {
+        let fixture = Fixture::new();
+        let destination = fixture.0.join("winner");
+        assert!(
+            seal_staged(&destination, |stage| {
+                write_seal(stage, 220)?;
+                // Interleave a second complete seal before the first publishes.
+                seal(&destination, 17)
+            })
+            .is_err()
+        );
+        let winner = fs::read(destination.join("project.json")).unwrap();
+        assert!(seal(&destination, 220).is_err());
+        assert_eq!(fs::read(destination.join("project.json")).unwrap(), winner);
+        let document = package::validate_package_with_composition(
+            &destination,
+            &composition(&destination).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            document.game.unwrap().scenes["empty"].objects[0]
+                .object
+                .color,
+            [17, 90, 40, 255]
+        );
+        for kind in ["file", "empty-directory"] {
+            let destination = fixture.0.join(kind);
+            assert!(
+                seal_staged(&destination, |stage| {
+                    write_seal(stage, 220)?;
+                    if kind == "file" {
+                        fs::write(&destination, b"foreign").unwrap();
+                    } else {
+                        fs::create_dir(&destination).unwrap();
+                    }
+                    Ok(())
+                })
+                .is_err()
+            );
+            if kind == "file" {
+                assert_eq!(fs::read(&destination).unwrap(), b"foreign");
+            } else {
+                assert!(fs::read_dir(&destination).unwrap().next().is_none());
+            }
+        }
+        #[cfg(unix)]
+        {
+            let link = fixture.0.join("dangling");
+            let target = fixture.0.join("absent");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(seal(&link, 220).is_err());
+            assert_eq!(fs::read_link(&link).unwrap(), target);
+            assert!(!target.exists());
+            let racing_link = fixture.0.join("racing-link");
+            assert!(
+                seal_staged(&racing_link, |stage| {
+                    write_seal(stage, 220)?;
+                    std::os::unix::fs::symlink(&target, &racing_link).unwrap();
+                    Ok(())
+                })
+                .is_err()
+            );
+            assert_eq!(fs::read_link(&racing_link).unwrap(), target);
+            assert!(!target.exists());
+        }
+        assert_no_seal_stage(&fixture.0);
+    }
+
     #[test]
     fn sessions_are_independent_and_replay_is_exact() {
         let fixture = Fixture::new();

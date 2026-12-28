@@ -95,10 +95,23 @@ executable and `content`; it contains no Rust source, Cargo or Editor. It has no
 persistence or audio service enabled. The content identity prevents accidentally
 running another project's package with this executable.
 
-`--seal` is a minimal explicit producer for this example, not a general editor
-export pipeline. It only writes to a new directory and captures exact profile,
-module, SDK and state-schema pins. Ordinary validation and launch never repin or
-migrate data. Package file hashes remain required, including after relocation.
+`--seal` prepares this example's package in a temporary sibling directory.
+It validates the package before publishing it. On Windows and Linux, it shares
+the Editor's atomic directory move, which refuses to overwrite an existing file,
+an empty or nonempty directory, or a symlink, even if it appears during export.
+Linux filesystems that cannot provide that guarantee reject publication. Other
+platforms keep the Editor's existing fallback and lack this guarantee.
+
+A failed write or validation leaves the requested destination untouched. Cleanup
+is limited to the operation's own temporary directory. If cleanup fails, the
+error names the directory to inspect. A retry is allowed while the destination
+remains absent. Atomic publication alone does not guarantee power-loss durability.
+
+The example pins the profile, modules, SDK and state schemas. Ordinary validation
+and launch preserve those pins and require matching file hashes after relocation.
+The format and game rules are unchanged. The five Rust tests include a failed
+partial write followed by a successful retry and two interleaved publications.
+On Unix the latter also checks dangling symlinks created before and during export.
 
 ## Verification and limits
 

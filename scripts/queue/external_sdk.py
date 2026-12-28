@@ -13,6 +13,14 @@ spec = importlib.util.spec_from_file_location("sdk_export", ROOT / "scripts/exte
 sdk = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sdk)
 
+CONSUMER_TESTS = {
+    "access_violation_rejects_tick_and_preserves_world_and_portable_state",
+    "competing_seals_and_foreign_destinations_are_never_replaced",
+    "failed_seal_removes_only_its_partial_stage_and_allows_retry",
+    "missing_module_version_and_state_schema_reject_before_host_start",
+    "sessions_are_independent_and_replay_is_exact",
+}
+
 
 def run(args, cwd, env, log, expected_code=0, diagnostic=None):
     if args[0] == "cargo":
@@ -31,6 +39,15 @@ def run(args, cwd, env, log, expected_code=0, diagnostic=None):
     if diagnostic and diagnostic not in evidence.read_text(encoding="utf-8", errors="replace"):
         raise ValueError(f"Expected diagnostic {diagnostic!r} missing: {evidence}")
     return result.returncode
+
+
+def test_consumer(project, target_args, env, log):
+    run(["cargo", "test", "--offline", "--locked", "--release", *target_args,
+         "--", "--test-threads=1"], project, env, log)
+    lines = set(log.read_text(encoding="utf-8").splitlines())
+    missing = sorted(name for name in CONSUMER_TESTS if f"test tests::{name} ... ok" not in lines)
+    if missing:
+        raise ValueError(f"Missing passing consumer tests in {log.name}: {missing}")
 
 
 def reject(exe, root, env, output, name, mutate, diagnostic):
@@ -109,10 +126,11 @@ def main(output):
         sdk.verify_consumer(project)
         # First resolution only adds the new consumer to its seeded lock.
         run(["cargo", "build", "--offline", "--release", *target_args], project, env, output / f"{side}-build.log")
-        run(["cargo", "test", "--offline", "--locked", "--release", *target_args, "--", "--test-threads=1"], project, env, output / f"{side}-tests.log")
-        if "3 passed; 0 failed" not in (output / f"{side}-tests.log").read_text(encoding="utf-8"):
-            raise ValueError("External consumer tests were not all executed")
+        test_consumer(project, target_args, env, output / f"{side}-tests.log")
         sdk.verify_consumer(project)
+        # Keep the exact dependency resolution for developer reproducibility,
+        # outside the sealed application and the disposable Cargo target.
+        shutil.copyfile(project / "Cargo.lock", output / f"{side}-Cargo.lock")
         product = output / side
         product.mkdir()
         filename = "sample-counter-game.exe" if os.name == "nt" else "sample-counter-game"
@@ -193,7 +211,7 @@ def main(output):
     source = a / "src/counter.rs"
     source.write_text(source.read_text(encoding="utf-8").replace('VERSION: &str = "1.0.0"', 'VERSION: &str = "1.1.0"').replace('STEP: u64 = 1', 'STEP: u64 = 2'), encoding="utf-8")
     run(["cargo", "build", "--offline", "--locked", "--release", *target_args], a, env, output / "A-updated-build.log")
-    run(["cargo", "test", "--offline", "--locked", "--release", *target_args, "--", "--test-threads=1"], a, env, output / "A-updated-tests.log", diagnostic="3 passed; 0 failed")
+    test_consumer(a, target_args, env, output / "A-updated-tests.log")
     updated = output / "A-updated"
     updated.mkdir()
     updated_exe = updated / filename
