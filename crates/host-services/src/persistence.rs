@@ -5,7 +5,7 @@ use module_engine_core::GameEvent;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     fs::{self, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -13,11 +13,11 @@ use std::{
         Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    time::Instant,
 };
 
 const MAX_SAVE_BYTES: usize = 8 * 1024 * 1024;
 const FORMAT_VERSION: u32 = 1;
-use std::{collections::VecDeque, time::Instant};
 
 #[derive(Clone, Default, Serialize)]
 struct SaveTiming {
