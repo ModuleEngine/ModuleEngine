@@ -443,6 +443,9 @@ mod tests {
         }
         fn pin_document(root: &Path, document: &mut GraphDocument) {
             let composition = crate::composition_at(root).unwrap();
+            Self::pin_with_composition(document, &composition);
+        }
+        fn pin_with_composition(document: &mut GraphDocument, composition: &CompositionContext) {
             let profile = EngineProfile::new(
                 "fixture.player-headless",
                 "1",
@@ -515,6 +518,87 @@ mod tests {
             );
             fs::remove_dir_all(root).unwrap();
         }
+    }
+
+    #[test]
+    fn external_catalog_survives_package_validation_and_executes_in_headless_host() {
+        struct ExternalDelta;
+        impl ExecutableSystem for ExternalDelta {
+            fn step(&mut self, _: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String> {
+                let sum = state.get("sum").and_then(Value::as_u64).unwrap_or(0);
+                *state = json!({"sum": sum + 7});
+                Ok(())
+            }
+        }
+
+        let mut fixture = Fixture::new();
+        let composition = crate::composition_with(&fixture.root, |_, systems| {
+            systems.register_with_access(
+                SystemDescriptor {
+                    id: "fixture.external.delta".into(),
+                    state_schema: "fixture.external.delta/state-7".into(),
+                    components: vec![],
+                    ports: vec![],
+                    requires: vec![],
+                },
+                EcsAccess {
+                    reads: &[],
+                    writes: &[],
+                },
+                |_| Ok(Box::new(ExternalDelta)),
+            )?;
+            systems.set_module_version("fixture.external.delta", "7.2.0")
+        })
+        .unwrap();
+        fixture.document.game.as_mut().unwrap().execution.stages = vec![SystemStage {
+            name: "external".into(),
+            nodes: vec![SystemNode {
+                id: "external-counter".into(),
+                module: "fixture.external.delta".into(),
+                params: Value::Null,
+                bindings: BTreeMap::new(),
+                after: vec![],
+            }],
+        }];
+        Fixture::pin_with_composition(&mut fixture.document, &composition);
+        fixture.write_document();
+        let authored = fs::read(fixture.root.join("project.json")).unwrap();
+
+        assert!(
+            validate_package(&fixture.root)
+                .unwrap_err()
+                .contains("fixture.external.delta")
+        );
+        assert!(
+            build_package_host(&fixture.root, true, false)
+                .err()
+                .unwrap()
+                .contains("fixture.external.delta")
+        );
+        assert_eq!(
+            validate_package_with_composition(&fixture.root, &composition).unwrap(),
+            fixture.document
+        );
+        let mut host = build_package_host_with_composition(
+            &fixture.root,
+            true,
+            false,
+            None,
+            composition,
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(host.session.state().tick, 0);
+        assert_eq!(host.step(1. / 60., &GameInput::default()).unwrap(), 1);
+        assert_eq!(host.session.state().tick, 1);
+        assert_eq!(
+            host.session.system_states()["external-counter"],
+            json!({"sum": 7})
+        );
+        assert_eq!(
+            fs::read(fixture.root.join("project.json")).unwrap(),
+            authored
+        );
     }
 
     #[test]

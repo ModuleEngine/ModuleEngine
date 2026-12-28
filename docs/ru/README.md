@@ -33,6 +33,7 @@ cargo run --locked -p module-engine-editor -- projects/first-game/project.json
 - [Выбор способа расширения](modularity.md)
 - [Запустить примеры расширений HLSL и Rust](extension-samples.md)
 - [Регистрация новой нативной реализации](extending.md)
+- [Независимый нативный потребитель SDK](external-sdk.md)
 - [Регистрация систем и описание доступа](module-execution.md)
 - [Описание авторских данных и полей](component-schemas.md)
 - [Подготовка пакета постэффекта HLSL](gpu-hlsl.md#post-effect-packages)
