@@ -48,6 +48,11 @@ gameplay persistence remains synchronous. The switch changes only the live
 gameplay service owner; it does not edit the project, install an absent service,
 change permissions or move player preferences into the background.
 
+With background saves enabled, Play prepares an idle thread for each enabled
+gameplay save service. The thread takes the writer on the first eligible
+request. Preparation alone publishes no files. If the thread is unavailable,
+submission tries to start it and reports any failure as unsaved progress.
+
 The game thread still prepares history and serializes an immutable bounded
 snapshot. The background owner checks the source and performs disk publication.
 Accepted requests keep their order and slot lease. A full queue leaves the
