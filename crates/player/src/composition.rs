@@ -93,16 +93,48 @@ fn systems_for_features(features: &BTreeSet<String>) -> Result<SystemRegistry, S
     Ok(systems)
 }
 
+/// Editor Play and export accept authored input. Standalone packages use
+/// `packaged_script_runtimes` and never install this compiler-capable provider.
 pub fn script_runtime_registry() -> Result<ScriptRuntimeRegistry, String> {
     static RUNTIMES: std::sync::OnceLock<Result<ScriptRuntimeRegistry, String>> =
         std::sync::OnceLock::new();
     RUNTIMES
         .get_or_init(|| {
             let mut runtimes = ScriptRuntimeRegistry::default();
-            InstallContext::ScriptRuntimes(&mut runtimes).install_rust_custom()?;
+            module_engine_script::install_rust_runtime(&mut runtimes)?;
             Ok(runtimes)
         })
         .clone()
+}
+
+pub(crate) fn packaged_script_runtimes() -> Result<ScriptRuntimeRegistry, String> {
+    let mut runtimes = ScriptRuntimeRegistry::default();
+    InstallContext::ScriptRuntimes(&mut runtimes).install_rust_custom()?;
+    Ok(runtimes)
+}
+
+#[cfg(test)]
+#[test]
+fn packaged_registry_rejects_both_compiler_inputs_before_opening_an_sdk() {
+    use module_engine_script::ScriptInput;
+    let registry = packaged_script_runtimes().unwrap();
+    let runtime = registry.resolve().unwrap();
+    let sdk = Path::new("Cargo.toml"); // An ordinary file, not an SDK root.
+    let cancelled = std::sync::atomic::AtomicBool::new(false);
+    for input in [
+        ScriptInput::Authored {
+            sdk,
+            source: "",
+            programs: None,
+            cancelled: &cancelled,
+        },
+        ScriptInput::Export { sdk, source: "" },
+    ] {
+        assert_eq!(
+            runtime.prepare(input).unwrap_err(),
+            "The packaged Rust runtime accepts only precompiled workers"
+        );
+    }
 }
 
 pub fn service_registry() -> Result<HostServiceRegistry, String> {

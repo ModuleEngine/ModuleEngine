@@ -4,6 +4,8 @@
 
 [English](current-status.md) | [Русский](ru/current-status.md) | [Documentation](README.md)
 
+The [approved 1.0 architecture](decisions.md#native-sdk-10) is a target, not a claim of implementation. The [roadmap transition](product-roadmap.md#transition-10) separates merged technical work, open candidates and outstanding owner checks.
+
 Native Garden can explicitly [invite a local Editor](player.md#native-attachment) to inspect and control the running game. The game keeps its own Vulkan window. Window behavior and performance require separate verification.
 
 The [product roadmap](product-roadmap.md#map) owns current priorities, status and user acceptance. This page describes implemented technical boundaries. The Cargo version remains 0.4.0. MF-8.1 documentation, the MF-8.2 audit and two accepted cleanups are delivered. Runtime/PreviewBuilder, scalar and register_module_tool extraction remain separate work. The G1/V0.5.4, V0.7.1 and V0.5.0 cards in the roadmap define independent verification. Technical evidence on this page does not replace user acceptance.
@@ -11,6 +13,10 @@ The [product roadmap](product-roadmap.md#map) owns current priorities, status an
 The Release Player provides an uncapped preset benchmark with Immediate window presentation and real-time fixed-step simulation. See the [Player command and measurement boundaries](../crates/player/README.md).
 
 Editor and Player use the shared Vulkan shell. The root and detached windows present Scene and Game graph images on the same device. On CPU Vulkan, the interactive shell lets the UI submit a completed image before more work from its producer. The [Player contract](player.md) describes the wait limit, image lifetime and diagnostic checks. The [Windows startup benchmark](bench.md#editor-first-frame) compares the first visible Editor frame with a rebuilt reference. The [paired S1/S2 result](evidence/r26-player/README.md) records the effect of native window pacing against R0.6.
+
+The [external SDK consumer](external-sdk.md) uses an exported source SDK and an independent Cargo project. Player validates and executes the selected composition with the game’s own registrations. For [#207](https://github.com/ModuleEngine/ModuleEngine/pull/207), two Windows projects built `sample.counter` without changing the SDK. Headless replay, separate windows, incompatible schema rejection and independent updates were verified. The example renders the scene on the CPU and presents the window through Vulkan. The check covers this source SDK and game. A stable Rust ABI, Vulkan timing and the complete 1.0 delivery remain outside its scope.
+
+Packaged applications use the precompiled-only script provider. Editor Play and export retain the authoring provider. Existing Custom manifests are unchanged.
 
 Editor uses GameHost for all playable projects. Opening a project requires `game`. The root `project.json` contains a neutral scene. See [preview boundaries](architecture.md) for the remaining internal graphs.
 

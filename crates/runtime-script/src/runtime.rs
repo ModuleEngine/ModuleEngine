@@ -99,14 +99,42 @@ impl ScriptRuntime for RustRuntime {
     }
 }
 
+// A separate provider keeps the packaged dispatch table free of compiler
+// and export entry points. A flag on RustRuntime would retain both branches.
+struct PackagedRustRuntime;
+
+impl ScriptRuntime for PackagedRustRuntime {
+    fn prepare(&self, input: ScriptInput<'_>) -> Result<CompiledScript, String> {
+        let ScriptInput::Packaged {
+            manifest,
+            asset_root,
+        } = input
+        else {
+            return Err("The packaged Rust runtime accepts only precompiled workers".into());
+        };
+        CompiledScript::load_precompiled(manifest, asset_root).map_err(|error| error.to_string())
+    }
+}
+
+pub fn install_packaged_rust_runtime(registry: &mut ScriptRuntimeRegistry) -> Result<(), String> {
+    install_provider(registry, PackagedRustRuntime)
+}
+
 pub fn install_rust_runtime(registry: &mut ScriptRuntimeRegistry) -> Result<(), String> {
+    install_provider(registry, RustRuntime)
+}
+
+fn install_provider(
+    registry: &mut ScriptRuntimeRegistry,
+    provider: impl ScriptRuntime + 'static,
+) -> Result<(), String> {
     let mut manifest = ModuleManifest::native(
         env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION"),
         CapabilityOwner::Engine,
     );
     manifest.provides.push(SCRIPT_RUNTIME_CONTRACT.parse()?);
-    registry.register(&manifest, RustRuntime)
+    registry.register(&manifest, provider)
 }
 
 pub fn install_rust_system(registry: &mut SystemRegistry) -> Result<(), String> {

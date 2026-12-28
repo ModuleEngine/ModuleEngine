@@ -2115,7 +2115,6 @@ version = "0.4.0"
 dependencies = [
  "eframe",
  "glam 0.33.12",
- "libc",
  "module-engine-content",
  "module-engine-core",
  "module-engine-custom",
@@ -2281,6 +2280,7 @@ dependencies = [
 name = "module-engine-project"
 version = "0.4.0"
 dependencies = [
+ "libc",
  "module-engine-core",
  "serde",
  "serde_json",

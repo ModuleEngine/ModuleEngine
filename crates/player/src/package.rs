@@ -151,6 +151,16 @@ fn validate_package_contents(
     root: &Path,
     manifest: &PlayerManifest,
 ) -> Result<GraphDocument, String> {
+    let features = manifest.native_features.iter().cloned().collect();
+    let composition = crate::composition_for_features(root, &features)?;
+    validate_package_contents_with(root, manifest, &composition)
+}
+
+fn validate_package_contents_with(
+    root: &Path,
+    manifest: &PlayerManifest,
+    composition: &module_engine_core::CompositionContext,
+) -> Result<GraphDocument, String> {
     for directory in [
         ".spirv",
         "scripts",
@@ -166,11 +176,9 @@ fn validate_package_contents(
     if document.schema_version != SCHEMA_VERSION {
         return Err("Player project migration must be completed before packaging".into());
     }
-    let features = manifest.native_features.iter().cloned().collect();
-    let composition = crate::composition_for_features(root, &features)?;
     EngineProfile::from_document(&document)?.validate_with_sdk(
         &document,
-        &composition,
+        composition,
         Some(&SdkIdentity::current()),
     )?;
     let errors = composition
@@ -201,6 +209,17 @@ fn validate_package_contents(
 /// A launched binary must match the exact compiled feature fingerprint, even
 /// when a larger build could otherwise execute the document.
 pub fn validate_package(root: &Path) -> Result<GraphDocument, String> {
+    let composition = crate::composition_at(root)?;
+    validate_package_with_composition(root, &composition)
+}
+
+/// Validate against the exact source-installed catalog supplied by a native
+/// application. External modules use the ordinary SDK, profile and schema pins;
+/// their IDs are not Cargo features and need no stock native-feature exception.
+pub fn validate_package_with_composition(
+    root: &Path,
+    composition: &module_engine_core::CompositionContext,
+) -> Result<GraphDocument, String> {
     let manifest = read_manifest(root)?;
     let features: BTreeSet<_> = manifest.native_features.iter().cloned().collect();
     if features != crate::compiled_features() {
@@ -209,7 +228,7 @@ pub fn validate_package(root: &Path) -> Result<GraphDocument, String> {
             crate::compiled_features()
         ));
     }
-    validate_package_contents(root, &manifest)
+    validate_package_contents_with(root, &manifest, composition)
 }
 
 pub fn build_package_host(
@@ -242,9 +261,30 @@ pub fn build_checked_package_host(
     accept: impl FnOnce(&GraphDocument) -> Result<(), String>,
 ) -> Result<GameHost, String> {
     let root = root.canonicalize().map_err(|error| error.to_string())?;
-    let document = validate_package(&root)?;
-    accept(&document)?;
     let composition = crate::composition_at(&root)?;
+    build_package_host_with_composition(
+        &root,
+        headless,
+        services_enabled,
+        state_root,
+        composition,
+        accept,
+    )
+}
+
+/// Use one catalog for validation and execution. No second stock composition
+/// replaces an application's trusted static registrations after validation.
+pub fn build_package_host_with_composition(
+    root: &Path,
+    headless: bool,
+    services_enabled: bool,
+    state_root: Option<&Path>,
+    composition: module_engine_core::CompositionContext,
+    accept: impl FnOnce(&GraphDocument) -> Result<(), String>,
+) -> Result<GameHost, String> {
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
+    let document = validate_package_with_composition(&root, &composition)?;
+    accept(&document)?;
     let render = if headless {
         let world = if let Ok(route) = composition.modules.render_route(&document) {
             route.world.id.clone()
@@ -288,7 +328,7 @@ pub fn build_checked_package_host(
                 Some(state_root) => crate::service_registry_at(state_root.into())?,
                 None => crate::service_registry()?,
             },
-            script_runtimes: crate::script_runtime_registry()?,
+            script_runtimes: crate::composition::packaged_script_runtimes()?,
             services_enabled,
         },
         None,
@@ -403,6 +443,9 @@ mod tests {
         }
         fn pin_document(root: &Path, document: &mut GraphDocument) {
             let composition = crate::composition_at(root).unwrap();
+            Self::pin_with_composition(document, &composition);
+        }
+        fn pin_with_composition(document: &mut GraphDocument, composition: &CompositionContext) {
             let profile = EngineProfile::new(
                 "fixture.player-headless",
                 "1",
@@ -475,6 +518,87 @@ mod tests {
             );
             fs::remove_dir_all(root).unwrap();
         }
+    }
+
+    #[test]
+    fn external_catalog_survives_package_validation_and_executes_in_headless_host() {
+        struct ExternalDelta;
+        impl ExecutableSystem for ExternalDelta {
+            fn step(&mut self, _: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String> {
+                let sum = state.get("sum").and_then(Value::as_u64).unwrap_or(0);
+                *state = json!({"sum": sum + 7});
+                Ok(())
+            }
+        }
+
+        let mut fixture = Fixture::new();
+        let composition = crate::composition_with(&fixture.root, |_, systems| {
+            systems.register_with_access(
+                SystemDescriptor {
+                    id: "fixture.external.delta".into(),
+                    state_schema: "fixture.external.delta/state-7".into(),
+                    components: vec![],
+                    ports: vec![],
+                    requires: vec![],
+                },
+                EcsAccess {
+                    reads: &[],
+                    writes: &[],
+                },
+                |_| Ok(Box::new(ExternalDelta)),
+            )?;
+            systems.set_module_version("fixture.external.delta", "7.2.0")
+        })
+        .unwrap();
+        fixture.document.game.as_mut().unwrap().execution.stages = vec![SystemStage {
+            name: "external".into(),
+            nodes: vec![SystemNode {
+                id: "external-counter".into(),
+                module: "fixture.external.delta".into(),
+                params: Value::Null,
+                bindings: BTreeMap::new(),
+                after: vec![],
+            }],
+        }];
+        Fixture::pin_with_composition(&mut fixture.document, &composition);
+        fixture.write_document();
+        let authored = fs::read(fixture.root.join("project.json")).unwrap();
+
+        assert!(
+            validate_package(&fixture.root)
+                .unwrap_err()
+                .contains("fixture.external.delta")
+        );
+        assert!(
+            build_package_host(&fixture.root, true, false)
+                .err()
+                .unwrap()
+                .contains("fixture.external.delta")
+        );
+        assert_eq!(
+            validate_package_with_composition(&fixture.root, &composition).unwrap(),
+            fixture.document
+        );
+        let mut host = build_package_host_with_composition(
+            &fixture.root,
+            true,
+            false,
+            None,
+            composition,
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(host.session.state().tick, 0);
+        assert_eq!(host.step(1. / 60., &GameInput::default()).unwrap(), 1);
+        assert_eq!(host.session.state().tick, 1);
+        assert_eq!(
+            host.session.system_states()["external-counter"],
+            json!({"sum": 7})
+        );
+        assert_eq!(
+            fs::read(fixture.root.join("project.json")).unwrap(),
+            authored
+        );
     }
 
     #[test]

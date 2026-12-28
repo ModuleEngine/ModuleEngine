@@ -31,6 +31,7 @@ For a packaged Windows Editor, run `ModuleEngine.exe` from its directory. Choose
 - [Choose an extension route](modularity.md)
 - [Run the HLSL and Rust extension samples](extension-samples.md)
 - [Register a native implementation](extending.md)
+- [Build an independent native SDK consumer](external-sdk.md)
 - [Register systems and declare their access](module-execution.md)
 - [Define authored data and fields](component-schemas.md)
 - [Package an HLSL post effect](gpu-hlsl.md#post-effect-packages)
