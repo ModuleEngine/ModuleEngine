@@ -271,6 +271,16 @@ struct Completion {
     has_data: bool,
     finished: Instant,
 }
+
+fn publication_outcome(result: &Result<bool, String>, has_data: bool) -> &'static str {
+    match result {
+        Err(_) => "failed",
+        Ok(_) if !has_data => "reset",
+        Ok(true) => "published",
+        Ok(false) => "already_published",
+    }
+}
+
 struct Mailbox {
     accepted_snapshots: usize,
     trace: SaveHistory,
@@ -771,11 +781,7 @@ impl HostService for BackgroundPersistence {
         let Some(completion) = completion else {
             return json!({"status":"expired"});
         };
-        let outcome = match &completion.result {
-            Ok(true) => "published",
-            Ok(false) => "already_published",
-            Err(_) => "failed",
-        };
+        let outcome = publication_outcome(&completion.result, completion.has_data);
         json!({
             "status": "completed",
             "session": session,
@@ -979,13 +985,10 @@ fn worker(writer: &mut PersistenceService, shared: &Shared) {
         mailbox.writes = writer.writes;
         mailbox.resets = writer.resets;
         mailbox.recovery = writer.recovery_file.clone();
+        let has_data = request.operation.has_data();
         if let Some(mut trace) = request.trace {
-            trace.outcome = match &result {
-                Ok(true) => "published",
-                Ok(false) => "already_published",
-                Err(_) => "failed",
-            };
-            if result.is_err() {
+            trace.outcome = publication_outcome(&result, has_data);
+            if result.is_err() || !has_data {
                 trace.accepted_to_publication_ms = None;
             }
             mailbox.trace.push(trace);
@@ -999,7 +1002,7 @@ fn worker(writer: &mut PersistenceService, shared: &Shared) {
             } else {
                 writer.error_kind
             },
-            has_data: request.operation.has_data(),
+            has_data,
             finished: Instant::now(),
         });
         while mailbox.results.len() > RESULT_LIMIT {
@@ -1856,6 +1859,42 @@ mod tests {
         drain(&mut service);
         assert!(!service.has_unsaved_effects());
         assert!(service.last_error.is_none());
+    }
+    #[test]
+    fn terminal_reset_reports_an_empty_slot_even_after_a_write_in_the_same_batch() {
+        let _serial = serial();
+        let (_root, mut service) = fixture("async-reset-outcome");
+        let path = service.writer.as_ref().unwrap().path.clone();
+        service.set_persistence_tracing(true);
+        let reset = || GameEvent::new("fixture.reset", json!({"confirm":true}));
+        service.consume(&[save(json!(1))]).unwrap();
+        drain(&mut service);
+        assert!(path.is_file());
+        for (ticket, events) in [(2, vec![reset()]), (3, vec![save(json!(2)), reset()])] {
+            service.consume(&events).unwrap();
+            drain(&mut service);
+            assert!(!path.exists());
+            assert!(!service.has_unsaved_effects());
+            let receipt = service.effect_result(service.session, ticket);
+            assert_eq!(receipt["result"], "reset");
+            let diagnostics = service.diagnostics();
+            assert_eq!(diagnostics["loaded"], false);
+            let row = diagnostics["save_trace"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap();
+            assert_eq!(row["ticket"], ticket);
+            assert_eq!(row["outcome"], receipt["result"]);
+            assert!(row["accepted_to_publication_ms"].is_null());
+        }
+        service.consume(&[reset(), save(json!(3))]).unwrap();
+        drain(&mut service);
+        assert_eq!(
+            service.effect_result(service.session, 4)["result"],
+            "published"
+        );
+        assert!(path.is_file());
     }
     #[test]
     fn mixed_batches_preserve_every_write_reset_and_recovery_in_sync_order() {

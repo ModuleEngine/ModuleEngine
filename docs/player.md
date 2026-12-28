@@ -67,6 +67,9 @@ The background writer retains ownership until its accepted work finishes.
 While the close dialog is active, GameWorker keeps polling save completions
 and stops submitting new game frames. Returning to the game restores rendering
 at the current viewport size and preserves the previous play or pause state.
+During this pause, GameWorker discards `SetPlaying` and `InvalidateContent`.
+If the user cancels closing, the sender must resubmit any command that still
+applies. A queued resume cannot restart play behind the dialog.
 
 The close handler tries an unaccepted snapshot once only when every affected
 slot explicitly signals `retry_on_close` after a capacity refusal. A failed

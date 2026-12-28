@@ -270,6 +270,8 @@ pub enum CustomApplyMode {
 #[derive(Debug)]
 pub enum WorkerCommand {
     /// Stop game mutations before awaiting the current save revision.
+    /// While closing, SetPlaying and InvalidateContent are discarded. After
+    /// cancellation the sender must resubmit any still relevant command.
     BeginSaveClose {
         request: u64,
     },
