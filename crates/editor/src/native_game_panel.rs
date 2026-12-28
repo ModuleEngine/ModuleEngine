@@ -347,6 +347,135 @@ impl NativeGamePanel {
 mod tests {
     use super::*;
 
+    /// Real egui layout, loopback client and game owner. No OS window or GPU surface.
+    #[cfg(feature = "g1")]
+    #[test]
+    fn native_panel_tracks_a_live_garden_and_reconnects_without_a_stale_selection() {
+        use crate::game_worker::GameWorker;
+        use module_engine_editor_composition::g1::action_input;
+        use std::time::{Duration, Instant};
+
+        const PAWN: u64 = 900001;
+        const COLOR: [u8; 4] = [21, 43, 65, 255];
+
+        fn inspect(
+            ctx: &egui::Context,
+            panel: &mut NativeGamePanel,
+            ready: impl Fn(&Inspection) -> bool,
+        ) -> Inspection {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| panel.show(ui.ctx()));
+                frame.textures_delta.clear();
+                assert!(panel.error.is_none(), "Panel rejected the operation");
+                if panel.view.connected
+                    && !panel.command_pending()
+                    && let Some(state) = panel.view.state.as_ref().filter(|state| ready(state))
+                {
+                    let position = state
+                        .object
+                        .as_ref()
+                        .map(|o| format!("Position: {:?}", o.position));
+                    let shown = frame.shapes.iter().any(|s| {
+                        matches!(&s.shape, egui::Shape::Text(t) if Some(t.galley.text()) == position.as_deref())
+                    });
+                    if position.is_none() || shown {
+                        return state.clone();
+                    }
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "Missing live Inspector state or label"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        fn select_pawn(panel: &mut NativeGamePanel) {
+            panel.selected = Some(PAWN);
+            panel
+                .client
+                .as_ref()
+                .unwrap()
+                .select(panel.selected, false)
+                .unwrap();
+        }
+
+        let root = module_engine_vulkan::resource_root();
+        let source = crate::game_templates::g1_document();
+        let document = crate::runtime_delivery::prepare(&source, &root).unwrap();
+        let features = crate::game_package::selected_features(&document, &root).unwrap();
+        let names: Vec<_> = features.iter().map(String::as_str).collect();
+        let mut host = crate::schedule_replay::host(&root, document, &names, false);
+        let (port, ticket) = module_engine_host::native_link::serve().unwrap();
+        host.attach_native_editor(port).unwrap();
+        let worker = GameWorker::spawn(host, None);
+        let ctx = egui::Context::default();
+        let mut panel = NativeGamePanel {
+            open: true,
+            ticket: ticket.clone(),
+            allow: true,
+            ..Default::default()
+        };
+        panel.connect();
+        assert!(panel.ticket.is_empty() && !panel.allow);
+        select_pawn(&mut panel);
+        let start = inspect(&ctx, &mut panel, |s| s.paused && s.object.is_some());
+        assert_eq!(start.object.unwrap().position, [0., 0.42, 1.]);
+        panel.submit(start.revision, Action::Resume);
+        inspect(&ctx, &mut panel, |s| !s.paused && s.revision.tick > 0);
+        for action in ["g1.play", "g1.north"] {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while worker.submit_input(action_input(action)).is_err() {
+                assert!(Instant::now() < deadline, "Game input was never accepted");
+                std::thread::yield_now();
+            }
+        }
+        let moved = inspect(&ctx, &mut panel, |s| {
+            s.object
+                .as_ref()
+                .is_some_and(|o| o.id == PAWN && o.position == [0., 0.42, 0.])
+        });
+        panel.submit(moved.revision, Action::Pause);
+        let paused = inspect(&ctx, &mut panel, |s| s.paused && s.object.is_some());
+        let draft = panel.draft.as_mut().unwrap();
+        assert_ne!(draft.color, COLOR);
+        draft.color = COLOR;
+        draft.dirty = true;
+        panel.submit(
+            paused.revision,
+            Action::SetColor {
+                id: PAWN,
+                color: COLOR,
+            },
+        );
+        let changed = inspect(&ctx, &mut panel, |s| {
+            s.object.as_ref().is_some_and(|o| o.color == COLOR)
+        });
+        assert_eq!(paused.revision.tick, changed.revision.tick);
+        assert_eq!(changed.revision.edit, paused.revision.edit + 1);
+        assert!(!panel.draft.as_ref().unwrap().dirty);
+        let receipt = panel.view.receipt.as_ref().unwrap();
+        assert_eq!(receipt.outcome, Outcome::Applied(changed.revision));
+
+        panel.disconnect();
+        panel.ticket = ticket;
+        panel.allow = true;
+        panel.connect();
+        let fresh = inspect(&ctx, &mut panel, |s| s.paused && !s.objects.is_empty());
+        assert!(fresh.object.is_none() && panel.selected.is_none() && panel.draft.is_none());
+        assert_eq!(fresh.revision, changed.revision);
+        select_pawn(&mut panel);
+        let selected = inspect(&ctx, &mut panel, |s| s.object.is_some());
+        assert_eq!(selected.object, changed.object);
+        panel.submit(selected.revision, Action::Resume);
+        inspect(&ctx, &mut panel, |s| {
+            !s.paused && s.revision.tick > selected.revision.tick
+        });
+        panel.disconnect();
+        worker.shutdown();
+    }
+
     #[test]
     fn connection_requires_explicit_runtime_intent() {
         let panel = NativeGamePanel::default();

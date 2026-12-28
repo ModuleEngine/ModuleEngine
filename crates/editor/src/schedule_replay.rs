@@ -56,7 +56,12 @@ fn input_tape() -> Vec<Segment> {
     segments
 }
 
-fn host(root: &Path, document: GraphDocument, features: &[&str], custom: bool) -> GameHost {
+pub(crate) fn host(
+    root: &Path,
+    document: GraphDocument,
+    features: &[&str],
+    custom: bool,
+) -> GameHost {
     let composition = module_engine_player::composition_for_features(
         root,
         &features.iter().map(|&feature| feature.into()).collect(),

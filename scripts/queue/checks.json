@@ -1,4 +1,12 @@
 {
+  "native-inspector-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "native_game_panel::tests::", "--", "--test-threads=1"]
+    ]
+  },
   "async-save-series": {
     "group": "gpu",
     "render": "window",
