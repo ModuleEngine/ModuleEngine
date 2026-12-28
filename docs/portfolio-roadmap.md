@@ -2,7 +2,16 @@
 
 [English](portfolio-roadmap.md) | [Русский](ru/portfolio-roadmap.md) | [Documentation](README.md)
 
+**Scope update · 28 December 2026.** The [single product roadmap](product-roadmap.md#transition-10) replaces the future G2 campaign obligation with the MAU project and a separate small example made by an independent SDK author. The G2 matrix and briefs below preserve historical proposals. They are not current start authorization or completed acceptance. G1's promised checks and unique regressions remain. Post-1.0 breadth is a separate decision.
+
 **Document scope.** The [product roadmap](product-roadmap.md#map) owns stage status and acceptance. The technical requirements, accepted decisions and historical estimates below are retained. Estimates and initial observations describe their recorded revision and do not schedule or launch new work. The [index](README.md) lists current contracts.
+
+## Current rule · 28 December 2026
+
+The [single roadmap](product-roadmap.md#portfolio) supersedes the former fixed-count portfolio. No G-number, genre sequence or five-game quota is mandatory. Ask an independent author to connect the required capability, extend a project and deliver a game that runs on a clean machine with unchanged safety, rights, isolation and measurable delivery budgets. The following dated material preserves former options and their original criteria. It does not authorize starts or report acceptance.
+
+<details>
+<summary>Historical portfolio proposals and observations</summary>
 
 ## Accepted goal and scope
 
@@ -214,3 +223,5 @@ Before each new game, confirm its brief and newly required modules. Still open:
 the exact game designs/lengths/assets, which optional entries are worthwhile,
 per-game performance/memory budgets, the intended Linux support matrix, and when
 later mobile or network projects enter scope.
+
+</details>
