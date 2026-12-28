@@ -204,6 +204,8 @@ Working assumption: long-term game saves are outside this stage. Linux, seamless
 
 ## Accepted long-term portfolio goal — 17 October 2026
 
+**Superseded in scope on 28 December 2026.** The game-count and numbered genre sequence in this historical decision are no longer obligations. The [approved target](#native-sdk-10) and [single roadmap](product-roadmap.md#portfolio) require real independent checks of needed capabilities, with unchanged safety, roles, delivery and performance acceptance. The original decision below is retained as history.
+
 | Product decision | Consequence |
 | --- | --- |
 | Develop 5–10 distinct finished games to demonstrate engine configurability. | Use several playable projects as the product-level proof of reuse; existing technical examples do not automatically satisfy finished-game acceptance. |
@@ -306,3 +308,30 @@ queries, reflection and lossless project codecs. Schema-defined payloads
 use JSON columns. In the matched S3 series, hybrid reached 34.82× and
 dynamic JSON reached 4.59× against the 5× gate. The [storage decision](ecs-storage-decision.md#r11)
 records the authored-data cases, lifecycle costs, and limits of the spike.
+
+<a id="native-sdk-10"></a>
+
+## Approved architecture target for 1.0 — 28 December 2026
+
+This decision defines the destination, not the implementation state. The [single product roadmap](product-roadmap.md#transition-10) owns delivery order, current PR status and owner acceptance. An accepted direction does not accept an open implementation or waive its checks. Existing contracts below continue to describe today's behavior until an implementation changes them.
+
+**Keep the foundation.** Rust, Core contracts and registries, `bevy_ecs` for active entities, the fixed-step GameHost, Vulkan, optional providers and Full/Team rights remain. Technical capabilities, reusable gameplay and concrete game rules retain separate owners.
+
+| Boundary | Target contract |
+| --- | --- |
+| Game composition | A standalone Cargo game statically links selected implementations. One resolver supplies the same plan to registration, validation, GameHost, cooking and export. Keep installed, compiled, selected and delivered capabilities distinct. Verify actual registrations, schema/SDK/source pins, target/features and package bytes. A JSON name cannot install absent code. No stable Rust binary ABI is promised. |
+| SDK skeleton | Public package/capability/system/schema/cooker registration and a resolved plan must be usable by an external game. Generate game-side registrations, Editor schema views and data requirements from the same plan. Validate before constructing the host. An incompatible schema/port refuses publication and keeps the accepted version. Full explicitly authorizes trusted code builds. Opening a document does not execute project code. |
+| Ownership | Editor owns authored documents, revisions, Undo and file transactions. A game process owns its single world, time and progress. Dev and Release use the same game rules and GameHost. Preview has a separate copy/state namespace. A development run must not silently overwrite released-game progress. |
+| World and tasks | Use ECS for active objects and typed regional/page storage for large data. Immutable job inputs carry identity, revision and limits. Stale results are rejected. Bound queues, retained versions, memory and work. One simulation owner validates and publishes changes with rollback. Do not traverse or serialize the whole accumulated history on an unchanged step. |
+| Rendering | Keep Vulkan and direct GPU presentation. Renderer consumes generic scene/resource descriptions, without game-specific world knowledge. Full-frame CPU RGBA readback/reupload is diagnostic, not normal Play. Separate frame readiness, submission, OS presentation and input-to-screen evidence. |
+| Editor | The native game runs independently from IDE/debugger and without Editor. Editor connects as an optional client through versioned messages. Subscriptions are bounded. Commands carry identity and revision, and the client has no direct world references. Detach does not stop the game. Embedded Play is deferred until a necessary author operation justifies it. Arbitrary hot replacement is not mandatory. |
+| Persistence | Background file publication by one writable-slot owner, bounded pending snapshots and exact current-revision acknowledgements are the target normal path. Only confirmed current publication means saved. Errors, explicit retry, Undo, overload, shutdown and crash recovery preserve the last confirmed state. The simulation need not wait for disk. Durability/power-loss guarantees must be stated and tested separately. Until accepted, existing defaults remain. |
+| Data and delivery | Separate authoring formats, preparation/cooking and the runtime catalog. Ship only selected game code and ready data, without author Rust/HLSL, compilers, unrelated games or unnecessary legacy Player. Verify clean install, updates, migration and rollback. No Editor service is required to run. |
+
+**First check.** Finish promised 0.5/G1 acceptance, then check an independent `sample.counter` project with its own system and schema from registration to windowed and headless launch of the sealed package, without a central stock-game entry or a private SDK patch. A changed B leaves A unchanged. Incompatible input is rejected. Only then start MAU's game implementation. A separate small consumer by an independent author remains mandatory. MAU alone is insufficient evidence that the SDK works for independent projects. The future G2 campaign obligation is replaced as recorded in the roadmap, not declared fulfilled.
+
+**Compatibility and retirement.** Experimental 0.x internal APIs have no perpetual compatibility promise. This permits deliberate API changes, not silent destruction of authored data, owner saves or issued packages. Preserve old working deliveries and confirmed data generations. Document migration/refusal/rollback. Before archiving stock demonstrations, transfer unique correctness and comparable performance checks to minimal fixtures and identify replacement baselines. A different game's timing is not evidence of no regression.
+
+**When to revisit a decision.** Reconsider static composition if a required untrusted-extension or update workflow cannot use it. Reconsider ECS/pages only if the representation remains the measured limit after removing unnecessary copies, scans and retained data. Revisit the single publisher if the agreed workload still exceeds its budget. Revisit Vulkan if a required platform or feature cannot use the supported path. Revisit the Editor connection if a necessary author operation cannot meet safety or latency requirements. Revisit storage or cooking if a demonstrated durability or delivery requirement is not covered. A network stack, universal plugin ABI, arbitrary library hot swap, second graphics API, old-game migration or database needs a named consumer before design starts.
+
+**Acceptance requirements remain.** Independent author/extension/recipient roles, Full/Team restrictions, exact data, project isolation, clean delivery and comparable gameplay/startup/first-frame budgets remain. Uncertainty and missing physical-presentation evidence stay open. The target does not promise MAU scale, network mode, devices, FPS or release dates. Agree the representative load before implementation.
