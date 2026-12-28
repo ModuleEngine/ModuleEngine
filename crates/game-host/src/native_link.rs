@@ -41,6 +41,7 @@ pub struct ObjectView {
 pub struct Inspection {
     pub revision: Revision,
     pub paused: bool,
+    pub closing_for_save: bool,
     pub profiling: bool,
     pub object: Option<ObjectView>,
     pub objects: Vec<(u64, String)>,

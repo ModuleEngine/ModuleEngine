@@ -14,6 +14,7 @@ struct Options {
     state: Option<PathBuf>,
     mode: Mode,
     allow_editor: bool,
+    async_saves: bool,
 }
 fn options(
     args: impl IntoIterator<Item = String>,
@@ -25,11 +26,13 @@ fn options(
         state: None,
         mode: Mode::Play,
         allow_editor: false,
+        async_saves: false,
     };
     let mut content = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--allow-editor" if !result.allow_editor => result.allow_editor = true,
+            "--async-saves" if !result.async_saves => result.async_saves = true,
             "--content-root" if !content => {
                 result.content = PathBuf::from(args.next().ok_or("Missing content root")?);
                 content = true;
@@ -61,6 +64,9 @@ fn options(
     if result.allow_editor && !matches!(result.mode, Mode::Play | Mode::Benchmark(_)) {
         return Err("--allow-editor is available only for Play or benchmark-preset".into());
     }
+    if result.async_saves && !matches!(result.mode, Mode::Play | Mode::Benchmark(_)) {
+        return Err("--async-saves is available only for Play or benchmark-preset".into());
+    }
     Ok(result)
 }
 fn run() -> Result<(), String> {
@@ -73,7 +79,7 @@ fn run() -> Result<(), String> {
     )?;
     if options.mode == Mode::Help {
         println!(
-            "Native Garden: linked native Crate Garden game\n  NativeGarden --state-root <absolute private profile> [--content-root <absolute sealed G1 package>] [--allow-editor]\n  NativeGarden --check-content [--content-root <absolute sealed G1 package>]\n  NativeGarden --benchmark-preset <absolute output> --state-root <absolute private profile> [--content-root <absolute sealed G1 package>] [--allow-editor]\n  --allow-editor prints a private local Editor connection ticket; do not share it."
+            "Native Garden: linked native Crate Garden game\n  NativeGarden --state-root <absolute private profile> [--content-root <absolute sealed G1 package>] [--allow-editor] [--async-saves]\n  NativeGarden --check-content [--content-root <absolute sealed G1 package>]\n  NativeGarden --benchmark-preset <absolute output> --state-root <absolute private profile> [--content-root <absolute sealed G1 package>] [--allow-editor] [--async-saves]\n  --async-saves opts into ordered background progress saves.\n  --allow-editor prints a private local Editor connection ticket; do not share it."
         );
         return Ok(());
     }
@@ -97,13 +103,18 @@ fn run() -> Result<(), String> {
         policy::disjoint(state, output)?;
     }
     let mut host = module_engine_player::ui::prepare_host(|| {
-        module_engine_player::package::build_checked_package_host(
+        let host = module_engine_player::package::build_checked_package_host(
             &content,
             false,
             true,
             Some(state),
             policy::accept,
-        )
+        )?;
+        if options.async_saves {
+            host.with_async_saves()
+        } else {
+            Ok(host)
+        }
     })?;
     // Defensive check of the prepared native contribution, no change to the game.
     if host.presentation_id() != Some("g1.presentation") || !host.slots.is_empty() {
@@ -159,6 +170,34 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn selecting_background_saves_does_not_grant_editor_access() {
+        let root = std::env::temp_dir().join("native-game-content");
+        let state = std::env::temp_dir().join("native-game-private");
+        let base = vec![
+            "--state-root".to_owned(),
+            state.to_string_lossy().into_owned(),
+        ];
+        for (flags, editor, asynchronous) in [
+            (vec![], false, false),
+            (vec!["--async-saves"], false, true),
+            (vec!["--allow-editor"], true, false),
+            (vec!["--async-saves", "--allow-editor"], true, true),
+        ] {
+            let mut args = base.clone();
+            args.extend(flags.into_iter().map(String::from));
+            let selected = options(args, root.clone()).unwrap();
+            assert_eq!(
+                (selected.allow_editor, selected.async_saves),
+                (editor, asynchronous)
+            );
+        }
+        let mut duplicate = base;
+        duplicate.extend(["--async-saves".to_owned(), "--async-saves".to_owned()]);
+        assert!(options(duplicate, root.clone()).is_err());
+        assert!(options(["--check-content".into(), "--async-saves".into()], root).is_err());
     }
 
     #[test]

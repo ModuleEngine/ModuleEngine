@@ -531,6 +531,14 @@ an outstanding command with the same client and sequence. The last 32 admitted
 commands retain their results. An expired or conflicting ID cannot execute again.
 This history is local to the game process.
 
+Native Garden accepts `--async-saves` independently of `--allow-editor`.
+Protocol version 2 marks a save-close pause with `closing_for_save`. While the
+game waits for confirmation, Inspector keeps receiving observations. The game
+rejects pause, resume, profile changes and live edits that arrive during that
+wait, including requests already in transit. They receive no applied revision.
+Cancel closing in the game to restore the previous play state and submit a new
+command. A rejected edit does not run automatically after cancellation.
+
 Check live input, actual visibility, on-screen latency and the cost of attaching
 Editor separately on the target machine. Submission time alone cannot establish
 when a frame appeared on screen.

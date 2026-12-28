@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
-pub(super) const VERSION: u16 = 1;
+pub(super) const VERSION: u16 = 2;
 pub(super) const PERIOD: Duration = Duration::from_millis(50);
 pub(super) const TIMEOUT: Duration = Duration::from_secs(2);
 pub(super) const LIMIT: usize = 16 * 1024;

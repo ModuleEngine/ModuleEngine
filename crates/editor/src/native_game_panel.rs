@@ -197,23 +197,26 @@ impl NativeGamePanel {
             "Game {} · generation {} · tick {} · edit {}",
             self.view.game_id, state.revision.generation, state.revision.tick, state.revision.edit
         ));
-        let pending = self.command_pending();
+        if state.closing_for_save {
+            ui.label("Waiting for saves. Cancel closing in the game to enable changes.");
+        }
+        let blocked = self.command_pending() || state.closing_for_save;
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(!pending && !state.paused, egui::Button::new("Pause"))
+                .add_enabled(!blocked && !state.paused, egui::Button::new("Pause"))
                 .clicked()
             {
                 self.submit(state.revision, Action::Pause);
             }
             if ui
-                .add_enabled(!pending && state.paused, egui::Button::new("Resume"))
+                .add_enabled(!blocked && state.paused, egui::Button::new("Resume"))
                 .clicked()
             {
                 self.submit(state.revision, Action::Resume);
             }
             if ui
                 .add_enabled(
-                    !pending,
+                    !blocked,
                     egui::Button::new(if state.profiling {
                         "Stop profiling"
                     } else {
@@ -287,7 +290,7 @@ impl NativeGamePanel {
             ui.label(format!("Position: {:?}", object.position));
             let mut apply = None;
             if let Some(draft) = &mut self.draft {
-                ui.add_enabled_ui(state.paused && !pending, |ui| {
+                ui.add_enabled_ui(state.paused && !blocked, |ui| {
                     if ui
                         .color_edit_button_srgba_unmultiplied(&mut draft.color)
                         .changed()
@@ -312,7 +315,10 @@ impl NativeGamePanel {
                 ui.small("Pause the game to change its live color.");
             }
             if ui
-                .add_enabled(!pending, egui::Button::new("Reload live value"))
+                .add_enabled(
+                    !self.command_pending(),
+                    egui::Button::new("Reload live value"),
+                )
                 .clicked()
             {
                 self.draft = None;

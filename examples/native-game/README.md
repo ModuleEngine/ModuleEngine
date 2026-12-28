@@ -37,6 +37,10 @@ require a fresh valid export.
 
 ### Optional local Editor attachment
 
+The optional `--async-saves` flag selects [background progress saves](../../docs/player.md#async-saves).
+It grants no Editor access. Saves are synchronous by default. While closing waits
+for a save, the Inspector stays read-only until the game cancels the close.
+
 Add `--allow-editor` to an ordinary run or a run with `--benchmark-preset` to explicitly
 permit a local Editor connection. NativeGarden prints a private connection
 ticket once to its terminal. Treat it as permission to inspect and control this

@@ -827,7 +827,6 @@ impl Actor {
     fn run(&mut self) {
         self.publish();
         while !self.shared.shutdown.load(Ordering::Acquire) {
-            let mut changed = self.service_attachment();
             self.publish_wait_transition();
             let shared = self.shared.clone();
             let commands = match shared.mailbox.lock() {
@@ -838,13 +837,16 @@ impl Actor {
                     return;
                 }
             };
-            changed |= !commands.is_empty();
+            let mut changed = !commands.is_empty();
             for command in commands {
                 if self.shared.shutdown.load(Ordering::Acquire) {
                     return;
                 }
                 self.command(command);
             }
+            // A queued close must take effect before an Inspector command
+            // from the same turn can attempt to resume or edit the world.
+            changed |= self.service_attachment();
             if self.save_close_previous_playing.is_none() {
                 changed |= self.update_document();
             }
@@ -1026,7 +1028,9 @@ impl Actor {
                 break;
             };
             let actual = self.attachment_revision();
-            let result = if request.expected.generation != actual.generation
+            let result = if self.save_close_previous_playing.is_some() {
+                Err("Game is waiting for saves. Cancel closing before applying changes.".into())
+            } else if request.expected.generation != actual.generation
                 || request.expected.edit != actual.edit
                 || request.expected.tick > actual.tick
             {
@@ -1119,6 +1123,7 @@ impl Actor {
                 Inspection {
                     revision: self.attachment_revision(),
                     paused: !self.playing,
+                    closing_for_save: self.save_close_previous_playing.is_some(),
                     profiling: self.attachment_profiling,
                     object,
                     objects,
@@ -2005,6 +2010,102 @@ impl Actor {
 mod tests {
     use super::*;
     use crate::neutral_tests::Fixture;
+
+    #[test]
+    fn native_commands_cannot_turn_save_close_into_an_editable_pause() {
+        use crate::native_link::{Action, Client, Outcome, View};
+
+        fn drive(actor: &mut Actor, client: &Client, ready: impl Fn(&View) -> bool) -> View {
+            let until = Instant::now() + Duration::from_secs(5);
+            loop {
+                actor.service_attachment();
+                actor.poll_services();
+                let view = client.view();
+                if ready(&view) {
+                    return view;
+                }
+                assert!(Instant::now() < until, "Inspector timed out: {view:?}");
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+
+        let fixture = Fixture::new(false);
+        let mut host = fixture.host().with_async_saves().unwrap();
+        let (port, ticket) = crate::native_link::serve().unwrap();
+        host.attach_native_editor(port).unwrap();
+        let mut actor = actor_with_host(host);
+        let client = Client::connect(&ticket).unwrap();
+        client.select(Some(1), true).unwrap();
+        actor.command(WorkerCommand::SetPlaying(true));
+        let initial = drive(&mut actor, &client, |v| {
+            v.state
+                .as_ref()
+                .is_some_and(|s| !s.paused && s.object.is_some())
+        })
+        .state
+        .unwrap();
+        let color = initial.object.as_ref().unwrap().color;
+        actor.command(WorkerCommand::BeginSaveClose { request: 17 });
+        let closing = drive(&mut actor, &client, |v| {
+            v.state.as_ref().is_some_and(|s| s.closing_for_save)
+        })
+        .state
+        .unwrap();
+        assert!(closing.paused && closing.debug.is_some());
+        assert_eq!(closing.revision, initial.revision);
+        for action in [
+            Action::Resume,
+            Action::Pause,
+            Action::Profile(true),
+            Action::SetColor {
+                id: 1,
+                color: color.map(|component| !component),
+            },
+        ] {
+            // A command can be in transit when the UI disables its controls.
+            let seq = client.submit(initial.revision, action).unwrap();
+            let receipt = drive(&mut actor, &client, |v| {
+                v.receipt.as_ref().is_some_and(|r| {
+                    r.seq == seq && !matches!(r.outcome, Outcome::Queued | Outcome::Accepted)
+                })
+            })
+            .receipt
+            .unwrap();
+            assert!(
+                matches!(receipt.outcome, Outcome::Failed(ref e) if e.contains("waiting for saves"))
+            );
+            assert_eq!(actor.attachment_revision(), initial.revision);
+            assert!(!actor.playing && !actor.attachment_profiling);
+            assert_eq!(actor.save_close_request, Some(17));
+            assert_eq!(
+                actor.host.native_inspect_objects(&[1]).unwrap()[0].color,
+                color
+            );
+        }
+        actor.command(WorkerCommand::CancelSaveClose);
+        let resumed = drive(&mut actor, &client, |v| {
+            v.state
+                .as_ref()
+                .is_some_and(|s| !s.paused && !s.closing_for_save)
+        });
+        assert!(actor.playing);
+        let seq = client
+            .submit(resumed.state.unwrap().revision, Action::Pause)
+            .unwrap();
+        let final_view = drive(&mut actor, &client, |v| {
+            v.receipt
+                .as_ref()
+                .is_some_and(|r| r.seq == seq && matches!(r.outcome, Outcome::Applied(_)))
+                && v.state
+                    .as_ref()
+                    .is_some_and(|s| s.paused && !s.closing_for_save)
+        });
+        assert_eq!(
+            final_view.state.unwrap().revision.edit,
+            initial.revision.edit + 1
+        );
+        assert!(!actor.playing);
+    }
 
     #[test]
     fn native_editor_attaches_to_live_owner_without_ui_or_pixels() {
