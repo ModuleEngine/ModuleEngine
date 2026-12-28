@@ -144,6 +144,8 @@ struct PersistenceService {
     background_workspace: Option<background::BufferReservation>,
     #[cfg(test)]
     fail_publication_once: bool,
+    #[cfg(test)]
+    panic_publication_once: bool,
     tracing: bool,
     trace: VecDeque<SaveTiming>,
     trace_count: u64,
@@ -228,6 +230,8 @@ impl PersistenceService {
             background_workspace: None,
             #[cfg(test)]
             fail_publication_once: false,
+            #[cfg(test)]
+            panic_publication_once: false,
             tracing: false,
             trace: VecDeque::new(),
             trace_count: 0,

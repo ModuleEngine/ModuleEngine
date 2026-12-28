@@ -855,6 +855,10 @@ fn publish_prepared(
     if let Some(trace) = &mut trace {
         trace.publication_lock_ms += elapsed_ms(started);
     }
+    #[cfg(test)]
+    if std::mem::take(&mut writer.panic_publication_once) {
+        panic!("injected unwind inside publication lock before file mutation");
+    }
     if writer.write_blocked {
         return Err(writer
             .last_error
@@ -984,6 +988,75 @@ mod tests {
             .join(format!("ns-{}", hex(b"async-fixture")))
             .join(format!("slot-{}.json", hex(b"state")));
         serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap()["data"].clone()
+    }
+    #[test]
+    fn writer_unwind_fails_accepted_dependants_and_releases_owner_without_retry() {
+        let _serial = serial();
+        let (root, mut service) = fixture("async-writer-unwind");
+        let writer = service.writer.as_mut().unwrap();
+        writer.write(&json!({"previous":1,"opaque":null})).unwrap();
+        let path = writer.path.clone();
+        let previous = fs::read(&path).unwrap();
+        let lease = writer._lease.clone();
+        writer.panic_publication_once = true;
+        let shared = service.shared.clone();
+        let guard = lease.publication.lock().unwrap();
+        service.consume(&[save(json!({"next":2}))]).unwrap();
+        service.consume(&[save(json!({"dependent":3}))]).unwrap();
+        assert!(lease.background_owner.load(Ordering::Acquire));
+        assert!(service.has_pending_effects());
+        drop(guard);
+        // Wait for actual thread teardown, not a guessed publication delay.
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while Arc::strong_count(&shared) > 2 {
+            assert!(
+                Instant::now() < deadline,
+                "panicking writer did not terminate"
+            );
+            std::thread::yield_now();
+        }
+        let _ = service.poll();
+        assert_eq!(fs::read(&path).unwrap(), previous);
+        assert!(
+            !service.has_pending_effects(),
+            "dead writer cannot remain pending"
+        );
+        assert!(service.has_unsaved_effects());
+        assert!(!lease.background_owner.load(Ordering::Acquire));
+        assert_eq!(
+            service.effect_result(service.session, 1)["result"],
+            json!("failed")
+        );
+        assert!(
+            service.effect_result(service.session, 2)["error"]
+                .as_str()
+                .unwrap()
+                .contains("failed_dependency")
+        );
+        assert!(service.diagnostics().get("retry_on_close").is_none());
+        let writes = service.diagnostics()["writes"].clone();
+        service.consume(&[]).unwrap();
+        service.reset().unwrap();
+        let _ = service.poll();
+        assert_eq!(service.diagnostics()["writes"], writes);
+        assert_eq!(fs::read(&path).unwrap(), previous);
+        assert!(service.consume(&[save(json!({"automatic":4}))]).is_err());
+        assert_eq!(fs::read(&path).unwrap(), previous);
+        // A fresh live owner may acquire the same lease after teardown.
+        let mut replacement = BackgroundPersistence::new(
+            PersistenceService::new(
+                &root,
+                service.config.clone(),
+                Arc::new(AtomicBool::new(false)),
+            )
+            .unwrap(),
+        );
+        replacement
+            .consume(&[save(json!({"explicit_new_owner":5}))])
+            .unwrap();
+        drain(&mut replacement);
+        assert!(!replacement.has_unsaved_effects());
+        assert_eq!(published(&root), json!({"explicit_new_owner":5}));
     }
     #[test]
     fn bounded_queue_keeps_accepted_order_and_undo_requires_current_confirmation() {
