@@ -97,9 +97,13 @@ the visible result.
 
 The default command runs 120 real `GameHost` ticks, checks the game-owned state
 and retains authored project bytes. `--window` runs the same system through
-`Player::run_host` and the stock software renderer. Its rendering is deliberately
-small; this route makes no Vulkan, frame-rate or physical-display claim. Runtime
-content is resolved beside the executable, never from the current directory,
+`Player::run_host`. The software renderer draws the scene on the CPU.
+The native Player window requires a Vulkan-capable device and driver for
+presentation. To check the simulation without opening a window, run the EXE
+without arguments. This check does not measure frame rate or when the image
+appears on screen.
+
+Runtime content is resolved beside the executable, never from the current directory,
 the original engine checkout or an SDK locator. The delivery consists of the
 executable and `content`. It ships no Rust source files, Cargo or Editor. It has no
 persistence or audio service enabled. The content identity prevents accidentally
