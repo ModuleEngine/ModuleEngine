@@ -114,27 +114,27 @@ Result: □ independently · □ with a hint · □ unsuccessful · □ not chec
 
 Result: □ independently · □ with a hint · □ unsuccessful · □ not checked
 
-## 0.9a — G2 author + player
+## 0.9a — independent game author + player
 
-[Work steps: 0.9a](product-roadmap.md#combat)
+[Work steps](product-roadmap.md#combat) · [External SDK gate](product-roadmap.md#transition-10)
 
-**Do:** Play one fight. While paused, change one animation transition and one enemy condition. Undo and launch the second composition.
+**Do:** After the external SDK gate passes, play the agreed MAU slice. Change a rule through the delivered author route, observe the result and restore it. Ask an independent author to connect their own system and schema in a separate small project.
 
-**Success:** Combat responds to the change and its undo. Combat without experience/loot works independently.
+**Success:** Both delivered games run. The independent project builds with the pinned SDK without game-specific SDK edits. Changing B leaves A unchanged.
 
-**Boundary:** This does not accept the complete campaign.
+**Boundary:** Preparation has started, but SDK acceptance and MAU implementation remain separate. This card does not accept the former G2 encounter or campaign.
 
 Result: □ independently · □ with a hint · □ unsuccessful · □ not checked
 
-## 0.9b — G2 player
+## 0.9b — game delivery + recovery
 
-[Work steps: 0.9b](product-roadmap.md#campaign)
+[Work steps](product-roadmap.md#campaign)
 
-**Do:** Complete three locations. Change an item, die, continue after exiting and defeat the boss.
+**Do:** Complete the agreed game journey, edit a parameter and check the export on the recipient machine. Save, interrupt, relaunch and recover confirmed progress. Test update and rollback on copies.
 
-**Success:** Experience and items persist, the current fight restarts, and the playthrough has an ending.
+**Success:** Confirmed data survives. The selected game runs on a clean declared machine with the required code and prepared data. Its measured load meets the agreed budgets.
 
-**Boundary:** Measurement with 20 active enemies and clean delivery have separate evidence entries.
+**Boundary:** G1's promised clean-machine check remains required. Record real presentation, input and comparable budgets separately. This card does not declare the former three-location G2 campaign complete.
 
 Result: □ independently · □ with a hint · □ unsuccessful · □ not checked
 
@@ -146,9 +146,12 @@ Result: □ independently · □ with a hint · □ unsuccessful · □ not chec
 
 **Success:** Participants work in the correct game and can explain the result; there is no data loss, rights bypass or silent update.
 
-**Boundary:** Apply the shared threshold, role split and hint accounting below. This is the proposed tool acceptance, not its current status or the later five-game portfolio acceptance.
+**Boundary:** Apply the shared threshold, role split and hint accounting below. This card defines tool acceptance. Current status stays in the roadmap. Optional later examples have their own checks.
 
 Result: □ independently · □ with a hint · □ unsuccessful · □ not checked
+
+<details>
+<summary>Optional historical capability cards (former 1.1–1.3)</summary>
 
 ## 1.1 — 2D level author
 
@@ -186,15 +189,17 @@ Result: □ independently · □ with a hint · □ unsuccessful · □ not chec
 
 Result: □ independently · □ with a hint · □ unsuccessful · □ not checked
 
-## 1.3.x — portfolio owner
+</details>
 
-[Work steps: 1.3.x](product-roadmap.md#portfolio)
+## Optional capability review
 
-**Do:** Open the shared table of five games and check any two manually. Find the full confirmation for each of the five.
+[Current rule](product-roadmap.md#portfolio)
 
-**Success:** They share one foundation version, with different compositions and games. All five have their own verified delivery and complete loop.
+**Do:** Choose a needed capability and review its independent author, extension and recipient checks. Inspect the delivered game and evidence for that capability.
 
-**Boundary:** Old pinned working projects are not updated automatically.
+**Success:** The function works from connection through clean game launch. Rights, project isolation, data safety and agreed budgets pass. No fixed number of games is required.
+
+**Boundary:** Keep old pinned projects working. Add another example only for an unmet need.
 
 Result: □ independently · □ with a hint · □ unsuccessful · □ not checked
 

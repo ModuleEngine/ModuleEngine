@@ -281,7 +281,7 @@ Basis: [tool restoration](toolchain.md), [Full/Team delivery](distribution.md), 
 
 | ID | Action | Measurable criterion | Depends on | Effort / status |
 | --- | --- | --- | --- | --- |
-| V0.9a.1 | Agree a representative MAU slice after the external SDK gate. | Declare gameplay, world/data load, target devices, licenses and budgets before implementation. No inferred planetary scale or network requirement. | V0.6.1, V0.7.2 | Not started |
+| V0.9a.1 | Agree a representative MAU slice after the external SDK gate passes. | Declare gameplay, world/data load, target devices, licenses and budgets before implementation. No inferred planetary scale or network requirement. | V0.6.1, V0.7.2, [external SDK gate](#transition-10) | Not started |
 | V0.9a.2 | Game-owned native rules and data in a separate Cargo project. | Own system/schema registers, builds, runs headless and windowed through the same resolved composition. SDK sources unchanged. Incompatible input rejected. | V0.9a.1 | Not started |
 | V0.9a.3 | Author workflow through IDE/debugger and optional connected Editor. | Change a rule, observe it, detach/reconnect without stopping the game. Stale commands rejected. Failed change preserves accepted state. Record cost and delay. Embedded Play is not mandatory. | V0.9a.2 | Not started |
 | V0.9a.4 | Complete the agreed slice and measure its actual load. | An unfamiliar tester reaches its outcome. Real presentation/input and comparable gameplay/startup budgets pass on declared devices. Synthetic callback rates are insufficient. | V0.9a.2, V0.9a.3 | Not started |
