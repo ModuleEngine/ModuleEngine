@@ -10,6 +10,8 @@ The Release Player provides an uncapped preset benchmark with Immediate window p
 
 Editor and Player use the shared Vulkan shell. The root and detached windows present Scene and Game graph images on the same device. On CPU Vulkan, the interactive shell lets the UI submit a completed image before more work from its producer. The [Player contract](player.md) describes the wait limit, image lifetime and diagnostic checks. The [Windows startup benchmark](bench.md#editor-first-frame) compares the first visible Editor frame with a rebuilt reference. The [paired S1/S2 result](evidence/r26-player/README.md) records the effect of native window pacing against R0.6.
 
+The [external SDK consumer](external-sdk.md) adds an explicit source SDK export and an independent `sample.counter` Cargo project. Player can validate and execute one source-installed composition without replacing external registrations with its stock catalog. `external-sdk-contracts` defines the two-consumer build, relocation and rejection checks; source-only verification does not establish runtime or window acceptance.
+
 Editor uses GameHost for all playable projects. Opening a project requires `game`. The root `project.json` contains a neutral scene. See [preview boundaries](architecture.md) for the remaining internal graphs.
 
 <a id="цели-и-границы"></a>

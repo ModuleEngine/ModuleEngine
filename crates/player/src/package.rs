@@ -151,6 +151,16 @@ fn validate_package_contents(
     root: &Path,
     manifest: &PlayerManifest,
 ) -> Result<GraphDocument, String> {
+    let features = manifest.native_features.iter().cloned().collect();
+    let composition = crate::composition_for_features(root, &features)?;
+    validate_package_contents_with(root, manifest, &composition)
+}
+
+fn validate_package_contents_with(
+    root: &Path,
+    manifest: &PlayerManifest,
+    composition: &module_engine_core::CompositionContext,
+) -> Result<GraphDocument, String> {
     for directory in [
         ".spirv",
         "scripts",
@@ -166,11 +176,9 @@ fn validate_package_contents(
     if document.schema_version != SCHEMA_VERSION {
         return Err("Player project migration must be completed before packaging".into());
     }
-    let features = manifest.native_features.iter().cloned().collect();
-    let composition = crate::composition_for_features(root, &features)?;
     EngineProfile::from_document(&document)?.validate_with_sdk(
         &document,
-        &composition,
+        composition,
         Some(&SdkIdentity::current()),
     )?;
     let errors = composition
@@ -201,6 +209,17 @@ fn validate_package_contents(
 /// A launched binary must match the exact compiled feature fingerprint, even
 /// when a larger build could otherwise execute the document.
 pub fn validate_package(root: &Path) -> Result<GraphDocument, String> {
+    let composition = crate::composition_at(root)?;
+    validate_package_with_composition(root, &composition)
+}
+
+/// Validate against the exact source-installed catalog supplied by a native
+/// application. External modules use the ordinary SDK, profile and schema pins;
+/// their IDs are not Cargo features and need no stock native-feature exception.
+pub fn validate_package_with_composition(
+    root: &Path,
+    composition: &module_engine_core::CompositionContext,
+) -> Result<GraphDocument, String> {
     let manifest = read_manifest(root)?;
     let features: BTreeSet<_> = manifest.native_features.iter().cloned().collect();
     if features != crate::compiled_features() {
@@ -209,7 +228,7 @@ pub fn validate_package(root: &Path) -> Result<GraphDocument, String> {
             crate::compiled_features()
         ));
     }
-    validate_package_contents(root, &manifest)
+    validate_package_contents_with(root, &manifest, composition)
 }
 
 pub fn build_package_host(
@@ -242,9 +261,30 @@ pub fn build_checked_package_host(
     accept: impl FnOnce(&GraphDocument) -> Result<(), String>,
 ) -> Result<GameHost, String> {
     let root = root.canonicalize().map_err(|error| error.to_string())?;
-    let document = validate_package(&root)?;
-    accept(&document)?;
     let composition = crate::composition_at(&root)?;
+    build_package_host_with_composition(
+        &root,
+        headless,
+        services_enabled,
+        state_root,
+        composition,
+        accept,
+    )
+}
+
+/// Use one catalog for validation and execution. No second stock composition
+/// replaces an application's trusted static registrations after validation.
+pub fn build_package_host_with_composition(
+    root: &Path,
+    headless: bool,
+    services_enabled: bool,
+    state_root: Option<&Path>,
+    composition: module_engine_core::CompositionContext,
+    accept: impl FnOnce(&GraphDocument) -> Result<(), String>,
+) -> Result<GameHost, String> {
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
+    let document = validate_package_with_composition(&root, &composition)?;
+    accept(&document)?;
     let render = if headless {
         let world = if let Ok(route) = composition.modules.render_route(&document) {
             route.world.id.clone()

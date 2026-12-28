@@ -1,4 +1,11 @@
 {
+  "external-sdk-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 14400,
+    "artifacts": ["external-sdk/summary.json"],
+    "steps": [["python", "-B", "scripts/queue/external_sdk.py", "{artifacts}/external-sdk"]]
+  },
   "native-garden-focus": {
     "group": "gpu",
     "render": "window",
