@@ -3244,14 +3244,21 @@ fn save_notice(ctx: &egui::Context, pending: bool, unsaved: bool, error: Option<
     let detailed = error.is_some() || (unsaved && !pending);
     // Area remembers its last size. A failed publication must never inherit
     // the narrow width of the earlier Saved badge, even after a resize.
-    let (anchor, offset) = if detailed {
-        (egui::Align2::LEFT_BOTTOM, Vec2::new(12., -12.))
+    let area = egui::Area::new(egui::Id::new(("save publication status", detailed)));
+    let area = if detailed {
+        // Leave the status and shortcut strips clear. The game owns the HUD,
+        // so the user can move the notice away from game-specific controls.
+        let screen = ctx.content_rect();
+        let inset = (screen.height() * 0.15).min(108.);
+        area.pivot(egui::Align2::LEFT_CENTER)
+            .default_pos(screen.left_center() + Vec2::new(12., -0.1 * screen.height()))
+            .default_size(Vec2::new(316., 120.))
+            .constrain_to(screen.shrink2(Vec2::new(0., inset)))
     } else {
-        (egui::Align2::LEFT_TOP, Vec2::splat(12.))
+        area.anchor(egui::Align2::LEFT_TOP, Vec2::splat(12.))
+            .interactable(false)
     };
-    egui::Area::new(egui::Id::new(("save publication status", detailed)))
-        .anchor(anchor, offset)
-        .order(egui::Order::Foreground)
+    area.order(egui::Order::Foreground)
         .show(ctx, |ui| {
             let frame = egui::Frame::popup(ui.style());
             let width = ctx.content_rect().width() - 24. - frame.total_margin().sum().x;
@@ -3308,8 +3315,13 @@ mod save_close_tests {
     fn retry_is_readable_after_a_compact_saved_badge_and_resize() {
         let ctx = egui::Context::default();
         let error = "Cannot publish persistence save: Access is denied (os error 5); previous save preserved";
-        for (width, failed) in [(1280., false), (1280., true), (300., true), (640., true)] {
-            let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 360.));
+        for (width, height, failed) in [
+            (1280., 720., false),
+            (1280., 720., true),
+            (300., 360., true),
+            (640., 360., true),
+        ] {
+            let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height));
             // Let the area finish its sizing pass and observe the settled frame.
             for frame in 0..3 {
                 let output = ctx.run_ui(
@@ -3327,6 +3339,11 @@ mod save_close_tests {
                     },
                 );
                 if frame == 2 {
+                    if failed {
+                        let id = egui::Id::new(("save publication status", true));
+                        let panel = egui::AreaState::load(&ctx, id).unwrap().rect();
+                        assert!(panel.top() >= height * 0.12 && panel.bottom() <= height * 0.88);
+                    }
                     for text in if failed {
                         &["Progress not saved", "Retry save"][..]
                     } else {
