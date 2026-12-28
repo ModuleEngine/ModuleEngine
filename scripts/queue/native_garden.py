@@ -17,7 +17,7 @@ def inventory(root):
             for path in sorted(root.rglob("*")) if path.is_file()}
 
 
-REFERENCE = "1abd3d2f79150d76431030c8eed85aa5eaf85830"
+REFERENCE = "681dac23f46c4495176a8287685a7a1dcbf5bb22"
 SERVICE_FILES = {"Player.exe", "README.txt", "LICENSE-MIT", "LICENSE-APACHE",
                  "THIRD-PARTY-LICENSES.txt"}
 

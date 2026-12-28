@@ -20,7 +20,7 @@ game designs. A genre change is acceptable if the coverage matrix is preserved.
 The goal is finished games with deliberately small scope; a benchmark, a rendered
 scene or another skin for the same example does not count as a finished game.
 
-The user's clarification is explicit: **mobile-style means mechanics, interface
+**Mobile-style means mechanics, interface
 and inexpensive graphics running on PC for this portfolio**. Mobile device ports,
 touch/device integration and mobile store delivery are future work; specific
 Android/iOS targets have not been selected. A PC example
@@ -116,7 +116,7 @@ and content scope are established.
 
 ### P0 scope and completion
 
-The user expanded P0 on 17 October 2026: **fix the current problems first**.
+The P0 scope expanded on 17 October 2026. **Current problems take priority**.
 The scope covers all currently implemented features, including optional modules,
 within their documented platform support: Editor/graphs/UI, scenes and Assets,
 save/load/history, Play/Stop and input, Rust/HLSL apply and recovery, runtime and

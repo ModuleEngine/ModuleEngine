@@ -124,7 +124,7 @@ a shared backend defect: a 30 ms queue supplied only about 75% of wall-clock
 audio on the tested endpoint, despite successful completion counters. A bounded
 40 ms queue and a real sustained source-clock regression correct the demonstrated
 cause; owner stop/retry/independence tests pass. The fix belongs to the reusable
-audio module, while the separate soundtrack revision belongs to G1. The user
+audio module, while the separate soundtrack revision belongs to G1. A manual check
 confirmed normal native playback after repair. This does not establish native
 Linux audio, compressed streaming/spatial audio, device pitch measurement or
 end-to-end sound latency. Already mixed audio can delay gain/stop effects until

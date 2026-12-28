@@ -8,8 +8,8 @@
 
 ## Сопоставимые прогоны
 
-База — [main после PR №89](https://github.com/ModuleEngine/ModuleEngine/commit/70bc0eeeb42a94070b9b194044aa6013b27231fd).
-Интегрированный runtime — [main после PR №92](https://github.com/ModuleEngine/ModuleEngine/commit/29810cb4815f5789f526a3c6e1caf7f5a8055923).
+База — [main после PR №89](https://github.com/ModuleEngine/ModuleEngine/commit/04fc7ad3bb04b9f0da032e045a97d0986924dca9).
+Интегрированный runtime — [main после PR №92](https://github.com/ModuleEngine/ModuleEngine/commit/2b0cefcfdafcbb1f652aab8ebaf919a5b770656d).
 Pueue использовал инструментарий `c3076a2409c1947741b95868a33ccc7e06c052d3`
 с дайджестом `c0fe9edd32881fe93b96203ff1730c02e8418ccb8f7e11dfaa2c0272036997fb`.
 Стенд работал на Windows 11 build 26300 и Ryzen 9 3900X. Сборки нативные

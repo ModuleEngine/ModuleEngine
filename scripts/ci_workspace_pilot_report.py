@@ -8,10 +8,17 @@ import xml.etree.ElementTree as ET
 
 from ci_workspace_pilot import SCOPES, audit_union, load_helper
 
-# These are the fixed workflow's four historical Git objects, not user inputs.
-COMBINED = ("27d8137e5e6b07682e333211aab6f5e3f659e0ef", "16427c34da1ef29728f65b8845d33219cc7ee9f4")
+# The workflow selects these exact commit/tree pairs.
+COMBINED = ("d6fe183c3320b8d78d9cf2d6d726286add72fd69", "5978b1dd7f1f02cd7321697ab8da85ecc96633fb")
 SOURCES = dict.fromkeys(("full", "editor", "rest"), COMBINED)
-SOURCES.update(health=("0f21a129165c08a6791f0de3fe90ba9d329c4951", "7ed554d3f8d1cd0357c45e2a08f57c895e615920"),
+SOURCES.update(health=("3ed01abdbd5fb8276cda785158a1bbf3e8419bf1", "a23c074acbd5afebba01cca453906cf0c6b001ee"),
+               merge=("d5ca0ff3bc89af9e7c32b1778e52b3d98629b384", "bffc538c5d8d9f5638beeb5724d18c80f0e02163"),
+               motion=("750f6f36bff57e7636935562c665a5cdffdf52ce", "5978b1dd7f1f02cd7321697ab8da85ecc96633fb"))
+
+# A report must belong to one history in its entirety. Archived inputs never select a checkout.
+ARCHIVED_COMBINED = ("27d8137e5e6b07682e333211aab6f5e3f659e0ef", "16427c34da1ef29728f65b8845d33219cc7ee9f4")
+ARCHIVED_SOURCES = dict.fromkeys(("full", "editor", "rest"), ARCHIVED_COMBINED)
+ARCHIVED_SOURCES.update(health=("0f21a129165c08a6791f0de3fe90ba9d329c4951", "7ed554d3f8d1cd0357c45e2a08f57c895e615920"),
                merge=("c7b18eda623bd76acb9bb65dee4e821c616217f3", "e5af8f94847fcbd706c98fd3234b14a47610cfaa"),
                motion=("815a08adf02cf2a00f9d6798548ed9aa67683541", "16427c34da1ef29728f65b8845d33219cc7ee9f4"))
 
@@ -69,14 +76,15 @@ def audit_execution(directory, row, planned):
                 doc_passed=docs[0], doc_failed=docs[1], doc_ignored=docs[2], cases=cases)
 
 
-def summarize(root):
+def summarize(root, *, archived=False):
+    sources = ARCHIVED_SOURCES if archived else SOURCES
     rows, inventories = {}, {}
     for path in sorted(root.rglob("result.json")):
         row = json.loads(path.read_text(encoding="utf-8-sig"))
         if "harness_head" not in row or "scope" not in row:
             continue
         key = (row["runner_os"], row["scope"])
-        if row["scope"] not in SOURCES or (row.get("source_head"), row.get("source_tree")) != SOURCES[row["scope"]]:
+        if row["scope"] not in sources or (row.get("source_head"), row.get("source_tree")) != sources[row["scope"]]:
             raise ValueError(f"unexpected historical source {key}")
         if key in rows:
             raise ValueError(f"duplicate evidence {key}; never choose a favorable retry")
@@ -114,7 +122,7 @@ def summarize(root):
             "doc_tests_duplicated_between_executors": True,
             "coverage_audit": full["execution_audit"],
         }
-    return {"acceptance": False, "repetitions": 1,
+    return {"acceptance": False, "repetitions": 1, "source_history": "archived" if archived else "current",
             "limitations": ["Single run, no speed confidence interval", "Hosted VM and queue differences",
                             "All workspace compilation and all doc-tests repeated per executor",
                             "Does not replace any required CI, native or package job"],
@@ -156,11 +164,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("artifacts", type=Path)
     parser.add_argument("--jobs", type=Path)
+    parser.add_argument("--archived", action="store_true",
+                        help="Audit only the original, pre-migration commit/tree pairs")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     code = 0
     try:
-        result = summarize(args.artifacts)
+        result = summarize(args.artifacts, archived=args.archived)
         result["comparison_status"] = "complete"
     except ValueError as error:
         result = {"acceptance": False, "comparison_status": "blocked", "error": str(error)}

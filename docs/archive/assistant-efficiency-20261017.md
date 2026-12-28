@@ -8,7 +8,7 @@ The communication, context-handling and debugging changes are implemented in thr
 
 ## Scope and preservation
 
-The starting revision was `1fc13b3d12b1977b4e55c99e0daee754b0dc41bd`. Thirteen pre-existing dirty tracked files, including `game-project-v4.json`, were recorded and backed up separately. Their bytes were checked after each stage and the pilot; they were excluded from the implementation commits. Thirty-three protected files/artifacts and the user's global Codex configuration were also checked against the initial hashes.
+The starting revision was `1fc13b3d12b1977b4e55c99e0daee754b0dc41bd`. Thirteen pre-existing dirty tracked files, including `game-project-v4.json`, were recorded and backed up separately. Their bytes were checked after each stage and the pilot; they were excluded from the implementation commits. Thirty-three protected files/artifacts and the global Codex configuration were also checked against the initial hashes.
 
 This rollout changes assistant instructions, a report-reading helper, a project skill and subagent defaults. It does not change engine production code, Cargo dependencies or authored project data. Python fixtures and navigation checks are not engine, GPU, packaging or published-EXE acceptance.
 

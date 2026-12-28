@@ -32,8 +32,8 @@ Rapier и 0,64% полного фиксированного тика. В реж�
 стоимости измеряемых участков. Пики с инструментированием учитываются
 как диагностика. Бюджет проверяется штатным Release-прогоном.
 
-[База исполнения](https://github.com/ModuleEngine/ModuleEngine/commit/4621ee3c5faed0a293a69b1dc75bd0327f9c1737)
-использует отдельный [коммит с пробами](https://github.com/ModuleEngine/ModuleEngine/commit/c19e75366fc44200eaa271ef2998d51c82d89d62).
+[База исполнения](https://github.com/ModuleEngine/ModuleEngine/commit/f2599010c0c4590ae0abdfa7bf885a3986e7c265)
+использует отдельный [коммит с пробами](https://github.com/ModuleEngine/ModuleEngine/commit/1bd6b278d8893d37f0fffe4e12996b74a4b9a877).
 SHA-256 исходников очереди — `d03373f3325f7aab5cfa1906a66e56029fba4267763a16179b727d8837f30f2a`.
 Хеш сериализованной сцены — `e3204bb8dda7311a43a0a3fef60a32c10c3b1a0bd9ab38f3795c29034730b6cc`,
 хеш Release-теста — `cad24669baa46d172785b75b319d84e674bef84386c248db748d237586e5032d`.
