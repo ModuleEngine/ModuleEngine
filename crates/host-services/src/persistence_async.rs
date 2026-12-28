@@ -1,7 +1,11 @@
 //! Explicit background publication. The worker owns only bounded serialized
 //! snapshots and the slot lease, never a live game world or authored document.
 use super::*;
-use std::{collections::VecDeque, sync::Condvar, time::Instant};
+use std::{
+    collections::VecDeque,
+    sync::{Condvar, mpsc},
+    time::Instant,
+};
 
 const RESULT_LIMIT: usize = 64;
 const EFFECT_LIMIT: usize = 64;
@@ -39,12 +43,12 @@ pub(super) struct PersistenceOwner {
     consumed: bool,
 }
 impl PersistenceOwner {
-    pub(super) fn new(service: PersistenceService) -> Result<Self, String> {
-        Ok(Self {
+    pub(super) fn new(service: PersistenceService) -> Self {
+        Self {
             synchronous: Some(service),
             background: None,
             consumed: false,
-        })
+        }
     }
     fn service(&self) -> &dyn HostService {
         if let Some(service) = &self.background {
@@ -75,12 +79,15 @@ impl HostService for PersistenceOwner {
                     .into(),
             );
         }
-        // A refusal leaves this service untouched until setup drops the
-        // candidate. The thread itself is created lazily by submit.
+        // Selecting the mode only reserves capacity. Play can prepare a
+        // standby thread, but ownership still transfers on the first write.
         let reservation = BufferReservation::workspace()?;
         let service = self.synchronous.take().unwrap();
         self.background = Some(BackgroundPersistence::with_workspace(service, reservation));
         Ok(())
+    }
+    fn prepare_for_play(&mut self) {
+        self.service_mut().prepare_for_play();
     }
     fn set_persistence_tracing(&mut self, enabled: bool) {
         self.service_mut().set_persistence_tracing(enabled);
@@ -257,10 +264,46 @@ impl Operation {
         matches!(self.effects.last(), Some(Effect::Write(_)))
     }
 }
+struct QueuedTrace {
+    session: u64,
+    submit_ms: f64,
+    accepted_at: Instant,
+    retry: bool,
+    attempt: u64,
+    capture: bool,
+}
 struct Request {
     ticket: u64,
     operation: Operation,
-    trace: Option<SaveTiming>,
+    trace: Option<QueuedTrace>,
+}
+impl Request {
+    // Copy diagnostic bytes from the accepted immutable snapshot on the
+    // writer. Queue latency starts at admission, before any of this work.
+    fn observation(&self) -> Option<SaveTiming> {
+        let trace = self.trace.as_ref()?;
+        let mut row = SaveTiming {
+            mode: "background",
+            session: trace.session,
+            ticket: self.ticket,
+            revision: self.operation.revision,
+            serialize_ms: if trace.retry {
+                0.
+            } else {
+                self.operation.serialize_ms.unwrap_or(0.)
+            },
+            retry: trace.retry,
+            attempt: trace.attempt,
+            snapshot_count: self.operation.snapshots(),
+            submit_ms: trace.submit_ms,
+            accepted_at: Some(trace.accepted_at),
+            ..SaveTiming::default()
+        };
+        if let Some(snapshot) = self.operation.last_snapshot() {
+            capture_trace_bytes(&mut row, &snapshot.bytes, trace.capture);
+        }
+        Some(row)
+    }
 }
 #[derive(Clone)]
 struct Completion {
@@ -316,6 +359,7 @@ struct BackgroundPersistence {
     initial: BTreeMap<String, Value>,
     retired: Arc<AtomicBool>,
     writer: Option<PersistenceService>,
+    standby: Option<mpsc::SyncSender<PersistenceService>>,
     shared: Arc<Shared>,
     session: u64,
     enabled: bool,
@@ -366,6 +410,7 @@ impl BackgroundPersistence {
             last_error: service.last_error.clone(),
             error_kind: service.error_kind,
             writer: Some(service),
+            standby: None,
             shared: Arc::new(Shared {
                 mailbox: Mutex::new(Mailbox {
                     accepted_snapshots: 0,
@@ -400,6 +445,33 @@ impl BackgroundPersistence {
             .mailbox
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    fn prepare_worker(&mut self) -> Result<(), String> {
+        if self.writer.is_none() || self.standby.is_some() {
+            return Ok(());
+        }
+        // A single non-blocking handoff. An unused standby owns neither
+        // the slot nor a snapshot and exits when its only sender is dropped.
+        let (start, receive) = mpsc::sync_channel::<PersistenceService>(1);
+        let shared = self.shared.clone();
+        std::thread::Builder::new()
+            .name("persistence-writer".into())
+            .spawn(move || {
+                let Ok(mut writer) = receive.recv() else {
+                    return;
+                };
+                let _owner = BackgroundOwnerGuard(writer._lease.clone());
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    worker(&mut writer, &shared);
+                }))
+                .is_err()
+                {
+                    fail_terminated_worker(&writer, &shared);
+                }
+            })
+            .map_err(|error| format!("Cannot start persistence worker: {error}"))?;
+        self.standby = Some(start);
+        Ok(())
     }
     // Only a genuine capacity refusal can be retried automatically on close.
     // A fault or an ownership conflict always needs an explicit retry.
@@ -444,7 +516,9 @@ impl BackgroundPersistence {
                 ));
             }
         }
-        if let Some(writer) = self.writer.take() {
+        if self.writer.is_some() {
+            self.prepare_worker().map_err(|error| ("worker", error))?;
+            let writer = self.writer.take().expect("writer before handoff");
             if writer
                 ._lease
                 .background_owner
@@ -454,65 +528,19 @@ impl BackgroundPersistence {
                 self.writer = Some(writer);
                 return Err(("owner", "Persistence slot already has an active background writer; stop and close the previous owner before transfer".into()));
             }
-            let shared = self.shared.clone();
-            let holder = Arc::new(Mutex::new(Some(writer)));
-            let thread_holder = holder.clone();
-            match std::thread::Builder::new()
-                .name("persistence-writer".into())
-                .spawn(move || {
-                    let mut writer = thread_holder
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .take()
-                        .unwrap();
-                    let _owner = BackgroundOwnerGuard(writer._lease.clone());
-                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        worker(&mut writer, &shared);
-                    }))
-                    .is_err()
-                    {
-                        fail_terminated_worker(&writer, &shared);
-                    }
-                }) {
-                Ok(_) => {}
-                Err(error) => {
-                    let writer = holder
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .take()
-                        .unwrap();
-                    writer
-                        ._lease
-                        .background_owner
-                        .store(false, Ordering::Release);
-                    self.writer = Some(writer);
-                    return Err((
-                        "worker",
-                        format!("Cannot start persistence worker: {error}"),
-                    ));
-                }
+            let start = self.standby.take().expect("prepared persistence worker");
+            if let Err(
+                mpsc::TrySendError::Disconnected(writer) | mpsc::TrySendError::Full(writer),
+            ) = start.try_send(writer)
+            {
+                writer
+                    ._lease
+                    .background_owner
+                    .store(false, Ordering::Release);
+                self.writer = Some(writer);
+                return Err(("worker", "Persistence worker handoff failed".into()));
             }
         }
-        let mut trace = self.tracing.then(|| {
-            let mut row = SaveTiming {
-                mode: "background",
-                session: self.session,
-                revision: operation.revision,
-                serialize_ms: if retry {
-                    0.
-                } else {
-                    operation.serialize_ms.unwrap_or(0.)
-                },
-                retry,
-                attempt: self.desired_attempt + 1,
-                snapshot_count: operation.snapshots(),
-                ..SaveTiming::default()
-            };
-            if let Some(snapshot) = operation.last_snapshot() {
-                capture_trace_bytes(&mut row, &snapshot.bytes, self.trace_count < 8);
-            }
-            row
-        });
         let ticket = {
             let mut mailbox = self.lock();
             if mailbox.closed {
@@ -535,11 +563,14 @@ impl BackgroundPersistence {
             if retry {
                 mailbox.failed = false;
             }
-            if let Some(trace) = &mut trace {
-                trace.ticket = ticket;
-                trace.submit_ms = elapsed_ms(started);
-                trace.accepted_at = Some(Instant::now());
-            }
+            let trace = self.tracing.then(|| QueuedTrace {
+                session: self.session,
+                submit_ms: elapsed_ms(started),
+                accepted_at: Instant::now(),
+                retry,
+                attempt: self.desired_attempt + 1,
+                capture: self.trace_count < 8,
+            });
             mailbox.accepted_snapshots += operation.snapshots();
             mailbox.queue.push_back(Request {
                 ticket,
@@ -568,15 +599,21 @@ impl BackgroundPersistence {
         self.latch(kind, error)
     }
     fn collect(&mut self) -> Result<(), String> {
-        let completions: Vec<_> = self
+        if !self.has_pending_effects() {
+            return Ok(());
+        }
+        // Receipts arrive in ticket order. Copy just the unseen suffix while
+        // holding the lock, then apply it oldest first on the owner.
+        let newest_first: Vec<_> = self
             .lock()
             .results
             .iter()
-            .filter(|result| result.ticket > self.observed_ticket)
+            .rev()
+            .take_while(|result| result.ticket > self.observed_ticket)
             .cloned()
             .collect();
         let mut new_error = None;
-        for result in completions {
+        for result in newest_first.into_iter().rev() {
             if self.tracing {
                 let mut mailbox = self.lock();
                 if let Some(trace) = mailbox.trace.ticket_mut(result.ticket) {
@@ -626,6 +663,13 @@ impl BackgroundPersistence {
     }
 }
 impl HostService for BackgroundPersistence {
+    fn prepare_for_play(&mut self) {
+        if self.enabled && !self.retired.load(Ordering::Acquire) {
+            // Preparation is optional. Submit will try again and surface
+            // any real failure with the still-unsaved revision intact.
+            let _ = self.prepare_worker();
+        }
+    }
     fn background_writes_enabled(&self) -> bool {
         true
     }
@@ -733,13 +777,10 @@ impl HostService for BackgroundPersistence {
         self.collect()
     }
     fn has_pending_effects(&self) -> bool {
-        let mailbox = self.lock();
-        mailbox.running.is_some()
-            || !mailbox.queue.is_empty()
-            || mailbox
-                .results
-                .back()
-                .is_some_and(|result| result.ticket > self.observed_ticket)
+        // Only this owner admits requests and collects their ordered results.
+        // Rejection never advances latest_ticket. A completed request remains
+        // pending until collect observes its receipt, including failures.
+        self.latest_ticket.unwrap_or(0) > self.observed_ticket
     }
     fn has_unsaved_effects(&self) -> bool {
         self.current_invalid || self.desired_revision != self.published_revision
@@ -804,9 +845,12 @@ impl HostService for BackgroundPersistence {
     }
     fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
+        if !enabled {
+            self.standby = None;
+        }
     }
     fn stop(&mut self) {
-        self.enabled = false;
+        self.set_enabled(false);
     }
     fn diagnostics(&self) -> Value {
         self.capture_diagnostics(None)
@@ -819,12 +863,7 @@ impl HostService for BackgroundPersistence {
 impl BackgroundPersistence {
     fn capture_diagnostics(&self, frame: Option<(&str, &mut crate::ServiceHistory)>) -> Value {
         let mailbox = self.lock();
-        let pending = mailbox.running.is_some()
-            || !mailbox.queue.is_empty()
-            || mailbox
-                .results
-                .back()
-                .is_some_and(|result| result.ticket > self.observed_ticket);
+        let pending = self.has_pending_effects();
         // Copy a consistent set under the writer lock. JSON construction,
         // path conversion and trace expansion must not delay publication.
         let writes = mailbox.writes;
@@ -915,7 +954,7 @@ fn fail_terminated_worker(writer: &PersistenceService, shared: &Shared) {
         });
     }
     while let Some(request) = mailbox.queue.pop_front() {
-        if let Some(mut trace) = request.trace {
+        if let Some(mut trace) = request.observation() {
             trace.outcome = "failed";
             trace.accepted_to_publication_ms = None;
             mailbox.trace.push(trace);
@@ -941,7 +980,7 @@ fn fail_terminated_worker(writer: &PersistenceService, shared: &Shared) {
 fn worker(writer: &mut PersistenceService, shared: &Shared) {
     let mut progress: Option<(u64, usize)> = None;
     loop {
-        let (mut request, dependency_failed) = {
+        let (request, dependency_failed) = {
             let mut mailbox = shared
                 .mailbox
                 .lock()
@@ -960,6 +999,7 @@ fn worker(writer: &mut PersistenceService, shared: &Shared) {
                 Some((request.operation.revision, request.operation.has_data()));
             (request, mailbox.failed)
         };
+        let mut trace = request.observation();
         let result = if dependency_failed {
             Err("Persistence failed_dependency: previous accepted request failed".into())
         } else {
@@ -972,8 +1012,7 @@ fn worker(writer: &mut PersistenceService, shared: &Shared) {
                     match effect {
                         Effect::Reset => writer.reset_save_with(|from, to| fs::rename(from, to))?,
                         Effect::Write(snapshot) => {
-                            published |=
-                                publish_prepared(writer, &snapshot.bytes, request.trace.as_mut())?;
+                            published |= publish_prepared(writer, &snapshot.bytes, trace.as_mut())?;
                         }
                     }
                     progress = Some((request.operation.revision, index + 1));
@@ -994,7 +1033,7 @@ fn worker(writer: &mut PersistenceService, shared: &Shared) {
         mailbox.resets = writer.resets;
         mailbox.recovery = writer.recovery_file.clone();
         let has_data = request.operation.has_data();
-        if let Some(mut trace) = request.trace {
+        if let Some(mut trace) = trace {
             trace.outcome = publication_outcome(&result, has_data);
             if result.is_err() || !has_data {
                 trace.accepted_to_publication_ms = None;
@@ -1170,6 +1209,94 @@ mod tests {
             .join(format!("ns-{}", hex(b"async-fixture")))
             .join(format!("slot-{}.json", hex(b"state")));
         serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap()["data"].clone()
+    }
+    #[test]
+    fn idle_owner_polls_without_acquiring_the_writer_mailbox() {
+        let _serial = serial();
+        let (root, mut service) = fixture("async-idle-poll");
+        service.consume(&[save(json!({"value":1}))]).unwrap();
+        drain(&mut service);
+        let shared = service.shared.clone();
+        let (sent, done) = mpsc::sync_channel(1);
+        let idle = std::thread::scope(|scope| {
+            let held = shared.mailbox.lock().unwrap();
+            scope.spawn(|| {
+                assert!(!service.has_pending_effects());
+                service.poll().unwrap();
+                service.consume(&[]).unwrap();
+                sent.send(()).unwrap();
+            });
+            let result = done.recv_timeout(std::time::Duration::from_secs(5));
+            drop(held);
+            result
+        });
+        idle.expect("an idle game step waited for the writer mailbox");
+        assert_eq!(service.observed_ticket, 1);
+        assert_eq!(
+            service.effect_result(service.session, 1)["status"],
+            "completed"
+        );
+        drop(service);
+        let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn play_prepares_only_the_selected_writer_without_claiming_ownership() {
+        let _serial = serial();
+        let root = super::super::tests::root("async-standby");
+        let config = super::super::tests::config("async-fixture");
+        let service =
+            PersistenceService::new(&root, config, Arc::new(AtomicBool::new(false))).unwrap();
+        let lease = service._lease.clone();
+        let path = service.path.clone();
+        let mut owner = PersistenceOwner::new(service);
+        owner.prepare_for_play();
+        assert!(owner.background.is_none());
+        owner.enable_background_writes().unwrap();
+        owner.prepare_for_play();
+        owner.prepare_for_play();
+        assert!(owner.background.as_ref().unwrap().standby.is_some());
+        assert!(!lease.background_owner.load(Ordering::Acquire));
+        assert!(!owner.has_pending_effects() && !path.exists());
+        owner.stop();
+        owner.prepare_for_play();
+        assert!(owner.background.as_ref().unwrap().standby.is_none());
+        owner.set_enabled(true);
+        owner.prepare_for_play();
+        owner.consume(&[save(json!({"progress":1}))]).unwrap();
+        assert!(lease.background_owner.load(Ordering::Acquire));
+        owner.prepare_for_play();
+        let background = owner.background.as_mut().unwrap();
+        assert!(background.standby.is_none() && background.writer.is_none());
+        drain(background);
+        assert_eq!(published(&root), json!({"progress":1}));
+        drop(owner);
+        drop(lease);
+        let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn disconnected_standby_preserves_slot_and_revision_for_explicit_retry() {
+        let _serial = serial();
+        let (root, mut service) = fixture("async-standby-disconnected");
+        let writer = service.writer.as_ref().unwrap();
+        let path = writer.path.clone();
+        let lease = writer._lease.clone();
+        let (sender, receiver) = mpsc::sync_channel(1);
+        drop(receiver);
+        service.standby = Some(sender);
+        let error = service.consume(&[save(json!({"progress":2}))]).unwrap_err();
+        assert!(error.contains("handoff"));
+        assert_eq!(service.error_kind, Some("worker"));
+        assert!(service.writer.is_some());
+        assert!(!lease.background_owner.load(Ordering::Acquire));
+        assert!(service.has_unsaved_effects() && !service.has_pending_effects());
+        assert!(!path.exists());
+        service.retry_pending().unwrap();
+        drain(&mut service);
+        assert!(!service.has_unsaved_effects());
+        assert_eq!(published(&root), json!({"progress":2}));
+        drop(service);
+        drop(lease);
+        let _ = fs::remove_dir_all(root);
     }
     #[test]
     fn writer_unwind_fails_accepted_dependants_and_releases_owner_without_retry() {
@@ -1591,7 +1718,7 @@ mod tests {
         let mut services = crate::HostServices::default();
         services
             .services
-            .insert("a".into(), Box::new(PersistenceOwner::new(sync).unwrap()));
+            .insert("a".into(), Box::new(PersistenceOwner::new(sync)));
         services.services.insert(
             "b".into(),
             Box::new(PersistenceOwner {

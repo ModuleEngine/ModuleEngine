@@ -6,8 +6,8 @@ import os
 import shutil
 import sys
 
-from async_save_metrics import (DESIGN, TAPE_SHA, analyze, compare, orders, recording,
-                                review_metrics, same_input)
+from async_save_metrics import (DESIGN, GROUPS, TAPE_SHA, analyze, chronology, compare, orders,
+                                recording, review_metrics, same_input)
 from async_save_package import isolated, inventory, job_paths
 from async_save_window import WaitingWindow, monitor
 from first_slots import owned_save, saved_win
@@ -93,7 +93,8 @@ def trial(out, work, source, session, label, background, tracing):
     slot = owned_save(state)
     require(saved_win(read(slot)["data"]), "No published one-move victory")
     data = analyze(report, background, tracing, digest(slot))
-    data.update(eligible_window(report, record))
+    data.update(eligible_window(report, record), parent_start_ns=record["parent_start_ns"],
+                exit_seen_ns=record["exit_seen_ns"])
     write(folder / "result.json", data)
     return data
 
@@ -107,7 +108,7 @@ def main(output):
     plan = list(orders())
     write(out / "inputs.json", dict(package_job=package["job"], commit=package["commit"],
           source=package["source"], player=package["package"]["Player.exe"], design=DESIGN, orders=plan,
-          tape=TAPE_SHA, ticks=[61, 300], minimum_replay_tick=315,
+          groups=GROUPS, tape=TAPE_SHA, ticks=[61, 300], minimum_replay_tick=315,
           measurement="Application submissions, no OS scanout"))
     runs = {}
     with WaitingWindow(out, work.name) as session:
@@ -123,6 +124,7 @@ def main(output):
             inventory(source / "quiet") == package["quiet"], "Changed sealed inputs")
     metrics = compare(runs, judge_metric)
     write(out / "summary.json", dict(trials=list(runs), metrics=metrics, complete=True,
+                                    groups=GROUPS, chronology=chronology(runs),
                                     review=review_metrics(metrics), automatic_acceptance=False))
 
 

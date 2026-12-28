@@ -8,17 +8,20 @@ TICKS = tuple(range(61, 272, 30))
 TAPE_SHA = "fc238fef9888efc28cf62b14c155e66e5396373a99585fec39c9a2451bd5a03f"
 SYNC, BACKGROUND = (False, False), (True, False)
 SYNC_TRACE, BACKGROUND_TRACE = (False, True), (True, True)
+ROLES = {"a1": SYNC, "a2": SYNC, "b": BACKGROUND, "at": SYNC_TRACE, "bt": BACKGROUND_TRACE}
+# Each physical run belongs to exactly two comparisons. A1 and A2 are
+# independent launches, never two labels on a shared baseline process.
 GROUPS = {
-    "aa": (SYNC, SYNC),
-    "ab": (SYNC, BACKGROUND),
-    "observe-a": (SYNC, SYNC_TRACE),
-    "observe-b": (BACKGROUND, BACKGROUND_TRACE),
-    "traced": (SYNC_TRACE, BACKGROUND_TRACE),
+    "aa": ("a1", "a2"),
+    "ab": ("a1", "b"),
+    "observe-a": ("a2", "at"),
+    "observe-b": ("b", "bt"),
+    "traced": ("at", "bt"),
 }
 METRICS = ("step", "save_step", "other_step", "new_frames")
 PERCENTILES = ("p50", "p95", "p99")
-PAIRS = 2 * len(GROUPS)
-DESIGN = "first-seed-balanced-v1"
+PAIRS = 50
+DESIGN = "first-seed-blocks-v2"
 
 
 def require(value, message):
@@ -52,24 +55,39 @@ def recording():
 
 
 def orders():
-    """Unscored pilot, then ten rounds of five adjacent pairs on fresh profiles."""
+    """One excluded pilot pair followed by complete, time-local five-run blocks."""
     yield "pilot-0-left", *SYNC_TRACE
     yield "pilot-0-right", *BACKGROUND_TRACE
-    groups = tuple(GROUPS)
-    # A Williams design for five groups. Each group occurs in each position
-    # once in either direction. Within rounds each ordered neighbour occurs twice.
-    for pair in range(PAIRS):
+    roles = tuple(ROLES)
+    # Ten Williams rows per cycle. Rotate the starting role across cycles.
+    for block in range(PAIRS):
         row = (0, 1, 4, 2, 3)
-        for offset in (reversed(row) if pair % 2 else row):
-            group = groups[(pair + offset) % len(groups)]
-            for index in ((1, 0) if pair % 2 else (0, 1)):
-                side = ("left", "right")[index]
-                yield f"{group}-{pair}-{side}", *GROUPS[group][index]
+        start = block + block // (2 * len(roles))
+        for offset in (reversed(row) if block % 2 else row):
+            role = roles[(start + offset) % len(roles)]
+            yield f"{role}-{block}", *ROLES[role]
 
 
 def sides(trials, group):
-    return tuple([trials[f"{group}-{i}-{side}"] for i in range(PAIRS)]
-                 for side in ("left", "right"))
+    return tuple([trials[f"{role}-{i}"] for i in range(PAIRS)] for role in GROUPS[group])
+
+
+def chronology(trials):
+    """Expose time drift without rescaling, dropping or regrouping any measurements."""
+    timeline = []
+    previous = None
+    for label, background, trace in orders():
+        run = trials[label]
+        begin, end = run["parent_start_ns"], run["exit_seen_ns"]
+        require((run["background"], run["trace"]) == (background, trace)
+                and 0 < begin < end and (previous is None or previous < begin),
+                "Overlapping, mislabelled or reordered Player observations")
+        timeline.append(dict(label=label, parent_start_ns=begin, exit_seen_ns=end,
+                             gap_before_ns=None if previous is None else begin-previous,
+                             other_step_p95_ms=run["other_step"]["p95"],
+                             submission_interval_p95_ms=run["new_frames"]["p95"]))
+        previous = end
+    return timeline
 
 
 def stats(values):

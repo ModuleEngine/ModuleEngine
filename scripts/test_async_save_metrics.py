@@ -43,13 +43,13 @@ class SaveSeries(unittest.TestCase):
     def test_opposite_move_and_restart_costs_do_not_cancel(self):
         runs = {}
         for label, background, trace in metrics.orders():
-            shift = 1 if label.startswith("ab-") and background else 0
+            shift = int(background)
             saves = {tick: dict(step_ms=3 + (shift if i % 2 else -shift), longest_overlap_ms=1)
                      for i, tick in enumerate(metrics.TICKS)}
             runs[label] = dict(saves=saves, phases=[dict(serialize_ms=.1, accepted_to_publication_ms=12)]*8)
         pairs = metrics.event_pairs(runs, lambda *args: {})
-        self.assertEqual(pairs[61]["ab"]["step_ms"]["paired_change_ms"], [-1]*10)
-        self.assertEqual(pairs[91]["ab"]["step_ms"]["paired_change_ms"], [1]*10)
+        self.assertEqual(pairs[61]["ab"]["step_ms"]["paired_change_ms"], [-1]*50)
+        self.assertEqual(pairs[91]["ab"]["step_ms"]["paired_change_ms"], [1]*50)
         self.assertTrue(pairs[61]["ab"]["step_ms"]["outside_control"])
         self.assertFalse(pairs[91]["ab"]["step_ms"]["outside_control"])
 
@@ -65,25 +65,50 @@ class SaveSeries(unittest.TestCase):
             clock += segment["ticks"]
         self.assertEqual(tuple(ticks), metrics.TICKS)
         plan = list(metrics.orders())
-        self.assertEqual(len(plan), 102)
+        self.assertEqual(len(plan), 252)
         self.assertEqual(len({row[0] for row in plan}), len(plan))
         self.assertEqual(plan[:2], [("pilot-0-left", False, True), ("pilot-0-right", True, True)])
-        groups = {"aa", "ab", "traced", "observe-a", "observe-b"}
-        positions, neighbours = Counter(), Counter()
-        for i in range(10):
-            slots = []
-            for j in range(5):
-                offset = 2 + 10*i + 2*j
-                first, second = plan[offset:offset+2]
-                group, index, side = first[0].rsplit("-", 2)
-                self.assertEqual((index, side), (str(i), "right" if i % 2 else "left"))
-                self.assertEqual(second[0], f"{group}-{i}-" + ("left" if i % 2 else "right"))
-                positions[group, j, side] += 1
-                slots.append(group)
-            self.assertEqual(set(slots), groups)
-            neighbours.update(zip(slots, slots[1:]))
-        self.assertEqual((len(positions), set(positions.values())), (50, {1}))
-        self.assertEqual((len(neighbours), set(neighbours.values())), (20, {2}))
+        roles = {"a1": (False, False), "a2": (False, False), "b": (True, False),
+                 "at": (False, True), "bt": (True, True)}
+        expected = {"aa": ("a1", "a2"), "ab": ("a1", "b"), "observe-a": ("a2", "at"),
+                    "observe-b": ("b", "bt"), "traced": ("at", "bt")}
+        labels = {label: label for label, *_ in plan}
+        self.assertEqual(metrics.GROUPS, expected)
+        uses = Counter()
+        for group, pair in expected.items():
+            left, right = metrics.sides(labels, group)
+            self.assertEqual(left, [f"{pair[0]}-{i}" for i in range(50)])
+            self.assertEqual(right, [f"{pair[1]}-{i}" for i in range(50)])
+            uses.update(left+right)
+        self.assertEqual(uses, Counter({label: 2 for label, *_ in plan[2:]}))
+        for cycle in range(5):
+            positions, neighbours, before = Counter(), Counter(), Counter()
+            for i in range(10*cycle, 10*cycle+10):
+                slots = []
+                for j, (label, bg, trace) in enumerate(plan[2+5*i:7+5*i]):
+                    role, index = label.split("-")
+                    self.assertEqual((index, bg, trace), (str(i), *roles[role]))
+                    positions[role, j] += 1
+                    before.update((other, role) for other in slots)
+                    slots.append(role)
+                self.assertEqual(set(slots), set(roles))
+                neighbours.update(zip(slots, slots[1:]))
+            self.assertEqual((len(positions), set(positions.values())), (25, {2}))
+            self.assertEqual((len(neighbours), set(neighbours.values())), (20, {2}))
+            self.assertEqual((len(before), set(before.values())), (20, {5}))
+
+    def test_parent_clock_rejects_overlap_even_if_roles_match(self):
+        runs = {label: dict(background=bg, trace=trace, parent_start_ns=10*i+1,
+                            exit_seen_ns=10*i+8, other_step={"p95": i}, new_frames={"p95": 2*i})
+                for i, (label, bg, trace) in enumerate(metrics.orders())}
+        timeline = metrics.chronology(runs)
+        self.assertEqual([entry["label"] for entry in timeline], list(runs))
+        self.assertIsNone(timeline[0]["gap_before_ns"])
+        self.assertEqual(timeline[-1]["gap_before_ns"], 3)
+        self.assertEqual(timeline[-1]["submission_interval_p95_ms"], 502)
+        runs[timeline[-1]["label"]]["parent_start_ns"] = timeline[-2]["exit_seen_ns"]
+        with self.assertRaisesRegex(ValueError, "Overlapping"):
+            metrics.chronology(runs)
 
     def test_review_keeps_all_groups_and_rejects_late_or_mislabelled_pairs(self):
         def judge(kind, a, b, blocking):
@@ -92,7 +117,7 @@ class SaveSeries(unittest.TestCase):
 
         runs = {}
         for label, background, trace in metrics.orders():
-            value = 2 if label == "ab-9-right" else 1
+            value = 2 if label == "b-49" else 1
             by_tick = {t: dict(step_ms=value, longest_overlap_ms=1) for t in metrics.TICKS}
             runs[label] = dict(background=background, trace=trace, saves=by_tick,
                                phases=[dict(serialize_ms=.1, accepted_to_publication_ms=12)]*8,
@@ -101,8 +126,10 @@ class SaveSeries(unittest.TestCase):
         summary = metrics.review_metrics(result)
         self.assertFalse(summary["blocked"])
         self.assertEqual(sum(c["required"] for c in summary["comparisons"].values()), 60)
-        self.assertEqual(result["ab"]["save_step_p95"]["candidate"], [1]*9+[2])
-        self.assertEqual(result["by_tick"][61]["ab"]["step_ms"]["paired_change_ms"], [0]*9+[1])
+        self.assertEqual(result["ab"]["save_step_p95"]["candidate"], [1]*49+[2])
+        self.assertEqual(result["by_tick"][61]["ab"]["step_ms"]["paired_change_ms"], [0]*49+[1])
+        self.assertEqual(result["observe-b"]["save_step_p95"]["baseline"], [1]*49+[2])
+        self.assertEqual(result["traced"]["save_step_p95"]["baseline"], [1]*50)
         for group, verdict, borderline, category in (
                 ("ab", "worse", False, "game"), ("traced", "same", True, "game"),
                 ("aa", "inconclusive", False, "repeatability"),
@@ -118,10 +145,14 @@ class SaveSeries(unittest.TestCase):
         del result["ab"]["step_p99"]
         with self.assertRaises(ValueError):
             metrics.review_metrics(result)
-        runs["ab-9-right"]["background"] = False
+        shuffled = dict(runs)
+        shuffled["a1-0"] = shuffled.pop("a1-0")
+        with self.assertRaises(ValueError):
+            metrics.compare(shuffled, judge)
+        runs["b-49"]["background"] = False
         with self.assertRaises(ValueError):
             metrics.compare(runs, judge)
-        del runs["ab-9-right"]
+        del runs["b-49"]
         with self.assertRaises(ValueError):
             metrics.compare(runs, judge)
 

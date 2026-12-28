@@ -172,7 +172,7 @@ pub fn install_persistence_at(
             let config: PersistenceConfig = serde_json::from_value(request.config.clone())
                 .map_err(|error| format!("Invalid persistence configuration: {error}"))?;
             let service = PersistenceService::new(&state_root, config, context.retired.clone())?;
-            Ok(Box::new(background::PersistenceOwner::new(service)?) as Box<dyn HostService>)
+            Ok(Box::new(background::PersistenceOwner::new(service)) as Box<dyn HostService>)
         },
     )
 }
