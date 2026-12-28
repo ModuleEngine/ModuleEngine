@@ -89,6 +89,12 @@ and background writes expose bounded `save_trace` receipts in service diagnostic
 Without that opt-in, disk-phase clocks and receipts are disabled. Compare traced
 and untraced runs separately; recording itself is part of the observed cost.
 
+The live worker snapshot keeps current fields in `service_diagnostics`.
+It shares immutable receipt history and committed poll rows across unchanged
+frames. A direct service query and the final report include full receipts for
+their own snapshot. Building the report does not sample a newer slot state.
+The background writer lock is released before formatting diagnostics as JSON.
+
 In this same opt-in mode, `worker_service_polls` reports cumulative wall time
 and call count for `poll_services`, including idle checks and completion collection
 between steps. It is separate from `worker_steps` and is **not full worker CPU**.

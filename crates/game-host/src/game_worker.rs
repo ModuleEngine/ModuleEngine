@@ -33,7 +33,7 @@ const SERVICE_POLL_TICK_LIMIT: usize = 4096;
 pub struct ServicePollTrace {
     pub calls: u64,
     pub elapsed_ms: f64,
-    pub committed_ticks: VecDeque<ServicePollTick>,
+    pub committed_ticks: Arc<VecDeque<ServicePollTick>>,
     pub dropped_ticks: u64,
 }
 #[derive(Clone, Debug, serde::Serialize)]
@@ -49,11 +49,12 @@ impl ServicePollTrace {
         self.elapsed_ms += elapsed.as_secs_f64() * 1000.;
     }
     fn committed(&mut self, epoch: u64, tick: u64) {
-        if self.committed_ticks.len() == SERVICE_POLL_TICK_LIMIT {
-            self.committed_ticks.pop_front();
+        let ticks = Arc::make_mut(&mut self.committed_ticks);
+        if ticks.len() == SERVICE_POLL_TICK_LIMIT {
+            ticks.pop_front();
             self.dropped_ticks += 1;
         }
-        self.committed_ticks.push_back(ServicePollTick {
+        ticks.push_back(ServicePollTick {
             epoch,
             tick,
             cumulative_calls: self.calls,
@@ -374,6 +375,8 @@ pub struct GameSnapshot {
     pub presentation_ids: Vec<String>,
     pub game_diagnostics: Value,
     pub service_diagnostics: Value,
+    /// Bounded opt-in receipts matching this snapshot's service diagnostics.
+    pub service_history: module_engine_host_services::ServiceHistory,
     pub service_poll_trace: Option<ServicePollTrace>,
     pub closing_for_save: bool,
     pub save_close_request: Option<u64>,
@@ -1741,6 +1744,7 @@ impl Actor {
             })
             .collect();
         self.sequence += 1;
+        let (service_diagnostics, service_history) = self.host.services.frame_diagnostics();
         let snapshot = Arc::new(GameSnapshot {
             actor_id: self.actor_id,
             sequence: self.sequence,
@@ -1797,7 +1801,8 @@ impl Actor {
             input_ack: self.input_ack,
             cancelled_input_ack: self.cancelled_input_ack,
             activity: self.host.activities(),
-            service_diagnostics: self.host.services.diagnostics(),
+            service_diagnostics,
+            service_history,
             service_poll_trace: self.service_poll_trace.clone(),
             closing_for_save: self.save_close_previous_playing.is_some(),
             save_close_request: self.save_close_request,
@@ -1829,7 +1834,12 @@ mod tests {
         let mut trace = ServicePollTrace::default();
         trace.record(Duration::from_micros(250));
         trace.committed(3, 61);
+        let retained = trace.clone();
         trace.record(Duration::from_micros(500)); // Paused completion, no new tick.
+        assert!(Arc::ptr_eq(
+            &trace.committed_ticks,
+            &retained.committed_ticks
+        ));
         assert_eq!(trace.calls, 2);
         assert_eq!(trace.elapsed_ms, 0.75);
         assert_eq!(trace.committed_ticks[0].cumulative_calls, 1);
@@ -1841,6 +1851,8 @@ mod tests {
         }
         assert_eq!(trace.committed_ticks.len(), SERVICE_POLL_TICK_LIMIT);
         assert_eq!(trace.dropped_ticks, 2);
+        assert_eq!(retained.committed_ticks.len(), 1);
+        assert_eq!(retained.committed_ticks[0].tick, 61);
     }
 
     #[test]

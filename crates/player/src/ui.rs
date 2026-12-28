@@ -2366,7 +2366,6 @@ impl NativeBenchmark {
             "enemy_count_min":self.samples.iter().map(|s|s.enemies).min(),"enemy_count_max":self.samples.iter().map(|s|s.enemies).max(),
             "game_status_final":benchmark_diagnostics.as_ref().and_then(|view| view.status),"player_health_final":player_health,
             "game_diagnostics_final":diagnostics,
-            "service_diagnostics_final":snapshot.map(|snapshot|&snapshot.service_diagnostics),
             "game_status_samples":self.samples.iter().map(|s|s.game_status.as_str()).collect::<Vec<_>>(),
             "render_success_samples":self.samples.iter().map(|s|s.render_success).collect::<Vec<_>>(),
             "error_samples":self.samples.iter().map(|s|s.had_error).collect::<Vec<_>>(),
@@ -2376,6 +2375,12 @@ impl NativeBenchmark {
             "error_frames":self.samples.iter().filter(|s|s.had_error).count(),"last_error":error,"interrupted":interrupted,
             "measurement_scope":"Callback cadence is UI callback start-to-start, including intervening texture upload, draw, swap/vsync and OS scheduling. Player UI/HUD costs aggregate all egui passes. Legacy mean_fps/unique_game_frame_interval use worker completion timestamps of distinct frames observed by UI; worker frames skipped between UI callbacks are not independently counted. UI-observed unique-frame intervals use callback observation times, and age is observation minus worker completion. These separate series do not measure physical presentation, scanout or GPU timestamps. Simulation and selected-renderer costs are last-completed UI-weighted observations; legacy vulkan-named fields alias those renderer measurements."
         }).as_object().unwrap().clone());
+        report["service_diagnostics_final"] =
+            snapshot.map_or(serde_json::Value::Null, |snapshot| {
+                let mut fields = snapshot.service_diagnostics.clone();
+                snapshot.service_history.include_in(&mut fields);
+                fields
+            });
         let result = serde_json::to_vec_pretty(&report)
             .map_err(|e| e.to_string())
             .and_then(|bytes| {

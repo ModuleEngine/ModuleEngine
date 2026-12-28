@@ -43,7 +43,7 @@ struct SaveTiming {
     attempt: u64,
     #[serde(skip)]
     accepted_at: Option<Instant>,
-    bytes_hex: Option<String>,
+    bytes_hex: Option<Arc<str>>,
     bytes_complete: bool,
 }
 fn elapsed_ms(started: Option<Instant>) -> f64 {
@@ -58,14 +58,42 @@ fn capture_trace_bytes(trace: &mut SaveTiming, bytes: &[u8], capture: bool) {
     trace.snapshot_bytes = bytes.len();
     trace.snapshot_count = trace.snapshot_count.max(1);
     if capture && bytes.len() <= 128 * 1024 {
-        trace.bytes_hex = Some(hex(bytes));
+        trace.bytes_hex = Some(hex(bytes).into());
         trace.bytes_complete = true;
     }
 }
-fn push_trace(records: &mut VecDeque<SaveTiming>, trace: SaveTiming) {
-    records.push_back(trace);
-    while records.len() > 256 {
-        records.pop_front();
+/// Publication is frequent. Only a new completion or acknowledgement edits
+/// the bounded history. A held frame must keep its original observations.
+#[derive(Clone, Default)]
+pub(super) struct SaveHistory(Option<Arc<VecDeque<SaveTiming>>>);
+impl SaveHistory {
+    fn push(&mut self, trace: SaveTiming) {
+        let rows = Arc::make_mut(self.0.get_or_insert_with(Arc::default));
+        if rows.len() == 256 {
+            rows.pop_front();
+        }
+        rows.push_back(trace);
+    }
+
+    fn ticket_mut(&mut self, ticket: u64) -> Option<&mut SaveTiming> {
+        Arc::make_mut(self.0.as_mut()?)
+            .iter_mut()
+            .find(|trace| trace.ticket == ticket)
+    }
+
+    pub(super) fn include_in(&self, status: &mut Value) {
+        status["save_trace"] = self
+            .0
+            .as_ref()
+            .map_or_else(|| json!([]), |rows| json!(rows));
+    }
+
+    fn capture(&self, status: &mut Value, frame: Option<(&str, &mut crate::ServiceHistory)>) {
+        if let Some((id, history)) = frame {
+            history.saves.insert(id.to_owned(), self.clone());
+        } else {
+            self.include_in(status);
+        }
     }
 }
 #[path = "persistence_async.rs"]
@@ -147,7 +175,7 @@ struct PersistenceService {
     #[cfg(test)]
     panic_publication_once: bool,
     tracing: bool,
-    trace: VecDeque<SaveTiming>,
+    trace: SaveHistory,
     trace_count: u64,
     background_access: bool,
     config: PersistenceConfig,
@@ -233,7 +261,7 @@ impl PersistenceService {
             #[cfg(test)]
             panic_publication_once: false,
             tracing: false,
-            trace: VecDeque::new(),
+            trace: SaveHistory::default(),
             trace_count: 0,
             background_access: false,
             config,
@@ -320,7 +348,7 @@ impl PersistenceService {
                 trace.accepted_at = Some(Instant::now());
                 record_publication(&mut trace);
                 self.trace_count += 1;
-                push_trace(&mut self.trace, trace);
+                self.trace.push(trace);
             }
             return Ok(());
         }
@@ -360,7 +388,7 @@ impl PersistenceService {
                 Err(_) => "failed",
             };
             self.trace_count += 1;
-            push_trace(&mut self.trace, trace);
+            self.trace.push(trace);
         }
         match result {
             Ok(Some(bytes)) => {
@@ -437,7 +465,7 @@ impl PersistenceService {
 impl HostService for PersistenceService {
     fn set_persistence_tracing(&mut self, enabled: bool) {
         self.tracing = enabled;
-        self.trace.clear();
+        self.trace = SaveHistory::default();
         self.trace_count = 0;
     }
     fn initial_module_data(&self) -> BTreeMap<String, Value> {
@@ -499,13 +527,22 @@ impl HostService for PersistenceService {
         self.enabled = false;
     }
     fn diagnostics(&self) -> Value {
+        self.capture_diagnostics(None)
+    }
+
+    fn frame_diagnostics(&self, id: &str, history: &mut crate::ServiceHistory) -> Value {
+        self.capture_diagnostics(Some((id, history)))
+    }
+}
+impl PersistenceService {
+    fn capture_diagnostics(&self, frame: Option<(&str, &mut crate::ServiceHistory)>) -> Value {
         let mut value = json!({"enabled":self.enabled,"namespace":self.config.namespace,"slot":self.config.slot,
             "data_key":self.config.data_key,"version":self.config.version,"loaded":self.data.is_some(),
             "requests":self.requests,"writes":self.writes,"reset_requests":self.reset_requests,"resets":self.resets,
             "write_blocked":self.write_blocked,"last_error":self.last_error,"error_kind":self.error_kind,
             "recovery_file":self.recovery_file.as_ref().map(|path|path.to_string_lossy().into_owned())});
         if self.tracing {
-            value["save_trace"] = json!(self.trace);
+            self.trace.capture(&mut value, frame);
         }
         value
     }

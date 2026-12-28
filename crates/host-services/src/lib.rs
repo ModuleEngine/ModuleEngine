@@ -59,6 +59,27 @@ impl HostServiceContext<'_> {
     }
 }
 
+/// Additional opt-in history captured at the same instant as the live fields.
+/// Preserve the typed rows until a report actually asks to serialize them.
+#[derive(Clone, Default)]
+pub struct ServiceHistory {
+    #[cfg(feature = "persistence")]
+    saves: BTreeMap<String, persistence::SaveHistory>,
+}
+
+impl ServiceHistory {
+    pub fn include_in(&self, diagnostics: &mut Value) {
+        #[cfg(feature = "persistence")]
+        for (id, history) in &self.saves {
+            if let Some(status) = diagnostics.get_mut(id) {
+                history.include_in(status);
+            }
+        }
+        #[cfg(not(feature = "persistence"))]
+        let _ = diagnostics;
+    }
+}
+
 pub trait HostService: Send {
     /// Opaque, source-owned data offered only when constructing a new session.
     /// Services must not mutate the authored project or restore executor state.
@@ -104,6 +125,10 @@ pub trait HostService: Send {
     fn set_enabled(&mut self, enabled: bool);
     fn stop(&mut self);
     fn diagnostics(&self) -> Value;
+    /// Keep the existing diagnostics by default for all non-tracing services.
+    fn frame_diagnostics(&self, _id: &str, _history: &mut ServiceHistory) -> Value {
+        self.diagnostics()
+    }
 }
 
 type Factory = Arc<
@@ -758,6 +783,18 @@ impl HostServices {
     pub fn slot_diagnostics(&self, slot: &str) -> Option<Value> {
         let id = self.slots.get(slot)?;
         self.services.get(id).map(|service| service.diagnostics())
+    }
+
+    /// The worker publishes current fields continuously. Historical receipts
+    /// can be materialized later, without sampling a newer service state.
+    pub fn frame_diagnostics(&self) -> (Value, ServiceHistory) {
+        let mut history = ServiceHistory::default();
+        let fields = self
+            .services
+            .iter()
+            .map(|(id, service)| (id.clone(), service.frame_diagnostics(id, &mut history)))
+            .collect();
+        (Value::Object(fields), history)
     }
 
     pub fn diagnostics(&self) -> Value {
