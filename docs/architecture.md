@@ -5,6 +5,8 @@
 
 [English](architecture.md) | [Русский](ru/architecture.md) | [Documentation](README.md)
 
+The [approved 1.0 target](decisions.md#native-sdk-10) records the future external-game/SDK boundaries separately from the implemented architecture below. Delivery status and owner acceptance belong to the [single roadmap](product-roadmap.md#transition-10).
+
 The project stores its architecture, authored scenes, and source code in editable JSON. `ModuleRegistry` describes root world/render modules; `SystemRegistry` installs executable gameplay subsystems. Neutral snapshots and scene updates separate world storage from rendering. Owned commands and state separate Rust Custom from specific storage implementations and Vulkan.
 
 [Modularity today](modularity.md) describes the available installation and replacement routes.
