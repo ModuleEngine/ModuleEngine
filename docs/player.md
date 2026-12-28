@@ -55,6 +55,11 @@ latest desired revision visibly unsaved; Undo can therefore differ from an
 earlier in-flight snapshot. `Saved` requires confirmation of the current revision,
 not merely acceptance into the queue. Completion polling also runs while paused
 and with a minimized viewport. Write errors remain visible with an explicit retry.
+The failure notice has its own width, separate from the compact `Saved` badge.
+`Retry save` stays above scrollable error details. A failed file replacement
+leaves the previous save intact. The game receives `write_blocked` only when
+the slot owner requires recovery. A failed write can require an explicit retry
+while the profile is still valid.
 
 If the background writer unwinds, its current request fails with an unknown publication outcome and accepted dependants fail with `failed_dependency`. No successful receipt is fabricated. The terminated queue rejects new requests and retries; reopen the game to read and validate the actual save before continuing. Idle polling and close do not restart the writer. The slot is released only after the writer stops. This handles Rust unwinding in this writer, not process abort or power loss. Source reads grow their buffer for the actual bytes up to the existing 8 MiB limit, without trusting file metadata or skipping byte comparison.
 

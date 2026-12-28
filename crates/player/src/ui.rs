@@ -976,26 +976,8 @@ impl Player {
                     }
                     ui.label("Unconfirmed progress may be lost. An in-flight publication can still finish during exit.");
                 });
-        } else if background {
-            egui::Area::new(egui::Id::new("save publication status"))
-                .anchor(egui::Align2::LEFT_TOP, Vec2::splat(12.))
-                .show(ctx, |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.label(if pending {
-                            "Saving…"
-                        } else if unsaved || error.is_some() {
-                            "Progress not saved"
-                        } else {
-                            "Saved"
-                        });
-                        if let Some(error) = &error {
-                            ui.colored_label(egui::Color32::LIGHT_RED, error);
-                        }
-                        if unsaved && !pending && ui.button("Retry save").clicked() {
-                            self.pending_commands.push_back(WorkerCommand::RetrySaves);
-                        }
-                    });
-                });
+        } else if background && save_notice(ctx, pending, unsaved, error.as_deref()) {
+            self.pending_commands.push_back(WorkerCommand::RetrySaves);
         }
         if self.save_close.is_some() {
             self.dispatch(GameInput::default());
@@ -3258,6 +3240,48 @@ mod timing_tests {
 #[cfg(all(test, feature = "arpg"))]
 pub use module_engine_arpg::ui::{draw_hud, read_input, screen_point, telegraph_shape};
 
+fn save_notice(ctx: &egui::Context, pending: bool, unsaved: bool, error: Option<&str>) -> bool {
+    let detailed = error.is_some() || (unsaved && !pending);
+    // Area remembers its last size. A failed publication must never inherit
+    // the narrow width of the earlier Saved badge, even after a resize.
+    let (anchor, offset) = if detailed {
+        (egui::Align2::LEFT_BOTTOM, Vec2::new(12., -12.))
+    } else {
+        (egui::Align2::LEFT_TOP, Vec2::splat(12.))
+    };
+    egui::Area::new(egui::Id::new(("save publication status", detailed)))
+        .anchor(anchor, offset)
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            let frame = egui::Frame::popup(ui.style());
+            let width = ctx.content_rect().width() - 24. - frame.total_margin().sum().x;
+            frame
+                .show(ui, |ui| {
+                    if detailed {
+                        ui.set_width(width.clamp(0., 300.));
+                    }
+                    ui.label(if pending {
+                        "Saving…"
+                    } else if detailed {
+                        "Progress not saved"
+                    } else {
+                        "Saved"
+                    });
+                    let retry = unsaved && !pending && ui.button("Retry save").clicked();
+                    if let Some(error) = error {
+                        egui::ScrollArea::vertical()
+                            .max_height((ctx.content_rect().height() - 120.).clamp(40., 120.))
+                            .show(ui, |ui| {
+                                ui.colored_label(egui::Color32::LIGHT_RED, error);
+                            });
+                    }
+                    retry
+                })
+                .inner
+        })
+        .inner
+}
+
 // RetrySaves reaches all services. One full queue must not authorize retrying
 // a different slot that failed, even when that slot is now idle.
 fn can_retry_saves_on_close(diagnostics: &serde_json::Value) -> bool {
@@ -3279,6 +3303,47 @@ fn can_retry_saves_on_close(diagnostics: &serde_json::Value) -> bool {
 #[cfg(test)]
 mod save_close_tests {
     use super::*;
+
+    #[test]
+    fn retry_is_readable_after_a_compact_saved_badge_and_resize() {
+        let ctx = egui::Context::default();
+        let error = "Cannot publish persistence save: Access is denied (os error 5); previous save preserved";
+        for (width, failed) in [(1280., false), (1280., true), (300., true), (640., true)] {
+            let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 360.));
+            // Let the area finish its sizing pass and observe the settled frame.
+            for frame in 0..3 {
+                let output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        assert!(!save_notice(
+                            ui.ctx(),
+                            false,
+                            failed,
+                            failed.then_some(error)
+                        ));
+                    },
+                );
+                if frame == 2 {
+                    for text in if failed {
+                        &["Progress not saved", "Retry save"][..]
+                    } else {
+                        &["Saved"][..]
+                    } {
+                        let readable = output.shapes.iter().any(|shape| {
+                            matches!(&shape.shape, egui::Shape::Text(t)
+                                if t.galley.text() == *text && t.galley.rows.len() == 1
+                                && screen.contains_rect(t.visual_bounding_rect()))
+                        });
+                        assert!(readable, "{text} at {width} points");
+                    }
+                }
+                output.drop_without_applying_deltas();
+            }
+        }
+    }
 
     #[test]
     fn closing_retries_only_a_drained_capacity_refusal_and_no_failed_slot() {
