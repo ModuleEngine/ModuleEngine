@@ -60,6 +60,14 @@ Player.exe --headless-check <package-root> <evidence-folder>
 Player.exe --benchmark <evidence-folder> [--state-root <writable-profile-folder>]
 ```
 
+Gameplay saves are synchronous by default. Add `--async-saves` once for
+interactive play, either benchmark or the isolated G1 persistence check.
+The game still serializes each snapshot. The background writer confirms
+the current revision after publishing it to disk. For a preset replay,
+`MODULE_ENGINE_BENCHMARK_SAVE_TRACE=1` records save phases and
+`MODULE_ENGINE_BENCHMARK_MIN_TICK` adds a minimum tick to the frame targets.
+See [background saves and replay limits](../../docs/player.md#async-saves).
+
 Use `Player.exe --benchmark-preset <evidence-folder> [--state-root <writable-profile-folder>]` to measure preset headroom. It requires Vulkan Immediate, schedules new images as their inputs and GPU allow, and samples skeletal animation between real 60 Hz simulation steps. The previous `--benchmark` command retains scheduled presentation. Detailed profiling defaults to off for preset measurement. The report records the effective mode and the number of fresh window-present intervals exceeding 1000/144 and 1000/60 ms. These CPU-side present observations exclude physical scanout.
 
 Profiled Vulkan frames report Host extraction, renderer preparation, command recording and queue submission as separate CPU intervals. GPU graph timestamps include compute skinning when it runs. New-frame present intervals and game tick timings have separate boundaries.

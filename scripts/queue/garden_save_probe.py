@@ -59,23 +59,50 @@ def prepare(copy, receipt):
     texts[lib] += "\n// DISPOSABLE SAVE-COST DIAGNOSTIC; NOT A PRODUCT FEATURE.\npub mod garden_save_probe;\n"
     p = texts[persistence]
     p = replace(p, "#[derive(Debug, PartialEq, Eq)]\nenum SaveRevision", "#[derive(Clone, Debug, PartialEq, Eq)]\nenum SaveRevision")
-    write_signature = "        publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,\n    ) -> Result<(), String> {\n"
-    p = replace(p, write_signature + "        let _guard = publication_lock()\n            .lock()\n            .unwrap_or_else(std::sync::PoisonError::into_inner);",
-                write_signature + "        let _save_span = crate::garden_save_probe::Span::new(\"save_total\");\n        let ownership = crate::garden_save_probe::Span::new(\"ownership_validation\");\n        let _owned_path = crate::garden_save_probe::owned_path(&self.path);\n        drop(ownership);\n        let wait = crate::garden_save_probe::Span::new(\"publication_lock_wait\");\n        let _guard = publication_lock().lock().unwrap_or_else(std::sync::PoisonError::into_inner);\n        drop(wait);")
+    # Scope the lock anchor to write_with. Reset and open also take the slot lease.
+    write_anchor = "    fn write_with(\n"
+    end_anchor = "    fn latch("
+    if p.count(write_anchor) != 1 or p.count(end_anchor) != 1 or p.index(end_anchor) <= p.index(write_anchor):
+        raise ValueError("Missing or ambiguous synchronous write path")
+    begin, end = p.index(write_anchor), p.index(end_anchor)
+    method = p[begin:end]
+    trace = "        let mut trace = self.tracing.then(|| SaveTiming {"
+    method = replace(method, trace,
+                     '        let _save_span = crate::garden_save_probe::Span::new("save_total");\n'
+                     '        let ownership = crate::garden_save_probe::Span::new("ownership_validation");\n'
+                     '        let _owned_path = crate::garden_save_probe::owned_path(&self.path);\n'
+                     '        drop(ownership);\n' + trace)
+    lock = ("        let _guard = publication\n            .publication\n"
+            "            .lock()\n            .unwrap_or_else(std::sync::PoisonError::into_inner);")
+    method = replace(method, lock,
+                     '        let wait = crate::garden_save_probe::Span::new("publication_lock_wait");\n'
+                     + lock + "\n        drop(wait);")
+    publish = "publish_atomic_observed(&self.path, &bytes, &self.retired, publish, trace.as_mut())?"
+    method = replace(method, publish, "if crate::garden_save_probe::memory() { "
+                     "!self.retired.load(Ordering::Acquire) } else { " + publish + " }")
+    p = p[:begin] + method + p[end:]
     p = replace(p, "        let lease = acquire_slot(&path, &config)?;", "        let _diagnostic_path_guard = crate::garden_save_probe::owned_path(&path);\n        let lease = acquire_slot(&path, &config)?;")
     p = replace(p, "        let observed = match observe_save(&self.path) {", "        let observe = crate::garden_save_probe::Span::new(\"observe_save\");\n        let observed = match if crate::garden_save_probe::memory() { Ok(self.source.clone()) } else { observe_save(&self.path) } {")
     p = replace(p, "        if self.source != observed || matches!(self.source, SaveRevision::Unavailable) {", "        drop(observe);\n        if self.source != observed || matches!(self.source, SaveRevision::Unavailable) {")
     p = replace(p, "            let envelope = Envelope {", "            let prepare = crate::garden_save_probe::Span::new(\"envelope_prepare\");\n            let envelope = Envelope {")
     p = replace(p, "            let bytes = serde_json::to_vec_pretty(&envelope).map_err(|error| error.to_string())?;", "            drop(prepare);\n            let serialize = crate::garden_save_probe::Span::new(\"serialize\");\n            let bytes = serde_json::to_vec_pretty(&envelope).map_err(|error| error.to_string())?;\n            drop(serialize);\n            crate::garden_save_probe::bytes(&bytes);")
-    p = replace(p, "            if publish_atomic(&self.path, &bytes, &self.retired, publish)? {", "            if if crate::garden_save_probe::memory() { !self.retired.load(Ordering::Acquire) } else { publish_atomic(&self.path, &bytes, &self.retired, publish)? } {")
     p = replace(p, "            Ok(Some(bytes)) => {", "            Ok(Some(bytes)) => {\n                crate::garden_save_probe::published();")
     parent_anchor = '    let parent = path\n        .parent()\n        .ok_or("Persistence save has no parent directory")?;'
     p = replace(p, parent_anchor, '    let candidate_prepare = crate::garden_save_probe::Span::new("candidate_prepare");\n' + parent_anchor)
     p = replace(p, "    let (temporary, mut file) = candidate.ok_or(\"Persistence candidate names are occupied\")?;", "    let (temporary, mut file) = candidate.ok_or(\"Persistence candidate names are occupied\")?;\n    drop(candidate_prepare);")
-    p = replace(p, "        file.write_all(bytes)\n            .and_then(|_| file.sync_all())\n            .map_err(|error| format!(\"Cannot flush persistence candidate: {error}\"))?;\n        drop(file);", "        { let _s = crate::garden_save_probe::Span::new(\"write_all\");\n          file.write_all(bytes).map_err(|e| format!(\"Cannot flush persistence candidate: {e}\"))?; }\n        { let _s = crate::garden_save_probe::Span::new(\"sync_all\");\n          file.sync_all().map_err(|e| format!(\"Cannot flush persistence candidate: {e}\"))?; }\n        { let _s = crate::garden_save_probe::Span::new(\"close\"); drop(file); }")
-    p = replace(p, "        publish(&temporary, path).map_err(|error| {", "        let publication = crate::garden_save_probe::Span::new(\"rename\");\n        publish(&temporary, path).map_err(|error| {")
-    p = replace(p, "        Ok(true)\n    })();", "        drop(publication);\n        Ok(true)\n    })();")
-    p = replace(p, "    let _ = fs::remove_file(&temporary);\n    result", "    { let _cleanup = crate::garden_save_probe::Span::new(\"candidate_cleanup\");\n      let _ = fs::remove_file(&temporary); }\n    result")
+    # Retain the actual operation, its result, error checks and optional service trace.
+    # Anchor on a complete line so a nested drop(file) in reset cannot be matched.
+    for phase, statement in (
+            ("write_all", "let written = file.write_all(bytes);"),
+            ("sync_all", "let synced = file.sync_all();"),
+            ("close", "drop(file);"),
+            ("rename", "let published = publish(&temporary, path);")):
+        line = "\n        " + statement
+        p = replace(p, line, f'\n        let io_span = crate::garden_save_probe::Span::new("{phase}");'
+                    + line + "\n        drop(io_span);")
+    cleanup = "    let _ = fs::remove_file(&temporary);\n    result"
+    p = replace(p, cleanup, '    { let _cleanup = crate::garden_save_probe::Span::new("candidate_cleanup");\n'
+                '      let _ = fs::remove_file(&temporary); }\n    result')
     texts[persistence] = p.replace("crate::garden_save_probe::", probe + "::")
     w = replace(texts[worker], "    fn run(&mut self) {", f"    fn run(&mut self) {{\n        let _diagnostic_flush = {probe}::Flush;")
     w = replace(w, "                    let result = if let Some(replay) = &self.replay {", f"                    {probe}::context(before_tick + 1, std::iter::empty::<&str>());\n                    let diagnostic_step = {probe}::Span::new(\"worker_full_step\");\n                    let result = if let Some(replay) = &self.replay {{")

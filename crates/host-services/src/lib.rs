@@ -59,6 +59,27 @@ impl HostServiceContext<'_> {
     }
 }
 
+/// Additional opt-in history captured at the same instant as the live fields.
+/// Preserve the typed rows until a report actually asks to serialize them.
+#[derive(Clone, Default)]
+pub struct ServiceHistory {
+    #[cfg(feature = "persistence")]
+    saves: BTreeMap<String, persistence::SaveHistory>,
+}
+
+impl ServiceHistory {
+    pub fn include_in(&self, diagnostics: &mut Value) {
+        #[cfg(feature = "persistence")]
+        for (id, history) in &self.saves {
+            if let Some(status) = diagnostics.get_mut(id) {
+                history.include_in(status);
+            }
+        }
+        #[cfg(not(feature = "persistence"))]
+        let _ = diagnostics;
+    }
+}
+
 pub trait HostService: Send {
     /// Opaque, source-owned data offered only when constructing a new session.
     /// Services must not mutate the authored project or restore executor state.
@@ -69,12 +90,45 @@ pub trait HostService: Send {
     /// A service can record a failure in its diagnostics and retry on demand.
     fn prepare_for_play(&mut self) {}
     fn consume(&mut self, events: &[GameEvent]) -> Result<(), String>;
+    /// Explicit opt-in before effects. Preferences remain a separate owner.
+    fn enable_background_writes(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn set_persistence_tracing(&mut self, _enabled: bool) {}
+    fn background_writes_enabled(&self) -> bool {
+        false
+    }
+    /// Collect completions without waiting for disk IO.
+    fn poll(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn has_pending_effects(&self) -> bool {
+        false
+    }
+    fn has_unsaved_effects(&self) -> bool {
+        false
+    }
+    /// Explicit retry of the current unconfirmed state; never an idle effect.
+    fn retry_pending(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    /// Bounded receipt lookup. Missing receipts never imply successful IO.
+    fn effect_result(&self, _session: u64, _ticket: u64) -> Value {
+        serde_json::json!({"status":"unknown"})
+    }
+    fn acknowledge_effect(&mut self, _session: u64, _ticket: u64) -> bool {
+        false
+    }
     fn reset(&mut self) -> Result<(), String>;
     /// Disable external effects while retaining already loaded resources and
     /// logical diagnostics. Enabling never creates an omitted service.
     fn set_enabled(&mut self, enabled: bool);
     fn stop(&mut self);
     fn diagnostics(&self) -> Value;
+    /// Keep the existing diagnostics by default for all non-tracing services.
+    fn frame_diagnostics(&self, _id: &str, _history: &mut ServiceHistory) -> Value {
+        self.diagnostics()
+    }
 }
 
 type Factory = Arc<
@@ -644,6 +698,73 @@ impl HostServices {
             Err(errors.join("; "))
         }
     }
+    /// Select the mode before play. Never return a partially configured service set.
+    /// Dropping the set stops all its services, including any that already opted in.
+    pub fn with_background_writes(mut self) -> Result<Self, String> {
+        for (id, service) in &mut self.services {
+            service
+                .enable_background_writes()
+                .map_err(|error| format!("Host service '{id}': {error}"))?;
+        }
+        Ok(self)
+    }
+    pub fn set_persistence_tracing(&mut self, enabled: bool) {
+        for service in self.services.values_mut() {
+            service.set_persistence_tracing(enabled);
+        }
+    }
+    pub fn background_writes_enabled(&self) -> bool {
+        self.services
+            .values()
+            .any(|service| service.background_writes_enabled())
+    }
+    pub fn poll(&mut self) -> Result<(), String> {
+        let mut errors = Vec::new();
+        for (id, service) in &mut self.services {
+            if let Err(error) = service.poll() {
+                errors.push(format!("Host service '{id}': {error}"));
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
+    }
+    pub fn has_pending_effects(&self) -> bool {
+        self.services
+            .values()
+            .any(|service| service.has_pending_effects())
+    }
+    pub fn has_unsaved_effects(&self) -> bool {
+        self.services
+            .values()
+            .any(|service| service.has_unsaved_effects())
+    }
+    pub fn retry_pending(&mut self) -> Result<(), String> {
+        let mut errors = Vec::new();
+        for (id, service) in &mut self.services {
+            if let Err(error) = service.retry_pending() {
+                errors.push(format!("Host service '{id}': {error}"));
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
+    }
+    pub fn effect_result(&self, service: &str, session: u64, ticket: u64) -> Value {
+        self.services.get(service).map_or_else(
+            || serde_json::json!({"status":"unknown"}),
+            |service| service.effect_result(session, ticket),
+        )
+    }
+    pub fn acknowledge_effect(&mut self, service: &str, session: u64, ticket: u64) -> bool {
+        self.services
+            .get_mut(service)
+            .is_some_and(|service| service.acknowledge_effect(session, ticket))
+    }
     pub fn reset(&mut self) -> Result<(), String> {
         let mut errors = vec![];
         for (id, service) in &mut self.services {
@@ -668,6 +789,18 @@ impl HostServices {
         self.services.get(id).map(|service| service.diagnostics())
     }
 
+    /// The worker publishes current fields continuously. Historical receipts
+    /// can be materialized later, without sampling a newer service state.
+    pub fn frame_diagnostics(&self) -> (Value, ServiceHistory) {
+        let mut history = ServiceHistory::default();
+        let fields = self
+            .services
+            .iter()
+            .map(|(id, service)| (id.clone(), service.frame_diagnostics(id, &mut history)))
+            .collect();
+        (Value::Object(fields), history)
+    }
+
     pub fn diagnostics(&self) -> Value {
         Value::Object(
             self.services
@@ -690,6 +823,58 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     pub(super) struct SeedService;
+    #[test]
+    fn failed_background_setup_stops_the_whole_candidate_before_play() {
+        type Log = Arc<std::sync::Mutex<Vec<(&'static str, &'static str)>>>;
+        struct Probe {
+            id: &'static str,
+            log: Log,
+        }
+        impl HostService for Probe {
+            fn enable_background_writes(&mut self) -> Result<(), String> {
+                self.log.lock().unwrap().push((self.id, "select"));
+                if self.id == "second" {
+                    return Err("refused".into());
+                }
+                Ok(())
+            }
+            fn consume(&mut self, _: &[GameEvent]) -> Result<(), String> {
+                panic!("A rejected candidate cannot run")
+            }
+            fn reset(&mut self) -> Result<(), String> {
+                Ok(())
+            }
+            fn set_enabled(&mut self, _: bool) {}
+            fn stop(&mut self) {
+                self.log.lock().unwrap().push((self.id, "stop"));
+            }
+            fn diagnostics(&self) -> Value {
+                Value::Null
+            }
+        }
+        let log = Arc::new(std::sync::Mutex::new(vec![]));
+        let mut services = HostServices::default();
+        for id in ["first", "second", "third"] {
+            let probe = Probe {
+                id,
+                log: log.clone(),
+            };
+            services.services.insert(id.into(), Box::new(probe));
+        }
+        let result = services.with_background_writes();
+        assert_eq!(result.err().unwrap(), "Host service 'second': refused");
+        assert_eq!(
+            *log.lock().unwrap(),
+            [
+                ("first", "select"),
+                ("second", "select"),
+                ("first", "stop"),
+                ("second", "stop"),
+                ("third", "stop"),
+            ]
+        );
+    }
+
     struct EffectService {
         failing: bool,
         calls: Arc<AtomicUsize>,

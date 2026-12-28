@@ -2545,6 +2545,27 @@ impl VulkanRenderer {
         )
         .and_then(|frame| frame.ok_or(VulkanError::NoReadback))
     }
+    fn window_slot(&self, size: [usize; 2]) -> Option<usize> {
+        let idle = self.slots.iter().position(|slot| slot.pending.is_none())?;
+        if self.slots[idle]
+            .resources
+            .as_ref()
+            .is_some_and(|resources| resources.key.size == size)
+        {
+            return Some(idle);
+        }
+        // After a restart the old ticket may be cancelled while the GPU
+        // still owns its resources. Do not build a second cold working set
+        // just to overlap that retiring frame. A resize or a live producer
+        // keeps its normal admission policy. The next draw polls again.
+        let retiring = self.slots.iter().any(|slot| {
+            slot.pending.as_ref().is_some_and(|flight| {
+                flight.size == size && flight.cancelled.load(Ordering::Acquire)
+            })
+        });
+        (!retiring).then_some(idle)
+    }
+
     /// Render to one of four leased shared images, without host pixel transfer.
     /// Backpressure does no GPU work and leaves portable resource commands pending.
     #[allow(clippy::too_many_arguments)]
@@ -2620,7 +2641,7 @@ impl VulkanRenderer {
             // Waiting for the UI is a scheduling decision, independent of GPU capacity.
             return Ok(RenderSubmission::Busy);
         }
-        let Some(index) = self.slots.iter().position(|slot| slot.pending.is_none()) else {
+        let Some(index) = self.window_slot([width, height]) else {
             self.performance.gpu_busy_skips += 1;
             return Ok(RenderSubmission::Busy);
         };
@@ -6851,7 +6872,13 @@ mod tests {
         else {
             panic!("expected a cancellable Vulkan window flight");
         };
+        let other = (renderer.slots.len() > 1).then_some(1);
+        assert_eq!(renderer.window_slot([96, 64]), other);
         renderer.discard_presented(ticket).unwrap();
+        // No poll between cancellation and these checks: even a fast GPU
+        // cannot make an unobserved completion safe for reuse.
+        assert_eq!(renderer.window_slot([96, 64]), None);
+        assert_eq!(renderer.window_slot([128, 64]), other);
         let deadline = Instant::now() + Duration::from_secs(10);
         while renderer.slots.iter().any(|slot| slot.pending.is_some()) {
             assert!(renderer.poll_presented(ticket).unwrap().is_none());
@@ -6861,6 +6888,7 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(1));
         }
+        assert_eq!(renderer.window_slot([96, 64]), Some(0));
         let next = render(&mut renderer, 96);
         assert_ne!(
             next.as_any().downcast_ref::<WindowFrame>().unwrap().image(),
