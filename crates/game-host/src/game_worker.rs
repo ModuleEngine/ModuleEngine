@@ -2146,13 +2146,14 @@ mod tests {
         let arm = armed.clone();
         let (blocked, reached) = mpsc::channel();
         let (release, resume) = mpsc::channel();
+        let (ack, released) = mpsc::channel();
         let resume = Mutex::new(resume);
         let worker = GameWorker::spawn(
             host,
             Some(Arc::new(move || {
                 if arm.swap(false, Ordering::AcqRel) {
                     let _ = blocked.send(());
-                    let _ = resume.lock().unwrap().recv_timeout(TIMEOUT);
+                    let _ = ack.send(resume.lock().unwrap().recv_timeout(TIMEOUT));
                 }
             })),
         );
@@ -2173,6 +2174,10 @@ mod tests {
         });
         post(&worker, WorkerCommand::BeginSaveClose { request: 18 });
         release.send(()).unwrap();
+        released
+            .recv_timeout(TIMEOUT)
+            .unwrap()
+            .expect("owner barrier expired");
         let closed = wait(&client, |v| {
             v.receipt
                 .as_ref()

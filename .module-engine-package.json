@@ -213,7 +213,7 @@
     "crates/game-host/src/compat_tests.rs": "954d269f36abf7e1d941597285b7bc507c87e950fbb027ffb47a3eff17dba3da",
     "crates/game-host/src/game_host.rs": "0cffe603c80c867f07b167012106ccc8fd6cf1781cd2b3135724113cd999a2b6",
     "crates/game-host/src/game_wait.rs": "f0ae83d6821e1148fd316e1e0bf79e74f7bb1eee1dd80ac1667ab82028c6bed9",
-    "crates/game-host/src/game_worker.rs": "0c833772f728ec1d96d77b4c298d88b07028983ed3439830f0906f298b614cd0",
+    "crates/game-host/src/game_worker.rs": "66a94a1f280c34a9b43d456b35575fecdbbcb5310bba3134f63b9ae3ae30cc80",
     "crates/game-host/src/lib.rs": "cdf09e4ae91c95cb01e8d704279c279dd9b9396a2b3768824389abf552631c95",
     "crates/game-host/src/native_inspection.rs": "b25ad02ff7ec31ef5cecfe845ea29bbbf13eb473122a9347387358be2ed70a14",
     "crates/game-host/src/native_link.rs": "c22ed826aa0b9dc0a643466004dc5cbc4a783f242c2f2c72f742f7f9e5dd7c50",
