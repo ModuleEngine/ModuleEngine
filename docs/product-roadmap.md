@@ -73,7 +73,7 @@ The [1.0 architecture decision](decisions.md#native-sdk-10) defines the destinat
 
 ### Integration and open work · 28 December 2026
 
-Statuses below describe the accepted main snapshot `645d25b3`. Older measurements remain bound to their source/artifact snapshots, including pre-migration history. They are not transferred to rewritten commits merely by matching a PR number.
+Statuses below describe the accepted main snapshot `cd81478d`. Older measurements remain bound to their source/artifact snapshots, including pre-migration history. They are not transferred to rewritten commits merely by matching a PR number.
 
 | Work | State and evidence boundary |
 | --- | --- |
