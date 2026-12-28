@@ -63,7 +63,8 @@ def capture(src, dest, out, expected):
         path.mkdir()
         env[key] = str(path)
     env["TMP"] = env["TMPDIR"] = env["TEMP"]
-    env["PATH"] = str(Path(env["SystemRoot"]) / "System32")
+    # On Windows a plain copy loses os.environ's case-insensitive lookup.
+    env["PATH"] = str(Path(os.environ["SystemRoot"]) / "System32")
     png = out / (src.name + ".png")
     require(not png.exists(), "Capture already exists")
     env["EFRAME_SCREENSHOT_TO"] = str(png)
