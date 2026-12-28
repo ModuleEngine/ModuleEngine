@@ -95,9 +95,31 @@ class FixedSdkTests(unittest.TestCase):
             self.assertEqual(before, sdk.verify_consumer(root / "B/game"))
 
     def test_team_cannot_export_full_native_sdk(self):
-        with patch.object(sdk.subprocess, "check_output", return_value=b'{"profile":"team"}'):
+        with patch.object(sdk.subprocess, "check_output", side_effect=["a" * 40, b'{"profile":"team"}']):
             with self.assertRaisesRegex(ValueError, "Full source delivery"):
                 sdk.full_source(Path("unused"))
+
+    def test_template_reads_the_audited_revision_even_when_head_moves(self):
+        original, changed = "a" * 40, "b" * 40
+        path = "examples/external-counter/Cargo.toml"
+
+        def git(args, **kwargs):
+            if args[1] == "ls-tree":
+                return path + "\n"
+            if args[1] == "show":
+                return b"original" if args[2] == original + ":" + path else b"changed"
+            if args[1] == "rev-parse":
+                return changed
+            self.fail(f"Unexpected Git request: {args}")
+
+        with tempfile.TemporaryDirectory() as name:
+            source = Path(name)
+            out = source / "copy"
+            with patch.object(sdk, "full_source", return_value=original):
+                with patch.object(sdk.subprocess, "check_output", side_effect=git):
+                    sdk.export_template(source, out)
+            self.assertEqual((out / "Cargo.toml").read_bytes(), b"original")
+            self.assertEqual(sdk.read(out / "template-package.json")["source_commit"], original)
 
     def test_explicit_valid_sdk_repin_preserves_other_project(self):
         with tempfile.TemporaryDirectory() as name:

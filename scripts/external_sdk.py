@@ -62,28 +62,34 @@ def verify(sdk, expected=None):
 
 
 def full_source(source):
+    # Resolve the revision once. Another commit during export must not change
+    # the audited inventory, the selected blobs or the recorded provenance.
+    commit = subprocess.check_output(
+        ["git", "rev-parse", "--verify", "HEAD^{commit}"], cwd=source, text=True
+    ).strip()
     manifest = json.loads(subprocess.check_output(
-        ["git", "show", "HEAD:.module-engine-package.json"], cwd=source))
+        ["git", "show", commit + ":.module-engine-package.json"], cwd=source))
     if manifest.get("profile") != "full":
         raise ValueError("SDK export requires a committed Full source delivery; Team cannot export native sources")
     helper = Path(__file__).with_name("check_full_pins.py")
     spec = importlib.util.spec_from_file_location("full_sdk_pins", helper)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    report = module.audit(source)
+    report = module.audit(source, commit)
     if not report["passed"]:
         raise ValueError("Full source inventory failed: " + "; ".join(report["errors"]))
+    return commit
 
 
 def export(source, destination, package_revision="1"):
     source = source.resolve(strict=True)
-    full_source(source)
+    commit = full_source(source)
     destination = destination.absolute()
     if destination.exists():
         raise ValueError("SDK destination must not exist")
     # Use Git's reviewed bytes, never targets, user data, tools or arbitrary
     # ignored files. All package sources remain available for static composition.
-    tree = subprocess.check_output(["git", "ls-tree", "-rz", "HEAD"], cwd=source)
+    tree = subprocess.check_output(["git", "ls-tree", "-rz", commit], cwd=source)
     selected = []
     for record in tree.split(b"\0"):
         if not record:
@@ -98,7 +104,6 @@ def export(source, destination, package_revision="1"):
             if mode not in (b"100644", b"100755") or kind != b"blob":
                 raise ValueError(f"SDK source is not a regular file: {name}")
             selected.append((name, oid.decode()))
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
     destination.mkdir(parents=True)
     blobs = subprocess.run(["git", "cat-file", "--batch"], cwd=source,
                            input="".join(oid + "\n" for _, oid in selected).encode(),
@@ -124,11 +129,11 @@ def export(source, destination, package_revision="1"):
 
 def export_template(source, destination):
     source = source.resolve(strict=True)
-    full_source(source)
+    commit = full_source(source)
     destination = destination.absolute()
     if destination.exists():
         raise ValueError("Template destination must not exist")
-    names = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", "HEAD", "examples/external-counter"], cwd=source, text=True).splitlines()
+    names = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", commit, "examples/external-counter"], cwd=source, text=True).splitlines()
     if not names:
         raise ValueError("Committed consumer template is absent")
     destination.mkdir(parents=True)
@@ -136,11 +141,11 @@ def export_template(source, destination):
         relative(name)
         path = destination / Path(name).relative_to("examples/external-counter")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(subprocess.check_output(["git", "show", "HEAD:" + name], cwd=source))
+        path.write_bytes(subprocess.check_output(["git", "show", commit + ":" + name], cwd=source))
     write(destination / "template-package.json", {
         "schema_version": 1,
         "origin_profile": "full",
-        "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip(),
+        "source_commit": commit,
         "files": inventory(destination),
     })
     return digest(destination / "template-package.json")

@@ -19,11 +19,12 @@ python scripts/external_sdk.py create E:/my-counter/sdk E:/my-counter/game my.co
 python scripts/external_sdk.py verify E:/my-counter/game
 ```
 
-The destination must be new. Export requires a committed `full` delivery with
-valid source pins; a Team delivery cannot export the native SDK or template.
-Export reads regular Git blobs from `HEAD`, including
-the Cargo workspace, package sources, assets and examples; it does not copy build
-outputs, local author data or executable tools. `sdk-package.json` records the
+Use a new destination for each export. Only a committed `full` delivery with
+valid source pins can export the native SDK or template. Each command resolves
+`HEAD` once and reads the same commit throughout. Staged, unstaged and
+untracked changes are excluded. The SDK includes the Cargo workspace, package
+sources, assets and examples. It excludes build outputs, local author data
+and executable tools. `sdk-package.json` records the
 source commit, SDK identity and every delivered file hash. This first source SDK
 contains the stock source packages too; it is not the final game delivery. The
 external counter template is excluded from SDK files and delivered separately
