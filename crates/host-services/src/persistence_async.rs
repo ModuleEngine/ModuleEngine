@@ -599,15 +599,21 @@ impl BackgroundPersistence {
         self.latch(kind, error)
     }
     fn collect(&mut self) -> Result<(), String> {
-        let completions: Vec<_> = self
+        if !self.has_pending_effects() {
+            return Ok(());
+        }
+        // Receipts arrive in ticket order. Copy just the unseen suffix while
+        // holding the lock, then apply it oldest first on the owner.
+        let newest_first: Vec<_> = self
             .lock()
             .results
             .iter()
-            .filter(|result| result.ticket > self.observed_ticket)
+            .rev()
+            .take_while(|result| result.ticket > self.observed_ticket)
             .cloned()
             .collect();
         let mut new_error = None;
-        for result in completions {
+        for result in newest_first.into_iter().rev() {
             if self.tracing {
                 let mut mailbox = self.lock();
                 if let Some(trace) = mailbox.trace.ticket_mut(result.ticket) {
@@ -771,13 +777,10 @@ impl HostService for BackgroundPersistence {
         self.collect()
     }
     fn has_pending_effects(&self) -> bool {
-        let mailbox = self.lock();
-        mailbox.running.is_some()
-            || !mailbox.queue.is_empty()
-            || mailbox
-                .results
-                .back()
-                .is_some_and(|result| result.ticket > self.observed_ticket)
+        // Only this owner admits requests and collects their ordered results.
+        // Rejection never advances latest_ticket. A completed request remains
+        // pending until collect observes its receipt, including failures.
+        self.latest_ticket.unwrap_or(0) > self.observed_ticket
     }
     fn has_unsaved_effects(&self) -> bool {
         self.current_invalid || self.desired_revision != self.published_revision
@@ -860,12 +863,7 @@ impl HostService for BackgroundPersistence {
 impl BackgroundPersistence {
     fn capture_diagnostics(&self, frame: Option<(&str, &mut crate::ServiceHistory)>) -> Value {
         let mailbox = self.lock();
-        let pending = mailbox.running.is_some()
-            || !mailbox.queue.is_empty()
-            || mailbox
-                .results
-                .back()
-                .is_some_and(|result| result.ticket > self.observed_ticket);
+        let pending = self.has_pending_effects();
         // Copy a consistent set under the writer lock. JSON construction,
         // path conversion and trace expansion must not delay publication.
         let writes = mailbox.writes;
@@ -1211,6 +1209,35 @@ mod tests {
             .join(format!("ns-{}", hex(b"async-fixture")))
             .join(format!("slot-{}.json", hex(b"state")));
         serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap()["data"].clone()
+    }
+    #[test]
+    fn idle_owner_polls_without_acquiring_the_writer_mailbox() {
+        let _serial = serial();
+        let (root, mut service) = fixture("async-idle-poll");
+        service.consume(&[save(json!({"value":1}))]).unwrap();
+        drain(&mut service);
+        let shared = service.shared.clone();
+        let (sent, done) = mpsc::sync_channel(1);
+        let idle = std::thread::scope(|scope| {
+            let held = shared.mailbox.lock().unwrap();
+            scope.spawn(|| {
+                assert!(!service.has_pending_effects());
+                service.poll().unwrap();
+                service.consume(&[]).unwrap();
+                sent.send(()).unwrap();
+            });
+            let result = done.recv_timeout(std::time::Duration::from_secs(5));
+            drop(held);
+            result
+        });
+        idle.expect("an idle game step waited for the writer mailbox");
+        assert_eq!(service.observed_ticket, 1);
+        assert_eq!(
+            service.effect_result(service.session, 1)["status"],
+            "completed"
+        );
+        drop(service);
+        let _ = fs::remove_dir_all(root);
     }
     #[test]
     fn play_prepares_only_the_selected_writer_without_claiming_ownership() {

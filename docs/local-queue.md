@@ -190,9 +190,10 @@ machine and revision. Select only its verified waiting window once. The
 check stops on lost focus, unexpected input or insufficient coverage. It
 uses separate quiet profiles and never changes system volume. Its first
 pair must cover the same ticks and publish the same bytes. Keep this pilot
-separate. Ten rounds each contain five adjacent pairs to measure baseline
+separate. Each of 50 blocks uses five fresh processes to measure baseline
 variation, the mode change, tracing cost in each mode and the traced mode
-change. This gives ten pairs per comparison and 102 launches in total.
+change. This gives 50 pairs per comparison and 252 launches in total.
+Every scored launch contributes to two comparisons within its block.
 Reserve at least 24 GiB on E for this route in addition to the queue reserve.
 Check the [recorded order and required decisions](player.md#async-saves).
 Compare like actions by tick and examine the individual reports in the job's

@@ -146,16 +146,26 @@ cannot report its own process exit in that file.
 
 ### Interpreting the First Seed save comparison
 
-The `async-save-series` route uses `first-seed-balanced-v1`. One unscored
-pilot pair precedes ten rounds. Each round runs five adjacent pairs on fresh
-profiles with the same sealed Player. These compare synchronous saves with
-themselves, synchronous with background saves, tracing off with tracing on in
-each mode, and the two modes with tracing on. Each comparison occupies each
-position once in each direction. The recorded order covers all 102 launches.
-An incomplete or mislabelled sequence cannot supply a comparison.
+The `async-save-series` route uses `first-seed-blocks-v2`. After one unscored
+pilot pair, each of 50 blocks starts the same sealed Player five times on
+fresh profiles. A1 and A2 are two distinct synchronous runs. B uses background
+saves. AT and BT enable tracing in the respective modes. The fixed comparisons
+are A1/A2 for repeatability, A1/B for regular play, A2/AT and B/BT for the
+cost of tracing, and AT/BT for play with tracing. Each measured process supplies
+one value to each of two comparisons. The comparisons share observations.
+
+Each cycle of ten blocks puts every role in every position twice. Within
+a cycle, every role precedes each other role in five blocks and immediately
+precedes it in two. Compared launches can be up to four positions apart.
+This limits order bias within blocks. It cannot eliminate machine drift.
+The plan covers all 252 launches. The timeline records the parent's launch
+and exit observations, intervening gaps and per-run p95 for steps outside
+saves and intervals between new submissions. These observations support
+diagnosis only. The comparison uses every measured process at its original
+scale. Incomplete, overlapping, reordered or mislabelled runs invalidate it.
 
 The report separates game performance, repeatability and tracing costs. For
-each pair type, [Bench](bench.md) compares ten values per side for p50, p95 and
+each pair type, [Bench](bench.md) compares 50 values per side for p50, p95 and
 p99 of all steps, save steps, other steps and intervals between new frame
 submissions. It records the difference of medians and median paired difference
 in milliseconds. With eight saves per process, both upper save percentiles
