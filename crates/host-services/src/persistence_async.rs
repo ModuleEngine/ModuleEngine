@@ -151,6 +151,15 @@ impl Write for Snapshot {
                 "Persistence save exceeds 8388608 bytes",
             ));
         }
+        // Admission reserves the full bound. Grow the actual buffer only
+        // for bytes written, including a first write larger than one page.
+        let needed = self.bytes.len() + bytes.len();
+        if needed > self.bytes.capacity() {
+            let capacity = needed.max(8192).next_power_of_two().min(MAX_SAVE_BYTES);
+            self.bytes
+                .try_reserve_exact(capacity - self.bytes.len())
+                .map_err(|_| std::io::Error::other("Persistence snapshot allocation failed"))?;
+        }
         self.bytes.extend_from_slice(bytes);
         Ok(bytes.len())
     }
@@ -173,9 +182,7 @@ fn snapshot_observed(
                 .filter(|next| *next <= SNAPSHOT_MEMORY_LIMIT as u64)
         })
         .map_err(|_| "Persistence snapshot memory is busy (64 MiB pilot limit)".to_string())?;
-    let mut result = Snapshot {
-        bytes: Vec::with_capacity(MAX_SAVE_BYTES),
-    };
+    let mut result = Snapshot { bytes: Vec::new() };
     // Borrow data: no cloned live JSON tree crosses the worker boundary.
     #[derive(Serialize)]
     struct BorrowedEnvelope<'a> {
@@ -1580,6 +1587,30 @@ mod tests {
         drain(&mut blocked);
         assert!(!blocked.has_unsaved_effects());
     }
+    #[test]
+    fn snapshot_allocates_for_the_payload_but_reserves_the_full_admission_budget() {
+        let _serial = serial();
+        let config = super::super::tests::config("snapshot-growth");
+        let overhead = snapshot(&config, &json!("")).unwrap().bytes.len();
+        for size in [1024, 8192, 8193, MAX_SAVE_BYTES] {
+            let data = json!("x".repeat(size - overhead));
+            let saved = snapshot(&config, &data).unwrap();
+            assert_eq!(saved.bytes.len(), size);
+            assert_eq!(saved.bytes.capacity(), size.max(8192).next_power_of_two());
+            assert_eq!(
+                SNAPSHOT_MEMORY.load(Ordering::Acquire),
+                MAX_SAVE_BYTES as u64
+            );
+        }
+        let oversized = json!("x".repeat(MAX_SAVE_BYTES + 1 - overhead));
+        assert!(
+            snapshot(&config, &oversized)
+                .unwrap_err()
+                .contains("exceeds")
+        );
+        assert_eq!(SNAPSHOT_MEMORY.load(Ordering::Acquire), 0);
+    }
+
     #[test]
     fn aggregate_snapshot_admission_rejects_and_recovers_without_unbounded_buffers() {
         let _serial = serial();

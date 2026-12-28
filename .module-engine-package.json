@@ -257,7 +257,7 @@
     "crates/host-services/src/lib.rs": "43a86834dd388a78f195c5e7db55b4489d7d449edc2571c2025f3a991d090a4e",
     "crates/host-services/src/manifest.rs": "634e1d74afce83f275e9da2ef1370a3470fa2c2bf61fce61b564566391ee1313",
     "crates/host-services/src/persistence.rs": "eb9dfadc798c256bd827d5f81c0c3484cbd4da804541b8b84d1a4ac75ba0efb8",
-    "crates/host-services/src/persistence_async.rs": "74a38262c0e9d7c0df6fd0d1f81542fa7822abb67729bed4394f0d04957f7911",
+    "crates/host-services/src/persistence_async.rs": "f8e51720b7608f26164951e0b4a2076fdc5952a7b0e36c3e95f71c87b381189d",
     "crates/host-services/src/wav.rs": "5c3180d71317cce123e6a1bc62eab4c732de8a0e160157a2689a3e1225a3c7b8",
     "crates/host-services/tests/slot_ownership.rs": "93fc83b680f4e9620036618e1139659f0c46b634ab51821a120145f69a68e1e2",
     "crates/native-ui/Cargo.toml": "a347556f8677302874a68faf1f773b252a894bf622553eb007af788d146ffa25",
