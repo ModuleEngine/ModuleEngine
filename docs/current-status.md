@@ -10,7 +10,7 @@ The [product roadmap](product-roadmap.md#map) owns current priorities, status an
 
 The Release Player provides an uncapped preset benchmark with Immediate window presentation and real-time fixed-step simulation. See the [Player command and measurement boundaries](../crates/player/README.md).
 
-Player can opt into [background progress saves](player.md#async-saves). The default remains synchronous. The game prepares the snapshot and the slot owner publishes it in order. Only a confirmed current revision counts as saved. This pilot leaves project files and Player preferences unchanged. A terminated background writer reports an unknown publication outcome and requires reopening the game before further saves.
+Player can opt into [background progress saves](player.md#async-saves). The default remains synchronous. The game prepares the snapshot and the slot owner publishes it in order. Only a confirmed current revision counts as saved. A receipt can be released only after the slot owner has processed its outcome. This pilot leaves project files and Player preferences unchanged. A terminated background writer reports an unknown publication outcome and requires reopening the game before further saves.
 
 If any service rejects background mode, setup drops the entire candidate before play. The First Seed measurement separates the costs of tracing and repeatability from the two game comparisons, with the same required Bench decisions in each category.
 
