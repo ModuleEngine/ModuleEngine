@@ -14,6 +14,10 @@ Player can opt into [background progress saves](player.md#async-saves). The defa
 
 Editor and Player use the shared Vulkan shell. The root and detached windows present Scene and Game graph images on the same device. On CPU Vulkan, the interactive shell lets the UI submit a completed image before more work from its producer. The [Player contract](player.md) describes the wait limit, image lifetime and diagnostic checks. The [Windows startup benchmark](bench.md#editor-first-frame) compares the first visible Editor frame with a rebuilt reference. The [paired S1/S2 result](evidence/r26-player/README.md) records the effect of native window pacing against R0.6.
 
+The [external SDK consumer](external-sdk.md) uses an exported source SDK and an independent Cargo project. Player validates and executes the selected composition with the game’s own registrations. For [#207](https://github.com/ModuleEngine/ModuleEngine/pull/207), two Windows projects built `sample.counter` without changing the SDK. Headless replay, separate windows, incompatible schema rejection and independent updates were verified. The example renders the scene on the CPU and presents the window through Vulkan. The check covers this source SDK and game. A stable Rust ABI, Vulkan timing and the complete 1.0 delivery remain outside its scope.
+
+Packaged applications use the precompiled-only script provider. Editor Play and export retain the authoring provider. Existing Custom manifests are unchanged.
+
 Editor uses GameHost for all playable projects. Opening a project requires `game`. The root `project.json` contains a neutral scene. See [preview boundaries](architecture.md) for the remaining internal graphs.
 
 <a id="цели-и-границы"></a>

@@ -1046,6 +1046,7 @@ fn update(ctx: &mut ScriptContext) {
     let profile = temp.path().join("profile");
     let mut services = HostServiceRegistry::new();
     module_engine_host_services::install_persistence_at(&mut services, profile.clone()).unwrap();
+    assert!(!profile.exists(), "Registering a service must do no IO");
     let root = super::test_support::workspace_root();
     let mut script_runtimes = ScriptRuntimeRegistry::default();
     let mut manifest =
@@ -1092,15 +1093,24 @@ fn menu_choice(instance: &str, option: &str) -> GameInput {
         ..Default::default()
     }
 }
+fn preference_files(profile: &Path) -> Vec<PathBuf> {
+    let mut root = std::fs::read_dir(profile).unwrap();
+    let namespace = root.next().unwrap().unwrap();
+    assert!(namespace.file_type().unwrap().is_dir());
+    assert!(root.next().is_none(), "Unexpected profile entry");
+    std::fs::read_dir(namespace.path())
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            assert!(entry.file_type().unwrap().is_file());
+            entry.path()
+        })
+        .collect()
+}
+
 fn preference_save(profile: &Path) -> PathBuf {
-    let namespace = std::fs::read_dir(profile)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| path.is_dir())
-        .unwrap();
-    let files = std::fs::read_dir(namespace)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
+    let files = preference_files(profile)
+        .into_iter()
         .filter(|path| {
             path.extension()
                 .is_some_and(|extension| extension == "json")
@@ -1128,10 +1138,19 @@ fn compiled_settings_menu_scopes_instances_and_local_choice_overrides_rules_and_
             .as_deref(),
         Some("on")
     );
-    assert!(
-        !profile.exists(),
-        "No explicit choice means no preference save or directory"
-    );
+    // Opening the requested slot acquires the lease before loading. Running
+    // the default rule must not publish a preference or leave a staging file.
+    let diagnostics = host.player_preferences_diagnostics();
+    let storage = &diagnostics["persistence.json"];
+    assert_eq!(storage["slot"], "player-settings");
+    assert_eq!(storage["loaded"], false);
+    assert_eq!(storage["requests"], 0);
+    assert_eq!(storage["writes"], 0);
+    let files = preference_files(&profile);
+    assert_eq!(files.len(), 1, "Unexpected files before a choice");
+    let lease = &files[0];
+    assert_eq!(lease.extension().unwrap(), "lock");
+    assert_eq!(std::fs::metadata(lease).unwrap().len(), 0);
     host.step_budget(1. / 60., &menu_choice("menu-a", "off"), 1)
         .unwrap();
     let selected = host.player_settings_snapshot().unwrap();
@@ -1156,8 +1175,9 @@ fn compiled_settings_menu_scopes_instances_and_local_choice_overrides_rules_and_
     let menus = host.script_ui_snapshot().unwrap();
     assert_eq!(menus.len(), 2);
     assert_eq!(menus["menu-a"][0].id, menus["menu-b"][0].id);
-    let saved: Value =
-        serde_json::from_slice(&std::fs::read(preference_save(&profile)).unwrap()).unwrap();
+    let file = preference_save(&profile);
+    assert_eq!(&file.with_extension("json.lock"), lease);
+    let saved: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
     assert_eq!(saved["data"]["variants"]["edge-mode"], json!("off"));
     assert_eq!(
         host.player_preferences_diagnostics()["persistence.json"]["writes"],

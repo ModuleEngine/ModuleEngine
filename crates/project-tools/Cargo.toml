@@ -10,3 +10,6 @@ module-engine-core = { path = "../engine-core" }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

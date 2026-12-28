@@ -143,6 +143,26 @@
       ]
     ]
   },
+  "external-sdk-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 14400,
+    "artifacts": ["external-sdk/summary.json", "external-sdk/inventories.json"],
+    "steps": [["python", "-B", "scripts/queue/external_sdk.py", "{artifacts}/external-sdk"]]
+  },
+  "external-sdk-window": {
+    "group": "gpu",
+    "render": "window",
+    "interactive": true,
+    "timeout_seconds": 300,
+    "artifacts": [
+      "external-sdk-window/summary.json",
+      "external-sdk-window/A.png",
+      "external-sdk-window/B.png",
+      "external-sdk-window/A-data.png"
+    ],
+    "steps": [["python", "-B", "scripts/queue/external_sdk_window.py", "{artifacts}/external-sdk-window"]]
+  },
   "native-garden-focus": {
     "group": "gpu",
     "render": "window",

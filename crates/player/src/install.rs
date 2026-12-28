@@ -155,7 +155,9 @@ impl InstallContext<'_> {
     pub(crate) fn install_rust_custom(&mut self) -> Result<(), String> {
         match self {
             Self::Systems(registry) => module_engine_script::install_rust_system(registry),
-            Self::ScriptRuntimes(registry) => module_engine_script::install_rust_runtime(registry),
+            Self::ScriptRuntimes(registry) => {
+                module_engine_script::install_packaged_rust_runtime(registry)
+            }
             _ => Err("A Rust Custom installer needs the system or script runtime registry".into()),
         }
     }

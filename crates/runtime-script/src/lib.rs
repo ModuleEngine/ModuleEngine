@@ -36,7 +36,7 @@ mod runtime;
 mod sdk_cache;
 pub use runtime::{
     SCRIPT_RUNTIME_CONTRACT, ScriptInput, ScriptRuntime, ScriptRuntimeRegistry,
-    install_rust_runtime, install_rust_system,
+    install_packaged_rust_runtime, install_rust_runtime, install_rust_system,
 };
 #[doc(hidden)]
 pub mod verification {
