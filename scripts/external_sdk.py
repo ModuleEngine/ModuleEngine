@@ -8,9 +8,12 @@ import hashlib
 import io
 import importlib.util
 import json
+import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import subprocess
+import tempfile
 
 
 def digest(path):
@@ -151,13 +154,17 @@ def export_template(source, destination):
     return digest(destination / "template-package.json")
 
 
+def valid_project_id(value):
+    return isinstance(value, str) and bool(value) and value.strip() == value
+
+
 def create(sdk, project, project_id, template):
     sdk = sdk.resolve(strict=True)
     pin = verify(sdk)
     # Canonicalize both existing directories (including short Windows paths).
     # The final component must remain a new directory, never a followed link.
     project = project.parent.resolve(strict=True) / project.name
-    if project.exists() or project.is_symlink() or not project_id or project_id.strip() != project_id:
+    if project.exists() or project.is_symlink() or not valid_project_id(project_id):
         raise ValueError("Consumer needs a new directory and nonempty project ID")
     # The location is explicit and relocatable; no engine-workspace discovery.
     if sdk != project.parent / "sdk":
@@ -177,20 +184,54 @@ def create(sdk, project, project_id, template):
     return pin
 
 
+def consumer_pin(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Expected a regular consumer pin file")
+    previous = path.read_bytes()
+    pin = json.loads(previous.decode("utf-8"))
+    # None means "no expected SDK" only when inspecting a standalone SDK.
+    # A consumer may never opt out of its exact binding through JSON null.
+    if (not isinstance(pin, dict) or type(pin.get("schema_version")) is not int
+            or pin["schema_version"] != 1 or not valid_project_id(pin.get("project_id"))
+            or not isinstance(pin.get("sdk_sha256"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", pin["sdk_sha256"])):
+        raise ValueError("Invalid consumer pin schema, project ID or SDK digest")
+    return pin, previous
+
+
 def pin_project(project, reviewed_digest):
     project = project.resolve(strict=True)
-    pin = read(project / "sdk.lock.json")
+    path = project / "sdk.lock.json"
+    pin, previous = consumer_pin(path)
     if verify(project.parent / "sdk") != reviewed_digest:
         raise ValueError("Reviewed SDK digest differs from installed SDK")
+    if pin["sdk_sha256"] == reviewed_digest:
+        return reviewed_digest
+
+    # A serial project update must not truncate a working pin if writing or
+    # publishing fails. Stage in the same directory for an atomic replacement.
     pin["sdk_sha256"] = reviewed_digest
-    write(project / "sdk.lock.json", pin)
+    stage = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=project,
+                                        prefix=".sdk.lock-", suffix=".tmp", delete=False)
+    try:
+        with stage:
+            stage.write(json.dumps(pin, indent=2, sort_keys=True) + "\n")
+            stage.flush()
+            os.fsync(stage.fileno())
+        if consumer_pin(path)[1] != previous:
+            raise ValueError("Consumer pin changed during update")
+        if os.name == "posix":
+            os.chmod(stage.name, path.stat().st_mode & 0o777)
+        os.replace(stage.name, path)
+    except BaseException:
+        Path(stage.name).unlink(missing_ok=True)
+        raise
+    return reviewed_digest
 
 
 def verify_consumer(project):
     project = project.resolve(strict=True)
-    pin = read(project / "sdk.lock.json")
-    if pin.get("schema_version") != 1 or not pin.get("project_id"):
-        raise ValueError("Unknown consumer pin schema")
+    pin, _ = consumer_pin(project / "sdk.lock.json")
     return verify(project.parent / "sdk", pin["sdk_sha256"])
 
 

@@ -39,8 +39,17 @@ game. Replace a fixed SDK only as an explicit project upgrade, review the change
 SDK digest and dependency resolution, then explicitly run
 `python scripts/external_sdk.py pin E:/my-counter/game <reviewed-sdk-package-sha256>`
 to update this project's `sdk.lock.json`.
-Changing one project's pin does not update another project. Hashes detect changed
-bytes; they are not publisher signatures or a sandbox for untrusted code.
+Changing one project's pin leaves the other projects unchanged. Hashes detect
+changes to bytes. They cannot establish publisher identity or isolate native code.
+
+Keep the previous SDK available for rollback until the new build has passed.
+Both `verify` and `pin` require a regular lock file with schema version 1,
+a nonempty project ID and a 64-character lowercase hexadecimal digest. A missing
+or null digest is an error. The updater flushes a temporary file in the same
+directory and checks that the original bytes still match before replacing the
+lock. A failed write or replacement preserves the old pin. Update a project from
+one process at a time. This check cannot exclude a concurrent edit during the
+final replacement or guarantee recovery after power loss.
 
 ```text
 cd E:/my-counter/game

@@ -161,6 +161,66 @@ class FixedSdkTests(unittest.TestCase):
             self.assertEqual(sdk.verify_consumer(root / "A/game"), sdk.verify(root / "A/sdk"))
             self.assertEqual(before, sdk.verify_consumer(root / "B/game"))
 
+    def test_malformed_project_pin_never_uses_unpinned_sdk_verification(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.package(root / "sdk")
+            project = root / "game"
+            project.mkdir()
+            lock = project / "sdk.lock.json"
+            digest = sdk.verify(root / "sdk")
+            valid = {"schema_version": 1, "project_id": "demo", "sdk_sha256": digest}
+            for change in ({"sdk_sha256": None}, {"sdk_sha256": False}, {"sdk_sha256": ""},
+                           {"project_id": 1}, {"project_id": " "}, {"schema_version": True}):
+                with self.subTest(change=change):
+                    sdk.write(lock, {**valid, **change})
+                    before = lock.read_bytes()
+                    with self.assertRaisesRegex(ValueError, "consumer pin"):
+                        sdk.verify_consumer(project)
+                    with self.assertRaisesRegex(ValueError, "consumer pin"):
+                        sdk.pin_project(project, digest)
+                    self.assertEqual(lock.read_bytes(), before)
+
+    def test_repin_keeps_old_bytes_on_write_and_publication_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.package(root / "sdk")
+            project = root / "game"
+            project.mkdir()
+            lock = project / "sdk.lock.json"
+            old = {"schema_version": 1, "project_id": "demo", "sdk_sha256": "0" * 64,
+                   "future": {"Exact.Key": None}}
+            sdk.write(lock, old)
+            before = lock.read_bytes()
+            digest = sdk.verify(root / "sdk")
+            for operation in ("os.fsync", "os.replace"):
+                with self.subTest(operation=operation):
+                    with patch(operation, side_effect=OSError("injected storage error")):
+                        with self.assertRaisesRegex(OSError, "injected storage error"):
+                            sdk.pin_project(project, digest)
+                    self.assertEqual(lock.read_bytes(), before)
+                    self.assertEqual(list(project.iterdir()), [lock])
+            sdk.pin_project(project, digest)
+            self.assertEqual(sdk.read(lock), {**old, "sdk_sha256": digest})
+            self.assertEqual(sdk.verify_consumer(project), digest)
+
+    def test_repin_preserves_an_intervening_project_edit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.package(root / "sdk")
+            project = root / "game"
+            project.mkdir()
+            lock = project / "sdk.lock.json"
+            old = {"schema_version": 1, "project_id": "demo", "sdk_sha256": "0" * 64}
+            sdk.write(lock, old)
+            newer = {**old, "other": "kept"}
+            digest = sdk.verify(root / "sdk")
+            with patch("os.fsync", side_effect=lambda _: sdk.write(lock, newer)):
+                with self.assertRaisesRegex(ValueError, "pin changed"):
+                    sdk.pin_project(project, digest)
+            self.assertEqual(sdk.read(lock), newer)
+            self.assertEqual(list(project.iterdir()), [lock])
+
     def test_unsafe_inventory_paths_reject(self):
         for value in ("../outside", "C:/outside", "/absolute", "a//b", "a/./b", "a\\b", ""):
             with self.assertRaises(ValueError, msg=value):
