@@ -1015,6 +1015,9 @@ impl Editor {
 
     fn poll_candidates(&mut self) {
         self.scripts.poll(&self.document, &self.registry);
+        if let Err(error) = self.poll_graph_apply() {
+            self.reject_graph_apply(error);
+        }
         if let Err(error) = self.game_workbench.poll_preparation(&self.document) {
             self.game_preparation_error = Some((error.clone(), error.clone()));
             self.runtime_error = Some(error);
@@ -1153,6 +1156,7 @@ impl Editor {
     }
 
     fn advance_document_revision(&mut self) {
+        self.game_workbench.cancel_graph_apply();
         self.document_revision = self
             .document_revision
             .checked_add(1)
@@ -2356,6 +2360,65 @@ impl Editor {
             }
         }
     }
+    fn graph_policy(&self, candidate: &GraphDocument) -> Result<(), String> {
+        if self.playing || self.game_workbench.is_play_session() {
+            return Err("Stop Play before applying the graph draft".into());
+        }
+        if self.json_dirty || self.scene_gesture.is_some() || self.workflow.blocks_document_edits()
+        {
+            return Err("Finish the current project edit before applying the graph draft".into());
+        }
+        self.validate_candidate(candidate, self.can_author_engine())?;
+        if let Some(distribution) = &self.distribution
+            && candidate
+                .game
+                .as_ref()
+                .is_some_and(|game| !crate::game_host::script_ids(game, &self.registry).is_empty())
+        {
+            distribution.check_custom_consent()?;
+        }
+        Ok(())
+    }
+
+    fn start_graph_apply(&mut self, candidate: GraphDocument, root: &Path) -> Result<(), String> {
+        self.graph_policy(&candidate)?;
+        let kind = crate::game_host::selected_world_kind(&candidate, &self.registry)?;
+        self.game_workbench.begin_graph_apply(
+            &self.document,
+            self.document_revision,
+            candidate,
+            root,
+            kind,
+        )
+    }
+
+    fn poll_graph_apply(&mut self) -> Result<(), String> {
+        let Some(ready) = self
+            .game_workbench
+            .poll_graph_apply(&self.document, self.document_revision)?
+        else {
+            return Ok(());
+        };
+        let policy = self.graph_policy(&ready.document);
+        if policy.is_ok() {
+            self.flush_history();
+        }
+        if self
+            .game_workbench
+            .finish_graph_apply(&mut self.document, ready, policy)?
+        {
+            self.changed(false);
+            self.flush_history();
+        }
+        self.status = "Gameplay graph applied".into();
+        Ok(())
+    }
+
+    fn reject_graph_apply(&mut self, error: String) {
+        self.status = format!("Graph not applied. Previous graph preserved. {error}");
+        self.game_workbench.error = Some(self.status.clone());
+    }
+
     pub(super) fn game_systems_panel(&mut self, ui: &mut egui::Ui) {
         let (root, _) = self.configure_game_roots();
         if self
@@ -2363,6 +2426,10 @@ impl Editor {
             .systems_ui(ui, &mut self.document, &root, &self.registry)
         {
             self.changed(false);
+        } else if let Some(candidate) = self.game_workbench.take_graph_request()
+            && let Err(error) = self.start_graph_apply(*candidate, &root)
+        {
+            self.reject_graph_apply(error);
         }
     }
     pub(super) fn stop_game(&mut self) {
@@ -5933,6 +6000,81 @@ mod tests {
         ));
         assert!(editor.runtime_error.is_none(), "{:?}", editor.runtime_error);
     }
+    #[test]
+    fn deferred_graph_apply_rechecks_the_editor_and_commits_one_undo() {
+        module_engine_script::requires_offline_sdk!();
+        crate::requires_editor_vulkan!();
+        fn wait(editor: &mut Editor) -> Result<(), String> {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while editor.game_workbench.has_pending_preparation() {
+                editor.poll_graph_apply()?;
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "graph preparation stalled"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Ok(())
+        }
+        let root = crate::project::source_root();
+        let mut editor = Editor::new(native_test_document(), root.join("unused-graph-apply.json"));
+        editor.playing = false;
+        editor.authoring_intent = true;
+        let (assets, compile, kind) = editor.game_context().unwrap();
+        editor
+            .game_workbench
+            .ensure_preview(&editor.document, &assets, compile.as_deref(), kind)
+            .unwrap();
+        editor
+            .game_workbench
+            .preview_host
+            .as_mut()
+            .unwrap()
+            .camera
+            .yaw = 0.245;
+        editor.game_workbench.set_deferred_preparation(true);
+        let before = editor.document.clone();
+        let cursor = editor.history.cursor();
+        let mut candidate = before.clone();
+        let graph = &mut candidate.game.as_mut().unwrap().execution;
+        graph.stages[0].name.push_str(" approved");
+        editor
+            .game_workbench
+            .stage_execution_draft_for_test(&before, graph.clone());
+        editor
+            .start_graph_apply(candidate.clone(), &assets)
+            .unwrap();
+        assert_eq!(editor.document, before);
+        assert_eq!(editor.history.cursor(), cursor);
+        editor.json_dirty = true;
+        assert!(wait(&mut editor).unwrap_err().contains("project edit"));
+        assert_eq!(editor.document, before);
+        assert_eq!(editor.history.cursor(), cursor);
+        assert!(editor.game_workbench.has_graph_draft());
+        assert_eq!(
+            editor
+                .game_workbench
+                .preview_host
+                .as_ref()
+                .unwrap()
+                .camera
+                .yaw,
+            0.245
+        );
+        editor.json_dirty = false;
+        editor
+            .start_graph_apply(candidate.clone(), &assets)
+            .unwrap();
+        wait(&mut editor).unwrap();
+        assert_eq!(editor.document, candidate);
+        assert!(!editor.game_workbench.has_graph_draft());
+        assert_eq!(editor.history.cursor(), cursor + 1);
+        editor.undo();
+        assert_eq!(editor.document, before);
+        editor.redo();
+        assert_eq!(editor.document, candidate);
+    }
+
     #[test]
     fn graph_node_drag_preserves_game_and_scene_hosts() {
         module_engine_script::requires_offline_sdk!();

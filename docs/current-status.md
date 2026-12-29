@@ -91,6 +91,7 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 - **Inspector.** A rejected [scene component edit](component-schemas.md) retains the draft and leaves the document and history unchanged.
 - **Scene editing.** Redrawing Inspector with the same selection avoids copying other scenes. [Cancelling a transform](scene-files.md) restores the authored pose even when preview preparation fails.
 - **Editor JSON and history.** Duplicate object keys block File Apply and Save, raw component edits, node parameters and execution graph drafts. A rejected in-memory [Undo or Redo](history-assets.md) keeps the cursor and reports the reason.
+- **Gameplay Systems.** Interactive [graph Apply](editor-game.md) waits for the selected Scene to be prepared. A failed build or a late policy rejection preserves the current graph, preview and editable draft.
 - **[Checkpoints](history-assets.md).** The Saved versions panel lists readable checkpoints alongside errors for broken entries. Restore respects pending drafts. Files are synchronized before publication without replacement.
   Duplicate JSON keys invalidate the affected checkpoint. Restore, Merge and file jobs finish validation before acknowledging a revision.
 

@@ -1,6 +1,8 @@
 //! Authored scenes and staged execution graphs. Play never writes authored data.
 #[path = "game_timing_overlay.rs"]
 mod game_timing_overlay;
+#[path = "graph_apply.rs"]
+mod graph_apply;
 #[path = "hierarchy_ui.rs"]
 mod hierarchy_ui;
 #[path = "inspector_drafts.rs"]
@@ -362,6 +364,8 @@ pub struct GameWorkbench {
     systems: CanvasState,
     positions: BTreeMap<String, [f32; 2]>,
     positions_root: Option<PathBuf>,
+    graph_request: Option<Box<GraphDocument>>,
+    graph_apply: Option<Box<graph_apply::Pending>>,
     graph_draft: Option<ExecutionGraph>,
     graph_base: Option<ExecutionGraph>,
     graph_text: String,
@@ -465,6 +469,8 @@ impl GameWorkbench {
             },
             positions: BTreeMap::new(),
             positions_root: None,
+            graph_request: None,
+            graph_apply: None,
             graph_draft: None,
             graph_base: None,
             graph_text: String::new(),
@@ -600,6 +606,9 @@ impl GameWorkbench {
         DocumentCandidate::Shared(candidate)
     }
     pub fn set_deferred_preparation(&mut self, enabled: bool) {
+        if !enabled {
+            self.cancel_graph_apply();
+        }
         self.deferred_preparation = enabled;
     }
     /// Native Editor execution is asynchronous; headless/CLI callers opt in
@@ -898,6 +907,9 @@ impl GameWorkbench {
         .into_iter()
         .filter_map(|activity| activity.as_ref().map(BuildProgress::snapshot))
         .collect::<Vec<_>>();
+        if let Some(graph) = &self.graph_apply {
+            activities.push(graph.job.progress.snapshot());
+        }
         for host in [&self.host, &self.preview_host].into_iter().flatten() {
             if let Some(activity) = host.preparation_activity() {
                 activities.push(activity);
@@ -909,7 +921,8 @@ impl GameWorkbench {
         activities
     }
     pub fn has_pending_preparation(&self) -> bool {
-        self.game_preparation.is_some()
+        self.graph_apply.is_some()
+            || self.game_preparation.is_some()
             || self.preview_preparation.is_some()
             || self
                 .worker_requests
@@ -1180,12 +1193,9 @@ impl GameWorkbench {
         {
             return Err(error.clone());
         }
-        let slot = if preview {
-            &mut self.preview_preparation
-        } else {
-            &mut self.game_preparation
-        };
-        if slot.is_some() {
+        if (preview && self.preview_preparation.is_some())
+            || (!preview && self.game_preparation.is_some())
+        {
             return Ok(());
         }
         if let Some(host) = if preview {
@@ -1195,19 +1205,41 @@ impl GameWorkbench {
         } {
             host.cancel_preparation();
         }
-        let root = context.root.clone();
-        let compile = context.compile_root.clone();
-        let backend = context.backend_root.clone();
-        let candidate = document.clone();
-        let worker_document = candidate.clone();
         let progress = BuildProgress::new(if preview {
             "Preparing Scene"
         } else {
             "Preparing Game"
         });
+        let job = self.prepare_host_job(document.clone(), context, progress.clone());
+        if preview {
+            self.preview_preparation = Some(job);
+            self.preview_activity = Some(progress);
+            self.rejected_preview = None;
+            self.rejected_preview_dependencies = None;
+        } else {
+            self.game_preparation = Some(job);
+            self.game_activity = Some(progress);
+            self.rejected_game = None;
+            self.rejected_game_dependencies = None;
+            self.suspend_game_execution();
+        }
+        Ok(())
+    }
+
+    fn prepare_host_job(
+        &self,
+        candidate: GraphDocument,
+        context: PreparationContext,
+        progress: BuildProgress,
+    ) -> HostPreparation {
+        let kind = context.kind;
+        let root = context.root.clone();
+        let compile = context.compile_root.clone();
+        let backend = context.backend_root.clone();
+        let worker_document = candidate.clone();
         let worker_progress = progress.clone();
         let programs = self.programs.clone();
-        let dependencies = game_host::ShaderDependencyWatch::new(document, &context.backend_root);
+        let dependencies = game_host::ShaderDependencyWatch::new(&candidate, &context.backend_root);
         let presentation_target = self.gpu_bridge.as_ref().map(|bridge| bridge.target());
         let (receiver, job) = module_engine_script::spawn_job(move |cancelled| {
             crate::game_host::new_at_with_controls(
@@ -1229,25 +1261,14 @@ impl GameWorkbench {
                 Ok(host)
             })
         });
-        *slot = Some(HostPreparation {
+        HostPreparation {
             document: candidate,
             context,
             receiver,
-            progress: progress.clone(),
+            progress,
             dependencies,
             _job: Some(job),
-        });
-        if preview {
-            self.preview_activity = Some(progress);
-            self.rejected_preview = None;
-            self.rejected_preview_dependencies = None;
-        } else {
-            self.game_activity = Some(progress);
-            self.rejected_game = None;
-            self.rejected_game_dependencies = None;
-            self.suspend_game_execution();
         }
-        Ok(())
     }
     fn ensure_deferred(
         &mut self,
@@ -1459,6 +1480,7 @@ impl GameWorkbench {
         if self.compile_root.as_deref() != compile_root
             || self.backend_root.as_deref() != Some(backend_root)
         {
+            self.cancel_graph_apply();
             for slot in [&mut self.game_preparation, &mut self.preview_preparation] {
                 if let Some(job) = slot.take() {
                     job.progress
@@ -1485,7 +1507,9 @@ impl GameWorkbench {
     }
     /// Pending execution edits stay local until explicitly applied.
     pub fn has_graph_draft(&self) -> bool {
-        self.graph_text_dirty
+        self.graph_request.is_some()
+            || self.graph_apply.is_some()
+            || self.graph_text_dirty
             || self
                 .graph_draft
                 .as_ref()
@@ -1521,6 +1545,7 @@ impl GameWorkbench {
         });
     }
     pub fn discard_graph_draft(&mut self) {
+        self.cancel_graph_apply();
         self.graph_draft = None;
         self.graph_base = None;
         self.graph_text_dirty = false;
@@ -1542,6 +1567,7 @@ impl GameWorkbench {
         }
     }
     pub fn stop(&mut self) {
+        self.cancel_graph_apply();
         self.clear_worker();
         if let Some(job) = self.game_preparation.take() {
             job.progress.succeed("Preparation cancelled after Stop");
@@ -1944,6 +1970,7 @@ impl GameWorkbench {
         }
     }
     pub fn invalidate_preview_assets(&mut self) {
+        self.cancel_graph_apply();
         self.preview_document = None;
         if let Some(host) = &mut self.preview_host {
             host.invalidate_content();
@@ -3302,6 +3329,7 @@ impl GameWorkbench {
         };
         if self.graph_base.as_ref() != Some(&game.execution) {
             self.graph_draft = None;
+            self.cancel_graph_apply();
             self.graph_text_dirty = false;
             self.params_id = None;
         }
@@ -3337,11 +3365,12 @@ impl GameWorkbench {
         let update_source = sole_update_source(game, modules, &document.custom_sources);
         let mut apply = false;
         let mut discard = false;
+        let mut params_changed = false;
         ui.horizontal_wrapped(|ui| {
             ui.strong("Executable systems / staged graph");
             apply = ui
                 .add_enabled(
-                    !self.play_session && !self.graph_text_dirty,
+                    !self.play_session && !self.graph_text_dirty && self.graph_apply.is_none(),
                     egui::Button::new("Apply graph draft"),
                 )
                 .clicked();
@@ -3444,7 +3473,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                 }
                 ui.horizontal(|ui| {
                     ui.label(&node.id);
-                    ui.text_edit_singleline(&mut self.params);
+                    params_changed |= ui.text_edit_singleline(&mut self.params).changed();
                     if ui.button("Update draft params").clicked() {
                         match module_engine_project::parse_authored_json(&self.params) {
                             Ok(v) => node.params = v,
@@ -3650,6 +3679,9 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
         if draft != before && !self.graph_text_dirty {
             self.graph_text = serde_json::to_string_pretty(&draft).unwrap_or_default();
         }
+        if params_changed || draft != before || self.graph_text_dirty {
+            self.cancel_graph_apply();
+        }
         self.graph_draft = Some(draft.clone());
         if discard {
             self.discard_graph_draft();
@@ -3681,19 +3713,10 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
             return false;
         }
         if self.deferred_preparation {
-            let changed = candidate.game != document.game;
-            document.game = candidate.game;
-            self.graph_draft = None;
-            self.graph_text_dirty = false;
-            self.error = None;
-            // The accepted document is the requested configuration. Its old
-            // executable hosts remain live until ensure's worker accepts it.
-            let compile = self.compile_root.clone();
-            if let Err(error) = self.ensure_deferred(document, root, compile.as_deref(), kind, true)
-            {
-                self.error = Some(error);
-            }
-            return changed;
+            // The document owner checks policy and starts the request in this
+            // frame. Neither a queued job nor a valid draft is an acceptance.
+            self.graph_request = Some(Box::new(candidate));
+            return false;
         }
         let compile = self.compile_root.clone();
         let backend = match self
@@ -5903,6 +5926,65 @@ pub fn update(ctx: &mut ScriptContext) {
         });
         (send, progress)
     }
+    fn staged_graph_job(
+        workbench: &mut GameWorkbench,
+        source: &GraphDocument,
+        context: PreparationContext,
+    ) -> (mpsc::Sender<Result<GameHost, String>>, BuildProgress) {
+        let mut candidate = source.clone();
+        let draft = &mut candidate.game.as_mut().unwrap().execution;
+        draft.stages[0].name.push_str(" draft");
+        workbench.stage_execution_draft_for_test(source, draft.clone());
+        let (send, progress) = fake_host_job(workbench, &candidate, context);
+        let job = workbench.game_preparation.take().unwrap();
+        workbench.game_activity = None;
+        workbench.hold_graph_job(source, 9, job);
+        (send, progress)
+    }
+
+    #[test]
+    fn rejected_graph_host_keeps_the_draft_and_the_accepted_executors() {
+        let (mut workbench, document, _, context) = preparation_fixture();
+        workbench.preview_document = Some(document.clone());
+        workbench.game_document = Some(document.clone());
+        let (send, progress) = staged_graph_job(&mut workbench, &document, context);
+        let draft = workbench.graph_draft.clone();
+        let text = workbench.graph_text.clone();
+        assert!(workbench.has_pending_preparation());
+        assert!(workbench.poll_graph_apply(&document, 9).unwrap().is_none());
+        assert!(send.send(Err("executor refused the graph".into())).is_ok());
+        assert!(
+            matches!(workbench.poll_graph_apply(&document, 9), Err(error) if error.contains("executor refused"))
+        );
+        assert_eq!(
+            progress.snapshot().state,
+            crate::activity::ActivityState::Failed
+        );
+        assert_eq!(workbench.preview_document.as_ref(), Some(&document));
+        assert_eq!(workbench.game_document.as_ref(), Some(&document));
+        assert_eq!(workbench.graph_draft, draft);
+        assert_eq!(workbench.graph_text, text);
+        assert!(workbench.has_graph_draft());
+        assert!(!workbench.has_pending_preparation());
+    }
+
+    #[test]
+    fn discarded_or_superseded_graph_has_no_late_effect() {
+        let (mut workbench, source, _, context) = preparation_fixture();
+        let (send, _) = staged_graph_job(&mut workbench, &source, context.clone());
+        assert!(workbench.poll_graph_apply(&source, 10).is_err());
+        assert!(workbench.has_graph_draft());
+        let _ = send.send(Err("late error".into()));
+        assert!(workbench.poll_graph_apply(&source, 10).unwrap().is_none());
+        let (send, _) = staged_graph_job(&mut workbench, &source, context);
+        workbench.discard_graph_draft();
+        let _ = send.send(Err("discarded error".into()));
+        assert!(workbench.poll_graph_apply(&source, 9).unwrap().is_none());
+        assert!(!workbench.has_pending_preparation());
+        assert!(!workbench.has_graph_draft());
+        assert!(workbench.error.is_none());
+    }
+
     #[test]
     fn preparation_poll_uses_the_same_active_kind_as_the_authored_request() {
         for kind in [WorldKind::Objects, WorldKind::Ecs] {
