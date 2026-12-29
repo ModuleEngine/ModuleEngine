@@ -161,6 +161,28 @@ pub fn install_persistence_at(
     registry: &mut HostServiceRegistry,
     state_root: PathBuf,
 ) -> Result<(), String> {
+    install_at(registry, state_root, false)
+}
+
+impl HostServiceRegistry {
+    /// Opt in to gameplay saves in an existing, dedicated application profile.
+    /// The factory checks the profile against the asset root before opening it.
+    pub fn headless_saves_at(state_root: PathBuf) -> Result<Self, String> {
+        if !state_root.is_absolute() {
+            return Err("Headless saves require an absolute profile path".into());
+        }
+        let mut registry = Self::new();
+        install_at(&mut registry, state_root, true)?;
+        registry.headless_gameplay = Some(PERSISTENCE_SERVICE_MANIFEST.id);
+        Ok(registry)
+    }
+}
+
+fn install_at(
+    registry: &mut HostServiceRegistry,
+    state_root: PathBuf,
+    isolated: bool,
+) -> Result<(), String> {
     registry.register_manifest(
         PERSISTENCE_SERVICE_MANIFEST,
         crate::persistence_capability_metadata(),
@@ -171,10 +193,59 @@ pub fn install_persistence_at(
         move |request, context| {
             let config: PersistenceConfig = serde_json::from_value(request.config.clone())
                 .map_err(|error| format!("Invalid persistence configuration: {error}"))?;
-            let service = PersistenceService::new(&state_root, config, context.retired.clone())?;
+            let profile;
+            let root = if isolated {
+                profile = isolated_profile(&state_root, context.asset_root)?;
+                &profile
+            } else {
+                &state_root
+            };
+            let service =
+                PersistenceService::open(root, config, context.retired.clone(), isolated)?;
             Ok(Box::new(background::PersistenceOwner::new(service)) as Box<dyn HostService>)
         },
     )
+}
+
+fn isolated_profile(profile: &Path, assets: &Path) -> Result<PathBuf, String> {
+    let profile = profile
+        .canonicalize()
+        .map_err(|e| format!("Resolve headless profile: {e}"))?;
+    let assets = assets
+        .canonicalize()
+        .map_err(|e| format!("Resolve asset root: {e}"))?;
+    #[cfg(windows)]
+    let key = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+    #[cfg(not(windows))]
+    let key = |path: &Path| path.to_owned();
+    let (p, a) = (key(&profile), key(&assets));
+    if !profile.is_dir() || p.starts_with(&a) || a.starts_with(&p) {
+        return Err(
+            "Headless saves require a profile directory disjoint from the asset root".into(),
+        );
+    }
+    Ok(profile)
+}
+
+// Check existing components under the canonical application-owned root before
+// acquiring the slot. As with publication, the app must own the directory.
+fn check_profile_entry(path: &Path, directory: bool) -> Result<(), String> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("Inspect headless profile entry: {e}")),
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err("Headless profile entry cannot be a reparse point".into());
+        }
+    }
+    if (directory && !meta.is_dir()) || (!directory && !meta.is_file()) {
+        return Err("Headless profile entry has an unexpected type or is a link".into());
+    }
+    Ok(())
 }
 
 struct PersistenceService {
@@ -199,15 +270,27 @@ struct PersistenceService {
     reset_requests: u64,
     resets: u64,
     write_blocked: bool,
+    // An opening error alone is not an attempted write. Once an effect is
+    // admitted, only confirmation of the current data or reset clears it.
+    unconfirmed_effect: bool,
     last_error: Option<String>,
     error_kind: Option<&'static str>,
     recovery_file: Option<PathBuf>,
 }
 impl PersistenceService {
+    #[cfg(test)]
     fn new(
         root: &Path,
         config: PersistenceConfig,
         retired: Arc<AtomicBool>,
+    ) -> Result<Self, String> {
+        Self::open(root, config, retired, false)
+    }
+    fn open(
+        root: &Path,
+        config: PersistenceConfig,
+        retired: Arc<AtomicBool>,
+        isolated: bool,
     ) -> Result<Self, String> {
         for (label, value, max) in [
             ("namespace", config.namespace.as_str(), 96),
@@ -240,6 +323,11 @@ impl PersistenceService {
         let path = root
             .join(format!("ns-{}", hex(config.namespace.as_bytes())))
             .join(format!("slot-{}.json", hex(config.slot.as_bytes())));
+        if isolated {
+            check_profile_entry(path.parent().expect("namespace directory"), true)?;
+            check_profile_entry(&path, false)?;
+            check_profile_entry(&path.with_extension("json.lock"), false)?;
+        }
         let lease = acquire_slot(&path, &config)?;
         let path = lease.path.clone();
         let publication = lease.clone();
@@ -285,6 +373,7 @@ impl PersistenceService {
             reset_requests: 0,
             resets: 0,
             write_blocked,
+            unconfirmed_effect: false,
             last_error,
             error_kind,
             recovery_file: None,
@@ -298,6 +387,7 @@ impl PersistenceService {
         data: &Value,
         publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
     ) -> Result<(), String> {
+        self.unconfirmed_effect = true;
         let mut trace = self.tracing.then(|| SaveTiming {
             mode: "sync",
             attempt: 1,
@@ -315,7 +405,7 @@ impl PersistenceService {
             trace.publication_lock_ms = elapsed_ms(started);
         }
         if !self.background_access && publication.background_owner.load(Ordering::Acquire) {
-            return Err("Persistence slot has an active background writer; close it before transferring ownership".into());
+            return Err(self.latch("owner", "Persistence slot has an active background writer; close it before transferring ownership".into()));
         }
         if self.retired.load(Ordering::Acquire) {
             return Ok(());
@@ -417,6 +507,7 @@ impl PersistenceService {
         error
     }
     fn clear_error(&mut self) {
+        self.unconfirmed_effect = false;
         self.last_error = None;
         self.error_kind = None;
     }
@@ -433,13 +524,14 @@ impl PersistenceService {
         &mut self,
         quarantine: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
     ) -> Result<(), String> {
+        self.unconfirmed_effect = true;
         let publication = self._lease.clone();
         let _guard = publication
             .publication
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !self.background_access && publication.background_owner.load(Ordering::Acquire) {
-            return Err("Persistence slot has an active background writer; close it before transferring ownership".into());
+            return Err(self.latch("owner", "Persistence slot has an active background writer; close it before transferring ownership".into()));
         }
         if self.retired.load(Ordering::Acquire) {
             return Ok(());
@@ -492,6 +584,7 @@ impl HostService for PersistenceService {
                 }
                 if event.payload.get("confirm").and_then(Value::as_bool) != Some(true) {
                     self.write_blocked = true;
+                    self.unconfirmed_effect = true;
                     return Err(self.latch("reset", "Persistence reset requires an explicit confirm=true payload; previous save preserved".into()));
                 }
                 self.reset_save_with(|from, to| fs::rename(from, to))?;
@@ -505,11 +598,13 @@ impl HostService for PersistenceService {
                 continue;
             }
             if self.write_blocked {
+                self.unconfirmed_effect = true;
                 return Err(self.last_error.clone().unwrap_or_else(|| {
                     "Persistence writes are blocked until a confirmed reset".into()
                 }));
             }
             let Some(data) = event.payload.get(&self.config.payload_field) else {
+                self.unconfirmed_effect = true;
                 return Err(self.latch(
                     "write",
                     format!(
@@ -519,6 +614,15 @@ impl HostService for PersistenceService {
                 ));
             };
             self.write(data)?;
+        }
+        Ok(())
+    }
+    fn has_unsaved_effects(&self) -> bool {
+        self.unconfirmed_effect
+    }
+    fn retry_pending(&mut self) -> Result<(), String> {
+        if self.unconfirmed_effect {
+            return Err("Synchronous persistence retains no pending snapshot. Resolve the error and submit the current state again".into());
         }
         Ok(())
     }
@@ -548,7 +652,8 @@ impl PersistenceService {
         let mut value = json!({"enabled":self.enabled,"namespace":self.config.namespace,"slot":self.config.slot,
             "data_key":self.config.data_key,"version":self.config.version,"loaded":self.data.is_some(),
             "requests":self.requests,"writes":self.writes,"reset_requests":self.reset_requests,"resets":self.resets,
-            "write_blocked":self.write_blocked,"last_error":self.last_error,"error_kind":self.error_kind,
+            "write_blocked":self.write_blocked,"unsaved":self.unconfirmed_effect,
+            "last_error":self.last_error,"error_kind":self.error_kind,
             "recovery_file":self.recovery_file.as_ref().map(|path|path.to_string_lossy().into_owned())});
         if self.tracing {
             self.trace.capture(&mut value, frame);
@@ -993,6 +1098,10 @@ mod tests {
                 .unwrap();
         assert!(recover.initial_module_data().is_empty());
         assert_eq!(recover.diagnostics()["error_kind"], json!("invalid_save"));
+        assert!(
+            !recover.has_unsaved_effects(),
+            "Opening an invalid save is not a write"
+        );
         let error = recover.diagnostics()["last_error"].clone();
         recover.consume(&[]).unwrap();
         recover.reset().unwrap();
@@ -1143,6 +1252,7 @@ mod tests {
         assert!(error.contains("previous save preserved"));
         assert!(saved.write_blocked);
         assert_eq!(saved.diagnostics()["error_kind"], json!("reset"));
+        assert!(saved.has_unsaved_effects());
         assert_eq!(fs::read(&saved.path).unwrap(), bytes);
         assert_eq!(publication_entries(saved.path.parent().unwrap()), 1);
         saved.consume(&[]).unwrap();
@@ -1154,6 +1264,7 @@ mod tests {
             .reset_save_with(|from, to| fs::rename(from, to))
             .unwrap();
         assert!(!saved.write_blocked && saved.last_error.is_none());
+        assert!(!saved.has_unsaved_effects());
         assert_eq!(
             fs::read(saved.recovery_file.as_ref().unwrap()).unwrap(),
             bytes
@@ -1177,12 +1288,15 @@ mod tests {
             })
             .unwrap_err();
         assert_eq!(saved.diagnostics()["error_kind"], json!("write"));
+        assert!(saved.has_unsaved_effects());
         assert!(!saved.write_blocked);
         assert_eq!(fs::read(&saved.path).unwrap(), bytes);
         saved.consume(&[]).unwrap();
         saved.reset().unwrap();
         assert_eq!(saved.last_error.as_deref(), Some(error.as_str()));
+        assert!(saved.has_unsaved_effects());
         saved.write(&json!({"new":2})).unwrap();
+        assert!(!saved.has_unsaved_effects());
         assert!(saved.last_error.is_none() && saved.error_kind.is_none());
         assert_eq!(
             service(&root, "profile").initial_module_data()["fixture.resume/1"],
@@ -1261,6 +1375,39 @@ mod tests {
             assert!(absolute.starts_with(&fixtures) && absolute != fixtures);
             fs::remove_dir_all(absolute).unwrap();
         }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn headless_saves_reject_redirected_profile_entries_before_opening() {
+        use std::os::unix::fs::symlink;
+        let profile = root("headless-redirect");
+        let other = root("headless-assets");
+        fs::create_dir_all(&profile).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        let namespace = profile.join(format!("ns-{}", hex(b"fixture")));
+        let open = || {
+            PersistenceService::open(
+                &profile,
+                config("fixture"),
+                Arc::new(AtomicBool::new(false)),
+                true,
+            )
+        };
+        symlink(&other, &namespace).unwrap();
+        assert!(open().is_err());
+        assert!(fs::read_dir(&other).unwrap().next().is_none());
+        fs::remove_file(&namespace).unwrap();
+        fs::create_dir(&namespace).unwrap();
+        let slot = namespace.join(format!("slot-{}.json", hex(default_slot().as_bytes())));
+        for target in [slot.clone(), slot.with_extension("json.lock")] {
+            symlink(other.join("absent"), &target).unwrap();
+            assert!(open().is_err());
+            assert!(fs::read_dir(&other).unwrap().next().is_none());
+            fs::remove_file(target).unwrap();
+        }
+        drop(open().unwrap());
+        cleanup(&profile);
+        cleanup(&other);
     }
     #[test]
     fn round_trip_preserves_opaque_undo_null_and_namespace_isolation() {
@@ -1345,6 +1492,7 @@ mod tests {
             .consume(&[GameEvent::new("fixture.save", json!({"data":8}))])
             .unwrap();
         saved.stop();
+        assert!(!saved.has_unsaved_effects());
         assert_eq!(fs::read(&saved.path).unwrap(), bytes);
         assert!(saved.path.starts_with(root.canonicalize().unwrap()));
         drop(saved);

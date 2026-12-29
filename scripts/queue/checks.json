@@ -1,4 +1,76 @@
 {
+  "headless-save-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-host-services",
+        "--features",
+        "persistence",
+        "--lib",
+        "--",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-host",
+        "--lib",
+        "--",
+        "headless",
+        "real_registered_persistence",
+        "save_close_",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-player",
+        "--no-default-features",
+        "--lib",
+        "--",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-player",
+        "--no-default-features",
+        "--features",
+        "g1,persistence",
+        "--lib",
+        "--",
+        "--test-threads=1"
+      ]
+    ]
+  },
   "async-save-series": {
     "group": "gpu",
     "render": "window",

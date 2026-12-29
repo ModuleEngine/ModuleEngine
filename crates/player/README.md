@@ -76,8 +76,13 @@ Interactive play and native benchmark accept the optional `--state-root` once
 with an explicit writable profile location. Without it, requested persistence
 uses the application's per-user data location; there is no fallback to writing
 beside the package or into its assets. This selects external state, not another
-package root, compiler root or authored document. Package verification and
-headless checks reject `--state-root` and do not use it to alter verification.
+package root, compiler root or authored document. The verification commands
+`--verify-package` and `--headless-check` reject `--state-root`.
+
+For [gameplay saves without a renderer](../../docs/player.md#headless-saves),
+use `package::build_headless_save_host` with an explicit isolated profile.
+The G1 diagnostic `--persistence-check` requires a marked test profile and
+exercises this separate path. Neither audio nor player preferences start.
 
 Automatic lookup tries `LOCALAPPDATA`, `XDG_DATA_HOME`, then `HOME`; empty or
 nonabsolute values are skipped. The first two use `ModuleEngine/profiles`,

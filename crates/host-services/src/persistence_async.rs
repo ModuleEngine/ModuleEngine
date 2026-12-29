@@ -1622,6 +1622,8 @@ mod tests {
                 .unwrap_err()
                 .contains("active background writer")
         );
+        assert!(synchronous.has_unsaved_effects());
+        assert_eq!(synchronous.diagnostics()["error_kind"], "owner");
         assert!(
             candidate
                 .consume(&[save(json!({"overwrite":3}))])

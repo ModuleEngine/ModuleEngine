@@ -57,6 +57,24 @@ pub struct HostOptions {
     pub services_enabled: bool,
 }
 
+impl HostOptions {
+    fn build_gameplay_services(
+        &self,
+        requests: &[HostServiceRequest],
+        context: &HostServiceContext<'_>,
+    ) -> Result<HostServices, String> {
+        match self.render {
+            RenderMode::Graph => self
+                .services
+                .build(requests, context, self.services_enabled),
+            RenderMode::Headless { .. } => {
+                self.services
+                    .build_headless_gameplay(requests, context, self.services_enabled)
+            }
+        }
+    }
+}
+
 fn validate_host_contracts(
     composition: &CompositionContext,
     document: &GraphDocument,
@@ -1409,14 +1427,14 @@ impl GameHost {
         let retired = Arc::new(std::sync::atomic::AtomicBool::new(false));
         check_preparation_cancelled(cancelled)?;
         let requests = service_requests(&contributions, session.project())?;
-        let services_enabled = options.services_enabled && renderer.is_some();
+        let preferences_enabled = options.services_enabled && renderer.is_some();
         let preferences = preference_requests(
             session.project(),
             &requests,
             &options.services,
-            services_enabled,
+            preferences_enabled,
         )?;
-        let services = options.services.build(
+        let services = options.build_gameplay_services(
             &requests,
             &HostServiceContext {
                 asset_root: &root,
@@ -1424,7 +1442,6 @@ impl GameHost {
                 resolve_relative: module_engine_project::resolve_relative,
                 retired: retired.clone(),
             },
-            services_enabled,
         )?;
         let preference_services = options.services.build(
             &preferences,
@@ -1434,7 +1451,7 @@ impl GameHost {
                 resolve_relative: module_engine_project::resolve_relative,
                 retired: retired.clone(),
             },
-            services_enabled,
+            preferences_enabled,
         )?;
         let preference_data = preference_services.initial_module_data()?;
         player_settings
@@ -1713,23 +1730,29 @@ impl GameHost {
             })?;
         }
         preference_state.reconcile(document);
-        let services =
-            if requests != old_requests || assets.asset_paths() != old_assets.asset_paths() {
-                let mut services = self.options.services.build(
-                    &requests,
-                    &HostServiceContext {
-                        asset_root: &self.root,
-                        asset_paths: &asset_paths,
-                        resolve_relative: module_engine_project::resolve_relative,
-                        retired: self.retired.clone(),
-                    },
-                    self.options.services_enabled && self.renderer.is_some(),
-                )?;
-                services.set_enabled(self.services.enabled());
-                Some(services)
-            } else {
-                None
-            };
+        // The headless save owner never resolves assets. Keep the same lease,
+        // writer and receipts across resource-only author preview refreshes.
+        let assets_changed = self.renderer.is_some() && asset_paths != old_assets.asset_paths();
+        let services = if requests != old_requests || assets_changed {
+            if self.renderer.is_none() && !self.services.is_empty() {
+                return Err(
+                    "Headless save requests changed; replace the complete host explicitly".into(),
+                );
+            }
+            let mut services = self.options.build_gameplay_services(
+                &requests,
+                &HostServiceContext {
+                    asset_root: &self.root,
+                    asset_paths: &asset_paths,
+                    resolve_relative: module_engine_project::resolve_relative,
+                    retired: self.retired.clone(),
+                },
+            )?;
+            services.set_enabled(self.services.enabled());
+            Some(services)
+        } else {
+            None
+        };
         session.seed_module_data(
             services
                 .as_ref()
