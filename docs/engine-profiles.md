@@ -57,8 +57,10 @@ progress in B. It changes B's tone mapping from ACES to Reinhard, reopens each
 project and restores B using the accepted file generation. It checks a rejected
 variant, a busy writer and a stale rollback. It compares engine pins, selected
 features, authored bytes, asset hashes, render commands and resumed gameplay.
-The test rebuilds a headless host on each visit. Fresh Player exports, rendered
-pixels and failure during a disk write need separate checks.
+On Windows a reader also blocks replacement of B's project file while a scene
+and the tone mapping are changing. The test verifies the previous files and both
+saved games before it retries the rendering change. It rebuilds a headless host
+on each visit. Fresh Player exports and rendered pixels need separate checks.
 
 <a id="миграция-существующего-проекта"></a>
 
