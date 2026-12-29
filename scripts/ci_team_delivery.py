@@ -14,10 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLS = {"bootstrap.ps1", "env.ps1", "python-runtime.ps1", "python_runtime.py",
          "linux-toolchain.json", "linux_prerequisites.py"}
 FEATURES = ["audio", "g1", "persistence", "ui", "vulkan"]
-# A Team author can add/remove cues and replace a static mesh with an
-# animated one. Full delivers every combination, not only the initial game.
-TEAM_VARIANTS = [prefix + base for prefix in ([], ["animation-gltf"])
-                 for base in (FEATURES, FEATURES[1:])]
+# G1 requests audio.wav directly from its rules. The optional game.audio
+# system belongs to a different profile. Only mesh animation can vary here.
+TEAM_VARIANTS = [FEATURES, ["animation-gltf", *FEATURES]]
 
 
 def require(condition, message):
@@ -225,8 +224,9 @@ def verify_delivery(folder, full):
     require(not (full / ".work/player-native-target").exists(), "Full built a missing Player variant")
     players = {"-".join(features) + "/Player" for features in TEAM_VARIANTS}
     sealed = inventory(full / "players")
-    require(set(sealed) == players and inventory(source / "players") == sealed,
-            "The G1 Team must carry the four prebuilt variants")
+    exported = inventory(source / "players")
+    require(set(sealed) == players and exported == sealed,
+            f"Expected the two pinned G1 animation variants, got {sorted(exported)}")
     team = source.rename(folder / "moved team")
     retired = full.rename(folder / "retired full")
     marker = read(team / ".module-engine-package.json")
