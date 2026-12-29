@@ -23,6 +23,11 @@ rollback and update this project's binding with
 `python -IB sdk.py pin . <reviewed-sdk-package-sha256>`. The tests cover catalog,
 write-access rollback and independent sessions.
 
+In the game window, Space adds 60 once per press. R restarts the session.
+The count on the HUD comes from the accepted game state. The game supplies
+its own callbacks to `run_host_with_ui`. The test sends a key event through
+egui and checks the next HUD text without opening a native window.
+
 Keep `sample-counter-pack` in the build directory. Copy `sample-counter-game`
 to a new delivery folder and run the build's `sample-counter-pack --seal
 <new delivery folder>/content` once. On Windows both binaries end in `.exe`.

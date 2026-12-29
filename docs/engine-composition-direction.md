@@ -25,7 +25,9 @@ The interactive mockup illustrates the proposed design. It does not document
 the implemented UI or provide a complete specification. Existing runtime, permissions and
 source-bound acceptance remain governed by their current contracts.
 
-The long-term proof remains [5–10 different finished games](portfolio-roadmap.md).
+The [portfolio roadmap](portfolio-roadmap.md) calls for independent projects
+that exercise specific architecture requirements. The earlier estimate of
+5–10 games is historical. There is no fixed game count for acceptance.
 A common framework is a realistic target; arbitrary compatibility with every
 possible game or third-party architecture is not established by this agreement.
 

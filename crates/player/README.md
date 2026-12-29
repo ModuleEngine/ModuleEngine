@@ -20,8 +20,15 @@ and the UI's `run_host`/`run_benchmark_host`. The Editor can add source contract
 through the composition callback before metadata is synchronized. The Player's
 ordinary dispatch paths select source UI callbacks by contribution ID.
 
+For a native game outside the stock catalog, use `run_host_with_ui(host, source)`
+with a `presentations::UiContribution`. Its ID must match the only active
+`GameContribution` in the host. A missing owner, a different ID or an attempt
+to replace installed callbacks fails before window creation. The binding
+belongs to one window and leaves Editor and benchmark registration unchanged.
+The [external counter](../../docs/external-sdk.md) uses this path.
+
 Construct a GUI-bound host through `ui::prepare_host`, then pass the returned
-host to `run_host` or `run_benchmark_host`. On Windows, preparation runs on a
+host to `run_host`, `run_host_with_ui` or `run_benchmark_host`. On Windows, preparation runs on a
 joined scoped thread: MSVC discovery may initialize COM as MTA, while winit's
 window thread requires STA/OLE. Preparation errors are returned unchanged;
 an unwinding preparation panic becomes a startup error after owned resources
