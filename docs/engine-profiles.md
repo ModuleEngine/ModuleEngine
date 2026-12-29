@@ -10,6 +10,9 @@ module implementations, component-schema owners and structure, system
 state schemas and the Custom SDK identifier. `module_versions` remains the sole map
 of module versions.
 
+In Full, [Saved pins](engine-overview.md#saved-pins) compares these records
+with the last document opened or saved successfully in the session.
+
 A module's availability in a profile does not enable it automatically. Activity is determined
 by connected nodes, settings and the system schedule. Inactive pins are preserved
 as an archive; they do not by themselves require enabling the module in the native Player build.

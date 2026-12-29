@@ -95,12 +95,16 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 - **Gameplay Systems.** Interactive [graph Apply](editor-game.md) waits for the selected Scene to be prepared. A failed build or a late policy rejection preserves the current graph, preview and editable draft.
 - **[Checkpoints](history-assets.md).** The Saved versions panel lists readable checkpoints alongside errors for broken entries. Restore respects pending drafts. Files are synchronized before publication without replacement.
   Duplicate JSON keys invalidate the affected checkpoint. Restore, Merge and file jobs finish validation before acknowledging a revision.
+  [Three-way merge](history-assets.md) preserves the order of graph nodes and edges. Ambiguous reorders require an explicit choice for the affected graph.
+  Edits to different scene objects can merge by ID. Separate system parameters can merge on an unchanged schedule.
 
 - **Minimal audio delivery.** Player selects playback from actual requests. A registered owner can prove the exact stock controller does not read files, allowing unused cue WAVs to be omitted. Unknown or changed code retains the declared library. Authored data and Team rights remain intact. See [audio delivery boundaries](player.md#minimal-audio-package).
 
 - **V0.5.2.** Checked Full can prepare and apply changes to the existing Engine module library with named-consumer refusal, explicit request removal, retained inactive values and Undo. Team keeps read-only discovery. See [composition editing](engine-overview.md#composition-edit-v052).
 
 - **Capability usage.** Project Settings provides a read-only map of direct consumers and dependency consequences in Full and Team. It shares the Overview inventory and actual declared service requests. It does not grant Engine editing or remove capabilities. See [usage boundaries](engine-overview.md#capability-usage-v051).
+
+- **Saved configuration.** [Saved pins](engine-overview.md#saved-pins) in Full compares the last accepted project with applied module, profile, schema and SDK pins. It excludes pending drafts and external file edits.
 
 - **Implementation choice.** In checked Full, [Engine Overview](engine-overview.md#alternatives) lists world and renderer options, post-effect package versions, and pose providers for the selected model. The connected world switches in the catalog. Graph and Inspector remain the authoring tools for post effects and pose providers.
 

@@ -9,6 +9,17 @@ use module_engine_core::{
 };
 use std::sync::Arc;
 
+#[path = "configuration_pins.rs"]
+mod configuration_pins;
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Section {
+    #[default]
+    Capabilities,
+    Alternatives,
+    Pins,
+}
+
 #[derive(Default)]
 pub(super) struct OverviewCache {
     inventory: Option<Arc<CapabilityInventory>>,
@@ -48,11 +59,11 @@ pub(super) struct OverviewPane {
     owner: CapabilityOwner,
     detail_open: bool,
     #[serde(skip)]
-    alternatives_open: bool,
+    section: Section,
 }
 impl PartialEq for OverviewPane {
     fn eq(&self, other: &Self) -> bool {
-        // alternatives_open belongs to the current UI session.
+        // The active section belongs to the current UI session.
         self.selected == other.selected
             && self.search == other.search
             && self.owner == other.owner
@@ -67,7 +78,7 @@ impl Default for OverviewPane {
             search: String::new(),
             owner: CapabilityOwner::Engine,
             detail_open: false,
-            alternatives_open: false,
+            section: Section::default(),
         }
     }
 }
@@ -343,7 +354,9 @@ impl Editor {
         });
         ui.add(egui::Label::new(format!("{} · {}", self.document.name, self.path)).truncate())
             .on_hover_text(&self.path);
-        if let Some(basis) = &self.overview.basis {
+        if self.overview.invalidated_at.is_some() {
+            ui.small("Configuration basis update pending");
+        } else if let Some(basis) = &self.overview.basis {
             match basis {
                 Ok(basis) => {
                     ui.small(format!("Configuration basis: {basis}"));
@@ -358,14 +371,23 @@ impl Editor {
         }
         ui.add_space(8.);
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut pane.alternatives_open, false, "Capabilities");
-            ui.selectable_value(&mut pane.alternatives_open, true, "Alternatives");
-            if pane.alternatives_open && ui.button("Refresh").clicked() {
+            ui.selectable_value(&mut pane.section, Section::Capabilities, "Capabilities");
+            ui.selectable_value(&mut pane.section, Section::Alternatives, "Alternatives");
+            ui.selectable_value(&mut pane.section, Section::Pins, "Saved pins");
+            if pane.section == Section::Alternatives && ui.button("Refresh").clicked() {
                 self.overview.post_effects = None;
                 self.refresh_overview();
             }
         });
-        if pane.alternatives_open {
+        if pane.section == Section::Pins {
+            egui::ScrollArea::vertical()
+                .id_salt("configuration_pins")
+                .show(ui, |ui| {
+                    configuration_pins::show(ui, self.saved_configuration(), &self.document)
+                });
+            return;
+        }
+        if pane.section == Section::Alternatives {
             let inventory = self.overview.inventory.as_ref().unwrap().clone();
             egui::ScrollArea::vertical()
                 .id_salt("alternatives")
@@ -1916,12 +1938,120 @@ mod tests {
     }
 
     #[test]
+    fn saved_pins_track_composition_save_refusal_and_undo_in_a_compact_pane() {
+        use super::super::editor_workflow::workflow_tests::{Fixture, save_fixture};
+        let (fixture, mut editor) = Fixture::new(true);
+        let ctx = egui::Context::default();
+        let mut pane = OverviewPane::default();
+        let mut draw = |editor: &mut Editor, events| {
+            panel_frame(&ctx, [390., 780.], events, |ui| {
+                editor.engine_overview_panel(ui, &mut pane)
+            })
+        };
+        let original = editor.document.clone();
+        let bytes = std::fs::read(&fixture.path).unwrap();
+        let history = editor.history.current_id();
+        click("Saved pins", |events| draw(&mut editor, events));
+        let text = draw(&mut editor, vec![]);
+        assert!(text.iter().any(|(label, _)| label == "Recorded pins match"));
+        assert_eq!(editor.document, original);
+        assert_eq!(editor.history.current_id(), history);
+        assert!(!editor.has_unsaved_work());
+
+        editor.prepare_composition("game.motion", false).unwrap();
+        assert!(
+            draw(&mut editor, vec![])
+                .iter()
+                .any(|(t, _)| t == "Recorded pins match")
+        );
+        editor.apply_composition().unwrap();
+        let applied = editor.document.clone();
+        assert_eq!(applied.module_versions, original.module_versions);
+        assert_ne!(applied.engine_lock, original.engine_lock);
+        let text = draw(&mut editor, vec![]);
+        for label in [
+            "Unsaved pin changes",
+            "Engine · Profile",
+            "Engine · Lock fingerprint",
+        ] {
+            assert!(text.iter().any(|(t, _)| t == label), "missing {label}");
+        }
+        for doc in [&original, &applied] {
+            let identity = &doc.engine_lock.as_ref().unwrap().profile;
+            assert!(text.iter().any(|(t, _)| t.contains(&identity.fingerprint)));
+        }
+        assert_eq!(std::fs::read(&fixture.path).unwrap(), bytes);
+
+        // Force a conflicting disk generation on this disposable fixture.
+        let mut external = bytes.clone();
+        external.push(b' ');
+        std::fs::write(&fixture.path, &external).unwrap();
+        assert!(!save_fixture(&mut editor));
+        assert_eq!(std::fs::read(&fixture.path).unwrap(), external);
+        assert_eq!(editor.saved_configuration().unwrap(), Some(&original));
+        assert!(
+            draw(&mut editor, vec![])
+                .iter()
+                .any(|(t, _)| t == "Unsaved pin changes")
+        );
+        std::fs::write(&fixture.path, &bytes).unwrap();
+        assert!(save_fixture(&mut editor), "{}", editor.status);
+        assert!(
+            draw(&mut editor, vec![])
+                .iter()
+                .any(|(t, _)| t == "Recorded pins match")
+        );
+        editor.undo();
+        assert_eq!(editor.document, original);
+        assert_eq!(editor.saved_configuration().unwrap(), Some(&applied));
+        assert!(
+            draw(&mut editor, vec![])
+                .iter()
+                .any(|(t, _)| t == "Unsaved pin changes")
+        );
+        editor.redo();
+        assert!(
+            draw(&mut editor, vec![])
+                .iter()
+                .any(|(t, _)| t == "Recorded pins match")
+        );
+    }
+
+    #[test]
+    fn saved_pins_do_not_invent_a_previous_file_or_treat_missing_evidence_as_equal() {
+        let document = demo_document(WorldKind::Objects);
+        let fixture = fixture(&document);
+        let path = fixture.path().join("never-saved.json");
+        let mut editor = Editor::new(document, path.clone());
+        let ctx = egui::Context::default();
+        let mut pane = OverviewPane {
+            section: Section::Pins,
+            ..Default::default()
+        };
+        let text = frame(&mut editor, &mut pane, &ctx, vec![]);
+        assert!(
+            text.iter()
+                .any(|(t, _)| t == "This project has no saved version.")
+        );
+        editor.source_files = Err("Invalid source generation".into());
+        let text = frame(&mut editor, &mut pane, &ctx, vec![]);
+        assert!(
+            text.iter()
+                .any(|(t, _)| t.contains("Invalid source generation"))
+        );
+        assert!(!text.iter().any(|(t, _)| t == "Recorded pins match"));
+        assert!(!path.exists());
+    }
+
+    #[test]
     fn opening_alternatives_keeps_the_existing_layout_format() {
         let old = serde_json::json!({"selected":null, "search":"pose", "owner":"engine", "detail_open": true});
         let mut pane: OverviewPane = serde_json::from_value(old.clone()).unwrap();
-        assert!(!pane.alternatives_open);
-        pane.alternatives_open = true;
-        assert_eq!(serde_json::to_value(pane).unwrap(), old);
+        assert!(pane.section == Section::Capabilities);
+        for section in [Section::Alternatives, Section::Pins] {
+            pane.section = section;
+            assert_eq!(serde_json::to_value(&pane).unwrap(), old);
+        }
     }
 
     #[test]

@@ -312,6 +312,15 @@ impl Editor {
             }
         }
     }
+    /// The same accepted generation as the unsaved-work guard. A new
+    /// document has an in-memory baseline even before its first Save.
+    pub(super) fn saved_configuration(&self) -> Result<Option<&GraphDocument>, &str> {
+        let state = self.source_files.as_ref().map_err(String::as_str)?;
+        Ok(state
+            .source_size(&state.project)
+            .map(|_| &self.workflow.saved))
+    }
+
     pub(super) fn has_unsaved_work(&self) -> bool {
         self.assets.has_material_drafts() || self.has_non_material_unsaved_work()
     }
