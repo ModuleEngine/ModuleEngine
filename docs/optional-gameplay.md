@@ -34,16 +34,20 @@ install the ARPG systems or construct the two-arena demo.
 `GameState` holds the scene ID, simulation time and tick, world, opaque
 `module_data: ModuleData` and `SessionControl`. A module reads and writes its
 own versioned JSON records. The session checkpoint and its immutable readers
-share the ordered map. The first mutable access to a shared map copies the
-whole map, even when the caller writes just one key. Earlier readers and a
+share the ordered index and each immutable record. A write to a shared
+index copies its keys and references. Use `set` to replace one record.
+`get_mut` can copy the selected JSON tree. `insert` and `remove` can copy
+the previous value to return it by ownership. Earlier readers and a
 rolled-back tick keep the accepted values. A game can supply its own semantic
 comparison for process-local lifetime tokens.
 
 For 0.x Rust code that builds a `GameState` literal, use
 `module_data: Default::default()` or `module_data: existing_map.into()` for a
-`BTreeMap<String, Value>`. Access through a reference and iteration still
-work. To extract an owned map, call `.into_iter().collect()` with that target
-type. The serialized field stays a map with identical keys and values,
+`BTreeMap<String, Value>`. Use `get`, indexing or iteration for reads.
+When passing a reference use `&ModuleData` in place of a concrete map
+reference. To use other map APIs, extract an owned map via
+`.into_iter().collect::<BTreeMap<_, _>>()` and convert it back after editing.
+The serialized field stays a map with identical keys and values,
 including null. No save migration is required. Leave issued builds with
 their pinned SDK. Rebuild source consumers together when updating the pin.
 

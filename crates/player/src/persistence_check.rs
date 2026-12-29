@@ -102,6 +102,7 @@ pub fn run_with_mode(root: &Path, state_root: &Path, async_saves: bool) -> Resul
             && input.action_values.len() == 1
             && input.action_values.get("g1.confirm_reset") == Some(&Value::Bool(true));
         if input.restart
+            || (input.pressed("g1.next") && input.actions.len() != 1)
             || !input.values.is_empty()
             || (!input.action_values.is_empty() && !confirmed_reset)
             || input.actions.iter().any(|action| {
@@ -113,6 +114,7 @@ pub fn run_with_mode(root: &Path, state_root: &Path, async_saves: bool) -> Resul
                         | "g1.south"
                         | "g1.west"
                         | "g1.continue"
+                        | "g1.next"
                         | "g1.undo"
                         | "g1.reset_progress"
                 )
