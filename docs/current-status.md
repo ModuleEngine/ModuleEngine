@@ -8,6 +8,8 @@ The [approved 1.0 architecture](decisions.md#native-sdk-10) is a target, not a c
 
 [Save As](asset-workspace-api.md) into an existing folder now shares the project
 writer lock with Save and file history. Rollback checks changed outputs before removal.
+Picker imports stage outside the catalog and publish resources and project
+metadata together. Asset scans refuse incomplete generations.
 
 The [product roadmap](product-roadmap.md#map) owns current priorities, status and user acceptance. This page describes implemented technical boundaries. The Cargo version remains 0.4.0. MF-8.1 documentation, the MF-8.2 audit and two accepted cleanups are delivered. Runtime/PreviewBuilder, scalar and register_module_tool extraction remain separate work. The G1/V0.5.4, V0.7.1 and V0.5.0 cards in the roadmap define independent verification. Technical evidence on this page does not replace user acceptance.
 

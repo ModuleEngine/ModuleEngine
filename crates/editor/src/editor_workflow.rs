@@ -948,8 +948,9 @@ impl Editor {
                     let Some(source) = pick_import(&root)? else {
                         return Ok(Outcome::Report("Import canceled".into()));
                     };
-                    import_resource_transaction(&root, &source, &folder, |path| {
-                        workspace.adopt_import(&before, &[path])
+                    accepted.require_project_path(&project_path)?;
+                    workspace.import_project_asset(&before, |stage| {
+                        import_resource_transaction(stage, &source, &folder, Ok)
                     })?
                 }
                 _ => return Err("Unsupported asset transaction".into()),

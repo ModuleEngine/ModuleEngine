@@ -213,6 +213,11 @@ impl AssetOperationRecord {
     }
 }
 
+enum PublicationInput {
+    Existing(BTreeMap<String, Vec<u8>>),
+    NewImport(String),
+}
+
 pub struct AssetWorkspace {
     root: PathBuf,
     protected: Vec<String>,
@@ -474,7 +479,7 @@ impl AssetWorkspace {
             BTreeMap::new(),
             "Restore scene source".into(),
             None,
-            BTreeMap::from([(binding_path, bytes)]),
+            PublicationInput::Existing(BTreeMap::from([(binding_path, bytes)])),
         )
     }
 
@@ -566,7 +571,7 @@ impl AssetWorkspace {
             changes,
             format!("{} {}", if forward { "Redo" } else { "Undo" }, record.label),
             None,
-            preferred,
+            PublicationInput::Existing(preferred),
         )?;
         for directory in &record.created_directories {
             let path = self.checked_target(directory)?;
@@ -761,14 +766,71 @@ impl AssetWorkspace {
         )
     }
 
-    /// Adopt files freshly created by the import worker. Caller must pass only
-    /// that import's new files (its unique destination prevents overwrites).
-    /// Recording them makes Undo remove files and metadata together.
-    pub fn adopt_import(
+    /// Build an import in a private root outside the live catalog. Capture the
+    /// exact indexed bytes, then use the same journal, project-generation check,
+    /// ordering and rollback as any other combined source operation.
+    pub fn import_project_asset(
+        &self,
+        document: &GraphDocument,
+        prepare: impl FnOnce(&Path) -> Result<String, String>,
+    ) -> Result<AssetOperation, String> {
+        let state = self
+            .project_source
+            .as_ref()
+            .ok_or("Import needs accepted project state")?;
+        state.verify(&self.root)?;
+        let mut candidate = document.clone();
+        self.synchronize(&mut candidate)?;
+        let id = crate::history::unique_id();
+        let (directory, changes) = self.with_import_directory(&id, true, |stage| {
+            let entry = prepare(stage)?;
+            let file = self.editable(&entry)?;
+            let (directory, _) = file.rsplit_once('/').ok_or("Missing import directory")?;
+            self.editable(directory)?;
+            let staging = Self::new(stage, Vec::<String>::new())?;
+            let paths = staging.import_paths(&candidate, std::slice::from_ref(&file))?;
+            let mut live = AssetManifest::from_value(&candidate.asset_manifest)?;
+            candidate.asset_manifest = serde_json::to_value(AssetManifest::default())
+                .map_err(|error| error.to_string())?;
+            staging.synchronize(&mut candidate)?;
+            let imported = AssetManifest::from_value(&candidate.asset_manifest)?;
+            let prefix = format!("{directory}/");
+            let mut changes = BTreeMap::new();
+            for (asset_id, asset) in imported.assets {
+                let path = self.editable(&asset.path)?;
+                if !path.starts_with(&prefix) || !paths.contains(&path) {
+                    return Err(format!("Unexpected file in import: {path}"));
+                }
+                let bytes = fs::read(resolve_relative(stage, &path)?).map_err(|e| e.to_string())?;
+                if hash_bytes(&bytes) != asset.sha256 {
+                    return Err(format!("Staged asset changed: {path}"));
+                }
+                if live.assets.insert(asset_id, asset).is_some() {
+                    return Err("Import ID already in use".into());
+                }
+                changes.insert(path, Some(bytes));
+            }
+            if changes.len() != paths.len() {
+                return Err("Incomplete staged import".into());
+            }
+            candidate.asset_manifest = serde_json::to_value(live).map_err(|e| e.to_string())?;
+            Ok((directory.to_owned(), changes))
+        })?;
+        self.commit_preferred(
+            document,
+            candidate,
+            changes,
+            "Import asset".into(),
+            None,
+            PublicationInput::NewImport(directory),
+        )
+    }
+
+    fn import_paths(
         &self,
         document: &GraphDocument,
         files: &[String],
-    ) -> Result<AssetOperation, String> {
+    ) -> Result<BTreeSet<String>, String> {
         let manifest = AssetManifest::from_value(&document.asset_manifest)?;
         let mut paths: BTreeSet<String> = files
             .iter()
@@ -790,6 +852,18 @@ impl AssetWorkspace {
         {
             return Err("Import adoption cannot include previously indexed files".into());
         }
+        Ok(paths)
+    }
+
+    /// Adopt files freshly created by the import worker. Caller must pass only
+    /// that import's new files (its unique destination prevents overwrites).
+    /// Recording them makes Undo remove files and metadata together.
+    pub fn adopt_import(
+        &self,
+        document: &GraphDocument,
+        files: &[String],
+    ) -> Result<AssetOperation, String> {
+        let paths = self.import_paths(document, files)?;
         let mut candidate = document.clone();
         self.synchronize(&mut candidate)?;
         self.validate_candidate(&candidate)?;
@@ -840,6 +914,15 @@ impl AssetWorkspace {
         id: &str,
         write: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, String> {
+        self.with_import_directory(id, false, |_| write())
+    }
+
+    fn with_import_directory<T>(
+        &self,
+        id: &str,
+        temporary: bool,
+        write: impl FnOnce(&Path) -> Result<T, String>,
+    ) -> Result<T, String> {
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
             return Err("Invalid import journal ID".into());
         }
@@ -864,8 +947,13 @@ impl AssetWorkspace {
             let _ = fs::remove_dir(&journal);
             return Err(error);
         }
-        let result = write();
-        if let Err(error) = &result {
+        let result = write(&journal);
+        if temporary || result.is_err() {
+            let error = result
+                .as_ref()
+                .err()
+                .map(String::as_str)
+                .unwrap_or("Import staging cleanup");
             let owned = journal.canonicalize().ok().as_ref() == Some(&journal)
                 && journal.parent() == Some(parent.as_path())
                 && journal.starts_with(&self.root)
@@ -905,6 +993,7 @@ impl AssetWorkspace {
     /// Scan without modifying source files. Existing IDs survive content edits;
     /// hashes/dependencies refresh, and missing entries remain visibly missing.
     pub fn synchronize(&self, document: &mut GraphDocument) -> Result<Vec<AssetInfo>, String> {
+        let reading = crate::scene_files::try_read_generation(&self.root)?;
         let mut manifest = AssetManifest::from_value(&document.asset_manifest)?;
         let mut paths = BTreeSet::new();
         let mut visited = BTreeSet::new();
@@ -1008,6 +1097,11 @@ impl AssetWorkspace {
                 }
             })
             .collect();
+        // A first publisher could have started during the scan and already
+        // rolled back a file the scanner observed. Never expose that index.
+        if reading.is_none() && crate::scene_files::try_read_generation(&self.root)?.is_some() {
+            return Err("Project changed during the asset scan. Refresh the catalog".into());
+        }
         document.asset_manifest = serde_json::to_value(manifest).map_err(|e| e.to_string())?;
         Ok(info)
     }
@@ -1468,7 +1562,14 @@ impl AssetWorkspace {
         label: String,
         deleted: Option<(String, AssetEntry)>,
     ) -> Result<AssetOperation, String> {
-        self.commit_preferred(before, after, changes, label, deleted, BTreeMap::new())
+        self.commit_preferred(
+            before,
+            after,
+            changes,
+            label,
+            deleted,
+            PublicationInput::Existing(BTreeMap::new()),
+        )
     }
     fn commit_preferred(
         &self,
@@ -1477,9 +1578,13 @@ impl AssetWorkspace {
         mut changes: BTreeMap<String, Option<Vec<u8>>>,
         label: String,
         deleted: Option<(String, AssetEntry)>,
-        preferred: BTreeMap<String, Vec<u8>>,
+        input: PublicationInput,
     ) -> Result<AssetOperation, String> {
         self.validate_candidate(&after)?;
+        let (preferred, import) = match input {
+            PublicationInput::Existing(preferred) => (preferred, None),
+            PublicationInput::NewImport(folder) => (BTreeMap::new(), Some(folder)),
+        };
         let source_plan = self
             .project_source
             .as_ref()
@@ -1520,6 +1625,13 @@ impl AssetWorkspace {
         let _publication = crate::scene_files::begin_publication(&self.root)?;
         if let Some(state) = &self.project_source {
             state.verify(&self.root)?;
+        }
+        let fresh_folder = import
+            .as_deref()
+            .map(|folder| self.checked_target(folder))
+            .transpose()?;
+        if fresh_folder.as_ref().is_some_and(|folder| folder.exists()) {
+            return Err("The import destination is already occupied".into());
         }
         let mut deltas = vec![];
         let before_assets = AssetManifest::from_value(&before.asset_manifest)?;
@@ -1602,10 +1714,39 @@ impl AssetWorkspace {
         for file in &record.files {
             self.check_snapshot_state(&file.path, &file.before)?;
         }
-        self.write_changes_ordered(
+        // Reserve the unique import directory only after validating and
+        // journaling all inputs. Pre-existing files can never belong to Undo.
+        if let Some(folder) = &fresh_folder {
+            fs::create_dir_all(folder.parent().ok_or("Missing import parent")?)
+                .map_err(|error| error.to_string())?;
+            fs::create_dir(folder).map_err(|error| format!("Reserve import folder: {error}"))?;
+        }
+        let write = self.write_changes_ordered(
             &changes,
             self.project_source.as_ref().map(|s| s.project.as_str()),
-        )?;
+        );
+        if let Err(error) = write {
+            if let Some(folder) = &fresh_folder {
+                // Undo removes only our files. Prune empty subdirectories and
+                // never recursively remove files left by a conflict.
+                let mut parents = BTreeSet::from([folder.clone()]);
+                for path in changes.keys() {
+                    let file = self.root.join(path);
+                    parents.extend(
+                        file.ancestors()
+                            .skip(1)
+                            .take_while(|p| p.starts_with(folder))
+                            .map(Path::to_owned),
+                    );
+                }
+                for parent in parents.iter().rev() {
+                    if parent.canonicalize().ok().as_ref() == Some(parent) {
+                        let _ = fs::remove_dir(parent);
+                    }
+                }
+            }
+            return Err(error);
+        }
         Ok(AssetOperation {
             document: after,
             record,

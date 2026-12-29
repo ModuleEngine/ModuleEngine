@@ -223,7 +223,7 @@ pub fn begin_publication(root: &Path) -> Result<ProjectPublication, String> {
 }
 
 // Opening an unmodified or read-only project must not create editor files.
-fn try_read_generation(root: &Path) -> Result<Option<fs::File>, String> {
+pub(crate) fn try_read_generation(root: &Path) -> Result<Option<fs::File>, String> {
     if !root
         .join(PUBLICATION_LOCK)
         .try_exists()
@@ -1174,6 +1174,118 @@ mod tests {
                 .contains_key("name")
         );
     }
+    fn stage_item(stage: &Path) -> Result<String, String> {
+        crate::AssetWorkspace::new(stage, [])?.write_new_file("assets/fresh/item.bin", b"new")
+    }
+
+    #[test]
+    fn import_is_private_then_publishes_and_replays_with_the_project() {
+        let f = Fixture::new();
+        let base = externalize_scenes(&document(), false).unwrap();
+        let state = write(&f, &base);
+        let workspace = || crate::AssetWorkspace::new(&f.0, []).unwrap();
+        let file = f.0.join("assets/fresh/item.bin");
+        let operation = workspace()
+            .with_project_source(state)
+            .import_project_asset(&base, |stage| {
+                let path = stage_item(stage)?;
+                assert!(!file.exists());
+                assert!(workspace().synchronize(&mut base.clone())?.is_empty());
+                Ok(path)
+            })
+            .unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"new");
+        assert_eq!(
+            read_project_source(&f.project()).unwrap().document,
+            operation.document
+        );
+        let record = operation.record;
+        assert_eq!(record.source_project.as_deref(), Some("project.json"));
+        assert!(
+            record
+                .files
+                .iter()
+                .any(|d| d.path == "assets/fresh/item.bin" && d.before.is_none())
+        );
+        let undone = workspace()
+            .with_project_source(operation.source_files.unwrap())
+            .replay_project_operation(&record, &operation.document, false)
+            .unwrap();
+        assert!(!file.exists());
+        assert_eq!(undone.document, base);
+        assert_eq!(read_project_source(&f.project()).unwrap().document, base);
+        let redone = workspace()
+            .with_project_source(undone.source_files.unwrap())
+            .replay_project_operation(&record, &undone.document, true)
+            .unwrap();
+        assert_eq!(redone.document, operation.document);
+        assert_eq!(fs::read(&file).unwrap(), b"new");
+        assert_eq!(
+            read_project_source(&f.project()).unwrap().document,
+            redone.document
+        );
+    }
+
+    #[test]
+    fn rejected_import_is_invisible_to_another_catalog_and_keeps_newer_project() {
+        let f = Fixture::new();
+        let base = externalize_scenes(&document(), false).unwrap();
+        let state = write(&f, &base);
+        let workspace = crate::AssetWorkspace::new(&f.0, [])
+            .unwrap()
+            .with_project_source(state.clone());
+        let root = f.0.clone();
+        let mut other = base.clone();
+        let result = crate::asset_workspace::with_path_probe(
+            1,
+            move || {
+                assert!(root.join("assets/fresh/item.bin").is_file());
+                let original = other.asset_manifest.clone();
+                let error = crate::AssetWorkspace::new(&root, [])?
+                    .synchronize(&mut other)
+                    .unwrap_err();
+                assert!(error.contains("in use"), "{error}");
+                assert_eq!(other.asset_manifest, original);
+                Err("Refuse import metadata".into())
+            },
+            || workspace.import_project_asset(&base, stage_item),
+        );
+        assert!(result.err().unwrap().contains("Refuse import metadata"));
+        assert!(!f.0.join("assets/fresh").exists());
+        assert_eq!(read_project_source(&f.project()).unwrap().document, base);
+
+        let mut rival = base.clone();
+        rival.name = "Newer accepted project".into();
+        let refused = workspace.import_project_asset(&base, |stage| {
+            let path = stage_item(stage)?;
+            save_project_with_state(&f.project(), &rival, &state)?;
+            Ok(path)
+        });
+        assert!(refused.is_err());
+        assert_eq!(read_project_source(&f.project()).unwrap().document, rival);
+        assert!(!f.0.join("assets/fresh").exists());
+    }
+
+    #[test]
+    fn import_never_claims_an_occupied_directory() {
+        let f = Fixture::new();
+        let base = externalize_scenes(&document(), false).unwrap();
+        let state = write(&f, &base);
+        let workspace = crate::AssetWorkspace::new(&f.0, [])
+            .unwrap()
+            .with_project_source(state);
+        let path = f.0.join("assets/fresh/item.bin");
+        let result = workspace.import_project_asset(&base, |stage| {
+            let entry = stage_item(stage)?;
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, b"external").unwrap();
+            Ok(entry)
+        });
+        assert!(result.err().unwrap().contains("occupied"));
+        assert_eq!(fs::read(&path).unwrap(), b"external");
+        assert_eq!(read_project_source(&f.project()).unwrap().document, base);
+    }
+
     #[test]
     fn two_editors_cannot_both_publish_from_the_same_generation() {
         let f = Fixture::new();
