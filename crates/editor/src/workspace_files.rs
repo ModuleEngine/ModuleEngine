@@ -2444,6 +2444,24 @@ mod tests {
         template_assets
             .verify(saved.path.parent().unwrap())
             .unwrap();
+        let opened = crate::project::read(&saved.path).unwrap();
+        let mut indexed = opened.clone();
+        module_engine_project::AssetWorkspace::new(saved.path.parent().unwrap(), [])
+            .unwrap()
+            .synchronize(&mut indexed)
+            .unwrap();
+        assert_eq!(
+            opened.asset_manifest, indexed.asset_manifest,
+            "Opening a new Two Arenas project must not add its own asset index"
+        );
+        let manifest = AssetManifest::from_value(&opened.asset_manifest).unwrap();
+        for supplied in template_assets.assets.values() {
+            assert!(
+                manifest.assets.values().any(|entry| {
+                    entry.path == supplied.path && entry.sha256 == supplied.sha256
+                })
+            );
+        }
         assert_eq!(saved.document.game.unwrap().scenes.len(), 2);
         cleanup(&root);
     }
