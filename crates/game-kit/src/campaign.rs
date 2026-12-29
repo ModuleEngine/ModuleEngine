@@ -103,6 +103,10 @@ impl<A> Campaign<A> {
     pub fn attempt(&self) -> Option<&A> {
         self.attempt.as_ref()
     }
+    /// Edit the staged attempt without cloning its full journal.
+    pub fn attempt_mut(&mut self) -> Option<&mut A> {
+        self.attempt.as_mut()
+    }
     pub fn set_attempt(&mut self, attempt: A) {
         self.attempt = Some(attempt);
     }

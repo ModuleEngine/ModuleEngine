@@ -54,7 +54,7 @@ fn run(registry: &SystemRegistry) -> SystemExecutor {
         time: 0.,
         tick: 0,
         world: EcsWorld::from_objects(vec![]).unwrap(),
-        module_data: BTreeMap::new(),
+        module_data: Default::default(),
         control: Default::default(),
     };
     for _ in 0..3 {

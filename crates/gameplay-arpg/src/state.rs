@@ -397,7 +397,8 @@ mod tests {
             time: 0.,
             tick: 0,
             world: EcsWorld::from_objects(vec![]).unwrap(),
-            module_data: BTreeMap::from([("another.module/1".into(), json!({"retained":7}))]),
+            module_data: BTreeMap::from([("another.module/1".into(), json!({"retained":7}))])
+                .into(),
             control: SessionControl::default(),
         }
     }

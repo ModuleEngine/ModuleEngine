@@ -77,7 +77,7 @@ pub use environment::{
     RenderEnvironment, SkyParameters,
 };
 pub use game::{
-    GameEvent, GameInput, GameSession, GameState, SceneTransition, SessionControl,
+    GameEvent, GameInput, GameSession, GameState, ModuleData, SceneTransition, SessionControl,
     world_command_diff,
 };
 pub use game_contributions::{
