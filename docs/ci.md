@@ -83,7 +83,10 @@ The required matrix and the documentation route stay the same.
   offscreen frame on lavapipe, a one-move win and a restart of the process with
   the winning profile. Separate profiles exercise both save modes. The Release
   artifact keeps the PNG and a summary of checksums under `team-delivery/`.
-  The test checks the frame size. It does not compare pixels to a reference.
+  This transfer checks the frame size. A separate [two-project check](engine-profiles.md#two-games)
+  compares pixels across fresh exports. Changes to project creation, Project
+  settings and the [frame example](../crates/player/examples/garden_frame.rs)
+  also select this job. Its six images and checksums go to `team-delivery/pair/`.
 - **Player** checks changes to SDK export, its verification tool or code in the
   external counter template. A [pinned older game](external-sdk.md#sdk-upgrade-check)
   is built with its own SDK, the current SDK and its original SDK again.

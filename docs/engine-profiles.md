@@ -49,6 +49,8 @@ the installed active contracts and creates a new profile version in the working 
 are allowed within available modules and pinned contracts. In Team, the Engine
 architecture is frozen by the delivery. These are authoring rules, not isolation of untrusted code.
 
+<a id="two-games"></a>
+
 **Checking two inherited projects.** Give A and B separate project folders
 and [separate test profiles](g1-game.md#progress-and-service-errors). The test
 `inherited_games_keep_separate_scenes_progress_and_render_choices_across_rollback`
@@ -60,7 +62,22 @@ features, authored bytes, asset hashes, render commands and resumed gameplay.
 On Windows a reader also blocks replacement of B's project file while a scene
 and the tone mapping are changing. The test verifies the previous files and both
 saved games before it retries the rendering change. It rebuilds a headless host
-on each visit. Fresh Player exports and rendered pixels need separate checks.
+on each visit.
+
+**Checking fresh exports.** In [Linux Release CI](ci.md), Full uses the G1 preset
+to create two projects with the same Engine lock. It exports both games before
+the change, with Reinhard in B and after restoring B. Each export gets a new
+folder and the same prebuilt Player. The test changes only B's temporary JSON
+fixture. The editor test above exercises the save transaction.
+
+The exported executables load distinct profiles through Continue. A keeps its
+one-move win and B keeps a game in progress. To test the image independently
+of these saves, a small consumer of the Player library opens each sealed package
+with services off. It plays the first move east and renders tick 3 at 960×540
+on software Vulkan. The test requires the same game view and assets, different
+render commands and RGBA pixels only for the edited B, and exact recovery after
+rollback. The comparison applies to this fixed input and device within one run.
+It does not measure window presentation or require identical pixels across drivers.
 
 <a id="миграция-существующего-проекта"></a>
 

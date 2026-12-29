@@ -94,6 +94,12 @@ def execute(exe, *arguments, cwd, env, lines=None):
         return output
 
 
+def new_profile(profile):
+    profile.mkdir()
+    (profile / ".first-slots-fixture").write_bytes(b"ModuleEngine isolated G1 persistence fixture\n")
+    return profile
+
+
 def play(player, cwd, env, profile, actions, background):
     mode = ["--async-saves"] if background else []
     inputs = "".join(json.dumps({"actions": [a] if a else []}) + "\n" for a in actions)
@@ -104,7 +110,99 @@ def play(player, cwd, env, profile, actions, background):
     for i, step in enumerate(stream[1:], 1):
         require(step["step_error"] is None and step["snapshot"]["tick"] == i
                 and not step["unsaved_after_completion"], f"Failed G1 step {i}")
-    return stream[-1]["snapshot"]["module_data"]["g1.profile/1"]
+    return stream[-1]["snapshot"]["module_data"]
+
+
+def verify_project_pair(folder, full, env, cwd, runtime, expected_player, evidence):
+    """Use two independently authored games and six freshly published exports."""
+    subprocess.run(["cargo", "build", "--release", "--offline", "--locked", "-p", "module-engine-player",
+                    "--no-default-features", "--features", ",".join(FEATURES), "--example", "garden_frame"],
+                   cwd=ROOT, check=True)
+    render = ROOT / "target/release/examples/garden_frame"
+    editor = full / "ModuleEngine"
+    evidence.mkdir()
+    games = {}
+    profiles = {}
+    original = {}
+    for name in "AB":
+        source = folder / f"source-{name}" / "project.json"
+        source.parent.mkdir()
+        execute(editor, "--new-g1", source, cwd=full, env=env)
+        game = read(source)
+        require(game["engine_lock"] and len(game["game"]["scene_assets"]) == 10
+                and not game["custom_sources"], f"Incomplete First Seed project {name}")
+        require(game["project"]["variants"].get("tonemap", "aces") == "aces", "Expected ACES")
+        games[name] = source
+        original[name] = inventory(source.parent)
+        profiles[name] = new_profile(folder / f"profile-{name}")
+
+    a, b = games["A"], games["B"]
+    lock = read(a)["engine_lock"]
+    require(lock == read(b)["engine_lock"], "The two templates did not start with the same Engine")
+    # The editor test covers publication transactions. Here only the isolated
+    # B fixture changes, with a byte guard on both generations of its descriptor.
+    initial = b.read_bytes()
+    candidate = json.loads(initial)
+    candidate["project"]["variants"]["tonemap"] = "reinhard"
+    changed = json.dumps(candidate, ensure_ascii=False, indent=2).encode()
+    saves = {}
+    receipts = {}
+    for stage, order in (("before", "AB"), ("edit", "BA"), ("rollback", "AB")):
+        if stage != "before":
+            previous, current = (initial, changed) if stage == "edit" else (changed, initial)
+            require(b.read_bytes() == previous, "Unexpected B generation")
+            b.write_bytes(current)
+        for name in order:
+            label = f"{stage}-{name}"
+            package = folder / label
+            source = games[name]
+            execute(editor, "--export-game", source, package, cwd=full, env=env)
+            player = package / "Player"
+            files = inventory(package)
+            require(files["Player"] == expected_player and read(package / "player.json")["native_features"] == FEATURES,
+                    f"Wrong Player in {label}")
+            project = read(package / "project.json")
+            require(project["engine_lock"] == lock and project["project"] == read(source)["project"],
+                    f"Engine or Project changed in {label}")
+            if stage == "before":
+                move, phase = ("north", "Victory") if name == "A" else ("east", "Playing")
+                data = play(player, cwd, runtime, profiles[name], [None, "g1.play", f"g1.{move}"], False)
+                slot, = profiles[name].rglob("slot-*.json")
+                view = data["g1.view/1"]
+                require(view["phase"] == phase and view["moves"] == 1 and not view["warning"]
+                        and read(slot)["data"] == data["g1.profile/1"], f"Missing progress in {label}")
+                saves[name] = (data["g1.profile/1"], view, digest(slot))
+            resumed = play(player, cwd, runtime, profiles[name], [None, "g1.continue"], False)
+            slot, = profiles[name].rglob("slot-*.json")
+            require((resumed["g1.profile/1"], resumed["g1.view/1"], digest(slot)) == saves[name],
+                    f"Unexpected Continue in {label}")
+
+            # Hold the input, tick and history constant independently of the
+            # two deliberately different saves. Use a new host each time.
+            target = evidence / label
+            execute(render, package, target, cwd=cwd, env=runtime)
+            row = read(target / "frame.json")
+            resources = {k: v for k, v in files.items() if k not in ("player.json", "project.json")}
+            row.update(png=digest(target / "frame.png"), slot=digest(slot),
+                       resources=hashlib.sha256(json.dumps(resources, sort_keys=True).encode()).hexdigest(),
+                       player=files["Player"], project=files["project.json"])
+            receipts[label] = row
+            require(inventory(package) == files, f"Mutated Player in {label}")
+            for key, path in games.items():
+                wanted = original[key].copy()
+                if key == "B" and stage == "edit":
+                    wanted["project.json"] = hashlib.sha256(changed).hexdigest()
+                require(inventory(path.parent) == wanted, f"Changed source {key} in {label}")
+
+    require(saves["A"][0] != saves["B"][0], "Profiles were not distinguished")
+    require(receipts["before-A"] == receipts["edit-A"] == receipts["rollback-A"], "A changed")
+    first, active, last = (receipts[key] for key in ("before-B", "edit-B", "rollback-B"))
+    require(first == last, "B rollback did not restore the original package and image")
+    require(first["view"] == active["view"] and first["resources"] == active["resources"]
+            and first["commands"] != active["commands"]
+            and first["rgba"] != active["rgba"], "B tone mapping did not change the rendered game in isolation")
+    (evidence / "pair.json").write_text(json.dumps(receipts, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print("Verified six packaged scenes, isolated saves and ACES / Reinhard / ACES frames", flush=True)
 
 
 def verify_delivery(folder, full):
@@ -129,7 +227,7 @@ def verify_delivery(folder, full):
     require(set(sealed) == players and inventory(source / "players") == sealed,
             "The G1 Team must carry the four prebuilt variants")
     team = source.rename(folder / "moved team")
-    full.rename(folder / "retired full")
+    retired = full.rename(folder / "retired full")
     marker = read(team / ".module-engine-package.json")
     require(marker["profile"] == "team" and not (team / "Cargo.toml").exists(), "Expected Team")
     support = inventory(team / "scripts")
@@ -166,15 +264,13 @@ def verify_delivery(folder, full):
         raise ValueError("Expected a 960 by 540 PNG from the verified Player")
     modes = {}
     for background in (False, True):
-        profile = folder / ("async" if background else "sync")
-        profile.mkdir()
-        (profile / ".first-slots-fixture").write_bytes(b"ModuleEngine isolated G1 persistence fixture\n")
-        win = play(player, cwd, runtime, profile, [None, "g1.play", "g1.north"], background)
+        profile = new_profile(folder / ("async" if background else "sync"))
+        win = play(player, cwd, runtime, profile, [None, "g1.play", "g1.north"], background)["g1.profile/1"]
         slot, = profile.rglob("slot-*.json")
         saved = slot.read_bytes()
         require(win["campaign"]["best"].get("level01") == 1 and json.loads(saved)["data"] == win,
                 "First Seed win was not published")
-        reopened = play(player, cwd, runtime, profile, [None], background)
+        reopened = play(player, cwd, runtime, profile, [None], background)["g1.profile/1"]
         require(reopened == win and slot.read_bytes() == saved, "Reopening changed the winning profile")
         modes[profile.name] = {"best": win["campaign"]["best"]["level01"], "slot_sha256": digest(slot)}
         print(f"Restored one-move win, async={background}, profile SHA-256={digest(slot)}", flush=True)
@@ -185,6 +281,11 @@ def verify_delivery(folder, full):
                "players": sealed}
     (evidence / "summary.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"Relocated Team exported G1, {len(before)} files, Player SHA-256={expected}", flush=True)
+
+    # Restore the original engine location only after Team and Player have
+    # proved they work with the source package out of reach.
+    retired.rename(full)
+    verify_project_pair(folder, full, env, cwd, runtime, expected, evidence / "pair")
 
 
 if __name__ == "__main__":
