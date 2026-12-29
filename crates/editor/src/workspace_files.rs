@@ -1447,6 +1447,179 @@ mod tests {
             selected.game.as_ref().unwrap().execution
         );
     }
+    fn garden_sources(
+        checkout: &Path,
+        current: &GraphDocument,
+    ) -> (module_engine_script::TestArtifactGuard, Distribution) {
+        let (engine, full) = distribution(current, DistributionProfile::Full);
+        let template_source = checkout.join("examples/crate-garden");
+        let files = collect_resources(current, &template_source, engine.path()).unwrap();
+        for (relative, path) in files {
+            let target = engine.path().join("examples/crate-garden").join(relative);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::copy(path, target).unwrap();
+        }
+        (engine, full)
+    }
+
+    #[cfg(all(feature = "g1", feature = "persistence", feature = "vulkan"))]
+    #[test]
+    fn inherited_games_keep_separate_scenes_progress_and_render_choices_across_rollback() {
+        use crate::project::{open_with_source_state, save_with_source_state};
+        use module_engine_core::{GameInput, project_commands, set_project_variant};
+        use module_engine_editor_composition::g1;
+        use module_engine_host::{GameHost, HostOptions, RenderMode};
+        use module_engine_host_services::HostServiceRegistry;
+
+        // Start from disk on every visit. The same game namespace in two builds
+        // needs distinct profile roots, even when the project paths differ.
+        fn visit(
+            path: &Path,
+            backend: &Path,
+            profile: &Path,
+            actions: &[&str],
+        ) -> (g1::Profile, g1::View) {
+            let document = crate::project::open(path).unwrap();
+            let root = path.parent().unwrap();
+            AssetManifest::from_value(&document.asset_manifest)
+                .unwrap()
+                .verify(root)
+                .unwrap();
+            let composition = crate::host::composition_at(backend).unwrap();
+            let world_node = composition
+                .modules
+                .render_route(&document)
+                .unwrap()
+                .world
+                .id
+                .clone();
+            let mut host = GameHost::build(
+                document,
+                composition,
+                HostOptions {
+                    asset_root: root.into(),
+                    backend_root: Some(backend.into()),
+                    compile_root: None,
+                    render: RenderMode::Headless { world_node },
+                    services: HostServiceRegistry::headless_saves_at(profile.to_owned()).unwrap(),
+                    script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
+                    services_enabled: true,
+                },
+                None,
+            )
+            .unwrap();
+            host.step(1. / 60., &GameInput::default()).unwrap();
+            for action in actions {
+                host.step(1. / 60., &g1::action_input(action)).unwrap();
+                assert!(!host.services.has_unsaved_effects());
+            }
+            let state = host.session.state();
+            (g1::profile(state).unwrap(), g1::view(state).unwrap())
+        }
+
+        let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        let case = module_engine_script::TestArtifactGuard::new(
+            &checkout.join("work/g1-20261026/editor-tests"),
+            "garden-independent",
+        )
+        .unwrap();
+        let source = case.path().join("source/author.json");
+        fs::create_dir(source.parent().unwrap()).unwrap();
+        let current = crate::game_templates::g1_document();
+        let (engine, full) = garden_sources(&checkout, &current);
+        fs::write(&source, serde_json::to_vec_pretty(&current).unwrap()).unwrap();
+        let create = |name: &str| {
+            let project = new_project(
+                &source,
+                &case.path().join(name),
+                &current,
+                &full,
+                ProjectTemplate::G1,
+            )
+            .unwrap();
+            let profile = case.path().join(format!("profile-{name}"));
+            fs::create_dir(&profile).unwrap();
+            let loaded = open_with_source_state(&project.path).unwrap();
+            assert_eq!(loaded.document, project.document);
+            assert_eq!(
+                loaded.document.game.as_ref().unwrap().scene_assets.len(),
+                10
+            );
+            (project.path, profile, loaded)
+        };
+        let (a, state_a, first) = create("A");
+        let (b, state_b, second) = create("B");
+        let root_a = a.parent().unwrap().canonicalize().unwrap();
+        let root_b = b.parent().unwrap().canonicalize().unwrap();
+        assert_ne!(root_a, root_b);
+        assert_ne!(
+            state_a.canonicalize().unwrap(),
+            state_b.canonicalize().unwrap()
+        );
+        assert!(first.document.engine_lock.is_some());
+        assert_eq!(first.document.engine_lock, second.document.engine_lock);
+        let features = |doc: &GraphDocument| {
+            crate::game_package::selected_features(doc, engine.path()).unwrap()
+        };
+        let selected = features(&first.document);
+        assert!(selected.contains("g1") && selected.contains("persistence"));
+        assert_eq!(selected, features(&second.document));
+        let commands = |doc: &GraphDocument| project_commands(doc, 0.).unwrap();
+        let baseline = commands(&first.document);
+        assert_eq!(baseline, commands(&second.document));
+        let win = visit(&a, engine.path(), &state_a, &["g1.play", "g1.north"]);
+        let move_east = visit(&b, engine.path(), &state_b, &["g1.play", "g1.east"]);
+        assert_eq!(win.1.phase, g1::Phase::Victory);
+        assert_eq!(move_east.1.phase, g1::Phase::Playing);
+        assert_ne!(win.0, move_east.0);
+        let check_a = || {
+            first.files.verify(&root_a).unwrap();
+            let doc = crate::project::open(&a).unwrap();
+            assert_eq!(doc, first.document);
+            assert_eq!(features(&doc), selected);
+            assert_eq!(commands(&doc), baseline);
+            assert_eq!(visit(&a, engine.path(), &state_a, &["g1.continue"]), win);
+        };
+
+        let mut changed = second.document.clone();
+        assert!(set_project_variant(&mut changed, "tonemap", "unknown").is_err());
+        assert_eq!(changed, second.document);
+        set_project_variant(&mut changed, "tonemap", "reinhard").unwrap();
+        let busy = module_engine_project::begin_publication(&root_b).unwrap();
+        let err = save_with_source_state(&b, &changed, &second.files).unwrap_err();
+        assert!(err.contains("in use"), "{err}");
+        drop(busy);
+        second.files.verify(&root_b).unwrap();
+        save_with_source_state(&b, &changed, &second.files).unwrap();
+        let active = open_with_source_state(&b).unwrap();
+        assert_eq!(active.document, changed);
+        assert_ne!(commands(&active.document), baseline);
+        assert_eq!(features(&active.document), selected);
+        check_a();
+        assert_eq!(
+            visit(&b, engine.path(), &state_b, &["g1.continue"]),
+            move_east
+        );
+
+        // A stale baseline cannot authorize overwriting the edited generation.
+        assert!(save_with_source_state(&b, &second.document, &second.files).is_err());
+        active.files.verify(&root_b).unwrap();
+        save_with_source_state(&b, &second.document, &active.files).unwrap();
+        second.files.verify(&root_b).unwrap();
+        let restored = crate::project::open(&b).unwrap();
+        assert_eq!(restored, second.document);
+        assert_eq!(commands(&restored), baseline);
+        assert_eq!(features(&restored), selected);
+        check_a();
+        assert_eq!(
+            visit(&b, engine.path(), &state_b, &["g1.continue"]),
+            move_east
+        );
+    }
+
     #[test]
     fn g1_new_json_transaction_copies_registered_palette_audio_and_preserves_conflicts() {
         use crate::engine_profiles::{EngineChoice, ProfileKind};
@@ -1462,14 +1635,7 @@ mod tests {
         let source = case.path().join("source");
         fs::create_dir_all(&source).unwrap();
         let current = crate::game_templates::g1_document();
-        let (engine, full) = distribution(&current, DistributionProfile::Full);
-        let template_source = checkout.join("examples/crate-garden");
-        let files = collect_resources(&current, &template_source, engine.path()).unwrap();
-        for (relative, path) in files {
-            let target = engine.path().join("examples/crate-garden").join(relative);
-            fs::create_dir_all(target.parent().unwrap()).unwrap();
-            fs::copy(path, target).unwrap();
-        }
+        let (engine, full) = garden_sources(&checkout, &current);
         let source_path = source.join("author.json");
         let original = serde_json::to_vec_pretty(&current).unwrap();
         fs::write(&source_path, &original).unwrap();

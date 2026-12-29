@@ -49,6 +49,17 @@ the installed active contracts and creates a new profile version in the working 
 are allowed within available modules and pinned contracts. In Team, the Engine
 architecture is frozen by the delivery. These are authoring rules, not isolation of untrusted code.
 
+**Checking two inherited projects.** Give A and B separate project folders
+and [separate test profiles](g1-game.md#progress-and-service-errors). The test
+`inherited_games_keep_separate_scenes_progress_and_render_choices_across_rollback`
+creates two Crate Garden projects in Full. It wins in A and leaves a move in
+progress in B. It changes B's tone mapping from ACES to Reinhard, reopens each
+project and restores B using the accepted file generation. It checks a rejected
+variant, a busy writer and a stale rollback. It compares engine pins, selected
+features, authored bytes, asset hashes, render commands and resumed gameplay.
+The test rebuilds a headless host on each visit. Fresh Player exports, rendered
+pixels and failure during a disk write need separate checks.
+
 <a id="миграция-существующего-проекта"></a>
 
 ## Migrating an existing project
