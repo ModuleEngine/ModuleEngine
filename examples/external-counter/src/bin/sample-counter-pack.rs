@@ -409,16 +409,20 @@ mod tests {
         wrong.id = "other.game.ui";
         assert!(WindowUi::bind(&host, wrong).is_err());
         let callbacks = WindowUi::bind(&host, presentation()).unwrap();
-        let frame = |controls: &WindowUi, host: &module_engine_host::GameHost, key, focused| {
+        let frame = |ctx: &egui::Context,
+                     controls: &WindowUi,
+                     host: &module_engine_host::GameHost,
+                     key,
+                     focused,
+                     pressed| {
             let mut input = GameInput::default();
-            let ctx = egui::Context::default();
             let output = ctx.run_ui(
                 egui::RawInput {
                     focused,
                     events: vec![egui::Event::Key {
                         key,
                         physical_key: Some(key),
-                        pressed: true,
+                        pressed,
                         repeat: false,
                         modifiers: egui::Modifiers::NONE,
                     }],
@@ -456,18 +460,40 @@ mod tests {
             output.drop_without_applying_deltas();
             (input, labels)
         };
-        let (anonymous, labels) = frame(&WindowUi::default(), &host, egui::Key::Space, true);
+        let (anonymous, labels) = frame(
+            &egui::Context::default(),
+            &WindowUi::default(),
+            &host,
+            egui::Key::Space,
+            true,
+            true,
+        );
         assert!(!anonymous.pressed(counter::BOOST));
         assert!(labels.is_empty());
-        let (unfocused, _) = frame(&callbacks, &host, egui::Key::Space, false);
+        let (unfocused, _) = frame(
+            &egui::Context::default(),
+            &callbacks,
+            &host,
+            egui::Key::Space,
+            false,
+            true,
+        );
         assert!(!unfocused.pressed(counter::BOOST));
-        let (boost, labels) = frame(&callbacks, &host, egui::Key::Space, true);
+        let ctx = egui::Context::default();
+        let (boost, labels) = frame(&ctx, &callbacks, &host, egui::Key::Space, true, true);
         assert!(boost.pressed(counter::BOOST));
         assert!(labels.iter().any(|s| s == "Counter 0"));
         assert_eq!(host.step(1. / 60., &boost).unwrap(), 1);
         let value = 60 + counter::STEP;
         assert_eq!(host.session.system_states()["counter"]["ticks"], value);
-        let (restart, labels) = frame(&callbacks, &host, egui::Key::R, true);
+        // The same context tracks the held key across frames. Repeated
+        // key-down and key-up events must not generate a second action.
+        let (held, labels) = frame(&ctx, &callbacks, &host, egui::Key::Space, true, true);
+        assert!(!held.pressed(counter::BOOST));
+        assert!(labels.contains(&format!("Counter {value}")));
+        let (released, _) = frame(&ctx, &callbacks, &host, egui::Key::Space, true, false);
+        assert!(!released.pressed(counter::BOOST));
+        let (restart, labels) = frame(&ctx, &callbacks, &host, egui::Key::R, true, true);
         assert!(labels.contains(&format!("Counter {value}")));
         assert!(restart.restart);
         host.step(1. / 60., &restart).unwrap();

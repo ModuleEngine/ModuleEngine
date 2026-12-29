@@ -249,6 +249,29 @@
       ]
     ]
   },
+  "player-controls-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-player",
+        "--features",
+        "ui,g1,puzzle,arpg,persistence",
+        "--lib",
+        "--",
+        "--test-threads=1"
+      ]
+    ]
+  },
   "external-sdk-contracts": {
     "group": "gpu",
     "render": "offscreen",

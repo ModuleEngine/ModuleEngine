@@ -70,7 +70,11 @@ impl WindowUi {
         host: &module_engine_host::GameHost,
         source: UiContribution,
     ) -> Result<Self, String> {
-        if host.presentation_id() != Some(source.id) {
+        Self::bind_owner(host.presentation_id(), source)
+    }
+
+    fn bind_owner(owner: Option<&str>, source: UiContribution) -> Result<Self, String> {
+        if owner != Some(source.id) {
             return Err(format!(
                 "UI contribution '{}' does not match the active game",
                 source.id
@@ -514,6 +518,28 @@ mod tests {
             has_input: None,
             capture_input: None,
         }
+    }
+
+    #[test]
+    fn external_ui_needs_an_active_owner_and_cannot_replace_installed_callbacks() {
+        assert!(WindowUi::bind_owner(None, synthetic_contribution(None)).is_err());
+        for id in [
+            "arpg.presentation",
+            "g1.presentation",
+            "puzzle.presentation",
+        ] {
+            if installed().get(Some(id)).is_some() {
+                let mut source = synthetic_contribution(None);
+                source.id = id;
+                assert!(WindowUi::bind_owner(Some(id), source).is_err());
+            }
+        }
+        let source = synthetic_contribution(None);
+        let id = source.id;
+        let session = WindowUi::bind_owner(Some(id), source).unwrap();
+        assert!(session.source(Some(id)).is_some());
+        assert!(session.source(Some("other.presentation")).is_none());
+        assert!(WindowUi::default().source(Some(id)).is_none());
     }
 
     #[test]

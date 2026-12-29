@@ -22,6 +22,8 @@ normal executable, generated fixtures and validated native captures; it does not
 
 Submit `external-sdk-contracts` with author `sdk` to build two independent Cargo projects on a fixed SDK. The check runs the example's six tests, including a failed write with retry, concurrent publication and a key event through the Player HUD. It hides the project sources and SDK before launching the sealed applications. It verifies project isolation and rejection of incompatible packages. Then run `external-sdk-window` with the same author and commit for the relocated A, B and A-data packages. Inspect the object colors in the captures. These checks establish neither input latency nor display timing or performance. See the [external SDK contract](external-sdk.md).
 
+`player-controls-contracts` exercises the ordinary Player with G1, Puzzle and ARPG callbacks installed together. It includes refusal of callbacks for a missing or already registered owner. This check runs without a native window.
+
 <a id="запуск-и-окружение"></a>
 
 ## Launch and Environment
