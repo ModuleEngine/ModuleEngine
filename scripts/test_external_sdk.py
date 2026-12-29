@@ -48,7 +48,9 @@ class FixedSdkTests(unittest.TestCase):
             root = Path(name).resolve()
             (root / "content").mkdir()
             game = "sample-counter-game"
-            files = (game, "content/application.json", "content/project.json", "content/player.json")
+            files = (game, "content/application.json", "content/project.json", "content/player.json",
+                     "content/README.txt", "content/LICENSE-MIT", "content/LICENSE-APACHE",
+                     "content/THIRD-PARTY-LICENSES.txt")
             for file in files:
                 (root / file).write_bytes(b"fixture")
             self.assertEqual(set(runner.delivery_inventory(root, game)), set(files))
@@ -63,6 +65,34 @@ class FixedSdkTests(unittest.TestCase):
             (root / "content/project.json").unlink()
             with self.assertRaisesRegex(ValueError, "sealed content"):
                 runner.delivery_inventory(root, game)
+
+    def test_delivery_notices_are_sealed_and_match_the_installed_sdk(self):
+        with tempfile.TemporaryDirectory() as name:
+            product = Path(name) / "product"
+            content = product / "content"
+            content.mkdir(parents=True)
+            installed = Path(name) / "sdk"
+            installed.mkdir()
+            for file in sdk.NOTICES:
+                for location in (content, installed):
+                    (location / file).write_bytes(file.encode())
+            sdk.write(installed / "sdk-package.json", {"files": sdk.inventory(installed)})
+            (content / "README.txt").write_text("\n".join(sdk.NOTICES), encoding="utf8")
+            sealed = sdk.inventory(content)
+            sdk.write(content / "player.json", {"files": sealed})
+            runner.check_delivery_documents(product, installed)
+            for file in (*sdk.NOTICES, "README.txt"):
+                with self.subTest(unlisted=file):
+                    sdk.write(content / "player.json", {"files": {k: v for k, v in sealed.items() if k != file}})
+                    with self.assertRaisesRegex(ValueError, "notice|README"):
+                        runner.check_delivery_documents(product, installed)
+            # A self-consistent package can still contain notices from the wrong SDK.
+            notice = content / "THIRD-PARTY-LICENSES.txt"
+            notice.write_bytes(b"different")
+            sealed[notice.name] = sdk.digest(notice)
+            sdk.write(content / "player.json", {"files": sealed})
+            with self.assertRaisesRegex(ValueError, "delivery notice"):
+                runner.check_delivery_documents(product, installed)
 
     def test_native_diagnostics_do_not_corrupt_replay_or_rejection(self):
         with tempfile.TemporaryDirectory() as name:

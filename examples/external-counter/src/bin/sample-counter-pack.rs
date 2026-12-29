@@ -6,6 +6,15 @@ use sample_counter_game::{SDK_PIN, composition, counter};
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, path::Path};
 
+// The SDK is fixed when the developer builds this tool. A later reissue must
+// never change the notices copied by an existing packer.
+const DOCUMENTS: &[(&str, &[u8])] = &[
+    ("LICENSE-MIT", include_bytes!("../../../sdk/LICENSE-MIT")),
+    ("LICENSE-APACHE", include_bytes!("../../../sdk/LICENSE-APACHE")),
+    ("THIRD-PARTY-LICENSES.txt", include_bytes!("../../../sdk/THIRD-PARTY-LICENSES.txt")),
+    ("README.txt", b"Run sample-counter-game --window from the delivery folder.\nKeep the content directory beside the game.\nEngine licenses: LICENSE-MIT and LICENSE-APACHE.\nThird-party notices: THIRD-PARTY-LICENSES.txt.\n"),
+];
+
 fn main() {
     if let Err(error) = run() {
         eprintln!("sample-counter-pack: {error}");
@@ -155,8 +164,15 @@ fn write_seal(root: &Path, red: u8) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     fs::write(root.join("application.json"), SDK_PIN).map_err(|e| e.to_string())?;
+    for &(name, bytes) in DOCUMENTS {
+        if bytes.is_empty() {
+            return Err(format!("Empty distribution document: {name}"));
+        }
+        fs::write(root.join(name), bytes).map_err(|e| e.to_string())?;
+    }
     let files = ["project.json", "application.json"]
         .into_iter()
+        .chain(DOCUMENTS.iter().map(|&(name, _)| name))
         .map(|name| Ok((name.into(), hash_file(&root.join(name))?)))
         .collect::<Result<BTreeMap<_, _>, String>>()?;
     let manifest = PlayerManifest {

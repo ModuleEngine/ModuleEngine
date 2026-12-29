@@ -23,6 +23,10 @@ only the game and its adjacent `content`. Runtime needs no Cargo, Editor or
 source discovery. Audio and persistence are disabled. A different project ID
 or SDK pin fails validation. Existing content is never repinned.
 
+Build this template with a fixed SDK containing `LICENSE-MIT`, `LICENSE-APACHE`
+and `THIRD-PARTY-LICENSES.txt`. The packer includes those same files and
+`README.txt` in the sealed content. Keep all seven content files together.
+
 To vary data without recompiling, copy the same game executable to another
 new folder. Use the original `sample-counter-pack --seal <other folder>/content
 --red 17`. Its final-world report must show red 17 with an unchanged game

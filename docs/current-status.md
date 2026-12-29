@@ -23,6 +23,7 @@ The [external SDK consumer](external-sdk.md) uses an exported source SDK and an 
 Fresh external counter projects build a separate `sample-counter-pack`
 developer tool for preparing content. The game rejects preparation commands.
 Distribute only `sample-counter-game` and its sealed `content` directory.
+Content includes a README and three notices from the fixed SDK.
 Existing projects keep their original command line.
 
 Packaged applications use the precompiled-only script provider. Editor Play and export retain the authoring provider. Existing Custom manifests are unchanged.

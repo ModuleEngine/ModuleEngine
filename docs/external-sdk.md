@@ -23,7 +23,7 @@ Use a new destination for each export. Only a committed `full` delivery with
 valid source pins can export the native SDK or template. Each command resolves
 `HEAD` once and reads the same commit throughout. Staged, unstaged and
 untracked changes are excluded. The SDK includes the Cargo workspace, package
-sources, assets and examples. It excludes build outputs, local author data
+sources, assets, examples and [distribution notices](licensing.md). It excludes build outputs, local author data
 and executable tools. `sdk-package.json` records the
 source commit, SDK identity and every delivered file hash. This first source SDK
 contains the stock source packages too; it is not the final game delivery. The
@@ -144,7 +144,11 @@ in their manifests. A source SDK is a development input.
 ## Verification and limits
 
 The external SDK check retains the build tools separately. Each of the four
-deliveries must contain exactly one game executable and three data files.
+deliveries must contain exactly one game executable, three JSON files,
+`README.txt`, `LICENSE-MIT`, `LICENSE-APACHE` and `THIRD-PARTY-LICENSES.txt`.
+The packer embeds the three notices at build time. The verification step
+checks the sealed file hashes, the README references and the exact bytes
+against each fixed SDK. Pair new templates with an SDK that contains all three.
 The game must reject both producer commands without creating a destination
 or modifying its files. The check verifies that known packaging markers are
 present in the developer binary and absent in the game. It runs the original

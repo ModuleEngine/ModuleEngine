@@ -136,7 +136,8 @@ def retain_developer_tool(products, output, label, exe):
 
 def delivery_inventory(product, filename):
     expected = {filename, "content", "content/player.json",
-                "content/project.json", "content/application.json"}
+                "content/project.json", "content/application.json", "content/README.txt",
+                *(f"content/{name}" for name in sdk.NOTICES)}
     entries = {p.relative_to(product).as_posix(): p for p in product.rglob("*")}
     if set(entries) != expected or any(
             p.is_symlink() or p.resolve(strict=True) != p or
@@ -144,6 +145,20 @@ def delivery_inventory(product, filename):
             for name, p in entries.items()):
         raise ValueError("Only the application and sealed content may be delivered")
     return sdk.inventory(product)
+
+
+def check_delivery_documents(product, installed):
+    content = product / "content"
+    sealed = sdk.read(content / "player.json")["files"]
+    guide = (content / "README.txt").read_text(encoding="utf-8")
+    if sealed.get("README.txt") != sdk.digest(content / "README.txt"):
+        raise ValueError("Unsealed game README")
+    source = sdk.read(installed / "sdk-package.json")["files"]
+    for name in sdk.NOTICES:
+        digest = sdk.digest(content / name)
+        if (name not in guide or not (content / name).stat().st_size or
+                not (digest == sealed.get(name) == source.get(name) == sdk.digest(installed / name))):
+            raise ValueError(f"Missing, changed or unlisted delivery notice: {name}")
 
 
 def refuse_authoring(exe, scratch, label, env, output):
@@ -338,6 +353,10 @@ def main(output):
                    for name in ("A", "B", "A-data", "A-updated")}
     if inventories != deliveries:
         raise ValueError("Runtime, negative checks or SDK update changed a sealed delivery")
+    fixed = {"A": "A-sdk-retained", "A-data": "A-sdk-retained",
+             "A-updated": "A-updated-hidden/sdk", "B": "B-hidden/sdk"}
+    for name in inventories:
+        check_delivery_documents(output / name, scratch / fixed[name])
     sdk.write(output / "inventories.json", inventories)
     sdk.write(output / "summary.json", {"passed": True, "consumers": consumers,
               "replays": 4, "negative_package_controls": 12, "delivery_files": inventories,
