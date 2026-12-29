@@ -58,6 +58,11 @@ project.json
 toolchain-manifest.json
 run.ps1
 scripts/bootstrap.ps1
+scripts/env.ps1
+scripts/python-runtime.ps1
+scripts/python_runtime.py
+scripts/linux-toolchain.json
+scripts/linux_prerequisites.py
 assets/gpu/...
 tools/dxc/... DLL + licenses
 .sdk/Cargo.toml
@@ -65,7 +70,9 @@ tools/dxc/... DLL + licenses
 .sdk/crates/engine-core/...
 ~~~
 
-.sdk содержит Core контракт для compiled Custom, без native editor/Vulkan authoring пакетов. SDK lock нормализуется из полного Cargo.lock и проверяется как подмножество тех же name/version/source. Compiler берёт tools/cache из package root, sources из .sdk. Неполный SDK даёт ошибку без fallback к original E. Явный Team профиль на Full также требует собственного SDK для compiled Custom.
+При экспорте Team из каталога `scripts/` поставки Full копируются только шесть указанных выше файлов. Они обеспечивают подготовку Windows, проверку Python и настройку окружения, проверку зависимостей Linux и сведения о наборе инструментов. Экспорт сверяет выбранные файлы с описью Full и фиксирует хеши копий в `backend_files`. Если указан хотя бы один такой хеш, при открытии Team проверяется весь набор. Ранее выпущенные пакеты без этих хешей проходят прежние проверки. Храните опись вместе с пакетом. CI, задания очереди, бенчмарки и прототипы разработки движка остаются в Full. Авторские ресурсы игры и процессы Player поставляются по своим правилам.
+
+.sdk содержит Core контракт для compiled Custom, без native editor/Vulkan authoring пакетов. SDK lock нормализуется из полного Cargo.lock и проверяется как подмножество тех же name/version/source. Compiler берёт tools/cache из package root, sources из .sdk. Неполный SDK даёт ошибку без обращения к исходной рабочей копии. Явный Team профиль на Full также требует собственного SDK для compiled Custom.
 
 Экспорт scoped к выбранному Full source/resource root; registered assets разрешаются относительно открытого JSON. Нельзя писать внутрь копируемых деревьев/поверх непустого каталога. project.json, marker, executable, .sdk и cache пути зарезервированы. Неполный результат при ошибке сохраняется для диагностики.
 

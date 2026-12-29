@@ -166,7 +166,7 @@ Applying a compatible render graph/HLSL or permitted Project controls preserves 
 
 Undo/redo and checkpoints preserve GraphDocument, including scenes, prefabs, graphs, source code, and parameters. They do not preserve live objects, timers, GPU resources, or Custom runtime state. Restoring a document does not rewind Play.
 
-Merge normalizes ordinary Graph nodes by ID and edges by input. Scene object arrays and ExecutionGraph stage/node arrays do not yet have element-by-element ID-aware merging: overlapping changes to such an array produce a whole-array conflict with base/ours/theirs. On conflict, preview retains the base. This is a boundary of the current algorithm, not automatic merging of two scenes.
+Merge normalizes ordinary Graph nodes by ID and edges by input. It tracks the authored sequence at each level and requires a choice for the entire graph scope when concurrent ordering changes are incompatible. Scene objects merge by unique ID with whole-record semantics. The result must match an input order and link structure. Parameters of distinct systems can merge on an identical schedule. Ambiguities retain the entire array with base, ours and theirs. The preview keeps the base at each conflict.
 
 More detail: [format](graph-format.md), [module execution](module-execution.md), [scenes](scenes.md), [game editor](editor-game.md), [content](content.md), [Custom state](custom-state.md), [history](history-assets.md).
 

@@ -6,6 +6,12 @@
 
 The [approved 1.0 architecture](decisions.md#native-sdk-10) is a target, not a claim of implementation. The [roadmap transition](product-roadmap.md#transition-10) separates merged technical work, open candidates and outstanding owner checks.
 
+[Save As](asset-workspace-api.md) into an existing folder now shares the project
+writer lock with Save and file history. Rollback checks changed outputs before removal.
+The editor publishes a metadata backup only after flushing and verifying its contents.
+Picker imports stage outside the catalog and publish resources and project
+metadata together. Asset scans refuse incomplete generations.
+
 The [product roadmap](product-roadmap.md#map) owns current priorities, status and user acceptance. This page describes implemented technical boundaries. The Cargo version remains 0.4.0. MF-8.1 documentation, the MF-8.2 audit and two accepted cleanups are delivered. Runtime/PreviewBuilder, scalar and register_module_tool extraction remain separate work. The G1/V0.5.4, V0.7.1 and V0.5.0 cards in the roadmap define independent verification. Technical evidence on this page does not replace user acceptance.
 
 The Release Player provides an uncapped preset benchmark with Immediate window presentation and real-time fixed-step simulation. See the [Player command and measurement boundaries](../crates/player/README.md).
@@ -26,6 +32,8 @@ workloads. The full Two Arenas documents and their controller source are now
 test fixtures. This change does not strip content supplied by a project.
 New native [Player exports](player.md) also remap local compiler source paths.
 
+[Package validation](player.md#how-player-checks-a-package) parses the checked project bytes and compares the asset declarations against the same verified file hashes. Each launch starts a new check.
+
 Player can opt into [background progress saves](player.md#async-saves). The default remains synchronous. The game prepares the snapshot and the slot owner publishes it in order. Only a confirmed current revision counts as saved. A receipt can be released only after the slot owner has processed its outcome. This pilot leaves project files and Player preferences unchanged. A terminated background writer reports an unknown publication outcome and requires reopening the game before further saves.
 
 For opt-in background saves, Play can prepare an idle thread before the first request. Publication still requires an admitted operation. Once the owner collects all accepted receipts, it can poll an idle slot without acquiring the writer mailbox. On a restart, the [Vulkan renderer](gpu-hlsl.md) defers a draw that would create a second cold set of resources while a cancelled frame of the same size is still in flight. The renderer polls completion without waiting.
@@ -42,6 +50,8 @@ report separates producer readback and diagnostic capture. Reports no longer
 supply placeholder copy counters.
 
 The [external SDK consumer](external-sdk.md) uses an exported source SDK and an independent Cargo project. Player validates and executes the selected composition with the game’s own registrations. For [#207](https://github.com/ModuleEngine/ModuleEngine/pull/207), two Windows projects built `sample.counter` without changing the SDK. Headless replay, separate windows, incompatible schema rejection and independent updates were verified. The example renders the scene on the CPU and presents the window through Vulkan. The check covers this source SDK and game. A stable Rust ABI, Vulkan timing and the complete 1.0 delivery remain outside its scope.
+
+New native applications can start with `native_game_with`. The external counter uses that path for packing and launch, without registering the stock spin example, Custom script nodes or their worker provider. The existing stock composition APIs remain available.
 
 Fresh external counter projects build a separate `sample-counter-pack`
 developer tool for preparing content. The game rejects preparation commands.
@@ -71,7 +81,7 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 
 - **Editor builds.** The default `full` Editor links ARPG, Puzzle, G1 and the reference capabilities. The `light` and `authoring-min` build profiles offer reduced project capabilities without stock games. One package table drives the stock Cargo and registration wiring. The CLI lists installed templates in `--help` and creates projects through `--new <template>`. The [composition contract](editor-extensions.md#r41-editor-extensions) describes build flags and package registration.
 - **World.** R1.8 completed the Bevy-backed ECS storage change within its accepted performance bounds. Core owns stable IDs, the fixed-tick schedule and rollback. Object remains a compatibility provider. The Editor world controls resolve installed defaults from the registry and operate on the connected world. An explicit replacement records `world.store@1` in the [Engine profile](engine-profiles.md). ARPG can borrow the native `actor` projection while authored and portable values remain exact JSON. Its [native tick frame](shared-game-host.md#native-module-data) can stay typed across Rapier and Custom Rust. GameHost extracts the retained render scene from the accepted world. R1.9 supports [batch edits of transforms and one named JSON component](ecs-world.md#r19-batch-motion). See the [R1 record](product-roadmap.md#rebuild-r1) and [ECS contract](ecs-world.md).
-- **Game snapshots.** The [worker](shared-game-host.md#worker-publications) shares an immutable copy of the last committed world and a separate accepted document across frame and status updates. A halted session keeps its last pose and no longer schedules fixed steps until the world resumes.
+- **Game snapshots.** The [worker](shared-game-host.md#worker-publications) shares an immutable copy of the last committed world and a separate accepted document across frame and status updates. After a tick with no entity writes it can also reuse detached ECS rows still held by a reader while refreshing the clock, control and module data. A halted session keeps its last pose and no longer schedules fixed steps until the world resumes.
 - **Long games.** [Module data](optional-gameplay.md#module-data) shares immutable records. Replacing one record preserves the others without copying their JSON. Garden reuses accepted state validation on idle ticks and checks a single blocked direction against the current position. Changed profiles still pass through the contribution's current-state checks. Restore also checks the saved chain of moves.
 - **Renderer.** R2.4 is accepted on the recorded reference. The stock path uses retained GPU scene data, frustum culling and indirect draws on qualifying Vulkan devices. With a sampled D32 attachment, a current-frame depth seed also enables Hi-Z rejection. The measurements and their limits are in the [R2.4 receipt](evidence/r24/README.md). R2.5 derives image barriers and shares memory across disjoint transient lifetimes. In the [matched S4 check](evidence/r25-s4/receipt.md), Forward and Deferred match the reference pixels and use 43.48% and 51.85% less graph image memory per slot.
 - **Review follow-up.** RV-A, RV-B and RV-C are complete in the roadmap. Scene and Play follow the connected provider. History retains opaque authored data while checking required files. Linked-template drafts survive selection changes. The [ARPG tick trial](evidence/rv-c-arpg/README.md) with 20 live enemies supports the recorded [R6 decision](decisions.md#rv-c-arpg-tick). [RV-D scope](product-roadmap.md#rebuild-rv-d) records separate maintenance criteria.
@@ -80,11 +90,20 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 
 ## Implemented
 
+- **Scene changes and Restart.** If a [stop hook fails](scenes.md), teardown and subsequent recovery writes cannot replace the last accepted system state or resources. A tick committed before the refusal stays committed.
+
 - **Project files.** Concurrent edits to the same generation cannot both replace the same [authored sources](scene-files.md) through ProjectTools. A late target check failure triggers rollback of earlier writes. Recovery after a process crash across several files remains unconfirmed.
 - **Inspector.** A rejected [scene component edit](component-schemas.md) retains the draft and leaves the document and history unchanged.
 - **Scene editing.** Redrawing Inspector with the same selection avoids copying other scenes. [Cancelling a transform](scene-files.md) restores the authored pose even when preview preparation fails.
+- **Document publication.** [GameHost](shared-game-host.md) and its script bindings share the accepted document with Preview. A settings lock failure preserves the previous document and render controls.
 - **Editor JSON and history.** Duplicate object keys block File Apply and Save, raw component edits, node parameters and execution graph drafts. A rejected in-memory [Undo or Redo](history-assets.md) keeps the cursor and reports the reason.
+- **Gameplay Systems.** Interactive [graph Apply](editor-game.md) waits for the selected Scene to be prepared. A failed build or a late policy rejection preserves the current graph, preview and editable draft.
 - **[Checkpoints](history-assets.md).** The Saved versions panel lists readable checkpoints alongside errors for broken entries. Restore respects pending drafts. Files are synchronized before publication without replacement.
+  Duplicate JSON keys invalidate the affected checkpoint. Restore, Merge and file jobs finish validation before acknowledging a revision.
+  [Three-way merge](history-assets.md) preserves the order of graph nodes and edges. Ambiguous reorders require an explicit choice for the affected graph.
+  Edits to different scene objects can merge by ID. Separate system parameters can merge on an unchanged schedule.
+
+- **Team export.** The [support files](distribution.md) copied from Full are limited to six pinned bootstrap and platform helpers. Engine development scripts stay in Full.
 
 - **Minimal audio delivery.** Player selects playback from actual requests. A registered owner can prove the exact stock controller does not read files, allowing unused cue WAVs to be omitted. Unknown or changed code retains the declared library. Authored data and Team rights remain intact. See [audio delivery boundaries](player.md#minimal-audio-package).
 
@@ -92,12 +111,16 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 
 - **Capability usage.** Project Settings provides a read-only map of direct consumers and dependency consequences in Full and Team. It shares the Overview inventory and actual declared service requests. It does not grant Engine editing or remove capabilities. See [usage boundaries](engine-overview.md#capability-usage-v051).
 
+- **Saved configuration.** [Saved pins](engine-overview.md#saved-pins) in Full compares the last accepted project with applied module, profile, schema and SDK pins. It excludes pending drafts and external file edits.
+
 - **Implementation choice.** In checked Full, [Engine Overview](engine-overview.md#alternatives) lists world and renderer options, post-effect package versions, and pose providers for the selected model. The connected world switches in the catalog. Graph and Inspector remain the authoring tools for post effects and pose providers.
 
 - **Editor.** Full with verified sources can change Engine and Project. Team freezes the architecture and allows only the exposed Project changes. Scene, Hierarchy, Inspector and Assets edit the authored project. Game runs a separate Play copy. History / Merge rejects a prepared result after the source document or its revision changes, before changing authored data or history. See [editor workflow](editor-workflow.md) and [distribution](distribution.md). Unchanged Inspector frames reuse the prepared scene and draft sources. Personal pane changes are detected in memory.
 - **Asset registry.** Assets, the catalog and the import picker share the stock type and importer table. Import uses the existing file transaction and Undo/Redo. See the [asset workspace contract](asset-workspace-api.md#asset-type-and-importer-registry).
 - **New projects.** Creating Two Arenas in New Project or with `--new two-arenas` indexes the template resources before saving. Reopening an unchanged copy keeps their IDs. Installed shaders remain protected when the project shares the Engine directory.
 - **[glTF loading](content.md).** File reads are bounded. The loader checks repeated scene geometry before opening dependencies and limits the expanded payload of a single model to 512 MiB. Assets Import checks the 128 MiB limit before reserving a destination for a model, texture, audio clip or panorama.
+  Model import verifies the exact bytes of every copied input against the loader's fingerprints.
+  Derived texture blocks survive the removal of private staging in builds with texture baking.
 - **Panel registry.** Personal and named workspaces save stable string panel IDs. The Editor reads old layout files and retains their arrangement even when a panel is unavailable. See [editor extensions](editor-extensions.md).
 
 - **Mesh shader experiment.** On the fixed S5 view, the original Tier B prototype reduced the median run mean GPU graph time from 4.552 to 2.461 ms. Meshlet preparation took 15.93 seconds. R2.4 is the production path. See the [source-bound comparison](r81-s5-meshlets.md#r81-result) and [decision](decisions.md#r81-meshlet-prototype).
@@ -108,6 +131,7 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 - **Persistence.** The [JSON storage service](../crates/host-services/README.md#versioned-json-persistence) leases a writable slot to one process and rejects stale write/reset candidates. Instances inside that process share ownership for transactional replacement; source bytes and the version-1 envelope remain protected. A committed game tick and a successful save publication are separate results.
 - **Math and dialogs.** CPU matrix operations use `glam`, with the existing row-major renderer/SDK boundary. The editor's native file and folder pickers use `rfd` on Windows and Linux. See the [editor workflow](editor-workflow.md) and [desktop check](verification.md#native-pickers).
 - **Resident geometry.** When stale mesh ranges exhaust a storage buffer, the Vulkan renderer retries with live geometry once. The previous generation stays usable until the new submission succeeds.
+- **Repeated meshes.** On a layout change, Vulkan can [compact sparse instance rows](gpu-hlsl.md) while keeping shared mesh data. Small changes keep stable slots.
 - **Transparency.** With compatible indexed materials and no skin poses, stock Forward and Deferred [expand only the blended triangles](gpu-hlsl.md) for sorted transparency. Opaque and masked geometry stays resident.
 - **glTF animation.** GameHost evaluates the selected native pose provider. Compatible retained Vulkan graphs deform skinned glTF meshes in compute and publish current bounds and opaque caster vertices before drawing. CPU deformation serves neutral snapshots and compatibility rendering. Existing scenes loop the first applicable glTF clip. Full can select installed providers and Player uses the saved selection. The Khronos playback check covers CesiumMan, Fox and the static crystal. See [content and verification](content.md#gltf-animation).
 - **Surface materials.** Stock Vulkan paths support metallic/roughness factors and maps, alpha mask and blend. Selecting a material opens its editable properties and a live draft sphere in Assets Details. Pending material drafts participate in the project unsaved-work guard and require explicit Apply or individual Discard, including when Assets is hidden. Vulkan Player exports the source maps and derived BC7/BC5 mip chains. Retained comparison reuses shared texture identity and compares separate images by value. [Material contract](content.md#surface-materials). The indexed Vulkan cache borrows base pixels from the source and retains no extra decoded mip chain after upload.
@@ -123,6 +147,7 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 - **Stock Vulkan passes.** Build-time JSON manifests supply pass registration, plan preparation and the runtime roles for renderer-owned shader conventions. Full and Team inventory the manifests, and Player embeds them. [Render contract](gpu-hlsl.md#редактирование-в-engine).
 - **Vulkan shaders.** Runtime pipeline preparation and Player export use the same stock sources and fixed entry points. Export derives shader variants from prepared passes. The versioned SPIR-V key is stable across compatible Rust builds. [Shader cache and sealed Player](gpu-hlsl.md#заранее-скомпилированный-player-и-кеши).
 - **Delivery.** Installed renderers declare the shader cache, baked textures and tools used in export. Host resolves the installed `script.runtime@1` provider for scheduled Custom, Player packages the selected workers, and the Windows Release Editor shipped in Team uses reproducible linking. Player uses built game logic and SPIR-V. Crate Garden has ten levels and a Windows acceptance record on the reference machine. Two Arenas is the technical ARPG example. See the [Crate Garden receipt](archive/g1-verification-20261101.md), [game authoring](editor-game.md) and [Player](player.md). New interactive and exported Custom workers use Cargo dev with `opt-level = 1` by default. On Windows, Custom program reuse checks the default Cargo configuration under an absolute user profile. [Custom program store](custom-program-store.md)
+- **Reference deliveries.** The [content check](player.md#reference-delivery) inspects First Seed, Native Garden and external Counter packages, including decoded source maps and known embedded markers. The [Native Garden packager](../examples/native-game/README.md#ship-one-executable) preserves the original First Seed export and creates a separate ZIP with one game executable and its prepared content. Existing Custom exports can contain author-written Rust in JSON.
 
 Custom Rust builds wait up to one second in total for both output readers after a command exits. The [Cargo dependency lookup](custom-rust.md) uses the remaining build time. The gameplay call limit in the Editor stays at 150 ms.
 

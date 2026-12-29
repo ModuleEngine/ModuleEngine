@@ -107,9 +107,16 @@ scene objects and per-system state are unloaded and recreated. A transition emit
 
 The candidate provider must expose exactly the supplied destination objects
 before the current scene is stopped. A rejected load retains the current scene.
-If a stop hook fails, its edits to the visible scene and events are discarded;
-shutdown itself remains best-effort and exactly-once, so external stop effects
-and executor lifecycle flags cannot be rolled back.
+A rejected stop during a scene change or Restart discards the hooks' edits to
+the source world, events, portable system state and shared resources. Pending
+system replacements remain scheduled. Each initialized instance receives one
+stop attempt. If an old instance remains in use, the next step first runs
+`resume_after_stop` against an isolated portable context. Its default implementation
+initializes private resources using a copy of the accepted state. Startup writes
+to the world, shared resources, events or the script state cannot replace gameplay
+progress. A failed recovery can be retried. External effects and private state
+are the implementation's responsibility. If a committed tick requested the change,
+that tick and its effects on the source scene remain committed even when the switch fails.
 
 This is synchronous scene replacement with a permitted short loading pause. It
 does not yet stream scene chunks or save game progress to disk. Authoring data and

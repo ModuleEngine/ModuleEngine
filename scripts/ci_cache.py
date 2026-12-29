@@ -18,6 +18,7 @@ POLICIES = {"Cargo.lock", "Cargo.toml", "engine-sdk.json", "toolchain-manifest.j
             ".github/actions/ci-setup/action.yml", ".config/nextest.toml",
             "scripts/verify.py", "scripts/verification.json", "scripts/ci_plan.py",
             "scripts/ci_linux_dxc.py", "scripts/ci_workspace_tests.py", "scripts/python_runtime.py",
+            "scripts/ci_editor_loader.py",
             "scripts/linux-toolchain.json", "scripts/test_ci.py"}
 
 

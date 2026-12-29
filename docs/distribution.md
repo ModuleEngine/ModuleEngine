@@ -61,6 +61,11 @@ project.json
 toolchain-manifest.json
 run.ps1
 scripts/bootstrap.ps1
+scripts/env.ps1
+scripts/python-runtime.ps1
+scripts/python_runtime.py
+scripts/linux-toolchain.json
+scripts/linux_prerequisites.py
 assets/gpu/...
 tools/dxc/... DLL + licenses
 .sdk/Cargo.toml
@@ -68,7 +73,9 @@ tools/dxc/... DLL + licenses
 .sdk/crates/engine-core/...
 ~~~
 
-.sdk contains the Core contract for compiled Custom, without native editor/Vulkan authoring packages. The SDK lock is normalized from the full Cargo.lock and checked as a subset with the same name/version/source. The compiler takes tools/cache from the package root and sources from .sdk. An incomplete SDK produces an error without falling back to original E. An explicit Team profile on Full also requires its own SDK for compiled Custom.
+A Team export takes only the six support files listed above from the Full `scripts/` tree. They cover Windows bootstrap, its Python check and environment, Linux prerequisites and toolchain metadata. Export checks the selected files against the Full inventory and pins the delivered copies in `backend_files`. Team opening verifies the complete set when any support pin is present. Existing packages with no support pins retain their previous checks. Keep the recorded inventory with the package. CI, queue jobs, benchmarks and engine development prototypes stay in Full. Game-authored assets and Player workers follow their own export rules.
+
+.sdk contains the Core contract for compiled Custom, without native editor/Vulkan authoring packages. The SDK lock is normalized from the full Cargo.lock and checked as a subset with the same name/version/source. The compiler takes tools/cache from the package root and sources from .sdk. An incomplete SDK produces an error without falling back to the original source workspace. An explicit Team profile on Full also requires its own SDK for compiled Custom.
 
 Export is scoped to the selected Full source/resource root; registered assets are resolved relative to the open JSON. Writing inside copied trees/over a nonempty directory is forbidden. project.json, marker, executable, .sdk and cache paths are reserved. An incomplete result is retained on error for diagnostics.
 

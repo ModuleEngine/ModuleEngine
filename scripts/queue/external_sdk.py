@@ -14,6 +14,7 @@ sdk = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sdk)
 
 CONSUMER_TESTS = {
+    "native_counter_excludes_stock_example_and_custom_systems",
     "access_violation_rejects_tick_and_preserves_world_and_portable_state",
     "external_controls_reject_wrong_owners_and_drive_the_counter_hud",
     "competing_seals_and_foreign_destinations_are_never_replaced",
@@ -78,10 +79,10 @@ def reject_changed_sdk(project, env, log):
     sdk.verify_consumer(project)
 
 
-def test_consumer(project, target_args, env, log):
+def test_consumer(project, target_args, env, log, expected=CONSUMER_TESTS):
     build_consumer(project, "test", target_args, env, log)
     lines = set(log.read_text(encoding="utf-8").splitlines())
-    missing = sorted(name for name in CONSUMER_TESTS if f"test tests::{name} ... ok" not in lines)
+    missing = sorted(name for name in expected if f"test tests::{name} ... ok" not in lines)
     if missing:
         raise ValueError(f"Missing passing consumer tests in {log.name}: {missing}")
 
@@ -198,6 +199,12 @@ def check_delivery_documents(product, installed):
             raise ValueError(f"Missing, changed or unlisted delivery notice: {name}")
 
 
+def check_reference(product, output, label, env):
+    run([sys.executable, "-I", "-B", ROOT / "scripts/check_game_delivery.py", "counter", product],
+        ROOT, env, output / f"{label}-delivery.json")
+
+
+
 def refuse_authoring(exe, scratch, label, env, output):
     product = exe.parent
     before = delivery_inventory(product, exe.name)
@@ -275,6 +282,7 @@ def check_motion(pack, exe, cwd, env, output, baseline, target, proposal=None):
     edit = ["--proposal", proposal] if proposal else ["--amplitude", "0.5"]
     run([pack, "--seal", target / "content", *edit], cwd, env, output / "motion-seal.log")
     content = sdk.read(target / "content/project.json")
+    check_reference(target, output, "motion", env)
     motion = content["game"]["scenes"]["empty"]["objects"][0]["components"][key]
     if motion != {"amplitude": 0.5}:
         raise ValueError("Missing authored motion edit")
@@ -362,6 +370,7 @@ def main(output, with_inspector=False):
         check_release_image(exe, prefixes)
         producers[side] = retain_developer_tool(products, output, side, exe)
         run([producers[side], "--seal", product / "content"], output, env, output / f"{side}-seal.log")
+        check_reference(product, output, side, env)
         # Hide this project's SDK and source during runtime. CWD is an unrelated
         # empty directory; executable-relative content is the only launch input.
         parent.rename(scratch / f"{side}-hidden")
@@ -403,6 +412,7 @@ def main(output, with_inspector=False):
     data_exe = data_product / filename
     shutil.copy2(output / "A" / filename, data_exe)
     run([producers["A"], "--seal", data_product / "content", "--red", "17"], output, runtime_env, output / "A-data-seal.log")
+    check_reference(data_product, output, "A-data", runtime_env)
     deliveries["A-data"] = refuse_authoring(data_exe, scratch / "cwd-A", "A-data", runtime_env, output)
     run([data_exe], scratch / "cwd-A", runtime_env, output / "A-data-run.log")
     changed_data = json.loads((output / "A-data-run.log").read_text(encoding="utf-8"))
@@ -457,6 +467,7 @@ def main(output, with_inspector=False):
     check_release_image(updated_exe, prefixes)
     producers["A-updated"] = retain_developer_tool(products, output, "A-updated", updated_exe)
     run([producers["A-updated"], "--seal", updated / "content"], output, env, output / "A-updated-seal.log")
+    check_reference(updated, output, "A-updated", runtime_env)
     if with_inspector:
         reject_proposal(producers["A-updated"], proposal, "A-updated", scratch / "cwd-A", runtime_env, output)
         if inspector_hash != sdk.digest(editor):
@@ -540,6 +551,7 @@ def ci_check():
         shutil.copy2(game, delivery / game.name)
         run([pack, "--seal", delivery / "content"], scratch, env, output / "seal.log")
         files = delivery_inventory(delivery, game.name)
+        check_reference(delivery, output, "counter", env)
         check_delivery_documents(delivery, scratch / "sdk")
         for name in ("template", "game", "sdk"):
             (scratch / name).rename(scratch / (name + "-hidden"))
@@ -553,10 +565,93 @@ def ci_check():
         print("External SDK verified, built and replayed for 120 ticks without a window", flush=True)
 
 
+def ci_upgrade(previous):
+    """Rebuild a real consumer across the ModuleData change, retaining its source and lock."""
+    import tempfile
+
+    output = ROOT / "outputs/verification/sdk-upgrade"
+    output.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env.pop("CARGO_BUILD_TARGET", None)
+    env["CARGO_TARGET_DIR"] = str(ROOT / "target")
+    products = ROOT / "target/release"
+    project_id = "sample.counter.upgrade"
+    # This assertion first appeared in the newer template. Do not require
+    # test code that the previous consumer did not ship.
+    previous_tests = CONSUMER_TESTS - {"native_counter_excludes_stock_example_and_custom_systems"}
+    if sdk.full_source(previous) != "2e3193a3b39853c4e45f24142a11726c7569d21f":
+        raise ValueError("Expected the pinned SDK before ModuleData")
+    with tempfile.TemporaryDirectory(prefix="me-upgrade-", dir=env.get("RUNNER_TEMP")) as directory:
+        scratch = Path(directory).resolve()
+        if scratch.is_relative_to(ROOT):
+            raise ValueError("Upgrade requires an external Cargo project")
+        first, updated = scratch / "original", scratch / "updated"
+        first.mkdir()
+        updated.mkdir()
+        template = scratch / "template"
+        sdk.export_template(previous, template)
+        old = sdk.export(previous, first / "sdk")
+        new = sdk.export(ROOT, updated / "sdk")
+        key = "crates/engine-core/src/game.rs"
+        if old == new or sdk.digest(first / "sdk" / key) == sdk.digest(updated / "sdk" / key):
+            raise ValueError("Expected two SDKs with different Core implementations")
+        game = first / "game"
+        create_consumer(template, game, project_id, old, env, output / "create.log")
+        build_consumer(game, "first", [], env, output / "first.log")
+        locked = sdk.inventory(game, "sdk.lock.json")
+        binding = (game / "sdk.lock.json").read_bytes()
+        results = []
+        for label, owner, pin in [("before", first, old), ("upgrade", updated, new), ("rollback", first, old)]:
+            if owner != game.parent:
+                game = game.rename(owner / "game")
+                stale = (game / "sdk.lock.json").read_bytes()
+                run([sys.executable, "-I", "-B", game / "build.py", "build"], game, env,
+                    output / f"{label}-stale.log", expected_code=1, diagnostic="Consumer SDK pin differs")
+                if stale != (game / "sdk.lock.json").read_bytes() or locked != sdk.inventory(game, "sdk.lock.json"):
+                    raise ValueError("Rejected SDK altered the project or dependency lock")
+                actual = delivered_tool(game, owner, env, output / f"{label}-pin.log", "pin", game, pin)
+                if actual != pin or sdk.verify_consumer(game) != pin:
+                    raise ValueError("Explicit SDK update failed")
+                build_consumer(game, "build", [], env, output / f"{label}-build.log")
+            test_consumer(game, [], env, output / f"{label}-tests.log", expected=previous_tests)
+            if locked != sdk.inventory(game, "sdk.lock.json"):
+                raise ValueError("Upgrade changed code, template files or Cargo.lock")
+            delivery = scratch / label
+            delivery.mkdir()
+            exe = delivery / "sample-counter-game"
+            shutil.copy2(products / exe.name, exe)
+            run([products / "sample-counter-pack", "--seal", delivery / "content"], scratch, env,
+                output / f"{label}-seal.log")
+            check_delivery_documents(delivery, owner / "sdk")
+            check_reference(delivery, output, label, env)
+            inventory = delivery_inventory(delivery, exe.name)
+            # Neither the solution nor the installed SDK is at its build path.
+            hidden = owner.rename(scratch / "unavailable")
+            try:
+                log = output / f"{label}-replay.log"
+                run([exe], scratch, {"HOME": str(scratch), "PATH": ""}, log)
+                report = sdk.read(log)
+            finally:
+                hidden.rename(owner)
+            if (report["sdk"]["sdk_sha256"] != pin or report["sdk"]["project_id"] != project_id
+                    or report["module_version"] != "1.0.0" or report["ticks"] != 120
+                    or report["states"] != {"counter": {"ticks": 120}}
+                    or inventory != delivery_inventory(delivery, exe.name)):
+                raise ValueError(f"Consumer replay mismatch after {label}")
+            results.append({"case": label, "pin": pin, "exe": sdk.digest(exe), "ticks": report["ticks"]})
+        if (game / "sdk.lock.json").read_bytes() != binding:
+            raise ValueError("Rollback failed to restore the original SDK pin")
+        sdk.write(output / "upgrade.json", results)
+        print("One unchanged external project, seven tests and 120 ticks before, after and after rollback",
+              flush=True)
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--ci-check"]:
         ci_check()
+    elif len(sys.argv) == 3 and sys.argv[1] == "--ci-upgrade":
+        ci_upgrade(Path(sys.argv[2]).resolve(strict=True))
     elif len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] == "--with-inspector"):
         main(Path(sys.argv[1]), with_inspector=len(sys.argv) == 3)
     else:
-        raise SystemExit("Expected --ci-check or output directory [--with-inspector]")
+        raise SystemExit("Expected --ci-check, --ci-upgrade previous, or output directory [--with-inspector]")

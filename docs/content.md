@@ -89,6 +89,11 @@ The component is `surface_material` and its reference field is `asset`. A `.mate
 
 Editor model import and material asset Apply bake mip chains into `.work/texture-bc`. The cache key includes the decoded pixels, dimensions, role and encoding version. BC7 stores sRGB color and emissive maps and linear metallic/roughness and occlusion maps. BC5 stores normal XY. Base-color mip filtering uses linear light, with alpha weighting for Mask and Blend. Opaque base color and emissive mips average linear RGB independently of alpha. Normal mips average directions and normalize them. The indexed renderer uploads BC mips on a device that supports them. If BC is absent, invalid or unsupported, it builds the decoded RGBA mip chain with the same role-aware filter before upload. Losing a derived cache therefore preserves alpha-sensitive color and normal-direction filtering. BC quantization can still change sampled values; it is separate from the filtering algorithm. The compatibility atlas continues to sample the original nearest texel without a mip chain.
 
+With texture baking enabled, model staging writes derived blocks to the
+enclosing project's cache. These entries are reusable by content and encoding.
+A rejected import or Undo may leave unreferenced blocks in the cache.
+The index and file history contain only the source assets.
+
 <a id="владение-файлами-и-экспорт"></a>
 
 ## File Ownership and Export
@@ -98,6 +103,13 @@ Game resource paths are relative to the selected package. Absolute paths and URL
 `dependencies(model_paths)` returns the complete set of model, buffer, and image files for export. For an embedded `.glb` this is one file. An external `.gltf` includes the document and its referenced files. The exporter also collects active material asset files and independent texture overrides. A Vulkan Player includes the derived mip chains under `.textures` with hashes in `player.json`. The export reuses cached blocks only for identical source pixels and role. Player reads from its package and uses the retained original images for fallback.
 
 Assets Import accepts regular source files up to 128 MiB each, including audio and Radiance HDR. This limit applies before the editor creates the import directory. The directory prefix uses a streaming hash for models and textures. Their loaders reopen the source under the same size limit. The prefix is a naming aid and does not pin a changing file. For audio and panoramas the editor validates and publishes the same bounded byte buffer.
+
+During glTF import the loader fingerprints the exact model, external buffers
+and images it validates. Each copy reads at most the per-file limit plus one
+overflow byte, verifies the fingerprint and writes that same buffer. If an
+exporter changes an input, import fails. The Editor discards private staging
+before publishing any resources. Standalone callers of `import_model` should
+use an empty staging directory since a later failure can leave earlier copies.
 
 Loading limits: 128 MiB per model/buffer/encoded texture file; textures up to 4096×4096, decoding limit 128 MiB; up to one million vertices per primitive and three million accessor elements; up to 4096 nodes and 128 hierarchy levels. Binary ranges are validated before iterator creation. The indexed renderer uses distinct GPU images within device limits. The compatibility atlas still allows up to 8192 pixels on each axis. Large-game texture streaming is a separate concern.
 

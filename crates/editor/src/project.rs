@@ -531,6 +531,37 @@ fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn copy_team_support(
+    source: &Path,
+    target: &Path,
+    backend: &std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    let scripts = source.join("scripts");
+    if !scripts.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err("Team support requires a regular Full scripts directory".into());
+    }
+    let mut selected = std::collections::BTreeMap::new();
+    for relative in crate::distribution::TEAM_SUPPORT {
+        let Some(pin) = backend.get(relative) else {
+            return Err(format!("Missing Full support pin: {relative}"));
+        };
+        if !source
+            .join(relative)
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file())
+        {
+            return Err(format!("Missing or linked Team support file: {relative}"));
+        }
+        selected.insert(relative.to_owned(), pin.clone());
+    }
+    crate::distribution::verify_pins(source, &selected)?;
+    fs::create_dir(target.join("scripts")).map_err(|e| e.to_string())?;
+    for relative in selected.keys() {
+        copy_new(&resolve_relative(source, relative)?, &target.join(relative))?;
+    }
+    crate::distribution::verify_pins(target, &selected)
+}
+
 /// Deployable Project-only bundle with frozen blueprint, gameplay and Core SDK.
 pub fn export_team_with_package_root(
     destination: &Path,
@@ -627,7 +658,7 @@ pub fn export_team_with_package_root(
     {
         copy_new(&source.join(relative), &target.join(relative))?;
     }
-    copy_tree(&source.join("scripts"), &target.join("scripts"))?;
+    copy_team_support(&source, &target, capability.full_backend_pins()?)?;
     copy_tree(&resource.join("assets"), &target.join("assets"))?;
     let tool_directories = crate::runtime_delivery::team_tools(&packaged, &registry)
         .into_iter()
@@ -855,6 +886,37 @@ mod tests {
         assert!(target.starts_with(&temp) && target != temp);
         fs::remove_dir_all(target).unwrap();
     }
+    #[test]
+    fn team_copies_only_the_pinned_bootstrap_and_platform_helpers() {
+        use crate::distribution::TEAM_SUPPORT;
+        let root = fixture("team helper selection");
+        let source = root.join("source");
+        let team = root.join("team");
+        fs::create_dir_all(source.join("scripts/queue")).unwrap();
+        fs::create_dir_all(&team).unwrap();
+        fs::write(source.join("scripts/queue/local.json"), b"private queue").unwrap();
+        fs::write(source.join("scripts/test.py"), b"development").unwrap();
+        let mut hashes = std::collections::BTreeMap::new();
+        for name in TEAM_SUPPORT {
+            fs::write(source.join(name), name).unwrap();
+            hashes.insert(name.to_owned(), hash_file(&source.join(name)).unwrap());
+        }
+        assert!(copy_team_support(&source, &team, &Default::default()).is_err());
+        let checker = source.join("scripts/python_runtime.py");
+        fs::write(&checker, b"changed").unwrap();
+        assert!(copy_team_support(&source, &team, &hashes).is_err());
+        assert!(!team.join("scripts").exists());
+        fs::write(&checker, "scripts/python_runtime.py").unwrap();
+        copy_team_support(&source, &team, &hashes).unwrap();
+        assert_eq!(fs::read_dir(team.join("scripts")).unwrap().count(), 6);
+        assert!(!team.join("scripts/queue").exists());
+        for name in TEAM_SUPPORT {
+            assert_eq!(fs::read(team.join(name)).unwrap(), name.as_bytes());
+        }
+        assert!(source.join("scripts/test.py").exists());
+        cleanup(&root);
+    }
+
     #[cfg(unix)]
     #[test]
     fn source_and_team_copy_preserves_unix_executable_permissions() {

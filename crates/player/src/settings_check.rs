@@ -2,10 +2,8 @@
 //! Evidence is outside the sealed package; normal play does not run this code.
 use eframe::egui;
 use module_engine_core::{GameInput, ScriptSettingsSnapshot, ScriptUiItem, ScriptUiSnapshot};
-use module_engine_project::hash_file;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
     fs,
     path::{Component, Path, PathBuf},
 };
@@ -32,17 +30,6 @@ fn destination(path: &Path) -> Result<PathBuf, String> {
         resolved.push(part);
     }
     Ok(resolved)
-}
-
-fn sealed_hashes(root: &Path) -> Result<BTreeMap<String, String>, String> {
-    let manifest = crate::package::read_manifest(root)?;
-    let mut hashes = manifest
-        .files
-        .keys()
-        .map(|name| Ok((name.clone(), hash_file(&root.join(name))?)))
-        .collect::<Result<BTreeMap<_, _>, String>>()?;
-    hashes.insert("player.json".into(), hash_file(&root.join("player.json"))?);
-    Ok(hashes)
 }
 
 fn menu_frame(
@@ -252,9 +239,8 @@ pub fn run(
     {
         return Err("Player preferences must be outside the sealed package".into());
     }
-    let before_files = sealed_hashes(&root)?;
-    let mut host =
-        crate::package::build_package_host_with_state_root(&root, false, true, profile.as_deref())?;
+    let (mut host, before_files) =
+        crate::package::start_package(&root, false, true, profile.as_deref(), |_| Ok(()))?;
     for _ in 0..3 {
         host.step(1. / 60., &GameInput::default())?;
     }
@@ -308,15 +294,13 @@ pub fn run(
     let (view, _) = menu_frame(&ctx, &current_menus, &current, &current, vec![]);
     let labels_after = text(&view);
     view.drop_without_applying_deltas();
-    if sealed_hashes(&root)? != before_files {
-        return Err("Settings diagnostics changed the sealed package".into());
-    }
+    let package_hashes = crate::package::check_receipt(&root, &before_files)?;
     let report = json!({"kind":"standalone-player-custom-menu","process_id":std::process::id(),
         "executable":std::env::current_exe().map_err(|e|e.to_string())?,"sdk":module_engine_core::SdkIdentity::current(),
         "state_root":profile,"package_root":root,"source_compilation":false,"native_features":crate::compiled_features(),
         "before":before,"after":current,"menu_before":menus,"menu_after":current_menus,"input":input,
         "labels_before":labels_before,"labels_after":labels_after,"transition_labels":transition_labels,
-        "preference_service":host.player_preferences_diagnostics(),"package_files_unchanged":true,"package_hashes":before_files,
+        "preference_service":host.player_preferences_diagnostics(),"package_files_unchanged":true,"package_hashes":package_hashes,
         "denied_save_test":deny_save,"renderer":host.device,"render_size":[960,540],
         "scope":"Actual sealed Custom worker and egui choice pointer events, then real native GameHost pixels. No desktop window or human observation is implied."});
     fs::write(

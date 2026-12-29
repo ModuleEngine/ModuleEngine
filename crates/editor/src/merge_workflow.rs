@@ -55,10 +55,7 @@ impl Editor {
         self.validate_candidate(&prepared.result.document, self.can_author_engine())?;
         let document = prepared.result.document.clone();
         self.merge_result = None;
-        self.flush_history();
-        self.history.record("Merge projects", &document);
-        self.prune_asset_history();
-        self.restore_document(document);
+        self.record_validated_restore("Merge projects", document);
         Ok(())
     }
 }
