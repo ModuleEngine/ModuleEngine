@@ -1593,6 +1593,38 @@ mod tests {
         assert!(err.contains("in use"), "{err}");
         drop(busy);
         second.files.verify(&root_b).unwrap();
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+
+            // Scene files publish first. Permit reads of the descriptor but
+            // make Windows reject its replacement after the edited scene.
+            let mut interrupted = changed.clone();
+            let game = interrupted.game.as_mut().unwrap();
+            let scene = game.scenes.values_mut().next().unwrap();
+            scene.name.push_str(" (unpublished)");
+            let held = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&b)
+                .unwrap();
+            let err = save_with_source_state(&b, &interrupted, &second.files).unwrap_err();
+            drop(held);
+            assert!(
+                [5, 32]
+                    .into_iter()
+                    .any(|code| err == std::io::Error::from_raw_os_error(code).to_string()),
+                "{err}"
+            );
+            second.files.verify(&root_b).unwrap();
+            assert_eq!(crate::project::open(&b).unwrap(), second.document);
+            assert_eq!(
+                visit(&b, engine.path(), &state_b, &["g1.continue"]),
+                move_east
+            );
+            check_a();
+        }
         save_with_source_state(&b, &changed, &second.files).unwrap();
         let active = open_with_source_state(&b).unwrap();
         assert_eq!(active.document, changed);
