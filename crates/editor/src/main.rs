@@ -158,6 +158,22 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let (args, requested_profile) = parse_profile(std::env::args().skip(1).collect())?;
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--verify-native-panel")
+    {
+        #[cfg(not(feature = "verification"))]
+        return Err(
+            "--verify-native-panel requires an Editor built with --features verification".into(),
+        );
+        #[cfg(feature = "verification")]
+        {
+            if args.len() != 1 || requested_profile.is_some() {
+                return Err("--verify-native-panel only accepts input on a private pipe".into());
+            }
+            return native_game_panel::verification::run();
+        }
+    }
     #[cfg(not(feature = "verification"))]
     if args.first().is_some_and(|arg| arg == "--async-game-editor") {
         return Err("Async Game Editor prototype requires verification feature".into());

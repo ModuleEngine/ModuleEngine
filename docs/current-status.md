@@ -6,7 +6,7 @@
 
 The [approved 1.0 architecture](decisions.md#native-sdk-10) is a target, not a claim of implementation. The [roadmap transition](product-roadmap.md#transition-10) separates merged technical work, open candidates and outstanding owner checks.
 
-Native Garden can explicitly [invite a local Editor](player.md#native-attachment) to inspect and control the running game. The game keeps its own Vulkan window. Window behavior and performance require separate verification.
+Native Garden can explicitly [invite a local Editor](player.md#native-attachment) to inspect and control the running game. The game keeps its own Vulkan window. The [Linux delivery check](ci.md#delivery-checks-on-linux) exercises the Inspector in a separate process on a virtual display. Interactive operation, physical presentation and performance require separate verification.
 
 [Save As](asset-workspace-api.md) into an existing folder now shares the project
 writer lock with Save and file history. Rollback checks changed outputs before removal.

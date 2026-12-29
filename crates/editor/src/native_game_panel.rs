@@ -1,4 +1,7 @@
 //! Explicit runtime connection; independent of the authored Project and Play.
+#[cfg(feature = "verification")]
+pub(crate) mod verification;
+
 use eframe::egui;
 use module_engine_host::native_link::{Action, Client, Inspection, Outcome, Revision, View};
 

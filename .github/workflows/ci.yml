@@ -131,7 +131,8 @@ jobs:
           test -n "$icd"
           export VK_DRIVER_FILES="$icd"
           python scripts/ci_linux_dxc.py
-          python -B scripts/ci_team_delivery.py
+          sudo apt-get install --no-install-recommends -y xvfb xauth
+          xvfb-run -a -s "-screen 0 2688x1200x24 -nolisten tcp" python -B scripts/ci_team_delivery.py
       - name: Build the authoring-min Release Editor
         env: *build_env
         run: cargo build --offline --locked --release -p module-engine-editor --no-default-features --features authoring-min
