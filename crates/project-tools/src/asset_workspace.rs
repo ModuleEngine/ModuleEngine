@@ -26,9 +26,30 @@ pub fn asset_reference(id: &str) -> String {
 }
 
 #[cfg(test)]
+type PathProbe = (usize, Box<dyn FnOnce() -> Result<(), String>>);
+
+#[cfg(test)]
 thread_local! {
+    static PATH_PROBE: std::cell::RefCell<Option<PathProbe>> = const { std::cell::RefCell::new(None) };
     static USAGE_DOCUMENT_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static SOURCE_WRITE_FAILURE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_path_probe<T>(
+    index: usize,
+    probe: impl FnOnce() -> Result<(), String> + 'static,
+    work: impl FnOnce() -> T,
+) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            PATH_PROBE.take();
+        }
+    }
+    let _reset = Reset;
+    PATH_PROBE.set(Some((index, Box::new(probe))));
+    work()
 }
 
 #[cfg(test)]
@@ -136,6 +157,7 @@ impl AssetOperationRecord {
             return Err("Asset history document boundary differs; replay was not applied".into());
         }
         let workspace = AssetWorkspace::new(root, Vec::<String>::new())?;
+        let _publication = crate::scene_files::begin_publication(&workspace.root)?;
         let mut changes = BTreeMap::new();
         for file in &self.files {
             let (source, target) = if forward {
@@ -1492,6 +1514,13 @@ impl AssetWorkspace {
                 source_files: source_plan.map(|p| p.accepted),
             });
         }
+        // Planning and validation are speculative. A second editor can commit
+        // while they run. Serialize the final generation check with all writes
+        // and rollback and recheck even the paths this change leaves untouched.
+        let _publication = crate::scene_files::begin_publication(&self.root)?;
+        if let Some(state) = &self.project_source {
+            state.verify(&self.root)?;
+        }
         let mut deltas = vec![];
         let before_assets = AssetManifest::from_value(&before.asset_manifest)?;
         for (index, (path, bytes)) in changes.iter().enumerate() {
@@ -1714,6 +1743,14 @@ impl AssetWorkspace {
     fn write_changes(&self, changes: &BTreeMap<String, Option<Vec<u8>>>) -> Result<(), String> {
         self.write_changes_ordered(changes, None)
     }
+    fn publication_target(&self, path: &str, _index: usize) -> Result<PathBuf, String> {
+        #[cfg(test)]
+        if PATH_PROBE.with_borrow(|p| p.as_ref().is_some_and(|(at, _)| *at == _index)) {
+            let (_, probe) = PATH_PROBE.take().unwrap();
+            probe()?;
+        }
+        self.checked_target(path)
+    }
     fn write_changes_ordered(
         &self,
         changes: &BTreeMap<String, Option<Vec<u8>>>,
@@ -1736,13 +1773,10 @@ impl AssetWorkspace {
                 ))
             })
             .collect::<Result<BTreeMap<_, _>, String>>()?;
-        let mut touched = vec![];
+        let mut touched: Vec<&String> = vec![];
         let mut ordered: Vec<_> = changes.iter().collect();
         ordered.sort_by_key(|(path, _)| Some(path.as_str()) == last);
         for (write_index, (path, bytes)) in ordered.into_iter().enumerate() {
-            touched.push(path);
-            #[cfg(not(test))]
-            let _ = write_index;
             #[cfg(test)]
             let injected = SOURCE_WRITE_FAILURE.get() == Some(write_index);
             #[cfg(not(test))]
@@ -1750,21 +1784,16 @@ impl AssetWorkspace {
             let result = if injected {
                 Err("Injected authored-source publication failure".into())
             } else {
-                write_current(&self.checked_target(path)?, bytes.as_deref())
+                self.publication_target(path, write_index)
+                    .and_then(|target| write_current(&target, bytes.as_deref()))
             };
             if let Err(error) = result {
                 let mut rollback = vec![];
                 for p in touched.into_iter().rev() {
-                    let target = self.checked_target(p)?;
-                    let original = originals[p].as_deref();
-                    if original.is_none() && !target.exists() {
-                        continue;
-                    }
-                    if original.is_some() && fs::read(&target).ok().as_deref() == original {
-                        continue;
-                    }
-                    if let Err(e) = write_current(&target, original) {
-                        rollback.push(e);
+                    if let Err(reason) =
+                        self.restore_published(p, changes[p].as_deref(), originals[p].as_deref())
+                    {
+                        rollback.push(format!("{p}: {reason}"));
                     }
                 }
                 return Err(if rollback.is_empty() {
@@ -1773,8 +1802,32 @@ impl AssetWorkspace {
                     format!("{error}; rollback errors: {}", rollback.join("; "))
                 });
             }
+            // Neither a failed preflight nor a failed atomic replacement owns
+            // the current target. Roll back only paths we actually published.
+            touched.push(path);
         }
         Ok(())
+    }
+
+    fn restore_published(
+        &self,
+        path: &str,
+        published: Option<&[u8]>,
+        original: Option<&[u8]>,
+    ) -> Result<(), String> {
+        let target = self.checked_target(path)?;
+        let current = match fs::read(&target) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.to_string()),
+        };
+        if current.as_deref() == original {
+            return Ok(());
+        }
+        if current.as_deref() != published {
+            return Err("File changed after publication. Preserved the newer bytes".into());
+        }
+        write_current(&target, original)
     }
 }
 

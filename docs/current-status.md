@@ -15,9 +15,11 @@ to an explicit separate profile. The G1 storage diagnostic uses this path.
 Ordinary headless verification still opens no slot. Audio, preference storage
 and rendering stay inactive in both cases.
 
-Failed synchronous writes and slot resets now mark progress as unsaved even
-when the queue is empty. The game must submit its current data again after
-resolving the error. A stale owner cannot overwrite the newer file.
+Synchronous save failures also block ordinary Player exit until confirmation
+or an explicit choice to leave. A failed publication retains the latest
+validated snapshot for manual retry. A newer request invalidates it. Retry
+rechecks the file and cannot overwrite a newer version. A refused slot reset
+stays unconfirmed and requires a separate decision.
 
 The [Player benchmark](player.md) uses fingerprints of its authored reference
 workloads. The full Two Arenas documents and their controller source are now
@@ -64,12 +66,18 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 
 - **Editor builds.** The default `full` Editor links ARPG, Puzzle, G1 and the reference capabilities. The `light` and `authoring-min` build profiles offer reduced project capabilities without stock games. One package table drives the stock Cargo and registration wiring. The CLI lists installed templates in `--help` and creates projects through `--new <template>`. The [composition contract](editor-extensions.md#r41-editor-extensions) describes build flags and package registration.
 - **World.** R1.8 completed the Bevy-backed ECS storage change within its accepted performance bounds. Core owns stable IDs, the fixed-tick schedule and rollback. Object remains a compatibility provider. The Editor world controls resolve installed defaults from the registry and operate on the connected world. An explicit replacement records `world.store@1` in the [Engine profile](engine-profiles.md). ARPG can borrow the native `actor` projection while authored and portable values remain exact JSON. Its [native tick frame](shared-game-host.md#native-module-data) can stay typed across Rapier and Custom Rust. GameHost extracts the retained render scene from the accepted world. R1.9 supports [batch edits of transforms and one named JSON component](ecs-world.md#r19-batch-motion). See the [R1 record](product-roadmap.md#rebuild-r1) and [ECS contract](ecs-world.md).
+- **Game snapshots.** The [worker](shared-game-host.md#worker-publications) shares an immutable copy of the last committed world and a separate accepted document across frame and status updates. A halted session keeps its last pose and no longer schedules fixed steps until the world resumes.
+- **Long games.** [Module data](optional-gameplay.md#module-data) is shared until mutable access. Garden reuses accepted state validation on idle ticks and checks a single blocked direction against the current position. Changed profiles still pass through the contribution's current-state checks. Restore also checks the saved chain of moves.
 - **Renderer.** R2.4 is accepted on the recorded reference. The stock path uses retained GPU scene data, frustum culling and indirect draws on qualifying Vulkan devices. With a sampled D32 attachment, a current-frame depth seed also enables Hi-Z rejection. The measurements and their limits are in the [R2.4 receipt](evidence/r24/README.md). R2.5 derives image barriers and shares memory across disjoint transient lifetimes. In the [matched S4 check](evidence/r25-s4/receipt.md), Forward and Deferred match the reference pixels and use 43.48% and 51.85% less graph image memory per slot.
 - **Review follow-up.** RV-A, RV-B and RV-C are complete in the roadmap. Scene and Play follow the connected provider. History retains opaque authored data while checking required files. Linked-template drafts survive selection changes. The [ARPG tick trial](evidence/rv-c-arpg/README.md) with 20 live enemies supports the recorded [R6 decision](decisions.md#rv-c-arpg-tick). [RV-D scope](product-roadmap.md#rebuild-rv-d) records separate maintenance criteria.
 
 <a id="реализовано"></a>
 
 ## Implemented
+
+- **Project files.** Concurrent edits to the same generation cannot both replace the same [authored sources](scene-files.md) through ProjectTools. A late target check failure triggers rollback of earlier writes. Recovery after a process crash across several files remains unconfirmed.
+- **Inspector.** A rejected [scene component edit](component-schemas.md) retains the draft and leaves the document and history unchanged.
+- **[Checkpoints](history-assets.md).** The Saved versions panel lists readable checkpoints alongside errors for broken entries. Restore respects pending drafts. Files are synchronized before publication without replacement.
 
 - **Minimal audio delivery.** Player selects playback from actual requests. A registered owner can prove the exact stock controller does not read files, allowing unused cue WAVs to be omitted. Unknown or changed code retains the declared library. Authored data and Team rights remain intact. See [audio delivery boundaries](player.md#minimal-audio-package).
 
@@ -81,6 +89,7 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 
 - **Editor.** Full with verified sources can change Engine and Project. Team freezes the architecture and allows only the exposed Project changes. Scene, Hierarchy, Inspector and Assets edit the authored project. Game runs a separate Play copy. History / Merge rejects a prepared result after the source document or its revision changes, before changing authored data or history. See [editor workflow](editor-workflow.md) and [distribution](distribution.md). Unchanged Inspector frames reuse the prepared scene and draft sources. Personal pane changes are detected in memory.
 - **Asset registry.** Assets, the catalog and the import picker share the stock type and importer table. Import uses the existing file transaction and Undo/Redo. See the [asset workspace contract](asset-workspace-api.md#asset-type-and-importer-registry).
+- **[glTF loading](content.md).** File reads are bounded. The loader checks repeated scene geometry before opening dependencies and limits the expanded payload of a single model to 512 MiB. Assets Import checks the 128 MiB limit before reserving a destination for a model, texture, audio clip or panorama.
 - **Panel registry.** Personal and named workspaces save stable string panel IDs. The Editor reads old layout files and retains their arrangement even when a panel is unavailable. See [editor extensions](editor-extensions.md).
 
 - **Mesh shader experiment.** On the fixed S5 view, the original Tier B prototype reduced the median run mean GPU graph time from 4.552 to 2.461 ms. Meshlet preparation took 15.93 seconds. R2.4 is the production path. See the [source-bound comparison](r81-s5-meshlets.md#r81-result) and [decision](decisions.md#r81-meshlet-prototype).

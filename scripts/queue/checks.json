@@ -1,4 +1,230 @@
 {
+  "asset-import-reader-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-content",
+        "--features",
+        "gltf-playback",
+        "--lib",
+        "--",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification",
+        "--bin",
+        "module-engine-editor",
+        "--",
+        "asset_import_",
+        "--test-threads=1"
+      ]
+    ]
+  },
+  "g1-history-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "--no-fail-fast",
+        "-p",
+        "module-engine-core",
+        "-p",
+        "module-engine-host",
+        "-p",
+        "module-engine-g1",
+        "-p",
+        "module-engine-arpg",
+        "--tests",
+        "--",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-core",
+        "--features",
+        "system-access-checks",
+        "--lib",
+        "--",
+        "--test-threads=1"
+      ]
+    ]
+  },
+  "g1-idle-history": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 1800,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-g1",
+        "--lib",
+        "diagnostic_loaded_history",
+        "--",
+        "--ignored",
+        "--test-threads=1",
+        "--nocapture"
+      ]
+    ]
+  },
+  "runtime-publication-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "--no-fail-fast",
+        "-p",
+        "module-engine-core",
+        "-p",
+        "module-engine-host",
+        "--lib",
+        "--",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-core",
+        "--features",
+        "system-access-checks",
+        "--lib",
+        "--",
+        "--test-threads=1"
+      ]
+    ]
+  },
+  "sync-close-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-host-services",
+        "--features",
+        "persistence",
+        "--tests",
+        "--",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-host",
+        "--lib",
+        "--",
+        "headless",
+        "real_registered_persistence",
+        "save_close_",
+        "generic_service_bootstrap",
+        "optional_service_failures",
+        "host_prepares_registered",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-player",
+        "--no-default-features",
+        "--features",
+        "g1,persistence",
+        "--lib",
+        "--",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-player",
+        "--no-default-features",
+        "--features",
+        "ui,g1,persistence",
+        "--lib",
+        "--",
+        "--test-threads=1"
+      ]
+    ]
+  },
   "resident-mesh-contracts": {
     "group": "gpu",
     "timeout_seconds": 3600,
@@ -228,6 +454,38 @@
         "g1,persistence",
         "--lib",
         "--",
+        "--test-threads=1"
+      ]
+    ]
+  },
+  "project-inspector-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification",
+        "--bin",
+        "module-engine-editor",
+        "--",
+        "inspector_rejected_",
+        "saved_versions_restores_",
+        "material_drafts_guard_every_transition_and_save_even_when_hidden",
+        "stateful_tools_resolve_only_their_own_proposals_and_inactive_discard_needs_no_factory",
+        "inspector_cache_reuses_source",
+        "inspector_component_apply_retains_second_draft",
+        "inspector_drafts::tests",
+        "hierarchy_and_inspector_share_scene_selection",
         "--test-threads=1"
       ]
     ]
@@ -752,6 +1010,27 @@
         "{artifacts}/first-slots",
         "{tools}/../../../..",
         "after"
+      ]
+    ]
+  },
+  "project-publication-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-project",
+        "--lib",
+        "--",
+        "--test-threads=1"
       ]
     ]
   },
@@ -2125,6 +2404,29 @@
     "render": "offscreen",
     "artifacts": ["protocol.json", "pair1-base/load.json", "pair1-candidate/load.json", "pair1-comparison.json"],
     "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-animation-ab.ps1", "-Artifacts", "{artifacts}", "-QueueRoot", "{tools}/../../../.."]]
+  },
+  "content-import-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-content",
+        "--features",
+        "gltf-playback",
+        "--lib",
+        "--",
+        "--test-threads=1"
+      ]
+    ]
   },
   "mf35-animation-load": {
     "group": "gpu",

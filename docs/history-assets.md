@@ -12,6 +12,10 @@ The **History / Merge** tab works with GraphDocument snapshots: graph, Rust/HLSL
 
 In-memory history belongs to the currently open document and resets when another file opens. Save checkpoint writes a complete snapshot to .history next to the project JSON. The entry name is unique; an existing version is not overwritten. Restore returns the document and itself becomes an undoable change.
 
+The editor writes and synchronizes a temporary sibling before publishing the checkpoint under its final name without replacement. A leftover `.part` file is ignored. This procedure does not guarantee recovery after a power failure.
+
+**Saved versions** shows up to 30 readable checkpoints, newest first. It reports unreadable JSON, non-regular entries and mismatched file names separately. Other checkpoints stay available. Resolve pending File JSON, Gameplay Systems, Inspector, material, module parameter and stateful tool drafts before **Restore**. Finish or cancel an open scene dialog first. The strict `CheckpointStore::list` API still reports a failed scan when any published entry is invalid.
+
 Assets-window operations, including import, folder creation, rename, move, file deletion and restoration, have their own history boundary even without a JSON change. Undo/Redo restore files and document together, checking current file contents before rollback; the result is saved. If an external tool changed a file after the operation, the editor refuses to overwrite it through history. A completed Move/Rotate/Scale gesture also creates one entry; Escape cancels an unfinished gesture.
 
 A checkpoint or merge contains the document, not a complete historical snapshot of all files. Asset paths, IDs, hashes and dependencies are checked before application. A version with a missing file, old path after a move or deleted ID is rejected before document and history changes. Restore required files first through file Undo or the Assets trash. Rust/HLSL sources are not overwritten automatically when restoring a version. Details: [Scene and Assets](scene-assets.md) and [file-transaction API](asset-workspace-api.md).
@@ -34,7 +38,7 @@ Save result with conflicts creates a new merge-*.json with the document and conf
 
 Persisted `MergeConflict` and `DocumentChange` records use `schema_version: 1`. Each optional JSON value is `{ "state": "missing" }` or `{ "state": "present", "value": ... }`; the latter preserves explicit `null`, empty objects and opaque payloads. Unversioned records are readable only when every value field is present and non-null. A legacy null is ambiguous and is rejected: prepare a fresh report from the original documents. Missing fields, malformed values and unsupported versions are rejected before a result can be resolved; no project is changed by report loading. The public `Option<Value>` API and project/checkpoint formats are unchanged.
 
-Library functions: diff_documents, merge_documents, MergeResult::resolve and ConflictChoice::Custom for a custom value. Duplicate IDs are rejected so normalization cannot lose nodes. After a merge, nodes-array order may change; IDs define connection semantics. Live coediting, locks, server synchronization and automatic asset merging are not implemented.
+The library offers diff_documents, merge_documents, MergeResult::resolve and ConflictChoice::Custom for a custom value. Duplicate IDs are rejected so normalization cannot lose nodes. After a merge the nodes array may change order. IDs define connection semantics. [Local file publication](scene-files.md) uses a short-lived OS lock. Live coediting, collaborative editing locks, server synchronization and automatic asset merging remain unsupported.
 
 <a id="ресурсы"></a>
 

@@ -183,6 +183,13 @@ cargo test -p module-engine-core stable_asset_paths
 
 ## Mutable scene-source transactions
 
+ProjectTools serializes file publication and file-history replay within the
+project directory using an OS file lock. A write with a source generation
+revalidates its hashes under the lock before recording originals. The lock
+covers replacement and rollback. Source readers share the lock when present
+and recheck the generation if it first appeared during a read. See
+[scene files](scene-files.md) for retry and recovery limits.
+
 `with_project_source(ProjectFileState)` attaches the accepted project/scene
 file generation. Resource operations that update a scene reference then publish
 resource changes, source scene bodies and project metadata in one rollback unit,

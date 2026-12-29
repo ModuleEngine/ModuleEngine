@@ -2270,7 +2270,6 @@ fn import_resource_transaction<T>(
     if folder != "assets" && !folder.starts_with("assets/") {
         return Err("Import folder must belong to assets/".into());
     }
-    let bytes = fs::read(source).map_err(|error| format!("Import: {error}"))?;
     let extension = source
         .extension()
         .unwrap_or_default()
@@ -2280,15 +2279,29 @@ fn import_resource_transaction<T>(
         .and_then(|asset_type| asset_type.import.as_ref())
         .ok_or("Supported formats: glTF/GLB, PNG/JPEG, Radiance HDR, and WAV/OGG/MP3/FLAC")?
         .importer;
-    match importer {
+    enum Input {
+        Model,
+        Texture,
+        Encoded(Vec<u8>),
+    }
+    let input = match importer {
         AssetImporter::Audio => {
-            module_engine_host_services::validate_audio_bytes(&extension, &bytes)?
+            let bytes = module_engine_content::read_import_source(source)?;
+            module_engine_host_services::validate_audio_bytes(&extension, &bytes)?;
+            Input::Encoded(bytes)
         }
         AssetImporter::Panorama => {
+            let bytes = module_engine_content::read_import_source(source)?;
             module_engine_content::decode_panorama(bytes.as_slice())?;
+            Input::Encoded(bytes)
         }
-        AssetImporter::Model | AssetImporter::Texture => {}
-    }
+        AssetImporter::Model => Input::Model,
+        AssetImporter::Texture => Input::Texture,
+    };
+    let hash = match &input {
+        Input::Model | Input::Texture => module_engine_content::import_source_hash(source)?,
+        Input::Encoded(bytes) => module_engine_project::hash_bytes(bytes),
+    };
     let root = root.canonicalize().map_err(|error| error.to_string())?;
     let parent = root.join(&folder);
     let mut ancestor = parent.as_path();
@@ -2309,7 +2322,6 @@ fn import_resource_transaction<T>(
     if !parent.starts_with(&root) {
         return Err("Import destination leaves project".into());
     }
-    let hash = module_engine_project::hash_bytes(&bytes);
     let import_id = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| error.to_string())?
@@ -2325,15 +2337,11 @@ fn import_resource_transaction<T>(
             .ok_or("Source has no filename")?
             .to_string_lossy();
         let mut library = module_engine_content::ContentLibrary::new(&root)?;
-        let imported = match importer {
-            AssetImporter::Model => library.import_model(source, &directory),
-            AssetImporter::Texture => {
-                library.import_texture(source, &format!("{directory}/{name}"))
-            }
-            AssetImporter::Audio | AssetImporter::Panorama => {
-                AssetWorkspace::new(&root, Vec::<String>::new())?
-                    .write_new_file(&format!("{directory}/{name}"), &bytes)
-            }
+        let imported = match input {
+            Input::Model => library.import_model(source, &directory),
+            Input::Texture => library.import_texture(source, &format!("{directory}/{name}")),
+            Input::Encoded(bytes) => AssetWorkspace::new(&root, Vec::<String>::new())?
+                .write_new_file(&format!("{directory}/{name}"), &bytes),
         }?;
         commit(imported)
     })();
@@ -2862,6 +2870,12 @@ pub(crate) mod workflow_tests {
         let saved = fs::read(&fixture.path).unwrap();
         editor.assets.test_material_details(&fixture.root).hide();
         assert_eq!(editor.assets.material_draft_labels().len(), 2);
+        assert!(
+            editor
+                .checkpoint_restore_blocker()
+                .unwrap()
+                .contains("material drafts")
+        );
         for action in [
             Action::Open,
             Action::OpenPath(fixture.path.clone()),
@@ -5503,6 +5517,37 @@ pub(crate) mod workflow_tests {
         encoded.extend(json);
         encoded.extend(binary);
         encoded
+    }
+
+    #[test]
+    fn asset_import_bounds_the_first_read_before_reserving_a_destination() {
+        let (fixture, _) = Fixture::new(false);
+        let source = fixture.owner.join("oversize.glb");
+        fs::File::create(&source)
+            .unwrap()
+            .set_len(128 * 1024 * 1024 + 1)
+            .unwrap();
+        let mut previous = source;
+        for extension in ["glb", "gltf", "png", "jpg", "ogg", "hdr"] {
+            let path = previous.with_extension(extension);
+            if path != previous {
+                fs::rename(&previous, &path).unwrap();
+            }
+            let error =
+                import_resource_transaction::<()>(&fixture.root, &path, "assets/refused", |_| {
+                    panic!("oversized import reached adoption")
+                })
+                .unwrap_err();
+            assert!(error.contains("128 MiB"), "{extension}: {error}");
+            assert!(!fixture.root.join("assets/refused").exists());
+            previous = path;
+        }
+        let encoded = b"small asset";
+        fs::write(&previous, encoded).unwrap();
+        assert_eq!(
+            module_engine_content::import_source_hash(&previous).unwrap(),
+            module_engine_project::hash_bytes(encoded)
+        );
     }
 
     #[test]

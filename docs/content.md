@@ -97,7 +97,13 @@ Game resource paths are relative to the selected package. Absolute paths and URL
 
 `dependencies(model_paths)` returns the complete set of model, buffer, and image files for export. For an embedded `.glb` this is one file. An external `.gltf` includes the document and its referenced files. The exporter also collects active material asset files and independent texture overrides. A Vulkan Player includes the derived mip chains under `.textures` with hashes in `player.json`. The export reuses cached blocks only for identical source pixels and role. Player reads from its package and uses the retained original images for fallback.
 
+Assets Import accepts regular source files up to 128 MiB each, including audio and Radiance HDR. This limit applies before the editor creates the import directory. The directory prefix uses a streaming hash for models and textures. Their loaders reopen the source under the same size limit. The prefix is a naming aid and does not pin a changing file. For audio and panoramas the editor validates and publishes the same bounded byte buffer.
+
 Loading limits: 128 MiB per model/buffer/encoded texture file; textures up to 4096×4096, decoding limit 128 MiB; up to one million vertices per primitive and three million accessor elements; up to 4096 nodes and 128 hierarchy levels. Binary ranges are validated before iterator creation. The indexed renderer uses distinct GPU images within device limits. The compatibility atlas still allows up to 8192 pixels on each axis. Large-game texture streaming is a separate concern.
+
+The loader checks the length on the open file and stops after at most one byte beyond the limit even if the file grows. A model also has a **512 MiB expanded payload budget**. The selected scene is checked before external files are opened. Each node reference contributes the cost of every primitive it expands. Each primitive costs 512 bytes plus 12 bytes per position, 8 per UV, 12 per normal, 16 per tangent and 8 per index (including implicit indices). All binary buffers and decoded RGBA8 images in that model consume the same budget. Repeated references to a decoded image do not add another copy.
+
+These rules also apply to previously imported models. If the budget is exceeded, split the model into smaller assets or reduce geometry and texture sizes. The budget excludes temporary allocations, JSON, animation and GPU storage. Process memory can exceed it.
 
 The per-model limits for animated content are 32,768 joint bindings across referenced skins, eight million vertex influence entries, and eight million scalar animation sample components.
 

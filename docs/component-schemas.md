@@ -55,6 +55,11 @@ without changing authored records or overwriting present values. Prefab values,
 local values and field overrides retain precedence. Unknown/inactive records are
 preserved in authoring and omitted from stripped runtime data.
 
+Inspector keeps field and raw JSON drafts until the complete scene edit
+passes validation. If Apply, Remove or Inherit fails, the same draft remains
+available for correction or explicit discard. An accepted no-op clears only
+the submitted draft and does not create an Undo step.
+
 Schema payloads go to disk as JSON. Field names, literal dots, numeric object
 keys, nulls and unknown members stay in their original objects or arrays. JSON
 integer values through `u64::MAX` and finite floating-point values in the

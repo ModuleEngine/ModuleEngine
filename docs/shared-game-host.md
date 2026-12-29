@@ -10,6 +10,31 @@ or Two Arenas. Gameplay packages supply their pure contributions through the
 selected schedule. The editor's `game_host` module only resolves application
 policy and forwards construction.
 
+<a id="worker-publications"></a>
+
+## Worker publications
+
+A frame, camera change or service receipt can publish a new sequence at the same
+simulation tick. The session keeps the live ECS private. The first reader of
+`GameSession::shared_state()` takes a copy after a commit. Subsequent readers
+share that immutable value until a successful tick, bootstrap, world command,
+scene replacement or restart. A scene or world command can change the state
+without changing the tick number. A rejected operation with no commit preserves
+the snapshot. A committed tick stays visible even if scene teardown then fails.
+The accepted document has its own lifetime. A layout edit can replace it while
+the game state remains shared. Holding an old snapshot keeps its bytes alive.
+
+During a publication the settings and script menus use the same settings
+snapshot. Before each scheduled node the executor updates every `GameInput`
+and `GameEvents` binding in place and leaves ordinary resource payloads alone.
+Rollback checkpoints still cover the mutable tick. This does not eliminate
+the first world copy after a tick or the cost of collecting Custom status.
+
+When a system sets `control.halted`, the worker stops scheduling simulation
+steps and presents the last committed pose. Notifications, service polling,
+viewport changes and restart remain available. The Play selection survives
+a halt, so restarting a playing session resumes normal scheduling.
+
 <a id="player-settings"></a>
 
 ## Script settings, menus and preference ownership

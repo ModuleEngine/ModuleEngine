@@ -77,6 +77,14 @@ use std::{
     sync::{Arc, mpsc},
     time::Duration,
 };
+/// The document owner decides whether an Inspector edit is accepted. Keeping
+/// these acknowledgements next to the candidate makes rejection a simple drop.
+#[derive(Default)]
+pub(crate) struct InspectorChanges {
+    fields: Vec<(String, Option<Value>)>,
+    raw: bool,
+}
+
 struct InspectorSource {
     activity: CompositionActivity,
     manifest: module_engine_project::AssetManifest,
@@ -1484,6 +1492,13 @@ impl GameWorkbench {
                 .zip(self.graph_base.as_ref())
                 .is_some_and(|(draft, base)| draft != base)
     }
+    #[cfg(test)]
+    pub(crate) fn inspector_inputs_for_test(
+        &mut self,
+    ) -> (&mut BTreeMap<String, Value>, &mut String) {
+        (&mut self.component_drafts, &mut self.advanced)
+    }
+
     #[cfg(feature = "verification")]
     pub fn inspector_raw_text(&self) -> &str {
         &self.advanced
@@ -2372,19 +2387,31 @@ impl GameWorkbench {
     }
     #[cfg(any(test, feature = "verification"))]
     pub fn inspector_ui(&mut self, ui: &mut egui::Ui, document: &mut GraphDocument) -> bool {
-        if let Some(game) = self.edit_inspector(ui, document, None) {
+        if let Some((game, changes)) = self.edit_inspector(ui, document, None) {
+            let changed = document.game.as_ref() != Some(&game);
             document.game = Some(game);
-            return true;
+            self.accept_inspector_changes(changes);
+            return changed;
         }
         false
     }
 
-    pub fn edit_inspector(
+    pub(crate) fn accept_inspector_changes(&mut self, changes: InspectorChanges) {
+        for (name, value) in changes.fields {
+            self.inspector_drafts
+                .accept(&name, value, &mut self.component_drafts);
+        }
+        if changes.raw {
+            self.inspector_drafts.accept_raw(&self.advanced);
+        }
+    }
+
+    pub(crate) fn edit_inspector(
         &mut self,
         ui: &mut egui::Ui,
         document: &GraphDocument,
         revision: Option<u64>,
-    ) -> Option<GameProject> {
+    ) -> Option<(GameProject, InspectorChanges)> {
         let Some(game) = document.game.as_ref() else {
             ui.label("No authored scene");
             return None;
@@ -2464,9 +2491,11 @@ impl GameWorkbench {
                 return false;
             }
         };
-        if let Some(game) = self.draw_inspector(ui, game, composition, &source) {
+        if let Some((game, changes)) = self.draw_inspector(ui, game, composition, &source) {
+            let changed = document.game.as_ref() != Some(&game);
             document.game = Some(game);
-            return true;
+            self.accept_inspector_changes(changes);
+            return changed;
         }
         false
     }
@@ -2477,8 +2506,9 @@ impl GameWorkbench {
         original: &GameProject,
         composition: &CompositionContext,
         source: &InspectorSource,
-    ) -> Option<GameProject> {
+    ) -> Option<(GameProject, InspectorChanges)> {
         let mut game = original.clone();
+        let mut changes = InspectorChanges::default();
         let InspectorSource {
             activity,
             manifest,
@@ -2563,12 +2593,19 @@ impl GameWorkbench {
                             {
                                 apply_component_with_defaults(object,prefab,&name,value,Some(&schema.defaults));
                                 let accepted=schemas.resolve_component(&name,&component_value(object,prefab,&name));
-                                self.inspector_drafts.accept(&name,Some(accepted),&mut self.component_drafts);
+                                changes.fields.push((name.clone(), Some(accepted)));
                             }
                             if ui.button("Discard fields").clicked(){let current=entity.components.get(&name).cloned();self.inspector_drafts.accept(&name,current,&mut self.component_drafts);}
                             if prefab.is_some_and(|prefab|prefab.components.contains_key(&name)){
-                                if ui.button("Inherit defaults").clicked(){reset_component(object,prefab,&name);let accepted=schemas.resolve_component(&name,&component_value(object,prefab,&name));self.inspector_drafts.accept(&name,Some(accepted),&mut self.component_drafts);}
-                            }else if ui.button("Remove component").clicked(){reset_component(object,prefab,&name);self.inspector_drafts.accept(&name,None,&mut self.component_drafts);}
+                                if ui.button("Inherit defaults").clicked() {
+                                    reset_component(object,prefab,&name);
+                                    let accepted=schemas.resolve_component(&name,&component_value(object,prefab,&name));
+                                    changes.fields.push((name.clone(), Some(accepted)));
+                                }
+                            } else if ui.button("Remove component").clicked() {
+                                reset_component(object,prefab,&name);
+                                changes.fields.push((name.clone(), None));
+                            }
                         });
                         ui.small(if self.inspector_drafts.changed(&name,&self.component_drafts){"Local draft · not yet applied"}else{"Fields match authored values"});
                     });});}
@@ -2579,7 +2616,12 @@ impl GameWorkbench {
                     ui.collapsing("Advanced: components / overrides / references",|ui|{
                         if self.inspector_drafts.raw_conflict(){ui.colored_label(Color32::LIGHT_RED,"Authored data changed; discard the raw draft before applying another version.");}
                         ui.add(egui::TextEdit::multiline(&mut self.advanced).code_editor().desired_rows(12).desired_width(f32::INFINITY));
-                        if ui.add_enabled(!self.inspector_drafts.raw_conflict(),egui::Button::new("Apply raw JSON")).clicked(){match apply_raw_object(object,&self.advanced){Ok(())=>{self.inspector_drafts.accept_raw(&self.advanced);},Err(error)=>self.error=Some(error)}}
+                        if ui.add_enabled(!self.inspector_drafts.raw_conflict(),egui::Button::new("Apply raw JSON")).clicked() {
+                            match apply_raw_object(object,&self.advanced) {
+                                Ok(()) => changes.raw = true,
+                                Err(error) => self.error = Some(error),
+                            }
+                        }
                     });
                 });
                 if active.contains("mesh")||active.contains("material"){self.asset_ui(ui,manifest,object,prefab,!self.play_session);}
@@ -2592,7 +2634,9 @@ impl GameWorkbench {
                 }
             }
         });
-        (game != *original).then_some(game)
+        // A formatting-only Apply or a reset to the inherited value can be
+        // accepted without creating a new authored revision.
+        (game != *original || changes.raw || !changes.fields.is_empty()).then_some((game, changes))
     }
 
     fn linked_template_ui(
