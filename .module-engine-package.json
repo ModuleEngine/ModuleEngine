@@ -289,7 +289,7 @@
     "crates/player/Cargo.toml": "88bb8e5c6572be5bac396af282f087c2e3c66ac6f94ed06b5fb85ba89ba7c0f6",
     "crates/player/build.rs": "2a35a19394e6d95e24a3f2845b1ac57dbe4662e110f0d38de71d14db83bfac6b",
     "crates/player/examples/capability_inventory.rs": "4c9940d9253f1048753b3ae75921f3e5d3698ed4da06ae7c8f8f6b84709ef8db",
-    "crates/player/examples/garden_frame.rs": "07ff197971323e19d12bb8b668550b105fde489d63a0e13ff946436c5f2631c2",
+    "crates/player/examples/garden_frame.rs": "cba65c1f998769b51b1ccbddaf1abd7a8b4b8139307847744ee1ec98765bbd0e",
     "crates/player/examples/gpu_presentation_check.rs": "775fb00828778e771d4eb8477abc589a93d9ac3c74271f9b9ecae22d4b343c73",
     "crates/player/examples/gpu_presentation_check/window_check.rs": "af40e1daa90f2e6f7c6430aace242610ca23a13c489c653635bc308d96b7f34f",
     "crates/player/examples/stock_controller_replay.rs": "c019dbf421cd10dac783b9c74a4454d1463ec1f2e10d9482361f10158a36ca25",
