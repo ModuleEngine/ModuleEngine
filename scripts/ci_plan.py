@@ -214,6 +214,22 @@ def plan(base, head="HEAD"):
     return selected
 
 
+def delivery_checks(selected):
+    """Extra Linux checks inside existing full jobs. Keep the required matrix unchanged."""
+    paths = set(selected["paths"])
+    both = not paths or bool(paths & {"<initial-or-manual-run>", ".github/workflows/ci.yml",
+                                      "scripts/check_game_delivery.py"})
+    return {
+        "team_delivery": both or bool(paths & {
+            "scripts/ci_team_delivery.py", "crates/editor/src/distribution.rs",
+            "crates/editor/src/project.rs", "crates/editor/src/game_package.rs",
+        }),
+        "sdk_upgrade": both or bool(paths & {"scripts/external_sdk.py", "scripts/queue/external_sdk.py"})
+        or any(path.startswith("examples/external-counter/") and not path.endswith(".md") for path in paths),
+    }
+
+
+
 def summary(selected, limit=40):
     lines = ["### CI route: `" + selected["route"] + "`", "",
              "Reason: " + selected["reason"] + ". Changed files: " + str(len(selected["paths"])) + ".", ""]
@@ -343,6 +359,8 @@ def main():
             for key in ROUTES:
                 stream.write(key + "=" + str(selected[key]).lower() + "\n")
             stream.write("route=" + selected["route"] + "\n")
+            for key, value in delivery_checks(selected).items():
+                stream.write(f"{key}={str(value).lower()}\n")
     report = os.environ.get("GITHUB_STEP_SUMMARY")
     if report:
         with open(report, "a", encoding="utf-8") as stream:

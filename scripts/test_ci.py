@@ -107,6 +107,23 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(ci_plan.select(*ci_plan.changed_files(""))["route"], "full")
             process.assert_not_called()
 
+    def test_optional_delivery_checks_follow_their_boundaries(self):
+        def picks(*paths):
+            selected = ci_plan.select(paths)
+            return {name for name, enabled in ci_plan.delivery_checks(selected).items() if enabled}
+
+        both = {"sdk_upgrade", "team_delivery"}
+        self.assertEqual(picks("<initial-or-manual-run>"), both)
+        self.assertEqual(picks(".github/workflows/ci.yml"), both)
+        self.assertEqual(picks("scripts/check_game_delivery.py"), both)
+        self.assertEqual(picks("scripts/ci_team_delivery.py"), {"team_delivery"})
+        self.assertEqual(picks("crates/editor/src/project.rs"), {"team_delivery"})
+        self.assertEqual(picks("scripts/queue/external_sdk.py"), {"sdk_upgrade"})
+        self.assertEqual(picks("examples/external-counter/src/main.rs"), {"sdk_upgrade"})
+        self.assertEqual(picks("scripts/external_sdk.py", "crates/editor/src/game_package.rs"), both)
+        self.assertEqual(picks("docs/ci.md", "examples/external-counter/README.md"), set())
+        self.assertEqual(picks("crates/editor/src/camera.rs"), set())
+
     def test_diff_uses_nul_separation_no_rename_and_no_shell(self):
         with patch("ci_plan.subprocess.run", return_value=subprocess.CompletedProcess([], 0, b":000000 100644 0 a A\0docs/a.md\0:100755 000000 b 0 D\0crates/space name.rs\0")) as process:
             self.assertEqual(ci_plan.changed_files("a" * 40), ({"crates/space name.rs": None, "docs/a.md": (None, "a")}, False))
@@ -219,13 +236,14 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("if: steps.cargo-cache-context.outputs.enabled == 'true'", setup)
         cases = {
             "workspace": ["--without-dxc", "ci_linux_dxc.py", "ci_workspace_tests.py --nextest"],
-            "release": ["cargo build --offline --locked --release", "--test verification_cli"],
+            "release": ["cargo build --offline --locked --release", "--test verification_cli", "scripts/ci_team_delivery.py"],
             "clippy": ["--profile clippy --plan", "--profile clippy --timeout"],
             "contracts": ["third_party_licenses.py --check", "unittest discover", "--profile contracts --plan",
                           "--profile contracts --timeout", "--manifest-path crates/ecs-spike/Cargo.toml"],
             "player": ["--check-minimal-player", "cargo build --locked -p module-engine-player",
                        "cargo test --locked -p module-engine-player",
-                       "python -B scripts/queue/external_sdk.py --ci-check"],
+                       "python -B scripts/queue/external_sdk.py --ci-check",
+                       "--ci-upgrade work/previous-sdk"],
             "subsets": ["--profile feature-subsets --plan", "--profile feature-subsets\n"],
             "native": ["--profile native-tools", "--profile native --require-capabilities"],
             "package": ["--profile package --timeout"],

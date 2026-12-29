@@ -31,6 +31,8 @@ jobs:
       package: ${{ steps.routes.outputs.package }}
       light: ${{ steps.routes.outputs.light }}
       route: ${{ steps.routes.outputs.route }}
+      team_delivery: ${{ steps.routes.outputs.team_delivery }}
+      sdk_upgrade: ${{ steps.routes.outputs.sdk_upgrade }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -120,6 +122,16 @@ jobs:
       - name: Default Release Editor refuses verification commands
         env: *build_env
         run: cargo test --offline --locked --release -p module-engine-editor --test verification_cli
+      - name: Export from a relocated Team and restore a packaged save
+        if: runner.os == 'Linux' && needs.plan.outputs.team_delivery != 'false'
+        env: *build_env
+        shell: bash
+        run: |
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          export VK_DRIVER_FILES="$icd"
+          python scripts/ci_linux_dxc.py
+          python -B scripts/ci_team_delivery.py
       - name: Build the authoring-min Release Editor
         env: *build_env
         run: cargo build --offline --locked --release -p module-engine-editor --no-default-features --features authoring-min
@@ -205,6 +217,17 @@ jobs:
       - name: Build and replay the standalone SDK consumer outside the workspace
         env: *build_env
         run: python -B scripts/queue/external_sdk.py --ci-check
+      - name: Get the pinned source of the previous SDK
+        if: runner.os == 'Linux' && needs.plan.outputs.sdk_upgrade != 'false'
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: 2e3193a3b39853c4e45f24142a11726c7569d21f
+          path: work/previous-sdk
+          persist-credentials: false
+      - name: Upgrade and roll back the previous external consumer
+        if: runner.os == 'Linux' && needs.plan.outputs.sdk_upgrade != 'false'
+        env: *build_env
+        run: python -B scripts/queue/external_sdk.py --ci-upgrade work/previous-sdk
       - *reports
 
   subsets:

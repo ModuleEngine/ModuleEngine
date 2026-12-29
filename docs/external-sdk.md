@@ -306,6 +306,18 @@ effect and verifies the delivery after updating A. Both initial consumers
 must reject an incompatible component version and an out-of-range field
 even after package and lock hashes are refreshed.
 
+<a id="sdk-upgrade-check"></a>
+
+**SDK upgrade check.** The Linux [Player job](ci.md) uses the external
+counter template and SDK from [the revision before the ModuleData change](https://github.com/ModuleEngine/ModuleEngine/commit/2e3193a3b39853c4e45f24142a11726c7569d21f).
+After the first build the check keeps the original project, tools and
+`Cargo.lock`. It changes SDK sources, checks rejection with the old pin, updates
+the pin explicitly and rebuilds offline with locked dependencies. It then
+repeats the switch back. Each version must pass the seven original consumer
+tests, seal a game and run it for 120 ticks with the active source and SDK
+directories moved aside. This checks one source-compatible consumer. Code
+that depended on the former concrete map type can require changes.
+
 For native debugging, use the external project's ordinary dev build with its
 locked dependencies. On Windows retain the MSVC executable and matching PDB and
 use a PDB-capable debugger; on Linux use the native executable with its debug
