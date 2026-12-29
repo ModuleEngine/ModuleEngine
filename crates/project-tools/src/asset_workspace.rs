@@ -26,9 +26,30 @@ pub fn asset_reference(id: &str) -> String {
 }
 
 #[cfg(test)]
+type PathProbe = (usize, Box<dyn FnOnce() -> Result<(), String>>);
+
+#[cfg(test)]
 thread_local! {
+    static PATH_PROBE: std::cell::RefCell<Option<PathProbe>> = const { std::cell::RefCell::new(None) };
     static USAGE_DOCUMENT_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static SOURCE_WRITE_FAILURE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_path_probe<T>(
+    index: usize,
+    probe: impl FnOnce() -> Result<(), String> + 'static,
+    work: impl FnOnce() -> T,
+) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            PATH_PROBE.take();
+        }
+    }
+    let _reset = Reset;
+    PATH_PROBE.set(Some((index, Box::new(probe))));
+    work()
 }
 
 #[cfg(test)]
@@ -1714,6 +1735,14 @@ impl AssetWorkspace {
     fn write_changes(&self, changes: &BTreeMap<String, Option<Vec<u8>>>) -> Result<(), String> {
         self.write_changes_ordered(changes, None)
     }
+    fn publication_target(&self, path: &str, _index: usize) -> Result<PathBuf, String> {
+        #[cfg(test)]
+        if PATH_PROBE.with_borrow(|p| p.as_ref().is_some_and(|(at, _)| *at == _index)) {
+            let (_, probe) = PATH_PROBE.take().unwrap();
+            probe()?;
+        }
+        self.checked_target(path)
+    }
     fn write_changes_ordered(
         &self,
         changes: &BTreeMap<String, Option<Vec<u8>>>,
@@ -1750,7 +1779,10 @@ impl AssetWorkspace {
             let result = if injected {
                 Err("Injected authored-source publication failure".into())
             } else {
-                write_current(&self.checked_target(path)?, bytes.as_deref())
+                write_current(
+                    &self.publication_target(path, write_index)?,
+                    bytes.as_deref(),
+                )
             };
             if let Err(error) = result {
                 let mut rollback = vec![];

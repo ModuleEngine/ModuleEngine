@@ -1113,6 +1113,64 @@ mod tests {
         );
     }
     #[test]
+    fn two_editors_cannot_both_publish_from_the_same_generation() {
+        let f = Fixture::new();
+        let base = externalize_scenes(&document(), false).unwrap();
+        let state = write(&f, &base);
+        let mut first = base.clone();
+        first.name = "Accepted by the first editor".into();
+        let mut rival = base.clone();
+        rival.name = "Published by the other editor".into();
+        let path = f.project();
+        let accepted = state.clone();
+        let (send, receive) = std::sync::mpsc::channel();
+        let saved = crate::asset_workspace::with_path_probe(
+            0,
+            move || {
+                // Force the competing Save between the last check and the first rename.
+                let result = save_project_with_state(&path, &rival, &accepted);
+                send.send(result.map(|_| ())).unwrap();
+                Ok(())
+            },
+            || save_project_with_state(&f.project(), &first, &state),
+        )
+        .unwrap();
+        let other = receive.recv().unwrap();
+        assert!(
+            other.is_err(),
+            "both editors returned success for competing saves"
+        );
+        saved.source_files.unwrap().verify(&f.0).unwrap();
+        assert_eq!(read_project_source(&f.project()).unwrap().document, first);
+        assert!(save_project_with_state(&f.project(), &base, &state).is_err());
+    }
+
+    #[test]
+    fn failed_target_recheck_rolls_back_an_already_published_scene() {
+        let f = Fixture::new();
+        let base = externalize_scenes(&document(), false).unwrap();
+        let state = write(&f, &base);
+        let mut candidate = base.clone();
+        candidate.name = "Second file".into();
+        candidate
+            .game
+            .as_mut()
+            .unwrap()
+            .scenes
+            .get_mut("empty")
+            .unwrap()
+            .name = "First file".into();
+        let result = crate::asset_workspace::with_path_probe(
+            1,
+            || Err("Target recheck failed".into()),
+            || save_project_with_state(&f.project(), &candidate, &state),
+        );
+        assert!(result.unwrap_err().contains("Target recheck failed"));
+        state.verify(&f.0).unwrap();
+        assert_eq!(read_project_source(&f.project()).unwrap().document, base);
+    }
+
+    #[test]
     fn each_scene_move_publication_failure_rolls_back_all_authored_files() {
         for at in 0..3 {
             let f = Fixture::new();
