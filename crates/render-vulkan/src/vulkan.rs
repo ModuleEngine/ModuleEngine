@@ -554,6 +554,7 @@ pub struct FrameWork {
     #[cfg(feature = "bench")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meshlets: Option<meshlet_probe::MeshletWork>,
+    /// Mesh transfers plus expanded vertex writes, including sorted transparent draws.
     pub vertex_write_bytes: usize,
     /// CPU-to-GPU mesh index writes, excluding copies within device memory.
     pub mesh_index_write_bytes: usize,
@@ -571,6 +572,7 @@ pub struct FrameWork {
     pub material_row_write_bytes: usize,
     pub draw_write_bytes: usize,
     pub culling_input_write_bytes: usize,
+    /// At least the opaque scene passes use GPU-resident geometry.
     pub resident_scene: bool,
     /// The trailing compute graph batch was submitted to a second queue.
     pub asynchronous_compute: bool,
@@ -3047,14 +3049,23 @@ impl VulkanRenderer {
         let meshlet_frame = meshlets.is_some();
         #[cfg(not(feature = "bench"))]
         let meshlet_frame = false;
+        // Transparency still needs a depth-sorted expanded stream. Stock opaque
+        // passes can keep the indexed scene and share its material descriptors.
+        let transparent_pass = has_blend && active_passes().any(Pass::transparency);
+        let mixed_geometry = transparent_pass
+            && (!clustered || indexed_lights)
+            && !scene.items.iter().any(|item| item.mesh.skin_pose.is_some());
         let resident = match &input {
             SceneInput::Retained(source)
                 if self.capabilities.resident_scene
                     && (!clustered || resident_lights)
-                    && active_passes().any(Pass::geometry)
-                    && active_passes()
-                        .filter(|pass| pass.geometry())
-                        .all(Pass::resident_geometry) =>
+                    && active_passes().any(|pass| pass.geometry() && pass.resident_geometry())
+                    && active_passes().filter(|pass| pass.geometry()).all(|pass| {
+                        pass.resident_geometry()
+                            || (mixed_geometry
+                                && pass.transparency()
+                                && pass.has_bindless_variant())
+                    }) =>
             {
                 match self.gpu_scene.prepare(self, source) {
                     Err(VulkanError::SceneBufferLimit) => None,
@@ -3153,7 +3164,14 @@ impl VulkanRenderer {
         }
         let no_rects = BTreeMap::new();
         let rects = atlas.as_ref().map_or(&no_rects, |a| &a.atlas.rects);
+        let view = [light_camera[12], light_camera[13], light_camera[14]];
         let (vertex_bytes, submitted, blend_draws) = match &resident {
+            Some(upload) if mixed_geometry => {
+                let slots = self.gpu_scene.material_slots(upload);
+                let (bytes, _, draws) =
+                    geometry::expanded_vertices(scene, rects, view, Some(slots));
+                (bytes, upload.triangles, draws)
+            }
             Some(resident) => (Vec::new(), resident.triangles, Vec::new()),
             #[cfg(feature = "bench")]
             None if meshlet_frame => (
@@ -3161,10 +3179,7 @@ impl VulkanRenderer {
                 meshlets.unwrap().build_report().source_triangles,
                 Vec::new(),
             ),
-            None => {
-                let camera = geometry::camera_constants(camera, width, height);
-                geometry::legacy_vertices(scene, rects, [camera[12], camera[13], camera[14]])
-            }
+            None => geometry::expanded_vertices(scene, rects, view, None),
         };
         let readback = if direct {
             Vec::new()
@@ -3243,7 +3258,7 @@ impl VulkanRenderer {
         } else {
             None
         };
-        if resident.is_none() && !meshlet_frame {
+        if !meshlet_frame && (resident.is_none() || mixed_geometry) {
             if vertex
                 .as_ref()
                 .is_none_or(|buffer| buffer.size < vertex_bytes.len() as u64)
@@ -3333,7 +3348,6 @@ impl VulkanRenderer {
                 .and_then(|resources| resources.staging.as_ref())
         });
         let mut frame_work = FrameWork {
-            vertex_write_bytes: vertex_bytes.len(),
             asynchronous_compute,
             resident_scene: resident.is_some(),
             #[cfg(feature = "bench")]
@@ -3434,6 +3448,8 @@ impl VulkanRenderer {
             self.gpu_scene
                 .record(resident, &self.device, command, &mut frame_work);
         }
+        let mesh_vertex_bytes = frame_work.vertex_write_bytes;
+        frame_work.vertex_write_bytes += vertex_bytes.len();
         #[cfg(feature = "bench")]
         if let Some(meshlets) = meshlets {
             meshlets.record_upload(&self.device, command);
@@ -4482,8 +4498,7 @@ impl VulkanRenderer {
             self.materials = flight.materials.clone();
         }
         self.performance.mesh_upload_bytes +=
-            (frame_work.vertex_write_bytes * usize::from(frame_work.resident_scene)
-                + frame_work.mesh_index_write_bytes) as u64;
+            (mesh_vertex_bytes + frame_work.mesh_index_write_bytes) as u64;
         self.performance.instance_upload_bytes += frame_work.instance_write_bytes as u64;
         self.performance.material_row_upload_bytes += frame_work.material_row_write_bytes as u64;
         self.serial = serial;
@@ -5557,6 +5572,57 @@ mod content_player_tests {
                 let opaque = item(4, 0., red, AlphaMode::Opaque, 40);
                 let hidden = focused_pixel(renderer, &graph, vec![far, opaque.clone()]);
                 assert_eq!(hidden, focused_pixel(renderer, &graph, vec![opaque]));
+
+                if renderer.capabilities().resident_scene {
+                    let mut scene = ResidentScene::default();
+                    // Removing the first ID leaves a hole before both material slots.
+                    // The stream must still sort by depth with stable ties.
+                    for (revision, far_z) in [Some(-0.5), Some(-0.5), Some(0.5), None]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let mut items = vec![
+                            item(2, 0.5, red, AlphaMode::Blend, 200),
+                            item(3, far_z.unwrap_or(-0.5), green, AlphaMode::Blend, 200),
+                        ];
+                        if revision == 0 {
+                            items.insert(0, item(1, -1., green, AlphaMode::Mask, 63));
+                        }
+                        if far_z.is_none() {
+                            items.push(item(4, 0., red, AlphaMode::Opaque, 40));
+                        }
+                        let expected = focused_pixel(renderer, &graph, items.clone());
+                        scene
+                            .apply(module_engine_core::SceneUpdate::Reset {
+                                revision: revision as u64,
+                                snapshot: SceneSnapshot {
+                                    items,
+                                    ..Default::default()
+                                },
+                            })
+                            .unwrap();
+                        for _ in 0..2 {
+                            let frame = renderer
+                                .render_scene(
+                                    SceneInput::Retained(&mut scene),
+                                    camera,
+                                    64,
+                                    64,
+                                    &graph,
+                                    &BTreeMap::new(),
+                                    &RenderOverrides::default(),
+                                )
+                                .unwrap();
+                            let start = (32 * 64 + 32) * 4;
+                            assert!(renderer.last_frame_work().unwrap().resident_scene);
+                            assert_eq!(
+                                frame.rgba[start..start + 3],
+                                expected,
+                                "{path:?} {revision}"
+                            );
+                        }
+                    }
+                }
             }
         }
     }
@@ -5988,6 +6054,285 @@ struct Config { float4 camera[4]; float4 values[4]; };
             );
         }
     }
+    #[test]
+    fn retained_alpha_transition_matches_the_snapshot() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        use module_engine_core::{
+            AlphaMode, LightKind, LightShadows, Material, Mesh, MetallicRoughness, RenderItem,
+            SceneChange, SceneChangeKind, SceneLight, SceneUpdate, identity_matrix,
+        };
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut renderer = VulkanRenderer::new_at(root.clone()).unwrap();
+        if !renderer.capabilities().resident_scene {
+            eprintln!("Adapter does not support resident geometry");
+            return;
+        }
+        let mut reference = VulkanRenderer::new_at(root).unwrap();
+        let camera = Camera {
+            yaw: 0.,
+            pitch: 0.,
+            distance: 3.,
+            target: [0.; 3],
+        };
+        let controls = RenderOverrides::default();
+        let sources = BTreeMap::new();
+        let quad = |id, x, y, z, radius: f32, emissive, alpha_mode, alpha| {
+            let mut model = identity_matrix();
+            model[0][3] = x;
+            model[1][3] = y;
+            model[2][3] = z;
+            RenderItem {
+                id,
+                mesh: Mesh {
+                    vertices: vec![
+                        [-radius, -radius, 0.],
+                        [radius, -radius, 0.],
+                        [radius, radius, 0.],
+                        [-radius, radius, 0.],
+                    ],
+                    triangles: vec![[0, 1, 2], [0, 2, 3]],
+                    ..Mesh::default()
+                },
+                model,
+                color: [255; 4],
+                material: Material {
+                    base_color: [0., 0., 0., alpha],
+                    pbr: Some(MetallicRoughness {
+                        emissive,
+                        alpha_mode,
+                        double_sided: true,
+                        ..Default::default()
+                    }),
+                    ..Material::default()
+                },
+            }
+        };
+        // One changing pane over 384 fixed tiles. Compare complete output with
+        // the snapshot path on each edit and each subsequent unchanged frame.
+        let tiles: Vec<_> = (0..384)
+            .map(|i| {
+                quad(
+                    i + 1,
+                    ((i % 24) as f32 - 11.5) * 0.125,
+                    ((i / 24) as f32 - 7.5) * 0.125,
+                    0.,
+                    0.06,
+                    [0., 0.3, 0.],
+                    AlphaMode::Opaque,
+                    1.,
+                )
+            })
+            .collect();
+        for path in [RenderPath::Forward, RenderPath::Deferred] {
+            let graph = default_graph(path);
+            let mut scene = ResidentScene::default();
+            let mut frames = Vec::new();
+            for (revision, mode) in [
+                AlphaMode::Opaque,
+                AlphaMode::Mask,
+                AlphaMode::Blend,
+                AlphaMode::Opaque,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let pane = quad(385, 0., 0., 0.5, 0.55, [0.7, 0., 0.], mode, 0.35);
+                let revision = revision as u64;
+                if revision == 0 {
+                    let mut items = tiles.clone();
+                    items.push(pane);
+                    scene
+                        .apply(SceneUpdate::Reset {
+                            revision,
+                            snapshot: SceneSnapshot {
+                                items,
+                                time: 0.,
+                                lights: vec![],
+                                environment: None,
+                            },
+                        })
+                        .unwrap();
+                } else {
+                    scene
+                        .apply(SceneUpdate::Delta {
+                            base: revision - 1,
+                            revision,
+                            time: 0.,
+                            lights: &[],
+                            environment: None,
+                            changes: &[SceneChange {
+                                id: 385,
+                                kind: SceneChangeKind::Edited {
+                                    moved: false,
+                                    material_changed: true,
+                                    mesh_changed: false,
+                                },
+                                items: std::slice::from_ref(&pane),
+                            }],
+                        })
+                        .unwrap();
+                }
+                let expected = reference
+                    .render(
+                        scene.snapshot().unwrap(),
+                        camera,
+                        192,
+                        128,
+                        &graph,
+                        &sources,
+                        &controls,
+                    )
+                    .unwrap();
+                for repeat in 0..2 {
+                    let actual = renderer
+                        .render_scene(
+                            SceneInput::Retained(&mut scene),
+                            camera,
+                            192,
+                            128,
+                            &graph,
+                            &sources,
+                            &controls,
+                        )
+                        .unwrap();
+                    let work = renderer.last_frame_work().unwrap();
+                    eprintln!(
+                        "material-transition path={path:?} mode={mode:?} repeat={repeat} resident={} vertices={} indices={}",
+                        work.resident_scene, work.vertex_write_bytes, work.mesh_index_write_bytes
+                    );
+                    assert!(work.resident_scene);
+                    if revision > 0 || repeat > 0 {
+                        let expanded = if mode == AlphaMode::Blend {
+                            6 * geometry::VERTEX_BYTES
+                        } else {
+                            0
+                        };
+                        assert_eq!(
+                            (work.vertex_write_bytes, work.mesh_index_write_bytes),
+                            (expanded, 0)
+                        );
+                    }
+                    assert!(
+                        actual.rgba == expected.rgba,
+                        "{path:?} {mode:?} repeat {repeat}"
+                    );
+                }
+                frames.push(expected.rgba);
+            }
+            assert!(frames[0] == frames[3]);
+            assert!(frames[0] != frames[1] && frames[1] != frames[2] && frames[0] != frames[2]);
+
+            // Exercise the different descriptor layouts. The last case also
+            // crosses a jitter change with an active reactive-alpha mask.
+            let caps = renderer.capabilities();
+            for (stage, resident_lit, indexed_lit) in [
+                (
+                    0,
+                    caps.clustered_resident_scene,
+                    caps.clustered_indexed_materials,
+                ),
+                (
+                    1,
+                    caps.shadowed_resident_scene,
+                    caps.shadowed_indexed_materials,
+                ),
+                (
+                    2,
+                    caps.environment_resident_scene,
+                    caps.environment_indexed_materials,
+                ),
+            ] {
+                let mut mixed = ResidentScene::default();
+                let mut wall = quad(1, 0., 0., 0., 0.9, [0.; 3], AlphaMode::Opaque, 1.);
+                wall.material.base_color = [0.23, 0.18, 0.43, 1.];
+                let mut pane = quad(2, 0., 0., 0.5, 0.55, [0.05, 0., 0.], AlphaMode::Blend, 0.4);
+                pane.material.base_color = [0.45, 0.3, 0.12, 0.4];
+                let light = SceneLight {
+                    id: 3,
+                    kind: LightKind::Directional,
+                    position: [-2., 0., 3.5],
+                    direction: [0.6, 0., -0.8],
+                    color: [1.; 3],
+                    intensity: 2.,
+                    range: 10.,
+                    inner_angle_cos: 0.866,
+                    outer_angle_cos: 0.7,
+                    shadows: (stage > 0).then_some(LightShadows { cache_static: true }),
+                };
+                let environment = (stage == 2).then(|| module_engine_core::RenderEnvironment {
+                    source: module_engine_core::EnvironmentSource::Panorama(Arc::new(
+                        module_engine_core::HdrPanorama {
+                            width: 2,
+                            height: 1,
+                            pixels: vec![[0.2, 0.35, 0.7]; 2],
+                        },
+                    )),
+                    rotation_degrees: 0.,
+                    intensity: 1.,
+                });
+                mixed
+                    .apply(SceneUpdate::Reset {
+                        revision: 0,
+                        snapshot: SceneSnapshot {
+                            items: vec![wall, pane],
+                            lights: vec![light],
+                            time: 0.,
+                            environment,
+                        },
+                    })
+                    .unwrap();
+                let graph = if stage == 2 {
+                    crate::temporal_graph(path)
+                } else {
+                    default_graph(path)
+                };
+                for repeat in 0..2 {
+                    let expected = reference
+                        .render(
+                            mixed.snapshot().unwrap(),
+                            camera,
+                            96,
+                            64,
+                            &graph,
+                            &sources,
+                            &controls,
+                        )
+                        .unwrap();
+                    let actual = renderer
+                        .render_scene(
+                            SceneInput::Retained(&mut mixed),
+                            camera,
+                            96,
+                            64,
+                            &graph,
+                            &sources,
+                            &controls,
+                        )
+                        .unwrap();
+                    let work = renderer.last_frame_work().unwrap();
+                    let mismatch = actual
+                        .rgba
+                        .chunks_exact(4)
+                        .zip(expected.rgba.chunks_exact(4))
+                        .filter(|(a, b)| a != b)
+                        .count();
+                    eprintln!(
+                        "mixed-light path={path:?} stage={stage} repeat={repeat} resident={} vertices={} mismatch={mismatch}",
+                        work.resident_scene, work.vertex_write_bytes
+                    );
+                    assert_eq!(work.resident_scene, resident_lit && indexed_lit);
+                    assert_eq!(work.punctual_lights, 1);
+                    assert_eq!(work.shadow_views > 0, stage > 0);
+                    assert_eq!(work.environment_lighting, stage == 2);
+                    assert_eq!(mismatch, 0, "{path:?} stage {stage} repeat {repeat}");
+                    if work.resident_scene && repeat > 0 {
+                        assert_eq!(work.vertex_write_bytes, 6 * geometry::VERTEX_BYTES);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn gpu_scene_capacity_fallback_does_not_keep_unsubmitted_meshes() {
         crate::requires_capabilities!(Vulkan, Dxc);
