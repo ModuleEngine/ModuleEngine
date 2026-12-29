@@ -621,6 +621,7 @@ impl Fixture<'_> {
             )
         };
         let mut display = GpuTexture::default();
+        let mut resident_replacement = None;
         for (ticket, expected, images, uploads) in
             [(b_ticket, &expected_b, 2, 1), (a_ticket, &expected_a, 1, 2)]
         {
@@ -645,8 +646,14 @@ impl Fixture<'_> {
                 format!("Material generations did not reuse their shared resident image: {work:?}"),
             )?;
             if resident && ticket == b_ticket {
+                let stride = module_engine_vulkan::RESIDENT_VERTEX_BYTES;
+                let count = b.items[0].mesh.vertices.len();
+                resident_replacement = Some(
+                    json!({"vertices":count,"vertex_stride":stride,"vertex_write_bytes":work.vertex_write_bytes,
+                "mesh_index_write_bytes":work.mesh_index_write_bytes,"instance_write_bytes":work.instance_write_bytes,"material_row_write_bytes":work.material_row_write_bytes}),
+                );
                 ensure(
-                    work.vertex_write_bytes == b.items[0].mesh.vertices.len() * 20
+                    work.vertex_write_bytes == count * stride
                         && work.mesh_index_write_bytes == b.items[0].mesh.triangles.len() * 12
                         && work.instance_write_bytes == 64
                         && work.material_row_write_bytes == 4,
@@ -762,6 +769,7 @@ impl Fixture<'_> {
             json!({
                 "case":case,
                 "passed":true,
+                "resident_replacement":resident_replacement,
                 "mesh_and_transform_replaced":resident,
                 "zero_scene_bytes_after_cancel":resident,
                 "admitted_before_polling":2,
