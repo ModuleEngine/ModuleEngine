@@ -978,6 +978,7 @@ enum CompletedPresentation {
 }
 
 pub struct GameHost {
+    #[cfg(any(test, feature = "native-inspector"))]
     pub(crate) native_attachment: Option<crate::native_link::GamePort>,
     pub session: GameSession,
     pub content: ContentLibrary,
@@ -1034,7 +1035,8 @@ fn next_presentation_revision() -> u64 {
 pub(crate) struct RestartProfile(BTreeMap<String, Value>);
 
 impl GameHost {
-    /// Explicit local permission; ordinary Player construction leaves this off.
+    /// The caller must grant local access explicitly.
+    #[cfg(any(test, feature = "native-inspector"))]
     pub fn attach_native_editor(
         &mut self,
         port: crate::native_link::GamePort,
@@ -1045,6 +1047,7 @@ impl GameHost {
         self.native_attachment = Some(port);
         Ok(())
     }
+    #[cfg(any(test, feature = "native-inspector"))]
     pub(crate) fn native_frame_profiling(&self) -> bool {
         self.frame_profiling
     }
@@ -1518,6 +1521,7 @@ impl GameHost {
             camera,
             slots,
             script_sources,
+            #[cfg(any(test, feature = "native-inspector"))]
             native_attachment: None,
             last_step_ms: 0.,
             last_render_ms: 0.,

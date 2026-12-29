@@ -219,7 +219,7 @@ def delivery_checks(selected):
     """Extra Linux checks inside existing full jobs. Keep the required matrix unchanged."""
     paths = set(selected["paths"])
     both = not paths or bool(paths & {"<initial-or-manual-run>", ".github/workflows/ci.yml",
-                                      "scripts/check_game_delivery.py"})
+                                      "scripts/check_game_delivery.py", "crates/game-host/Cargo.toml"})
     return {
         "team_delivery": both or bool(paths & {
             "scripts/ci_team_delivery.py", "crates/editor/src/distribution.rs",

@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 module-engine-player = { path = "../../crates/player", default-features = false, features = ["ui", "g1", "vulkan", "audio", "persistence"] }
-module-engine-host = { path = "../../crates/game-host" }
+module-engine-host = { path = "../../crates/game-host", features = ["native-inspector"] }
 module-engine-core = { path = "../../crates/engine-core" }
 module-engine-g1 = { path = "../../crates/project-g1" }
 serde_json = "1"

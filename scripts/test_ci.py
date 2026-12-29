@@ -16,10 +16,22 @@ import ci_feature_subsets as subsets
 import ci_editor_loader
 import ci_plan
 import ci_linux_dxc
+import ci_team_delivery
 import ci_workspace_tests
 
 
 class PolicyTests(unittest.TestCase):
+    def test_failed_panel_reports_progress_without_child_text_or_untyped_values(self):
+        progress = ci_team_delivery.panel_progress(
+            {"interrupted": "45-second watchdog: private context", "last_error": "child text",
+             "input_replay": {"through_tick": 601, "committed": ["private"]},
+             "unique_game_frames": 37, "error_frames": True, "complete": False,
+             "preset_output_valid": 1, "focused_frames": -1},
+            {"paused_tick": 110, "resumed_tick": 111, "panel_submissions": "private", "extra": "child"})
+        self.assertEqual(progress, {"watchdog": True, "through_tick": 601, "unique_game_frames": 37,
+                                    "complete": False, "paused_tick": 110, "resumed_tick": 111})
+        self.assertEqual(ci_team_delivery.panel_progress({}, None), {"watchdog": False})
+
     @staticmethod
     def tracked():
         root = Path(__file__).resolve().parent.parent
@@ -116,6 +128,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(picks("<initial-or-manual-run>"), both)
         self.assertEqual(picks(".github/workflows/ci.yml"), both)
         self.assertEqual(picks("scripts/check_game_delivery.py"), both)
+        self.assertEqual(picks("crates/game-host/Cargo.toml"), both)
         self.assertEqual(picks("scripts/ci_team_delivery.py"), {"team_delivery"})
         self.assertEqual(picks("crates/editor/src/project.rs"), {"team_delivery"})
         for path in ("crates/editor/src/workspace_files.rs", "crates/engine-core/src/settings.rs",

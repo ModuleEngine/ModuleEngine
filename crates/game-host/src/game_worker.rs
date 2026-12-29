@@ -697,14 +697,49 @@ struct DocumentRequest {
     authoring: bool,
     request: u64,
 }
+#[cfg(any(test, feature = "native-inspector"))]
+struct InspectorLink {
+    port: Option<crate::native_link::GamePort>,
+    generation: u64,
+    edit: u64,
+    profiling: bool,
+    profile_baseline: bool,
+    session: u64,
+}
+
+#[cfg(any(test, feature = "native-inspector"))]
+impl InspectorLink {
+    fn take(host: &mut GameHost, shared: &Arc<Shared>) -> Self {
+        let mut port = host.native_attachment.take();
+        if let Some(port) = &mut port {
+            let weak = Arc::downgrade(shared);
+            let owner = thread::current();
+            port.set_waker(Arc::new(move || {
+                if let Some(shared) = weak.upgrade() {
+                    shared.wake.notify(&owner);
+                }
+            }));
+        }
+        Self {
+            port,
+            generation: 1,
+            edit: 0,
+            profiling: false,
+            profile_baseline: host.native_frame_profiling(),
+            session: 0,
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.edit = 0;
+    }
+}
+
 struct Actor {
     host: GameHost,
-    attachment: Option<crate::native_link::GamePort>,
-    attachment_generation: u64,
-    attachment_edit: u64,
-    attachment_profiling: bool,
-    attachment_profile_baseline: bool,
-    attachment_session: u64,
+    #[cfg(any(test, feature = "native-inspector"))]
+    inspector: InspectorLink,
     service_poll_trace: Option<ServicePollTrace>,
     replay: Option<Arc<dyn FixedInputReplay>>,
     presentation_target: Option<Arc<dyn module_engine_core::PresentationTarget>>,
@@ -752,7 +787,7 @@ struct Actor {
 
 impl Actor {
     fn new(
-        mut host: GameHost,
+        host: GameHost,
         actor_id: u64,
         shared: Arc<Shared>,
         repaint: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -761,25 +796,12 @@ impl Actor {
         let service_poll_trace = host
             .persistence_tracing_enabled()
             .then(ServicePollTrace::default);
-        let attachment_profile_baseline = host.native_frame_profiling();
-        let mut attachment = host.native_attachment.take();
-        if let Some(port) = &mut attachment {
-            let weak = Arc::downgrade(&shared);
-            let owner = thread::current();
-            port.set_waker(Arc::new(move || {
-                if let Some(shared) = weak.upgrade() {
-                    shared.wake.notify(&owner);
-                }
-            }));
-        }
+        #[cfg(any(test, feature = "native-inspector"))]
+        let mut host = host;
         Self {
+            #[cfg(any(test, feature = "native-inspector"))]
+            inspector: InspectorLink::take(&mut host, &shared),
             host,
-            attachment,
-            attachment_generation: 1,
-            attachment_edit: 0,
-            attachment_profiling: false,
-            attachment_profile_baseline,
-            attachment_session: 0,
             service_poll_trace,
             replay: None,
             presentation_target: None,
@@ -848,7 +870,10 @@ impl Actor {
             }
             // A queued close must take effect before an Inspector command
             // from the same turn can attempt to resume or edit the world.
-            changed |= self.service_attachment();
+            #[cfg(any(test, feature = "native-inspector"))]
+            {
+                changed |= self.service_attachment();
+            }
             if self.save_close_previous_playing.is_none() {
                 changed |= self.update_document();
             }
@@ -1004,30 +1029,32 @@ impl Actor {
         }
     }
 
+    #[cfg(any(test, feature = "native-inspector"))]
     fn attachment_revision(&self) -> crate::native_link::Revision {
         crate::native_link::Revision {
-            generation: self.attachment_generation,
+            generation: self.inspector.generation,
             tick: self.host.session.state().tick,
-            edit: self.attachment_edit,
+            edit: self.inspector.edit,
         }
     }
 
     /// Commands and selected snapshots run on the game owner. Transport never
     /// reads a mutable world, touches a GPU payload or waits for a tick.
+    #[cfg(any(test, feature = "native-inspector"))]
     fn service_attachment(&mut self) -> bool {
         use crate::native_link::{Action, Inspection, ObjectView};
-        let Some(mut port) = self.attachment.take() else {
+        let Some(mut port) = self.inspector.port.take() else {
             return false;
         };
         let mut changed = false;
         let session = port.session();
-        if session != self.attachment_session {
-            self.attachment_session = session;
-            if self.attachment_profiling {
+        if session != self.inspector.session {
+            self.inspector.session = session;
+            if self.inspector.profiling {
                 self.host
-                    .set_frame_profiling(self.attachment_profile_baseline);
+                    .set_frame_profiling(self.inspector.profile_baseline);
                 self.reset_presentation_grid();
-                self.attachment_profiling = false;
+                self.inspector.profiling = false;
                 changed = true;
             }
         }
@@ -1058,9 +1085,9 @@ impl Actor {
                             Err("Native profiling client disconnected before application".into())
                         } else {
                             self.host
-                                .set_frame_profiling(enabled || self.attachment_profile_baseline);
+                                .set_frame_profiling(enabled || self.inspector.profile_baseline);
                             self.reset_presentation_grid();
-                            self.attachment_profiling = enabled;
+                            self.inspector.profiling = enabled;
                             Ok(())
                         }
                     }
@@ -1075,7 +1102,7 @@ impl Actor {
             };
             if result.is_ok() {
                 changed = true;
-                self.attachment_edit = self.attachment_edit.wrapping_add(1);
+                self.inspector.edit = self.inspector.edit.wrapping_add(1);
             }
             port.finish(request, self.attachment_revision(), result);
         }
@@ -1120,7 +1147,7 @@ impl Actor {
                 }
                 value
             });
-            let profile = self.attachment_profiling.then(|| {
+            let profile = self.inspector.profiling.then(|| {
                 format!(
                     "last_step_ms={:.6} last_render_ms={:.6}",
                     self.host.last_step_ms, self.host.last_render_ms
@@ -1132,7 +1159,7 @@ impl Actor {
                     revision: self.attachment_revision(),
                     paused: !self.playing,
                     closing_for_save: self.save_close_previous_playing.is_some(),
-                    profiling: self.attachment_profiling,
+                    profiling: self.inspector.profiling,
                     object,
                     objects,
                     debug,
@@ -1140,7 +1167,7 @@ impl Actor {
                 },
             );
         }
-        self.attachment = Some(port);
+        self.inspector.port = Some(port);
         changed
     }
 
@@ -1228,9 +1255,12 @@ impl Actor {
                 }
             }
             WorkerCommand::SetFrameProfiling(enabled) => {
-                self.attachment_profile_baseline = enabled;
-                self.host
-                    .set_frame_profiling(enabled || self.attachment_profiling);
+                #[cfg(any(test, feature = "native-inspector"))]
+                let enabled = {
+                    self.inspector.profile_baseline = enabled;
+                    enabled || self.inspector.profiling
+                };
+                self.host.set_frame_profiling(enabled);
                 self.reset_presentation_grid();
             }
             WorkerCommand::SetViewport { width, height } => {
@@ -1392,8 +1422,8 @@ impl Actor {
             return result;
         }
         self.epoch += 1;
-        self.attachment_generation = self.attachment_generation.wrapping_add(1);
-        self.attachment_edit = 0;
+        #[cfg(any(test, feature = "native-inspector"))]
+        self.inspector.invalidate();
         self.presentation_phase
             .reset(self.epoch, self.host.session.state().tick, false);
         self.fault = None;
@@ -1518,9 +1548,9 @@ impl Actor {
         };
         match result {
             Ok(()) if self.host.accepted_execution_eq(&document) => {
+                #[cfg(any(test, feature = "native-inspector"))]
                 if !graphics {
-                    self.attachment_generation = self.attachment_generation.wrapping_add(1);
-                    self.attachment_edit = 0;
+                    self.inspector.invalidate();
                 }
                 self.preparation_error = None;
                 self.document = None;
@@ -1566,7 +1596,8 @@ impl Actor {
         pending_before: Option<PendingPresentationIdentity>,
         ended: Instant,
     ) {
-        if self.attachment.is_some()
+        #[cfg(any(test, feature = "native-inspector"))]
+        if self.inspector.port.is_some()
             && succeeded
             && ticks.1 > ticks.0
             && self
@@ -1576,8 +1607,7 @@ impl Actor {
                 .iter()
                 .any(|event| event.name == "PresentationReset")
         {
-            self.attachment_generation = self.attachment_generation.wrapping_add(1);
-            self.attachment_edit = 0;
+            self.inspector.invalidate();
         }
         self.presentation_phase
             .observe_step(self.epoch, ticks, succeeded, self.next_render, ended);
@@ -2170,7 +2200,7 @@ mod tests {
                 matches!(receipt.outcome, Outcome::Failed(ref e) if e.contains("waiting for saves"))
             );
             assert_eq!(actor.attachment_revision(), initial.revision);
-            assert!(!actor.playing && !actor.attachment_profiling);
+            assert!(!actor.playing && !actor.inspector.profiling);
             assert_eq!(actor.save_close_request, Some(17));
             assert_eq!(
                 actor.host.native_inspect_objects(&[1]).unwrap()[0].color,

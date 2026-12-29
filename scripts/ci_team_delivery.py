@@ -208,6 +208,25 @@ def verify_project_pair(folder, full, env, cwd, runtime, expected_player, eviden
     print("Verified six packaged scenes, isolated saves and ACES / Reinhard / ACES frames", flush=True)
 
 
+def panel_progress(report, receipt):
+    """Keep only typed counters from a failed run. Raw output can contain a ticket."""
+    status = {}
+    for source, fields in (
+        (receipt, ("paused_tick", "resumed_tick", "panel_submissions", "edit")),
+        (report, ("warmup_completed", "measured_completed", "unique_game_frames",
+                  "focused_frames", "error_frames")),
+        (report.get("input_replay"), ("through_tick",)),
+    ):
+        if isinstance(source, dict):
+            status.update({k: source[k] for k in fields
+                           if type(source.get(k)) is int and 0 <= source[k] <= 2**63 - 1})
+    status.update({k: report[k] for k in ("complete", "preset_output_valid")
+                   if type(report.get(k)) is bool})
+    reason = report.get("interrupted")
+    status["watchdog"] = isinstance(reason, str) and reason.startswith("45-second watchdog:")
+    return status
+
+
 def verify_panel(folder, app, player, cwd, runtime, evidence):
     """Exercise the actual Inspector across a process boundary on the CI X server."""
     require(os.environ.get("GITHUB_ACTIONS") == "true" and sys.platform == "linux",
@@ -272,7 +291,13 @@ def verify_panel(folder, app, player, cwd, runtime, evidence):
                 ) else "startup or validation"
                 raise RuntimeError(f"Verification Editor failed during {phase}, code {output.returncode}")
             receipt = json.loads(output.stdout)
-            require(game.wait(timeout=55) == 0, "Native game failed during the window check")
+            code = game.wait(timeout=55)
+            if code:
+                path = report / "native-frame-report.json"
+                summary = panel_progress(read(path) if path.is_file() else {}, receipt)
+                summary["exit_code"] = code
+                (evidence / "panel-failure.json").write_text(json.dumps(summary), encoding="utf-8")
+                raise ValueError(f"Native game failed during the window check: {summary}")
         finally:
             if game.poll() is None:
                 game.kill()

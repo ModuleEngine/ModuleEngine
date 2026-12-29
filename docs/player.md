@@ -616,6 +616,12 @@ python scripts/check_player_replay.py examples/native-game/first-seed.json A/nat
 
 ### Attach Editor to a running game
 
+The Editor and Native Garden opt into the `native-inspector` feature of
+`module-engine-host`. A consumer that builds the host on its own without
+this feature omits the link, its runtime state and the host's direct
+dependency on `getrandom`. Enabling the feature still requires explicit
+permission for each game process.
+
 1. Start [Native Garden](../examples/native-game/README.md) with an isolated
    profile and `--allow-editor`. Keep the game running in its own window.
    Copy the private ticket printed on standard error into **Tools → Native Game…**

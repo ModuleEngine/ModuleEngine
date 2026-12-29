@@ -604,6 +604,12 @@ python scripts/check_player_replay.py examples/native-game/first-seed.json A/nat
 
 ### Подключение Editor к работающей игре
 
+Editor и Native Garden включают возможность `native-inspector` пакета
+`module-engine-host`. При самостоятельной сборке хоста без этой возможности
+в него не входят канал подключения, его состояние и прямая зависимость
+хоста от `getrandom`. Даже при включённой возможности для каждого процесса
+игры нужно явное разрешение.
+
 1. Запустите [Native Garden](../../examples/native-game/README.ru.md) с изолированным
    профилем и `--allow-editor`. Оставьте игру работать в своём окне.
    Скопируйте закрытый билет из стандартного потока ошибок в **Tools → Native Game…**
