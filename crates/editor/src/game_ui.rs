@@ -6819,6 +6819,30 @@ pub fn update(ctx: &mut ScriptContext) {
     }
 
     #[test]
+    fn ambiguous_draft_raw_component_is_never_partially_applied() {
+        let mut object = AuthoredObject::new(WorldObject {
+            id: 1,
+            parent: None,
+            transform: Transform::default(),
+            color: [255; 4],
+        });
+        let before = object.clone();
+        let text =
+            r#"{"components":{"foreign":{"a":[{"k":1,"k":2}]}},"overrides":{},"references":{}}"#;
+        assert!(
+            apply_raw_object(&mut object, text)
+                .unwrap_err()
+                .contains("Duplicate JSON key 'k'")
+        );
+        assert_eq!(object, before);
+        apply_raw_object(&mut object, r#"{"components":{"foreign":{"a":[{"k":1},{"k":null}]}},"overrides":{},"references":{}}"#).unwrap();
+        assert_eq!(
+            object.components["foreign"],
+            serde_json::json!({"a":[{"k":1},{"k":null}]})
+        );
+    }
+
+    #[test]
     fn inspector_origin_uses_exact_owner_and_distinguishes_inheritance_from_local_data() {
         let mut object = AuthoredObject::new(WorldObject {
             id: 1,

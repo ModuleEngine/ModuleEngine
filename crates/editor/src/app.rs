@@ -6593,6 +6593,75 @@ mod tests {
     }
 
     #[test]
+    fn rejected_history_target_keeps_cursor_document_and_reason_in_both_directions() {
+        let (_sources, mut editor) = isolated_editor(demo_document(WorldKind::Objects));
+        let current = editor.document.clone();
+        let mut stale = current.clone();
+        let mut unavailable = module_engine_core::GameProject::empty();
+        unavailable.scenes.clear();
+        stale.game = Some(unavailable);
+        // Model an entry that does not meet the current composition's rules.
+        let reason = editor
+            .validate_candidate(&stale, editor.can_author_engine())
+            .unwrap_err();
+        editor.validate_asset_restore(&stale).unwrap();
+        for forward in [false, true] {
+            editor.history = if forward {
+                let mut history = SnapshotHistory::new(current.clone(), 3);
+                history.record("Unavailable", &stale);
+                history.undo().unwrap();
+                history
+            } else {
+                let mut history = SnapshotHistory::new(stale.clone(), 3);
+                history.record("Current", &current);
+                history
+            };
+            editor.history_dirty = false;
+            let cursor = editor.history.cursor();
+            let id = editor.history.current_id();
+            let revision = editor.document_revision;
+            if forward {
+                editor.redo();
+            } else {
+                editor.undo();
+            }
+            assert_eq!(editor.status, reason);
+            assert_eq!(editor.history.cursor(), cursor);
+            assert_eq!(editor.history.current_id(), id);
+            assert_eq!(editor.history.current(), &current);
+            assert_eq!(editor.document, current);
+            assert_eq!(editor.document_revision, revision);
+        }
+    }
+
+    #[test]
+    fn ambiguous_draft_file_cannot_apply_or_stage_a_save() {
+        let (_sources, mut editor) = isolated_editor(demo_document(WorldKind::Objects));
+        let before = editor.document.clone();
+        let mut value = serde_json::to_value(&before).unwrap();
+        value["root"]["nodes"][0]["params"] = serde_json::json!({"opaque":{"k":42}});
+        let draft = serde_json::to_string(&value).unwrap().replacen(
+            r#""opaque":{"k":42}"#,
+            r#""opaque":{"k":null,"\u006b":42}"#,
+            1,
+        );
+        assert!(draft.contains(r#""k":null"#));
+        editor.json_draft = draft.clone();
+        editor.json_dirty = true;
+        let status = editor.file_operation_candidate().unwrap_err();
+        assert!(status.contains("Duplicate JSON key 'k'"), "{status}");
+        assert!(!editor.apply_json());
+        assert!(
+            editor.status.contains("Duplicate JSON key 'k'"),
+            "{}",
+            editor.status
+        );
+        assert!(editor.json_dirty);
+        assert_eq!(editor.json_draft, draft);
+        assert_eq!(editor.document, before);
+    }
+
+    #[test]
     fn applying_invalid_json_does_not_replace_model_or_draft() {
         let (_sources, mut editor) = isolated_editor(demo_document(WorldKind::Objects));
         let before = editor.document.clone();

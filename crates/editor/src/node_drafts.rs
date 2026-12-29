@@ -101,6 +101,32 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn ambiguous_draft_node_stays_pending_even_when_last_value_matches_base() {
+        let mut drafts = NodeDrafts::default();
+        let key = vec!["fixture".into()];
+        let initial = json!({"opaque":{"key":null}});
+        let edit = r#"{"opaque":{"key":1,"key":null}}"#;
+        drafts.update(key.clone(), "scalar.value", &initial, edit.into());
+        assert!(drafts.has_pending());
+        assert_eq!(
+            drafts.view(&key, "scalar.value", &initial),
+            (edit.into(), true, false)
+        );
+        let error = drafts
+            .candidate(&key, "scalar.value", &initial)
+            .unwrap_err();
+        assert!(error.contains("Duplicate JSON key 'key'"), "{error}");
+        assert!(drafts.has_pending());
+        drafts.update(
+            key.clone(),
+            "scalar.value",
+            &initial,
+            r#"{"opaque":{"key":null}}"#.into(),
+        );
+        assert!(!drafts.has_pending());
+    }
+
+    #[test]
     fn scopes_conflicts_invalid_text_and_noop_keep_exact_values() {
         let mut drafts = NodeDrafts::default();
         let root = vec!["same-id".into()];
