@@ -342,7 +342,12 @@ Requires Vulkan 1.3, dynamicRendering, a graphics+compute queue, host-visible co
 
 Buffer/Image receive an RAII owner immediately after the first Vulkan handle is created. Failure in memory selection/allocation, binding or image view creation releases already created parts. The native regression injects failures at intermediate stages, checks handle/device-memory balance and a subsequent successful GPU frame; it does not require deliberately exhausting video memory.
 
-Viewport images have one layer, samples=1; maximum 4096 on each axis and 4 million pixels. MSAA/resolve is deferred. The window shell owns the swapchain and samples the graph image. Explicit CPU and diagnostic output reads pixels synchronously.
+Viewport images have one layer and one sample. Vulkan accepts nonzero
+dimensions up to 8192 pixels per axis and at most 16,777,216 pixels in total.
+The worker's area check alone cannot establish that the renderer accepts a
+given width or height. MSAA and resolve remain deferred. The window shell
+owns the swapchain and samples the graph image. Explicit CPU and diagnostic
+output reads pixels synchronously.
 
 Clear/copy commands address pass_id.output_name and execute after the producer in submission order. An invalid resource, incompatible copy or write after the first consumer is rejected. A portable Rust enabled override takes priority over params.enabled; disabling is allowed only with a compatible single-image bypass.
 
