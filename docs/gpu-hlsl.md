@@ -271,6 +271,8 @@ The backend retains pass images and any compatibility vertex buffer between fram
 
 For indexed materials the descriptor cache retains the shared source and GPU image. A new upload borrows RGBA level zero from the source, generates the smaller levels for the selected encoding in temporary storage and stages them in order. The derived levels expire with the upload. A matching precompressed BC chain supplies all levels directly and keeps 16-byte staging alignment.
 
+<a id="repack-live-meshes"></a>
+
 For a retained scene the immutable mesh pool normally appends new geometry. When old ranges prevent the current geometry from fitting in a storage buffer, the renderer tries the live scene once with an empty pool before taking the compatibility path. On a layout change it also repacks if immutable CPU entries occupy at least 1 MiB and more than twice the incoming mesh payload. The estimate includes mesh arrays and entries, counts repeated instances on the incoming side, and excludes allocator slack and GPU memory. This is a reclamation heuristic, not a memory cap. New offsets, rows and posed suffixes take effect together on successful submission. Older submissions retain their own buffers until completion.
 
 Resource identity includes pass and output IDs, not just the pipeline set: removing AO and adding an identical pass with another ID requires a new image set. Otherwise a reused `ao.color` does not match the new `pass_id.color`. The GPU plan is checked separately from the image cache; settings contracts are checked against metadata without rereading shaders. For an unchanged frame, the plan is reused and external includes are checked at 250 ms intervals; explicit preparation always reads current includes.
