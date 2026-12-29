@@ -99,6 +99,13 @@ Game resource paths are relative to the selected package. Absolute paths and URL
 
 Assets Import accepts regular source files up to 128 MiB each, including audio and Radiance HDR. This limit applies before the editor creates the import directory. The directory prefix uses a streaming hash for models and textures. Their loaders reopen the source under the same size limit. The prefix is a naming aid and does not pin a changing file. For audio and panoramas the editor validates and publishes the same bounded byte buffer.
 
+During glTF import the loader fingerprints the exact model, external buffers
+and images it validates. Each copy reads at most the per-file limit plus one
+overflow byte, verifies the fingerprint and writes that same buffer. If an
+exporter changes an input, import fails. The Editor discards private staging
+before publishing any resources. Standalone callers of `import_model` should
+use an empty staging directory since a later failure can leave earlier copies.
+
 Loading limits: 128 MiB per model/buffer/encoded texture file; textures up to 4096×4096, decoding limit 128 MiB; up to one million vertices per primitive and three million accessor elements; up to 4096 nodes and 128 hierarchy levels. Binary ranges are validated before iterator creation. The indexed renderer uses distinct GPU images within device limits. The compatibility atlas still allows up to 8192 pixels on each axis. Large-game texture streaming is a separate concern.
 
 The loader checks the length on the open file and stops after at most one byte beyond the limit even if the file grows. A model also has a **512 MiB expanded payload budget**. The selected scene is checked before external files are opened. Each node reference contributes the cost of every primitive it expands. Each primitive costs 512 bytes plus 12 bytes per position, 8 per UV, 12 per normal, 16 per tangent and 8 per index (including implicit indices). All binary buffers and decoded RGBA8 images in that model consume the same budget. Repeated references to a decoded image do not add another copy.
