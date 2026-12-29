@@ -194,15 +194,18 @@ impl Editor {
         let (root, _) = self.configure_game_roots();
         let can_select = self.can_author_engine();
         self.game_workbench.set_animation_context(&root, can_select);
-        if let Some(game) =
+        if let Some((game, changes)) =
             self.game_workbench
                 .edit_inspector(ui, &self.document, Some(self.document_revision))
         {
             let mut candidate = self.document.clone();
             candidate.game = Some(game);
-            if let Err(error) = self.commit_scene_document(candidate, "Scene object changed") {
-                self.game_workbench.error = Some(error.clone());
-                self.status = error;
+            match self.commit_scene_document(candidate, "Scene object changed") {
+                Ok(()) => self.game_workbench.accept_inspector_changes(changes),
+                Err(error) => {
+                    self.game_workbench.error = Some(error.clone());
+                    self.status = error;
+                }
             }
         }
         if let Some(error) = &self.game_workbench.error {
@@ -825,6 +828,230 @@ mod tests {
         );
         assert_eq!(editor.document, before_cancel);
     }
+    fn inspector_frame(
+        editor: &mut Editor,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        target: &str,
+    ) -> Option<egui::Pos2> {
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(620., 3000.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| editor.scene_inspector_panel(ui),
+        );
+        let point = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(label) if label.galley.text() == target => {
+                Some(label.pos + label.galley.size() * 0.5)
+            }
+            _ => None,
+        });
+        output.drop_without_applying_deltas();
+        point
+    }
+
+    fn press_inspector(editor: &mut Editor, ctx: &egui::Context, target: &str) {
+        let point = inspector_frame(editor, ctx, vec![], target)
+            .unwrap_or_else(|| panic!("Missing {target}: {:?}", editor.game_workbench.error));
+        for pressed in [true, false] {
+            inspector_frame(
+                editor,
+                ctx,
+                vec![
+                    egui::Event::PointerMoved(point),
+                    egui::Event::PointerButton {
+                        pos: point,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                target,
+            );
+        }
+        inspector_frame(editor, ctx, vec![], target);
+    }
+
+    #[test]
+    fn saved_versions_restores_a_healthy_sibling_only_after_inspector_resolution() {
+        let mut editor = editor();
+        let ctx = egui::Context::default();
+        let original = editor.document.clone();
+        let mut older = original.clone();
+        older
+            .game
+            .as_mut()
+            .unwrap()
+            .scenes
+            .get_mut("arena")
+            .unwrap()
+            .objects
+            .iter_mut()
+            .find(|o| o.object.id == 1)
+            .unwrap()
+            .object
+            .transform
+            .translation[0] += 2.;
+        let dir = std::env::temp_dir().join(format!(
+            "module-saved-versions-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let store = module_engine_project::CheckpointStore::new(&dir);
+        let good = store.save("working", &older).unwrap();
+        std::fs::write(dir.join("torn.json"), b"{").unwrap();
+        let frame = |editor: &mut Editor, events| {
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1600., 800.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| editor.saved_versions(ui, &store),
+            );
+            let mut restore = None;
+            let mut error = false;
+            for shape in &output.shapes {
+                if let egui::Shape::Text(label) = &shape.shape {
+                    error |= label.galley.text().contains("torn.json");
+                    if label.galley.text() == "Restore" {
+                        restore = Some(label.pos + label.galley.size() * 0.5);
+                    }
+                }
+            }
+            output.drop_without_applying_deltas();
+            assert!(error, "missing path of the broken checkpoint");
+            restore.expect("healthy restore button")
+        };
+        let restore = |editor: &mut Editor| {
+            let pos = frame(editor, Vec::new());
+            for pressed in [true, false] {
+                frame(
+                    editor,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+        };
+        inspector_frame(&mut editor, &ctx, vec![], "Apply fields");
+        let fields = editor.game_workbench.inspector_inputs_for_test().0;
+        fields.get_mut("actor").unwrap()["speed"] = serde_json::json!(9.75);
+        assert!(editor.game_workbench.has_inspector_drafts());
+        restore(&mut editor);
+        assert_eq!(editor.document, original);
+        assert!(editor.game_workbench.has_inspector_drafts());
+        editor.game_workbench.discard_inspector_drafts();
+        restore(&mut editor);
+        assert_eq!(editor.document, older, "{}", editor.status);
+        editor.undo();
+        assert_eq!(editor.document, original);
+        assert_eq!(std::fs::read(dir.join("torn.json")).unwrap(), b"{");
+        std::fs::remove_file(dir.join("torn.json")).unwrap();
+        std::fs::remove_file(dir.join(format!("{}.json", good.id))).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn inspector_rejected_raw_reference_keeps_the_exact_draft_until_discard() {
+        let mut editor = editor();
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| style.animation_time = 0.);
+        let original = editor.document.clone();
+        let revision = editor.document_revision;
+        let history = editor.history.entries().len();
+        press_inspector(
+            &mut editor,
+            &ctx,
+            "Advanced: components / overrides / references",
+        );
+        let raw = editor.game_workbench.inspector_inputs_for_test().1;
+        let baseline = raw.clone();
+        let mut invalid: serde_json::Value = serde_json::from_str(raw).unwrap();
+        invalid["references"]["missing"] = serde_json::json!(999999);
+        let pending = format!(" {invalid}  ");
+        raw.clone_from(&pending);
+        press_inspector(&mut editor, &ctx, "Apply raw JSON");
+        assert!(editor.game_workbench.error.is_some(), "{}", editor.status);
+        assert_eq!(editor.document, original);
+        assert_eq!(editor.document_revision, revision);
+        assert_eq!(editor.history.entries().len(), history);
+        assert!(
+            editor.game_workbench.has_inspector_drafts(),
+            "rejected JSON lost"
+        );
+        assert_eq!(
+            *editor.game_workbench.inspector_inputs_for_test().1,
+            pending
+        );
+        press_inspector(&mut editor, &ctx, "Discard Inspector drafts");
+        assert!(!editor.game_workbench.has_inspector_drafts());
+        assert_eq!(
+            *editor.game_workbench.inspector_inputs_for_test().1,
+            baseline
+        );
+    }
+
+    #[test]
+    fn inspector_rejected_fields_can_be_applied_after_resolving_another_draft() {
+        let mut editor = editor();
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| style.animation_time = 0.);
+        let original = editor.document.clone();
+        let history = editor.history.entries().len();
+        inspector_frame(&mut editor, &ctx, vec![], "Apply fields");
+        let speed = serde_json::json!(7.25);
+        let drafts = editor.game_workbench.inspector_inputs_for_test().0;
+        drafts.get_mut("actor").unwrap()["speed"] = speed.clone();
+        editor.json_dirty = true;
+        press_inspector(&mut editor, &ctx, "Apply fields");
+        assert!(
+            editor.status.contains("document/execution drafts"),
+            "{}",
+            editor.status
+        );
+        assert_eq!(editor.document, original);
+        assert_eq!(editor.history.entries().len(), history);
+        assert!(
+            editor.game_workbench.has_inspector_drafts(),
+            "rejected fields lost"
+        );
+        assert_eq!(
+            editor.game_workbench.inspector_inputs_for_test().0["actor"]["speed"],
+            speed
+        );
+        editor.json_dirty = false;
+        press_inspector(&mut editor, &ctx, "Apply fields");
+        assert!(editor.game_workbench.error.is_none(), "{}", editor.status);
+        assert!(!editor.game_workbench.has_inspector_drafts());
+        editor.flush_history();
+        assert_eq!(editor.history.entries().len(), history + 1);
+        let changed = editor.document.clone();
+        assert_ne!(changed, original);
+        editor.undo();
+        assert_eq!(editor.document, original);
+        editor.redo();
+        assert_eq!(editor.document, changed);
+    }
+
     #[test]
     fn hierarchy_and_inspector_share_scene_selection_without_legacy_runtime_selection() {
         let mut editor = editor();

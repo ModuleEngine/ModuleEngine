@@ -70,6 +70,11 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 
 ## Implemented
 
+- **Project files.** Concurrent edits to the same generation cannot both replace the same [authored sources](scene-files.md) through ProjectTools. A late target check failure triggers rollback of earlier writes. Recovery after a process crash across several files remains unconfirmed.
+- **Inspector.** A rejected [scene component edit](component-schemas.md) retains the draft and leaves the document and history unchanged.
+- **Editor JSON and history.** Duplicate object keys block File Apply and Save, raw component edits, node parameters and execution graph drafts. A rejected in-memory [Undo or Redo](history-assets.md) keeps the cursor and reports the reason.
+- **[Checkpoints](history-assets.md).** The Saved versions panel lists readable checkpoints alongside errors for broken entries. Restore respects pending drafts. Files are synchronized before publication without replacement.
+
 - **Minimal audio delivery.** Player selects playback from actual requests. A registered owner can prove the exact stock controller does not read files, allowing unused cue WAVs to be omitted. Unknown or changed code retains the declared library. Authored data and Team rights remain intact. See [audio delivery boundaries](player.md#minimal-audio-package).
 
 - **V0.5.2.** Checked Full can prepare and apply changes to the existing Engine module library with named-consumer refusal, explicit request removal, retained inactive values and Undo. Team keeps read-only discovery. See [composition editing](engine-overview.md#composition-edit-v052).
@@ -80,6 +85,7 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 
 - **Editor.** Full with verified sources can change Engine and Project. Team freezes the architecture and allows only the exposed Project changes. Scene, Hierarchy, Inspector and Assets edit the authored project. Game runs a separate Play copy. History / Merge rejects a prepared result after the source document or its revision changes, before changing authored data or history. See [editor workflow](editor-workflow.md) and [distribution](distribution.md). Unchanged Inspector frames reuse the prepared scene and draft sources. Personal pane changes are detected in memory.
 - **Asset registry.** Assets, the catalog and the import picker share the stock type and importer table. Import uses the existing file transaction and Undo/Redo. See the [asset workspace contract](asset-workspace-api.md#asset-type-and-importer-registry).
+- **[glTF loading](content.md).** File reads are bounded. The loader checks repeated scene geometry before opening dependencies and limits the expanded payload of a single model to 512 MiB. Assets Import checks the 128 MiB limit before reserving a destination for a model, texture, audio clip or panorama.
 - **Panel registry.** Personal and named workspaces save stable string panel IDs. The Editor reads old layout files and retains their arrangement even when a panel is unavailable. See [editor extensions](editor-extensions.md).
 
 - **Mesh shader experiment.** On the fixed S5 view, the original Tier B prototype reduced the median run mean GPU graph time from 4.552 to 2.461 ms. Meshlet preparation took 15.93 seconds. R2.4 is the production path. See the [source-bound comparison](r81-s5-meshlets.md#r81-result) and [decision](decisions.md#r81-meshlet-prototype).
