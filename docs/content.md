@@ -89,6 +89,11 @@ The component is `surface_material` and its reference field is `asset`. A `.mate
 
 Editor model import and material asset Apply bake mip chains into `.work/texture-bc`. The cache key includes the decoded pixels, dimensions, role and encoding version. BC7 stores sRGB color and emissive maps and linear metallic/roughness and occlusion maps. BC5 stores normal XY. Base-color mip filtering uses linear light, with alpha weighting for Mask and Blend. Opaque base color and emissive mips average linear RGB independently of alpha. Normal mips average directions and normalize them. The indexed renderer uploads BC mips on a device that supports them. If BC is absent, invalid or unsupported, it builds the decoded RGBA mip chain with the same role-aware filter before upload. Losing a derived cache therefore preserves alpha-sensitive color and normal-direction filtering. BC quantization can still change sampled values; it is separate from the filtering algorithm. The compatibility atlas continues to sample the original nearest texel without a mip chain.
 
+With texture baking enabled, model staging writes derived blocks to the
+enclosing project's cache. These entries are reusable by content and encoding.
+A rejected import or Undo may leave unreferenced blocks in the cache.
+The index and file history contain only the source assets.
+
 <a id="владение-файлами-и-экспорт"></a>
 
 ## File Ownership and Export

@@ -950,7 +950,7 @@ impl Editor {
                     };
                     accepted.require_project_path(&project_path)?;
                     workspace.import_project_asset(&before, |stage| {
-                        import_resource_transaction(stage, &source, &folder, Ok)
+                        import_resource_at(stage, &root, &source, &folder, Ok)
                     })?
                 }
                 _ => return Err("Unsupported asset transaction".into()),
@@ -2260,10 +2260,21 @@ fn import_resource_into(root: &Path, source: &Path, folder: &str) -> Result<Stri
     import_resource_transaction(root, source, folder, Ok)
 }
 
-/// One import owns one fresh nonce directory. Adoption may still reject links
-/// or fail to persist history; neither failure may leave unindexed source files.
+#[cfg(any(test, feature = "verification"))]
 fn import_resource_transaction<T>(
     root: &Path,
+    source: &Path,
+    folder: &str,
+    commit: impl FnOnce(String) -> Result<T, String>,
+) -> Result<T, String> {
+    import_resource_at(root, root, source, folder, commit)
+}
+
+/// One import owns one fresh nonce directory. The authored files may be
+/// staged, but derived textures belong to the persistent project cache.
+fn import_resource_at<T>(
+    root: &Path,
+    cache_root: &Path,
     source: &Path,
     folder: &str,
     commit: impl FnOnce(String) -> Result<T, String>,
@@ -2340,7 +2351,10 @@ fn import_resource_transaction<T>(
             .to_string_lossy();
         let mut library = module_engine_content::ContentLibrary::new(&root)?;
         let imported = match input {
-            Input::Model => library.import_model(source, &directory),
+            Input::Model => {
+                let owner = module_engine_content::ContentLibrary::new(cache_root)?;
+                library.import_model_with_owner(source, &directory, Some(&owner))
+            }
             Input::Texture => library.import_texture(source, &format!("{directory}/{name}")),
             Input::Encoded(bytes) => AssetWorkspace::new(&root, Vec::<String>::new())?
                 .write_new_file(&format!("{directory}/{name}"), &bytes),
@@ -5597,10 +5611,19 @@ pub(crate) mod workflow_tests {
         assert_eq!(project::read(&fixture.path).unwrap(), after);
         check(true);
         let mut library = module_engine_content::ContentLibrary::new(&fixture.root).unwrap();
-        assert_eq!(
-            library.load_model(&entry.path).unwrap().dependencies.len(),
-            3
-        );
+        let loaded = library.load_model(&entry.path).unwrap();
+        assert_eq!(loaded.dependencies.len(), 3);
+        #[cfg(feature = "texture-bake")]
+        {
+            assert!(fixture.root.join(".work/texture-bc").is_dir());
+            assert!(
+                loaded.primitives[0]
+                    .material
+                    .base_color_texture
+                    .as_ref()
+                    .is_some_and(|image| image.blocks.is_some())
+            );
+        }
     }
 
     #[test]

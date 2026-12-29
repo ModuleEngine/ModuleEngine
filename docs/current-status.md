@@ -106,6 +106,7 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 - **New projects.** Creating Two Arenas in New Project or with `--new two-arenas` indexes the template resources before saving. Reopening an unchanged copy keeps their IDs. Installed shaders remain protected when the project shares the Engine directory.
 - **[glTF loading](content.md).** File reads are bounded. The loader checks repeated scene geometry before opening dependencies and limits the expanded payload of a single model to 512 MiB. Assets Import checks the 128 MiB limit before reserving a destination for a model, texture, audio clip or panorama.
   Model import verifies the exact bytes of every copied input against the loader's fingerprints.
+  Derived texture blocks survive the removal of private staging in builds with texture baking.
 - **Panel registry.** Personal and named workspaces save stable string panel IDs. The Editor reads old layout files and retains their arrangement even when a panel is unavailable. See [editor extensions](editor-extensions.md).
 
 - **Mesh shader experiment.** On the fixed S5 view, the original Tier B prototype reduced the median run mean GPU graph time from 4.552 to 2.461 ms. Meshlet preparation took 15.93 seconds. R2.4 is the production path. See the [source-bound comparison](r81-s5-meshlets.md#r81-result) and [decision](decisions.md#r81-meshlet-prototype).

@@ -507,6 +507,20 @@ impl ContentLibrary {
     /// Import a model and its relative buffers/images into one project directory.
     /// The source model's directory bounds this import; outside references are rejected.
     pub fn import_model(&mut self, source: &Path, destination: &str) -> Result<String, String> {
+        self.import_model_with_owner(source, destination, None)
+    }
+
+    /// Staged projects can keep their derived texture cache in the enclosing
+    /// authoring library. Authored bytes still go only to this library.
+    pub fn import_model_with_owner(
+        &mut self,
+        source: &Path,
+        destination: &str,
+        owner: Option<&Self>,
+    ) -> Result<String, String> {
+        if owner.is_some_and(|project| !self.root.starts_with(&project.root)) {
+            return Err("Model staging must be inside its owning project".into());
+        }
         validate_relative(destination)?;
         let source = source
             .canonicalize()
@@ -526,7 +540,7 @@ impl ContentLibrary {
             .map(|p| owned_path(source_root, p).map(|s| (p.clone(), s)))
             .collect::<Result<Vec<_>, _>>()?;
         #[cfg(feature = "texture-bake")]
-        material::bake_model(&self.root, &model)?;
+        material::bake_model(&owner.unwrap_or(self).root, &model)?;
         for (relative, from) in sources {
             let to = target.join(&relative);
             if let Some(parent) = to.parent() {
