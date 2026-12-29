@@ -246,14 +246,34 @@ def affected_profile(base, registry, by_id):
                                  "crates/native-ui/", "crates/engine-content/", "crates/project-tools/"),
         "module-engine-player": ("crates/player/", "examples/native-game/", "crates/game-ui/"),
         "module-engine-script": ("crates/runtime-script/", "crates/custom-rust/"),
-        "module-engine-host": ("crates/render-vulkan/", "crates/game-kit/", "crates/engine-content/"),
+        "module-engine-host": ("crates/game-kit/", "crates/engine-content/"),
         "module-engine-host-services": ("crates/host-services/",),
         "module-engine-arpg": ("crates/gameplay-arpg/",),
-        "module-engine-physics-rapier": ("crates/physics-rapier/", "crates/physics-aabb/"),
+        "module-engine-physics-rapier": ("crates/physics-rapier/",),
         "module-engine-project-puzzle": ("crates/project-puzzle/",),
     }
+    # Pick the contract that exercises the implementation, even when its
+    # tests live in another crate or require an opt-in feature.
+    physics = ("physics-provider-cpu", "physics-rollback-cpu")
+    storage = ("save-publication-cpu", "save-owner-cpu")
+    garden = ("g1-restart-cpu", "g1-resume-cpu")
+    host = ("host-worker-cpu", "host-session-cpu")
+    specific = {
+        "crates/host-services/": storage,
+        "crates/render-vulkan/": ("vulkan-graph-cpu", "vulkan-rows-cpu", "vulkan-layout-cpu"),
+        "crates/physics-aabb/": physics,
+        "crates/physics-rapier/": physics,
+        "crates/engine-content/": ("content-cpu",),
+        "crates/custom-rust/": ("custom-cpu",),
+        "crates/game-kit/": ("game-kit-cpu", *garden),
+        "crates/project-g1/": garden,
+        "examples/native-game/": (*garden, *host),
+        "crates/game-ui/": ("game-ui-cpu", "player-ui-cpu"),
+        "crates/native-ui/": ("player-ui-cpu",),
+        "crates/player/": ("player-ui-cpu", *host, *storage),
+    }
     targets = {pkg for pkg, prefixes in groups.items() if any(p.startswith(prefixes) for p in sources)}
-    known = tuple(prefix for prefixes in groups.values() for prefix in prefixes)
+    known = (*specific, *(prefix for prefixes in groups.values() for prefix in prefixes))
     broad = not regular or not sources or any(not p.startswith(known) for p in sources)
     steps = []
     for name in [*registry["profiles"]["contracts"]["steps"], "player-cpu"]:
@@ -262,6 +282,14 @@ def affected_profile(base, registry, by_id):
             continue
         if broad or entry["package"] in targets or name in ("core", "project"):
             steps.append(name)
+    for prefix, names in specific.items():
+        if broad or any(p.startswith(prefix) for p in sources):
+            for name in names:
+                entry = by_id[name]
+                if entry["kind"] != "tests" or any(entry.get(k) for k in ("release", "ignored", "resources")):
+                    raise ValueError(f"Invalid affected CPU contract: {name}")
+                if name not in steps:
+                    steps.append(name)
     if not {"core", "project"} <= set(steps) or len(steps) != len(set(steps)):
         raise ValueError("Missing or duplicate CPU contracts")
     return {"steps": steps, "require_all_steps": True,

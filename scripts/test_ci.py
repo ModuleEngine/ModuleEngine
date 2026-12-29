@@ -154,10 +154,43 @@ class PolicyTests(unittest.TestCase):
         broad = steps("crates/game-host/src/game_worker.rs")
         self.assertEqual(broad, steps("new-module/src/lib.rs"))
         self.assertEqual(broad, steps())
-        self.assertTrue(editor | audio <= broad)
+        saves = steps("crates/host-services/src/persistence_async.rs")
+        self.assertTrue({"save-publication-cpu", "save-owner-cpu"} <= saves)
+        for name in ("save-publication-cpu", "save-owner-cpu"):
+            self.assertEqual(by_id[name]["package"], "module-engine-host-services")
+            self.assertIn("persistence", by_id[name]["features"])
+        self.assertEqual(by_id["save-publication-cpu"]["filter"], "persistence::")
+        self.assertEqual(by_id["save-owner-cpu"]["target_name"], "slot_ownership")
+        self.assertNotIn("player-ui-cpu", saves)
+
+        render = steps("crates/render-vulkan/src/resident.rs")
+        self.assertTrue({"vulkan-graph-cpu", "vulkan-rows-cpu", "vulkan-layout-cpu"} <= render)
+        self.assertEqual(by_id["vulkan-rows-cpu"]["package"], "module-engine-vulkan")
+        self.assertNotIn("mf73-software3d-slot", render)
+        self.assertNotIn("save-publication-cpu", render)
+
+        aabb = steps("crates/physics-aabb/src/lib.rs")
+        self.assertNotIn("mf16-access-rapier", aabb)
+        for name in ("physics-provider-cpu", "physics-rollback-cpu"):
+            self.assertIn(name, aabb)
+            self.assertEqual(by_id[name]["target_name"], "physics_slot")
+            self.assertTrue({"aabb-physics", "rapier-physics"} <= set(by_id[name]["features"]))
+        self.assertNotIn("physics-provider-cpu", render)
+        self.assertEqual(steps("crates/physics-aabb/src/lib.rs", "crates/render-vulkan/src/resident.rs"),
+                         aabb | render)
+        self.assertTrue({"host-worker-cpu", "host-session-cpu"} <= broad)
+        self.assertIn("content-cpu", steps("crates/engine-content/src/lib.rs"))
+        self.assertIn("g1-restart-cpu", steps("crates/project-g1/src/lib.rs"))
+        self.assertIn("custom-cpu", steps("crates/custom-rust/src/lib.rs"))
+        self.assertIn("game-kit-cpu", steps("crates/game-kit/src/history.rs"))
+        self.assertIn("game-ui-cpu", steps("crates/game-ui/src/lib.rs"))
+        self.assertTrue(editor | audio | saves | render | aabb <= broad)
         for name in broad:
             self.assertEqual(by_id[name]["kind"], "tests")
             self.assertFalse(any(by_id[name].get(flag) for flag in ("resources", "release", "ignored")))
+        with patch.dict(by_id["vulkan-rows-cpu"], {"resources": ["gpu"]}):
+            with self.assertRaises(ValueError):
+                steps("crates/render-vulkan/src/resident.rs")
         registry["profiles"]["contracts"]["steps"].remove("core")
         with self.assertRaises(ValueError):
             steps("Cargo.toml")
