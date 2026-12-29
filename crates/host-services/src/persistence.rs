@@ -270,6 +270,9 @@ struct PersistenceService {
     reset_requests: u64,
     resets: u64,
     write_blocked: bool,
+    // An opening error alone is not an attempted write. Once an effect is
+    // admitted, only confirmation of the current data or reset clears it.
+    unconfirmed_effect: bool,
     last_error: Option<String>,
     error_kind: Option<&'static str>,
     recovery_file: Option<PathBuf>,
@@ -370,6 +373,7 @@ impl PersistenceService {
             reset_requests: 0,
             resets: 0,
             write_blocked,
+            unconfirmed_effect: false,
             last_error,
             error_kind,
             recovery_file: None,
@@ -383,6 +387,7 @@ impl PersistenceService {
         data: &Value,
         publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
     ) -> Result<(), String> {
+        self.unconfirmed_effect = true;
         let mut trace = self.tracing.then(|| SaveTiming {
             mode: "sync",
             attempt: 1,
@@ -400,7 +405,7 @@ impl PersistenceService {
             trace.publication_lock_ms = elapsed_ms(started);
         }
         if !self.background_access && publication.background_owner.load(Ordering::Acquire) {
-            return Err("Persistence slot has an active background writer; close it before transferring ownership".into());
+            return Err(self.latch("owner", "Persistence slot has an active background writer; close it before transferring ownership".into()));
         }
         if self.retired.load(Ordering::Acquire) {
             return Ok(());
@@ -502,6 +507,7 @@ impl PersistenceService {
         error
     }
     fn clear_error(&mut self) {
+        self.unconfirmed_effect = false;
         self.last_error = None;
         self.error_kind = None;
     }
@@ -518,13 +524,14 @@ impl PersistenceService {
         &mut self,
         quarantine: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
     ) -> Result<(), String> {
+        self.unconfirmed_effect = true;
         let publication = self._lease.clone();
         let _guard = publication
             .publication
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !self.background_access && publication.background_owner.load(Ordering::Acquire) {
-            return Err("Persistence slot has an active background writer; close it before transferring ownership".into());
+            return Err(self.latch("owner", "Persistence slot has an active background writer; close it before transferring ownership".into()));
         }
         if self.retired.load(Ordering::Acquire) {
             return Ok(());
@@ -577,6 +584,7 @@ impl HostService for PersistenceService {
                 }
                 if event.payload.get("confirm").and_then(Value::as_bool) != Some(true) {
                     self.write_blocked = true;
+                    self.unconfirmed_effect = true;
                     return Err(self.latch("reset", "Persistence reset requires an explicit confirm=true payload; previous save preserved".into()));
                 }
                 self.reset_save_with(|from, to| fs::rename(from, to))?;
@@ -590,11 +598,13 @@ impl HostService for PersistenceService {
                 continue;
             }
             if self.write_blocked {
+                self.unconfirmed_effect = true;
                 return Err(self.last_error.clone().unwrap_or_else(|| {
                     "Persistence writes are blocked until a confirmed reset".into()
                 }));
             }
             let Some(data) = event.payload.get(&self.config.payload_field) else {
+                self.unconfirmed_effect = true;
                 return Err(self.latch(
                     "write",
                     format!(
@@ -604,6 +614,15 @@ impl HostService for PersistenceService {
                 ));
             };
             self.write(data)?;
+        }
+        Ok(())
+    }
+    fn has_unsaved_effects(&self) -> bool {
+        self.unconfirmed_effect
+    }
+    fn retry_pending(&mut self) -> Result<(), String> {
+        if self.unconfirmed_effect {
+            return Err("Synchronous persistence retains no pending snapshot. Resolve the error and submit the current state again".into());
         }
         Ok(())
     }
@@ -633,7 +652,8 @@ impl PersistenceService {
         let mut value = json!({"enabled":self.enabled,"namespace":self.config.namespace,"slot":self.config.slot,
             "data_key":self.config.data_key,"version":self.config.version,"loaded":self.data.is_some(),
             "requests":self.requests,"writes":self.writes,"reset_requests":self.reset_requests,"resets":self.resets,
-            "write_blocked":self.write_blocked,"last_error":self.last_error,"error_kind":self.error_kind,
+            "write_blocked":self.write_blocked,"unsaved":self.unconfirmed_effect,
+            "last_error":self.last_error,"error_kind":self.error_kind,
             "recovery_file":self.recovery_file.as_ref().map(|path|path.to_string_lossy().into_owned())});
         if self.tracing {
             self.trace.capture(&mut value, frame);
@@ -1472,6 +1492,7 @@ mod tests {
             .consume(&[GameEvent::new("fixture.save", json!({"data":8}))])
             .unwrap();
         saved.stop();
+        assert!(!saved.has_unsaved_effects());
         assert_eq!(fs::read(&saved.path).unwrap(), bytes);
         assert!(saved.path.starts_with(root.canonicalize().unwrap()));
         drop(saved);

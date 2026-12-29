@@ -760,6 +760,9 @@ impl HostServices {
             .values()
             .any(|service| service.has_pending_effects())
     }
+    /// True while a requested effect remains unconfirmed. A synchronous
+    /// failure can leave this true even with no work in flight. Inspect the
+    /// service diagnostics separately for opening errors and recovery policy.
     pub fn has_unsaved_effects(&self) -> bool {
         self.services
             .values()

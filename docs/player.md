@@ -53,9 +53,15 @@ The host never starts the renderer, audio or preference storage in this mode.
 
 The host writes synchronously by default. To select background publication,
 call `with_async_saves()` before the first tick. Keep polling `poll_services()`
-while `services.has_pending_effects()` is true. Before exit or reuse, check
-`services.has_unsaved_effects()` and handle any failure. A completed tick alone
-does not acknowledge the write.
+while `services.has_pending_effects()` is true. In both modes, check
+`services.has_unsaved_effects()` before exit or reuse. A successful tick
+can leave progress unsaved even when no operation is pending.
+
+Inspect the service's `last_error` and `write_blocked` diagnostics on open
+and after a refusal. An invalid read-only slot can already have an error
+before the game tries to write. A synchronous refusal retains no new payload.
+Resolve the cause and have the game submit its current state again. Only
+the background owner can retry its retained snapshot through `retry_saves()`.
 
 The G1 pipe diagnostic `--persistence-check --state-root <profile>` uses this
 path and still requires a marked, isolated test profile. It refuses Custom

@@ -23,6 +23,14 @@ factory rejects redirected namespace, slot and lock entries. The application
 must control this directory throughout use. This check does not guard against
 concurrent directory replacement. See [Player](../../docs/player.md#headless-saves).
 
+After a failed synchronous write or reset, `has_unsaved_effects()` and
+`unsaved` remain true through idle polling and a host reset. A confirmed save
+of the current data or a successful slot reset clears the flag. An opening
+error alone sets no such flag. Always check `last_error` and `write_blocked`
+as well. The synchronous owner retains no retry payload. Submit the current
+state again after resolving the error. `retry_pending()` reports an error if
+called on an unconfirmed synchronous effect.
+
 An explicitly enabled request acquires an OS lease for the canonical application root, namespace and slot before reading. Another process receives a named-slot refusal without replacing the save. Instances in one process share the lease so a candidate service can be prepared before replacing the previous service. They retain independent source revisions: a stale instance cannot overwrite the newer instance's publication. The last instance releases the lease; process termination releases it as well. Disable and Stop suppress effects; neither they nor ordinary reset release ownership before the instances are dropped. Different slots remain independent. Factory installation and omitted/disabled requests perform no filesystem access.
 
 Opening a requested slot may create its directory and a `slot-*.json.lock` sidecar, including when no save exists. Never delete or replace this sidecar while an owner is alive. Its file lock grants ownership; PID text and stale marker contents do not. Save replacement, explicit reset and recovery files use separate entries. The version-1 envelope and source-owned payload formats remain unchanged.
