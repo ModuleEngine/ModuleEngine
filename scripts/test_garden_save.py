@@ -280,12 +280,21 @@ class PreparationTests(unittest.TestCase):
             report = probe.prepare(root, receipt)
             self.assertEqual(len(report["files"]), 5)
             self.assertTrue((root / "crates/engine-core/src/garden_save_probe.rs").is_file())
+            host = (root / "crates/game-host/src/game_host.rs").read_text(encoding="utf-8")
+            body = host.split("fn consume_session_events(&mut self) {", 1)[1]
+            context = body.index("::context(self.session.state().tick, self.session.events().iter()")
+            span = body.index('::Span::new("consume_services")')
+            self.assertLess(context, span)
+            self.assertLess(span, body.index("self.services.consume(self.session.events())"))
             service = (root / "crates/host-services/src/persistence.rs").read_text(encoding="utf-8")
             wait = service.index('::Span::new("publication_lock_wait")')
             lease = service.index("let _guard = publication\n            .publication", wait)
             self.assertLess(lease, service.index("drop(wait);", wait))
             self.assertIn("if !self.background_access && publication.background_owner.load", service)
-            self.assertIn("else { publish_atomic_observed(&self.path, &bytes, &self.retired, publish, trace.as_mut())? }", service)
+            self.assertIn("if module_engine_core::garden_save_probe::memory() { Ok(!self.retired.load(Ordering::Acquire)) } "
+                          "else { publish_atomic_observed(&self.path, &bytes, &self.retired, publish, trace.as_mut()) }", service)
+            self.assertIn("match publication {", service)
+            self.assertIn("self.retry_bytes = Some(bytes.into_boxed_slice())", service)
             for phase, statement in (("write_all", "let written = file.write_all(bytes);"),
                                      ("sync_all", "let synced = file.sync_all();"),
                                      ("close", "drop(file);"),

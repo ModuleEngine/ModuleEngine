@@ -104,6 +104,11 @@ pub trait HostService: Send {
     fn background_writes_enabled(&self) -> bool {
         false
     }
+    /// A final save can fail even without a background queue. A shell must
+    /// pause this owner and check its latest result before normal shutdown.
+    fn requires_save_confirmation(&self) -> bool {
+        self.background_writes_enabled()
+    }
     /// Collect completions without waiting for disk IO.
     fn poll(&mut self) -> Result<(), String> {
         Ok(())
@@ -758,6 +763,11 @@ impl HostServices {
         self.services
             .values()
             .any(|service| service.background_writes_enabled())
+    }
+    pub fn requires_save_confirmation(&self) -> bool {
+        self.services
+            .values()
+            .any(|service| service.requires_save_confirmation())
     }
     pub fn poll(&mut self) -> Result<(), String> {
         let mut errors = Vec::new();

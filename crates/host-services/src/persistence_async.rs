@@ -98,6 +98,9 @@ impl HostService for PersistenceOwner {
     fn background_writes_enabled(&self) -> bool {
         self.background.is_some()
     }
+    fn requires_save_confirmation(&self) -> bool {
+        true
+    }
     fn acknowledge_effect(&mut self, session: u64, ticket: u64) -> bool {
         self.service_mut().acknowledge_effect(session, ticket)
     }
@@ -1633,6 +1636,39 @@ mod tests {
         );
         assert!(service.lock().results.len() <= RESULT_LIMIT);
     }
+    #[test]
+    fn synchronous_retry_survives_a_temporary_owner_but_never_replaces_its_newer_file() {
+        let _serial = serial();
+        let (root, mut owner) = fixture("sync-retry-owner");
+        let mut saved = PersistenceService::new(
+            &root,
+            owner.config.clone(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        saved
+            .write_with(&json!({"unconfirmed":1}), |_, _| {
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            })
+            .unwrap_err();
+        owner.consume(&[save(json!({"active":2}))]).unwrap();
+        drain(&mut owner);
+        saved.retry_pending().unwrap_err();
+        assert_eq!(saved.error_kind, Some("owner"));
+        assert!(saved.can_retry());
+        let shared = owner.shared.clone();
+        drop(owner);
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while Arc::strong_count(&shared) > 1 {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        saved.retry_pending().unwrap_err();
+        assert_eq!(saved.error_kind, Some("stale_save"));
+        assert!(!saved.can_retry());
+        assert_eq!(published(&root), json!({"active":2}));
+    }
+
     #[test]
     fn same_process_sync_and_async_candidates_cannot_publish_over_active_writer() {
         let _serial = serial();

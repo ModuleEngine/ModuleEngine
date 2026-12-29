@@ -847,8 +847,7 @@ impl Actor {
                 changed = false;
             }
             let mut step_attempted = false;
-            if self.playing
-                && self.fault.is_none()
+            if self.simulation_active()
                 && self
                     .replay
                     .as_ref()
@@ -936,7 +935,7 @@ impl Actor {
                     changed = true;
                 }
             } else {
-                // Pause/fault time never turns into a resume catch-up burst.
+                // Paused, halted and faulted time never turns into a resume catch-up burst.
                 self.clock = Instant::now();
             }
             if self.shared.shutdown.load(Ordering::Acquire) {
@@ -953,7 +952,7 @@ impl Actor {
             if changed {
                 self.publish();
             }
-            let simulation = (self.playing && self.fault.is_none()).then(|| {
+            let simulation = self.simulation_active().then(|| {
                 tick_wait(
                     self.host.session.pending_time(),
                     self.clock.elapsed().as_secs_f64(),
@@ -1382,10 +1381,7 @@ impl Actor {
         self.presentation_phase.reset(
             self.epoch,
             self.host.session.state().tick,
-            self.playing
-                && self.fault.is_none()
-                && self.size.is_some()
-                && !self.host.uncapped_presentation(),
+            self.simulation_active() && self.size.is_some() && !self.host.uncapped_presentation(),
         );
     }
 
@@ -1408,8 +1404,12 @@ impl Actor {
         );
     }
 
+    fn simulation_active(&self) -> bool {
+        self.playing && self.fault.is_none() && !self.host.session.state().control.halted
+    }
+
     fn uncapped(&self) -> bool {
-        self.playing && self.fault.is_none() && self.host.uncapped_presentation()
+        self.simulation_active() && self.host.uncapped_presentation()
     }
 
     // The save dialog owns the window until cancellation. Keep the viewport
@@ -1445,7 +1445,7 @@ impl Actor {
         let changed = self.attempted_revision != Some(revision)
             || self.rendered_camera != Some(self.host.camera)
             || self.rendered_size != self.size;
-        let playing = self.playing && self.fault.is_none();
+        let playing = self.simulation_active();
         let interval = if playing {
             PRESENTATION_INTERVAL
         } else {
@@ -1604,8 +1604,7 @@ impl Actor {
         else {
             return;
         };
-        if !self.playing
-            || self.fault.is_some()
+        if !self.simulation_active()
             || self.frame.as_ref().is_none_or(|frame| !frame.is_valid())
             || frame.epoch != self.epoch
             || frame.source_revision != identity.source_revision
@@ -1633,10 +1632,7 @@ impl Actor {
     }
 
     fn rephase_after_successful_publication(&mut self, deadline: Option<Instant>, now: Instant) {
-        if !self.playing
-            || self.fault.is_some()
-            || self.frame.as_ref().is_none_or(|frame| !frame.is_valid())
-        {
+        if !self.simulation_active() || self.frame.as_ref().is_none_or(|frame| !frame.is_valid()) {
             return;
         }
         let (Some(frame), Some(completed)) = (&self.frame_presentation, self.frame_completed_at)
@@ -1693,7 +1689,7 @@ impl Actor {
     fn publish(&mut self) {
         match self.host.player_settings_snapshot().and_then(|settings| {
             self.host
-                .script_ui_snapshot()
+                .script_ui_for(&settings)
                 .map(|menus| (settings, menus))
         }) {
             Ok((settings, menus)) => {
@@ -1759,7 +1755,7 @@ impl Actor {
             actor_id: self.actor_id,
             sequence: self.sequence,
             epoch: self.epoch,
-            state: Arc::new(self.host.session.state().clone()),
+            state: self.host.session.shared_state(),
             camera: self
                 .frame_presentation
                 .as_ref()
@@ -1807,7 +1803,7 @@ impl Actor {
                 })
                 .collect(),
             results: self.replies.iter().cloned().collect(),
-            accepted_document: Arc::new(self.host.accepted_document().clone()),
+            accepted_document: self.host.shared_document(),
             input_ack: self.input_ack,
             cancelled_input_ack: self.cancelled_input_ack,
             activity: self.host.activities(),
@@ -1833,6 +1829,95 @@ impl Actor {
 mod tests {
     use super::*;
     use crate::neutral_tests::Fixture;
+    #[test]
+    fn publication_halted_world_keeps_final_pose_resize_and_restart_without_a_tick_deadline() {
+        let fixture = Fixture::new(false);
+        let mut actor = actor(&fixture);
+        actor.command(WorkerCommand::SetPlaying(true));
+        assert!(actor.simulation_active());
+        let input = GameInput {
+            actions: std::collections::BTreeSet::from(["pulse".into(), "fixture.halt".into()]),
+            ..Default::default()
+        };
+        assert_eq!(actor.host.step(FIXED_DT, &input).unwrap(), 1);
+        assert!(actor.playing);
+        assert!(!actor.simulation_active());
+        assert!(actor.render_if_due());
+        let pose = actor.frame_presentation.as_ref().unwrap();
+        assert_eq!(pose.provenance.alpha, 1.);
+        assert_eq!(actor.frame_tick, Some(1));
+        let held = actor.host.session.shared_state();
+        actor.command(WorkerCommand::SetViewport {
+            width: 180,
+            height: 120,
+        });
+        assert!(actor.render_if_due());
+        assert_eq!(actor.rendered_size, Some([180, 120]));
+        assert!(Arc::ptr_eq(&held, &actor.host.session.shared_state()));
+        actor.command(WorkerCommand::Restart { request: 73 });
+        assert!(actor.simulation_active());
+        assert_eq!(actor.host.session.state().tick, 0);
+        assert!(held.control.halted);
+    }
+
+    #[test]
+    fn publication_status_reuses_unchanged_state_and_document_independently() {
+        let fixture = Fixture::new(false);
+        let mut actor = actor(&fixture);
+        let publish = |actor: &mut Actor| {
+            actor.publish();
+            actor.shared.presentation.lock().unwrap().clone().unwrap()
+        };
+        let initial = publish(&mut actor);
+        let mut replacements = [0usize; 2];
+        for sequence in 1..=32 {
+            let next = publish(&mut actor);
+            assert_eq!(next.sequence, initial.sequence + sequence);
+            replacements[0] += usize::from(!Arc::ptr_eq(&next.state, &initial.state));
+            replacements[1] += usize::from(!Arc::ptr_eq(
+                &next.accepted_document,
+                &initial.accepted_document,
+            ));
+        }
+        assert_eq!(
+            replacements,
+            [0, 0],
+            "world and document replacements across 32 publications"
+        );
+
+        let mut layout = initial.accepted_document.as_ref().clone();
+        layout.root.nodes[2].label = "Different layout".into();
+        actor.host.sync_document(&layout).unwrap();
+        let accepted = publish(&mut actor);
+        assert!(Arc::ptr_eq(&accepted.state, &initial.state));
+        assert_eq!(&*accepted.accepted_document, &layout);
+        assert_ne!(initial.accepted_document, accepted.accepted_document);
+
+        actor.host.step(FIXED_DT, &GameInput::default()).unwrap();
+        let tick = publish(&mut actor);
+        assert_eq!(tick.state.tick, 1);
+        assert_eq!(accepted.state.tick, 0);
+        assert!(Arc::ptr_eq(
+            &tick.accepted_document,
+            &accepted.accepted_document
+        ));
+        assert!(!Arc::ptr_eq(&accepted.state, &tick.state));
+        assert!(actor.render_if_due());
+        let frame = publish(&mut actor);
+        assert!(frame.frame.is_some());
+        assert!(Arc::ptr_eq(&frame.state, &tick.state));
+        assert!(Arc::ptr_eq(
+            &frame.accepted_document,
+            &tick.accepted_document
+        ));
+
+        actor.command(WorkerCommand::Restart { request: 71 });
+        let restarted = publish(&mut actor);
+        assert_ne!(restarted.epoch, frame.epoch);
+        assert_eq!(restarted.state.tick, 0);
+        assert_eq!(tick.state.tick, 1);
+        assert!(!Arc::ptr_eq(&restarted.state, &tick.state));
+    }
 
     #[test]
     fn service_poll_trace_separates_tick_totals_and_completion_without_a_tick() {

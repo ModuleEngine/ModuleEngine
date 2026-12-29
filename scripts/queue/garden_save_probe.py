@@ -77,9 +77,9 @@ def prepare(copy, receipt):
     method = replace(method, lock,
                      '        let wait = crate::garden_save_probe::Span::new("publication_lock_wait");\n'
                      + lock + "\n        drop(wait);")
-    publish = "publish_atomic_observed(&self.path, &bytes, &self.retired, publish, trace.as_mut())?"
+    publish = "publish_atomic_observed(&self.path, &bytes, &self.retired, publish, trace.as_mut())"
     method = replace(method, publish, "if crate::garden_save_probe::memory() { "
-                     "!self.retired.load(Ordering::Acquire) } else { " + publish + " }")
+                     "Ok(!self.retired.load(Ordering::Acquire)) } else { " + publish + " }")
     p = p[:begin] + method + p[end:]
     p = replace(p, "        let lease = acquire_slot(&path, &config)?;", "        let _diagnostic_path_guard = crate::garden_save_probe::owned_path(&path);\n        let lease = acquire_slot(&path, &config)?;")
     p = replace(p, "        let observed = match observe_save(&self.path) {", "        let observe = crate::garden_save_probe::Span::new(\"observe_save\");\n        let observed = match if crate::garden_save_probe::memory() { Ok(self.source.clone()) } else { observe_save(&self.path) } {")
@@ -110,7 +110,10 @@ def prepare(copy, receipt):
     w = replace(w, "                    let after_tick = self.host.session.state().tick;", f"                    let after_tick = self.host.session.state().tick;\n                    {probe}::confirmed(before_tick, after_tick, result.is_ok());")
     texts[worker] = w
     h = replace(texts[host], "        let result = self.session.step_budget(dt, input, max_ticks);", f"        let diagnostic_logic = {probe}::Span::new(\"session_logic\");\n        let result = self.session.step_budget(dt, input, max_ticks);\n        drop(diagnostic_logic);")
-    h = replace(h, "    fn consume_services(&mut self, events: &[GameEvent]) {", f"    fn consume_services(&mut self, events: &[GameEvent]) {{\n        {probe}::context(self.session.state().tick, events.iter().map(|e| e.name.as_str()));\n        let _service_span = {probe}::Span::new(\"consume_services\");")
+    consume = "    fn consume_session_events(&mut self) {"
+    h = replace(h, consume, consume + "\n"
+                f"        {probe}::context(self.session.state().tick, self.session.events().iter().map(|e| e.name.as_str()));\n"
+                f'        let _service_span = {probe}::Span::new("consume_services");')
     texts[host] = h
     r = replace(texts[rules], "    fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {", f"    fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {{\n        let _rules = {probe}::Span::new(\"g1_rules\");")
     r = replace(r, "        let mut profile = profile(ctx.game_state())?;", f"        let decode = {probe}::Span::new(\"profile_history_decode\");\n        let mut profile = profile(ctx.game_state())?;\n        drop(decode);")

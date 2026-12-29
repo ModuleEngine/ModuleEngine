@@ -77,20 +77,18 @@ pub fn action_map() -> ActionMap {
     ActionMap::new(actions, bindings).expect("Valid source-owned input map")
 }
 pub fn profile(game: &GameState) -> Result<Profile, String> {
-    serde_json::from_value(
+    Profile::deserialize(
         game.module_data
             .get(PROFILE_KEY)
-            .ok_or("Crate Garden has not initialized its profile")?
-            .clone(),
+            .ok_or("Crate Garden has not initialized its profile")?,
     )
     .map_err(|e| format!("Invalid Crate Garden profile: {e}"))
 }
 pub fn view(game: &GameState) -> Result<View, String> {
-    serde_json::from_value(
+    View::deserialize(
         game.module_data
             .get(VIEW_KEY)
-            .ok_or("Crate Garden is preparing")?
-            .clone(),
+            .ok_or("Crate Garden is preparing")?,
     )
     .map_err(|e| format!("Invalid Crate Garden view: {e}"))
 }
@@ -348,6 +346,7 @@ pub fn install(registry: &mut SystemRegistry) -> Result<(), String> {
         service_requests,
         diagnostics: crate::diagnostics,
     })?;
+    registry.register_clock_independent_validation(MANIFEST.contribution)?;
     registry.register_pose_projection(MANIFEST.contribution, project_garden_poses)?;
     registry.register_presentation_scope(
         MANIFEST.contribution,
@@ -368,10 +367,55 @@ pub fn registry() -> SystemRegistry {
     registry
 }
 
+const DIRECTIONS: [Direction; 4] = [
+    Direction::North,
+    Direction::East,
+    Direction::South,
+    Direction::West,
+];
+
 struct Rules {
     catalog: Catalog,
 }
 impl Rules {
+    /// A single blocked direction cannot change the accepted attempt. Read
+    /// only its current position. The normal action path owns compound
+    /// commands, completion, actual moves and every save. A staged world or
+    /// profile edit still has to pass the contribution validator at commit.
+    fn blocked_direction(&self, game: &GameState, input: &GameInput) -> Result<bool, String> {
+        if input.actions.len() != 1 {
+            return Ok(false);
+        }
+        let Some(direction) = DIRECTIONS.into_iter().find(|d| input.pressed(d.action())) else {
+            return Ok(false);
+        };
+        // Read the versioned campaign projection directly from the immutable
+        // JSON value. Ignored journal entries are never cloned or decoded.
+        #[derive(Deserialize)]
+        struct AttemptHead {
+            history: JournalHead,
+        }
+        #[derive(Deserialize)]
+        struct JournalHead {
+            current: Position,
+        }
+        let Some(value) = game
+            .module_data
+            .get(PROFILE_KEY)
+            .and_then(|p| p.get("campaign"))
+        else {
+            return Ok(false);
+        };
+        let Ok(campaign) = Campaign::<AttemptHead>::deserialize(value) else {
+            return Ok(false);
+        };
+        let Some(attempt) = campaign.attempt() else {
+            return Ok(false);
+        };
+        let level = self.catalog.level(campaign.current())?;
+        let current = &attempt.history.current;
+        Ok(!level.solved(current) && move_position(level, current, direction)?.is_none())
+    }
     fn publish(&self, game: &mut GameState, profile: &Profile, ui: &UiState) -> Result<(), String> {
         let current = self.catalog.level(profile.campaign.current())?;
         let position = profile
@@ -694,7 +738,7 @@ impl ExecutableSystem for Rules {
     fn initialize(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
         let mut ui = UiState::default();
         let profile = if let Some(raw) = ctx.game.module_data.get(SAVED_KEY) {
-            match serde_json::from_value::<Profile>(raw.clone())
+            match Profile::deserialize(raw)
                 .map_err(|e| e.to_string())
                 .and_then(|profile| {
                     validate_profile(&profile, &self.catalog)?;
@@ -739,16 +783,19 @@ impl ExecutableSystem for Rules {
             return Ok(());
         }
         let input = ctx.input_resource("input")?.clone();
-        let mut profile = profile(ctx.game_state())?;
-        let previous = profile.clone();
-        let mut ui: UiState = serde_json::from_value(
+        let mut ui: UiState = UiState::deserialize(
             ctx.game
                 .module_data
                 .get(UI_KEY)
-                .ok_or("Missing garden UI state")?
-                .clone(),
+                .ok_or("Missing garden UI state")?,
         )
         .map_err(|e| e.to_string())?;
+        if ui.phase == Phase::Playing && self.blocked_direction(ctx.game_state(), &input)? {
+            cue(ctx.events_resource_mut("events")?, "blocked");
+            return Ok(());
+        }
+        let mut profile = profile(ctx.game_state())?;
+        let previous = profile.clone();
         let mut reset = false;
         let mut events = vec![];
         if input.pressed("g1.reset_progress") {
@@ -862,30 +909,23 @@ impl ExecutableSystem for Rules {
             } else if input.pressed("g1.undo")
                 && matches!(ui.phase, Phase::Playing | Phase::Victory | Phase::Complete)
             {
-                if let Some(mut attempt) = profile.campaign.attempt().cloned()
+                if let Some(attempt) = profile.campaign.attempt_mut()
                     && attempt.history.undo().is_some()
                 {
-                    profile.campaign.set_attempt(attempt);
                     ui.phase = self.outcome(&profile)?;
                     reset = true;
                     cue(&mut events, "undo");
                 }
             } else if ui.phase == Phase::Playing {
-                let directions = [
-                    Direction::North,
-                    Direction::East,
-                    Direction::South,
-                    Direction::West,
-                ]
-                .into_iter()
-                .filter(|direction| input.pressed(direction.action()))
-                .collect::<Vec<_>>();
+                let directions = DIRECTIONS
+                    .into_iter()
+                    .filter(|direction| input.pressed(direction.action()))
+                    .collect::<Vec<_>>();
                 if directions.len() == 1 {
                     let level = self.catalog.level(profile.campaign.current())?;
-                    let mut attempt = profile
+                    let attempt = profile
                         .campaign
-                        .attempt()
-                        .cloned()
+                        .attempt_mut()
                         .ok_or("Playing without an attempt")?;
                     if let Some((next, pushed)) =
                         move_position(level, attempt.history.current(), directions[0])?
@@ -904,7 +944,6 @@ impl ExecutableSystem for Rules {
                                     })
                                 });
                         attempt.history.commit(next);
-                        profile.campaign.set_attempt(attempt);
                         if !solved {
                             cue(
                                 &mut events,
@@ -1011,12 +1050,11 @@ fn validate_state(game: &GameState) -> Result<(), String> {
 fn validate_event(event: &GameEvent) -> Result<(), String> {
     match event.name.as_str() {
         "g1.save" => {
-            let profile: Profile = serde_json::from_value(
+            let profile: Profile = Profile::deserialize(
                 event
                     .payload
                     .get("data")
-                    .ok_or("Missing profile save payload")?
-                    .clone(),
+                    .ok_or("Missing profile save payload")?,
             )
             .map_err(|e| e.to_string())?;
             settings_valid(profile.settings)
