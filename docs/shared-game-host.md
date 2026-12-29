@@ -24,6 +24,15 @@ the snapshot. A committed tick stays visible even if scene teardown then fails.
 The accepted document has its own lifetime. A layout edit can replace it while
 the game state remains shared. Holding an old snapshot keeps its bytes alive.
 
+When a committed tick kept the same ECS storage and the entire staged row
+journal was empty, a new state can reuse the detached rows of a snapshot
+still held by a reader. The reference is weak. Releasing the last reader
+allows the old rows to be freed. The clock, control state, module data and
+diagnostic counter come from the new commit. A row edit, replacement of the
+world or an explicit state change outside the tick discards this opportunity.
+A retained snapshot cannot change the live renderer's change cursor. The
+first read after an entity edit can still copy the entire entity store.
+
 During a publication the settings and script menus use the same settings
 snapshot. Before each scheduled node the executor updates every `GameInput`
 and `GameEvents` binding in place and leaves ordinary resource payloads alone.

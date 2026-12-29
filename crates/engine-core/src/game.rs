@@ -291,12 +291,51 @@ impl GameState {
         self.world.apply_commands(commands)
     }
 }
+
+/// A committed tick always invalidates the public GameState. Only its detached
+/// entity storage can survive a tick that did not touch any rows.
+#[derive(Default)]
+struct StatePublication {
+    current: OnceLock<Arc<GameState>>,
+    previous_rows: crate::world::PublishedRows,
+}
+impl StatePublication {
+    fn read(&self, live: &GameState) -> Arc<GameState> {
+        Arc::clone(self.current.get_or_init(|| {
+            let GameState {
+                scene,
+                time,
+                tick,
+                world,
+                module_data,
+                control,
+            } = live;
+            Arc::new(GameState {
+                scene: scene.clone(),
+                time: *time,
+                tick: *tick,
+                world: self.previous_rows.snapshot(world),
+                module_data: module_data.clone(),
+                control: control.clone(),
+            })
+        }))
+    }
+    fn advance(&mut self, rows_unchanged: bool) {
+        if !rows_unchanged {
+            *self = Self::default();
+        } else if let Some(previous) = self.current.take() {
+            // If several ticks run between reads, keep the last usable hint.
+            self.previous_rows = crate::world::PublishedRows::from_snapshot(&previous.world);
+        }
+    }
+}
+
 /// Independent fixed simulation clock and a selected actual world provider.
 pub struct GameSession {
     project: GameProject,
     kind: WorldKind,
     state: GameState,
-    published_state: OnceLock<Arc<GameState>>,
+    publication: StatePublication,
     executor: SystemExecutor,
     registry: SystemRegistry,
     provider: Option<Box<dyn WorldProvider>>,
@@ -446,7 +485,7 @@ impl GameSession {
             project,
             kind,
             state,
-            published_state: OnceLock::new(),
+            publication: StatePublication::default(),
             executor,
             registry,
             provider,
@@ -512,13 +551,10 @@ impl GameSession {
     pub fn state(&self) -> &GameState {
         &self.state
     }
-    /// The first reader of a committed state freezes a copy. Readers of
-    /// status and frame updates share it without lending out the live ECS.
+    /// All readers of one commit get the same immutable state. An unchanged
+    /// row set can be shared with an older reader, never with the live ECS.
     pub fn shared_state(&self) -> Arc<GameState> {
-        Arc::clone(
-            self.published_state
-                .get_or_init(|| Arc::new(self.state.clone())),
-        )
+        self.publication.read(&self.state)
     }
     /// Seed opaque source-owned data before the first simulation operation.
     /// All keys are validated together; conflicts or a rejected contribution
@@ -537,7 +573,7 @@ impl GameSession {
         }
         validate_game_state(&self.project, &self.registry, &candidate)?;
         self.state = candidate;
-        self.published_state.take();
+        self.publication = StatePublication::default();
         Ok(())
     }
     pub fn events(&self) -> &[GameEvent] {
@@ -661,7 +697,7 @@ impl GameSession {
         match self.apply_staged_commands(commands) {
             Ok(()) => {
                 self.state.world.finish_tick(original.world);
-                self.published_state.take();
+                self.publication = StatePublication::default();
                 Ok(())
             }
             Err(error) => {
@@ -779,9 +815,10 @@ impl GameSession {
                 return Err(error);
             }
             let transition = transaction.prepared_transition.take();
+            let rows_unchanged = transaction.rows_unchanged;
             drop(transaction);
             self.events.extend(tick_events);
-            self.published_state.take();
+            self.publication.advance(rows_unchanged);
             self.state.tick += 1;
             self.state.time += 1. / 60.;
             self.accumulator -= 1. / 60.;
@@ -918,7 +955,7 @@ impl GameSession {
             .executor
             .stop_for_replacement(&self.state, &self.events)?;
         self.state = transition.state;
-        self.published_state.take();
+        self.publication = StatePublication::default();
         self.provider = transition.provider;
         self.executor = transition.executor;
         self.events = stopped_events;
@@ -1098,6 +1135,7 @@ struct WorldTickTransaction<'a> {
     world_factory: Option<&'a GameWorldFactory>,
     prepared_transition: Option<PreparedSceneTransition>,
     validate_state: bool,
+    rows_unchanged: bool,
     before: Vec<WorldObject>,
     commands: Vec<WorldCommand>,
     applied: bool,
@@ -1126,6 +1164,7 @@ impl<'a> WorldTickTransaction<'a> {
             world_factory,
             prepared_transition: None,
             validate_state,
+            rows_unchanged: false,
             before,
             commands: vec![],
             applied: false,
@@ -1150,6 +1189,7 @@ impl WorldTickTransaction<'_> {
         let components = self.registry.components();
         let world_changed =
             before.is_none_or(|before| !candidate.world.unchanged_since(&before.world));
+        self.rows_unchanged = !world_changed;
         // Source callbacks may depend on state outside the entity DTO.
         if self.active.iter().any(|id| {
             (world_changed || components.has_semantic_validator(id))
@@ -1554,6 +1594,74 @@ mod tests {
         GameSession::new_with_registry(project(), kind, registry(FixtureControl::default()))
             .unwrap()
     }
+    #[test]
+    fn quiet_ticks_reuse_detached_rows_with_fresh_control_and_module_state() {
+        // The fixture writes a transform only for ID 1. Keep other entities
+        // and real module/resource changes while initially leaving rows alone.
+        let mut source = project();
+        source.scenes.get_mut("source").unwrap().objects =
+            (2..=1025).map(|id| object(id, None)).collect();
+        let control = FixtureControl::default();
+        let mut session =
+            GameSession::new_with_registry(source, WorldKind::Ecs, registry(control.clone()))
+                .unwrap();
+        let mut cursor = crate::RenderChangeCursor::default();
+        assert!(session.read_render_changes(&mut cursor).unwrap().reset);
+        let first = session.shared_state();
+        assert!(!first.world.shares_rows_with(&session.state().world));
+
+        // There is no intermediate read between fixed steps.
+        assert_eq!(session.step(0.05, &GameInput::default()).unwrap(), 3);
+        let quiet = session.shared_state();
+        assert_eq!(quiet.tick, 3);
+        assert_eq!(quiet.as_ref(), session.state());
+        assert_ne!(first.module_data, quiet.module_data);
+        assert!(first.world.shares_rows_with(&quiet.world));
+        assert!(!quiet.world.shares_rows_with(&session.state().world));
+        let changes = session.read_render_changes(&mut cursor).unwrap();
+        assert!(!changes.reset && changes.changed.is_empty() && changes.removed.is_empty());
+
+        control.reject.store(true, Ordering::SeqCst);
+        let error = session.step(1. / 60., &input(&["halt"], 0.)).unwrap_err();
+        assert!(error.contains("publication rejected"), "{error}");
+        assert!(Arc::ptr_eq(&session.shared_state(), &quiet));
+        assert!(!quiet.control.halted);
+        control.reject.store(false, Ordering::SeqCst);
+        assert_eq!(session.step(0., &GameInput::default()).unwrap(), 1);
+        let halted = session.shared_state();
+        assert!(halted.control.halted);
+        assert!(halted.world.shares_rows_with(&first.world));
+        assert_eq!(halted.as_ref(), session.state());
+
+        session
+            .apply_commands(&[WorldCommand::Spawn {
+                object: object(1, None).object,
+            }])
+            .unwrap();
+        let spawned = session.shared_state();
+        assert!(!spawned.world.shares_rows_with(&first.world));
+        assert!(spawned.world.object(1).is_some());
+        assert!(halted.world.object(1).is_none());
+        session.restart().unwrap();
+        assert_eq!(session.step(0.05, &GameInput::default()).unwrap(), 3);
+        let restarted = session.shared_state();
+        assert!(restarted.world.object(1).is_none());
+        assert!(!restarted.world.shares_rows_with(&first.world));
+    }
+
+    #[test]
+    fn a_system_write_breaks_row_reuse_even_between_unobserved_ticks() {
+        let mut session = session(WorldKind::Ecs);
+        let held = session.shared_state();
+        let before = held.world.object(1).unwrap();
+        assert_eq!(session.step(0.05, &input(&[], 6.)).unwrap(), 3);
+        let moved = session.shared_state();
+        assert_ne!(before, moved.world.object(1).unwrap());
+        assert!(!held.world.shares_rows_with(&moved.world));
+        assert_eq!(moved.as_ref(), session.state());
+        assert_eq!(held.world.object(1).unwrap(), before);
+    }
+
     #[test]
     fn publication_snapshots_follow_commits_even_without_a_tick() {
         for kind in [WorldKind::Objects, WorldKind::Ecs] {

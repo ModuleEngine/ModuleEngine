@@ -1064,12 +1064,40 @@ impl EcsRows {
     }
 }
 
+/// A weak reference to immutable rows owned by a previous reader. The live
+/// Bevy World and its change cursor always stay outside this cache.
+#[derive(Default)]
+pub(crate) struct PublishedRows(std::sync::Weak<EcsRows>);
+impl PublishedRows {
+    pub(crate) fn from_snapshot(snapshot: &EcsWorld) -> Self {
+        Self(Arc::downgrade(&snapshot.rows))
+    }
+    pub(crate) fn snapshot(&self, live: &EcsWorld) -> EcsWorld {
+        if live.staged.is_none()
+            && let Some(rows) = self.0.upgrade()
+        {
+            return live.copy_with_rows(rows);
+        }
+        live.clone()
+    }
+}
+
 /// An explicit clone still creates an independent Bevy world (used, for
 /// example, by lifecycle scratch state). Tick checkpoints share frozen rows.
 impl Clone for EcsWorld {
     fn clone(&self) -> Self {
+        self.copy_with_rows(Arc::new((*self.rows).clone()))
+    }
+}
+impl EcsWorld {
+    #[cfg(test)]
+    pub(crate) fn shares_rows_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.rows, &other.rows)
+    }
+
+    fn copy_with_rows(&self, rows: Arc<EcsRows>) -> Self {
         let mut copy = Self {
-            rows: Arc::new((*self.rows).clone()),
+            rows,
             staged: self.staged.clone(),
             time: self.time,
             malformed_component_reads: Arc::new(AtomicU64::new(self.malformed_component_reads())),
@@ -1432,7 +1460,9 @@ impl EcsWorld {
             self.staged.is_none(),
             "render extraction requires committed ECS rows"
         );
-        let rows = Arc::get_mut(&mut self.rows).expect("committed ECS has no open checkpoint");
+        // A system can move a previously published world back into play.
+        // Detach before advancing the reader's Bevy change ticks in that case.
+        let rows = Arc::make_mut(&mut self.rows);
         let world_id = rows.world.id();
         let previous = cursor.position.filter(|position| {
             position.world == world_id
@@ -2738,6 +2768,39 @@ mod tests {
         compare(&world);
         assert_eq!(world.entities_with(&["common", "rare", "dense"]), [80]);
         assert_eq!(world.entities_with(&["common", "staged_only"]), [4]);
+    }
+
+    #[test]
+    fn published_rows_keep_no_reader_alive_and_detach_on_write_or_render_tracking() {
+        let mut live = EcsWorld::from_entities(vec![entity(1, None, &[])]).unwrap();
+        let held = live.clone();
+        let previous = PublishedRows::from_snapshot(&held);
+        live.time = 42.;
+        live.malformed_component_reads.store(7, Ordering::Relaxed);
+        let mut edit = previous.snapshot(&live);
+        assert!(edit.shares_rows_with(&held));
+        assert_eq!(edit.time, 42.);
+        assert_eq!(edit.malformed_component_reads(), 7);
+        assert_eq!(held.malformed_component_reads(), 0);
+        let original = *held.transform(1).unwrap();
+        edit.transform_mut(1).unwrap().translation[0] += 5.;
+        assert!(!edit.shares_rows_with(&held));
+        assert_eq!(held.transform(1), Some(&original));
+        assert_eq!(live.transform(1), Some(&original));
+
+        let mut adopted = previous.snapshot(&live);
+        assert!(adopted.shares_rows_with(&held));
+        assert!(
+            adopted
+                .read_render_changes(&mut RenderChangeCursor::default())
+                .reset
+        );
+        assert!(!adopted.shares_rows_with(&held));
+        drop(held);
+        assert!(previous.0.upgrade().is_none());
+        let fresh = previous.snapshot(&live);
+        assert_eq!(fresh, live);
+        assert!(!fresh.shares_rows_with(&live));
     }
 
     #[test]
