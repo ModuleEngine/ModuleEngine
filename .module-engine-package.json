@@ -298,7 +298,7 @@
     "crates/player/src/lib.rs": "1b47f09c593e196ce03f0014daff3d556ef767151c956e5b812cfbaeac9543ee",
     "crates/player/src/main.rs": "b40893dac3b03cdb85b09dcb91c463437bb544ae02f4ade151666c1fa01b2d97",
     "crates/player/src/native_features.rs": "b38ec17fed49ce52363d05b5a0be184a3536524ab910a617a5a8ef3f0ab6d09d",
-    "crates/player/src/package.rs": "d4e957c222b93aad8ff4e59b054bdff1675f85fb278dc43c5efe9cfab233ccac",
+    "crates/player/src/package.rs": "d40110a6b728eaa5c4ce0e6bdec5525308471946d0cda398cfc9003c6ba467fb",
     "crates/player/src/persistence_check.rs": "c1b48feb1a960bccbe6c38df35cfc3cc58ad27abbcc1201fb8194f23d2501db9",
     "crates/player/src/present_mode.rs": "ab4691eeb2852b66a2d6c765ba5e1327834deb180efd95bbd341d505a7a7d5fb",
     "crates/player/src/presentations.rs": "b36a19cce501e4c80a7df1c960ff6eb77a72c33152ef003fe5b5ba06d7b4079f",
