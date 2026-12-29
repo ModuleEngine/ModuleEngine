@@ -49,7 +49,6 @@ python -IB E:/my-counter/game/sdk.py verify E:/my-counter/game
 Не изменяйте установленные файлы SDK для реализации игры. Для обновления
 явно замените SDK, проверьте дайджест и разрешение зависимостей, выполните
 `python -IB E:/my-counter/game/sdk.py pin E:/my-counter/game <reviewed-sdk-package-sha256>`.
-`python scripts/external_sdk.py pin E:/my-counter/game <reviewed-sdk-package-sha256>`.
 Она обновляет `sdk.lock.json` только у выбранного проекта. Хеши обнаруживают
 изменение байтов. Они не подтверждают личность издателя и не изолируют нативный код.
 
