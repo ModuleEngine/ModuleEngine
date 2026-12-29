@@ -50,6 +50,15 @@ python -IB build.py test
 Диапазон от 0 до 2 включительно. По умолчанию 1. Выберите одну настройку
 за упаковку. Храните прежние данные вместе с EXE, принимающим их схему.
 
+Для правки компонента в Editor выполните `sample-counter-pack --export-motion motion.json`.
+Откройте файл командой `module-engine-editor --inspect-component motion.json edit.json`,
+измените **Amplitude** и нажмите **Save proposal**. Для автоматической правки
+добавьте к команде Editor `--set sample.counter.motion.amplitude 0.5`.
+Используйте `sample-counter-pack --seal <новый каталог>/content --proposal edit.json`
+и копию той же игры. Выбирайте новые имена для выходных файлов. Упаковщик
+другого проекта или обновлённой версии отклонит правку. Оба JSON остаются
+вне поставки.
+
 
 Чтобы изменить данные без пересборки, скопируйте ту же игру в ещё один новый
 каталог. Используйте исходный `sample-counter-pack --seal <другой каталог>/content

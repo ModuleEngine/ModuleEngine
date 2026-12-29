@@ -93,7 +93,7 @@ The game owns the type. The portable component retains its JSON, including
 unknown keys. `sample-counter-pack --motion-schema` prints the installed
 `ComponentSchema` and `SchemaPin` as JSON. The pin covers the owner, version
 and contract hash. Reading that output requires no runtime connection.
-The stock Inspector cannot import these external descriptions yet.
+The separate [Component Inspector](#component-inspector) accepts an editable sheet from the producer.
 
 The Player APIs `validate_package_with_composition` and
 `build_package_host_with_composition` use the same supplied catalog for strict
@@ -131,13 +131,61 @@ the visible result separately in a window.
 
 To change the rule's input independently, copy the same game again and run
 `./sample-counter-pack.exe --seal E:/my-motion-variant/content --amplitude 0.5`.
-Choose either this option or `--red` per seal. The default amplitude is 1.
+Choose one of `--amplitude`, `--red` or `--proposal` per seal. The default amplitude is 1.
 A finite number from 0 through 2 is valid. At tick 120 the original rule
 puts the object near x = 0.9093. The edit halves x while keeping the counter
 at 120. Both packages use the same component pin. Invalid values leave the
 new destination absent. Keep older deliveries together with their matching
 executables. Updating data built before the component existed requires a
 new seal from the matching developer tool.
+
+<a id="component-inspector"></a>
+
+### Edit one external component
+
+Use a new file for each output. Run from the game's Release directory with
+a matching `module-engine-editor` on PATH or use its full path. This example
+uses the counter's default object in scene `empty` and keeps the previous
+delivery intact.
+
+```powershell
+./sample-counter-pack.exe --export-motion motion.json
+module-engine-editor --inspect-component motion.json edit.json --set sample.counter.motion.amplitude 0.5
+New-Item -ItemType Directory -Path E:/counter-edited -ErrorAction Stop
+Copy-Item -LiteralPath ./sample-counter-game.exe -Destination E:/counter-edited/
+./sample-counter-pack.exe --seal E:/counter-edited/content --proposal edit.json
+E:/counter-edited/sample-counter-game.exe
+```
+
+For an interactive edit, omit `--set` and its two arguments. Change
+**Amplitude** and choose **Save proposal**. Cancel with unsaved edits asks
+whether to discard them. A failed write keeps the draft open. The source,
+proposal and packer stay with the author. Ship the game and its sealed
+content only.
+
+The Editor reads data without starting a game or installing a module. It
+uses the same property widgets as the scene Inspector. A `ComponentSheet`
+contains the original authored value, the installed schema and pin, SDK
+identity, a binding to the source and a map of proposed changes by full
+field ID. Restoring an effective default leaves a previously missing field
+absent. Unknown original keys and nulls survive. Unknown edits, ambiguous
+JSON and existing output files are rejected.
+
+The producer calls `ComponentSheet::capture` and `apply_to` with the current
+schema, authored value and the same game-owned binding. Include project and
+SDK pins, owner version, scene, object and source revision in that binding.
+The counter uses the compiled project lock, game version and fixed target
+`empty` / 1. The schema and original values are compared separately.
+The packer revalidates the package before publishing. These checks detect
+mismatches and do not authenticate the sender.
+
+The sheet supports 1–256 independent number, text, Boolean or enum fields
+and at most 2 MiB of JSON. Object and asset references and conditional
+fields need project context and are refused. This entry point does not
+load a whole external project into the scene Inspector, update an existing
+package or modify a running game.
+
+### Launch and distribution
 
 The default command runs 120 real `GameHost` ticks, checks the game-owned state
 and retains authored project bytes. `--window` runs the same system through
@@ -189,6 +237,12 @@ worker nor a Custom manifest. Existing Custom packages may still carry source
 in their manifests. A source SDK is a development input.
 
 ## Verification and limits
+
+The additional `external-inspector-contracts` check builds the Editor and
+uses its non-windowed `--set` route for A's motion edit. It checks that B and
+the upgraded A reject the original proposal. The result, executable and
+file hashes are recorded alongside the runtime comparison. Native window
+interaction remains a separate check.
 
 The external SDK check retains the build tools separately. Each of the five
 deliveries must contain exactly one game executable, three JSON files,

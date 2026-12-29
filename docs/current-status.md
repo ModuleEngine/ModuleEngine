@@ -49,7 +49,7 @@ Existing projects keep their original command line.
 The template registers its own `sample.counter.motion` component and typed
 read projection. The packer exports the schema and its exact pin. One
 data-only amplitude edit changes the position in the same game executable.
-The stock Inspector does not import the external schema yet.
+The [Component Inspector](external-sdk.md#component-inspector) opens an isolated, pinned field sheet without executing the game. The producer validates a new proposal against its own composition. Full external scene authoring remains open.
 
 A game can pass its own controls and HUD to `run_host_with_ui` for the active
 runtime owner. The external counter demonstrates this binding without a stock
