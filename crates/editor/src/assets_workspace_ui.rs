@@ -701,10 +701,10 @@ impl super::Editor {
         let history_dirty = self.history_dirty;
         let edit_time = self.history_edit_time;
         if first_index {
-            if let Some(gesture) = &mut self.scene_gesture_before
-                && gesture.asset_manifest == before
+            if let Some(gesture) = &mut self.scene_gesture
+                && gesture.before.asset_manifest == before
             {
-                gesture.asset_manifest = candidate.asset_manifest.clone();
+                gesture.before.asset_manifest = candidate.asset_manifest.clone();
             }
             self.history
                 .rebase_asset_manifest(&before, &candidate.asset_manifest);

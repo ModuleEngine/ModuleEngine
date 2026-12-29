@@ -30,6 +30,8 @@ For the edited G1 delivery, run `g1-edited-package` with author `async-saves`. I
 
 The Full pin check requires every tracked Rust source and Cargo manifest under `crates/` in the editable `files` inventory. Before editing First Seed, the delivery check also exercises the minimal native source copy. Omitting the declared G1 example from that copy or its manifest fails the check.
 
+Use `inspector-edit-contracts` for component drafts, linked templates and the cost of updating the same selection while an inactive scene grows. Use `authoring-gesture-cost` for raw pointer input in the graph, scene drags, Undo and cancellation with a missing preview dependency. Both routes run in Release without a desktop window. Timings cover CPU work through the indicated operation and exclude display latency.
+
 <a id="запуск-и-окружение"></a>
 
 ## Launch and Environment

@@ -36,7 +36,7 @@ impl Editor {
             || self.has_module_tool_drafts()
             || self.game_workbench.has_graph_draft()
             || self.game_workbench.has_inspector_drafts()
-            || self.scene_gesture_before.is_some()
+            || self.scene_gesture.is_some()
         {
             return Err("Apply or explicitly discard authoring drafts and finish the current operation before changing composition".into());
         }
