@@ -1,4 +1,33 @@
 {
+  "project-inspector-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification",
+        "--bin",
+        "module-engine-editor",
+        "--",
+        "inspector_rejected_",
+        "inspector_cache_reuses_source",
+        "inspector_component_apply_retains_second_draft",
+        "inspector_drafts::tests",
+        "hierarchy_and_inspector_share_scene_selection",
+        "--test-threads=1"
+      ]
+    ]
+  },
   "async-save-series": {
     "group": "gpu",
     "render": "window",

@@ -825,6 +825,136 @@ mod tests {
         );
         assert_eq!(editor.document, before_cancel);
     }
+    fn inspector_frame(
+        editor: &mut Editor,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        target: &str,
+    ) -> Option<egui::Pos2> {
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(620., 3000.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| editor.scene_inspector_panel(ui),
+        );
+        let point = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(label) if label.galley.text() == target => {
+                Some(label.pos + label.galley.size() * 0.5)
+            }
+            _ => None,
+        });
+        output.drop_without_applying_deltas();
+        point
+    }
+
+    fn press_inspector(editor: &mut Editor, ctx: &egui::Context, target: &str) {
+        let point = inspector_frame(editor, ctx, vec![], target)
+            .unwrap_or_else(|| panic!("Missing {target}: {:?}", editor.game_workbench.error));
+        for pressed in [true, false] {
+            inspector_frame(
+                editor,
+                ctx,
+                vec![
+                    egui::Event::PointerMoved(point),
+                    egui::Event::PointerButton {
+                        pos: point,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                target,
+            );
+        }
+        inspector_frame(editor, ctx, vec![], target);
+    }
+
+    #[test]
+    fn inspector_rejected_raw_reference_keeps_the_exact_draft_until_discard() {
+        let mut editor = editor();
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| style.animation_time = 0.);
+        let original = editor.document.clone();
+        let revision = editor.document_revision;
+        let history = editor.history.entries().len();
+        press_inspector(
+            &mut editor,
+            &ctx,
+            "Advanced: components / overrides / references",
+        );
+        let raw = editor.game_workbench.inspector_inputs_for_test().1;
+        let baseline = raw.clone();
+        let mut invalid: serde_json::Value = serde_json::from_str(raw).unwrap();
+        invalid["references"]["missing"] = serde_json::json!(999999);
+        let pending = format!(" {invalid}  ");
+        raw.clone_from(&pending);
+        press_inspector(&mut editor, &ctx, "Apply raw JSON");
+        assert!(editor.game_workbench.error.is_some(), "{}", editor.status);
+        assert_eq!(editor.document, original);
+        assert_eq!(editor.document_revision, revision);
+        assert_eq!(editor.history.entries().len(), history);
+        assert!(
+            editor.game_workbench.has_inspector_drafts(),
+            "rejected JSON lost"
+        );
+        assert_eq!(
+            *editor.game_workbench.inspector_inputs_for_test().1,
+            pending
+        );
+        press_inspector(&mut editor, &ctx, "Discard Inspector drafts");
+        assert!(!editor.game_workbench.has_inspector_drafts());
+        assert_eq!(
+            *editor.game_workbench.inspector_inputs_for_test().1,
+            baseline
+        );
+    }
+
+    #[test]
+    fn inspector_rejected_fields_can_be_applied_after_resolving_another_draft() {
+        let mut editor = editor();
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| style.animation_time = 0.);
+        let original = editor.document.clone();
+        let history = editor.history.entries().len();
+        inspector_frame(&mut editor, &ctx, vec![], "Apply fields");
+        let speed = serde_json::json!(7.25);
+        let drafts = editor.game_workbench.inspector_inputs_for_test().0;
+        drafts.get_mut("actor").unwrap()["speed"] = speed.clone();
+        editor.json_dirty = true;
+        press_inspector(&mut editor, &ctx, "Apply fields");
+        assert!(
+            editor.status.contains("document/execution drafts"),
+            "{}",
+            editor.status
+        );
+        assert_eq!(editor.document, original);
+        assert_eq!(editor.history.entries().len(), history);
+        assert!(
+            editor.game_workbench.has_inspector_drafts(),
+            "rejected fields lost"
+        );
+        assert_eq!(
+            editor.game_workbench.inspector_inputs_for_test().0["actor"]["speed"],
+            speed
+        );
+        editor.json_dirty = false;
+        press_inspector(&mut editor, &ctx, "Apply fields");
+        assert!(editor.game_workbench.error.is_none(), "{}", editor.status);
+        assert!(!editor.game_workbench.has_inspector_drafts());
+        assert_eq!(editor.history.entries().len(), history + 1);
+        let changed = editor.document.clone();
+        assert_ne!(changed, original);
+        editor.undo();
+        assert_eq!(editor.document, original);
+        editor.redo();
+        assert_eq!(editor.document, changed);
+    }
+
     #[test]
     fn hierarchy_and_inspector_share_scene_selection_without_legacy_runtime_selection() {
         let mut editor = editor();

@@ -1484,6 +1484,13 @@ impl GameWorkbench {
                 .zip(self.graph_base.as_ref())
                 .is_some_and(|(draft, base)| draft != base)
     }
+    #[cfg(test)]
+    pub(crate) fn inspector_inputs_for_test(
+        &mut self,
+    ) -> (&mut BTreeMap<String, Value>, &mut String) {
+        (&mut self.component_drafts, &mut self.advanced)
+    }
+
     #[cfg(feature = "verification")]
     pub fn inspector_raw_text(&self) -> &str {
         &self.advanced
