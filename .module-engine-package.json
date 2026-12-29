@@ -176,7 +176,7 @@
     "crates/engine-core/src/control.rs": "5879be33020e8f29019242734825185730a5f7e97c5c202fcceb0709b6ef6ce1",
     "crates/engine-core/src/engine_lock.rs": "46292d65f3445c74234f871b07fb181313405805aba45aca0645f921a9138b34",
     "crates/engine-core/src/environment.rs": "e1276be1d5bedb5fd0fd551ecb6e28edcdcdf8171ab1b0067f4e81b1033301ae",
-    "crates/engine-core/src/game.rs": "b44679e94209fbf68caabdab1f7bd6105aaec9eb67f9c3dd5c8c6581ac0996b4",
+    "crates/engine-core/src/game.rs": "0f5b005b3946f7999ac8cfde399a7b799837dbcb5882f7f581d5667d0bc5786a",
     "crates/engine-core/src/game_contributions.rs": "c4c1760168b6272e2a3d71a79b2aaeff8d1fc4684bd0d7cfa0d1c5a24bb841fa",
     "crates/engine-core/src/graph.rs": "73e558cd44d3cc512d4de7c7cc06b27b9651be64c2d357b8e00c1de0eb33b624",
     "crates/engine-core/src/hot_path_probe.rs": "7ada07758958e1f369553e41b6b484049b251b11040abe48657a33fc34455f64",

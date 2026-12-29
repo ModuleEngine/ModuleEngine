@@ -1290,7 +1290,13 @@ mod tests {
         pending: usize,
     }
     impl ExecutableSystem for FixtureSystem {
-        fn initialize(&mut self, _: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
+        fn initialize(
+            &mut self,
+            _: &mut SystemContext<'_>,
+            state: &mut Value,
+        ) -> Result<(), String> {
+            // A real reinitialization can replace state with its defaults.
+            *state = json!(0);
             self.control.started.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
@@ -1379,9 +1385,11 @@ mod tests {
             self.control.published.store(self.before, Ordering::SeqCst);
             Ok(())
         }
-        fn stop(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
+        fn stop(&mut self, ctx: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String> {
             self.control.stopped.fetch_add(1, Ordering::SeqCst);
             if self.control.reject_stop.load(Ordering::SeqCst) {
+                *state = json!(777);
+                ctx.set_resource("counter", json!(999))?;
                 ctx.game.scene = "discarded stop edit".into();
                 ctx.game.world.clear();
                 ctx.events.push(GameEvent::new("Stopped", Value::Null));
@@ -1634,6 +1642,13 @@ mod tests {
         assert_eq!(session.state().tick, 1);
         assert_eq!(before.tick, 0);
         assert_eq!(session.shared_state().tick, 1);
+        assert_eq!(
+            (
+                session.system_states()["step"].clone(),
+                session.executor.resources()["counter"].value.clone()
+            ),
+            (json!(1), json!(1)),
+        );
         assert!(session.take_profiled_ticks_ms().is_some());
     }
     #[test]
@@ -2725,6 +2740,21 @@ mod tests {
                 assert_eq!(session.state(), &before);
                 assert_eq!(session.events(), events);
                 assert_eq!(session.snapshot(), snapshot);
+                let committed = |session: &GameSession| {
+                    (
+                        session.system_states()["step"].clone(),
+                        session.executor.resources()["counter"].value.clone(),
+                    )
+                };
+                assert_eq!(committed(&session), (json!(1), json!(1)));
+                assert_eq!(control.stopped.load(Ordering::SeqCst), 1);
+                control.reject_stop.store(false, Ordering::SeqCst);
+                session.step(1. / 60., &GameInput::default()).unwrap();
+                assert_eq!(committed(&session), (json!(2), json!(2)));
+                assert_eq!(control.started.load(Ordering::SeqCst), 2);
+                assert_eq!(control.stopped.load(Ordering::SeqCst), 1);
+                drop(session);
+                assert_eq!(control.stopped.load(Ordering::SeqCst), 2);
             }
         }
     }
