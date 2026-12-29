@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fmt::Debug,
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -217,6 +218,21 @@ fn listener_pose(position: [f32; 3], mut orientation: [f32; 4]) -> Result<Listen
     })
 }
 
+// Only live during construction of one service. Cue settings and voices stay independent.
+fn cue_clip(
+    cache: &mut BTreeMap<PathBuf, StaticSoundData>,
+    remaining_frames: &mut usize,
+    path: PathBuf,
+) -> Result<StaticSoundData, String> {
+    if let Some(clip) = cache.get(&path) {
+        return Ok(clip.clone());
+    }
+    let clip = decode(&path, *remaining_frames)?;
+    *remaining_frames -= clip.frames.len();
+    cache.insert(path, clip.clone());
+    Ok(clip)
+}
+
 impl<B: Backend> AudioService<B> {
     fn new(
         config: AudioConfig,
@@ -243,6 +259,7 @@ impl<B: Backend> AudioService<B> {
             music: volume(config.music_volume)?,
             sfx: volume(config.sfx_volume)?,
         };
+        let mut clips = BTreeMap::new();
         let mut remaining_frames = MAX_FRAMES;
         let mut cues = BTreeMap::new();
         for (name, cue) in config.cues {
@@ -264,9 +281,8 @@ impl<B: Backend> AudioService<B> {
             let path = context
                 .resolve_asset(&settings.path)
                 .map_err(|error| format!("Audio cue '{name}': {error}"))?;
-            let mut sound = decode(&path, remaining_frames)
+            let mut sound = cue_clip(&mut clips, &mut remaining_frames, path)
                 .map_err(|error| format!("Audio cue '{name}': {error}"))?;
-            remaining_frames -= sound.frames.len();
             sound.settings = sound.settings.volume(amplitude(gain));
             if settings.looping {
                 sound.settings = sound.settings.loop_region(..);

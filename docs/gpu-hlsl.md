@@ -240,6 +240,18 @@ back into its persistent material slot. Changing a stock pass to Custom selects 
 published expanded vertex interface. Player export seals the internal vertex
 stage alongside the stock compatibility stage.
 
+With indexed materials and compatible retained geometry, a stock Forward or
+Deferred scene can keep its opaque and masked geometry on the GPU when a
+surface changes to Blend. The transparency pass still sorts objects by depth,
+preserves input order at equal depth and tests against the opaque depth image.
+Only blended triangles are expanded for this pass. Their material indices follow
+the pending scene's physical slots, even after a removal changes object order.
+`FrameWork.vertex_write_bytes` includes both persistent mesh writes and this
+temporary stream. The cumulative mesh upload counter covers persistent transfers
+only. A skin pose, an unsupported scene pass or insufficient device bindings
+keeps the existing expanded path for mixed scenes. The device must support the
+selected lighting layout for both resident and indexed draws.
+
 Exports seal both fragment variants. An existing Custom pass declaring only `scene_materials` keeps its atlas binding and all 16 parameter slots on every device. [Device selection](hardware-tiers.md#r22-materials).
 
 Inline HLSL searches for literal #include in assets/gpu of the selected package, then at that package's root. A nested quoted include first searches the containing file's directory; an angle include uses assets/gpu→root. JSON from a separate Full/Team package uses its marker/resource root. Standalone JSON without a marker does not make its directory a new compiler root; source_id is not a path. Export gathers these dependencies recursively. Resolved include contents are read before pipeline selection and included in the fingerprint: changing a header invalidates the compile/pipeline cache even when inline text is unchanged. This was verified by changes in real GPU pixels. A macro in place of an include name is rejected during dependency collection so export cannot lose unknown files.
@@ -268,6 +280,12 @@ The cache uses `v1-<sha256>.spv` names. The v1 key encodes the DXC SPIR-V target
 An older self-contained Player package can continue using its bundled executable and pinned artifacts. A Player built for v1 requires a package exported with v1. Export an older project again from a matching current Editor/Player installation to use it with a new executable. Update Team with a matching Full delivery for the selected Player variant. Mutable authoring caches populate the new entries during ordinary preparation. A sealed package with a missing key reports the required re-export without invoking DXC or reading an authoring cache.
 
 The backend retains pass images and any compatibility vertex buffer between frames with the same configuration/size; explicit CPU rendering also reuses its readback buffer. The GPU material atlas is uploaded when the decoded texture set changes and is reused. Native presentation returns a GPU lease without CPU RGBA pixels. Explicit CPU rendering with `set_detailed_stats(false)` reads only RGBA8 without depth, normals or color-ID reads. Ownership/coverage counts are not measured in this mode; zero does not mean an invisible scene. Submitted counts remain available.
+
+For indexed materials the descriptor cache retains the shared source and GPU image. A new upload borrows RGBA level zero from the source, generates the smaller levels for the selected encoding in temporary storage and stages them in order. The derived levels expire with the upload. A matching precompressed BC chain supplies all levels directly and keeps 16-byte staging alignment.
+
+<a id="repack-live-meshes"></a>
+
+For a retained scene the immutable mesh pool normally appends new geometry. When old ranges prevent the current geometry from fitting in a storage buffer, the renderer tries the live scene once with an empty pool before taking the compatibility path. On a layout change it also repacks if immutable CPU entries occupy at least 1 MiB and more than twice the incoming mesh payload. The estimate includes mesh arrays and entries, counts repeated instances on the incoming side, and excludes allocator slack and GPU memory. This is a reclamation heuristic, not a memory cap. New offsets, rows and posed suffixes take effect together on successful submission. Older submissions retain their own buffers until completion.
 
 Resource identity includes pass and output IDs, not just the pipeline set: removing AO and adding an identical pass with another ID requires a new image set. Otherwise a reused `ao.color` does not match the new `pass_id.color`. The GPU plan is checked separately from the image cache; settings contracts are checked against metadata without rereading shaders. For an unchanged frame, the plan is reused and external includes are checked at 250 ms intervals; explicit preparation always reads current includes.
 
@@ -328,7 +346,7 @@ The Vulkan device layer admits up to two GPU submissions on [tier A with timelin
 
 A valid graph/HLSL candidate may compile and warm caches while a request is pending without selecting the candidate for that request. In-flight commands pin every referenced pipeline/layout and their scene/atlas/extent resources until completion; invalid candidates preserve that request and the accepted wrapper. Submitted and completed GPU-frame counters are distinct.
 
-Cancellation discards publication and retains the job until its GPU completion is observed. A dropped renderer hands over busy slots to a shared deletion queue, which polls each pending slot's timeline or fence off the render thread. Application shutdown drains this queue after renderer owners have stopped. `finish_gpu_retirements` reports consumer retirement and nested producer registered/joined/completed/unconfirmed/failed counts. A timeout (30 s per queued producer), device error, panic or worker start failure reports an error and retains unconfirmed resources and the device pin.
+Cancellation discards publication and retains the job until its GPU completion is observed. A dropped renderer hands over busy slots to a shared deletion queue, which polls each pending slot's timeline or fence off the render thread. Application shutdown drains this queue after renderer owners have stopped. `finish_gpu_retirements` reports registered and joined producer jobs, completed and unconfirmed submissions, and failures in the Vulkan `producer` section. Consumer descriptor lifetime is checked separately by the [native binding check](bench.md#gpu-binding-evidence). A timeout (30 s per queued producer), device error, panic or worker start failure reports an error and retains unconfirmed resources and the device pin.
 
 New async sources require separately bound checks and an independent conclusion in the [async report](archive/gpu-async-20261018.md); passing individual current gates does not establish no regression or final acceptance. The [historical GPU report](archive/gpu-presentation-20261018.md) retains Windows source15/Linux source11 results and earlier failures, including the cold gate open at that time. The [18 October continuation](archive/p0-continuation-20261018.md) separately records the later normal cold PASS 40.906/39.9128549 s, Windows22/16 and WSL Linux23/16 and scoped native/package/lifecycle checks for its own sources. These snapshots do not verify the new async implementation or certify hardware Linux, real device loss or physical scanout.
 
@@ -342,7 +360,12 @@ Requires Vulkan 1.3, dynamicRendering, a graphics+compute queue, host-visible co
 
 Buffer/Image receive an RAII owner immediately after the first Vulkan handle is created. Failure in memory selection/allocation, binding or image view creation releases already created parts. The native regression injects failures at intermediate stages, checks handle/device-memory balance and a subsequent successful GPU frame; it does not require deliberately exhausting video memory.
 
-Viewport images have one layer, samples=1; maximum 4096 on each axis and 4 million pixels. MSAA/resolve is deferred. The window shell owns the swapchain and samples the graph image. Explicit CPU and diagnostic output reads pixels synchronously.
+Viewport images have one layer and one sample. Vulkan accepts nonzero
+dimensions up to 8192 pixels per axis and at most 16,777,216 pixels in total.
+The worker's area check alone cannot establish that the renderer accepts a
+given width or height. MSAA and resolve remain deferred. The window shell
+owns the swapchain and samples the graph image. Explicit CPU and diagnostic
+output reads pixels synchronously.
 
 Clear/copy commands address pass_id.output_name and execute after the producer in submission order. An invalid resource, incompatible copy or write after the first consumer is rejected. A portable Rust enabled override takes priority over params.enabled; disabling is allowed only with a compatible single-image bypass.
 

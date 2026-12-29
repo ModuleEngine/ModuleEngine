@@ -84,6 +84,48 @@ mod contracts {
     }
 
     #[test]
+    fn cue_aliases_share_decoding_but_keep_their_own_settings() {
+        let root = fixtures();
+        let paths = [("legacy".into(), "tone.wav".into())].into();
+        let context = service_context(&root, &paths);
+        let config = parse_config(&json!({
+            "event":"Sound", "cue_field":"cue",
+            "cues":{
+                "a_music":{"path":"asset://legacy", "bus":"music", "looping":true, "fade_in_ms":40},
+                "b_click":"tone.wav"
+            }
+        }))
+        .unwrap();
+        let service =
+            AudioService::<BufferBackend>::new(config, &context, || (), |_| None).unwrap();
+        let music = &service.cues["a_music"].sound;
+        let click = &service.cues["b_click"].sound;
+        assert!(Arc::ptr_eq(&music.frames, &click.frames));
+        assert!(music.settings.loop_region.is_some());
+        assert!(music.settings.fade_in_tween.is_some());
+        assert!(click.settings.loop_region.is_none());
+        assert!(click.settings.fade_in_tween.is_none());
+    }
+
+    #[test]
+    fn decoded_budget_charges_each_resolved_clip_once() {
+        let mut clips = BTreeMap::new();
+        let path = fixtures().join("tone.wav");
+        let mut remaining = decode(&path, MAX_FRAMES).unwrap().frames.len();
+        let first = cue_clip(&mut clips, &mut remaining, path.clone()).unwrap();
+        assert_eq!(remaining, 0);
+        let alias = cue_clip(&mut clips, &mut remaining, path).unwrap();
+        assert!(Arc::ptr_eq(&first.frames, &alias.frames));
+        assert!(
+            cue_clip(&mut clips, &mut remaining, fixtures().join("tone.ogg"))
+                .unwrap_err()
+                .contains("frame budget")
+        );
+        assert_eq!(clips.len(), 1);
+        assert_eq!(remaining, 0);
+    }
+
+    #[test]
     fn binding_decodes_all_formats_and_plays_through_kira() {
         let root = fixtures();
         let paths = [("legacy".into(), "tone.wav".into())].into();
