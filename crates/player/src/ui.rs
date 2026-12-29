@@ -21,6 +21,7 @@ const BENCHMARK_WARMUP: usize = 30;
 const BENCHMARK_FRAMES: usize = 120;
 const FRAME_BUDGET_MS: f64 = 1000. / 60.;
 
+#[cfg(test)]
 #[path = "benchmark_reference.rs"]
 mod benchmark_reference;
 #[path = "benchmark_replay.rs"]
@@ -1550,35 +1551,67 @@ struct NativeFrameSample {
     had_error: bool,
 }
 
+// Keep only the diagnostic labels and identities in the distributed program.
+// The complete documents and the controller text belong to the tests below.
+struct BenchmarkReference {
+    name: &'static str,
+    source: &'static str,
+    game: &'static str,
+}
+
+const BENCHMARK_REFERENCES: [BenchmarkReference; 2] = [
+    BenchmarkReference {
+        name: "Two Arenas planar",
+        source: "c7839b1ecca71f97013725cf78d713957448abf8aac0b5fb2b9fa502f213bf3c",
+        game: "3ad363a9e871d3696a0434525250ebec328761d7b4365b7e30a26c154c68d4a5",
+    },
+    BenchmarkReference {
+        name: "Two Arenas Rapier",
+        source: "b6468cfd7b2d32f2e1d4df870f69f1629e4db054371ec9197bbc0dcde3fb11cf",
+        game: "6bd16a90ca45788c8ff6396915b6402518ebeb9a07c0cdd9208aa61b20b7407b",
+    },
+];
+const BENCHMARK_CONTROLLER: &str =
+    "b8eeb6f76b400a3ec0b68dd910140e9e4ffb13c3616c54647d44fe93a7c1ccd5";
+
+fn benchmark_hash(value: &impl serde::Serialize) -> Result<String, String> {
+    let bytes = serde_json::to_vec(value).map_err(|error| error.to_string())?;
+    Ok(module_engine_project::hash_bytes(&bytes))
+}
+
+fn benchmark_game_hash(game: &module_engine_core::GameProject) -> Result<String, String> {
+    // Sort JSON objects even with preserve_order enabled downstream. Keep array
+    // order, explicit nulls, numeric types and the sign of floating zero.
+    let mut value = serde_json::to_value(game).map_err(|error| error.to_string())?;
+    value.sort_all_objects();
+    benchmark_hash(&value)
+}
+
 /// Compare the accepted authored game with a pinned source reference. External assets,
 /// compiled workers and runtime state are outside this comparison.
 fn project_evidence(
     document: &module_engine_core::GraphDocument,
 ) -> Result<serde_json::Value, String> {
-    const REFERENCES: [&str; 2] = [benchmark_reference::PLANAR, benchmark_reference::RAPIER];
-    let references = REFERENCES
+    let game = document
+        .game
+        .as_ref()
+        .map(benchmark_game_hash)
+        .transpose()?;
+    let matched = BENCHMARK_REFERENCES
         .iter()
-        .map(|text| {
-            serde_json::from_str::<module_engine_core::GraphDocument>(text)
-                .map_err(|error| error.to_string())
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let index = references
-        .iter()
-        .position(|reference| document.game.is_some() && document.game == reference.game)
-        .unwrap_or(0);
-    let reference = &references[index];
+        .find(|r| Some(r.game) == game.as_deref());
+    let reference = matched.unwrap_or(&BENCHMARK_REFERENCES[0]);
+    let game_matches = matched.is_some();
+    let custom_matches = benchmark_hash(&document.custom_sources)? == BENCHMARK_CONTROLLER;
     let accepted = serde_json::to_vec(document).map_err(|error| error.to_string())?;
-    let game_matches = document.game.is_some() && document.game == reference.game;
-    let custom_matches = document.custom_sources == reference.custom_sources;
     Ok(serde_json::json!({
         "project_id":null,
         "project_name":document.name,
         "project_identity_scope":"GraphDocument has no stable project UUID; name is display-only",
         "accepted_document_sha256":module_engine_project::hash_bytes(&accepted),
         "document_hash_scope":"serde JSON of accepted GraphDocument, before simulation",
-        "reference_id":if index == 0 { "Two Arenas planar" } else { "Two Arenas Rapier" },
-        "reference_sha256":module_engine_project::hash_bytes(REFERENCES[index].as_bytes()),
+        "reference_id":reference.name,
+        "reference_sha256":reference.source,
         "authored_game_matches_reference":game_matches && custom_matches,
         "game_matches_reference":game_matches,
         "custom_sources_match_reference":custom_matches,
@@ -1591,44 +1624,54 @@ fn project_evidence(
 mod project_evidence_tests {
     use super::*;
 
-    // Keep the comparison independent of JSON object order and the sign of floating
-    // zero, as in GameProject equality. Do not conflate integral and floating values.
-    fn benchmark_game_hash(game: &module_engine_core::GameProject) -> Result<String, String> {
-        use serde_json::Value;
-        fn normalize_zero(value: &mut Value) {
-            match value {
-                Value::Array(values) => values.iter_mut().for_each(normalize_zero),
-                Value::Object(fields) => fields.values_mut().for_each(normalize_zero),
-                Value::Number(n) if n.is_f64() && n.as_f64() == Some(0.0) => {
-                    *value = Value::from(0.0)
-                }
-                _ => {}
-            }
+    #[test]
+    fn published_identities_match_both_complete_references() {
+        for (text, pin) in [benchmark_reference::PLANAR, benchmark_reference::RAPIER]
+            .into_iter()
+            .zip(&BENCHMARK_REFERENCES)
+        {
+            let doc: module_engine_core::GraphDocument = serde_json::from_str(text).unwrap();
+            assert_eq!(
+                module_engine_project::hash_bytes(text.as_bytes()),
+                pin.source
+            );
+            assert_eq!(
+                benchmark_game_hash(doc.game.as_ref().unwrap()).unwrap(),
+                pin.game
+            );
+            assert_eq!(
+                benchmark_hash(&doc.custom_sources).unwrap(),
+                BENCHMARK_CONTROLLER
+            );
+            let evidence = project_evidence(&doc).unwrap();
+            assert_eq!(evidence["reference_id"], pin.name);
+            assert_eq!(evidence["reference_sha256"], pin.source);
+            assert_eq!(evidence["authored_game_matches_reference"], true);
         }
-        let mut value = serde_json::to_value(game).map_err(|error| error.to_string())?;
-        value.sort_all_objects();
-        normalize_zero(&mut value);
-        benchmark_hash(&value)
-    }
-
-    fn benchmark_hash(value: &impl serde::Serialize) -> Result<String, String> {
-        let bytes = serde_json::to_vec(value).map_err(|error| error.to_string())?;
-        Ok(module_engine_project::hash_bytes(&bytes))
     }
 
     #[test]
-    fn stock_game_fingerprints_are_distinct_with_a_shared_controller() {
-        let identities = [benchmark_reference::PLANAR, benchmark_reference::RAPIER].map(|text| {
-            let doc: module_engine_core::GraphDocument = serde_json::from_str(text).unwrap();
-            let game = benchmark_game_hash(doc.game.as_ref().unwrap()).unwrap();
-            let custom = benchmark_hash(&doc.custom_sources).unwrap();
-            let source = module_engine_project::hash_bytes(text.as_bytes());
-            println!("Authored hashes: {game} {custom} {source}");
-            (game, custom, source)
-        });
-        assert_ne!(identities[0].0, identities[1].0);
-        assert_eq!(identities[0].1, identities[1].1);
-        assert_ne!(identities[0].2, identities[1].2);
+    fn signed_zero_and_missing_game_are_not_the_planar_workload() {
+        let mut doc: module_engine_core::GraphDocument =
+            serde_json::from_str(benchmark_reference::PLANAR).unwrap();
+        let stock = doc.game.clone();
+        let scene = doc.game.as_mut().unwrap().scenes.get_mut("arena").unwrap();
+        let coordinate = scene
+            .objects
+            .iter_mut()
+            .flat_map(|o| o.object.transform.translation.iter_mut())
+            .find(|x| x.to_bits() == 0.0f32.to_bits())
+            .unwrap();
+        *coordinate = -0.0;
+        assert_ne!(doc.game, stock);
+        for game in [doc.game.take(), None] {
+            doc.game = game;
+            let evidence = project_evidence(&doc).unwrap();
+            assert_eq!(evidence["reference_id"], "Two Arenas planar");
+            assert_eq!(evidence["game_matches_reference"], false);
+            assert_eq!(evidence["custom_sources_match_reference"], true);
+            assert_eq!(evidence["authored_game_matches_reference"], false);
+        }
     }
 
     #[test]

@@ -10,6 +10,10 @@ The [product roadmap](product-roadmap.md#map) owns current priorities, status an
 
 The Release Player provides an uncapped preset benchmark with Immediate window presentation and real-time fixed-step simulation. See the [Player command and measurement boundaries](../crates/player/README.md).
 
+The [Player benchmark](player.md) uses fingerprints of its authored reference
+workloads. The full Two Arenas documents and their controller source are now
+test fixtures. This change does not strip content supplied by a project.
+
 Player can opt into [background progress saves](player.md#async-saves). The default remains synchronous. The game prepares the snapshot and the slot owner publishes it in order. Only a confirmed current revision counts as saved. A receipt can be released only after the slot owner has processed its outcome. This pilot leaves project files and Player preferences unchanged. A terminated background writer reports an unknown publication outcome and requires reopening the game before further saves.
 
 For opt-in background saves, Play can prepare an idle thread before the first request. Publication still requires an admitted operation. Once the owner collects all accepted receipts, it can poll an idle slot without acquiring the writer mailbox. On a restart, the [Vulkan renderer](gpu-hlsl.md) defers a draw that would create a second cold set of resources while a cancelled frame of the same size is still in flight. The renderer polls completion without waiting.

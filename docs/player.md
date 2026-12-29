@@ -364,11 +364,15 @@ The window requests a client area of 1920×1080 physical pixels accounting for D
 In Player, focus on Restart or the game viewport does not disable WASD. In the editor, input remains available after clicking the game viewport, and text-editor focus does not move the character. Left mouse button counts as an attack on press, not release.
 
 Native Player report schema 5 records the accepted document name and SHA-256 of
-its serialized `GraphDocument` before simulation in `project_evidence`. The
-embedded `benchmark_reference.rs` PLANAR and RAPIER constants are
-the pinned planar and Rapier Two Arenas references. The accepted document's
-complete authored `GameProject` and Custom source text are each compared with
-the selected reference.
+its serialized `GraphDocument` before simulation in `project_evidence`.
+Player carries the labels and SHA-256 fingerprints for the planar and Rapier
+Two Arenas workloads. Only the tests compile the two complete documents from
+`benchmark_reference.rs`. They check the original source hashes against the
+report and verify both fingerprints using the stock builders. The game hash
+covers the full typed `GameProject` serialized as a JSON value with sorted
+object keys. Array order, explicit nulls and signed floating zero matter.
+The ordered map of Custom source texts is checked separately. A missing or
+unrecognized game retains the planar label and fails the game comparison.
 The reference hash and comparison scope are explicit. External assets, compiled
 workers, engine graph settings and runtime mutations are outside that comparison,
 so `shipping_game_unmodified` remains null. `measurement_valid` describes usable
