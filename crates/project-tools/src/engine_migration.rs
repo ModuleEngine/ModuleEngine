@@ -720,6 +720,13 @@ fn archive_tagged(
     archive_fields(body, &fields, &pointer(path, tag), archive)
 }
 
+/// Parse an authored JSON draft with the same key uniqueness rules as a
+/// project or scene on disk. This only checks the wire representation.
+/// The caller still owns typed decoding and composition validation.
+pub fn parse_authored_json(text: &str) -> Result<Value, String> {
+    parse_source(text.as_bytes())
+}
+
 /// Reject duplicate keys rather than silently choosing one meaning. A BOM is
 /// accepted for inspection; it remains part of the report's original-byte hash.
 pub(crate) fn parse_source(raw: &[u8]) -> Result<Value, String> {

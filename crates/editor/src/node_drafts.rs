@@ -50,7 +50,10 @@ impl NodeDrafts {
             draft.text = serde_json::to_string_pretty(current).unwrap_or_default();
         } else if draft.pending
             && draft.module == module
-            && serde_json::from_str::<Value>(&draft.text).ok().as_ref() == Some(current)
+            && module_engine_project::parse_authored_json(&draft.text)
+                .ok()
+                .as_ref()
+                == Some(current)
         {
             draft.base = current.clone();
             draft.pending = false;
@@ -70,7 +73,10 @@ impl NodeDrafts {
     pub fn update(&mut self, key: Vec<String>, module: &str, current: &Value, text: String) {
         self.view(&key, module, current);
         let draft = self.entries.get_mut(&key).unwrap();
-        draft.pending = serde_json::from_str::<Value>(&text).ok().as_ref() != Some(&draft.base);
+        draft.pending = module_engine_project::parse_authored_json(&text)
+            .ok()
+            .as_ref()
+            != Some(&draft.base);
         draft.text = text;
     }
     pub fn candidate(
@@ -89,7 +95,7 @@ impl NodeDrafts {
         if !pending {
             return Ok(None);
         }
-        serde_json::from_str(&text)
+        module_engine_project::parse_authored_json(&text)
             .map(Some)
             .map_err(|error| format!("Invalid parameter JSON: {error}"))
     }

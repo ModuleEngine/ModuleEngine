@@ -810,23 +810,29 @@ impl Editor {
         }
     }
 
-    fn restore_document(&mut self, document: GraphDocument) {
-        self.overview.invalidate(self.last_tick);
-        self.cancel_active_scene_gestures();
+    fn validate_document_restore(&self, document: &GraphDocument) -> Result<(), String> {
         if self.json_dirty || self.game_workbench.has_graph_draft() {
-            self.status =
+            return Err(
                 "Apply or discard the JSON and Gameplay Systems drafts before restoring a version"
-                    .into();
-            return;
+                    .into(),
+            );
         }
-        if let Err(error) = self.validate_candidate(&document, self.can_author_engine()) {
+        self.validate_candidate(document, self.can_author_engine())?;
+        self.validate_asset_restore(document)
+    }
+
+    fn restore_document(&mut self, document: GraphDocument) {
+        self.cancel_active_scene_gestures();
+        if let Err(error) = self.validate_document_restore(&document) {
             self.status = error;
             return;
         }
-        if let Err(error) = self.validate_asset_restore(&document) {
-            self.status = error;
-            return;
-        }
+        self.apply_restored_document(document);
+    }
+
+    // All fallible admission checks precede a history cursor change.
+    fn apply_restored_document(&mut self, document: GraphDocument) {
+        self.overview.invalidate(self.last_tick);
         self.game_workbench.stop();
         self.game_workbench.invalidate_preview_assets();
         if document.asset_manifest != self.document.asset_manifest {
@@ -896,13 +902,13 @@ impl Editor {
             .cursor()
             .checked_sub(1)
             .and_then(|cursor| self.history.entries().get(cursor))
-            && let Err(error) = self.validate_asset_restore(&entry.document)
+            && let Err(error) = self.validate_document_restore(&entry.document)
         {
             self.status = error;
             return;
         }
         if let Some(document) = self.history.undo() {
-            self.restore_document(document);
+            self.apply_restored_document(document);
             self.status = "Change undone".into();
         }
     }
@@ -925,13 +931,13 @@ impl Editor {
             return;
         }
         if let Some(entry) = self.history.entries().get(self.history.cursor() + 1)
-            && let Err(error) = self.validate_asset_restore(&entry.document)
+            && let Err(error) = self.validate_document_restore(&entry.document)
         {
             self.status = error;
             return;
         }
         if let Some(document) = self.history.redo() {
-            self.restore_document(document);
+            self.apply_restored_document(document);
             self.status = "Change redone".into();
         }
     }
@@ -1363,6 +1369,11 @@ impl Editor {
             .unwrap_or_default();
     }
 
+    fn parse_document_draft(&self) -> Result<GraphDocument, String> {
+        let value = module_engine_project::parse_authored_json(&self.json_draft)?;
+        serde_json::from_value(value).map_err(|error| error.to_string())
+    }
+
     fn apply_json(&mut self) -> bool {
         self.refresh_json_draft();
         if let Err(error) = self.require_resolved_module_tools("applying JSON") {
@@ -1373,7 +1384,7 @@ impl Editor {
             self.status = "Apply or discard the Gameplay Systems draft before applying JSON".into();
             return false;
         }
-        match serde_json::from_str::<GraphDocument>(&self.json_draft) {
+        match self.parse_document_draft() {
             Ok(document) => {
                 if let Err(error) = self.validate_file_bindings(&document) {
                     self.status = error;
@@ -2868,7 +2879,7 @@ impl Editor {
                             .desired_rows(4),
                     );
                     if ui.button("Apply with this state").clicked() {
-                        match serde_json::from_str(&self.state_migration) {
+                        match module_engine_project::parse_authored_json(&self.state_migration) {
                             Ok(state) => match self
                                 .scripts
                                 .apply_rejected_with_migration(&self.current_source, state)
@@ -2879,7 +2890,7 @@ impl Editor {
                                 }
                                 Err(e) => self.status = e,
                             },
-                            Err(e) => self.status = e.to_string(),
+                            Err(e) => self.status = e,
                         }
                     }
                 });
@@ -6638,21 +6649,26 @@ mod tests {
     fn ambiguous_draft_file_cannot_apply_or_stage_a_save() {
         let (_sources, mut editor) = isolated_editor(demo_document(WorldKind::Objects));
         let before = editor.document.clone();
-        let mut value = serde_json::to_value(&before).unwrap();
-        value["root"]["nodes"][0]["params"] = serde_json::json!({"opaque":{"k":42}});
-        let draft = serde_json::to_string(&value).unwrap().replacen(
-            r#""opaque":{"k":42}"#,
-            r#""opaque":{"k":null,"\u006b":42}"#,
+        let mut allowed = before.clone();
+        allowed.asset_manifest =
+            serde_json::to_value(module_engine_project::AssetManifest::default()).unwrap();
+        let draft = serde_json::to_string(&allowed).unwrap().replacen(
+            r#""assets":{}"#,
+            r#""assets":null,"\u0061ssets":{}"#,
             1,
         );
-        assert!(draft.contains(r#""k":null"#));
+        assert!(draft.contains(r#""assets":null"#));
+        // The previous permissive decoder silently chose the second map.
+        let collapsed: GraphDocument = serde_json::from_str(&draft).unwrap();
+        assert_eq!(collapsed, allowed);
+        editor.validate_file_bindings(&collapsed).unwrap();
         editor.json_draft = draft.clone();
         editor.json_dirty = true;
         let status = editor.file_operation_candidate().unwrap_err();
-        assert!(status.contains("Duplicate JSON key 'k'"), "{status}");
+        assert!(status.contains("Duplicate JSON key 'assets'"), "{status}");
         assert!(!editor.apply_json());
         assert!(
-            editor.status.contains("Duplicate JSON key 'k'"),
+            editor.status.contains("Duplicate JSON key 'assets'"),
             "{}",
             editor.status
         );
