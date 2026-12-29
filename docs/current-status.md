@@ -44,6 +44,11 @@ New templates include the tools for project creation, explicit updates and
 builds with SDK verification. These commands work without the engine checkout.
 Existing projects keep their original command line.
 
+The template registers its own `sample.counter.motion` component and typed
+read projection. The packer exports the schema and its exact pin. One
+data-only amplitude edit changes the position in the same game executable.
+The stock Inspector does not import the external schema yet.
+
 A game can pass its own controls and HUD to `run_host_with_ui` for the active
 runtime owner. The external counter demonstrates this binding without a stock
 registration. Its egui test covers input, state, HUD text and restart without

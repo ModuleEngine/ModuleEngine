@@ -41,6 +41,14 @@ Build this template with a fixed SDK containing `LICENSE-MIT`, `LICENSE-APACHE`
 and `THIRD-PARTY-LICENSES.txt`. The packer includes those same files and
 `README.txt` in the sealed content. Keep all seven content files together.
 
+The game owns the component `sample.counter.motion`. Run
+`sample-counter-pack --motion-schema` to print its schema and exact pin.
+To halve the object's travel, copy the game into a fresh folder and run
+`sample-counter-pack --seal <new folder>/content --amplitude 0.5`.
+At tick 120 the first version reports x near 0.4546 instead of 0.9093.
+The allowed range is 0 through 2. The default is 1. Choose one option per seal.
+Keep earlier content with the executable that accepts its schema.
+
 To vary data without recompiling, copy the same game executable to another
 new folder. Use the original `sample-counter-pack --seal <other folder>/content
 --red 17`. Its final-world report must show red 17 with an unchanged game

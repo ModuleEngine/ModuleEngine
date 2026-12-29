@@ -86,6 +86,15 @@ write access. It registers through `composition_with`; no stock native-feature
 entry or Core special case names this game. The system moves its object and
 publishes its portable tick count. Source changes belong in the external project.
 
+The game registers `sample.counter.motion` with one numeric field,
+`amplitude`. The system declares that component as a read and uses the
+registered `Motion` projection to set the object's horizontal position.
+The game owns the type. The portable component retains its JSON, including
+unknown keys. `sample-counter-pack --motion-schema` prints the installed
+`ComponentSchema` and `SchemaPin` as JSON. The pin covers the owner, version
+and contract hash. Reading that output requires no runtime connection.
+The stock Inspector cannot import these external descriptions yet.
+
 The Player APIs `validate_package_with_composition` and
 `build_package_host_with_composition` use the same supplied catalog for strict
 package checking and `GameHost` execution. Existing stock APIs retain the stock
@@ -119,6 +128,16 @@ the original build. This changes the object's red channel from 220 to 17.
 Check the final world in the 120-tick report and compare the game executable
 hashes. They must remain identical. The earlier content stays intact. Check
 the visible result separately in a window.
+
+To change the rule's input independently, copy the same game again and run
+`./sample-counter-pack.exe --seal E:/my-motion-variant/content --amplitude 0.5`.
+Choose either this option or `--red` per seal. The default amplitude is 1.
+A finite number from 0 through 2 is valid. At tick 120 the original rule
+puts the object near x = 0.9093. The edit halves x while keeping the counter
+at 120. Both packages use the same component pin. Invalid values leave the
+new destination absent. Keep older deliveries together with their matching
+executables. Updating data built before the component existed requires a
+new seal from the matching developer tool.
 
 The default command runs 120 real `GameHost` ticks, checks the game-owned state
 and retains authored project bytes. `--window` runs the same system through
@@ -158,10 +177,10 @@ is limited to the operation's own temporary directory. If cleanup fails, the
 error names the directory to inspect. A retry is allowed while the destination
 remains absent. Atomic publication alone does not guarantee power-loss durability.
 
-The example pins the profile, modules, SDK and state schemas. Ordinary validation
-and launch preserve those pins and require matching file hashes after relocation.
-The six Rust tests include a failed
-partial write followed by a successful retry and two interleaved publications.
+The example pins the profile, modules, SDK, component and state schemas.
+Validation and launch preserve the pins and require matching hashes after
+relocation. The seven Rust tests cover motion edits, rejected field values,
+a failed partial write with a successful retry and two competing publications.
 On Unix the latter also checks dangling symlinks created before and during export.
 
 The stock package loader installs a precompiled-only Rust provider. The Editor
@@ -171,13 +190,14 @@ in their manifests. A source SDK is a development input.
 
 ## Verification and limits
 
-The external SDK check retains the build tools separately. Each of the four
+The external SDK check retains the build tools separately. Each of the five
 deliveries must contain exactly one game executable, three JSON files,
 `README.txt`, `LICENSE-MIT`, `LICENSE-APACHE` and `THIRD-PARTY-LICENSES.txt`.
 The packer embeds the three notices at build time. The verification step
 checks the sealed file hashes, the README references and the exact bytes
 against each fixed SDK. Pair new templates with an SDK that contains all three.
-The game must reject both producer commands without creating a destination
+In the four original deliveries the game must reject both tested forms of
+`--seal` without creating a destination
 or modifying its files. The check verifies that known packaging markers are
 present in the developer binary and absent in the game. It runs the original
 A delivery again after the update to confirm exact rollback of the replay.
@@ -214,6 +234,11 @@ paths, Full/Team boundaries, independent pins, explicit upgrades and separation
 of the JSON result on stdout from native diagnostics on stderr. The final
 summary and `inventories.json` contain SHA-256 inventories of every file in A,
 B, the changed-data variant `A-data` and the updated game `A-updated`.
+The summary also records the separate headless `A-motion` inventory under
+`motion.files`. It compares the schema pin and executable, checks the edit's
+effect and verifies the delivery after updating A. Both initial consumers
+must reject an incompatible component version and an out-of-range field
+even after package and lock hashes are refreshed.
 
 For native debugging, use the external project's ordinary dev build with its
 locked dependencies. On Windows retain the MSVC executable and matching PDB and
