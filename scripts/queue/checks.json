@@ -535,6 +535,13 @@
       ]
     ]
   },
+  "external-inspector-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 14400,
+    "artifacts": ["external-sdk/summary.json", "external-sdk/inventories.json", "external-sdk/inspector.json"],
+    "steps": [["python", "-B", "scripts/queue/external_sdk.py", "{artifacts}/external-sdk", "--with-inspector"]]
+  },
   "external-sdk-contracts": {
     "group": "gpu",
     "render": "offscreen",

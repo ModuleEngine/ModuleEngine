@@ -1,7 +1,7 @@
 //! Offline authoring and publication. Do not ship this binary with the game.
 use module_engine_core::*;
 use module_engine_player::package::{self, PlayerManifest};
-use module_engine_project::{EngineBlueprint, EngineProfile, hash_file};
+use module_engine_project::{ComponentSheet, EngineBlueprint, EngineProfile, hash_file};
 use sample_counter_game::{SDK_PIN, composition, counter};
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, path::Path};
@@ -33,6 +33,28 @@ fn run() -> Result<(), String> {
         );
         return Ok(());
     }
+    if let [mode, file] = args.as_slice()
+        && mode == "--export-motion"
+    {
+        let installed = composition(Path::new("."))?;
+        let schema = motion_schema(&installed)?;
+        return ComponentSheet::capture(schema, &schema.defaults, &motion_target())?
+            .write_new(Path::new(file));
+    }
+    if let [mode, path, option, file] = args.as_slice()
+        && mode == "--seal"
+        && option == "--proposal"
+    {
+        if path.trim().is_empty() {
+            return Err("Empty content directory".into());
+        }
+        let proposal = ComponentSheet::open(Path::new(file))?;
+        return seal_staged(Path::new(path), |stage| {
+            write_with_motion(stage, 220, |schema| {
+                proposal.apply_to(schema, &schema.defaults, &motion_target())
+            })
+        });
+    }
     let (path, red, amplitude) = match args.as_slice() {
         [mode, path] if mode == "--seal" => (path, 220, None),
         [mode, path, option, value] if mode == "--seal" && option == "--red" => (
@@ -52,7 +74,7 @@ fn run() -> Result<(), String> {
         }
         _ => {
             return Err(
-                "Usage: sample-counter-pack --motion-schema | --seal <new content directory> [--red <0..255> | --amplitude <0..2>]".into(),
+                "Usage: sample-counter-pack --motion-schema | --export-motion <new.json> | --seal <new content directory> [--red <0..255> | --amplitude <0..2> | --proposal <edit.json>]".into(),
             );
         }
     };
@@ -60,6 +82,12 @@ fn run() -> Result<(), String> {
         return Err("Empty content directory".into());
     }
     seal(Path::new(path), red, amplitude)
+}
+
+// A different consumer, SDK release, game version or authoring target
+// must not accept this proposal, even if the field's spelling still matches.
+fn motion_target() -> (&'static str, &'static str, &'static str, u64) {
+    (SDK_PIN, counter::VERSION, "empty", 1)
 }
 
 fn motion_schema(installed: &CompositionContext) -> Result<&ComponentSchema, String> {
@@ -123,6 +151,20 @@ fn seal_staged(
 }
 
 fn write_seal(root: &Path, red: u8, amplitude: Option<f64>) -> Result<(), String> {
+    write_with_motion(root, red, |schema| {
+        let mut motion = schema.defaults.clone();
+        if let Some(value) = amplitude {
+            set_component_field(&mut motion, "amplitude", Value::from(value))?;
+        }
+        Ok(motion)
+    })
+}
+
+fn write_with_motion(
+    root: &Path,
+    red: u8,
+    author: impl FnOnce(&ComponentSchema) -> Result<Value, String>,
+) -> Result<(), String> {
     let installed = composition(root)?;
     let mut doc = demo_document(WorldKind::Ecs);
     doc.name = "ModuleEngine / External Counter".into();
@@ -142,11 +184,7 @@ fn write_seal(root: &Path, red: u8, amplitude: Option<f64>) -> Result<(), String
         color: [red, 90, 40, 255],
     });
     let schema = motion_schema(&installed)?;
-    let mut motion = schema.defaults.clone();
-    if let Some(value) = amplitude {
-        set_component_field(&mut motion, "amplitude", Value::from(value))?;
-    }
-    object.components.insert(schema.id.clone(), motion);
+    object.components.insert(schema.id.clone(), author(schema)?);
     game.scenes
         .get_mut("empty")
         .ok_or("No empty scene")?
