@@ -4,7 +4,7 @@ pub use crate::presentations::{
     InputCollection, collect_input_for, collect_input_with_status_for, draw_hud_for,
     preview_aim_for, read_input_for,
 };
-use crate::presentations::{capture_input_for, has_input_for};
+use crate::presentations::{UiContribution, WindowUi};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Vec2};
 use module_engine_core::GameInput;
 use module_engine_host::GameHost;
@@ -483,7 +483,18 @@ fn prepare_on_host_thread<T: Send>(
     })
 }
 
-pub fn run_host(mut host: GameHost) -> Result<(), String> {
+pub fn run_host(host: GameHost) -> Result<(), String> {
+    run_window(host, WindowUi::default())
+}
+
+/// Run a native game with its own controls and HUD. Bind before preparing
+/// the window or advancing a capture tick so an invalid owner has no effects.
+pub fn run_host_with_ui(host: GameHost, source: UiContribution) -> Result<(), String> {
+    let bindings = WindowUi::bind(&host, source)?;
+    run_window(host, bindings)
+}
+
+fn run_window(mut host: GameHost, bindings: WindowUi) -> Result<(), String> {
     let title = host.accepted_document().name.clone();
     let viewport = egui::ViewportBuilder::default()
         .with_title(title)
@@ -495,7 +506,7 @@ pub fn run_host(mut host: GameHost) -> Result<(), String> {
     if std::env::var_os("EFRAME_SCREENSHOT_TO").is_some() {
         let mut input = GameInput::default();
         if std::env::var_os("MODULE_ENGINE_CAPTURE_ATTACK").is_some() {
-            input = capture_input_for(host.presentation_id(), host.session.state());
+            input = bindings.capture_input(host.presentation_id(), host.session.state());
         }
         host.step(1. / 60., &input)?;
         if !input.actions.is_empty() {
@@ -514,6 +525,7 @@ pub fn run_host(mut host: GameHost) -> Result<(), String> {
             window_graphics(window, &bridge);
             let bridge = Arc::new(GpuPresentationBridge::window(bridge));
             let mut player = Player::new_with_target(host, ctx, None, Some(bridge.target()));
+            player.bindings = bindings;
             player.gpu_bridge = Some(bridge);
             player.request_viewport(window.inner_size().into());
             if std::env::var_os("EFRAME_SCREENSHOT_TO").is_some() {
@@ -698,6 +710,7 @@ pub fn run_benchmark_with_pacing(
 
 struct Player {
     previous_ui_seconds: Option<f32>,
+    bindings: WindowUi,
     worker: GameWorker,
     snapshot: Option<Arc<GameSnapshot>>,
     texture: Option<egui::TextureHandle>,
@@ -772,6 +785,7 @@ impl Player {
         let waiting_for_stand = benchmark.as_ref().is_some_and(|b| b.stand.is_some());
         Self {
             previous_ui_seconds: None,
+            bindings: WindowUi::default(),
             worker: GameWorker::spawn_with_input_replay(
                 host,
                 target,
@@ -1114,7 +1128,7 @@ impl Player {
                     .and_then(|snapshot| snapshot.presentation_ids.first())
                     .map(String::as_str);
                 let mut input = GameInput::default();
-                if !crate::presentations::source_owns_window_controls(presentation)
+                if !self.bindings.owns_window_controls(presentation)
                     && !egui::Popup::is_any_open(ui.ctx())
                     && ui.input(|i| i.focused && i.key_pressed(egui::Key::Escape))
                 {
@@ -1169,7 +1183,7 @@ impl Player {
                                 // diagnostics and recovery. Historical Activity
                                 // failures must not survive a successful reset
                                 // as an unrecoverable overlay on that game.
-                                if crate::presentations::source_owns_window_controls(presentation) {
+                                if self.bindings.owns_window_controls(presentation) {
                                     return None;
                                 }
                                 snapshot
@@ -1268,7 +1282,7 @@ impl Player {
                                     && snapshot.render_error.is_none(),
                                 focused: ui.input(|i| i.focused),
                                 window_visible: ui.input(|i| i.viewport().visible()),
-                                user_input: has_input_for(presentation, &input),
+                                user_input: self.bindings.has_input(presentation, &input),
                                 had_error: self.error.is_some(),
                             });
                         }
@@ -1324,7 +1338,7 @@ impl Player {
                         // a valid menu must still let the player restore a choice.
                         snapshot.script_ui_error.as_deref(),
                     );
-                    let aim = preview_aim_for(
+                    let aim = self.bindings.preview_aim(
                         presentation,
                         &snapshot.state,
                         &self.aim_input,
@@ -1343,7 +1357,7 @@ impl Player {
                             .cloned()
                             .collect(),
                     };
-                    let collected = collect_input_with_status_for(
+                    let collected = self.bindings.collect_input_with_status(
                         ui,
                         &response,
                         InputCollection {
@@ -1392,7 +1406,7 @@ impl Player {
                     self.dispatch(input.clone());
                     if let Some(sample) = &mut sample {
                         sample.dispatch_ms = started.elapsed().as_secs_f64() * 1000.;
-                        sample.user_input = has_input_for(presentation, &input);
+                        sample.user_input = self.bindings.has_input(presentation, &input);
                     }
                 }
                 if let Some(error) = &self.error {
