@@ -21,7 +21,7 @@ This workspace has its own Cargo.lock. Use the same engine revision and target a
 the [G1 export](../../docs/player.md#export). Both Release builds use
 `opt-level=2`, default codegen units and no incremental compilation.
 
-Place an intact exported G1 package in `content/` next to `NativeGarden.exe`
+For development, put an intact exported G1 package in `content/` next to `NativeGarden.exe`
 (`NativeGarden` on Linux), or pass its absolute path via `--content-root`.
 The manifest covers the exported Player executable. Keep it alongside the
 project, assets, sealed shaders and license files. An editable project cannot
@@ -32,6 +32,31 @@ SDK pins, platform when recorded, file hashes and the exact native feature set
 Once the content is available, you can rebuild the Rust application and its
 linked game code and run them without Editor or its tools. Content changes
 require a fresh valid export.
+
+## Ship one executable
+
+Start with a trusted checkout, the matching First Seed export and the dependencies
+for the locked offline build. From the checkout, choose a new ZIP in an existing
+directory outside the export. The destination filesystem must support hard links.
+
+```sh
+python -I -B examples/native-game/package.py outputs/first-seed outputs/NativeGarden.zip
+python -I -B scripts/check_game_delivery.py native-garden outputs/NativeGarden.zip
+```
+
+The [packager](package.py) checks the source delivery, builds Native Garden in
+Release and checks the new content with that game. It never runs the input
+Player. It preserves the original export and creates a separate ZIP with the
+game, prepared data, licences and launch instructions. Its `player.json` covers
+the game executable itself. A missing or modified file fails validation.
+Publishing never replaces an existing ZIP. Keep the previous ZIP and a separate
+copy of its confirmed profile for rollback. A checksum identifies bytes and
+does not establish who supplied them.
+
+Extract into an empty folder. On Linux preserve the execute bit on `NativeGarden`.
+The game reads the adjacent `player.json` when the development `content/`
+directory is absent. An explicit `--content-root` still takes precedence.
+Only the reference First Seed layout is supported by this packaging command.
 
 ## Run
 
@@ -59,7 +84,7 @@ See [Tools → Native Game…](../../docs/player.md#native-attachment) for selec
 
 ### Running from the command line
 
-From the executable directory with a sibling `content/` folder, choose fresh
+From the executable directory in either layout, choose fresh
 profile and report paths outside the package. For example, in PowerShell
 
 ```powershell

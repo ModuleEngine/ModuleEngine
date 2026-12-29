@@ -11,6 +11,10 @@ import zipfile
 spec = importlib.util.spec_from_file_location("game_delivery", Path(__file__).with_name("check_game_delivery.py"))
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
+native_spec = importlib.util.spec_from_file_location(
+    "native_pack", Path(__file__).resolve().parents[1] / "examples/native-game/package.py")
+native = importlib.util.module_from_spec(native_spec)
+native_spec.loader.exec_module(native)
 
 
 def encode(obj):
@@ -119,6 +123,41 @@ class DeliveryTests(unittest.TestCase):
         seal(files, "", ["audio", "g1", "persistence", "ui", "vulkan"])
         with self.assertRaisesRegex(ValueError, "First Seed asset"):
             gate.check(self.zip(files), "first-seed")
+
+    def test_native_garden_reseals_one_executable_and_leaves_the_input_untouched(self):
+        original = garden()
+        before = original.copy()
+        files = native.compose(original, "NativeGarden.exe", b"new game")
+        self.assertEqual(original, before)
+        self.assertEqual(set(files) - set(original), {"NativeGarden.exe"})
+        self.assertEqual(set(original) - set(files), {"Player.exe"})
+        for key in set(files) & set(original) - {"README.txt", "player.json"}:
+            self.assertEqual(files[key], original[key])
+        archive = self.root / "result.zip"
+        receipt = native.publish(files, "NativeGarden.exe", archive)
+        self.assertEqual(receipt["archive_sha256"], gate.digest(archive.read_bytes()))
+        self.assertEqual(gate.read_files(archive), files)
+        self.assertEqual(gate.check(archive, "native-garden")[0]["executable_sha256"], gate.digest(b"new game"))
+        with zipfile.ZipFile(archive) as z:
+            self.assertEqual((z.getinfo("NativeGarden.exe").external_attr >> 16) & 0o777, 0o755)
+        with self.assertRaises(FileExistsError):
+            native.publish(files, "NativeGarden.exe", archive)
+        self.assertEqual(receipt["archive_sha256"], gate.digest(archive.read_bytes()))
+
+    def test_native_garden_rejects_relabeling_corruption_and_second_executable(self):
+        source = garden()
+        for app, content in (("NativeGarden", b"wrong target"), ("NativeGarden.exe", source["Player.exe"])):
+            with self.assertRaises(ValueError):
+                native.compose(source, app, content)
+        with self.assertRaisesRegex(ValueError, "hash mismatch"):
+            native.compose({**source, "Player.exe": b"changed"}, "NativeGarden.exe", b"new game")
+        files = native.compose(source, "NativeGarden.exe", b"new game")
+        with self.assertRaisesRegex(ValueError, "hash mismatch"):
+            gate.check_one("native-garden", {**files, "NativeGarden.exe": b"different"})
+        files["Player.exe"] = source["Player.exe"]
+        seal(files, "", ["audio", "g1", "persistence", "ui", "vulkan"])
+        with self.assertRaisesRegex(ValueError, "Unexpected package contents"):
+            gate.check_one("native-garden", files)
 
     def test_no_extraction_links_or_aliases(self):
         files = counter()

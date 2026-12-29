@@ -55,3 +55,7 @@ module-engine-two-arenas = { path = "../example-two-arenas" }
 [[example]]
 name = "gpu_presentation_check"
 required-features = ["ui", "vulkan"]
+
+[[example]]
+name = "garden_frame"
+required-features = ["audio", "g1", "persistence", "ui", "vulkan"]

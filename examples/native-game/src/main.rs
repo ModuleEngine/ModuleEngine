@@ -11,6 +11,7 @@ enum Mode {
 }
 struct Options {
     content: PathBuf,
+    explicit_content: bool,
     state: Option<PathBuf>,
     mode: Mode,
     allow_editor: bool,
@@ -23,19 +24,19 @@ fn options(
     let mut args = args.into_iter();
     let mut result = Options {
         content: default_content,
+        explicit_content: false,
         state: None,
         mode: Mode::Play,
         allow_editor: false,
         async_saves: false,
     };
-    let mut content = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--allow-editor" if !result.allow_editor => result.allow_editor = true,
             "--async-saves" if !result.async_saves => result.async_saves = true,
-            "--content-root" if !content => {
+            "--content-root" if !result.explicit_content => {
                 result.content = PathBuf::from(args.next().ok_or("Missing content root")?);
-                content = true;
+                result.explicit_content = true;
             }
             "--state-root" if result.state.is_none() => {
                 result.state = Some(PathBuf::from(args.next().ok_or("Missing state root")?))
@@ -71,12 +72,14 @@ fn options(
 }
 fn run() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let options = options(
-        std::env::args().skip(1),
-        exe.parent()
-            .ok_or("No executable directory")?
-            .join("content"),
-    )?;
+    let root = exe.parent().ok_or("No executable directory")?;
+    // Keep the development layout. A packaged game has a single executable
+    // covered by player.json in the same folder as its content.
+    let content = root.join("content");
+    let adjacent = root.join("player.json");
+    let flat = !content.exists() && adjacent.is_file();
+    let default = if flat { root.to_path_buf() } else { content };
+    let options = options(std::env::args().skip(1), default)?;
     if options.mode == Mode::Help {
         println!(
             "Native Garden: linked native Crate Garden game\n  NativeGarden --state-root <absolute private profile> [--content-root <absolute sealed G1 package>] [--allow-editor] [--async-saves]\n  NativeGarden --check-content [--content-root <absolute sealed G1 package>]\n  NativeGarden --benchmark-preset <absolute output> --state-root <absolute private profile> [--content-root <absolute sealed G1 package>] [--allow-editor] [--async-saves]\n  --async-saves opts into ordered background progress saves.\n  --allow-editor prints a private local Editor connection ticket; do not share it."
@@ -87,6 +90,24 @@ fn run() -> Result<(), String> {
         .content
         .canonicalize()
         .map_err(|e| format!("Content: {e}"))?;
+    if flat && !options.explicit_content {
+        // A loose executable next to another game's export must not silently
+        // take ownership of it. The normal loader still checks every hash.
+        let marker: module_engine_player::package::PlayerManifest = serde_json::from_slice(
+            &std::fs::read(&adjacent).map_err(|e| format!("Application inventory: {e}"))?,
+        )
+        .map_err(|e| format!("Application inventory: {e}"))?;
+        let game = format!("NativeGarden{}", std::env::consts::EXE_SUFFIX);
+        let name = exe.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if !(name == game || cfg!(windows) && name.eq_ignore_ascii_case(&game))
+            || !marker.files.contains_key(&game)
+            || marker
+                .files
+                .contains_key(module_engine_player::package::PLAYER_EXECUTABLE)
+        {
+            return Err("Adjacent package must pin Native Garden as its only application".into());
+        }
+    }
     if options.mode == Mode::Check {
         let document = module_engine_player::package::validate_package(&content)?;
         policy::accept(&document)?;
