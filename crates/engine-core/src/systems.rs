@@ -528,6 +528,7 @@ pub struct SystemRegistry {
     module_dependencies: BTreeMap<String, BTreeSet<String>>,
     project_contracts: BTreeMap<String, (ProjectValidator, ProjectPreparer)>,
     game_contributions: BTreeMap<String, crate::GameContribution>,
+    clock_independent_validation: BTreeSet<String>,
     tick_data: BTreeMap<String, TickDataContract>,
     pose_projections: BTreeMap<String, crate::GamePoseProjection>,
     presentation_scopes: BTreeMap<String, crate::GamePresentationScope>,
@@ -729,6 +730,27 @@ impl SystemRegistry {
             .insert(contribution.id.clone(), contribution);
         Ok(())
     }
+    /// Opt an installed, pure state validator into reuse between unchanged
+    /// session ticks. Its verdict must depend only on scene, world, module
+    /// data and control, never on clocks, external state or side effects.
+    /// Default validators still run every tick. Direct executor calls have
+    /// no proof of prior acceptance and always run this validator as well.
+    pub fn register_clock_independent_validation(
+        &mut self,
+        contribution: &str,
+    ) -> Result<(), String> {
+        if !self.game_contributions.contains_key(contribution)
+            || !self
+                .clock_independent_validation
+                .insert(contribution.into())
+        {
+            return Err(format!(
+                "Unknown or duplicate validation policy for '{contribution}'"
+            ));
+        }
+        Ok(())
+    }
+
     pub fn active_game_contributions(
         &self,
         graph: &ExecutionGraph,
@@ -1231,6 +1253,12 @@ impl ScheduledTick {
     }
 }
 
+struct StateValidation {
+    owner: String,
+    validate: crate::GameStateValidator,
+    clock_independent: bool,
+}
+
 /// Executor of arbitrary registered systems; it does not inspect module IDs.
 pub struct SystemExecutor {
     systems: Vec<LiveSystem>,
@@ -1239,7 +1267,7 @@ pub struct SystemExecutor {
     resources: ResourceStore,
     event_validators: Vec<crate::GameEventValidator>,
     begin_tick_hooks: Vec<(String, crate::GameTickHook)>,
-    state_validators: Vec<(String, crate::GameStateValidator)>,
+    state_validators: Vec<StateValidation>,
     tick_data: BTreeMap<String, TickDataContract>,
     #[cfg(feature = "system-access-checks")]
     access_warnings: Vec<String>,
@@ -1318,7 +1346,13 @@ impl SystemExecutor {
         let state_validators = registry
             .active_game_contributions(graph)
             .iter()
-            .map(|contribution| (contribution.id.clone(), contribution.validate_state))
+            .map(|contribution| StateValidation {
+                owner: contribution.id.clone(),
+                validate: contribution.validate_state,
+                clock_independent: registry
+                    .clock_independent_validation
+                    .contains(&contribution.id),
+            })
             .collect();
         let tick_data = registry
             .active_game_contributions(graph)
@@ -1465,7 +1499,14 @@ impl SystemExecutor {
             resume_unwind(payload);
         }
         let mut result = tick.result.and(native_validation).and_then(|native| {
-            self.validate_and_commit(game, &original, events, transaction, &native)
+            self.validate_and_commit(
+                game,
+                &original,
+                events,
+                transaction,
+                &native,
+                validated_world,
+            )
         });
         if result.is_err() {
             let mut rollback_errors = vec![];
@@ -1617,6 +1658,7 @@ impl SystemExecutor {
         events: &[GameEvent],
         transaction: &mut dyn TickTransaction,
         native_validation: &BTreeSet<String>,
+        previously_validated: bool,
     ) -> Result<(), String> {
         for system in &mut self.systems {
             system
@@ -1624,11 +1666,15 @@ impl SystemExecutor {
                 .validate_tick()
                 .map_err(|e| format!("System '{}' staged output: {e}", system.node.id))?;
         }
-        for (id, validate) in &self.state_validators {
-            if native_validation.contains(id) {
+        for rule in &self.state_validators {
+            if native_validation.contains(&rule.owner)
+                || (previously_validated
+                    && rule.clock_independent
+                    && game.unchanged_except_clock(original))
+            {
                 continue;
             }
-            validate(game)
+            (rule.validate)(game)
                 .map_err(|error| format!("Game contribution state validation: {error}"))?;
         }
         for event in events {
@@ -3210,6 +3256,149 @@ mod tests {
     }
 
     #[test]
+    fn unchanged_validation_requires_prior_acceptance_opt_in_and_identical_inputs() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        struct Mutator;
+        impl ExecutableSystem for Mutator {
+            fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
+                if ctx.input.pressed("world") {
+                    ctx.game.world.transform_mut(1).unwrap().translation[0] += 1.;
+                }
+                if ctx.input.pressed("data") {
+                    ctx.game.module_data.insert("invalid".into(), json!(null));
+                }
+                if ctx.input.pressed("scene") {
+                    ctx.game.scene = "new".into();
+                }
+                if ctx.input.pressed("control") {
+                    ctx.game.control.halted = true;
+                }
+                if ctx.input.pressed("event") {
+                    ctx.events
+                        .push(GameEvent::new("fixture.changed", json!({"accepted":false})));
+                }
+                Ok(())
+            }
+        }
+        let mut r = SystemRegistry::default();
+        r.register(
+            SystemDescriptor {
+                id: "fixture.optional".into(),
+                state_schema: "1".into(),
+                components: vec![],
+                ports: vec![],
+                requires: vec![],
+            },
+            |_| Ok(Box::new(Mutator)),
+        )
+        .unwrap();
+        let mut c = neutral_contribution();
+        let id = c.id.clone();
+        c.validate_state = |game| {
+            CALLS.fetch_add(1, Ordering::Relaxed);
+            if game.scene != "valid"
+                || game.control.halted
+                || !game.module_data.is_empty()
+                || game.world.object(1).unwrap().transform.translation[0] != 0.
+            {
+                return Err("changed input".into());
+            }
+            Ok(())
+        };
+        assert!(r.register_clock_independent_validation(&id).is_err());
+        r.register_game_contribution(c).unwrap();
+        let graph = ExecutionGraph {
+            resources: vec![],
+            stages: vec![SystemStage {
+                name: "Run".into(),
+                nodes: vec![SystemNode {
+                    id: "change".into(),
+                    module: "fixture.optional".into(),
+                    params: Value::Null,
+                    bindings: BTreeMap::new(),
+                    after: vec![],
+                }],
+            }],
+        };
+        let mut game = GameState {
+            scene: "valid".into(),
+            time: 0.,
+            tick: 0,
+            world: crate::EcsWorld::from_objects(vec![crate::WorldObject {
+                id: 1,
+                parent: None,
+                transform: crate::Transform::default(),
+                color: [255; 4],
+            }])
+            .unwrap(),
+            module_data: Default::default(),
+            control: Default::default(),
+        };
+        let mut first = SystemExecutor::new(&graph, &r).unwrap();
+        first
+            .step_with_validated_world(
+                &mut game,
+                &GameInput::default(),
+                0.01,
+                &mut vec![],
+                &mut NoTickTransaction,
+            )
+            .unwrap();
+        assert_eq!(CALLS.load(Ordering::Relaxed), 1);
+        r.register_clock_independent_validation(&id).unwrap();
+        assert!(r.register_clock_independent_validation(&id).is_err());
+        let mut executor = SystemExecutor::new(&graph, &r).unwrap();
+        let mut untrusted = game.clone();
+        untrusted.module_data.insert("invalid".into(), json!(null));
+        assert!(
+            executor
+                .step(&mut untrusted, &GameInput::default(), 0.01, &mut vec![])
+                .is_err()
+        );
+        assert_eq!(CALLS.load(Ordering::Relaxed), 2);
+        game.tick = 1;
+        game.time = 1.;
+        executor
+            .step_with_validated_world(
+                &mut game,
+                &GameInput::default(),
+                0.01,
+                &mut vec![],
+                &mut NoTickTransaction,
+            )
+            .unwrap();
+        let before = game.clone();
+        assert_eq!(CALLS.load(Ordering::Relaxed), 2);
+        for action in ["data", "scene", "control", "world", "event"] {
+            let input = GameInput {
+                actions: BTreeSet::from([action.into()]),
+                ..Default::default()
+            };
+            let error = executor
+                .step_with_validated_world(
+                    &mut game,
+                    &input,
+                    0.01,
+                    &mut vec![],
+                    &mut NoTickTransaction,
+                )
+                .unwrap_err();
+            assert!(
+                error.contains(if action == "event" {
+                    "Source event contract rejected"
+                } else {
+                    "changed input"
+                }),
+                "{action}: {error}"
+            );
+            assert_eq!(game, before);
+            assert!(game.module_data.shares_storage(&before.module_data));
+        }
+        assert_eq!(CALLS.load(Ordering::Relaxed), 6);
+    }
+
+    #[test]
     fn scheduled_contribution_event_rejection_rolls_back_all_staged_outputs() {
         contribution_rejection_rolls_back_all_staged_outputs(false);
     }
@@ -3306,7 +3495,8 @@ mod tests {
                 color: [255; 4],
             }])
             .unwrap(),
-            module_data: BTreeMap::from([("fixture.untouched".into(), json!({"keep":[1,2,3]}))]),
+            module_data: BTreeMap::from([("fixture.untouched".into(), json!({"keep":[1,2,3]}))])
+                .into(),
             control: crate::SessionControl::default(),
         };
         assert!(!contribution.is_active(&graph));

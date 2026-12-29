@@ -1164,6 +1164,7 @@ fn idle_ticks_preserve_published_payloads_and_do_not_repeat_save_or_audio_events
     for _ in 0..20 {
         walk(&mut session, "EW");
     }
+    let first = session.shared_state();
     let profile = session.state().module_data[PROFILE_KEY].clone();
     let view = session.state().module_data[VIEW_KEY].clone();
     let tick_before = session.state().tick;
@@ -1172,6 +1173,10 @@ fn idle_ticks_preserve_published_payloads_and_do_not_repeat_save_or_audio_events
         tick(&mut session, &action_input("other.module.noop"));
         assert_eq!(session.state().module_data[PROFILE_KEY], profile);
         assert_eq!(session.state().module_data[VIEW_KEY], view);
+        assert!(std::ptr::eq(
+            &session.shared_state().module_data[PROFILE_KEY],
+            &first.module_data[PROFILE_KEY]
+        ));
         assert!(
             !session
                 .events()

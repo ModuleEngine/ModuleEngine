@@ -117,6 +117,71 @@ pub struct SceneTransition {
     pub spawn: Option<[f32; 3]>,
 }
 
+/// Opaque JSON keyed by module. A checkpoint and its readers share the
+/// entire immutable table until the first mutable access. Deserialization
+/// never interns input, so a newly supplied table always needs validation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModuleData(Arc<BTreeMap<String, Value>>);
+
+impl ModuleData {
+    pub(crate) fn shares_storage(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl std::ops::Deref for ModuleData {
+    type Target = BTreeMap<String, Value>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for ModuleData {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+impl From<BTreeMap<String, Value>> for ModuleData {
+    fn from(data: BTreeMap<String, Value>) -> Self {
+        Self(Arc::new(data))
+    }
+}
+impl FromIterator<(String, Value)> for ModuleData {
+    fn from_iter<T: IntoIterator<Item = (String, Value)>>(items: T) -> Self {
+        BTreeMap::from_iter(items).into()
+    }
+}
+impl<'a> IntoIterator for &'a ModuleData {
+    type Item = (&'a String, &'a Value);
+    type IntoIter = std::collections::btree_map::Iter<'a, String, Value>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+impl<'a> IntoIterator for &'a mut ModuleData {
+    type Item = (&'a String, &'a mut Value);
+    type IntoIter = std::collections::btree_map::IterMut<'a, String, Value>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
+    }
+}
+impl IntoIterator for ModuleData {
+    type Item = (String, Value);
+    type IntoIter = std::collections::btree_map::IntoIter<String, Value>;
+    fn into_iter(self) -> Self::IntoIter {
+        Arc::unwrap_or_clone(self.0).into_iter()
+    }
+}
+impl Serialize for ModuleData {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_ref().serialize(serializer)
+    }
+}
+impl<'de> Deserialize<'de> for ModuleData {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        BTreeMap::<String, Value>::deserialize(deserializer).map(Into::into)
+    }
+}
+
 /// Mutable session data. Module-owned state is opaque to the runtime host.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GameState {
@@ -126,11 +191,27 @@ pub struct GameState {
     #[serde(rename = "entities", with = "crate::world::entity_dto_map")]
     pub world: EcsWorld,
     #[serde(default)]
-    pub module_data: BTreeMap<String, Value>,
+    pub module_data: ModuleData,
     #[serde(default)]
     pub control: SessionControl,
 }
 impl GameState {
+    /// Valid only between a session's accepted state and its staged tick.
+    /// Check all non-clock inputs, without comparing the contents of a profile.
+    pub(crate) fn unchanged_except_clock(&self, previous: &Self) -> bool {
+        let Self {
+            scene,
+            time: _,
+            tick: _,
+            world,
+            module_data,
+            control,
+        } = self;
+        module_data.shares_storage(&previous.module_data)
+            && scene == &previous.scene
+            && control == &previous.control
+            && world.unchanged_since(&previous.world)
+    }
     pub(crate) fn checkpoint_tick(&mut self, validated_world: bool) -> Self {
         let Self {
             scene,
@@ -365,7 +446,7 @@ impl GameSession {
                     .collect(),
                 registry.components(),
             )?,
-            module_data: BTreeMap::new(),
+            module_data: Default::default(),
             control: SessionControl::default(),
         })
     }
@@ -2398,6 +2479,28 @@ mod tests {
                 .contains_key("uninstalled.archive")
         );
         assert_eq!(serde_json::to_value(&project).unwrap(), source);
+    }
+    #[test]
+    fn module_data_shares_until_mutated_and_preserves_the_map_wire_format() {
+        let original = BTreeMap::from([
+            (
+                "foreign/2".to_string(),
+                json!({"unknown":[true,null,{"x":7}]}),
+            ),
+            ("slot".to_string(), Value::Null),
+        ]);
+        let accepted = ModuleData::from(original.clone());
+        let bytes = serde_json::to_vec(&accepted).unwrap();
+        assert_eq!(bytes, serde_json::to_vec(&original).unwrap());
+        let mut candidate = accepted.clone();
+        assert!(candidate.shares_storage(&accepted));
+        candidate.get_mut("foreign/2").unwrap()["unknown"][2]["x"] = json!(9);
+        assert!(!candidate.shares_storage(&accepted));
+        assert_eq!(accepted["foreign/2"]["unknown"][2]["x"], 7);
+        let restored: ModuleData = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(restored, accepted);
+        assert!(!restored.shares_storage(&accepted));
+        assert_eq!(restored.into_iter().collect::<BTreeMap<_, _>>(), original);
     }
     #[test]
     fn canonical_entity_wire_roundtrip_is_semantic_and_rejects_bad_ids_references() {

@@ -1,4 +1,48 @@
 {
+  "g1-history-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "--no-fail-fast",
+        "-p",
+        "module-engine-core",
+        "-p",
+        "module-engine-host",
+        "-p",
+        "module-engine-g1",
+        "-p",
+        "module-engine-arpg",
+        "--tests",
+        "--",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-core",
+        "--features",
+        "system-access-checks",
+        "--lib",
+        "--",
+        "--test-threads=1"
+      ]
+    ]
+  },
   "g1-idle-history": {
     "group": "gpu",
     "render": "offscreen",
