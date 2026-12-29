@@ -198,6 +198,12 @@ def check_delivery_documents(product, installed):
             raise ValueError(f"Missing, changed or unlisted delivery notice: {name}")
 
 
+def check_reference(product, output, label, env):
+    run([sys.executable, "-I", "-B", ROOT / "scripts/check_game_delivery.py", "counter", product],
+        ROOT, env, output / f"{label}-delivery.json")
+
+
+
 def refuse_authoring(exe, scratch, label, env, output):
     product = exe.parent
     before = delivery_inventory(product, exe.name)
@@ -275,6 +281,7 @@ def check_motion(pack, exe, cwd, env, output, baseline, target, proposal=None):
     edit = ["--proposal", proposal] if proposal else ["--amplitude", "0.5"]
     run([pack, "--seal", target / "content", *edit], cwd, env, output / "motion-seal.log")
     content = sdk.read(target / "content/project.json")
+    check_reference(target, output, "motion", env)
     motion = content["game"]["scenes"]["empty"]["objects"][0]["components"][key]
     if motion != {"amplitude": 0.5}:
         raise ValueError("Missing authored motion edit")
@@ -362,6 +369,7 @@ def main(output, with_inspector=False):
         check_release_image(exe, prefixes)
         producers[side] = retain_developer_tool(products, output, side, exe)
         run([producers[side], "--seal", product / "content"], output, env, output / f"{side}-seal.log")
+        check_reference(product, output, side, env)
         # Hide this project's SDK and source during runtime. CWD is an unrelated
         # empty directory; executable-relative content is the only launch input.
         parent.rename(scratch / f"{side}-hidden")
@@ -403,6 +411,7 @@ def main(output, with_inspector=False):
     data_exe = data_product / filename
     shutil.copy2(output / "A" / filename, data_exe)
     run([producers["A"], "--seal", data_product / "content", "--red", "17"], output, runtime_env, output / "A-data-seal.log")
+    check_reference(data_product, output, "A-data", runtime_env)
     deliveries["A-data"] = refuse_authoring(data_exe, scratch / "cwd-A", "A-data", runtime_env, output)
     run([data_exe], scratch / "cwd-A", runtime_env, output / "A-data-run.log")
     changed_data = json.loads((output / "A-data-run.log").read_text(encoding="utf-8"))
@@ -457,6 +466,7 @@ def main(output, with_inspector=False):
     check_release_image(updated_exe, prefixes)
     producers["A-updated"] = retain_developer_tool(products, output, "A-updated", updated_exe)
     run([producers["A-updated"], "--seal", updated / "content"], output, env, output / "A-updated-seal.log")
+    check_reference(updated, output, "A-updated", runtime_env)
     if with_inspector:
         reject_proposal(producers["A-updated"], proposal, "A-updated", scratch / "cwd-A", runtime_env, output)
         if inspector_hash != sdk.digest(editor):
@@ -540,6 +550,7 @@ def ci_check():
         shutil.copy2(game, delivery / game.name)
         run([pack, "--seal", delivery / "content"], scratch, env, output / "seal.log")
         files = delivery_inventory(delivery, game.name)
+        check_reference(delivery, output, "counter", env)
         check_delivery_documents(delivery, scratch / "sdk")
         for name in ("template", "game", "sdk"):
             (scratch / name).rename(scratch / (name + "-hidden"))

@@ -240,6 +240,8 @@ def main(output):
     seal = verified_manifest(package)
     initial = inventory(package)
     require(set(initial) == set(seal["files"]) | {"player.json"}, "Unexpected package content")
+    run([sys.executable, "-I", "-B", source / "scripts/check_game_delivery.py", "first-seed", package],
+        source, env, out / "delivery-check.log", 120)
     native = isolated(work / "profiles")
     # The pipe diagnostic runs headlessly. Turn down only the test profile's
     # own mixer before the separate window comparisons.

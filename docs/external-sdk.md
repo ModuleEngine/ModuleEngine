@@ -236,6 +236,10 @@ registry retains compilation and export. This sample uses neither a Custom
 worker nor a Custom manifest. Existing Custom packages may still carry source
 in their manifests. A source SDK is a development input.
 
+The [reference delivery check](player.md#reference-delivery) covers both the
+game folder and the comparison ZIP. Run it on the game, including its executable
+next to `content`. The developer SDK, template and packing tool stay outside this folder.
+
 ## Verification and limits
 
 The additional `external-inspector-contracts` check builds the Editor and

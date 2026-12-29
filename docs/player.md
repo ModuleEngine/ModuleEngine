@@ -292,6 +292,23 @@ The build is prepared in its own temporary directory beside the destination. Cop
 
 Game resources are resolved relative to the selected JSON project; GPU sources and HLSL include roots come from the selected backend package, and the Rust/Core SDK from its compile root. A project with its own models in another directory therefore does not borrow same-named resources from the engine directory. Before copying package files, normalized paths, Windows case conflicts, and matching bytes for an asset and GPU file sharing a path are checked. The exporter rejects assets declared at the reserved paths `Player.exe`, `project.json`, `player.json`, `README.txt`, `.spirv`, `.textures` or in a selected Rust worker directory.
 
+<a id="reference-delivery"></a>
+
+### Checking the contents of a reference delivery
+
+Run the checker from the checkout on a complete game directory or ZIP. It reads the files in place without extracting or launching the game.
+
+```text
+python scripts/check_game_delivery.py first-seed Crate-Garden-First-Seed.zip
+python scripts/check_game_delivery.py counter Motion-comparison-Windows.zip
+```
+
+The two profiles describe specific fixtures. Each top-level game in a comparison archive must pass. The checker verifies the expected file set, hashes from `player.json`, required resources and empty Rust and shader source maps in the project and Engine blueprint. It inspects decoded JSON and glTF, rejects authoring archives, and searches for known authoring and Two Arenas markers in files including the executable. Test bounds are 512 entries, 128 MiB per file and 256 MiB total.
+
+The report identifies the executable separately. The counter executable sits outside its content manifest. Compare its hash with the trusted build receipt. A positive stock Forward shader signature reports Engine code embedded in the Vulkan build. Author-written shaders have a different ownership boundary. A negative signature cannot rule out arbitrary source text. This check complements the package loader and execution tests.
+
+A legacy Custom export can retain the same Rust text in `project.json` and `scripts/<id>/script.json`. Two Arenas is an example. Shipping a prebuilt worker removes the need for a compiler on the target. Check what the files contain before sharing such a package. Neither reference profile accepts it.
+
 <a id="minimal-audio-package"></a>
 
 ## A Player without an audio request (V0.5.3)
