@@ -16830,7 +16830,7 @@
     "scripts/queue/common.ps1": "d23d7a81280981a3752262c3434f2c20ac177408adee04be428cf8fc694b4a35",
     "scripts/queue/docs_navigation.py": "98e1fef5fc7a1645bbdb294bfac212644c4d596735a783f80fbdba50514c86fc",
     "scripts/queue/experiment_gate.py": "fe8bb71b953af21d5667767941eed51839294c7f96e08148e713adca9c43b6d0",
-    "scripts/queue/external_sdk.py": "f5c91c9fe8d88e8b8d8fa14b76fbc72edb7a077afec16759e24e278a59ed798e",
+    "scripts/queue/external_sdk.py": "28ee5bedf41c7d68263c5f51cbcb0bc85fdbb1319b83c03d36721ab6d5aa7d1e",
     "scripts/queue/external_sdk_window.py": "10b073b89bf1228cc5b9d854a90e2d9b4d869761492b31edb16a3d6abd811ddf",
     "scripts/queue/first_slots.py": "bf0efdabbfb65873e36006196084f73fca59dd527431e8b7e7aa9a9225c4286b",
     "scripts/queue/garden_calibration.py": "60dafebb8bdf2c88cb4bd09e291262b203d2dfb5046927c40c10f9cb1441f051",

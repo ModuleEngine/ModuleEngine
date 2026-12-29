@@ -345,7 +345,7 @@ def main(output):
             "module": (lambda m, d, i: d["module_versions"].update({"sample.counter": "2.0.0"}), "Required module 'sample.counter' differs from its exact pin"),
             "schema": (lambda m, d, i: d["engine_lock"]["system_state_schemas"].update({"sample.counter": "sample.counter/state/2"}), "Required system state schema 'sample.counter' differs from its exact pin"),
             "component-pin": (lambda m, d, i: d["engine_lock"]["component_schemas"]["sample.counter.motion"].update(version="2"),
-                              "Required component 'sample.counter.motion' schema owner/version/contract differs from its exact pin"),
+                              "Required component schema 'sample.counter.motion' differs from its exact pin"),
             "component-value": (lambda m, d, i: d["game"]["scenes"]["empty"]["objects"][0]["components"]["sample.counter.motion"].update(amplitude=5),
                                 "sample.counter.motion.amplitude"),
             "provider": (lambda m, d, i: d["game"]["execution"]["stages"][0]["nodes"][0].update(module="sample.absent"), "No executable factory installed for 'sample.absent'"),
