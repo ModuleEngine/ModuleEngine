@@ -46,6 +46,8 @@ preparation boundary. A rejected preparation preserves the accepted document,
 session and preview; restarting Play rebuilds from its accepted runtime copy.
 Preparation is not permission to alter a Team blueprint.
 
+On a whole-game Restart, the host requests the latest confirmed profile before stopping the old world. The persistence service contributes only its declared data key. Other services contribute nothing on restart by default. A pending or failed save refuses the restart. Wait for confirmation or resolve the save error, then retry explicitly. The previous session and worker epoch remain active. Ordinary Restart never asks the storage service to reset a slot.
+
 Editor delivery prepares active components and source-owned data, validates the
 derived projection and required contracts, then retains the exact authored
 execution graph. Derived parameter caches are rebuilt by Host on launch.
@@ -304,9 +306,19 @@ performance benchmarks have separate verification routes.
 renderer factory. A profile with an explicit `world.store@1` binding requires that
 node to be the world connected to the renderer route. Existing headless documents
 without this binding can name an active world without a viewport. Composition and
-component contracts remain validated. Construction skips GPU/tool initialization, eager
-model decoding and native host services. The worker publishes `frame=None`; an
-explicit render call returns an error before decoding content.
+component contracts remain validated. Construction skips GPU/tool initialization,
+eager model decoding and, by default, native host services. The worker publishes
+`frame=None`. An explicit render call returns an error before decoding content.
+
+An application can pass `HostServiceRegistry::headless_saves_at(profile)` with
+`services_enabled: true` to run the game's declared `persistence.json` request.
+This requires the persistence feature. The profile must already exist outside
+the asset tree. An absent gameplay request is an error. Ordinary registration
+alone keeps headless execution free of service effects. The selected mode
+leaves audio, other services and player preferences inactive. Committed ticks
+and save receipts use the same path as interactive play. An author preview
+refresh retains the active save owner or rejects a changed service request.
+For packaged games see [headless gameplay saves](player.md#headless-saves).
 
 Active contributions can request generic native services. ARPG requests the
 optional `audio.wav` service only when its audio system is scheduled and has cues.

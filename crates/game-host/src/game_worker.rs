@@ -922,6 +922,13 @@ impl Actor {
                     }
                     match result {
                         Ok(_) => {}
+                        Err(_) if input.restart && self.replay.is_none() => {
+                            // Same cancellation semantics as the priority path
+                            // when a restart arrived during this turn.
+                            if let Some((sequence, _)) = edge {
+                                self.cancel_restart_edge(sequence);
+                            }
+                        }
                         Err(error) => {
                             self.fault = Some(error);
                         }
@@ -1188,17 +1195,17 @@ impl Actor {
         };
         match self.restart(Some(sequence)) {
             Ok(()) => self.input_ack = self.input_ack.max(sequence),
-            Err(error) => {
-                self.fault = Some(error);
-                // A failed explicit restart is reported once, not retried on
-                // every owner turn. Another R is a new explicit attempt.
-                if let Ok(mut mailbox) = self.shared.mailbox.lock() {
-                    mailbox.edges.retain(|edge| edge.sequence != sequence);
-                }
-                self.cancelled_input_ack = self.cancelled_input_ack.max(sequence);
-            }
+            Err(_) => self.cancel_restart_edge(sequence),
         }
         true
+    }
+
+    fn cancel_restart_edge(&mut self, sequence: u64) {
+        // Report a refused restart once. Only a new explicit action retries it.
+        if let Ok(mut mailbox) = self.shared.mailbox.lock() {
+            mailbox.edges.retain(|edge| edge.sequence != sequence);
+        }
+        self.cancelled_input_ack = self.cancelled_input_ack.max(sequence);
     }
 
     fn restart(&mut self, through: Option<u64>) -> Result<(), String> {
@@ -1210,7 +1217,9 @@ impl Actor {
                 .and_then(|mailbox| mailbox.edges.back().map(|edge| edge.sequence))
                 .unwrap_or(0)
         });
-        let result = self.host.restart();
+        // Service admission failures are recoverable in the current epoch.
+        let profile = self.host.prepare_restart()?;
+        let result = self.host.restart_prepared(profile);
         if let Err(error) = &result {
             self.fault = Some(error.clone());
             return result;
@@ -1221,11 +1230,10 @@ impl Actor {
         self.fault = None;
         self.clock = Instant::now();
         self.next_render = None;
-        let mut mailbox = self
-            .shared
-            .mailbox
-            .lock()
-            .map_err(|_| "Game mailbox poisoned")?;
+        let mut mailbox = self.shared.mailbox.lock().map_err(|_| {
+            self.fault = Some("Game mailbox poisoned".into());
+            "Game mailbox poisoned"
+        })?;
         self.cancelled_input_ack = self
             .cancelled_input_ack
             .max(through)
@@ -1855,6 +1863,56 @@ mod tests {
         assert_eq!(trace.dropped_ticks, 2);
         assert_eq!(retained.committed_ticks.len(), 1);
         assert_eq!(retained.committed_ticks[0].tick, 61);
+    }
+
+    #[test]
+    fn headless_restart_refusal_keeps_gameplay_and_retry_available_in_the_same_epoch() {
+        use module_engine_core::GameEvent;
+        let fixture = Fixture::new(false);
+        let storage = Fixture::new(false);
+        let mut actor = actor_with_host(fixture.host_with_profile(&storage));
+        actor.command(WorkerCommand::SetPlaying(true));
+        let epoch = actor.epoch;
+        let event = |data| GameEvent::new("fixture.persist", data);
+        actor
+            .host
+            .services
+            .consume(&[event(serde_json::json!({}))])
+            .unwrap_err();
+        assert!(actor.host.services.has_unsaved_effects());
+        actor.command(WorkerCommand::Restart { request: 17 });
+        assert!(actor.replies.back().unwrap().result.is_err());
+        assert!(actor.fault.is_none() && actor.playing);
+        actor
+            .shared
+            .mailbox
+            .lock()
+            .unwrap()
+            .edges
+            .push_back(InputEdge {
+                sequence: 81,
+                input: GameInput {
+                    restart: true,
+                    ..Default::default()
+                },
+            });
+        assert!(actor.process_restart_edge());
+        assert!(!actor.process_restart_edge());
+        assert_eq!(actor.cancelled_input_ack, 81);
+        assert_eq!(actor.epoch, epoch);
+        assert!(actor.fault.is_none() && actor.playing);
+        actor
+            .host
+            .services
+            .consume(&[event(serde_json::json!({"data": {"score": 7}}))])
+            .unwrap();
+        actor.command(WorkerCommand::Restart { request: 18 });
+        assert!(actor.replies.back().unwrap().result.is_ok());
+        assert_eq!(actor.epoch, epoch + 1);
+        assert_eq!(
+            actor.host.session.state().module_data["fixture.real-profile/1"]["score"],
+            7
+        );
     }
 
     #[test]

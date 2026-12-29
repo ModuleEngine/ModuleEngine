@@ -10,6 +10,15 @@ The [product roadmap](product-roadmap.md#map) owns current priorities, status an
 
 The Release Player provides an uncapped preset benchmark with Immediate window presentation and real-time fixed-step simulation. See the [Player command and measurement boundaries](../crates/player/README.md).
 
+An application can [save gameplay without rendering](player.md#headless-saves)
+to an explicit separate profile. The G1 storage diagnostic uses this path.
+Ordinary headless verification still opens no slot. Audio, preference storage
+and rendering stay inactive in both cases.
+
+Failed synchronous writes and slot resets now mark progress as unsaved even
+when the queue is empty. The game must submit its current data again after
+resolving the error. A stale owner cannot overwrite the newer file.
+
 The [Player benchmark](player.md) uses fingerprints of its authored reference
 workloads. The full Two Arenas documents and their controller source are now
 test fixtures. This change does not strip content supplied by a project.
@@ -20,6 +29,8 @@ Player can opt into [background progress saves](player.md#async-saves). The defa
 For opt-in background saves, Play can prepare an idle thread before the first request. Publication still requires an admitted operation. Once the owner collects all accepted receipts, it can poll an idle slot without acquiring the writer mailbox. On a restart, the [Vulkan renderer](gpu-hlsl.md) defers a draw that would create a second cold set of resources while a cancelled frame of the same size is still in flight. The renderer polls completion without waiting.
 
 If any service rejects background mode, setup drops the entire candidate before play. The Player distinguishes a retryable publication failure from a slot requiring recovery. The First Seed measurement separates the costs of tracing and repeatability from the two game comparisons, with the same required Bench decisions in each category.
+
+A [whole-game restart](shared-game-host.md) retains the last confirmed profile in both persistence modes. If a save is pending or failed, the current world stays active so the player can finish saving.
 
 Editor and Player use the shared Vulkan shell. The root and detached windows present Scene and Game graph images on the same device. On CPU Vulkan, the interactive shell lets the UI submit a completed image before more work from its producer. The [Player contract](player.md) describes the wait limit, image lifetime and diagnostic checks. The [Windows startup benchmark](bench.md#editor-first-frame) compares the first visible Editor frame with a rebuilt reference. The [paired S1/S2 result](evidence/r26-player/README.md) records the effect of native window pacing against R0.6.
 

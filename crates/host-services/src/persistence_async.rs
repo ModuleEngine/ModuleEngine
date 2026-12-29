@@ -69,6 +69,9 @@ impl HostService for PersistenceOwner {
     fn initial_module_data(&self) -> BTreeMap<String, Value> {
         self.service().initial_module_data()
     }
+    fn restart_module_data(&self) -> Result<BTreeMap<String, Value>, String> {
+        self.service().restart_module_data()
+    }
     fn enable_background_writes(&mut self) -> Result<(), String> {
         if self.background.is_some() {
             return Ok(());
@@ -680,6 +683,33 @@ impl HostService for BackgroundPersistence {
     }
     fn initial_module_data(&self) -> BTreeMap<String, Value> {
         self.initial.clone()
+    }
+    fn restart_module_data(&self) -> Result<BTreeMap<String, Value>, String> {
+        if self.has_pending_effects() {
+            return Err("Saving progress. Wait for confirmation before restarting".into());
+        }
+        if self.has_unsaved_effects() {
+            return Err("Progress is not saved. Resolve the save error before restarting".into());
+        }
+        if self.published_revision == 0 {
+            return Ok(self.initial_module_data());
+        }
+        // The bounded retry snapshot is already retained. Decode it only on
+        // explicit restart, without disk I/O or a second live JSON tree per tick.
+        let last = self
+            .desired
+            .as_ref()
+            .filter(|op| op.revision == self.published_revision)
+            .and_then(|op| op.effects.last())
+            .ok_or("Confirmed progress snapshot is unavailable")?;
+        match last {
+            Effect::Reset => Ok(BTreeMap::new()),
+            Effect::Write(snapshot) => {
+                let saved: Envelope = serde_json::from_slice(&snapshot.bytes)
+                    .map_err(|error| format!("Read confirmed progress: {error}"))?;
+                Ok(BTreeMap::from([(self.config.data_key.clone(), saved.data)]))
+            }
+        }
     }
     fn consume(&mut self, events: &[GameEvent]) -> Result<(), String> {
         let _ = self.collect();
@@ -1622,6 +1652,8 @@ mod tests {
                 .unwrap_err()
                 .contains("active background writer")
         );
+        assert!(synchronous.has_unsaved_effects());
+        assert_eq!(synchronous.diagnostics()["error_kind"], "owner");
         assert!(
             candidate
                 .consume(&[save(json!({"overwrite":3}))])
@@ -2035,6 +2067,12 @@ mod tests {
         service.set_persistence_tracing(true);
         let reset = || GameEvent::new("fixture.reset", json!({"confirm":true}));
         service.consume(&[save(json!(1))]).unwrap();
+        assert!(
+            service
+                .restart_module_data()
+                .unwrap_err()
+                .contains("Wait for confirmation")
+        );
         drain(&mut service);
         assert!(path.is_file());
         for (ticket, events) in [(2, vec![reset()]), (3, vec![save(json!(2)), reset()])] {
@@ -2042,6 +2080,7 @@ mod tests {
             drain(&mut service);
             assert!(!path.exists());
             assert!(!service.has_unsaved_effects());
+            assert!(service.restart_module_data().unwrap().is_empty());
             let receipt = service.effect_result(service.session, ticket);
             assert_eq!(receipt["result"], "reset");
             let diagnostics = service.diagnostics();
@@ -2057,6 +2096,10 @@ mod tests {
         }
         service.consume(&[reset(), save(json!(3))]).unwrap();
         drain(&mut service);
+        assert_eq!(
+            service.restart_module_data().unwrap()[&service.config.data_key],
+            json!(3)
+        );
         assert_eq!(
             service.effect_result(service.session, 4)["result"],
             "published"

@@ -1132,6 +1132,26 @@ impl Fixture {
         )
         .unwrap()
     }
+    pub(crate) fn host_with_profile(&self, storage: &Fixture) -> GameHost {
+        fs::create_dir_all(storage.root.join("profile")).unwrap();
+        let mut doc = self.document.clone();
+        doc.game.as_mut().unwrap().execution.stages[0].nodes[0].params["host_services"] = json!([
+            {"id":"persistence.json","config":{"namespace":"fleet/profile","data_key":"fixture.real-profile/1","write_event":"fixture.persist","version":1},"asset_references":[]}
+        ]);
+        GameHost::build(
+            doc,
+            self.composition.clone(),
+            self.options(
+                RenderMode::Headless {
+                    world_node: "world".into(),
+                },
+                HostServiceRegistry::headless_saves_at(storage.root.join("profile")).unwrap(),
+                true,
+            ),
+            None,
+        )
+        .unwrap()
+    }
     fn candidate(&self, generation: u64, tint: [u8; 3]) -> GraphDocument {
         let mut document = self.document.clone();
         document
@@ -2619,6 +2639,183 @@ fn r14_tick_rejection_discards_visible_writes_and_retry_starts_at_last_commit() 
 }
 
 struct BootstrapService;
+
+#[test]
+fn headless_saves_require_a_requested_slot_and_a_separate_profile() {
+    let fixture = Fixture::new(false);
+    let state = Fixture::new(false);
+    let profile = state.root.join("profile");
+    fs::create_dir(&profile).unwrap();
+    let build = |doc: &GraphDocument, path: &std::path::Path, enabled| {
+        let mut registry = HostServiceRegistry::headless_saves_at(path.into())?;
+        registry.register("fixture.service", |_, _| panic!("unexpected service"))?;
+        GameHost::build(
+            doc.clone(),
+            fixture.composition.clone(),
+            fixture.options(
+                RenderMode::Headless {
+                    world_node: "world".into(),
+                },
+                registry,
+                enabled,
+            ),
+            None,
+        )
+    };
+    let request = json!({"id":"persistence.json","config":{"namespace":"fleet/profile","data_key":"fixture.real-profile/1","write_event":"fixture.persist","version":1},"asset_references":[]});
+    let unrelated = json!({"id":"fixture.service","config":{},"asset_references":[]});
+    let mut doc = fixture.document.clone();
+    let game = doc.game.as_mut().unwrap();
+    game.player_preferences = Some(PlayerPreferencesConfig {
+        namespace: "fleet/preferences".into(),
+    });
+    game.execution.stages[0].nodes[0].params["host_services"] = json!([unrelated]);
+    assert!(
+        build(&doc, &profile, true)
+            .err()
+            .unwrap()
+            .contains("explicit")
+    );
+    let requests = |doc: &mut GraphDocument, value| {
+        doc.game.as_mut().unwrap().execution.stages[0].nodes[0].params["host_services"] = value;
+    };
+    requests(&mut doc, json!([request, unrelated, unrelated]));
+    assert!(
+        build(&doc, &profile, true)
+            .err()
+            .unwrap()
+            .contains("unique")
+    );
+    requests(&mut doc, json!([request, unrelated]));
+    assert!(build(&doc, &profile, false).unwrap().services.is_empty());
+    assert!(fs::read_dir(&profile).unwrap().next().is_none());
+    assert!(build(&doc, std::path::Path::new("relative"), true).is_err());
+    assert!(build(&doc, &profile.join("missing"), true).is_err());
+    assert!(!profile.join("missing").exists());
+    let nested = fixture.root.join("nested");
+    fs::create_dir(&nested).unwrap();
+    for path in [&fixture.root, &nested] {
+        assert!(build(&doc, path, true).err().unwrap().contains("disjoint"));
+    }
+    let mut host = build(&doc, &profile, true)
+        .unwrap()
+        .with_async_saves()
+        .unwrap();
+    assert!(!host.has_renderer());
+    assert_eq!(host.player_preferences_diagnostics(), json!({}));
+    assert_eq!(host.services.diagnostics().as_object().unwrap().len(), 1);
+    assert!(host.background_saves_enabled());
+    let session = host.services.diagnostics()["persistence.json"]["session"].clone();
+    assert!(session.is_u64());
+    let mut edited = doc.clone();
+    edited
+        .game
+        .as_mut()
+        .unwrap()
+        .scenes
+        .get_mut("empty")
+        .unwrap()
+        .objects[0]
+        .object
+        .transform
+        .translation[0] = 4.;
+    host.refresh_author_preview(&edited).unwrap();
+    assert!(host.background_saves_enabled());
+    assert_eq!(
+        host.services.diagnostics()["persistence.json"]["session"],
+        session
+    );
+    assert_eq!(fixture.control.factories.load(Ordering::SeqCst), 0);
+    assert_eq!(fs::read_dir(&profile).unwrap().count(), 1);
+}
+
+#[test]
+fn headless_saves_preserve_a_changed_slot_and_retry_only_the_current_revision() {
+    for background in [false, true] {
+        check_headless_save_conflict(background);
+    }
+}
+
+fn check_headless_save_conflict(background: bool) {
+    let fixture = Fixture::new(false);
+    let state = Fixture::new(false);
+    let profile = state.root.join("profile");
+    let build = || fixture.host_with_profile(&state);
+    let drain = |host: &mut GameHost| {
+        let start = Instant::now();
+        while host.services.has_pending_effects() {
+            assert!(start.elapsed() < WAIT);
+            host.poll_services();
+            thread::yield_now();
+        }
+    };
+    let input = |data| GameInput {
+        values: BTreeMap::from([("fixture.profile".into(), data)]),
+        ..Default::default()
+    };
+    let mut host = build();
+    let doc = host.accepted_document().clone();
+    if background {
+        host = host.with_async_saves().unwrap();
+    }
+    host.step(DT, &input(json!({"n":1}))).unwrap();
+    drain(&mut host);
+    assert!(!host.services.has_unsaved_effects());
+    let namespace = fs::read_dir(&profile)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let slot = fs::read_dir(namespace)
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .find(|p| p.extension().is_some_and(|ext| ext == "json"))
+        .unwrap();
+    let original = fs::read(&slot).unwrap();
+    let changed = [original.as_slice(), b"\n"].concat();
+    fs::write(&slot, &changed).unwrap();
+    let latest = json!({"n":2,"nested":{"new.field":[false,null]}});
+    host.step(DT, &input(latest.clone())).unwrap();
+    drain(&mut host);
+    assert_eq!(
+        host.session.state().module_data["fixture.real-profile/1"],
+        latest
+    );
+    assert_eq!(fs::read(&slot).unwrap(), changed);
+    assert!(host.services.diagnostics()["persistence.json"]["last_error"].is_string());
+    assert!(
+        host.services.has_unsaved_effects(),
+        "background={background}"
+    );
+    let before_restart = serde_json::to_value(host.session.state()).unwrap();
+    assert!(host.restart().unwrap_err().contains("not saved"));
+    assert_eq!(
+        serde_json::to_value(host.session.state()).unwrap(),
+        before_restart
+    );
+    assert_eq!(fs::read(&slot).unwrap(), changed);
+    fs::write(&slot, &original).unwrap();
+    assert!(!host.poll_services());
+    assert_eq!(fs::read(&slot).unwrap(), original);
+    if background {
+        host.retry_saves();
+    } else {
+        assert!(host.services.retry_pending().is_err());
+        assert!(host.services.has_unsaved_effects());
+        // The synchronous service does not own a pending payload to replay.
+        host.step(DT, &input(latest.clone())).unwrap();
+    }
+    drain(&mut host);
+    assert!(!host.services.has_unsaved_effects());
+    drop(host);
+    let reopened = build();
+    assert_eq!(
+        reopened.session.state().module_data["fixture.real-profile/1"],
+        latest
+    );
+    assert_eq!(reopened.accepted_document(), &doc);
+}
 
 #[test]
 fn real_registered_persistence_round_trips_committed_host_state_and_rejects_uncommitted_payload() {

@@ -782,6 +782,14 @@ impl GameSession {
         Ok(())
     }
     pub fn restart(&mut self) -> Result<(), String> {
+        self.restart_with_module_data(BTreeMap::new())
+    }
+    /// Replace the simulated world while bootstrapping an explicitly supplied
+    /// profile. Validate the whole candidate before stopping the current world.
+    pub fn restart_with_module_data(
+        &mut self,
+        data: BTreeMap<String, Value>,
+    ) -> Result<(), String> {
         let mut replacement = Self::build(
             self.project.clone(),
             self.kind,
@@ -792,6 +800,9 @@ impl GameSession {
             Some(self.active_components.clone()),
         )?;
         replacement.tick_profiling = self.tick_profiling;
+        if !data.is_empty() {
+            replacement.seed_module_data(data)?;
+        }
         let mut stopped_state = self.state.clone();
         let mut stopped_events = self.events.clone();
         self.executor
@@ -2540,6 +2551,26 @@ mod tests {
             .unwrap();
         assert_eq!(created.load(Ordering::SeqCst), 1);
     }
+    #[test]
+    fn invalid_restart_bootstrap_leaves_the_initialized_world_running() {
+        let control = FixtureControl::default();
+        let mut session =
+            GameSession::new_with_registry(project(), WorldKind::Ecs, registry(control.clone()))
+                .unwrap();
+        session.step(1. / 60., &GameInput::default()).unwrap();
+        let before = serde_json::to_value(session.state()).unwrap();
+        assert!(
+            session
+                .restart_with_module_data(BTreeMap::from([(" ".into(), Value::Null)]))
+                .is_err()
+        );
+        assert_eq!(serde_json::to_value(session.state()).unwrap(), before);
+        assert_eq!(control.stopped.load(Ordering::SeqCst), 0);
+        session.step(1. / 60., &GameInput::default()).unwrap();
+        assert_eq!(session.state().tick, 2);
+        assert_eq!(control.started.load(Ordering::SeqCst), 1);
+    }
+
     #[test]
     fn session_restart_transition_and_drop_stop_initialized_systems_once() {
         let control = FixtureControl::default();

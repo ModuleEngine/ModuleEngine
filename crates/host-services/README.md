@@ -8,11 +8,30 @@ The source manifest specifies the service ID, aliases, source version, explicit 
 
 Game contributions discover `HostServiceRequest` values from their authored schedule. `HostServiceContext` supplies checked asset ID/path metadata, a host-owned resolver for files within the project and its retirement atomic. Omitted or disabled requests construct no instances and perform no factory calls, asset resolution, file reads, directory creation or device calls. An enabled request for a missing factory fails explicitly. Headless hosts keep services disabled by default.
 
-`HostServices::initial_module_data()` merges source-owned bootstrap keys and rejects empty/duplicate keys. A new `GameSession` accepts these opaque values through `seed_module_data` before its first simulation operation, validating the entire candidate before publication. Exact keys, unknown payload fields and explicit null survive. This does not restore the ECS, clock, executor, Custom worker, input edges or service internals. The source package reads its own namespace during initialization and validates/reconstructs its resume and undo data. An authored-preview replacement seeds its fresh candidate before publication; a rejected candidate preserves the previous document/session. Restart starts a fresh session and does not automatically reload the save.
+`HostServices::initial_module_data()` merges source-owned bootstrap keys and rejects empty/duplicate keys. A new `GameSession` accepts these opaque values through `seed_module_data` before its first simulation operation, validating the entire candidate before publication. Exact keys, unknown payload fields and explicit null survive. This does not restore the ECS, clock, executor, Custom worker, input edges or service internals. The source package reads its own namespace during initialization and validates/reconstructs its resume and undo data. An authored-preview replacement seeds its fresh candidate before publication. A rejected candidate preserves the previous document/session.
+
+`HostService::restart_module_data` is empty by default. The persistence owner supplies its last confirmed profile to a new world. A confirmed reset without a later write supplies no data. An outstanding or failed publication blocks Restart before the old world stops. Background mode decodes the retained snapshot once at restart. The operation does not read the file again. A retry requires an explicit restart request.
 
 Service effects happen after committed game operations, including an accepted prefix when a later fixed tick in the same catchup call rejects. Rejected tick events are not delivered, and a no-commit error does not replay earlier events. A service failure remains visible as host activity and does not pretend that the committed tick was rolled back. Every service receives the committed events and reset independently; failures are aggregated so an audio error cannot suppress a save. Interpolated presentation invokes no service. `set_enabled(false)` suppresses external effects while retaining loaded resources and logical diagnostics; enabling an owner built with services disabled cannot create omitted services or perform hidden IO. Stop disables effects; resource lifetime follows each service contract below.
 
 ## Versioned JSON persistence
+
+With the `persistence` feature, `HostServiceRegistry::headless_saves_at` selects
+an existing absolute profile directory for gameplay saves only. When the host
+enables services, `build_headless_gameplay` validates request IDs and requires
+the game to request the selected provider. Other factories stay inactive.
+The profile and asset trees must be disjoint. Before acquiring the lease the
+factory rejects redirected namespace, slot and lock entries. The application
+must control this directory throughout use. This check does not guard against
+concurrent directory replacement. See [Player](../../docs/player.md#headless-saves).
+
+After a failed synchronous write or reset, `has_unsaved_effects()` and
+`unsaved` remain true through idle polling and a host reset. A confirmed save
+of the current data or a successful slot reset clears the flag. An opening
+error alone sets no such flag. Always check `last_error` and `write_blocked`
+as well. The synchronous owner retains no retry payload. Submit the current
+state again after resolving the error. `retry_pending()` reports an error if
+called on an unconfirmed synchronous effect.
 
 An explicitly enabled request acquires an OS lease for the canonical application root, namespace and slot before reading. Another process receives a named-slot refusal without replacing the save. Instances in one process share the lease so a candidate service can be prepared before replacing the previous service. They retain independent source revisions: a stale instance cannot overwrite the newer instance's publication. The last instance releases the lease; process termination releases it as well. Disable and Stop suppress effects; neither they nor ordinary reset release ownership before the instances are dropped. Different slots remain independent. Factory installation and omitted/disabled requests perform no filesystem access.
 

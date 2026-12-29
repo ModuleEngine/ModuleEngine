@@ -57,6 +57,24 @@ pub struct HostOptions {
     pub services_enabled: bool,
 }
 
+impl HostOptions {
+    fn build_gameplay_services(
+        &self,
+        requests: &[HostServiceRequest],
+        context: &HostServiceContext<'_>,
+    ) -> Result<HostServices, String> {
+        match self.render {
+            RenderMode::Graph => self
+                .services
+                .build(requests, context, self.services_enabled),
+            RenderMode::Headless { .. } => {
+                self.services
+                    .build_headless_gameplay(requests, context, self.services_enabled)
+            }
+        }
+    }
+}
+
 fn validate_host_contracts(
     composition: &CompositionContext,
     document: &GraphDocument,
@@ -999,6 +1017,8 @@ fn next_presentation_revision() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
+pub(crate) struct RestartProfile(BTreeMap<String, Value>);
+
 impl GameHost {
     pub fn presentation_ids(&self) -> Vec<String> {
         self.contributions
@@ -1409,14 +1429,14 @@ impl GameHost {
         let retired = Arc::new(std::sync::atomic::AtomicBool::new(false));
         check_preparation_cancelled(cancelled)?;
         let requests = service_requests(&contributions, session.project())?;
-        let services_enabled = options.services_enabled && renderer.is_some();
+        let preferences_enabled = options.services_enabled && renderer.is_some();
         let preferences = preference_requests(
             session.project(),
             &requests,
             &options.services,
-            services_enabled,
+            preferences_enabled,
         )?;
-        let services = options.services.build(
+        let services = options.build_gameplay_services(
             &requests,
             &HostServiceContext {
                 asset_root: &root,
@@ -1424,7 +1444,6 @@ impl GameHost {
                 resolve_relative: module_engine_project::resolve_relative,
                 retired: retired.clone(),
             },
-            services_enabled,
         )?;
         let preference_services = options.services.build(
             &preferences,
@@ -1434,7 +1453,7 @@ impl GameHost {
                 resolve_relative: module_engine_project::resolve_relative,
                 retired: retired.clone(),
             },
-            services_enabled,
+            preferences_enabled,
         )?;
         let preference_data = preference_services.initial_module_data()?;
         player_settings
@@ -1713,23 +1732,29 @@ impl GameHost {
             })?;
         }
         preference_state.reconcile(document);
-        let services =
-            if requests != old_requests || assets.asset_paths() != old_assets.asset_paths() {
-                let mut services = self.options.services.build(
-                    &requests,
-                    &HostServiceContext {
-                        asset_root: &self.root,
-                        asset_paths: &asset_paths,
-                        resolve_relative: module_engine_project::resolve_relative,
-                        retired: self.retired.clone(),
-                    },
-                    self.options.services_enabled && self.renderer.is_some(),
-                )?;
-                services.set_enabled(self.services.enabled());
-                Some(services)
-            } else {
-                None
-            };
+        // The headless save owner never resolves assets. Keep the same lease,
+        // writer and receipts across resource-only author preview refreshes.
+        let assets_changed = self.renderer.is_some() && asset_paths != old_assets.asset_paths();
+        let services = if requests != old_requests || assets_changed {
+            if self.renderer.is_none() && !self.services.is_empty() {
+                return Err(
+                    "Headless save requests changed; replace the complete host explicitly".into(),
+                );
+            }
+            let mut services = self.options.build_gameplay_services(
+                &requests,
+                &HostServiceContext {
+                    asset_root: &self.root,
+                    asset_paths: &asset_paths,
+                    resolve_relative: module_engine_project::resolve_relative,
+                    retired: self.retired.clone(),
+                },
+            )?;
+            services.set_enabled(self.services.enabled());
+            Some(services)
+        } else {
+            None
+        };
         session.seed_module_data(
             services
                 .as_ref()
@@ -1785,8 +1810,8 @@ impl GameHost {
             if !dt.is_finite() || dt < 0. {
                 return Err("Game dt/input must be finite and dt nonnegative".into());
             }
-            self.simulation_started = true;
             self.restart()?;
+            self.simulation_started = true;
             return Ok(0);
         }
         self.simulation_started = true;
@@ -1872,6 +1897,28 @@ impl GameHost {
     /// Restart the whole hosted game, including state held outside GameSession.
     /// Retain compiled code, GPU resources and personal camera orbit.
     pub fn restart(&mut self) -> Result<(), String> {
+        let profile = self.prepare_restart()?;
+        self.restart_prepared(profile)
+    }
+
+    /// A refused restart must leave the current game able to resolve or retry
+    /// its save. This phase does not stop the executor or touch pending input.
+    pub(crate) fn prepare_restart(&mut self) -> Result<RestartProfile, String> {
+        self.poll_services();
+        self.services
+            .restart_module_data()
+            .map(RestartProfile)
+            .inspect_err(|error| {
+                let activity = self
+                    .service_activity
+                    .get_or_insert_with(|| BuildProgress::new("Game services"));
+                activity.fail(format!(
+                    "Restart refused. The current game is still active. {error}"
+                ));
+            })
+    }
+
+    pub(crate) fn restart_prepared(&mut self, profile: RestartProfile) -> Result<(), String> {
         let mut slots = self
             .slots
             .values()
@@ -1885,7 +1932,7 @@ impl GameHost {
             .overrides
             .lock()
             .map_err(|_| "Render controls poisoned")?;
-        self.session.restart()?;
+        self.session.restart_with_module_data(profile.0)?;
         for (slot, replacement) in slots.iter_mut().zip(replacements) {
             **slot = replacement;
         }
