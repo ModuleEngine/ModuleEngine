@@ -102,8 +102,8 @@ files are tracked in `tools/dxc/`.
 
 ## Code Signing
 
-ModuleEngine binaries are not code-signed yet: CI verifies sources but does not
-build release binaries, and no signing certificate is configured. Windows
+[CI](ci.md) builds Release binaries for the Editor and Native Garden.
+Those checks do not publish a release or sign the executables. Windows
 SmartScreen may warn when an unsigned `ModuleEngine.exe` or `Player.exe` is
 started on another computer. Signing needs a certificate or a signing service
 account owned by the project; it will be added with a release workflow. A

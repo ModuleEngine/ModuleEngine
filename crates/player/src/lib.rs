@@ -26,7 +26,7 @@ pub use composition::{
 };
 pub use install::InstallContext;
 #[cfg(feature = "ui")]
-pub use ui::{configure_style, run_benchmark_host, run_host};
+pub use ui::{configure_style, run_benchmark_host, run_host, run_host_with_ui};
 
 /// Export a real rendered frame without introducing a windowing dependency.
 pub fn write_png(path: &std::path::Path, frame: &module_engine_core::Frame) -> Result<(), String> {

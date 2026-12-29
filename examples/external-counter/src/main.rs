@@ -41,7 +41,10 @@ fn run() -> Result<(), String> {
         )
     };
     if window {
-        return module_engine_player::run_host(module_engine_player::ui::prepare_host(host)?);
+        return module_engine_player::run_host_with_ui(
+            module_engine_player::ui::prepare_host(host)?,
+            sample_counter_game::presentation(),
+        );
     }
     let before = hash_file(&root.join("project.json"))?;
     let mut host = host()?;

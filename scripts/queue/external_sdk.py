@@ -15,6 +15,7 @@ spec.loader.exec_module(sdk)
 
 CONSUMER_TESTS = {
     "access_violation_rejects_tick_and_preserves_world_and_portable_state",
+    "external_controls_reject_wrong_owners_and_drive_the_counter_hud",
     "competing_seals_and_foreign_destinations_are_never_replaced",
     "failed_seal_removes_only_its_partial_stage_and_allows_retry",
     "missing_module_version_and_state_schema_reject_before_host_start",

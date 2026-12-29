@@ -1,5 +1,6 @@
 //! Source-installed UI callbacks selected by the host's active contribution ID.
-use eframe::egui::{self, Rect};
+pub use eframe::egui;
+use egui::Rect;
 use module_engine_core::{Camera, GameInput, GameState, GameUiResponse, GameUiStatus};
 use std::sync::OnceLock;
 
@@ -57,12 +58,105 @@ pub fn benchmark_diagnostics(
     }
 }
 
+/// Native games can supply callbacks for the single active runtime owner.
+/// This selection belongs to one Player and never changes the stock catalog.
+#[derive(Default)]
+pub struct WindowUi {
+    external: Option<UiContribution>,
+}
+
+impl WindowUi {
+    pub fn bind(
+        host: &module_engine_host::GameHost,
+        source: UiContribution,
+    ) -> Result<Self, String> {
+        Self::bind_owner(host.presentation_id(), source)
+    }
+
+    fn bind_owner(owner: Option<&str>, source: UiContribution) -> Result<Self, String> {
+        if owner != Some(source.id) {
+            return Err(format!(
+                "UI contribution '{}' does not match the active game",
+                source.id
+            ));
+        }
+        if installed().get(Some(source.id)).is_some() {
+            return Err(format!(
+                "UI contribution '{}' is already installed",
+                source.id
+            ));
+        }
+        Ok(Self {
+            external: Some(source),
+        })
+    }
+
+    fn source(&self, id: Option<&str>) -> Option<&UiContribution> {
+        match &self.external {
+            Some(source) => (Some(source.id) == id).then_some(source),
+            None => installed().get(id),
+        }
+    }
+
+    pub(crate) fn owns_window_controls(&self, id: Option<&str>) -> bool {
+        self.source(id)
+            .is_some_and(|source| source.controls_with_status.is_some())
+    }
+
+    pub fn collect_input_with_status(
+        &self,
+        ui: &mut egui::Ui,
+        response: &egui::Response,
+        collection: InputCollection<'_>,
+        status: &GameUiStatus,
+    ) -> CollectedInput {
+        collect_contribution_input_with_status(
+            self.source(collection.id),
+            ui,
+            response,
+            collection,
+            status,
+        )
+    }
+
+    pub(crate) fn preview_aim(
+        &self,
+        id: Option<&str>,
+        state: &GameState,
+        input: &GameInput,
+        pointer_active: bool,
+        capture_attack: bool,
+    ) -> Option<[f32; 3]> {
+        self.source(id)?
+            .preview_aim
+            .and_then(|callback| callback(state, input, pointer_active, capture_attack))
+    }
+
+    pub(crate) fn capture_input(&self, id: Option<&str>, state: &GameState) -> GameInput {
+        self.source(id)
+            .and_then(|source| source.capture_input)
+            .map_or_else(GameInput::default, |callback| callback(state))
+    }
+
+    pub(crate) fn has_input(&self, id: Option<&str>, input: &GameInput) -> bool {
+        self.source(id)
+            .and_then(|source| source.has_input)
+            .map_or_else(
+                || {
+                    !input.actions.is_empty()
+                        || !input.values.is_empty()
+                        || !input.action_values.is_empty()
+                        || input.restart
+                },
+                |callback| callback(input),
+            )
+    }
+}
+
 /// Status-aware UI owns application shortcuts (for example Escape to pause).
 /// Legacy presentations retain the application's historical Escape-to-close.
 pub fn source_owns_window_controls(id: Option<&str>) -> bool {
-    installed()
-        .get(id)
-        .is_some_and(|source| source.controls_with_status.is_some())
+    WindowUi::default().owns_window_controls(id)
 }
 
 pub fn read_input_for(
@@ -183,13 +277,7 @@ pub fn collect_input_with_status_for(
     collection: InputCollection<'_>,
     status: &GameUiStatus,
 ) -> CollectedInput {
-    collect_contribution_input_with_status(
-        installed().get(collection.id),
-        ui,
-        response,
-        collection,
-        status,
-    )
+    WindowUi::default().collect_input_with_status(ui, response, collection, status)
 }
 
 fn collect_contribution_input(
@@ -281,32 +369,15 @@ pub fn preview_aim_for(
     pointer_active: bool,
     capture_attack: bool,
 ) -> Option<[f32; 3]> {
-    installed()
-        .get(id)?
-        .preview_aim
-        .and_then(|callback| callback(state, input, pointer_active, capture_attack))
+    WindowUi::default().preview_aim(id, state, input, pointer_active, capture_attack)
 }
 
 pub fn has_input_for(id: Option<&str>, input: &GameInput) -> bool {
-    installed()
-        .get(id)
-        .and_then(|contribution| contribution.has_input)
-        .map_or_else(
-            || {
-                !input.actions.is_empty()
-                    || !input.values.is_empty()
-                    || !input.action_values.is_empty()
-                    || input.restart
-            },
-            |callback| callback(input),
-        )
+    WindowUi::default().has_input(id, input)
 }
 
 pub fn capture_input_for(id: Option<&str>, state: &GameState) -> GameInput {
-    installed()
-        .get(id)
-        .and_then(|contribution| contribution.capture_input)
-        .map_or_else(GameInput::default, |callback| callback(state))
+    WindowUi::default().capture_input(id, state)
 }
 
 #[cfg(test)]
@@ -447,6 +518,28 @@ mod tests {
             has_input: None,
             capture_input: None,
         }
+    }
+
+    #[test]
+    fn external_ui_needs_an_active_owner_and_cannot_replace_installed_callbacks() {
+        assert!(WindowUi::bind_owner(None, synthetic_contribution(None)).is_err());
+        for id in [
+            "arpg.presentation",
+            "g1.presentation",
+            "puzzle.presentation",
+        ] {
+            if installed().get(Some(id)).is_some() {
+                let mut source = synthetic_contribution(None);
+                source.id = id;
+                assert!(WindowUi::bind_owner(Some(id), source).is_err());
+            }
+        }
+        let source = synthetic_contribution(None);
+        let id = source.id;
+        let session = WindowUi::bind_owner(Some(id), source).unwrap();
+        assert!(session.source(Some(id)).is_some());
+        assert!(session.source(Some("other.presentation")).is_none());
+        assert!(WindowUi::default().source(Some(id)).is_none());
     }
 
     #[test]

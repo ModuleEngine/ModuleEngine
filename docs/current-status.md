@@ -46,6 +46,11 @@ New templates include the tools for project creation, explicit updates and
 builds with SDK verification. These commands work without the engine checkout.
 Existing projects keep their original command line.
 
+A game can pass its own controls and HUD to `run_host_with_ui` for the active
+runtime owner. The external counter demonstrates this binding without a stock
+registration. Its egui test covers input, state, HUD text and restart without
+a native window. Editor and benchmark registrations are unchanged.
+
 Packaged applications use the precompiled-only script provider. Editor Play and export retain the authoring provider. Existing Custom manifests are unchanged.
 
 Editor uses GameHost for all playable projects. Opening a project requires `game`. The root `project.json` contains a neutral scene. See [preview boundaries](architecture.md) for the remaining internal graphs.

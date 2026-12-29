@@ -122,11 +122,23 @@ the visible result separately in a window.
 
 The default command runs 120 real `GameHost` ticks, checks the game-owned state
 and retains authored project bytes. `--window` runs the same system through
-`Player::run_host`. The software renderer draws the scene on the CPU.
+`module_engine_player::run_host_with_ui`. The software renderer draws the scene on the CPU.
 The native Player window requires a Vulkan-capable device and driver for
 presentation. To check the simulation without opening a window, run the EXE
 without arguments. This check does not measure frame rate or when the image
 appears on screen.
+
+The game registers an active `GameContribution` and supplies matching
+`UiContribution` callbacks to this window. Space adds 60 to the counter once
+per key press in addition to the ordinary step. R restarts the session.
+The HUD displays the committed count. Other windows keep their own controls.
+The example uses `module_engine_player::presentations::egui` for compatible
+callback types. No changes to the installed SDK or stock game table are needed.
+
+The consumer test uses `WindowUi::bind` and the same controls-first input path.
+It passes an egui key event through the game, checks the text in the next HUD
+and restarts. It also checks the unfocused state and rejection of a wrong game
+ID. Physical input and window presentation require separate confirmation.
 
 Runtime content is resolved beside the executable, never from the current directory,
 the original engine checkout or an SDK locator. The delivery consists of the
@@ -148,7 +160,7 @@ remains absent. Atomic publication alone does not guarantee power-loss durabilit
 
 The example pins the profile, modules, SDK and state schemas. Ordinary validation
 and launch preserve those pins and require matching file hashes after relocation.
-The format and game rules are unchanged. The five Rust tests include a failed
+The six Rust tests include a failed
 partial write followed by a successful retry and two interleaved publications.
 On Unix the latter also checks dangling symlinks created before and during export.
 
