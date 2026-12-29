@@ -8,6 +8,7 @@ The [approved 1.0 architecture](decisions.md#native-sdk-10) is a target, not a c
 
 [Save As](asset-workspace-api.md) into an existing folder now shares the project
 writer lock with Save and file history. Rollback checks changed outputs before removal.
+The editor publishes a metadata backup only after flushing and verifying its contents.
 Picker imports stage outside the catalog and publish resources and project
 metadata together. Asset scans refuse incomplete generations.
 

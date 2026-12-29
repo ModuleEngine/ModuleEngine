@@ -948,6 +948,16 @@ impl SaveCommit {
         target: &Path,
         original: Option<&[u8]>,
     ) -> Result<(), String> {
+        self.publish_metadata_with(staged, target, original, write_new)
+    }
+
+    fn publish_metadata_with(
+        &mut self,
+        staged: &Path,
+        target: &Path,
+        original: Option<&[u8]>,
+        write_backup: impl FnOnce(&Path, &[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
         let Some(original) = original else {
             return self.install_new(staged, target);
         };
@@ -965,7 +975,15 @@ impl SaveCommit {
             path: target.to_path_buf(),
             hash: hash_file(staged)?,
         };
-        write_new(&backup.path, original)?;
+        // Keep partial writes in the operation's private directory. A visible
+        // backup is complete and belongs to this rollback journal.
+        let pending =
+            staged.with_file_name(backup.path.file_name().ok_or("Missing backup filename")?);
+        write_backup(&pending, original)?;
+        if hash_file(&pending)? != backup.hash {
+            return Err("Staged backup differs from the accepted original".into());
+        }
+        move_new_file(&pending, &backup.path)?;
         self.created.push(backup.clone());
         check_metadata(target, Some(original))?;
         fs::rename(staged, target).map_err(|e| e.to_string())?;
@@ -2334,6 +2352,53 @@ mod tests {
         drop(guard);
         save_as_confirmed(&original, &path, &doc, &full).unwrap();
         cleanup(&root);
+    }
+
+    #[test]
+    fn interrupted_metadata_backup_never_publishes_a_partial_recovery_file() {
+        for interrupted in [false, true] {
+            let root = fixture();
+            let stage = root.join("stage");
+            fs::create_dir(&stage).unwrap();
+            let target = root.join("game.json");
+            let staged = stage.join("game.json");
+            fs::write(&target, b"initial").unwrap();
+            fs::write(&staged, b"new").unwrap();
+            let mut changes = SaveCommit::default();
+            let result = changes.publish_metadata_with(
+                &staged,
+                &target,
+                Some(b"initial"),
+                |backup, bytes| {
+                    assert_eq!(backup.parent(), Some(stage.as_path()));
+                    write_new(backup, &bytes[..2])?;
+                    if interrupted {
+                        return Err("interrupted flush".into());
+                    }
+                    Ok(())
+                },
+            );
+            let error = result.unwrap_err();
+            assert!(
+                error.contains(if interrupted {
+                    "interrupted flush"
+                } else {
+                    "Staged backup differs"
+                }),
+                "{error}"
+            );
+            changes.rollback(&stage).unwrap();
+            assert_eq!(fs::read(target).unwrap(), b"initial");
+            assert_eq!(fs::read(staged).unwrap(), b"new");
+            assert!(fs::read_dir(&root).unwrap().all(|file| {
+                !file
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".backup-")
+            }));
+            cleanup(&root);
+        }
     }
 
     #[test]

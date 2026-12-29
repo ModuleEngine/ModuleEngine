@@ -197,9 +197,12 @@ and recheck the generation if it first appeared during a read. See
 Save As and other deliveries into an existing folder also take the destination
 writer guard before installing files. They recheck project and binding contents
 including absence, install new resources without replacing an existing file,
-and keep the guard through rollback. If a created file, replaced metadata or a
-backup has changed, rollback reports a conflict and leaves recovery material.
-Writers outside this protocol can still race a filesystem operation.
+and keep the guard through rollback. Before exposing a backup, the editor
+flushes it in the staging directory and compares it against the confirmed
+original. A partial write cannot become a visible recovery copy. If a created
+file, replaced metadata or a backup has changed, rollback reports a conflict
+and leaves recovery material. Writers outside this protocol can still race a
+filesystem operation.
 
 `with_project_source(ProjectFileState)` attaches the accepted project/scene
 file generation. Resource operations that update a scene reference then publish
