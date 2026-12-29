@@ -1,6 +1,7 @@
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -33,7 +34,42 @@ class Acceptance(unittest.TestCase):
             (self.root/n).write_bytes(b)
 
     def test_exact(self):
-        self.assertTrue(g.analyse(self.m, self.root)["accepted"])
+        result = g.analyse(self.m, self.root)
+        self.assertTrue(result["accepted"])
+        self.assertEqual([m["changed_pixels"] for m in result["differences"]], [0, 0])
+
+    def test_tick_zero_and_structured_context_match_only_with_identical_types(self):
+        for context in self.m["contexts"].values():
+            context.update(tick=0, camera={"eye": [1, 2, 3]}, history_reset=["load", "reset"])
+        self.assertEqual(g.analyse(self.m, self.root)["status"], "exact")
+        for fields in ({"tick": False}, {"tick": 0.0}, {"camera": {"eye": [True, 2, 3]}},
+                       {"camera": {"eye": [1.0, 2, 3]}}):
+            candidate = dict(self.m["contexts"]["baseline"], **fields)
+            self.m["contexts"]["candidate"] = candidate
+            with self.subTest(fields=fields):
+                self.assertEqual(g.analyse(self.m, self.root)["status"], "incomparable")
+        for context in self.m["contexts"].values():
+            context.update(tick=-1, camera="same")
+        self.assertEqual(g.analyse(self.m, self.root)["status"], "incomparable")
+        for context in self.m["contexts"].values():
+            context.update(tick=1, camera="  ")
+        self.assertEqual(g.analyse(self.m, self.root)["status"], "incomparable")
+
+    def test_hard_links_cannot_stand_in_for_distinct_captures(self):
+        os.link(self.root / "a", self.root / "alias")
+        for role in ("baseline", "candidate"):
+            manifest = copy.deepcopy(self.m)
+            manifest[role][1] = "alias"
+            with self.subTest(role=role), self.assertRaisesRegex(ValueError, "distinct file"):
+                g.analyse(manifest, self.root)
+        self.m["baseline"] = "ab"
+        with self.assertRaises(ValueError):
+            g.analyse(self.m, self.root)
+
+    def test_duplicate_evidence_keys_do_not_hide_a_failed_check(self):
+        raw = '{"artifact_review":{"visibility":"failed","visibility":"passed"}}'
+        with self.assertRaisesRegex(ValueError, "Duplicate evidence key"):
+            json.loads(raw, object_pairs_hook=g.unique_object)
 
     def test_unknown_reset_and_unreviewed_temporal_effect_block(self):
         self.m["contexts"]["candidate"].pop("history_reset")
@@ -76,6 +112,33 @@ class Acceptance(unittest.TestCase):
     def test_clusters_do_not_wrap_rows(self):
         b=bytes(32);a=bytearray(b);a[12]=a[16]=1
         self.assertEqual(g.delta(b,a,4,2)["largest_cluster_pixels"],1)
+
+    def test_all_three_by_three_masks_use_four_connected_clusters(self):
+        for mask in range(1 << 9):
+            pixels = {(i % 3, i // 3) for i in range(9) if mask & (1 << i)}
+            data = bytearray(36)
+            for x, y in pixels:
+                data[4 * (3 * y + x) + 3] = 5
+            report = g.delta(bytes(36), data, 3, 3)
+            self.assertEqual(report["changed_pixels"], len(pixels), mask)
+            self.assertEqual(report["max_channel_delta"], [0, 0, 0, 5 if pixels else 0], mask)
+            bounds = None
+            if pixels:
+                xs, ys = zip(*pixels)
+                bounds = [min(xs), min(ys), max(xs), max(ys)]
+            self.assertEqual(report["bounds_xy_inclusive"], bounds, mask)
+            largest = 0
+            while pixels:
+                group = {pixels.pop()}
+                while True:
+                    edge = {(x, y) for x, y in pixels
+                            if any(abs(x - u) + abs(y - v) == 1 for u, v in group)}
+                    if not edge:
+                        break
+                    pixels -= edge
+                    group |= edge
+                largest = max(largest, len(group))
+            self.assertEqual(report["largest_cluster_pixels"], largest, mask)
 
     def test_minimal_preapproved_change_finishes_without_new_decision(self):
         self.change([0])

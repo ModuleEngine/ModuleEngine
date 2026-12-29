@@ -70,7 +70,13 @@ The tool supports only that fixed format/layout. The named input files are read 
 hashed: `inputs_sha256` is the SHA-256 of their logical-name-to-SHA-256 map encoded
 the same way. Include every input relevant to the claim, including recorded play
 and reset history. This checks saved bytes, not whether the GPU actually used them.
-Do not use the same recorded image path in both version groups.
+Each repeat needs its own regular file, including across versions. Hard links
+and symbolic links to a previously used capture refer to the same file. File
+identity cannot establish that separate copies came from independent renders.
+Use a nonnegative integer for the tick and a nonblank string, nonempty array or
+nonempty object for each stand, camera, state and reset record. The tool compares
+the sorted JSON encodings of both contexts, including value types. In particular,
+`true` cannot stand in for `1`. Duplicate JSON keys invalidate the manifest.
 
 Exit 0 means `exact`, or `within_approved_scope` after strict repeats, matching
 context and actual input hashes, applicable prior approval and all recorded artifact
