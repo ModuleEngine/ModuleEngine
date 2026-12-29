@@ -123,7 +123,8 @@ def prepare(copy, receipt):
     if r.count(save_event) != 2:
         raise ValueError("Expected exactly two g1.save payload construction sites")
     r = r.replace(save_event, f'{{ let _payload = {probe}::Span::new("save_payload_prepare"); {save_event} }}')
-    state_publish = '        game.module_data.insert(\n            PROFILE_KEY.into(),'
+    state_publish = ('        game.module_data.set(\n            PROFILE_KEY.into(),\n'
+                     '            serde_json::to_value(profile).map_err(|e| e.to_string())?,')
     r = replace(r, state_publish, f'        let _publish = {probe}::Span::new("authored_state_serialization");\n' + state_publish)
     texts[rules] = r
     generated = copy / "crates/engine-core/src/garden_save_probe.rs"
