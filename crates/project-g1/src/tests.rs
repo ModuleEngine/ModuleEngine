@@ -375,9 +375,18 @@ fn blocked_moves_do_not_count_or_save_and_undo_after_win_preserves_best_and_unlo
         initialize(&mut session);
         action(&mut session, "g1.play");
         let before = profile(session.state()).unwrap();
+        let start = session.shared_state();
         tick(&mut session, &direction_input(Direction::South));
         assert_eq!(profile(session.state()).unwrap(), before);
         assert!(!session.events().iter().any(|event| event.name == "g1.save"));
+        assert!(std::ptr::eq(
+            &start.module_data[PROFILE_KEY],
+            &session.shared_state().module_data[PROFILE_KEY]
+        ));
+        assert_eq!(
+            session.events(),
+            &[GameEvent::new("g1.audio", json!({"cue":"blocked"}))]
+        );
         tick(&mut session, &direction_input(Direction::North));
         assert_eq!(view(session.state()).unwrap().phase, Phase::Victory);
         action(&mut session, "g1.undo");
@@ -1154,6 +1163,28 @@ fn diagnostic_loaded_history() {
             json!({"length":length,"bytes":serde_json::to_vec(&saved).unwrap().len(),"reused":reused,"restore":restore,"idle":idle,"blocked":blocked,"move":movement,"undo":undo})
         );
     }
+}
+
+#[test]
+fn blocked_direction_does_not_intercept_compound_commands_or_an_undo_branch() {
+    let mut game = session(WorldKind::Ecs);
+    initialize(&mut game);
+    action(&mut game, "g1.play");
+    tick(&mut game, &direction_input(Direction::East));
+    let mut input = direction_input(Direction::South);
+    input.actions.insert("g1.undo".into());
+    tick(&mut game, &input);
+    assert_eq!(view(game.state()).unwrap().moves, 0);
+    assert!(game.events().iter().any(|e| e.name == "g1.save"));
+    let accepted = game.shared_state();
+    tick(&mut game, &direction_input(Direction::South));
+    assert!(std::ptr::eq(
+        &accepted.module_data[PROFILE_KEY],
+        &game.state().module_data[PROFILE_KEY]
+    ));
+    tick(&mut game, &direction_input(Direction::North));
+    assert_eq!(view(game.state()).unwrap().phase, Phase::Victory);
+    assert!(game.events().iter().any(|e| e.name == "g1.save"));
 }
 
 #[test]
