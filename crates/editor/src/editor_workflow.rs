@@ -1106,7 +1106,7 @@ impl Editor {
             } else {
                 self.history.undo();
             }
-            self.restore_document(document);
+            self.apply_restored_document(document);
             self.workflow.saved = self.document.clone();
             self.history_dirty = false;
             self.dirty = false;
@@ -1218,9 +1218,7 @@ impl Editor {
                         }
                         Ok(Outcome::Asset(operation)) => {
                             let operation = *operation;
-                            if let Err(error) = self
-                                .validate_candidate(&operation.document, self.can_author_engine())
-                                .and_then(|_| self.validate_asset_restore(&operation.document))
+                            if let Err(error) = self.validate_document_restore(&operation.document)
                             {
                                 let root = self.project_asset_root();
                                 let rollback = operation
@@ -1272,11 +1270,12 @@ impl Editor {
                                         })
                                         .cloned()
                                 });
+                            self.cancel_active_scene_gestures();
                             let label = operation.record.label.clone();
                             if let Some(state) = &operation.source_files {
                                 self.source_files = Ok(state.clone());
                             }
-                            self.restore_document(operation.document.clone());
+                            self.apply_restored_document(operation.document.clone());
                             material_accepted = true;
                             self.history_dirty = false;
                             let entry =
@@ -3323,6 +3322,78 @@ pub(crate) mod workflow_tests {
             b"external edit"
         );
     }
+    #[test]
+    fn saved_version_refusal_preserves_redo_and_acceptance_creates_a_single_step() {
+        let (fixture, mut editor) = Fixture::new(false);
+        let original = editor.document.clone();
+        edit_name(&mut editor);
+        editor.undo();
+        assert_eq!(editor.document, original);
+        let cursor = editor.history.cursor();
+        let redo = editor.history.redo_id();
+        assert!(redo.is_some());
+        let revision = editor.document_revision;
+        let mut version = original.clone();
+        version.name = "Restored version".into();
+        editor.json_draft = "{".into();
+        editor.json_dirty = true;
+        assert!(editor.restore_saved_version(&version).is_err());
+        assert_eq!(editor.json_draft, "{");
+        editor.json_dirty = false;
+        let mut missing = version.clone();
+        let absent = fixture.root.join("assets/absent.png");
+        fs::create_dir_all(absent.parent().unwrap()).unwrap();
+        fs::write(&absent, b"asset bytes").unwrap();
+        let mut manifest = AssetManifest::default();
+        manifest
+            .register("absent", "assets/absent.png", &fixture.root)
+            .unwrap();
+        missing.asset_manifest = serde_json::to_value(manifest).unwrap();
+        fs::remove_file(&absent).unwrap();
+        assert!(editor.restore_saved_version(&missing).is_err());
+        assert_eq!(editor.document, original);
+        assert_eq!(editor.document_revision, revision);
+        assert_eq!(editor.history.cursor(), cursor);
+        assert_eq!(editor.history.redo_id(), redo);
+        editor.restore_saved_version(&version).unwrap();
+        assert_eq!(editor.history.cursor(), cursor + 1);
+        assert_eq!(editor.document, version);
+        editor.undo();
+        assert_eq!(editor.document, original);
+    }
+
+    #[test]
+    fn late_json_draft_rejects_the_file_job_before_it_can_acknowledge_a_new_version() {
+        let (fixture, mut editor) = Fixture::new(false);
+        let ctx = egui::Context::default();
+        editor.perform_asset_action(
+            BrowserAction::NewFolder {
+                path: "assets/pending".into(),
+            },
+            &ctx,
+        );
+        assert!(editor.workflow.job.is_some(), "{}", editor.status);
+        let before = editor.document.clone();
+        let cursor = editor.history.cursor();
+        let saved = editor.workflow.saved.clone();
+        editor.json_draft = "{".into();
+        editor.json_dirty = true;
+        drain_file_job(&mut editor, &ctx);
+        assert!(editor.workflow.show_report, "{}", editor.status);
+        assert!(
+            editor.workflow.report.contains("JSON"),
+            "{}",
+            editor.workflow.report
+        );
+        assert!(editor.json_dirty);
+        assert_eq!(editor.json_draft, "{");
+        assert_eq!(editor.document, before);
+        assert_eq!(editor.history.cursor(), cursor);
+        assert_eq!(editor.workflow.saved, saved);
+        assert!(!fixture.root.join("assets/pending").exists());
+        assert_eq!(project::read(&fixture.path).unwrap(), before);
+    }
+
     #[test]
     fn folder_transaction_has_undo_even_when_project_json_is_identical() {
         let (fixture, mut editor) = Fixture::new(true);

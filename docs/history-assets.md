@@ -18,6 +18,12 @@ The editor writes and synchronizes a temporary sibling before publishing the che
 
 **Saved versions** shows up to 30 readable checkpoints, newest first. It reports unreadable JSON, non-regular entries and mismatched file names separately. Other checkpoints stay available. Resolve pending File JSON, Gameplay Systems, Inspector, material, module parameter and stateful tool drafts before **Restore**. Finish or cancel an open scene dialog first. The strict `CheckpointStore::list` API still reports a failed scan when any published entry is invalid.
 
+Checkpoints reject repeated JSON keys, even in nested opaque data and when
+different spellings decode to the same name. Restore and Merge finish their
+admission checks before recording the accepted document. File history and
+completed asset jobs validate before acknowledging an edit. A refused job
+reports its rollback result and keeps the pending draft.
+
 Assets-window operations, including import, folder creation, rename, move, file deletion and restoration, have their own history boundary even without a JSON change. Undo/Redo restore files and document together, checking current file contents before rollback; the result is saved. If an external tool changed a file after the operation, the editor refuses to overwrite it through history. A completed Move/Rotate/Scale gesture also creates one entry; Escape cancels an unfinished gesture.
 
 A checkpoint or merge contains the document, not a complete historical snapshot of all files. Asset paths, IDs, hashes and dependencies are checked before application. A version with a missing file, old path after a move or deleted ID is rejected before document and history changes. Restore required files first through file Undo or the Assets trash. Rust/HLSL sources are not overwritten automatically when restoring a version. Details: [Scene and Assets](scene-assets.md) and [file-transaction API](asset-workspace-api.md).

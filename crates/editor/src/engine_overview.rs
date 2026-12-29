@@ -2158,7 +2158,7 @@ mod tests {
         let edited = inventory(&mut editor);
         assert!(!Arc::ptr_eq(&initial, &edited));
         assert_eq!(record(&edited, "world.ecs").participation.value, Some(true));
-        editor.restore_document(document.clone());
+        editor.restore_saved_version(&document).unwrap();
         assert!(editor.overview.invalidated_at.is_some());
         assert_eq!(
             record(&inventory(&mut editor), "world.objects")

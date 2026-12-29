@@ -224,7 +224,11 @@ fn read_checkpoint(path: &Path) -> Result<Checkpoint, String> {
             path.display()
         ));
     }
-    let item: Checkpoint = read_json(path)?;
+    let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let value = crate::engine_migration::parse_source(&bytes)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let item: Checkpoint =
+        serde_json::from_value(value).map_err(|e| format!("{}: {e}", path.display()))?;
     if !valid_checkpoint_id(&item.id) || path.file_stem() != Some(item.id.as_ref()) {
         return Err(format!(
             "{}: checkpoint identifier does not match the file name",
@@ -385,10 +389,6 @@ pub fn save_document_with_backup(
         .map_err(|e| format!("{e}; new document retained at {}", temporary.display()))?;
     Ok(backup)
 }
-fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, String> {
-    serde_json::from_slice(&fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?)
-        .map_err(|e| format!("{}: {e}", path.display()))
-}
 pub(crate) fn write_new_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
     let mut file = fs::OpenOptions::new()
@@ -510,6 +510,38 @@ mod tests {
             fs::read(root.join(format!("{}.json", saved.id))).unwrap(),
             before
         );
+        remove_test_directory(&root);
+    }
+
+    #[test]
+    fn checkpoint_rejects_duplicate_keys_inside_opaque_values_without_hiding_its_neighbor() {
+        let root = std::env::temp_dir().join(format!("module-project-{}", unique_id()));
+        let store = CheckpointStore::new(&root);
+        let mut document = demo_document(WorldKind::Ecs);
+        document.asset_manifest = serde_json::json!({"opaque":[{"future":null}]});
+        let good = store.save("preserve", &document).unwrap();
+        let mut altered = good.clone();
+        for (id, duplicate) in [
+            ("literal", r#""future":1,"future":null"#),
+            ("escaped", r#""f\u0075ture":false,"future":null"#),
+        ] {
+            altered.id = id.into();
+            let bytes =
+                serde_json::to_string(&altered)
+                    .unwrap()
+                    .replacen(r#""future":null"#, duplicate, 1);
+            let path = root.join(format!("{id}.json"));
+            fs::write(&path, &bytes).unwrap();
+            let error = store.load(id).unwrap_err();
+            assert!(error.contains("Duplicate JSON key 'future'"), "{error}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
+        }
+        let scan = store.recent(30).unwrap();
+        assert_eq!(scan.errors.len(), 2);
+        assert_eq!(scan.entries.len(), 1);
+        assert_eq!(scan.entries[0].id, good.id);
+        assert_eq!(store.load(&good.id).unwrap(), document);
+        assert!(store.list().is_err());
         remove_test_directory(&root);
     }
 

@@ -826,12 +826,20 @@ impl Editor {
         self.validate_asset_restore(document)
     }
 
-    fn restore_document(&mut self, document: GraphDocument) {
-        self.cancel_active_scene_gestures();
-        if let Err(error) = self.validate_document_restore(&document) {
-            self.status = error;
-            return;
+    fn restore_saved_version(&mut self, document: &GraphDocument) -> Result<(), String> {
+        if let Some(blocker) = self.checkpoint_restore_blocker() {
+            return Err(blocker);
         }
+        self.validate_document_restore(document)?;
+        self.record_validated_restore("Restore version", document.clone());
+        Ok(())
+    }
+
+    fn record_validated_restore(&mut self, label: &str, document: GraphDocument) {
+        self.cancel_active_scene_gestures();
+        self.flush_history();
+        self.history.record(label, &document);
+        self.prune_asset_history();
         self.apply_restored_document(document);
     }
 

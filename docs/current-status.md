@@ -92,6 +92,7 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 - **Scene editing.** Redrawing Inspector with the same selection avoids copying other scenes. [Cancelling a transform](scene-files.md) restores the authored pose even when preview preparation fails.
 - **Editor JSON and history.** Duplicate object keys block File Apply and Save, raw component edits, node parameters and execution graph drafts. A rejected in-memory [Undo or Redo](history-assets.md) keeps the cursor and reports the reason.
 - **[Checkpoints](history-assets.md).** The Saved versions panel lists readable checkpoints alongside errors for broken entries. Restore respects pending drafts. Files are synchronized before publication without replacement.
+  Duplicate JSON keys invalidate the affected checkpoint. Restore, Merge and file jobs finish validation before acknowledging a revision.
 
 - **Minimal audio delivery.** Player selects playback from actual requests. A registered owner can prove the exact stock controller does not read files, allowing unused cue WAVs to be omitted. Unknown or changed code retains the declared library. Authored data and Team rights remain intact. See [audio delivery boundaries](player.md#minimal-audio-package).
 
