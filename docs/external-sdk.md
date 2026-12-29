@@ -76,24 +76,33 @@ package checking and `GameHost` execution. Existing stock APIs retain the stock
 catalog. Native Cargo features still match exactly; external modules are pinned
 through the ordinary module versions and state/component schema locks.
 
-Copy the built `sample-counter-game` executable into a new game-delivery folder.
-On Windows its filename ends with `.exe`. Use that executable once to create a
-new adjacent content directory:
+The example builds two executables. The developer keeps `sample-counter-pack`.
+The recipient gets `sample-counter-game` and its adjacent `content` directory.
+The two binaries use the same game-owned module registration and project pin.
+Only the producer builds the game document and publishes a package. Existing
+template copies keep their previous CLI. Create a fresh consumer to use the split.
 
-```text
-sample-counter-game.exe --seal E:/my-delivery/content
-sample-counter-game.exe
-sample-counter-game.exe --window
+For example, from the consumer's Release output directory on Windows, choose
+a new delivery directory and run these PowerShell commands.
+
+```powershell
+New-Item -ItemType Directory -Path E:/my-delivery -ErrorAction Stop
+Copy-Item -LiteralPath ./sample-counter-game.exe -Destination E:/my-delivery/
+./sample-counter-pack.exe --seal E:/my-delivery/content
+E:/my-delivery/sample-counter-game.exe
+E:/my-delivery/sample-counter-game.exe --window
 ```
 
-To change one authored value without compiling code, copy that same executable
-to another new delivery folder and run
-`sample-counter-game.exe --seal E:/my-data-variant/content --red 17`. This changes
-the object's red channel from 220 to 17. The normal 120-tick report includes its
-final world objects, so the value can be checked independently of the image;
-the executable hash must remain identical. Existing delivery folders and their
-authored files are retained. A separate window check is required to confirm
-the visible result.
+Keep the packer out of the delivery. The game rejects `--seal` even if the
+developer tool is available elsewhere. On Linux use the binaries without
+the `.exe` suffix and choose a corresponding local directory.
+
+To vary one authored value, copy the same game to a second new folder and use
+`./sample-counter-pack.exe --seal E:/my-data-variant/content --red 17` from
+the original build. This changes the object's red channel from 220 to 17.
+Check the final world in the 120-tick report and compare the game executable
+hashes. They must remain identical. The earlier content stays intact. Check
+the visible result separately in a window.
 
 The default command runs 120 real `GameHost` ticks, checks the game-owned state
 and retains authored project bytes. `--window` runs the same system through
@@ -109,7 +118,7 @@ executable and `content`. It ships no Rust source files, Cargo or Editor. It has
 persistence or audio service enabled. The content identity prevents accidentally
 running another project's package with this executable.
 
-`--seal` prepares this example's package in a temporary sibling directory.
+`sample-counter-pack --seal` prepares this example's package in a temporary sibling directory.
 It validates the package before publishing it. On Windows and Linux, it shares
 the Editor's atomic directory move, which refuses to overwrite an existing file,
 an empty or nonempty directory, or a symlink, even if it appears during export.
@@ -133,6 +142,13 @@ worker nor a Custom manifest. Existing Custom packages may still carry source
 in their manifests. A source SDK is a development input.
 
 ## Verification and limits
+
+The external SDK check retains the build tools separately. Each of the four
+deliveries must contain exactly one game executable and three data files.
+The game must reject both producer commands without creating a destination
+or modifying its files. The check verifies that known packaging markers are
+present in the developer binary and absent in the game. It runs the original
+A delivery again after the update to confirm exact rollback of the replay.
 
 The queued build remaps the developer home and temporary consumer paths for
 Rust diagnostics. It rejects known generator fragments and those local path

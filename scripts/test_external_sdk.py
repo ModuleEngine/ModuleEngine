@@ -33,11 +33,36 @@ class FixedSdkTests(unittest.TestCase):
                 exe.write_bytes(b"prefix" + marker + b"suffix")
                 with self.assertRaisesRegex(ValueError, "authoring generator"):
                     runner.check_release_image(exe, prefixes)
+            for marker in runner.PACKER_MARKERS:
+                exe.write_bytes(b"prefix" + marker + b"suffix")
+                with self.assertRaisesRegex(ValueError, "content preparation"):
+                    runner.check_release_image(exe, prefixes)
             for path in prefixes:
                 for encoding in ("utf-8", "utf-16-le"):
                     exe.write_bytes(b"prefix" + path.encode(encoding) + b"suffix")
                     with self.assertRaisesRegex(ValueError, "local build path"):
                         runner.check_release_image(exe, prefixes)
+
+    def test_game_inventory_rejects_the_producer_and_unlisted_metadata(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            (root / "content").mkdir()
+            game = "sample-counter-game"
+            files = (game, "content/application.json", "content/project.json", "content/player.json")
+            for file in files:
+                (root / file).write_bytes(b"fixture")
+            self.assertEqual(set(runner.delivery_inventory(root, game)), set(files))
+            # sdk.inventory intentionally omits the SDK manifest at its root.
+            # A game delivery must reject it along with the development tool.
+            for file in ("sample-counter-pack", "sdk-package.json", "content/authored.rs"):
+                extra = root / file
+                extra.write_bytes(b"unexpected")
+                with self.assertRaisesRegex(ValueError, "sealed content"):
+                    runner.delivery_inventory(root, game)
+                extra.unlink()
+            (root / "content/project.json").unlink()
+            with self.assertRaisesRegex(ValueError, "sealed content"):
+                runner.delivery_inventory(root, game)
 
     def test_native_diagnostics_do_not_corrupt_replay_or_rejection(self):
         with tempfile.TemporaryDirectory() as name:

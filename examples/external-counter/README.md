@@ -9,24 +9,24 @@ its source commit and file hashes, then creates a new consumer beside its fixed
 place or change SDK source files to implement game rules.
 
 The project owns `sample.counter`, `CounterState`, its state schema and object
-motion rule. Build explicitly with `cargo build --offline --release`; keep the
+motion rule. Build both binaries with `cargo build --offline --release`. Keep the
 resulting project `Cargo.lock` and use `--locked` for later builds and tests.
 Run `cargo test --offline --locked --release -- --test-threads=1` for catalog,
 write-access rollback and independent-session checks.
 
-Copy the executable to a new delivery folder, call it with `--seal <new adjacent
-content directory>`, then run it without arguments for 120 headless GameHost
-ticks or with `--window` for the normal Player window and software renderer.
-Runtime uses only the executable and adjacent `content`, without Cargo, Editor
-or source discovery. It does not enable audio or persistence. A package for a
-different project ID or SDK pin is rejected; existing content is never repinned.
-Visible-window behavior needs separate verification; no performance claim is
-made by this example.
+Keep `sample-counter-pack` in the build directory. Copy `sample-counter-game`
+to a new delivery folder and run the build's `sample-counter-pack --seal
+<new delivery folder>/content` once. On Windows both binaries end in `.exe`.
+The game accepts no arguments for 120 headless GameHost ticks or `--window`
+for the Player window with software rendering. It rejects `--seal`. Deliver
+only the game and its adjacent `content`. Runtime needs no Cargo, Editor or
+source discovery. Audio and persistence are disabled. A different project ID
+or SDK pin fails validation. Existing content is never repinned.
 
-To vary data without rebuilding, copy the same executable to another new folder
-and call `--seal <new adjacent content directory> --red 17`. Its final-world
-report must show red 17 with the unchanged executable hash. The window title is
-`ModuleEngine / External Counter`. A separate window check confirms the visible
-result. Native code remains in this project: the version 1.1.0 upgrade used by
-the verification changes the counter increment from one to two, producing 240
-after 120 simulation ticks. It never edits the installed SDK.
+To vary data without recompiling, copy the same game executable to another
+new folder. Use the original `sample-counter-pack --seal <other folder>/content
+--red 17`. Its final-world report must show red 17 with an unchanged game
+executable hash. Verify the visible result separately in the window titled
+`ModuleEngine / External Counter`. This test establishes no performance budget.
+The version 1.1.0 check changes only the external game's increment from one to
+two and produces 240 after 120 ticks. It leaves installed SDK source untouched.
