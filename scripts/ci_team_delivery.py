@@ -208,7 +208,7 @@ def verify_project_pair(folder, full, env, cwd, runtime, expected_player, eviden
     print("Verified six packaged scenes, isolated saves and ACES / Reinhard / ACES frames", flush=True)
 
 
-def verify_panel(folder, app, cwd, runtime, evidence):
+def verify_panel(folder, app, player, cwd, runtime, evidence):
     """Exercise the actual Inspector across a process boundary on the CI X server."""
     require(os.environ.get("GITHUB_ACTIONS") == "true" and sys.platform == "linux",
             "Use the isolated Linux CI display for this check")
@@ -225,8 +225,14 @@ def verify_panel(folder, app, cwd, runtime, evidence):
     dx = ROOT / ".tools/ci-dxc"
     viewer = dict(session, MODULE_ENGINE_DXC=str(dx / "bin/dxc"), LD_LIBRARY_PATH=str(dx / "lib"))
     report = folder / "native-session"
-    state = folder / "game-profile"
-    state.mkdir()
+    state = new_profile(folder / "game-profile")
+    replay = folder / "panel-input.json"
+    replay.write_text(json.dumps({
+        "version": 1, "entity": 900001, "segments": [
+            {"ticks": 1}, {"ticks": 1, "actions": ["g1.play"]},
+            {"ticks": 1, "actions": ["g1.east"]}, {"ticks": 3597},
+        ],
+    }), encoding="utf-8")
     private = queue.Queue(maxsize=1)
     prefix = b"Native Editor private ticket: "
 
@@ -237,10 +243,12 @@ def verify_panel(folder, app, cwd, runtime, evidence):
             if line.startswith(prefix) and not private.full():
                 private.put_nowait(line[len(prefix):].strip())
 
-    # Use the preset only for the native window's bounded lifetime. There is no
-    # performance comparison, input injection or reliance on foreground focus.
+    # Frame count alone can close a fast game before the other window is ready.
+    # Keep the application alive through at least 600 game ticks. No OS input.
     cmd = [app, "--allow-editor", "--async-saves", "--state-root", state, "--benchmark-preset", report]
-    with subprocess.Popen(cmd, cwd=cwd, env=dict(session, MODULE_ENGINE_BENCHMARK_FRAMES="120"),
+    game_env = dict(session, MODULE_ENGINE_BENCHMARK_FRAMES="120", MODULE_ENGINE_BENCHMARK_MIN_TICK="600",
+                    MODULE_ENGINE_BENCHMARK_REPLAY=str(replay))
+    with subprocess.Popen(cmd, cwd=cwd, env=game_env,
                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as game:
         reader = threading.Thread(target=consume, args=(game.stderr,), daemon=True)
         reader.start()
@@ -253,7 +261,8 @@ def verify_panel(folder, app, cwd, runtime, evidence):
                     "Malformed local attachment")
             # This is the only handoff. Keep the ticket off disk, the command
             # line, the environment, the clipboard and all console output.
-            scenario = {"ticket": ticket.decode("ascii"), "object": 900001, "color": [21, 43, 65, 255]}
+            scenario = {"ticket": ticket.decode("ascii"), "object": 900001, "first_tick": 3,
+                        "color": [21, 43, 65, 255]}
             output = subprocess.run([editor, "--verify-native-panel"], cwd=ROOT, env=viewer, timeout=55,
                                     input=json.dumps(scenario).encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             if output.returncode:
@@ -273,15 +282,33 @@ def verify_panel(folder, app, cwd, runtime, evidence):
     require(set(receipt) == {"object", "paused_tick", "resumed_tick", "edit", "reconnected", "panel_submissions"}
             and all(type(v) is int for k, v in receipt.items() if k != "reconnected")
             and receipt["object"] == 900001 and receipt["reconnected"] is True
-            and 0 < receipt["paused_tick"] < receipt["resumed_tick"]
+            and 3 <= receipt["paused_tick"] < receipt["resumed_tick"]
             and receipt["edit"] == 2 and receipt["panel_submissions"] >= 2, "Missing native panel evidence")
     data = read(report / "native-frame-report.json")
     require(data["kind"] == "native-player-window" and data["complete"] and data["error_frames"] == 0
             and data["unique_game_frames"] >= 120 and data["preset_output_valid"]
             and data["render_success_samples"] and all(data["render_success_samples"]),
             "Missing game window submissions")
+    track = data["input_replay"]
+    require(track["sha256"] == digest(replay) and track["entity"] == receipt["object"]
+            and track["complete_prefix"] and track["through_tick"] >= max(600, receipt["resumed_tick"])
+            and len(track["committed"]) == track["through_tick"]
+            and not any(step["halted"] for step in track["committed"]), "Incomplete game input recording")
+    # Reopen the real slot in the original Player, outside the interactive
+    # session. The color edit must not change the game's confirmed progress.
+    slot, = state.rglob("slot-*.json")
+    saved = slot.read_bytes()
+    reference = play(player, cwd, runtime, new_profile(folder / "reference-profile"),
+                     [None, "g1.play", "g1.east"], False)
+    restored = play(player, cwd, runtime, state, [None, "g1.continue"], False)
+    view = restored["g1.view/1"]
+    require(view["phase"] == "Playing" and view["moves"] == 1 and not view["warning"]
+            and restored["g1.profile/1"] == json.loads(saved)["data"] == reference["g1.profile/1"]
+            and slot.read_bytes() == saved,
+            "Player could not restore the native game's one-move profile")
     receipt.update(game_frames=data["unique_game_frames"], application_sha256=digest(app),
-                   editor_sha256=digest(editor))
+                   editor_sha256=digest(editor), replay_sha256=digest(replay), through_tick=track["through_tick"],
+                   slot_sha256=digest(slot), restored_moves=view["moves"])
     (evidence / "native-panel.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print("Verified pause, live color, Inspector reconnect and resumed ticks across processes", flush=True)
 
@@ -318,7 +345,7 @@ def verify_native_zip(folder, source, cwd, runtime, evidence):
     # application pin must not become a default native installation.
     explicit = json.loads(execute(app, "--check-content", "--content-root", source, cwd=cwd, env=runtime))
     require(explicit == result, "The original development export no longer opens")
-    verify_panel(folder, app, cwd, runtime, evidence)
+    verify_panel(folder, app, source / "Player", cwd, runtime, evidence)
     require(delivery.read_files(package) == members, "The live game changed its distribution")
     marker = read(package / "player.json")
     marker["files"].pop("NativeGarden")

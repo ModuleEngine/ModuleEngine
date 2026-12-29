@@ -12,6 +12,7 @@ struct Scenario {
     ticket: String,
     object: u64,
     color: [u8; 4],
+    first_tick: u64,
 }
 
 type WindowOutcome = Arc<Mutex<Option<Result<Value, String>>>>;
@@ -93,7 +94,7 @@ impl Check {
                 _ => None,
             });
         match self.step {
-            Step::Running if !state.paused && rev.tick > 0 => {
+            Step::Running if !state.paused && rev.tick >= self.scenario.first_tick => {
                 self.panel.submit(rev, Action::Pause);
                 self.step = Step::Pause;
             }
