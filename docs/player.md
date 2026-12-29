@@ -38,6 +38,30 @@ Cancellation discards publication and retains in-flight resources. Dropping a re
 
 New async sources require separately bound checks and an independent conclusion in the [async report](archive/gpu-async-20261018.md); passing individual current gates does not establish no regression or final acceptance. The [historical GPU report](archive/gpu-presentation-20261018.md) retains Windows source15/Linux source11 results and earlier failures, including the cold gate open at that time. The [18 October continuation](archive/p0-continuation-20261018.md) separately records the later normal cold PASS 40.906/39.9128549 s, Windows22/16 and WSL Linux23/16 and scoped native/package/lifecycle checks for its own sources. These snapshots do not verify the new async implementation or certify hardware Linux, real device loss or physical scanout.
 
+<a id="headless-saves"></a>
+
+## Gameplay saves without rendering
+
+Call `package::build_headless_save_host(root, profile, composition, accept)`
+to run a packaged game with gameplay persistence only. It validates the sealed
+files, compiled features, engine profile, SDK and application policy before
+opening a slot. Supply an absolute path to an existing application-owned
+directory separate from the package. Neither directory may contain the other.
+The game must request `persistence.json` and the Player must include the
+`persistence` feature. There is no automatic fallback to a user profile.
+The host never starts the renderer, audio or preference storage in this mode.
+
+The host writes synchronously by default. To select background publication,
+call `with_async_saves()` before the first tick. Keep polling `poll_services()`
+while `services.has_pending_effects()` is true. Before exit or reuse, check
+`services.has_unsaved_effects()` and handle any failure. A completed tick alone
+does not acknowledge the write.
+
+The G1 pipe diagnostic `--persistence-check --state-root <profile>` uses this
+path and still requires a marked, isolated test profile. It refuses Custom
+sources. `--headless-check` remains a separate verification command with no
+gameplay saves. Neither command establishes window behavior or display timing.
+
 <a id="async-saves"></a>
 
 ## Optional background saves

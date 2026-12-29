@@ -14,6 +14,15 @@ Service effects happen after committed game operations, including an accepted pr
 
 ## Versioned JSON persistence
 
+With the `persistence` feature, `HostServiceRegistry::headless_saves_at` selects
+an existing absolute profile directory for gameplay saves only. When the host
+enables services, `build_headless_gameplay` validates request IDs and requires
+the game to request the selected provider. Other factories stay inactive.
+The profile and asset trees must be disjoint. Before acquiring the lease the
+factory rejects redirected namespace, slot and lock entries. The application
+must control this directory throughout use. This check does not guard against
+concurrent directory replacement. See [Player](../../docs/player.md#headless-saves).
+
 An explicitly enabled request acquires an OS lease for the canonical application root, namespace and slot before reading. Another process receives a named-slot refusal without replacing the save. Instances in one process share the lease so a candidate service can be prepared before replacing the previous service. They retain independent source revisions: a stale instance cannot overwrite the newer instance's publication. The last instance releases the lease; process termination releases it as well. Disable and Stop suppress effects; neither they nor ordinary reset release ownership before the instances are dropped. Different slots remain independent. Factory installation and omitted/disabled requests perform no filesystem access.
 
 Opening a requested slot may create its directory and a `slot-*.json.lock` sidecar, including when no save exists. Never delete or replace this sidecar while an owner is alive. Its file lock grants ownership; PID text and stale marker contents do not. Save replacement, explicit reset and recovery files use separate entries. The version-1 envelope and source-owned payload formats remain unchanged.

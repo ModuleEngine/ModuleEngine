@@ -903,7 +903,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "arpg")]
     #[test]
     fn headless_saves_fail_closed_without_a_selected_gameplay_service() {
         let fixture = Fixture::new();
@@ -1018,6 +1017,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "arpg")]
     #[test]
     fn headless_package_omits_a_requested_audio_service_even_when_services_are_enabled() {
         let mut fixture = Fixture::new();

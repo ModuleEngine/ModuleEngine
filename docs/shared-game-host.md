@@ -304,9 +304,19 @@ performance benchmarks have separate verification routes.
 renderer factory. A profile with an explicit `world.store@1` binding requires that
 node to be the world connected to the renderer route. Existing headless documents
 without this binding can name an active world without a viewport. Composition and
-component contracts remain validated. Construction skips GPU/tool initialization, eager
-model decoding and native host services. The worker publishes `frame=None`; an
-explicit render call returns an error before decoding content.
+component contracts remain validated. Construction skips GPU/tool initialization,
+eager model decoding and, by default, native host services. The worker publishes
+`frame=None`. An explicit render call returns an error before decoding content.
+
+An application can pass `HostServiceRegistry::headless_saves_at(profile)` with
+`services_enabled: true` to run the game's declared `persistence.json` request.
+This requires the persistence feature. The profile must already exist outside
+the asset tree. An absent gameplay request is an error. Ordinary registration
+alone keeps headless execution free of service effects. The selected mode
+leaves audio, other services and player preferences inactive. Committed ticks
+and save receipts use the same path as interactive play. An author preview
+refresh retains the active save owner or rejects a changed service request.
+For packaged games see [headless gameplay saves](player.md#headless-saves).
 
 Active contributions can request generic native services. ARPG requests the
 optional `audio.wav` service only when its audio system is scheduled and has cues.
