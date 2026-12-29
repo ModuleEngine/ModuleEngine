@@ -52,17 +52,19 @@ No detailed per-scenario owner transcript was recorded. The original card below 
 
 **Boundary:** The general manual acceptance above closes the product milestone, but does not establish a separate diagnosis or proof of a temporal-trail correction or replace missing measurements. The original card and historical engineering reports retain the actual status of individual checks.
 
+<a id="composition-05"></a>
+
 ## 0.5 — configuration author · Full
 
 [Work steps and status: V0.5.2 and V0.5.3](product-roadmap.md#compose)
 
 The roadmap records implementation status. The result below records the owner check of removal and the minimal package, including “not checked”.
 
-**Do:** Remove audio while an event still refers to it. Then remove the request and try again.
+**Do.** In Full, try to remove audio while a game event still needs it. Identify the consumer, remove its request, then remove audio. Run the changed game, compare its Player with the audio-enabled package and restore the previous configuration with Undo.
 
-**Success:** First it is clear what blocks removal; after the change, the game starts without the service. Returning restores the previous value.
+**Success.** The first refusal identifies the dependency. The game remains playable without audio. Team retains only the permitted settings. The exported Player omits the audio capability and sound files. Undo restores the previous values.
 
-**Boundary:** The team shows the package composition. A missing button alone is not proof.
+**Evidence.** Record the tested builds, package contents and any help needed. A hidden button or a quiet speaker alone cannot prove that audio was removed.
 
 Result: □ independently · □ with a hint · □ unsuccessful · □ not checked
 
@@ -70,11 +72,11 @@ Result: □ independently · □ with a hint · □ unsuccessful · □ not chec
 
 [Work steps: 0.6](product-roadmap.md#pin)
 
-**Do:** Change only B’s appearance. Reopen, build and launch A, then check its composition, frame and gameplay. Revert B and check both games again.
+**Do.** Use separate project folders for A and B and separate test profiles. For exported games, pass a different absolute `--state-root` outside each package. Win in A and leave B mid-level. Change only B’s appearance. Reopen, build and run both games, check A’s composition and compare both frames, gameplay and restored progress. Roll back B and repeat for both games.
 
-**Success:** After editing only B, A retains its composition, appearance and gameplay without an update. After restoring B, both games work.
+**Success.** After editing B, A retains its composition, appearance and gameplay without an update. Restoring B restores its original appearance. A keeps the win and B resumes the unfinished level.
 
-**Boundary:** Confirm that A is a fresh build, not a previously retained EXE.
+**Evidence.** Record the build location, manifest and application hash for each fresh export. Check that A was freshly built. If a run reused a prebuilt Player, report the export check separately and leave the fresh build unconfirmed.
 
 Result: □ independently · □ with a hint · □ unsuccessful · □ not checked
 
@@ -102,13 +104,15 @@ Result: □ independently · □ with a hint · □ unsuccessful · □ not chec
 
 Result: □ independently · □ with a hint · □ unsuccessful · □ not checked
 
+<a id="clean-g1"></a>
+
 ## G1 — player · clean Windows
 
 [G1 delivery route](product-roadmap.md#start) · [V0.5.4 status](product-roadmap.md#current-position)
 
-**Do:** Receive the delivered Player with the changed wall. On clean Windows with no checkout, Editor or compiler, launch it, complete a level with the expected sound, fully exit, then relaunch and continue.
+**Do.** Use a fresh profile on clean Windows with the declared drivers, without a checkout, Editor or compiler. Open the changed-wall package. Check the extra wall in First Seed, win the level, listen for the victory cue and record whether music is audible. Enter Twin Shoots, move left once, close the game completely, relaunch it and choose Continue.
 
-**Success:** The new wall, expected sound and progress are present; no compiler or sources are needed.
+**Success.** The changed wall is visible and the victory sound is audible. Continue restores Twin Shoots with one move and keeps the previous level complete. Record the build and any warning. Preserve existing profiles.
 
 **Boundary:** If it only ran on the development machine, mark the clean-machine check as unverified.
 
