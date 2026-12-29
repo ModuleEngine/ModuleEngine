@@ -5996,7 +5996,7 @@ struct Config { float4 camera[4]; float4 values[4]; };
             SceneUpdate, identity_matrix,
         };
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let mut renderer = VulkanRenderer::new_at(root).unwrap();
+        let mut renderer = VulkanRenderer::new_at(root.clone()).unwrap();
         if !renderer.capabilities().resident_scene {
             eprintln!("Adapter does not support resident geometry");
             return;
