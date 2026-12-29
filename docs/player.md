@@ -292,6 +292,22 @@ The build is prepared in its own temporary directory beside the destination. Cop
 
 Game resources are resolved relative to the selected JSON project; GPU sources and HLSL include roots come from the selected backend package, and the Rust/Core SDK from its compile root. A project with its own models in another directory therefore does not borrow same-named resources from the engine directory. Before copying package files, normalized paths, Windows case conflicts, and matching bytes for an asset and GPU file sharing a path are checked. The exporter rejects assets declared at the reserved paths `Player.exe`, `project.json`, `player.json`, `README.txt`, `.spirv`, `.textures` or in a selected Rust worker directory.
 
+### How Player checks a package
+
+A validation reads the project into one buffer, verifies its hash from
+`player.json` and parses those exact bytes. Each other listed file is hashed
+once in that pass. The asset manifest must agree with the verified hashes for
+the normalized paths, including all IDs that refer to a shared file. Missing
+dependencies, uncovered paths and either hash mismatch stop launch.
+
+The check is local to one operation. A new launch checks the files again.
+Package verification uses the launch receipt and rechecks project and manifest
+bytes after the run. The settings diagnostic compares the full inventory before
+and after. Later use of a model, texture or sound can read the resource again.
+Install updates in a separate directory and keep the running package unchanged.
+The check does not lock the directory against concurrent writes or authenticate
+the publisher.
+
 <a id="reference-delivery"></a>
 
 ### Checking the contents of a reference delivery

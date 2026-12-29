@@ -206,6 +206,21 @@ impl AssetManifest {
         Ok(expanded)
     }
     pub fn verify(&self, project_root: &Path) -> Result<(), String> {
+        self.check_content(|path| hash_file(&resolve_relative(project_root, path)?))
+    }
+
+    /// Compare declarations with an already checked inventory. This method
+    /// does not inspect disk and cannot establish the inventory's integrity.
+    pub fn check_inventory(&self, files: &BTreeMap<String, String>) -> Result<(), String> {
+        self.check_content(|path| {
+            files
+                .get(&normalize_relative(path)?)
+                .cloned()
+                .ok_or_else(|| format!("Player asset is not covered by package hashes: {path}"))
+        })
+    }
+
+    fn check_content(&self, digest: impl Fn(&str) -> Result<String, String>) -> Result<(), String> {
         if self.schema_version != 1 {
             return Err("Unsupported asset manifest version".into());
         }
@@ -213,10 +228,9 @@ impl AssetManifest {
             if id.trim().is_empty() {
                 return Err("Empty asset ID".into());
             }
-            let file = resolve_relative(project_root, &entry.path)?;
             if entry.sha256.len() != 64
                 || !entry.sha256.bytes().all(|b| b.is_ascii_hexdigit())
-                || hash_file(&file)? != entry.sha256.to_ascii_lowercase()
+                || digest(&entry.path)? != entry.sha256.to_ascii_lowercase()
             {
                 return Err(format!(
                     "Asset {id}: content hash mismatch ({})",

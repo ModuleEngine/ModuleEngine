@@ -4131,6 +4131,11 @@ mod tests {
         let decisions = fixture.path().join("personal-decisions");
         crate::distribution::copy_native_fixture(&package);
         project::create_custom_sdk(&source, &package).unwrap();
+        for path in crate::distribution::TEAM_SUPPORT {
+            let to = package.join(path);
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::copy(source.join(path), to).unwrap();
+        }
         let tools = package.join("toolchain-manifest.json");
         fs::copy(source.join("toolchain-manifest.json"), &tools).unwrap();
         fs::write(

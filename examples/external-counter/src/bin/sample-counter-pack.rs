@@ -304,12 +304,43 @@ mod tests {
         schema: &str,
         access: ResourceAccess,
     ) -> CompositionContext {
-        module_engine_player::composition_with(root, |_, systems| {
+        module_engine_player::native_game_with(root, |_, systems| {
             systems.enable_system_access_checks();
             counter::install_contract(systems, version, schema, access)
         })
         .unwrap()
     }
+    #[test]
+    fn native_counter_excludes_stock_example_and_custom_systems() {
+        let fixture = Fixture::new();
+        let game = composition(&fixture.0).unwrap();
+        let stock = module_engine_player::composition_at(&fixture.0).unwrap();
+        assert!(game.systems.descriptor(counter::MODULE).is_some());
+        assert!(game.module_version(counter::MODULE).is_some());
+        for id in ["example.spin", "custom.rust.update"] {
+            assert!(
+                stock.systems.descriptor(id).is_some(),
+                "stock catalog lost {id}"
+            );
+            assert!(game.systems.descriptor(id).is_none(), "unexpected {id}");
+            assert!(game.module_version(id).is_none(), "unexpected pin for {id}");
+        }
+        assert!(stock.modules.script_mode("custom.rust").is_some());
+        assert!(
+            game.modules
+                .descriptors()
+                .iter()
+                .all(|item| item.script_mode().is_none())
+        );
+        assert!(game.systems.components().schema("example.spin").is_none());
+        let sealed = package::validate_package_with_composition(&fixture.0, &game).unwrap();
+        assert!(sealed.custom_sources.is_empty());
+        assert_eq!(
+            module_engine_player::compiled_features(),
+            std::collections::BTreeSet::from(["ui".to_owned()])
+        );
+    }
+
     #[test]
     fn missing_module_version_and_state_schema_reject_before_host_start() {
         let fixture = Fixture::new();

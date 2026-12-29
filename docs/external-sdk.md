@@ -82,8 +82,8 @@ normal trusted toolchain setup before the offline build.
 
 `examples/external-counter` is the consumer template. Its `sample.counter` module
 owns `CounterState`, `sample.counter/state/1`, a fixed-tick rule and declared world
-write access. It registers through `composition_with`; no stock native-feature
-entry or Core special case names this game. The system moves its object and
+write access. It registers through `native_game_with`. Core and the stock
+native feature list have no game-specific branch for this example. The system moves its object and
 publishes its portable tick count. Source changes belong in the external project.
 
 The game registers `sample.counter.motion` with one numeric field,
@@ -227,14 +227,22 @@ remains absent. Atomic publication alone does not guarantee power-loss durabilit
 
 The example pins the profile, modules, SDK, component and state schemas.
 Validation and launch preserve the pins and require matching hashes after
-relocation. The seven Rust tests cover motion edits, rejected field values,
-a failed partial write with a successful retry and two competing publications.
+relocation. The eight Rust tests cover the native catalog, motion edits,
+rejected field values, a failed partial write with a successful retry and two
+competing publications.
 On Unix the latter also checks dangling symlinks created before and during export.
 
-The stock package loader installs a precompiled-only Rust provider. The Editor
-registry retains compilation and export. This sample uses neither a Custom
-worker nor a Custom manifest. Existing Custom packages may still carry source
-in their manifests. A source SDK is a development input.
+The counter selects only the `ui` feature. Its game and packer start with the
+native catalog and register the counter explicitly. The stock `example.spin`
+extension, Custom script nodes, their delivery sources and the precompiled
+worker provider are absent from this catalog. The UI checks the ownership of
+compiled game contributions without installing those stock extensions.
+
+The stock `composition_at` and `composition_with` entry points keep the example
+and script contracts. Stock packages use only precompiled workers. The Editor
+retains compilation and export. Existing Custom packages may still carry source
+in their manifests. The source SDK is a development input. Registration checks
+do not prove that shared Rust dependencies or their bytes are absent from a binary.
 
 The [reference delivery check](player.md#reference-delivery) covers both the
 game folder and the comparison ZIP. Run it on the game, including its executable

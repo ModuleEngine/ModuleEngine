@@ -127,6 +127,20 @@ try {
             throw "Player export did not use the fixed native input: $player"
         }
         if ($teamSeal.backend_files[$editorName] -cne $editorSha) { throw "Team editor seal mismatch: $team" }
+        $expectedSupport = @(
+            'scripts/bootstrap.ps1', 'scripts/env.ps1', 'scripts/python-runtime.ps1',
+            'scripts/python_runtime.py', 'scripts/linux-toolchain.json', 'scripts/linux_prerequisites.py'
+        )
+        $support = Get-Tree "$team/scripts"
+        if ($support.Count -ne $expectedSupport.Count) { throw "Unexpected Team support tree: $team" }
+        foreach ($name in $expectedSupport) {
+            $local = $name.Substring('scripts/'.Length)
+            $digest = Get-Sha256 "$backend/$name"
+            if (-not $support.ContainsKey($local) -or $support[$local] -cne $digest -or
+                $teamSeal.backend_files[$name] -cne $digest) {
+                throw "Missing, changed or unpinned Team support file: $name"
+            }
+        }
         Confirm-SameBytes $builtEditor "$team/$editorName"
         $runs += [ordered]@{
             backend = $backend; project_inputs = (Get-Tree $fixture); worker_target = $workerTarget

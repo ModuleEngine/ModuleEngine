@@ -32,6 +32,8 @@ workloads. The full Two Arenas documents and their controller source are now
 test fixtures. This change does not strip content supplied by a project.
 New native [Player exports](player.md) also remap local compiler source paths.
 
+[Package validation](player.md#how-player-checks-a-package) parses the checked project bytes and compares the asset declarations against the same verified file hashes. Each launch starts a new check.
+
 Player can opt into [background progress saves](player.md#async-saves). The default remains synchronous. The game prepares the snapshot and the slot owner publishes it in order. Only a confirmed current revision counts as saved. A receipt can be released only after the slot owner has processed its outcome. This pilot leaves project files and Player preferences unchanged. A terminated background writer reports an unknown publication outcome and requires reopening the game before further saves.
 
 For opt-in background saves, Play can prepare an idle thread before the first request. Publication still requires an admitted operation. Once the owner collects all accepted receipts, it can poll an idle slot without acquiring the writer mailbox. On a restart, the [Vulkan renderer](gpu-hlsl.md) defers a draw that would create a second cold set of resources while a cancelled frame of the same size is still in flight. The renderer polls completion without waiting.
@@ -48,6 +50,8 @@ report separates producer readback and diagnostic capture. Reports no longer
 supply placeholder copy counters.
 
 The [external SDK consumer](external-sdk.md) uses an exported source SDK and an independent Cargo project. Player validates and executes the selected composition with the game’s own registrations. For [#207](https://github.com/ModuleEngine/ModuleEngine/pull/207), two Windows projects built `sample.counter` without changing the SDK. Headless replay, separate windows, incompatible schema rejection and independent updates were verified. The example renders the scene on the CPU and presents the window through Vulkan. The check covers this source SDK and game. A stable Rust ABI, Vulkan timing and the complete 1.0 delivery remain outside its scope.
+
+New native applications can start with `native_game_with`. The external counter uses that path for packing and launch, without registering the stock spin example, Custom script nodes or their worker provider. The existing stock composition APIs remain available.
 
 Fresh external counter projects build a separate `sample-counter-pack`
 developer tool for preparing content. The game rejects preparation commands.
@@ -97,6 +101,8 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
   Duplicate JSON keys invalidate the affected checkpoint. Restore, Merge and file jobs finish validation before acknowledging a revision.
   [Three-way merge](history-assets.md) preserves the order of graph nodes and edges. Ambiguous reorders require an explicit choice for the affected graph.
   Edits to different scene objects can merge by ID. Separate system parameters can merge on an unchanged schedule.
+
+- **Team export.** The [support files](distribution.md) copied from Full are limited to six pinned bootstrap and platform helpers. Engine development scripts stay in Full.
 
 - **Minimal audio delivery.** Player selects playback from actual requests. A registered owner can prove the exact stock controller does not read files, allowing unused cue WAVs to be omitted. Unknown or changed code retains the declared library. Authored data and Team rights remain intact. See [audio delivery boundaries](player.md#minimal-audio-package).
 
