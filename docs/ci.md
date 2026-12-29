@@ -80,7 +80,9 @@ The required matrix and the documentation route stay the same.
   Crate Garden without Custom code. The moved Team must export its pinned
   Player without Cargo on the search path. A second move precedes a 960×540
   offscreen frame on lavapipe, a one-move win and a restart of the process with
-  the winning profile. Separate profiles exercise both save modes.
+  the winning profile. Separate profiles exercise both save modes. The Release
+  artifact keeps the PNG and a summary of checksums under `team-delivery/`.
+  The test checks the frame size. It does not compare pixels to a reference.
 - **Player** checks changes to SDK export, its verification tool or code in the
   external counter template. A [pinned older game](external-sdk.md#sdk-upgrade-check)
   is built with its own SDK, the current SDK and its original SDK again.

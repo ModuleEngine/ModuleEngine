@@ -131,6 +131,14 @@ def verify_delivery(folder, full):
             and report["exact_contract_lock_verified"] and not report["source_compilation"]
             and not report["headless"] and report["frame"]["width"] == 960
             and report["frame"]["height"] == 540, "Incomplete offscreen verification")
+    evidence = ROOT / "outputs/verification/team-delivery"
+    evidence.mkdir(parents=True)
+    image = evidence / "player-frame.png"
+    shutil.copyfile(frame / image.name, image)
+    size = (960).to_bytes(4, "big") + (540).to_bytes(4, "big")
+    if image.read_bytes()[:24] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + size:
+        raise ValueError("Expected a 960 by 540 PNG from the verified Player")
+    modes = {}
     for background in (False, True):
         profile = folder / ("async" if background else "sync")
         profile.mkdir()
@@ -142,8 +150,13 @@ def verify_delivery(folder, full):
                 "First Seed win was not published")
         reopened = play(player, cwd, runtime, profile, [None], background)
         require(reopened == win and slot.read_bytes() == saved, "Reopening changed the winning profile")
+        modes[profile.name] = {"best": win["campaign"]["best"]["level01"], "slot_sha256": digest(slot)}
         print(f"Restored one-move win, async={background}, profile SHA-256={digest(slot)}", flush=True)
     require(inventory(game_root) == before, "Player changed its own delivery")
+    # Keep the evidence without staging paths or the contents of the save.
+    receipt = {"player_sha256": expected, "files": len(before), "frame_sha256": digest(image),
+               "features": report["native_features"], "restored": modes, "support": support}
+    (evidence / "summary.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"Relocated Team exported G1, {len(before)} files, Player SHA-256={expected}", flush=True)
 
 
