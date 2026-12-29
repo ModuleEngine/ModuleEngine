@@ -177,7 +177,7 @@ fn fixture_with_validation(modules: &[&str], validators: bool) -> (SystemExecuto
         tick: 0,
         time: 0.,
         world: EcsWorld::from_entities(vec![]).unwrap(),
-        module_data: BTreeMap::new(),
+        module_data: Default::default(),
         control: SessionControl::default(),
     };
     (SystemExecutor::new(&graph, &registry).unwrap(), game)
@@ -490,7 +490,7 @@ mod module_boundary_bench {
                 tick: 0,
                 time: 0.,
                 world: EcsWorld::from_entities(vec![]).unwrap(),
-                module_data: BTreeMap::new(),
+                module_data: Default::default(),
                 control: SessionControl::default(),
             };
             write_counters(Counters([0; LANES]), &mut game).unwrap();

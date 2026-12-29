@@ -15,15 +15,23 @@ From the selected committed engine checkout, using Python 3.9 or newer:
 ```text
 python scripts/external_sdk.py export . E:/my-counter/sdk
 python scripts/external_sdk.py export-template . E:/counter-template
-python scripts/external_sdk.py create E:/my-counter/sdk E:/my-counter/game my.counter E:/counter-template
-python scripts/external_sdk.py verify E:/my-counter/game
+```
+
+The developer needs those two exports and the toolchain. The exported template
+contains `sdk.py` from the audited commit and the project's `build.py`. Check
+the trusted origin of both exports before running any of their tools. Use
+Python 3.9 or later. The following commands run without the engine checkout.
+
+```text
+python -IB E:/counter-template/sdk.py create E:/my-counter/sdk E:/my-counter/game my.counter E:/counter-template
+python -IB E:/my-counter/game/sdk.py verify E:/my-counter/game
 ```
 
 Use a new destination for each export. Only a committed `full` delivery with
 valid source pins can export the native SDK or template. Each command resolves
 `HEAD` once and reads the same commit throughout. Staged, unstaged and
 untracked changes are excluded. The SDK includes the Cargo workspace, package
-sources, assets and examples. It excludes build outputs, local author data
+sources, assets, examples and [distribution notices](licensing.md). It excludes build outputs, local author data
 and executable tools. `sdk-package.json` records the
 source commit, SDK identity and every delivered file hash. This first source SDK
 contains the stock source packages too; it is not the final game delivery. The
@@ -34,10 +42,10 @@ The consumer is beside its own `sdk` directory and has its own `[workspace]`,
 `sdk.lock.json` and `Cargo.lock`. The project ID and exact SDK package digest are
 compiled into the application. A second project has independent pins and locks.
 
-Run `verify` before every build. Do not edit installed SDK files to implement a
-game. Replace a fixed SDK only as an explicit project upgrade, review the changed
-SDK digest and dependency resolution, then explicitly run
-`python scripts/external_sdk.py pin E:/my-counter/game <reviewed-sdk-package-sha256>`
+The delivered build command verifies the installed SDK before and after Cargo.
+Do not edit installed SDK files to implement a game. To upgrade, replace the
+SDK explicitly, review its digest and dependency resolution and run
+`python -IB E:/my-counter/game/sdk.py pin E:/my-counter/game <reviewed-sdk-package-sha256>`
 to update this project's `sdk.lock.json`.
 Changing one project's pin leaves the other projects unchanged. Hashes detect
 changes to bytes. They cannot establish publisher identity or isolate native code.
@@ -53,9 +61,17 @@ final replacement or guarantee recovery after power loss.
 
 ```text
 cd E:/my-counter/game
-cargo build --offline --release
-cargo test --offline --locked --release -- --test-threads=1
+python -IB build.py first
+python -IB build.py test
+python -IB build.py build
 ```
+
+Use `first` once with the original SDK lock. The other two commands use
+`--locked`. All three run offline in Release. An optional `--target` selects a
+Cargo target. Calling Cargo directly skips these SDK checks. After a failed
+check, discard the candidate build. Keep the SDK and project unchanged during
+the build. Checks at the boundaries cannot detect a temporary change that was
+reverted during compilation.
 
 The first build seeds dependency choices from the SDK lock and adds the new root
 package to the consumer lock. Review and retain that lock. Subsequent builds use
@@ -76,32 +92,53 @@ package checking and `GameHost` execution. Existing stock APIs retain the stock
 catalog. Native Cargo features still match exactly; external modules are pinned
 through the ordinary module versions and state/component schema locks.
 
-Copy the built `sample-counter-game` executable into a new game-delivery folder.
-On Windows its filename ends with `.exe`. Use that executable once to create a
-new adjacent content directory:
+The example builds two executables. The developer keeps `sample-counter-pack`.
+The recipient gets `sample-counter-game` and its adjacent `content` directory.
+The two binaries use the same game-owned module registration and project pin.
+Only the producer builds the game document and publishes a package. Existing
+template copies keep their previous CLI. Create a fresh consumer to use the split.
 
-```text
-sample-counter-game.exe --seal E:/my-delivery/content
-sample-counter-game.exe
-sample-counter-game.exe --window
+For example, from the consumer's Release output directory on Windows, choose
+a new delivery directory and run these PowerShell commands.
+
+```powershell
+New-Item -ItemType Directory -Path E:/my-delivery -ErrorAction Stop
+Copy-Item -LiteralPath ./sample-counter-game.exe -Destination E:/my-delivery/
+./sample-counter-pack.exe --seal E:/my-delivery/content
+E:/my-delivery/sample-counter-game.exe
+E:/my-delivery/sample-counter-game.exe --window
 ```
 
-To change one authored value without compiling code, copy that same executable
-to another new delivery folder and run
-`sample-counter-game.exe --seal E:/my-data-variant/content --red 17`. This changes
-the object's red channel from 220 to 17. The normal 120-tick report includes its
-final world objects, so the value can be checked independently of the image;
-the executable hash must remain identical. Existing delivery folders and their
-authored files are retained. A separate window check is required to confirm
-the visible result.
+Keep the packer out of the delivery. The game rejects `--seal` even if the
+developer tool is available elsewhere. On Linux use the binaries without
+the `.exe` suffix and choose a corresponding local directory.
+
+To vary one authored value, copy the same game to a second new folder and use
+`./sample-counter-pack.exe --seal E:/my-data-variant/content --red 17` from
+the original build. This changes the object's red channel from 220 to 17.
+Check the final world in the 120-tick report and compare the game executable
+hashes. They must remain identical. The earlier content stays intact. Check
+the visible result separately in a window.
 
 The default command runs 120 real `GameHost` ticks, checks the game-owned state
 and retains authored project bytes. `--window` runs the same system through
-`Player::run_host`. The software renderer draws the scene on the CPU.
+`module_engine_player::run_host_with_ui`. The software renderer draws the scene on the CPU.
 The native Player window requires a Vulkan-capable device and driver for
 presentation. To check the simulation without opening a window, run the EXE
 without arguments. This check does not measure frame rate or when the image
 appears on screen.
+
+The game registers an active `GameContribution` and supplies matching
+`UiContribution` callbacks to this window. Space adds 60 to the counter once
+per key press in addition to the ordinary step. R restarts the session.
+The HUD displays the committed count. Other windows keep their own controls.
+The example uses `module_engine_player::presentations::egui` for compatible
+callback types. No changes to the installed SDK or stock game table are needed.
+
+The consumer test uses `WindowUi::bind` and the same controls-first input path.
+It passes an egui key event through the game, checks the text in the next HUD
+and restarts. It also checks the unfocused state and rejection of a wrong game
+ID. Physical input and window presentation require separate confirmation.
 
 Runtime content is resolved beside the executable, never from the current directory,
 the original engine checkout or an SDK locator. The delivery consists of the
@@ -109,7 +146,7 @@ executable and `content`. It ships no Rust source files, Cargo or Editor. It has
 persistence or audio service enabled. The content identity prevents accidentally
 running another project's package with this executable.
 
-`--seal` prepares this example's package in a temporary sibling directory.
+`sample-counter-pack --seal` prepares this example's package in a temporary sibling directory.
 It validates the package before publishing it. On Windows and Linux, it shares
 the Editor's atomic directory move, which refuses to overwrite an existing file,
 an empty or nonempty directory, or a symlink, even if it appears during export.
@@ -123,7 +160,7 @@ remains absent. Atomic publication alone does not guarantee power-loss durabilit
 
 The example pins the profile, modules, SDK and state schemas. Ordinary validation
 and launch preserve those pins and require matching file hashes after relocation.
-The format and game rules are unchanged. The five Rust tests include a failed
+The six Rust tests include a failed
 partial write followed by a successful retry and two interleaved publications.
 On Unix the latter also checks dangling symlinks created before and during export.
 
@@ -133,6 +170,17 @@ worker nor a Custom manifest. Existing Custom packages may still carry source
 in their manifests. A source SDK is a development input.
 
 ## Verification and limits
+
+The external SDK check retains the build tools separately. Each of the four
+deliveries must contain exactly one game executable, three JSON files,
+`README.txt`, `LICENSE-MIT`, `LICENSE-APACHE` and `THIRD-PARTY-LICENSES.txt`.
+The packer embeds the three notices at build time. The verification step
+checks the sealed file hashes, the README references and the exact bytes
+against each fixed SDK. Pair new templates with an SDK that contains all three.
+The game must reject both producer commands without creating a destination
+or modifying its files. The check verifies that known packaging markers are
+present in the developer binary and absent in the game. It runs the original
+A delivery again after the update to confirm exact rollback of the replay.
 
 The queued build remaps the developer home and temporary consumer paths for
 Rust diagnostics. It rejects known generator fragments and those local path

@@ -9,7 +9,9 @@ from PIL import Image, ImageChops
 from mf72_player_ab import digest, git, read, require, write
 
 EXE = "sample-counter-game.exe"
-FILES = {EXE, "content/application.json", "content/player.json", "content/project.json"}
+FILES = {EXE, "content/application.json", "content/player.json", "content/project.json",
+         "content/README.txt", "content/LICENSE-MIT", "content/LICENSE-APACHE",
+         "content/THIRD-PARTY-LICENSES.txt"}
 VARIANTS = ("A", "B", "A-data")
 
 

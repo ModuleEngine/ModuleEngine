@@ -4,7 +4,7 @@ pub use crate::presentations::{
     InputCollection, collect_input_for, collect_input_with_status_for, draw_hud_for,
     preview_aim_for, read_input_for,
 };
-use crate::presentations::{capture_input_for, has_input_for};
+use crate::presentations::{UiContribution, WindowUi};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Vec2};
 use module_engine_core::GameInput;
 use module_engine_host::GameHost;
@@ -21,6 +21,7 @@ const BENCHMARK_WARMUP: usize = 30;
 const BENCHMARK_FRAMES: usize = 120;
 const FRAME_BUDGET_MS: f64 = 1000. / 60.;
 
+#[cfg(test)]
 #[path = "benchmark_reference.rs"]
 mod benchmark_reference;
 #[path = "benchmark_replay.rs"]
@@ -482,7 +483,18 @@ fn prepare_on_host_thread<T: Send>(
     })
 }
 
-pub fn run_host(mut host: GameHost) -> Result<(), String> {
+pub fn run_host(host: GameHost) -> Result<(), String> {
+    run_window(host, WindowUi::default())
+}
+
+/// Run a native game with its own controls and HUD. Bind before preparing
+/// the window or advancing a capture tick so an invalid owner has no effects.
+pub fn run_host_with_ui(host: GameHost, source: UiContribution) -> Result<(), String> {
+    let bindings = WindowUi::bind(&host, source)?;
+    run_window(host, bindings)
+}
+
+fn run_window(mut host: GameHost, bindings: WindowUi) -> Result<(), String> {
     let title = host.accepted_document().name.clone();
     let viewport = egui::ViewportBuilder::default()
         .with_title(title)
@@ -494,7 +506,7 @@ pub fn run_host(mut host: GameHost) -> Result<(), String> {
     if std::env::var_os("EFRAME_SCREENSHOT_TO").is_some() {
         let mut input = GameInput::default();
         if std::env::var_os("MODULE_ENGINE_CAPTURE_ATTACK").is_some() {
-            input = capture_input_for(host.presentation_id(), host.session.state());
+            input = bindings.capture_input(host.presentation_id(), host.session.state());
         }
         host.step(1. / 60., &input)?;
         if !input.actions.is_empty() {
@@ -513,6 +525,7 @@ pub fn run_host(mut host: GameHost) -> Result<(), String> {
             window_graphics(window, &bridge);
             let bridge = Arc::new(GpuPresentationBridge::window(bridge));
             let mut player = Player::new_with_target(host, ctx, None, Some(bridge.target()));
+            player.bindings = bindings;
             player.gpu_bridge = Some(bridge);
             player.request_viewport(window.inner_size().into());
             if std::env::var_os("EFRAME_SCREENSHOT_TO").is_some() {
@@ -695,8 +708,16 @@ pub fn run_benchmark_with_pacing(
         .unwrap_or_else(|| Err("Native benchmark closed without a report".into()))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SaveCloseMode {
+    Direct,
+    Synchronous,
+    Background,
+}
+
 struct Player {
     previous_ui_seconds: Option<f32>,
+    bindings: WindowUi,
     worker: GameWorker,
     snapshot: Option<Arc<GameSnapshot>>,
     texture: Option<egui::TextureHandle>,
@@ -721,7 +742,7 @@ struct Player {
     save_notice_right: bool,
     benchmark_ready_to_finish: bool,
     save_close_retry_sent: bool,
-    background_saves: bool,
+    save_mode: SaveCloseMode,
 }
 impl Player {
     fn request_viewport(&mut self, size: [u32; 2]) {
@@ -767,10 +788,17 @@ impl Player {
         benchmark: Option<NativeBenchmark>,
         target: Option<Arc<dyn module_engine_core::PresentationTarget>>,
     ) -> Self {
-        let background_saves = host.background_saves_enabled();
+        let save_mode = if host.background_saves_enabled() {
+            SaveCloseMode::Background
+        } else if host.services.requires_save_confirmation() {
+            SaveCloseMode::Synchronous
+        } else {
+            SaveCloseMode::Direct
+        };
         let waiting_for_stand = benchmark.as_ref().is_some_and(|b| b.stand.is_some());
         Self {
             previous_ui_seconds: None,
+            bindings: WindowUi::default(),
             worker: GameWorker::spawn_with_input_replay(
                 host,
                 target,
@@ -811,7 +839,7 @@ impl Player {
             save_notice_right: false,
             benchmark_ready_to_finish: false,
             save_close_retry_sent: false,
-            background_saves,
+            save_mode,
         }
     }
 
@@ -881,7 +909,7 @@ pub fn update_render_diagnostic(
 }
 impl Player {
     fn request_close(&mut self, ctx: &egui::Context) {
-        if !self.background_saves || self.save_close_permitted {
+        if self.save_mode == SaveCloseMode::Direct || self.save_close_permitted {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         } else if self.save_close.is_none() {
             self.next_save_close += 1;
@@ -897,7 +925,7 @@ impl Player {
 
     /// This runs even while minimized or paused, before shell shutdown retires services.
     fn save_ui(&mut self, ctx: &egui::Context) {
-        if !self.background_saves {
+        if self.save_mode == SaveCloseMode::Direct {
             return;
         }
         if ctx.input(|input| input.viewport().close_requested()) && !self.save_close_permitted {
@@ -905,6 +933,9 @@ impl Player {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
         self.save_close_frame = self.save_close.is_some();
+        if !self.save_close_frame && self.save_mode == SaveCloseMode::Synchronous {
+            return;
+        }
         let snapshot = self.snapshot.clone();
         let diagnostics = snapshot
             .as_ref()
@@ -930,7 +961,10 @@ impl Player {
                     .and_then(|services| {
                         services
                             .values()
-                            .filter(|service| service["mode"] == "background")
+                            .filter(|service| {
+                                service["mode"] == "background"
+                                    || (service["mode"] == "sync" && service["unsaved"] == true)
+                            })
                             .find_map(|service| service["last_error"].as_str().map(str::to_owned))
                     })
             });
@@ -960,12 +994,25 @@ impl Player {
             return;
         }
         if self.save_close.is_some() {
+            let may_retry = acknowledged
+                && !pending
+                && self.worker.is_alive()
+                && diagnostics
+                    .and_then(|d| d.as_object())
+                    .is_some_and(|services| {
+                        services.values().any(|service| {
+                            (service["mode"] == "sync" && service["retry_available"] == true)
+                                || (service["mode"] == "background"
+                                    && (service["unsaved"] == true
+                                        || !service["last_error"].is_null()))
+                        })
+                    });
             egui::Window::new("Saving before exit")
                 .collapsible(false).resizable(false).show(ctx, |ui| {
                     ui.label("The game is paused. Progress is saved only after the current revision is confirmed.");
                     ui.label(if pending { "Saving…" } else { "Current progress has not been confirmed." });
                     if let Some(error) = &error { ui.colored_label(egui::Color32::LIGHT_RED, error); }
-                    if ui.add_enabled(acknowledged && !pending, egui::Button::new("Retry save")).clicked() {
+                    if ui.add_enabled(may_retry, egui::Button::new("Retry save")).clicked() {
                         self.pending_commands.push_back(WorkerCommand::RetrySaves);
                     }
                     // A completed measurement or interrupted run requests closure
@@ -1000,7 +1047,7 @@ impl Player {
     }
 
     fn update_logic(&mut self, ctx: &egui::Context) {
-        if self.background_saves
+        if self.save_mode != SaveCloseMode::Direct
             && ctx.input(|input| input.viewport().close_requested())
             && !self.save_close_permitted
         {
@@ -1081,7 +1128,7 @@ impl Player {
                             .exit_start
                             .get_or_insert_with(|| (Instant::now(), std::time::SystemTime::now()));
                     }
-                    if self.background_saves {
+                    if self.save_mode != SaveCloseMode::Direct {
                         self.benchmark_ready_to_finish = true;
                         self.request_close(ui.ctx());
                         return;
@@ -1113,7 +1160,7 @@ impl Player {
                     .and_then(|snapshot| snapshot.presentation_ids.first())
                     .map(String::as_str);
                 let mut input = GameInput::default();
-                if !crate::presentations::source_owns_window_controls(presentation)
+                if !self.bindings.owns_window_controls(presentation)
                     && !egui::Popup::is_any_open(ui.ctx())
                     && ui.input(|i| i.focused && i.key_pressed(egui::Key::Escape))
                 {
@@ -1168,7 +1215,7 @@ impl Player {
                                 // diagnostics and recovery. Historical Activity
                                 // failures must not survive a successful reset
                                 // as an unrecoverable overlay on that game.
-                                if crate::presentations::source_owns_window_controls(presentation) {
+                                if self.bindings.owns_window_controls(presentation) {
                                     return None;
                                 }
                                 snapshot
@@ -1267,7 +1314,7 @@ impl Player {
                                     && snapshot.render_error.is_none(),
                                 focused: ui.input(|i| i.focused),
                                 window_visible: ui.input(|i| i.viewport().visible()),
-                                user_input: has_input_for(presentation, &input),
+                                user_input: self.bindings.has_input(presentation, &input),
                                 had_error: self.error.is_some(),
                             });
                         }
@@ -1323,7 +1370,7 @@ impl Player {
                         // a valid menu must still let the player restore a choice.
                         snapshot.script_ui_error.as_deref(),
                     );
-                    let aim = preview_aim_for(
+                    let aim = self.bindings.preview_aim(
                         presentation,
                         &snapshot.state,
                         &self.aim_input,
@@ -1342,7 +1389,7 @@ impl Player {
                             .cloned()
                             .collect(),
                     };
-                    let collected = collect_input_with_status_for(
+                    let collected = self.bindings.collect_input_with_status(
                         ui,
                         &response,
                         InputCollection {
@@ -1391,7 +1438,7 @@ impl Player {
                     self.dispatch(input.clone());
                     if let Some(sample) = &mut sample {
                         sample.dispatch_ms = started.elapsed().as_secs_f64() * 1000.;
-                        sample.user_input = has_input_for(presentation, &input);
+                        sample.user_input = self.bindings.has_input(presentation, &input);
                     }
                 }
                 if let Some(error) = &self.error {
@@ -1550,35 +1597,67 @@ struct NativeFrameSample {
     had_error: bool,
 }
 
+// Keep only the diagnostic labels and identities in the distributed program.
+// The complete documents and the controller text belong to the tests below.
+struct BenchmarkReference {
+    name: &'static str,
+    source: &'static str,
+    game: &'static str,
+}
+
+const BENCHMARK_REFERENCES: [BenchmarkReference; 2] = [
+    BenchmarkReference {
+        name: "Two Arenas planar",
+        source: "c7839b1ecca71f97013725cf78d713957448abf8aac0b5fb2b9fa502f213bf3c",
+        game: "3ad363a9e871d3696a0434525250ebec328761d7b4365b7e30a26c154c68d4a5",
+    },
+    BenchmarkReference {
+        name: "Two Arenas Rapier",
+        source: "b6468cfd7b2d32f2e1d4df870f69f1629e4db054371ec9197bbc0dcde3fb11cf",
+        game: "6bd16a90ca45788c8ff6396915b6402518ebeb9a07c0cdd9208aa61b20b7407b",
+    },
+];
+const BENCHMARK_CONTROLLER: &str =
+    "b8eeb6f76b400a3ec0b68dd910140e9e4ffb13c3616c54647d44fe93a7c1ccd5";
+
+fn benchmark_hash(value: &impl serde::Serialize) -> Result<String, String> {
+    let bytes = serde_json::to_vec(value).map_err(|error| error.to_string())?;
+    Ok(module_engine_project::hash_bytes(&bytes))
+}
+
+fn benchmark_game_hash(game: &module_engine_core::GameProject) -> Result<String, String> {
+    // Sort JSON objects even with preserve_order enabled downstream. Keep array
+    // order, explicit nulls, numeric types and the sign of floating zero.
+    let mut value = serde_json::to_value(game).map_err(|error| error.to_string())?;
+    value.sort_all_objects();
+    benchmark_hash(&value)
+}
+
 /// Compare the accepted authored game with a pinned source reference. External assets,
 /// compiled workers and runtime state are outside this comparison.
 fn project_evidence(
     document: &module_engine_core::GraphDocument,
 ) -> Result<serde_json::Value, String> {
-    const REFERENCES: [&str; 2] = [benchmark_reference::PLANAR, benchmark_reference::RAPIER];
-    let references = REFERENCES
+    let game = document
+        .game
+        .as_ref()
+        .map(benchmark_game_hash)
+        .transpose()?;
+    let matched = BENCHMARK_REFERENCES
         .iter()
-        .map(|text| {
-            serde_json::from_str::<module_engine_core::GraphDocument>(text)
-                .map_err(|error| error.to_string())
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let index = references
-        .iter()
-        .position(|reference| document.game.is_some() && document.game == reference.game)
-        .unwrap_or(0);
-    let reference = &references[index];
+        .find(|r| Some(r.game) == game.as_deref());
+    let reference = matched.unwrap_or(&BENCHMARK_REFERENCES[0]);
+    let game_matches = matched.is_some();
+    let custom_matches = benchmark_hash(&document.custom_sources)? == BENCHMARK_CONTROLLER;
     let accepted = serde_json::to_vec(document).map_err(|error| error.to_string())?;
-    let game_matches = document.game.is_some() && document.game == reference.game;
-    let custom_matches = document.custom_sources == reference.custom_sources;
     Ok(serde_json::json!({
         "project_id":null,
         "project_name":document.name,
         "project_identity_scope":"GraphDocument has no stable project UUID; name is display-only",
         "accepted_document_sha256":module_engine_project::hash_bytes(&accepted),
         "document_hash_scope":"serde JSON of accepted GraphDocument, before simulation",
-        "reference_id":if index == 0 { "Two Arenas planar" } else { "Two Arenas Rapier" },
-        "reference_sha256":module_engine_project::hash_bytes(REFERENCES[index].as_bytes()),
+        "reference_id":reference.name,
+        "reference_sha256":reference.source,
         "authored_game_matches_reference":game_matches && custom_matches,
         "game_matches_reference":game_matches,
         "custom_sources_match_reference":custom_matches,
@@ -1590,6 +1669,56 @@ fn project_evidence(
 #[cfg(test)]
 mod project_evidence_tests {
     use super::*;
+
+    #[test]
+    fn published_identities_match_both_complete_references() {
+        for (text, pin) in [benchmark_reference::PLANAR, benchmark_reference::RAPIER]
+            .into_iter()
+            .zip(&BENCHMARK_REFERENCES)
+        {
+            let doc: module_engine_core::GraphDocument = serde_json::from_str(text).unwrap();
+            assert_eq!(
+                module_engine_project::hash_bytes(text.as_bytes()),
+                pin.source
+            );
+            assert_eq!(
+                benchmark_game_hash(doc.game.as_ref().unwrap()).unwrap(),
+                pin.game
+            );
+            assert_eq!(
+                benchmark_hash(&doc.custom_sources).unwrap(),
+                BENCHMARK_CONTROLLER
+            );
+            let evidence = project_evidence(&doc).unwrap();
+            assert_eq!(evidence["reference_id"], pin.name);
+            assert_eq!(evidence["reference_sha256"], pin.source);
+            assert_eq!(evidence["authored_game_matches_reference"], true);
+        }
+    }
+
+    #[test]
+    fn signed_zero_and_missing_game_are_not_the_planar_workload() {
+        let mut doc: module_engine_core::GraphDocument =
+            serde_json::from_str(benchmark_reference::PLANAR).unwrap();
+        let stock = doc.game.clone();
+        let scene = doc.game.as_mut().unwrap().scenes.get_mut("arena").unwrap();
+        let coordinate = scene
+            .objects
+            .iter_mut()
+            .flat_map(|o| o.object.transform.translation.iter_mut())
+            .find(|x| x.to_bits() == 0.0f32.to_bits())
+            .unwrap();
+        *coordinate = -0.0;
+        assert_ne!(doc.game, stock);
+        for game in [doc.game.take(), None] {
+            doc.game = game;
+            let evidence = project_evidence(&doc).unwrap();
+            assert_eq!(evidence["reference_id"], "Two Arenas planar");
+            assert_eq!(evidence["game_matches_reference"], false);
+            assert_eq!(evidence["custom_sources_match_reference"], true);
+            assert_eq!(evidence["authored_game_matches_reference"], false);
+        }
+    }
 
     #[test]
     fn pinned_reference_matches_current_stock_template() {
@@ -2657,7 +2786,7 @@ mod timing_tests {
         let ctx = egui::Context::default();
         let mut player =
             Player::new_with_target(neutral_test_host(), &ctx, Some(benchmark()), None);
-        player.background_saves = true;
+        player.save_mode = SaveCloseMode::Background;
         player.save_close = Some(77);
         for (ready, finished) in [(false, false), (true, false), (false, true)] {
             player.benchmark_ready_to_finish = ready;
@@ -2701,7 +2830,7 @@ mod timing_tests {
         assert!(run.completion_reached(None));
         let outcome = run.outcome.clone();
         let mut player = Player::new_with_target(neutral_test_host(), &ctx, Some(run), None);
-        player.background_saves = true;
+        player.save_mode = SaveCloseMode::Background;
         player.benchmark_ready_to_finish = true;
         player.save_close = Some(77);
         player.save_close_permitted = true;
@@ -2727,7 +2856,7 @@ mod timing_tests {
         let ctx = egui::Context::default();
         let mut player =
             Player::new_with_target(neutral_test_host(), &ctx, Some(benchmark()), None);
-        player.background_saves = true;
+        player.save_mode = SaveCloseMode::Background;
         let count = |player: &Player| {
             player
                 .benchmark
@@ -3403,7 +3532,13 @@ fn can_retry_saves_on_close(diagnostics: &serde_json::Value) -> bool {
         return false;
     };
     let mut retry = false;
-    for service in services.values().filter(|s| s["mode"] == "background") {
+    for service in services.values() {
+        if service["mode"] == "sync" && service["unsaved"] == true {
+            return false;
+        }
+        if service["mode"] != "background" {
+            continue;
+        }
         if service["unsaved"] == true || !service["last_error"].is_null() {
             if service["retry_on_close"] != true {
                 return false;
@@ -3534,6 +3669,11 @@ mod save_close_tests {
         assert!(!can_retry_saves_on_close(&services));
         services["one"]["retry_on_close"] = serde_json::json!(true);
         assert!(can_retry_saves_on_close(&services));
+        for available in [false, true] {
+            services["two"] =
+                serde_json::json!({"mode":"sync", "unsaved":true, "retry_available":available});
+            assert!(!can_retry_saves_on_close(&services));
+        }
         services["two"] = serde_json::json!({
             "mode":"background", "unsaved":true, "last_error":"write failure"
         });
@@ -3545,9 +3685,9 @@ mod save_close_tests {
     }
 
     #[test]
-    fn synchronous_player_close_keeps_the_original_direct_path() {
+    fn player_without_a_save_service_keeps_the_original_direct_close_path() {
         let mut player = player();
-        assert!(!player.background_saves);
+        assert_eq!(player.save_mode, SaveCloseMode::Direct);
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(Default::default(), |ui| player.request_close(ui.ctx()));
         output.textures_delta.clear();
@@ -3564,7 +3704,7 @@ mod save_close_tests {
     fn live_worker_with_unsaved_or_failed_retry_cannot_confirm_close() {
         let mut player = player();
         player.pending_commands.clear();
-        player.background_saves = true; // UI-only failure fixture, no disk effects.
+        player.save_mode = SaveCloseMode::Background; // UI-only failure fixture, no disk effects.
         player.save_close = Some(11);
         player
             .worker
@@ -3620,6 +3760,81 @@ mod save_close_tests {
         );
         player.worker.shutdown();
     }
+}
+
+#[cfg(all(test, windows, feature = "g1", feature = "persistence"))]
+pub(crate) fn retry_rejected_save_on_exit(host: GameHost) {
+    // Exercise the real actor and close dialog without creating a native window.
+    let ctx = egui::Context::default();
+    let mut player = Player::new_with_target(host, &ctx, None, None);
+    player.pending_commands.clear();
+    assert_eq!(player.save_mode, SaveCloseMode::Synchronous);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let frame = |player: &mut Player, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.))),
+            events,
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            player.snapshot = player.worker.latest();
+            if player.save_close.is_none() {
+                player.request_close(ui.ctx());
+            }
+            player.save_ui(ui.ctx());
+        });
+        let closed = output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&egui::ViewportCommand::Close);
+        let retry = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Retry save" => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        });
+        output.drop_without_applying_deltas();
+        assert!(
+            Instant::now() < deadline,
+            "missing worker acknowledgement or retry"
+        );
+        (closed, retry)
+    };
+    loop {
+        assert!(!frame(&mut player, vec![]).0);
+        if player.snapshot.as_ref().is_some_and(|s| {
+            s.save_close_request == Some(1) && s.services_unsaved && !s.services_pending
+        }) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    for _ in 0..3 {
+        assert!(!frame(&mut player, vec![]).0);
+    }
+    let (closed, pos) = frame(&mut player, vec![]);
+    assert!(!closed && !player.save_close_permitted && !player.save_close_retry_sent);
+    let pos = pos.expect("explicit retry is visible");
+    assert!(!frame(&mut player, vec![egui::Event::PointerMoved(pos)]).0);
+    for pressed in [true, false] {
+        assert!(
+            !frame(
+                &mut player,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }]
+            )
+            .0
+        );
+    }
+    while !frame(&mut player, vec![]).0 {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(player.save_close_permitted);
+    assert!(!player.snapshot.as_ref().unwrap().services_unsaved);
+    player.worker.shutdown();
 }
 
 #[cfg(test)]

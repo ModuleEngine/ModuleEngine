@@ -375,9 +375,18 @@ fn blocked_moves_do_not_count_or_save_and_undo_after_win_preserves_best_and_unlo
         initialize(&mut session);
         action(&mut session, "g1.play");
         let before = profile(session.state()).unwrap();
+        let start = session.shared_state();
         tick(&mut session, &direction_input(Direction::South));
         assert_eq!(profile(session.state()).unwrap(), before);
         assert!(!session.events().iter().any(|event| event.name == "g1.save"));
+        assert!(std::ptr::eq(
+            &start.module_data[PROFILE_KEY],
+            &session.shared_state().module_data[PROFILE_KEY]
+        ));
+        assert_eq!(
+            session.events(),
+            &[GameEvent::new("g1.audio", json!({"cue":"blocked"}))]
+        );
         tick(&mut session, &direction_input(Direction::North));
         assert_eq!(view(session.state()).unwrap().phase, Phase::Victory);
         action(&mut session, "g1.undo");
@@ -1073,6 +1082,150 @@ fn diagnostic_long_attempt_and_idle_cpu_cost() {
     }
 }
 
+/// Run this separately in Release. Report complete simulation calls and the
+/// first immutable read after each call. No renderer, display or disk service.
+#[test]
+#[ignore = "controlled history length diagnostic"]
+fn diagnostic_loaded_history() {
+    use std::time::Instant;
+    let source = project();
+    let catalog = Catalog::from_project(&source).unwrap();
+    let level = &catalog.levels[0];
+    let mut baseline = session_from(&source, WorldKind::Ecs);
+    initialize(&mut baseline);
+    let play = |game: &mut GameSession, input: GameInput| {
+        let started = Instant::now();
+        tick(game, &input);
+        let simulated = started.elapsed();
+        let published = game.shared_state();
+        let both = started.elapsed();
+        std::hint::black_box(published);
+        [simulated.as_secs_f64() * 1000., both.as_secs_f64() * 1000.]
+    };
+    for length in [10, 1000, 10_000] {
+        let mut saved = profile(baseline.state()).unwrap();
+        let mut history = UndoJournal::new(level.initial.clone());
+        for n in 0..length {
+            let direction = if n % 2 == 0 {
+                Direction::East
+            } else {
+                Direction::West
+            };
+            let (next, _) = crate::rules::move_position(level, history.current(), direction)
+                .unwrap()
+                .unwrap();
+            assert!(history.commit(next));
+        }
+        saved.campaign.set_attempt(Attempt {
+            level_revision: level.revision.clone(),
+            history,
+        });
+        let raw = serde_json::to_value(&saved).unwrap();
+        let mut game = session_from(&source, WorldKind::Ecs);
+        game.seed_module_data([(SAVED_KEY.into(), raw.clone())].into())
+            .unwrap();
+        let restore = play(&mut game, GameInput::default());
+        assert_eq!(profile(game.state()).unwrap(), saved);
+        action(&mut game, "g1.continue");
+        assert_eq!(view(game.state()).unwrap().phase, Phase::Playing);
+        let first = game.shared_state();
+        let mut idle = vec![];
+        let mut reused = 0;
+        for _ in 0..24 {
+            idle.push(play(&mut game, GameInput::default()));
+            let snapshot = game.shared_state();
+            reused += usize::from(std::ptr::eq(
+                &first.module_data[PROFILE_KEY],
+                &snapshot.module_data[PROFILE_KEY],
+            ));
+            assert!(game.events().is_empty());
+        }
+        assert_eq!(game.shared_state().tick, first.tick + 24);
+        assert_eq!(profile(game.state()).unwrap(), saved);
+        let mut blocked = vec![];
+        let mut movement = vec![];
+        let mut undo = vec![];
+        for _ in 0..4 {
+            blocked.push(play(&mut game, direction_input(Direction::South)));
+            assert!(!game.events().iter().any(|event| event.name == "g1.save"));
+            assert_eq!(profile(game.state()).unwrap(), saved);
+            movement.push(play(&mut game, direction_input(Direction::East)));
+            assert_eq!(view(game.state()).unwrap().moves, length + 1);
+            assert!(game.events().iter().any(|event| event.name == "g1.save"));
+            undo.push(play(&mut game, action_input("g1.undo")));
+            assert_eq!(profile(game.state()).unwrap(), saved);
+            let event = game.events().iter().find(|e| e.name == "g1.save").unwrap();
+            assert_eq!(event.payload["data"], raw);
+        }
+        assert_eq!(first.module_data[PROFILE_KEY], raw);
+        // Keep the original series intact. After an Undo the next call can
+        // also retire a large save event. Isolate that boundary from a fresh
+        // blocked direction without running another simulation tick.
+        let mut clear_after_save = vec![];
+        let mut blocked_after_clear = vec![];
+        let mut clear_after_cue = vec![];
+        let clear = |game: &mut GameSession| {
+            let tick = game.state().tick;
+            let started = Instant::now();
+            let result = game.step(0., &GameInput::default()).unwrap();
+            let ms = started.elapsed().as_secs_f64() * 1000.;
+            assert_eq!(result, 0);
+            assert_eq!(game.state().tick, tick);
+            assert!(game.events().is_empty());
+            ms
+        };
+        for n in 0..4 {
+            if n != 0 {
+                tick(&mut game, &direction_input(Direction::East));
+                action(&mut game, "g1.undo");
+            }
+            assert!(
+                game.events()
+                    .iter()
+                    .any(|e| e.name == "g1.save" && e.payload["data"] == raw)
+            );
+            clear_after_save.push(clear(&mut game));
+            let state = game.shared_state();
+            blocked_after_clear.push(play(&mut game, direction_input(Direction::South)));
+            assert_eq!(
+                game.events(),
+                &[GameEvent::new("g1.audio", json!({"cue":"blocked"}))]
+            );
+            assert!(std::ptr::eq(
+                &state.module_data[PROFILE_KEY],
+                &game.state().module_data[PROFILE_KEY]
+            ));
+            clear_after_cue.push(clear(&mut game));
+        }
+        println!(
+            "G1_HISTORY {}",
+            json!({"length":length,"bytes":serde_json::to_vec(&saved).unwrap().len(),"reused":reused,"restore":restore,"idle":idle,"blocked":blocked,"move":movement,"undo":undo,"release_after_save":clear_after_save,"release_after_cue":clear_after_cue,"blocked_after_clear":blocked_after_clear})
+        );
+    }
+}
+
+#[test]
+fn blocked_direction_does_not_intercept_compound_commands_or_an_undo_branch() {
+    let mut game = session(WorldKind::Ecs);
+    initialize(&mut game);
+    action(&mut game, "g1.play");
+    tick(&mut game, &direction_input(Direction::East));
+    let mut input = direction_input(Direction::South);
+    input.actions.insert("g1.undo".into());
+    tick(&mut game, &input);
+    assert_eq!(view(game.state()).unwrap().moves, 0);
+    assert!(game.events().iter().any(|e| e.name == "g1.save"));
+    let accepted = game.shared_state();
+    tick(&mut game, &direction_input(Direction::South));
+    assert!(std::ptr::eq(
+        &accepted.module_data[PROFILE_KEY],
+        &game.state().module_data[PROFILE_KEY]
+    ));
+    tick(&mut game, &direction_input(Direction::North));
+    assert_eq!(view(game.state()).unwrap().phase, Phase::Victory);
+    assert!(game.events().iter().any(|e| e.name == "g1.save"));
+}
+
 #[test]
 fn idle_ticks_preserve_published_payloads_and_do_not_repeat_save_or_audio_events() {
     let mut session = session(WorldKind::Ecs);
@@ -1081,6 +1234,7 @@ fn idle_ticks_preserve_published_payloads_and_do_not_repeat_save_or_audio_events
     for _ in 0..20 {
         walk(&mut session, "EW");
     }
+    let first = session.shared_state();
     let profile = session.state().module_data[PROFILE_KEY].clone();
     let view = session.state().module_data[VIEW_KEY].clone();
     let tick_before = session.state().tick;
@@ -1089,6 +1243,10 @@ fn idle_ticks_preserve_published_payloads_and_do_not_repeat_save_or_audio_events
         tick(&mut session, &action_input("other.module.noop"));
         assert_eq!(session.state().module_data[PROFILE_KEY], profile);
         assert_eq!(session.state().module_data[VIEW_KEY], view);
+        assert!(std::ptr::eq(
+            &session.shared_state().module_data[PROFILE_KEY],
+            &first.module_data[PROFILE_KEY]
+        ));
         assert!(
             !session
                 .events()

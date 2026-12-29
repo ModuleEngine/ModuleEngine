@@ -57,6 +57,24 @@ pub struct HostOptions {
     pub services_enabled: bool,
 }
 
+impl HostOptions {
+    fn build_gameplay_services(
+        &self,
+        requests: &[HostServiceRequest],
+        context: &HostServiceContext<'_>,
+    ) -> Result<HostServices, String> {
+        match self.render {
+            RenderMode::Graph => self
+                .services
+                .build(requests, context, self.services_enabled),
+            RenderMode::Headless { .. } => {
+                self.services
+                    .build_headless_gameplay(requests, context, self.services_enabled)
+            }
+        }
+    }
+}
+
 fn validate_host_contracts(
     composition: &CompositionContext,
     document: &GraphDocument,
@@ -961,7 +979,7 @@ pub struct GameHost {
     pub device: String,
     pub root: PathBuf,
     pub backend_root: PathBuf,
-    document: GraphDocument,
+    document: Arc<GraphDocument>,
     live_document: Arc<Mutex<GraphDocument>>,
     renderer: Option<Box<dyn FrameRenderer>>,
     presentation_target: Option<Arc<dyn PresentationTarget>>,
@@ -1000,6 +1018,8 @@ fn next_presentation_revision() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
+pub(crate) struct RestartProfile(BTreeMap<String, Value>);
+
 impl GameHost {
     /// Explicit local permission; ordinary Player construction leaves this off.
     pub fn attach_native_editor(
@@ -1049,12 +1069,17 @@ impl GameHost {
             .snapshot(&self.document, self.session.state().time, &raw)
     }
     pub fn script_ui_snapshot(&self) -> Result<ScriptUiSnapshot, String> {
-        let settings = self.player_settings_snapshot()?;
+        self.script_ui_for(&self.player_settings_snapshot()?)
+    }
+    pub(crate) fn script_ui_for(
+        &self,
+        settings: &ScriptSettingsSnapshot,
+    ) -> Result<ScriptUiSnapshot, String> {
         Ok(self
             .player_settings
             .lock()
             .map_err(|_| "Player settings poisoned")?
-            .menus(&settings))
+            .menus(settings))
     }
     /// Diagnostic access to the separate preference service owner; no path is invented here.
     pub fn player_preferences_diagnostics(&self) -> Value {
@@ -1130,11 +1155,11 @@ impl GameHost {
             .map_err(|_| "Player settings poisoned")?
             .controls(&self.document, self.session.state().time, raw)
     }
-    fn consume_services(&mut self, events: &[GameEvent]) {
-        if let Err(error) = self.services.consume(events) {
+    fn consume_session_events(&mut self) {
+        if let Err(error) = self.services.consume(self.session.events()) {
             self.record_service_error("step", error);
         }
-        if let Err(error) = self.preference_services.consume(events) {
+        if let Err(error) = self.preference_services.consume(self.session.events()) {
             self.record_service_error("player preferences", error);
         }
         if let Ok(mut settings) = self.player_settings.lock() {
@@ -1142,7 +1167,8 @@ impl GameHost {
                 self.preference_services
                     .slot_diagnostics(PREFERENCES_STORAGE_SLOT)
                     .as_ref(),
-                events
+                self.session
+                    .events()
                     .iter()
                     .any(|event| event.name == PLAYER_SETTINGS_WRITE_EVENT),
             );
@@ -1424,14 +1450,14 @@ impl GameHost {
         let retired = Arc::new(std::sync::atomic::AtomicBool::new(false));
         check_preparation_cancelled(cancelled)?;
         let requests = service_requests(&contributions, session.project())?;
-        let services_enabled = options.services_enabled && renderer.is_some();
+        let preferences_enabled = options.services_enabled && renderer.is_some();
         let preferences = preference_requests(
             session.project(),
             &requests,
             &options.services,
-            services_enabled,
+            preferences_enabled,
         )?;
-        let services = options.services.build(
+        let services = options.build_gameplay_services(
             &requests,
             &HostServiceContext {
                 asset_root: &root,
@@ -1439,7 +1465,6 @@ impl GameHost {
                 resolve_relative: module_engine_project::resolve_relative,
                 retired: retired.clone(),
             },
-            services_enabled,
         )?;
         let preference_services = options.services.build(
             &preferences,
@@ -1449,7 +1474,7 @@ impl GameHost {
                 resolve_relative: module_engine_project::resolve_relative,
                 retired: retired.clone(),
             },
-            services_enabled,
+            preferences_enabled,
         )?;
         let preference_data = preference_services.initial_module_data()?;
         player_settings
@@ -1488,7 +1513,7 @@ impl GameHost {
             device,
             root,
             backend_root,
-            document,
+            document: Arc::new(document),
             contributions,
             live_document,
             renderer,
@@ -1729,23 +1754,29 @@ impl GameHost {
             })?;
         }
         preference_state.reconcile(document);
-        let services =
-            if requests != old_requests || assets.asset_paths() != old_assets.asset_paths() {
-                let mut services = self.options.services.build(
-                    &requests,
-                    &HostServiceContext {
-                        asset_root: &self.root,
-                        asset_paths: &asset_paths,
-                        resolve_relative: module_engine_project::resolve_relative,
-                        retired: self.retired.clone(),
-                    },
-                    self.options.services_enabled && self.renderer.is_some(),
-                )?;
-                services.set_enabled(self.services.enabled());
-                Some(services)
-            } else {
-                None
-            };
+        // The headless save owner never resolves assets. Keep the same lease,
+        // writer and receipts across resource-only author preview refreshes.
+        let assets_changed = self.renderer.is_some() && asset_paths != old_assets.asset_paths();
+        let services = if requests != old_requests || assets_changed {
+            if self.renderer.is_none() && !self.services.is_empty() {
+                return Err(
+                    "Headless save requests changed; replace the complete host explicitly".into(),
+                );
+            }
+            let mut services = self.options.build_gameplay_services(
+                &requests,
+                &HostServiceContext {
+                    asset_root: &self.root,
+                    asset_paths: &asset_paths,
+                    resolve_relative: module_engine_project::resolve_relative,
+                    retired: self.retired.clone(),
+                },
+            )?;
+            services.set_enabled(self.services.enabled());
+            Some(services)
+        } else {
+            None
+        };
         session.seed_module_data(
             services
                 .as_ref()
@@ -1766,7 +1797,7 @@ impl GameHost {
             .map_err(|_| "Game configuration poisoned")?;
         self.session = session;
         self.contributions = contributions;
-        self.document = document.clone();
+        self.document = Arc::new(document.clone());
         *live = document.clone();
         if let Some(content) = staged_content {
             self.content = content;
@@ -1801,8 +1832,8 @@ impl GameHost {
             if !dt.is_finite() || dt < 0. {
                 return Err("Game dt/input must be finite and dt nonnegative".into());
             }
-            self.simulation_started = true;
             self.restart()?;
+            self.simulation_started = true;
             return Ok(0);
         }
         self.simulation_started = true;
@@ -1848,8 +1879,7 @@ impl GameHost {
                 // rejects. Those accepted events still own their effects. A
                 // no-commit error must not replay events retained by an earlier
                 // call (for example when dt validation failed before clearing).
-                let events = self.session.events().to_vec();
-                self.consume_services(&events);
+                self.consume_session_events();
             }
             return result;
         }
@@ -1881,13 +1911,34 @@ impl GameHost {
             self.presentation_revision = next_presentation_revision();
         }
         self.last_step_ms = started.elapsed().as_secs_f64() * 1000.;
-        let events = self.session.events().to_vec();
-        self.consume_services(&events);
+        self.consume_session_events();
         Ok(ticks)
     }
     /// Restart the whole hosted game, including state held outside GameSession.
     /// Retain compiled code, GPU resources and personal camera orbit.
     pub fn restart(&mut self) -> Result<(), String> {
+        let profile = self.prepare_restart()?;
+        self.restart_prepared(profile)
+    }
+
+    /// A refused restart must leave the current game able to resolve or retry
+    /// its save. This phase does not stop the executor or touch pending input.
+    pub(crate) fn prepare_restart(&mut self) -> Result<RestartProfile, String> {
+        self.poll_services();
+        self.services
+            .restart_module_data()
+            .map(RestartProfile)
+            .inspect_err(|error| {
+                let activity = self
+                    .service_activity
+                    .get_or_insert_with(|| BuildProgress::new("Game services"));
+                activity.fail(format!(
+                    "Restart refused. The current game is still active. {error}"
+                ));
+            })
+    }
+
+    pub(crate) fn restart_prepared(&mut self, profile: RestartProfile) -> Result<(), String> {
         let mut slots = self
             .slots
             .values()
@@ -1901,7 +1952,7 @@ impl GameHost {
             .overrides
             .lock()
             .map_err(|_| "Render controls poisoned")?;
-        self.session.restart()?;
+        self.session.restart_with_module_data(profile.0)?;
         for (slot, replacement) in slots.iter_mut().zip(replacements) {
             **slot = replacement;
         }
@@ -3007,7 +3058,7 @@ impl GameHost {
         Ok(())
     }
     pub fn sync_document(&mut self, document: &GraphDocument) -> Result<(), String> {
-        if document == &self.document {
+        if document == self.document.as_ref() {
             return Ok(());
         }
         self.validate_script_asset_manifest(document)?;
@@ -3144,7 +3195,7 @@ impl GameHost {
             self.render_activity = None;
         }
         self.poll_preparation(document)?;
-        if document == &self.document {
+        if document == self.document.as_ref() {
             return Ok(());
         }
         if document.execution_eq_with_registry(&self.document, &self.composition.modules) {
@@ -3294,6 +3345,9 @@ impl GameHost {
     pub fn accepted_document(&self) -> &GraphDocument {
         &self.document
     }
+    pub(crate) fn shared_document(&self) -> Arc<GraphDocument> {
+        Arc::clone(&self.document)
+    }
 
     pub(crate) fn accepted_execution_eq(&self, document: &GraphDocument) -> bool {
         self.document
@@ -3327,7 +3381,7 @@ impl GameHost {
             .overrides
             .lock()
             .map_err(|_| "Render controls poisoned")?;
-        self.document = document.clone();
+        self.document = Arc::new(document.clone());
         *live = document.clone();
         *overrides = controls;
         self.player_settings
@@ -3346,7 +3400,7 @@ impl GameHost {
             .live_document
             .lock()
             .map_err(|_| "Game configuration poisoned")?;
-        self.document = document.clone();
+        self.document = Arc::new(document.clone());
         *live = document.clone();
         self.player_settings
             .lock()

@@ -38,6 +38,39 @@ Cancellation discards publication and retains in-flight resources. Dropping a re
 
 New async sources require separately bound checks and an independent conclusion in the [async report](archive/gpu-async-20261018.md); passing individual current gates does not establish no regression or final acceptance. The [historical GPU report](archive/gpu-presentation-20261018.md) retains Windows source15/Linux source11 results and earlier failures, including the cold gate open at that time. The [18 October continuation](archive/p0-continuation-20261018.md) separately records the later normal cold PASS 40.906/39.9128549 s, Windows22/16 and WSL Linux23/16 and scoped native/package/lifecycle checks for its own sources. These snapshots do not verify the new async implementation or certify hardware Linux, real device loss or physical scanout.
 
+<a id="headless-saves"></a>
+
+## Gameplay saves without rendering
+
+Call `package::build_headless_save_host(root, profile, composition, accept)`
+to run a packaged game with gameplay persistence only. It validates the sealed
+files, compiled features, engine profile, SDK and application policy before
+opening a slot. Supply an absolute path to an existing application-owned
+directory separate from the package. Neither directory may contain the other.
+The game must request `persistence.json` and the Player must include the
+`persistence` feature. There is no automatic fallback to a user profile.
+The host never starts the renderer, audio or preference storage in this mode.
+
+The host writes synchronously by default. To select background publication,
+call `with_async_saves()` before the first tick. Keep polling `poll_services()`
+while `services.has_pending_effects()` is true. In both modes, check
+`services.has_unsaved_effects()` before exit or reuse. A successful tick
+can leave progress unsaved even when no operation is pending.
+
+Inspect the service's `last_error` and `write_blocked` diagnostics on open
+and after a refusal. An invalid read-only slot can already have an error
+before the game tries to write. If a synchronous publication fails after
+validation, `retry_available` is true while its current snapshot can be retried.
+Resolve the cause and call `retry_saves()` explicitly. Idle polling does not
+retry it. A newer request supersedes the snapshot. A reset or stale file
+cannot be retried this way. Check the slot and submit current data again
+when safe. A background owner keeps its own bounded retry snapshot.
+
+The G1 pipe diagnostic `--persistence-check --state-root <profile>` uses this
+path and still requires a marked, isolated test profile. It refuses Custom
+sources. `--headless-check` remains a separate verification command with no
+gameplay saves. Neither command establishes window behavior or display timing.
+
 <a id="async-saves"></a>
 
 ## Optional background saves
@@ -71,11 +104,12 @@ while the profile is still valid.
 
 If the background writer unwinds, its current request fails with an unknown publication outcome and accepted dependants fail with `failed_dependency`. No successful receipt is fabricated. The terminated queue rejects new requests and retries; reopen the game to read and validate the actual save before continuing. Idle polling and close do not restart the writer. The slot is released only after the writer stops. This handles Rust unwinding in this writer, not process abort or power loss. Source reads grow their buffer for the actual bytes up to the existing 8 MiB limit, without trusting file metadata or skipping byte comparison.
 
-Closing pauses game mutations before retirement. The responsive window waits for
-the acknowledged current revision, submits an unaccepted snapshot after a busy
-queue drains, and offers Retry, Return to game, or explicit exit without confirmed
-progress. There is no automatic timeout or implicit discard. Emergency exit can
-lose unconfirmed progress; an already running publication can still complete.
+With either persistence mode, the Player pauses the game before retiring
+services and checks the result on the worker. A failed save requires a choice.
+Use `Retry save` when available, return to the game, or explicitly exit without
+confirmed progress. Player never discards it on a timer. Exit can lose
+unconfirmed progress. An in-flight publication can still complete.
+With no gameplay save owner the window closes directly.
 The background writer retains ownership until its accepted work finishes.
 While the close dialog is active, GameWorker keeps polling save completions
 and stops submitting new game frames. Returning to the game restores rendering
@@ -217,6 +251,15 @@ Feedback is identical in editor Play and Player. Hit data for sparks and numbers
 <a id="экспорт"></a>
 
 ## Export
+
+When Full builds a native Player, it asks the selected Cargo installation for
+its effective target flags in an isolated, offline probe. The Release build
+retains those flags and remaps compiler source paths under the local home,
+Cargo, rustup, backend and target directories to logical paths. No persistent
+Cargo settings change. This affects new Player binaries. A prebuilt Team
+Player is copied as verified, so it needs a new build to pick up this change.
+Project text, assets, arbitrary string literals, native dependencies and
+debug metadata from other tools still need their own release review.
 
 ```powershell
 .\outputs\ModuleEngine.exe --export-game game-project-v4.json outputs\my-game
@@ -364,11 +407,15 @@ The window requests a client area of 1920×1080 physical pixels accounting for D
 In Player, focus on Restart or the game viewport does not disable WASD. In the editor, input remains available after clicking the game viewport, and text-editor focus does not move the character. Left mouse button counts as an attack on press, not release.
 
 Native Player report schema 5 records the accepted document name and SHA-256 of
-its serialized `GraphDocument` before simulation in `project_evidence`. The
-embedded `benchmark_reference.rs` PLANAR and RAPIER constants are
-the pinned planar and Rapier Two Arenas references. The accepted document's
-complete authored `GameProject` and Custom source text are each compared with
-the selected reference.
+its serialized `GraphDocument` before simulation in `project_evidence`.
+Player carries the labels and SHA-256 fingerprints for the planar and Rapier
+Two Arenas workloads. Only the tests compile the two complete documents from
+`benchmark_reference.rs`. They check the original source hashes against the
+report and verify both fingerprints using the stock builders. The game hash
+covers the full typed `GameProject` serialized as a JSON value with sorted
+object keys. Array order, explicit nulls and signed floating zero matter.
+The ordered map of Custom source texts is checked separately. A missing or
+unrecognized game retains the planar label and fails the game comparison.
 The reference hash and comparison scope are explicit. External assets, compiled
 workers, engine graph settings and runtime mutations are outside that comparison,
 so `shipping_game_unmodified` remains null. `measurement_valid` describes usable

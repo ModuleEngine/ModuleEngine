@@ -1983,7 +1983,7 @@ fn rejected_gpu_presentation_target_keeps_renderer_target_document_and_completed
     let completed = host.try_render_interpolated(80, 45, 1.).unwrap().unwrap();
     let old_target = host.presentation_target.clone().unwrap();
     let old_renderer = host.renderer.as_deref().unwrap() as *const dyn FrameRenderer as *const ();
-    let document = serde_json::to_value(&host.document).unwrap();
+    let document = serde_json::to_value(host.accepted_document()).unwrap();
     let evaluation = completed_evaluation(&host);
     let generation = host.presentation_generation;
     let camera = host.camera;
@@ -2005,7 +2005,10 @@ fn rejected_gpu_presentation_target_keeps_renderer_target_document_and_completed
     assert_eq!(host.presentation_generation, generation);
     assert_eq!(host.camera, camera);
     assert_eq!(host.device, backend);
-    assert_eq!(serde_json::to_value(&host.document).unwrap(), document);
+    assert_eq!(
+        serde_json::to_value(host.accepted_document()).unwrap(),
+        document
+    );
     assert_eq!(completed_evaluation(&host), evaluation);
     assert_eq!(host.overrides.lock().unwrap().resource_commands, commands);
     assert!(completed.frame.is_valid());
@@ -2224,7 +2227,7 @@ fn check_imported_primitives(retained: bool) {
         include_bytes!("../../../assets/models/demo_crystal.glb"),
     )
     .unwrap();
-    let mut document = host.document.clone();
+    let mut document = host.accepted_document().clone();
     document
         .game
         .as_mut()

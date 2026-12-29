@@ -35,6 +35,12 @@ derived caches are rebuilt from the current scenes at launch. A low-level
   state; restarting a level preserves unlocked gardens and best scores.
 - `g1.profile/1`, `g1.saved/1` and `g1.view/1` are versioned game data. The view is
   immutable UI input, not a second gameplay owner.
+- Idle ticks share the published profile across checkpoints and readers.
+  A single blocked direction in play checks the current position and emits
+  the blocked cue without processing the full Undo list. Combined commands
+  keep their normal priority. Other owners' staged edits and changed profiles
+  still require validation. Loading, successful moves, Undo and save creation
+  can still process the complete history. The storage format is unchanged.
 - Registered audio and persistence services perform external effects after an
   accepted tick. The module requests them through neutral contracts and has no
   direct file, process or audio-device access.
