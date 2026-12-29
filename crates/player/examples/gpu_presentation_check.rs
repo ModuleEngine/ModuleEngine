@@ -8,7 +8,7 @@ use module_engine_core::{
 };
 use module_engine_native_ui::Offscreen;
 use module_engine_player::gpu_presentation::{
-    GpuPresentationBridge, GpuTexture, finish_gpu_retirements,
+    GpuPresentationBridge, GpuTexture, MEASURED_BRIDGE_COUNTER_FIELDS, finish_gpu_retirements,
 };
 use module_engine_vulkan::WindowTarget;
 use module_engine_vulkan::{
@@ -144,8 +144,8 @@ fn main() {
         run(&report, &report_path, png)
     }))
     .unwrap_or_else(|_| Err("Native verification panicked; see process stderr".into()));
-    // run's fixture/panes are gone, including on failure. A zero pending-copy
-    // counter alone does not establish that the retirement thread has exited.
+    // Join the actual producer retirements after dropping all run-local owners.
+    // The descriptor lifetime is observed separately in the pane-drop case.
     let retirement = finish_gpu_retirements();
     let retirement_report = match &retirement {
         Ok(report) => report,
@@ -438,17 +438,18 @@ fn run(report: &Arc<Mutex<Value>>, report_path: &Path, png: bool) -> Result<Fram
         &RenderOverrides::default(),
         true,
     )?;
-    report.lock().expect("report mutex")["bridge_counters"] =
-        serde_json::to_value(fixture.bridge.counters()).map_err(|e| e.to_string())?;
     let counters = fixture.bridge.counters();
     ensure(
-        counters.cpu_readback_bytes == 0 && counters.cpu_upload_bytes == 0,
-        "Normal bridge path transferred CPU pixels",
+        counters.gpu_presentations > 0,
+        "No native texture was bound",
     )?;
-    ensure(
-        counters.pending_copies == 0,
-        "Verification ended with pending consumer copies",
-    )?;
+    {
+        let mut result = report.lock().expect("report mutex");
+        result["bridge_counters"] = json!(counters);
+        result["bridge_measured_fields"] = json!(MEASURED_BRIDGE_COUNTER_FIELDS);
+        result["consumer_copy_queue_measured"] = json!(false);
+        result["os_display_observed"] = json!(false);
+    }
     // Return only this final published frame. The renderer, fixture/display,
     // bridge, RenderState and GUI instance all leave scope before its Drop.
     presented(
@@ -1102,6 +1103,8 @@ impl Fixture<'_> {
                 == before_native.gpu_presentation_bytes + (size[0] * size[1] * 4) as u64,
             format!("{name}: producer GPU byte counter mismatch"),
         )?;
+        let before_bridge = self.bridge.counters().gpu_presentations;
+        let before_display = self.display.counters().gpu_presentations;
         let id = self
             .display
             .update(&self.bridge, &frame)?
@@ -1125,7 +1128,9 @@ impl Fixture<'_> {
         // Repeat has no submission and must leave frame identity/display stable.
         ensure(
             self.display.update(&self.bridge, &frame)?.is_none()
-                && self.display.texture_id() == Some(id),
+                && self.display.texture_id() == Some(id)
+                && self.bridge.counters().gpu_presentations == before_bridge + 1
+                && self.display.counters().gpu_presentations == before_display + 1,
             "Repeated GPU publication was incorrectly marked fresh",
         )?;
 
@@ -1266,8 +1271,8 @@ impl Fixture<'_> {
         )?;
         self.consumer.collect()?;
         drop(frame);
-        // Exercise pane closure with an actual outstanding copy and retain no
-        // producer frame outside the production bridge's completion machinery.
+        // Hold a weak witness for this exact descriptor registration. The
+        // painter must retain its lease until the pane closes and is collected.
         let mut renderer = self.renderer(document)?;
         let frame = presented(
             &mut *renderer,
@@ -1276,17 +1281,23 @@ impl Fixture<'_> {
             [97, 63],
             &RenderOverrides::default(),
         )?;
+        let lease = Arc::downgrade(frame.gpu.as_ref().ok_or("Missing pane GPU lease")?);
         ensure(
             display.update(&self.bridge, &frame)?.is_some(),
             "Pane-drop frame was not registered with the painter",
         )?;
         drop(frame);
         drop(renderer);
+        self.consumer.collect()?;
+        let retained = lease.upgrade().is_some();
+        ensure(retained, "The live pane lost its image lease")?;
         drop(display);
         self.consumer.collect()?;
+        let released = lease.upgrade().is_none();
+        ensure(released, "The retired pane kept its image lease")?;
         record(
             self.report,
-            json!({"case":"producer_drop_and_pane_drop_completion_lifetime","passed":true,"published_frame_consumed_after_renderer_drop":true,"closed_pane_pending_copies":0,"explicit_diagnostic_bytes":actual.len(),"scope":"FrameRenderer and GpuTexture destruction/recreation; not the Editor Stop command UI"}),
+            json!({"case":"producer_drop_and_pane_drop_completion_lifetime","passed":true,"published_frame_consumed_after_renderer_drop":true,"live_pane_retained_lease":retained,"closed_pane_released_lease":released,"explicit_diagnostic_bytes":actual.len(),"scope":"Native painter descriptor lifetime with explicit collection. Editor Stop and OS display are outside this check."}),
         );
         Ok(())
     }
