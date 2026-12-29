@@ -1073,6 +1073,89 @@ fn diagnostic_long_attempt_and_idle_cpu_cost() {
     }
 }
 
+/// Run this separately in Release. Report complete simulation calls and the
+/// first immutable read after each call. No renderer, display or disk service.
+#[test]
+#[ignore = "controlled history length diagnostic"]
+fn diagnostic_loaded_history() {
+    use std::time::Instant;
+    let source = project();
+    let catalog = Catalog::from_project(&source).unwrap();
+    let level = &catalog.levels[0];
+    let mut baseline = session_from(&source, WorldKind::Ecs);
+    initialize(&mut baseline);
+    let play = |game: &mut GameSession, input: GameInput| {
+        let started = Instant::now();
+        tick(game, &input);
+        let simulated = started.elapsed();
+        let published = game.shared_state();
+        let both = started.elapsed();
+        std::hint::black_box(published);
+        [simulated.as_secs_f64() * 1000., both.as_secs_f64() * 1000.]
+    };
+    for length in [10, 1000, 10_000] {
+        let mut saved = profile(baseline.state()).unwrap();
+        let mut history = UndoJournal::new(level.initial.clone());
+        for n in 0..length {
+            let direction = if n % 2 == 0 {
+                Direction::East
+            } else {
+                Direction::West
+            };
+            let (next, _) = crate::rules::move_position(level, history.current(), direction)
+                .unwrap()
+                .unwrap();
+            assert!(history.commit(next));
+        }
+        saved.campaign.set_attempt(Attempt {
+            level_revision: level.revision.clone(),
+            history,
+        });
+        let raw = serde_json::to_value(&saved).unwrap();
+        let mut game = session_from(&source, WorldKind::Ecs);
+        game.seed_module_data([(SAVED_KEY.into(), raw.clone())].into())
+            .unwrap();
+        let restore = play(&mut game, GameInput::default());
+        assert_eq!(profile(game.state()).unwrap(), saved);
+        action(&mut game, "g1.continue");
+        assert_eq!(view(game.state()).unwrap().phase, Phase::Playing);
+        let first = game.shared_state();
+        let mut idle = vec![];
+        let mut reused = 0;
+        for _ in 0..24 {
+            idle.push(play(&mut game, GameInput::default()));
+            let snapshot = game.shared_state();
+            reused += usize::from(std::ptr::eq(
+                &first.module_data[PROFILE_KEY],
+                &snapshot.module_data[PROFILE_KEY],
+            ));
+            assert!(game.events().is_empty());
+        }
+        assert_eq!(game.shared_state().tick, first.tick + 24);
+        assert_eq!(profile(game.state()).unwrap(), saved);
+        let mut blocked = vec![];
+        let mut movement = vec![];
+        let mut undo = vec![];
+        for _ in 0..4 {
+            blocked.push(play(&mut game, direction_input(Direction::South)));
+            assert!(!game.events().iter().any(|event| event.name == "g1.save"));
+            assert_eq!(profile(game.state()).unwrap(), saved);
+            movement.push(play(&mut game, direction_input(Direction::East)));
+            assert_eq!(view(game.state()).unwrap().moves, length + 1);
+            assert!(game.events().iter().any(|event| event.name == "g1.save"));
+            undo.push(play(&mut game, action_input("g1.undo")));
+            assert_eq!(profile(game.state()).unwrap(), saved);
+            let event = game.events().iter().find(|e| e.name == "g1.save").unwrap();
+            assert_eq!(event.payload["data"], raw);
+        }
+        assert_eq!(first.module_data[PROFILE_KEY], raw);
+        println!(
+            "G1_HISTORY {}",
+            json!({"length":length,"bytes":serde_json::to_vec(&saved).unwrap().len(),"reused":reused,"restore":restore,"idle":idle,"blocked":blocked,"move":movement,"undo":undo})
+        );
+    }
+}
+
 #[test]
 fn idle_ticks_preserve_published_payloads_and_do_not_repeat_save_or_audio_events() {
     let mut session = session(WorldKind::Ecs);

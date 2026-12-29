@@ -1,4 +1,28 @@
 {
+  "g1-idle-history": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 1800,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-g1",
+        "--lib",
+        "diagnostic_loaded_history",
+        "--",
+        "--ignored",
+        "--test-threads=1",
+        "--nocapture"
+      ]
+    ]
+  },
   "runtime-publication-contracts": {
     "group": "gpu",
     "render": "offscreen",
