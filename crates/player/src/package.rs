@@ -947,6 +947,72 @@ mod tests {
         (package, path)
     }
 
+    #[cfg(all(windows, feature = "g1", feature = "persistence"))]
+    #[test]
+    fn headless_saves_explicit_retry_recovers_a_win_without_another_move() {
+        use module_engine_g1::{Phase, action_input, view};
+        use std::os::windows::fs::OpenOptionsExt;
+        let (package, _) = garden_with_save_service();
+        let profiles = Fixture::new();
+        let dir = profiles.root.join("retry");
+        fs::create_dir(&dir).unwrap();
+        let build = || {
+            build_headless_save_host(
+                &package.root,
+                &dir,
+                crate::composition_at(&package.root).unwrap(),
+                |_| Ok(()),
+            )
+            .unwrap()
+        };
+        let mut host = build();
+        host.step(1. / 60., &GameInput::default()).unwrap();
+        host.step(1. / 60., &action_input("g1.play")).unwrap();
+        let namespace = fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+        let slot = fs::read_dir(namespace)
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .find(|p| p.extension().is_some_and(|ext| ext == "json"))
+            .unwrap();
+        let confirmed = fs::read(&slot).unwrap();
+        // Allow the source comparison but deny replacement of this exact file.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&slot)
+            .unwrap();
+        host.step(1. / 60., &action_input("g1.north")).unwrap();
+        assert_eq!(view(host.session.state()).unwrap().phase, Phase::Victory);
+        assert!(host.services.has_unsaved_effects());
+        assert_eq!(
+            host.services.diagnostics()["persistence.json"]["error_kind"],
+            "write"
+        );
+        assert_eq!(fs::read(&slot).unwrap(), confirmed);
+        drop(held);
+        host.step(1. / 60., &GameInput::default()).unwrap();
+        assert_eq!(fs::read(&slot).unwrap(), confirmed);
+        #[cfg(feature = "ui")]
+        crate::ui::retry_rejected_save_on_exit(host);
+        #[cfg(not(feature = "ui"))]
+        {
+            host.retry_saves();
+            assert!(
+                !host.services.has_unsaved_effects(),
+                "retry did not save the win"
+            );
+            drop(host);
+        }
+        let mut reopened = build();
+        reopened.step(1. / 60., &GameInput::default()).unwrap();
+        reopened
+            .step(1. / 60., &action_input("g1.continue"))
+            .unwrap();
+        let victory = view(reopened.session.state()).unwrap();
+        assert_eq!(victory.phase, Phase::Victory);
+        assert_eq!(victory.moves, 1);
+    }
+
     #[cfg(all(feature = "g1", feature = "persistence"))]
     fn check_garden_world_restart(background: bool) {
         use module_engine_g1::{action_input, profile, view};

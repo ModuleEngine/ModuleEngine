@@ -2,11 +2,14 @@
 //! No glTF document or GPU handle is required by either world implementation.
 mod animation;
 mod gltf_clips;
+mod import_limits;
 mod material;
 mod texture_cache;
 
 use animation::{Matrix, PrimitiveNode, PrimitiveSkin, Rig, Skin, row_major};
 use base64::Engine;
+use import_limits::{FILE_BYTES, Payload, PlannedNode, ScenePlan, read_file};
+pub use import_limits::{import_source_hash, read_import_source};
 pub use module_engine_core::PoseClip as AnimationClip;
 use module_engine_core::{
     AlphaMode, Material, Mesh, MetallicRoughness, RenderItem, SceneSnapshot, TextureEncoding,
@@ -319,8 +322,8 @@ impl ContentLibrary {
             return Ok(texture.clone());
         }
         let file = owned_path(&self.root, path)?;
-        let bytes = std::fs::read(file).map_err(|e| format!("Texture {path}: {e}"))?;
-        let texture = decode_texture(bytes)?;
+        let bytes = read_file(&file, "Encoded texture", FILE_BYTES)?;
+        let texture = decode_texture(&bytes, None)?;
         self.textures.insert(path.into(), texture.clone());
         Ok(texture)
     }
@@ -343,8 +346,8 @@ impl ContentLibrary {
     /// Copy one validated PNG/JPEG to a project-relative filename.
     pub fn import_texture(&mut self, source: &Path, destination: &str) -> Result<String, String> {
         validate_relative(destination)?;
-        let bytes = std::fs::read(source).map_err(|e| format!("Texture import: {e}"))?;
-        decode_texture(bytes.clone())?;
+        let bytes = read_file(source, "Encoded texture", FILE_BYTES)?;
+        decode_texture(&bytes, None)?;
         let target = self.root.join(destination);
         let parent = target.parent().ok_or("Texture destination has no parent")?;
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -623,11 +626,24 @@ fn uri_bytes(
     parent: &Path,
     uri: &str,
     dependencies: &mut BTreeSet<String>,
+    available: usize,
 ) -> Result<Vec<u8>, String> {
     if let Some(data) = uri.strip_prefix("data:") {
         let (header, data) = data.split_once(',').ok_or("Malformed asset data URI")?;
         if !header.ends_with(";base64") {
             return Err("Asset data URI must be base64".into());
+        }
+        // The URI is part of the already bounded JSON. Reject an oversized
+        // buffer before reserving space for the decoded data.
+        let padding = data
+            .as_bytes()
+            .iter()
+            .rev()
+            .take(2)
+            .take_while(|&&byte| byte == b'=')
+            .count();
+        if (data.len().div_ceil(4) * 3).saturating_sub(padding) > available.min(FILE_BYTES) {
+            return Err("Asset data URI exceeds the available byte budget".into());
         }
         return base64::engine::general_purpose::STANDARD
             .decode(data)
@@ -660,7 +676,7 @@ fn uri_bytes(
         return Err(format!("Asset dependency leaves project: {uri}"));
     }
     dependencies.insert(relative(root, &file)?);
-    std::fs::read(file).map_err(|e| e.to_string())
+    read_file(&file, "glTF dependency", available)
 }
 fn relative(root: &Path, file: &Path) -> Result<String, String> {
     Ok(file
@@ -669,8 +685,8 @@ fn relative(root: &Path, file: &Path) -> Result<String, String> {
         .to_string_lossy()
         .replace('\\', "/"))
 }
-fn decode_texture(bytes: Vec<u8>) -> Result<Arc<TextureImage>, String> {
-    if bytes.len() > 128 * 1024 * 1024 {
+fn texture_reader(bytes: &[u8]) -> Result<image::ImageReader<std::io::Cursor<&[u8]>>, String> {
+    if bytes.len() > FILE_BYTES {
         return Err("Encoded texture exceeds 128 MiB".into());
     }
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
@@ -685,9 +701,21 @@ fn decode_texture(bytes: Vec<u8>) -> Result<Arc<TextureImage>, String> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(4096);
     limits.max_image_height = Some(4096);
-    limits.max_alloc = Some(128 * 1024 * 1024);
+    limits.max_alloc = Some(FILE_BYTES as u64);
     reader.limits(limits);
-    let decoded = reader
+    Ok(reader)
+}
+fn decode_texture(
+    bytes: &[u8],
+    payload: Option<&mut Payload>,
+) -> Result<Arc<TextureImage>, String> {
+    if let Some(budget) = payload {
+        let (width, height) = texture_reader(bytes)?
+            .into_dimensions()
+            .map_err(|e| format!("Texture header: {e}"))?;
+        budget.image(width, height)?;
+    }
+    let decoded = texture_reader(bytes)?
         .decode()
         .map_err(|e| format!("Texture decode: {e}"))?
         .into_rgba8();
@@ -708,30 +736,40 @@ fn load_model(root: &Path, path: &Path) -> Result<LoadedModel, String> {
     ) {
         return Err("Models must be glTF 2.0 .gltf or .glb".into());
     }
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    if bytes.len() > 128 * 1024 * 1024 {
-        return Err("Model file exceeds 128 MiB".into());
-    }
-    let gltf =
+    let bytes = read_file(path, "Model file", FILE_BYTES)?;
+    let mut gltf =
         gltf::Gltf::from_slice(&bytes).map_err(|e| format!("glTF {}: {e}", path.display()))?;
+    drop(bytes);
     if gltf.extensions_required().next().is_some() {
         return Err("Required glTF extensions are not supported by the importer".into());
     }
+    let mut binary = gltf.blob.take();
+    let scene = gltf
+        .default_scene()
+        .or_else(|| gltf.scenes().next())
+        .ok_or("glTF has no scene")?;
+    let mut payload = Payload::new();
+    let plan = ScenePlan::build(scene, &mut payload)?;
     let mut dependencies = BTreeSet::from([relative(root, path)?]);
     let parent = path.parent().unwrap();
     let buffers = gltf
         .buffers()
         .map(|b| {
+            if b.length() > FILE_BYTES {
+                return Err("glTF buffer exceeds 128 MiB".into());
+            }
             let bytes = match b.source() {
-                gltf::buffer::Source::Bin => gltf.blob.clone().ok_or("GLB binary chunk missing")?,
-                gltf::buffer::Source::Uri(uri) => uri_bytes(root, parent, uri, &mut dependencies)?,
+                gltf::buffer::Source::Bin => binary
+                    .take()
+                    .ok_or("Missing or repeated GLB binary chunk")?,
+                gltf::buffer::Source::Uri(uri) => {
+                    uri_bytes(root, parent, uri, &mut dependencies, payload.remaining())?
+                }
             };
             if bytes.len() < b.length() {
                 return Err("glTF buffer shorter than declared byteLength".into());
             }
-            if bytes.len() > 128 * 1024 * 1024 {
-                return Err("glTF buffer exceeds 128 MiB".into());
-            }
+            payload.charge(bytes.len())?;
             Ok(bytes)
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -769,41 +807,37 @@ fn load_model(root: &Path, path: &Path) -> Result<LoadedModel, String> {
     let images = gltf
         .images()
         .map(|image| {
+            let external;
             let bytes = match image.source() {
                 gltf::image::Source::Uri { uri, .. } => {
-                    uri_bytes(root, parent, uri, &mut dependencies)?
+                    external = uri_bytes(root, parent, uri, &mut dependencies, FILE_BYTES)?;
+                    external.as_slice()
                 }
                 gltf::image::Source::View { view, .. } => buffers
                     .get(view.buffer().index())
                     .and_then(|b| b.get(view.offset()..view.offset().checked_add(view.length())?))
-                    .ok_or("Image bufferView out of range")?
-                    .to_vec(),
+                    .ok_or("Image bufferView out of range")?,
             };
-            decode_texture(bytes)
+            decode_texture(bytes, Some(&mut payload))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let scene = gltf
-        .default_scene()
-        .or_else(|| gltf.scenes().next())
-        .ok_or("glTF has no scene")?;
     let has_rig = gltf.skins().next().is_some() || gltf.animations().next().is_some();
     let mut import = SceneImport {
         buffers: &buffers,
         images: &images,
-        indices: BTreeMap::new(),
         primitives: Vec::new(),
         rig: has_rig.then(Rig::default),
         joint_budget: 32_768,
         influence_budget: 8_000_000,
     };
-    for node in scene.nodes() {
-        import.extract_node(node, None, identity_matrix(), 0)?;
+    for (slot, planned) in plan.nodes.into_iter().enumerate() {
+        import.extract_node(slot, planned)?;
     }
     if import.primitives.is_empty() {
         return Err("glTF scene has no triangle geometry".into());
     }
     if let Some(rig) = &mut import.rig {
-        rig.resolve(&gltf.document, &import.indices, &buffers)?;
+        rig.resolve(&gltf.document, &plan.indices, &buffers)?;
         rig.bake_rest(&mut import.primitives)?;
     }
     Ok(LoadedModel {
@@ -815,7 +849,6 @@ fn load_model(root: &Path, path: &Path) -> Result<LoadedModel, String> {
 struct SceneImport<'a> {
     buffers: &'a [Vec<u8>],
     images: &'a [Arc<TextureImage>],
-    indices: BTreeMap<usize, usize>,
     primitives: Vec<ModelPrimitive>,
     rig: Option<Rig>,
     joint_budget: usize,
@@ -890,30 +923,15 @@ fn read_material(
 }
 
 impl SceneImport<'_> {
-    fn extract_node(
-        &mut self,
-        node: gltf::Node<'_>,
-        parent: Option<usize>,
-        parent_matrix: Matrix,
-        depth: usize,
-    ) -> Result<(), String> {
-        if depth > 128 {
-            return Err("glTF hierarchy exceeds 128 levels".into());
-        }
-        let slot = self.indices.len();
-        if self.indices.insert(node.index(), slot).is_some() {
-            return Err("glTF node graph contains a cycle or shared child".into());
-        }
-        if self.indices.len() > 4096 {
-            return Err("glTF scene exceeds 4096 nodes".into());
-        }
-        let local = node.transform();
-        let rest = row_major(local.clone().matrix());
-        let transform = multiply_matrices(parent_matrix, rest);
-        if !transform.iter().flatten().all(|v| v.is_finite()) {
-            return Err("glTF node has nonfinite transform".into());
-        }
+    fn extract_node(&mut self, slot: usize, planned: PlannedNode<'_>) -> Result<(), String> {
+        let PlannedNode {
+            node,
+            parent,
+            transform,
+        } = planned;
         if let Some(rig) = &mut self.rig {
+            let local = node.transform();
+            let rest = row_major(local.clone().matrix());
             let trs = match local {
                 gltf::scene::Transform::Decomposed {
                     translation,
@@ -948,9 +966,6 @@ impl SceneImport<'_> {
                 self.extract_primitive(primitive, slot, transform, skin)?;
             }
         }
-        for child in node.children() {
-            self.extract_node(child, Some(slot), transform, depth + 1)?;
-        }
         Ok(())
     }
 
@@ -961,12 +976,6 @@ impl SceneImport<'_> {
         transform: Matrix,
         skin: Option<usize>,
     ) -> Result<(), String> {
-        if primitive.mode() != gltf::mesh::Mode::Triangles {
-            return Err("glTF importer supports triangle lists only".into());
-        }
-        if primitive.morph_targets().next().is_some() {
-            return Err("Morph targets are not supported by the glTF importer".into());
-        }
         let reader = primitive.reader(|b| self.buffers.get(b.index()).map(Vec::as_slice));
         let vertices = reader
             .read_positions()
@@ -1247,7 +1256,16 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         assert!(owned_path(&root, "../other.glb").is_err());
         assert!(owned_path(&root, "C:/other.glb").is_err());
-        assert!(uri_bytes(&root, &root, "%2e%2e/other.bin", &mut BTreeSet::new()).is_err());
+        assert!(
+            uri_bytes(
+                &root,
+                &root,
+                "%2e%2e/other.bin",
+                &mut BTreeSet::new(),
+                FILE_BYTES
+            )
+            .is_err()
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]

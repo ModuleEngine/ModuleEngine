@@ -29,13 +29,34 @@ fixed-step session, transactional system execution and the canonical
 types. `SystemRegistry::builtin()` installs generic contracts; it does not
 install the ARPG systems or construct the two-arena demo.
 
-`GameState` contains the scene ID, simulation time/tick, world, opaque
-`module_data: BTreeMap<String, Value>` and `SessionControl`. A module can decode
-its own namespaced/versioned JSON record, update its typed data and store the
-record again. Core checkpoints preserve the entire map alongside every world
-column and entity lifetime. The core neither clears genre fields each tick nor
-interprets module JSON for equality. A package can provide its own semantic
-comparison when process-local lifetime tokens appear in that JSON.
+<a id="module-data"></a>
+
+`GameState` holds the scene ID, simulation time and tick, world, opaque
+`module_data: ModuleData` and `SessionControl`. A module reads and writes its
+own versioned JSON records. The session checkpoint and its immutable readers
+share the ordered map. The first mutable access to a shared map copies the
+whole map, even when the caller writes just one key. Earlier readers and a
+rolled-back tick keep the accepted values. A game can supply its own semantic
+comparison for process-local lifetime tokens.
+
+For 0.x Rust code that builds a `GameState` literal, use
+`module_data: Default::default()` or `module_data: existing_map.into()` for a
+`BTreeMap<String, Value>`. Access through a reference and iteration still
+work. To extract an owned map, call `.into_iter().collect()` with that target
+type. The serialized field stays a map with identical keys and values,
+including null. No save migration is required. Leave issued builds with
+their pinned SDK. Rebuild source consumers together when updating the pin.
+
+An installed contribution may call
+`SystemRegistry::register_clock_independent_validation` only when its state
+validator is pure and depends solely on scene, world data, module records and
+control. A previously accepted session tick can reuse that verdict only for
+the same scene and control, the same map allocation and unchanged ECS storage
+with an empty edit journal. Clocks may have advanced. A validator that needs a
+clock, external state or an observable call must keep the default policy.
+Loading, seeding, scene replacement, direct commands and public executor calls
+continue to validate independently. Event validation, host transactions and
+the separate native tick-data contract keep their own checks.
 
 The world still serializes under the existing `entities` field as entity DTOs.
 That compatibility shape does not create a second mutable entity owner. See
