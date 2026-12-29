@@ -80,6 +80,20 @@ preparation boundary. A rejected preparation preserves the accepted document,
 session and preview; restarting Play rebuilds from its accepted runtime copy.
 Preparation is not permission to alter a Team blueprint.
 
+`GameHost::shared_document()` returns an immutable generation of the accepted
+document. The host's Custom bindings and the Editor preview can retain that
+same generation. An existing reader keeps its previous version across an edit.
+The host acquires the configuration, any affected render controls and player
+settings before publishing a replacement. A failed lock leaves the old
+document and controls in effect. Direct callers of `bind_game_registry` can
+still provide their own mutable document.
+
+With no preview host, the Editor updates its selection without preparing a
+document copy for preview. If a legacy world selection changes the input during
+host construction, the Editor keeps the exact requested document for comparison.
+An edit to a scene still validates resources and prepares a new session.
+These rules do not share live world or script state with Play.
+
 On a whole-game Restart, the host requests the latest confirmed profile before stopping the old world. The persistence service contributes only its declared data key. Other services contribute nothing on restart by default. A pending or failed save refuses the restart. Wait for confirmation or resolve the save error, then retry explicitly. The previous session and worker epoch remain active. Ordinary Restart never asks the storage service to reset a slot.
 
 If a peer rejects teardown after the restart candidate has been prepared, the

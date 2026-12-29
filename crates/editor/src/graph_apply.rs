@@ -160,12 +160,12 @@ impl GameWorkbench {
             previous.retire();
         }
         host.set_services_enabled(false);
+        self.preview_document = Some(host.shared_document());
         if let Some(mut previous) = self.preview_host.replace(host) {
             previous.services.stop();
             previous.cancel_preparation();
             retire_in_background(previous);
         }
-        self.preview_document = Some(job.document.clone());
         self.preview_context = Some(job.context.clone());
         self.accepted_preview_context = Some(job.context.clone());
         self.rejected_preview = None;

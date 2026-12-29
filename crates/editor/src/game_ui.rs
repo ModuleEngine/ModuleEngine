@@ -339,7 +339,7 @@ pub struct GameWorkbench {
     // document: sync_document intentionally does not replace GameSession.
     game_document: Option<GraphDocument>,
     pub preview_host: Option<GameHost>,
-    preview_document: Option<GraphDocument>,
+    preview_document: Option<Arc<GraphDocument>>,
     pub scene: String,
     pub selected: Option<u64>,
     pub input: GameInput,
@@ -1124,7 +1124,7 @@ impl GameWorkbench {
                     Self::frame_game_start(&mut host);
                 }
                 let old = if preview {
-                    self.preview_document = Some(document.clone());
+                    self.preview_document = Some(host.shared_document());
                     self.accepted_preview_context = Some(job.context.clone());
                     self.rejected_preview = None;
                     self.rejected_preview_dependencies = None;
@@ -1334,9 +1334,9 @@ impl GameWorkbench {
             return Ok(());
         }
         let baseline = if preview {
-            &self.preview_document
+            self.preview_document.as_deref()
         } else {
-            &self.game_document
+            self.game_document.as_ref()
         };
         let host = if preview {
             &mut self.preview_host
@@ -1364,11 +1364,11 @@ impl GameWorkbench {
                     preview,
                 );
             }
-            if baseline.as_ref() == Some(candidate.as_ref()) && host.session.world_kind() == kind {
+            if baseline == Some(candidate.as_ref()) && host.session.world_kind() == kind {
                 return Ok(());
             }
             if !preview && self.play_session {
-                if baseline.as_ref().is_some_and(|previous| {
+                if baseline.is_some_and(|previous| {
                     host.session.world_kind() != kind
                         || !game_host::engine_structure_eq(
                             &self.modules,
@@ -1427,7 +1427,7 @@ impl GameWorkbench {
                     }
                 }
                 if preview {
-                    self.preview_document = Some(candidate.into_owned());
+                    self.preview_document = Some(host.shared_document());
                 } else {
                     self.game_document = Some(candidate.into_owned());
                 }
@@ -1981,6 +1981,15 @@ impl GameWorkbench {
         self.displayed_settings.clear();
         self.game_frame = GameFrameCache::default();
     }
+    // A legacy constructor can replace the requested world provider. Retain
+    // the exact authoring input for change detection if they differ.
+    fn initial_preview_document(host: &GameHost, source: GraphDocument) -> Arc<GraphDocument> {
+        if host.accepted_document() == &source {
+            host.shared_document()
+        } else {
+            Arc::new(source)
+        }
+    }
     pub fn ensure_preview(
         &mut self,
         document: &GraphDocument,
@@ -1995,17 +2004,18 @@ impl GameWorkbench {
             }
             return result;
         }
-        let mut candidate = document.clone();
-        let game = candidate.game.as_mut().ok_or("No authored game project")?;
+        let game = document.game.as_ref().ok_or("No authored game project")?;
         self.normalize_selection(game);
-        game.entry_scene = self.scene.clone();
-        if self.preview_document.as_ref() == Some(&candidate) && self.preview_host.is_some() {
+        let candidate = self.preview_candidate(document);
+        if self.preview_document.as_deref() == Some(candidate.as_ref())
+            && self.preview_host.is_some()
+        {
             return Ok(());
         }
         if let Some(host) = &mut self.preview_host {
             match host.refresh_author_preview(&candidate) {
                 Ok(()) => {
-                    self.preview_document = Some(candidate);
+                    self.preview_document = Some(host.shared_document());
                     return Ok(());
                 }
                 Err(error) if host.session.world_kind() == kind && !error.contains("rebuild") => {
@@ -2019,6 +2029,7 @@ impl GameWorkbench {
             .clone()
             .map(Ok)
             .unwrap_or_else(|| game_host::backend_root_for(root, compile_root))?;
+        let candidate = candidate.into_owned();
         let mut host = crate::game_host::new_at_with_store(
             candidate.clone(),
             root,
@@ -2028,8 +2039,8 @@ impl GameWorkbench {
             self.programs.clone(),
         )?;
         host.set_services_enabled(false);
+        self.preview_document = Some(Self::initial_preview_document(&host, candidate));
         self.preview_host = Some(host);
-        self.preview_document = Some(candidate);
         Ok(())
     }
     pub fn accept_author_candidate(&mut self, document: &GraphDocument) -> Result<(), String> {
@@ -2040,13 +2051,15 @@ impl GameWorkbench {
     }
     /// Cancellation restores only the author's preview while its Play copy stays independent.
     pub fn restore_author_candidate(&mut self, document: &GraphDocument) -> Result<(), String> {
-        let mut candidate = document.clone();
-        let game = candidate.game.as_mut().ok_or("No authored game project")?;
+        let game = document.game.as_ref().ok_or("No authored game project")?;
         self.normalize_selection(game);
-        game.entry_scene = self.scene.clone();
+        if self.preview_host.is_none() {
+            return Ok(());
+        }
+        let candidate = self.preview_candidate(document);
         if let Some(host) = &mut self.preview_host {
             host.refresh_author_preview(&candidate)?;
-            self.preview_document = Some(candidate);
+            self.preview_document = Some(host.shared_document());
         }
         Ok(())
     }
@@ -3751,8 +3764,9 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                 let changed = candidate.game != document.game;
                 document.game = candidate.game;
                 host.set_services_enabled(false);
+                self.preview_document =
+                    Some(Self::initial_preview_document(&host, runtime_document));
                 self.preview_host = Some(host);
-                self.preview_document = Some(runtime_document);
                 self.host = None;
                 self.texture = None;
                 self.gpu_texture = Default::default();
@@ -4746,6 +4760,31 @@ mod tests {
         workbench.host = Some(host);
         workbench.game_document = Some(document.clone());
         (document, workbench, root)
+    }
+
+    #[test]
+    fn preview_reuses_accepted_edits_and_keeps_legacy_input_distinct() {
+        let (mut document, mut workbench, _) = g1_game_pane_fixture();
+        let host = workbench.host.take().unwrap();
+        let source = GameWorkbench::initial_preview_document(&host, document.clone());
+        assert!(Arc::ptr_eq(&source, &host.shared_document()));
+        let mut alternate = document.clone();
+        alternate.root.nodes[0].label.push_str(" authoring input");
+        let separate = GameWorkbench::initial_preview_document(&host, alternate.clone());
+        assert_eq!(*separate, alternate);
+        assert_ne!(*separate, *source);
+
+        workbench.preview_host = Some(host);
+        document.root.nodes[0].position[0] += 5.;
+        workbench.restore_author_candidate(&document).unwrap();
+        let accepted = workbench.preview_host.as_ref().unwrap().shared_document();
+        assert!(Arc::ptr_eq(
+            workbench.preview_document.as_ref().unwrap(),
+            &accepted
+        ));
+        assert_eq!(*accepted, document);
+        assert_ne!(*source, document);
+        assert_eq!(workbench.game_document.as_ref(), Some(source.as_ref()));
     }
 
     #[test]
@@ -5945,7 +5984,7 @@ pub fn update(ctx: &mut ScriptContext) {
     #[test]
     fn rejected_graph_host_keeps_the_draft_and_the_accepted_executors() {
         let (mut workbench, document, _, context) = preparation_fixture();
-        workbench.preview_document = Some(document.clone());
+        workbench.preview_document = Some(Arc::new(document.clone()));
         workbench.game_document = Some(document.clone());
         let (send, progress) = staged_graph_job(&mut workbench, &document, context);
         let draft = workbench.graph_draft.clone();
@@ -5960,7 +5999,7 @@ pub fn update(ctx: &mut ScriptContext) {
             progress.snapshot().state,
             crate::activity::ActivityState::Failed
         );
-        assert_eq!(workbench.preview_document.as_ref(), Some(&document));
+        assert_eq!(workbench.preview_document.as_deref(), Some(&document));
         assert_eq!(workbench.game_document.as_ref(), Some(&document));
         assert_eq!(workbench.graph_draft, draft);
         assert_eq!(workbench.graph_text, text);

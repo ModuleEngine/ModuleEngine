@@ -140,7 +140,7 @@ fn update(ctx: &mut ScriptContext) {
         };
         assert!(result.unwrap_err().contains("Custom resource 'used'"));
         assert_eq!(host.accepted_document(), &accepted);
-        assert_eq!(*host.live_document.lock().unwrap(), accepted);
+        assert_eq!(host.live_document.lock().unwrap().as_ref(), &accepted);
         assert_eq!(host.session.state(), &before_state);
     }
     let fixture = module_engine_script::TestArtifactGuard::new(
@@ -203,8 +203,8 @@ fn update(ctx: &mut ScriptContext) {
     assert_eq!(slot.lock().unwrap().source(), source);
     assert_eq!(slot.lock().unwrap().state().unwrap(), old_state);
     assert_eq!(host.accepted_document(), &huge);
-    assert_eq!(*host.live_document.lock().unwrap(), huge);
-    host.live_document.lock().unwrap().asset_manifest["assets"]["used"]["path"] =
+    assert_eq!(host.live_document.lock().unwrap().as_ref(), &huge);
+    Arc::make_mut(&mut host.live_document.lock().unwrap()).asset_manifest["assets"]["used"]["path"] =
         json!("assets/renamed.txt");
     host.step_budget(1. / 60., &GameInput::default(), 1)
         .unwrap();
@@ -212,7 +212,7 @@ fn update(ctx: &mut ScriptContext) {
         slot.lock().unwrap().state().unwrap()["path"],
         "assets/renamed.txt"
     );
-    host.live_document.lock().unwrap().asset_manifest["assets"]
+    Arc::make_mut(&mut host.live_document.lock().unwrap()).asset_manifest["assets"]
         .as_object_mut()
         .unwrap()
         .remove("used");
@@ -1035,7 +1035,7 @@ fn author_preview_reuses_content_and_custom_and_rejects_failed_edits_transaction
                 prepared_performance.pipeline_creations
             );
             assert_eq!(host.accepted_document(), &document);
-            assert_eq!(*host.live_document.lock().unwrap(), document);
+            assert_eq!(host.live_document.lock().unwrap().as_ref(), &document);
             assert!(Arc::ptr_eq(&slot, &host.slots["game-controller"]));
             assert_eq!(slot.lock().unwrap().state().unwrap(), owned_state);
             assert!(Arc::ptr_eq(
@@ -1231,7 +1231,10 @@ fn author_preview_reuses_content_and_custom_and_rejects_failed_edits_transaction
         assert_eq!(host.session.state(), &accepted_state);
         assert_eq!(host.session.project(), &accepted_project);
         assert_eq!(host.accepted_document(), &accepted_document);
-        assert_eq!(*host.live_document.lock().unwrap(), accepted_document);
+        assert_eq!(
+            host.live_document.lock().unwrap().as_ref(),
+            &accepted_document
+        );
         assert!(Arc::ptr_eq(
             &cached,
             &host

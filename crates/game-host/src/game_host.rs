@@ -423,9 +423,11 @@ fn script_asset_paths(
     Ok(paths)
 }
 
-struct RustSystem {
+// The public registry can be backed by a caller's mutable document. The host
+// publishes immutable generations to the same systems without a second deep copy.
+struct RustSystem<D> {
     slot: ScriptSlot,
-    document: Arc<Mutex<GraphDocument>>,
+    document: Arc<Mutex<D>>,
     root: PathBuf,
     modules: ModuleRegistry,
     overrides: Arc<Mutex<RenderOverrides>>,
@@ -437,7 +439,7 @@ struct RustSystem {
     components: ComponentRegistry,
     active_components: BTreeSet<String>,
 }
-impl ExecutableSystem for RustSystem {
+impl<D: std::borrow::Borrow<GraphDocument> + Send + 'static> ExecutableSystem for RustSystem<D> {
     fn accesses_module_data(&self) -> bool {
         // Custom receives ECS data, input, events and its own script state.
         false
@@ -449,14 +451,15 @@ impl ExecutableSystem for RustSystem {
         state: &mut Value,
     ) -> Result<(), String> {
         let mut script = self.slot.lock().map_err(|_| "Custom slot poisoned")?;
-        let document = self
+        let guard = self
             .document
             .lock()
             .map_err(|_| "Game configuration poisoned")?;
+        let document = D::borrow(&guard);
         let paths = script_asset_paths(&document.asset_manifest, script.world_inputs())?;
         CompiledScript::validate_asset_paths(&paths)
             .map_err(|error| format!("Custom '{}': {error}", self.instance))?;
-        drop(document);
+        drop(guard);
         if script.asset_root() != self.root {
             *script = script
                 .clone()
@@ -479,10 +482,11 @@ impl ExecutableSystem for RustSystem {
     fn step(&mut self, ctx: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String> {
         self.pending = None;
         self.checkpoint = None;
-        let document = self
+        let guard = self
             .document
             .lock()
             .map_err(|_| "Game configuration poisoned")?;
+        let document = D::borrow(&guard);
         let script_input = document
             .game
             .as_ref()
@@ -500,7 +504,7 @@ impl ExecutableSystem for RustSystem {
             .lock()
             .map_err(|_| "Player settings poisoned")?
             .snapshot(
-                &document,
+                document,
                 ctx.game.time,
                 &*self
                     .overrides
@@ -527,7 +531,7 @@ impl ExecutableSystem for RustSystem {
             .iter()
             .map(|e| serde_json::to_value(e).unwrap_or(Value::Null))
             .collect();
-        input.parameters = module_engine_core::resolved_parameters(&document);
+        input.parameters = module_engine_core::resolved_parameters(document);
         let timeout = Duration::from_millis(150);
         let tick = if ctx.physics_queries_available() {
             script.tick_with_physics_queries(&input, timeout, |query| ctx.query_physics(query))
@@ -536,7 +540,7 @@ impl ExecutableSystem for RustSystem {
         }
         .map_err(|e| e.to_string())?;
         self.pending = Some(tick.clone());
-        validate_project_controls(&document, &tick.commands)?;
+        validate_project_controls(document, &tick.commands)?;
         let (world, render) = {
             let mut world = vec![];
             let mut render = vec![];
@@ -564,14 +568,14 @@ impl ExecutableSystem for RustSystem {
         let old_settings = settings.clone();
         validate_script_ui(&tick.script_ui)?;
         let requested = old_settings.stage_request(
-            &document,
+            document,
             time,
             &candidate,
             &tick.setting_requests,
             |effective| {
-                let route = self.modules.render_route(&document)?;
+                let route = self.modules.render_route(document)?;
                 self.modules
-                    .validate_renderer_controls(route.renderer, &document, effective)
+                    .validate_renderer_controls(route.renderer, document, effective)
                     .map_err(String::from)
             },
         );
@@ -592,7 +596,7 @@ impl ExecutableSystem for RustSystem {
             .menus
             .insert(self.instance.clone(), tick.script_ui.clone());
         if !render.is_empty() {
-            validate_candidate_controls(&self.modules, &document, &candidate, time)?;
+            validate_candidate_controls(&self.modules, document, &candidate, time)?;
         }
         let checkpoint = script.state().map_err(|e| e.to_string())?;
         let events = tick
@@ -700,8 +704,8 @@ pub fn bind_game_registry(
         &activity.components,
     )
 }
-fn bind_game_registry_with_settings(
-    document: Arc<Mutex<GraphDocument>>,
+fn bind_game_registry_with_settings<D: std::borrow::Borrow<GraphDocument> + Send + 'static>(
+    document: Arc<Mutex<D>>,
     root: &Path,
     composition: &CompositionContext,
     slots: &BTreeMap<String, ScriptSlot>,
@@ -988,7 +992,7 @@ pub struct GameHost {
     pub root: PathBuf,
     pub backend_root: PathBuf,
     document: Arc<GraphDocument>,
-    live_document: Arc<Mutex<GraphDocument>>,
+    live_document: Arc<Mutex<Arc<GraphDocument>>>,
     renderer: Option<Box<dyn FrameRenderer>>,
     presentation_target: Option<Arc<dyn PresentationTarget>>,
     composition: CompositionContext,
@@ -1349,7 +1353,8 @@ impl GameHost {
         }
         let overrides = Arc::new(Mutex::new(RenderOverrides::default()));
         let player_settings = Arc::new(Mutex::new(PlayerSettingsState::default()));
-        let live_document = Arc::new(Mutex::new(document.clone()));
+        let document = Arc::new(document);
+        let live_document = Arc::new(Mutex::new(Arc::clone(&document)));
         let activity = composition.activity(&document)?;
         let registry = bind_game_registry_with_settings(
             live_document.clone(),
@@ -1506,7 +1511,7 @@ impl GameHost {
             device,
             root,
             backend_root,
-            document: Arc::new(document),
+            document,
             contributions,
             live_document,
             renderer,
@@ -1784,14 +1789,19 @@ impl GameHost {
         if contributions.len() > 1 {
             return Err("Composition selects multiple game control presentations".into());
         }
+        let published = Arc::new(document.clone());
         let mut live = self
             .live_document
             .lock()
             .map_err(|_| "Game configuration poisoned")?;
+        let mut settings = self
+            .player_settings
+            .lock()
+            .map_err(|_| "Player settings poisoned")?;
         self.session = session;
         self.contributions = contributions;
-        self.document = Arc::new(document.clone());
-        *live = document.clone();
+        self.document = Arc::clone(&published);
+        *live = published;
         if let Some(content) = staged_content {
             self.content = content;
         }
@@ -1801,10 +1811,8 @@ impl GameHost {
         if let Some(services) = preference_services {
             self.preference_services = services;
         }
-        *self
-            .player_settings
-            .lock()
-            .map_err(|_| "Player settings poisoned")? = preference_state;
+        *settings = preference_state;
+        drop(settings);
         self.presentation_revision = next_presentation_revision();
         drop(live);
         self.reset_presentation_history();
@@ -3338,7 +3346,9 @@ impl GameHost {
     pub fn accepted_document(&self) -> &GraphDocument {
         &self.document
     }
-    pub(crate) fn shared_document(&self) -> Arc<GraphDocument> {
+    /// A stable read-only generation shared with the host's script bindings.
+    /// Retaining it across an edit keeps that version, never a mutable view.
+    pub fn shared_document(&self) -> Arc<GraphDocument> {
         Arc::clone(&self.document)
     }
 
@@ -3365,40 +3375,47 @@ impl GameHost {
         document: &GraphDocument,
         controls: RenderOverrides,
     ) -> Result<(), String> {
-        self.validate_script_asset_manifest(document)?;
-        let mut live = self
-            .live_document
-            .lock()
-            .map_err(|_| "Game configuration poisoned")?;
-        let mut overrides = self
-            .overrides
-            .lock()
-            .map_err(|_| "Render controls poisoned")?;
-        self.document = Arc::new(document.clone());
-        *live = document.clone();
-        *overrides = controls;
-        self.player_settings
-            .lock()
-            .map_err(|_| "Player settings poisoned")?
-            .reconcile(document);
+        self.publish_document(document, Some(controls))?;
         self.presentation_revision = next_presentation_revision();
-        drop(overrides);
-        drop(live);
         self.reset_presentation_history();
         Ok(())
     }
     fn accept_document(&mut self, document: &GraphDocument) -> Result<(), String> {
+        self.publish_document(document, None)
+    }
+    fn publish_document(
+        &mut self,
+        document: &GraphDocument,
+        controls: Option<RenderOverrides>,
+    ) -> Result<(), String> {
         self.validate_script_asset_manifest(document)?;
+        let published = Arc::new(document.clone());
+        // Acquire every fallible guard before replacing even the first field.
+        // A failed settings lock must leave both document readers on the old
+        // generation, along with the controls for the still active renderer.
         let mut live = self
             .live_document
             .lock()
             .map_err(|_| "Game configuration poisoned")?;
-        self.document = Arc::new(document.clone());
-        *live = document.clone();
-        self.player_settings
+        let update = match controls {
+            Some(value) => Some((
+                self.overrides
+                    .lock()
+                    .map_err(|_| "Render controls poisoned")?,
+                value,
+            )),
+            None => None,
+        };
+        let mut settings = self
+            .player_settings
             .lock()
-            .map_err(|_| "Player settings poisoned")?
-            .reconcile(document);
+            .map_err(|_| "Player settings poisoned")?;
+        settings.reconcile(&published);
+        self.document = Arc::clone(&published);
+        *live = published;
+        if let Some((mut target, value)) = update {
+            *target = value;
+        }
         Ok(())
     }
 }
