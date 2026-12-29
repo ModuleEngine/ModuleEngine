@@ -325,6 +325,20 @@ fn native_player_command(
     command
 }
 
+fn player_cargo_build(
+    compiler: &ScriptCompiler,
+    cargo: &Path,
+    backend: &Path,
+    target: &Path,
+) -> Result<std::process::Command, String> {
+    let mut command = native_player_command(compiler, cargo, backend);
+    let probe = native_player_command(compiler, cargo, backend);
+    compiler
+        .configure_player_paths(&mut command, probe, target)
+        .map_err(|error| error.to_string())?;
+    Ok(command)
+}
+
 /// Cargo paths and HOST/TARGET proof are shared with Custom. Keep the caller's
 /// build lease alive until its immutable snapshot has been verified.
 fn build_native_player_product(
@@ -379,7 +393,7 @@ fn build_native_player_product(
     )
     .map_err(|error| error.to_string())?;
     let mut collector = Collector::executable_only(selector);
-    let mut command = native_player_command(compiler, cargo, backend);
+    let mut command = player_cargo_build(compiler, cargo, backend, target)?;
     command
         .args([
             "build",
@@ -2053,6 +2067,15 @@ mod tests {
                 match mode {
                     "environment" => {
                         child.env("CARGO_BUILD_TARGET", &host);
+                        child.env(
+                            "CARGO_ENCODED_RUSTFLAGS",
+                            "--cfg\x1fconsumer_flag\x1f--check-cfg=cfg(consumer_flag)",
+                        );
+                    }
+                    "configuration" => {
+                        child
+                            .env_remove("RUSTFLAGS")
+                            .env_remove("CARGO_ENCODED_RUSTFLAGS");
                     }
                     "foreign" => {
                         child.env("CARGO_BUILD_TARGET", "wasm32-unknown-unknown");
@@ -2092,12 +2115,22 @@ mod tests {
         )
         .unwrap();
         let source = root.join("crates/player/src/main.rs");
-        fs::write(&source, "fn main(){println!(\"product-one\");}\n").unwrap();
+        let flags_required = matches!(mode.as_str(), "configuration" | "environment");
+        let guard_source = if flags_required {
+            "#[cfg(not(consumer_flag))] compile_error!(\"Configured Player flags were lost\");\n"
+        } else {
+            ""
+        };
+        fs::write(
+            &source,
+            format!("{guard_source}fn main(){{println!(\"product-one\");}}\n"),
+        )
+        .unwrap();
         if mode == "configuration" {
             fs::create_dir(root.join(".cargo")).unwrap();
             fs::write(
                 root.join(".cargo/config.toml"),
-                format!("[build]\ntarget={host:?}\n"),
+                format!("[build]\ntarget={host:?}\n[target.{host:?}]\nrustflags=[\"--cfg\",\"consumer_flag\",\"--check-cfg=cfg(consumer_flag)\"]\n"),
             )
             .unwrap();
         }
@@ -2158,7 +2191,8 @@ mod tests {
             .cargo_binary
             .as_deref()
             .unwrap_or_else(|| Path::new("cargo"));
-        let unchanged = native_player_command(&compiler, cargo, root)
+        let unchanged = player_cargo_build(&compiler, cargo, root, &target)
+            .unwrap()
             .args([
                 "build",
                 "--offline",

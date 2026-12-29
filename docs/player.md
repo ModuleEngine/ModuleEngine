@@ -218,6 +218,15 @@ Feedback is identical in editor Play and Player. Hit data for sparks and numbers
 
 ## Export
 
+When Full builds a native Player, it asks the selected Cargo installation for
+its effective target flags in an isolated, offline probe. The Release build
+retains those flags and remaps compiler source paths under the local home,
+Cargo, rustup, backend and target directories to logical paths. No persistent
+Cargo settings change. This affects new Player binaries. A prebuilt Team
+Player is copied as verified, so it needs a new build to pick up this change.
+Project text, assets, arbitrary string literals, native dependencies and
+debug metadata from other tools still need their own release review.
+
 ```powershell
 .\outputs\ModuleEngine.exe --export-game game-project-v4.json outputs\my-game
 .\outputs\my-game\Player.exe

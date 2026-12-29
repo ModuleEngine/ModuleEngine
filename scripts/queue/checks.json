@@ -2027,6 +2027,55 @@
     "snapshot_artifacts": ["outputs/bench"],
     "steps": [["python", "-B", "scripts/bench.py", "--once"]]
   },
+  "player-delivery-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 7200,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification",
+        "--bin",
+        "module-engine-editor",
+        "game_package::tests::native_player_target_modes_use_actual_artifacts",
+        "--",
+        "--exact",
+        "--ignored",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification",
+        "--bin",
+        "module-engine-editor",
+        "game_package::tests::concurrent_native_player_variants_keep_immutable_snapshots",
+        "--",
+        "--exact",
+        "--ignored",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    ]
+  },
   "player-report-contracts": {
     "group": "gpu",
     "timeout_seconds": 5400,

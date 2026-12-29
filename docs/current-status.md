@@ -13,6 +13,7 @@ The Release Player provides an uncapped preset benchmark with Immediate window p
 The [Player benchmark](player.md) uses fingerprints of its authored reference
 workloads. The full Two Arenas documents and their controller source are now
 test fixtures. This change does not strip content supplied by a project.
+New native [Player exports](player.md) also remap local compiler source paths.
 
 Player can opt into [background progress saves](player.md#async-saves). The default remains synchronous. The game prepares the snapshot and the slot owner publishes it in order. Only a confirmed current revision counts as saved. A receipt can be released only after the slot owner has processed its outcome. This pilot leaves project files and Player preferences unchanged. A terminated background writer reports an unknown publication outcome and requires reopening the game before further saves.
 
