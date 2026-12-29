@@ -746,6 +746,13 @@ pub(super) struct GpuScene {
 }
 
 impl GpuScene {
+    // A material edit can assign new physical slots before the candidate is committed.
+    pub(super) fn material_slots<'a>(&'a self, upload: &'a SceneUpload) -> &'a [usize] {
+        match &upload.rows {
+            RowsUpdate::Full(rows) => &rows.order,
+            RowsUpdate::Moved(_) | RowsUpdate::None => &self.rows.order,
+        }
+    }
     pub(super) fn prepare(
         &self,
         renderer: &VulkanRenderer,
