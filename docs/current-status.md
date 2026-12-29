@@ -6,6 +6,10 @@
 
 The [approved 1.0 architecture](decisions.md#native-sdk-10) is a target, not a claim of implementation. The [roadmap transition](product-roadmap.md#transition-10) separates merged technical work, open candidates and outstanding owner checks.
 
+[CI](ci.md#stage-boundary) runs fast checks on code PRs. The final integration PR
+updates the stage key so the queue tests the whole stage on Windows and Linux.
+Record the stage result against the merged SHA.
+
 [Save As](asset-workspace-api.md) into an existing folder now shares the project
 writer lock with Save and file history. Rollback checks changed outputs before removal.
 The editor publishes a metadata backup only after flushing and verifying its contents.

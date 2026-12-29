@@ -9,6 +9,25 @@ The [scripts/verification.json](../scripts/verification.json) registry and stdli
 change Rust, Cargo profiles, product watchdogs, or performance criteria.
 The new route does not replace full acceptance from historical reports.
 
+<a id="affected-contracts"></a>
+
+**Affected CPU contracts.** In a Git checkout run
+`python scripts/verify.py --affected-since <full-base-SHA> --plan`.
+The planner uses committed changes through HEAD, including both sides of a
+move. Run the same command without `--plan` to produce an `affected` report.
+The option cannot be combined with `--profile`. Existing profiles keep their
+own definitions. This check omits uncommitted edits.
+
+The [selector](../scripts/ci_plan.py) always takes the Core and Project library
+tests. A known folder adds its packages, for example Inspector and file
+tests for Editor or audio contracts for Host Services. Changes spanning
+folders use their union. Engine Core, GameHost, build policy, unknown paths,
+empty diffs and manifest-only edits select the broad CPU set. It contains
+the debug CPU test steps of `contracts` and the default Player library tests.
+It excludes Release, ignored and resource-dependent steps. Missing or
+unavailable selected tests fail the check. The [stage matrix](ci.md#stage-boundary)
+keeps the full workspace, feature, package and platform checks.
+
 The opt-in Rust P0 checks are queue-only: `rust-p0-sdk`, `rust-p0-journal` and
 `rust-p0-control` explicitly run their new ignored Editor tests in Release with
 `rust-prototype-observation`. `rust-p0-team`, `rust-p0-stale` and `rust-p0-cancel`
