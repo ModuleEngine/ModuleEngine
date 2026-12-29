@@ -86,6 +86,15 @@ write access. It registers through `composition_with`; no stock native-feature
 entry or Core special case names this game. The system moves its object and
 publishes its portable tick count. Source changes belong in the external project.
 
+The game registers `sample.counter.motion` with one numeric field,
+`amplitude`. The system declares that component as a read and uses the
+registered `Motion` projection to set the object's horizontal position.
+The game owns the type. The portable component retains its JSON, including
+unknown keys. `sample-counter-pack --motion-schema` prints the installed
+`ComponentSchema` and `SchemaPin` as JSON. The pin covers the owner, version
+and contract hash. Reading that output requires no runtime connection.
+The separate [Component Inspector](#component-inspector) accepts an editable sheet from the producer.
+
 The Player APIs `validate_package_with_composition` and
 `build_package_host_with_composition` use the same supplied catalog for strict
 package checking and `GameHost` execution. Existing stock APIs retain the stock
@@ -119,6 +128,64 @@ the original build. This changes the object's red channel from 220 to 17.
 Check the final world in the 120-tick report and compare the game executable
 hashes. They must remain identical. The earlier content stays intact. Check
 the visible result separately in a window.
+
+To change the rule's input independently, copy the same game again and run
+`./sample-counter-pack.exe --seal E:/my-motion-variant/content --amplitude 0.5`.
+Choose one of `--amplitude`, `--red` or `--proposal` per seal. The default amplitude is 1.
+A finite number from 0 through 2 is valid. At tick 120 the original rule
+puts the object near x = 0.9093. The edit halves x while keeping the counter
+at 120. Both packages use the same component pin. Invalid values leave the
+new destination absent. Keep older deliveries together with their matching
+executables. Updating data built before the component existed requires a
+new seal from the matching developer tool.
+
+<a id="component-inspector"></a>
+
+### Edit one external component
+
+Use a new file for each output. Run from the game's Release directory with
+a matching `module-engine-editor` on PATH or use its full path. This example
+uses the counter's default object in scene `empty` and keeps the previous
+delivery intact.
+
+```powershell
+./sample-counter-pack.exe --export-motion motion.json
+module-engine-editor --inspect-component motion.json edit.json --set sample.counter.motion.amplitude 0.5
+New-Item -ItemType Directory -Path E:/counter-edited -ErrorAction Stop
+Copy-Item -LiteralPath ./sample-counter-game.exe -Destination E:/counter-edited/
+./sample-counter-pack.exe --seal E:/counter-edited/content --proposal edit.json
+E:/counter-edited/sample-counter-game.exe
+```
+
+For an interactive edit, omit `--set` and its two arguments. Change
+**Amplitude** and choose **Save proposal**. Cancel with unsaved edits asks
+whether to discard them. A failed write keeps the draft open. The source,
+proposal and packer stay with the author. Ship the game and its sealed
+content only.
+
+The Editor reads data without starting a game or installing a module. It
+uses the same property widgets as the scene Inspector. A `ComponentSheet`
+contains the original authored value, the installed schema and pin, SDK
+identity, a binding to the source and a map of proposed changes by full
+field ID. Restoring an effective default leaves a previously missing field
+absent. Unknown original keys and nulls survive. Unknown edits, ambiguous
+JSON and existing output files are rejected.
+
+The producer calls `ComponentSheet::capture` and `apply_to` with the current
+schema, authored value and the same game-owned binding. Include project and
+SDK pins, owner version, scene, object and source revision in that binding.
+The counter uses the compiled project lock, game version and fixed target
+`empty` / 1. The schema and original values are compared separately.
+The packer revalidates the package before publishing. These checks detect
+mismatches and do not authenticate the sender.
+
+The sheet supports 1–256 independent number, text, Boolean or enum fields
+and at most 2 MiB of JSON. Object and asset references and conditional
+fields need project context and are refused. This entry point does not
+load a whole external project into the scene Inspector, update an existing
+package or modify a running game.
+
+### Launch and distribution
 
 The default command runs 120 real `GameHost` ticks, checks the game-owned state
 and retains authored project bytes. `--window` runs the same system through
@@ -158,10 +225,10 @@ is limited to the operation's own temporary directory. If cleanup fails, the
 error names the directory to inspect. A retry is allowed while the destination
 remains absent. Atomic publication alone does not guarantee power-loss durability.
 
-The example pins the profile, modules, SDK and state schemas. Ordinary validation
-and launch preserve those pins and require matching file hashes after relocation.
-The six Rust tests include a failed
-partial write followed by a successful retry and two interleaved publications.
+The example pins the profile, modules, SDK, component and state schemas.
+Validation and launch preserve the pins and require matching hashes after
+relocation. The seven Rust tests cover motion edits, rejected field values,
+a failed partial write with a successful retry and two competing publications.
 On Unix the latter also checks dangling symlinks created before and during export.
 
 The stock package loader installs a precompiled-only Rust provider. The Editor
@@ -171,13 +238,20 @@ in their manifests. A source SDK is a development input.
 
 ## Verification and limits
 
-The external SDK check retains the build tools separately. Each of the four
+The additional `external-inspector-contracts` check builds the Editor and
+uses its non-windowed `--set` route for A's motion edit. It checks that B and
+the upgraded A reject the original proposal. The result, executable and
+file hashes are recorded alongside the runtime comparison. Native window
+interaction remains a separate check.
+
+The external SDK check retains the build tools separately. Each of the five
 deliveries must contain exactly one game executable, three JSON files,
 `README.txt`, `LICENSE-MIT`, `LICENSE-APACHE` and `THIRD-PARTY-LICENSES.txt`.
 The packer embeds the three notices at build time. The verification step
 checks the sealed file hashes, the README references and the exact bytes
 against each fixed SDK. Pair new templates with an SDK that contains all three.
-The game must reject both producer commands without creating a destination
+In the four original deliveries the game must reject both tested forms of
+`--seal` without creating a destination
 or modifying its files. The check verifies that known packaging markers are
 present in the developer binary and absent in the game. It runs the original
 A delivery again after the update to confirm exact rollback of the replay.
@@ -214,6 +288,11 @@ paths, Full/Team boundaries, independent pins, explicit upgrades and separation
 of the JSON result on stdout from native diagnostics on stderr. The final
 summary and `inventories.json` contain SHA-256 inventories of every file in A,
 B, the changed-data variant `A-data` and the updated game `A-updated`.
+The summary also records the separate headless `A-motion` inventory under
+`motion.files`. It compares the schema pin and executable, checks the edit's
+effect and verifies the delivery after updating A. Both initial consumers
+must reject an incompatible component version and an out-of-range field
+even after package and lock hashes are refreshed.
 
 For native debugging, use the external project's ordinary dev build with its
 locked dependencies. On Windows retain the MSVC executable and matching PDB and

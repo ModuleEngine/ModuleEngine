@@ -482,6 +482,7 @@
         "module-engine-editor",
         "--",
         "inspector_rejected_",
+        "component_inspector::tests",
         "ambiguous_draft_",
         "rejected_history_target_",
         "applying_invalid_json_does_not_replace_model_or_draft",
@@ -679,6 +680,13 @@
         "--test-threads=1"
       ]
     ]
+  },
+  "external-inspector-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 14400,
+    "artifacts": ["external-sdk/summary.json", "external-sdk/inventories.json", "external-sdk/inspector.json"],
+    "steps": [["python", "-B", "scripts/queue/external_sdk.py", "{artifacts}/external-sdk", "--with-inspector"]]
   },
   "external-sdk-contracts": {
     "group": "gpu",

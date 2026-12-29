@@ -1,7 +1,7 @@
 //! Offline authoring and publication. Do not ship this binary with the game.
 use module_engine_core::*;
 use module_engine_player::package::{self, PlayerManifest};
-use module_engine_project::{EngineBlueprint, EngineProfile, hash_file};
+use module_engine_project::{ComponentSheet, EngineBlueprint, EngineProfile, hash_file};
 use sample_counter_game::{SDK_PIN, composition, counter};
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, path::Path};
@@ -24,28 +24,82 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let (path, red) = match args.as_slice() {
-        [mode, path] if mode == "--seal" => (path, 220),
+    if args.as_slice() == ["--motion-schema"] {
+        let installed = composition(Path::new("."))?;
+        let schema = motion_schema(&installed)?;
+        println!(
+            "{}",
+            serde_json::json!({"schema": schema, "pin": SchemaPin::capture(schema)?})
+        );
+        return Ok(());
+    }
+    if let [mode, file] = args.as_slice()
+        && mode == "--export-motion"
+    {
+        let installed = composition(Path::new("."))?;
+        let schema = motion_schema(&installed)?;
+        return ComponentSheet::capture(schema, &schema.defaults, &motion_target())?
+            .write_new(Path::new(file));
+    }
+    if let [mode, path, option, file] = args.as_slice()
+        && mode == "--seal"
+        && option == "--proposal"
+    {
+        if path.trim().is_empty() {
+            return Err("Empty content directory".into());
+        }
+        let proposal = ComponentSheet::open(Path::new(file))?;
+        return seal_staged(Path::new(path), |stage| {
+            write_with_motion(stage, 220, |schema| {
+                proposal.apply_to(schema, &schema.defaults, &motion_target())
+            })
+        });
+    }
+    let (path, red, amplitude) = match args.as_slice() {
+        [mode, path] if mode == "--seal" => (path, 220, None),
         [mode, path, option, value] if mode == "--seal" && option == "--red" => (
             path,
             value
                 .parse::<u8>()
                 .map_err(|_| "--red must be an integer from 0 to 255")?,
+            None,
         ),
+        [mode, path, option, value] if mode == "--seal" && option == "--amplitude" => {
+            let amplitude = value
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .ok_or("--amplitude must be a finite number")?;
+            (path, 220, Some(amplitude))
+        }
         _ => {
             return Err(
-                "Usage: sample-counter-pack --seal <new content directory> [--red <0..255>]".into(),
+                "Usage: sample-counter-pack --motion-schema | --export-motion <new.json> | --seal <new content directory> [--red <0..255> | --amplitude <0..2> | --proposal <edit.json>]".into(),
             );
         }
     };
     if path.trim().is_empty() {
         return Err("Empty content directory".into());
     }
-    seal(Path::new(path), red)
+    seal(Path::new(path), red, amplitude)
 }
 
-fn seal(root: &Path, red: u8) -> Result<(), String> {
-    seal_staged(root, |stage| write_seal(stage, red))
+// A different consumer, SDK release, game version or authoring target
+// must not accept this proposal, even if the field's spelling still matches.
+fn motion_target() -> (&'static str, &'static str, &'static str, u64) {
+    (SDK_PIN, counter::VERSION, "empty", 1)
+}
+
+fn motion_schema(installed: &CompositionContext) -> Result<&ComponentSchema, String> {
+    installed
+        .systems
+        .components()
+        .schema(counter::MOTION)
+        .ok_or_else(|| "Counter motion schema is missing".to_string())
+}
+
+fn seal(root: &Path, red: u8, amplitude: Option<f64>) -> Result<(), String> {
+    seal_staged(root, |stage| write_seal(stage, red, amplitude))
 }
 
 fn seal_staged(
@@ -96,7 +150,21 @@ fn seal_staged(
     }
 }
 
-fn write_seal(root: &Path, red: u8) -> Result<(), String> {
+fn write_seal(root: &Path, red: u8, amplitude: Option<f64>) -> Result<(), String> {
+    write_with_motion(root, red, |schema| {
+        let mut motion = schema.defaults.clone();
+        if let Some(value) = amplitude {
+            set_component_field(&mut motion, "amplitude", Value::from(value))?;
+        }
+        Ok(motion)
+    })
+}
+
+fn write_with_motion(
+    root: &Path,
+    red: u8,
+    author: impl FnOnce(&ComponentSchema) -> Result<Value, String>,
+) -> Result<(), String> {
     let installed = composition(root)?;
     let mut doc = demo_document(WorldKind::Ecs);
     doc.name = "ModuleEngine / External Counter".into();
@@ -109,16 +177,19 @@ fn write_seal(root: &Path, red: u8) -> Result<(), String> {
     doc.custom_sources.clear();
     doc.engine.enabled_modules.insert("world.ecs".into());
     let mut game = GameProject::empty();
+    let mut object = AuthoredObject::new(WorldObject {
+        id: 1,
+        parent: None,
+        transform: Transform::default(),
+        color: [red, 90, 40, 255],
+    });
+    let schema = motion_schema(&installed)?;
+    object.components.insert(schema.id.clone(), author(schema)?);
     game.scenes
         .get_mut("empty")
         .ok_or("No empty scene")?
         .objects
-        .push(AuthoredObject::new(WorldObject {
-            id: 1,
-            parent: None,
-            transform: Transform::default(),
-            color: [red, 90, 40, 255],
-        }));
+        .push(object);
     game.execution = ExecutionGraph {
         resources: vec![
             SystemResource {
@@ -218,7 +289,7 @@ mod tests {
             let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let root =
                 std::env::temp_dir().join(format!("external-counter-{}-{id}", std::process::id()));
-            seal(&root, 220).unwrap();
+            seal(&root, 220, None).unwrap();
             Self(root)
         }
     }
@@ -257,6 +328,51 @@ mod tests {
         }
     }
     #[test]
+    fn motion_uses_the_pinned_game_schema_and_rejects_invalid_edits() {
+        let fixture = Fixture::new();
+        let installed = composition(&fixture.0).unwrap();
+        let schema = motion_schema(&installed).unwrap();
+        let baseline = package::validate_package_with_composition(&fixture.0, &installed).unwrap();
+        assert_eq!(
+            baseline.engine_lock.unwrap().component_schemas[counter::MOTION],
+            SchemaPin::capture(schema).unwrap()
+        );
+        assert_eq!(
+            baseline.game.unwrap().scenes["empty"].objects[0].components[counter::MOTION],
+            schema.defaults
+        );
+        let target = fixture.0.join("modified");
+        for invalid in [-0.1, 2.1] {
+            let error = seal(&target, 220, Some(invalid)).unwrap_err();
+            assert!(error.contains("sample.counter.motion.amplitude"), "{error}");
+            assert!(!target.exists());
+            assert_no_seal_stage(&fixture.0);
+        }
+        seal(&target, 220, Some(0.5)).unwrap();
+        let mut host = package::build_package_host_with_composition(
+            &target,
+            true,
+            false,
+            None,
+            composition(&target).unwrap(),
+            |_| Ok(()),
+        )
+        .unwrap();
+        host.step(1. / 60., &GameInput::default()).unwrap();
+        let world = &host.session.state().world;
+        assert_eq!(
+            world
+                .typed_component::<counter::Motion>(1)
+                .unwrap()
+                .amplitude,
+            0.5
+        );
+        assert_eq!(
+            world.transform(1).unwrap().translation[0],
+            0.5 * (counter::STEP as f32 / 60.).sin()
+        );
+    }
+    #[test]
     fn access_violation_rejects_tick_and_preserves_world_and_portable_state() {
         let fixture = Fixture::new();
         let installed = catalog(
@@ -287,7 +403,7 @@ mod tests {
         let result = seal_staged(&destination, |stage| {
             // Fail the real final-manifest write after authored data was written.
             fs::create_dir(stage.join("player.json")).unwrap();
-            write_seal(stage, 17)
+            write_seal(stage, 17, None)
         });
         assert!(result.is_err());
         assert_eq!(
@@ -295,7 +411,7 @@ mod tests {
             std::io::ErrorKind::NotFound
         );
         assert_no_seal_stage(&fixture.0);
-        seal(&destination, 17).unwrap();
+        seal(&destination, 17, None).unwrap();
         let document = package::validate_package_with_composition(
             &destination,
             &composition(&destination).unwrap(),
@@ -326,14 +442,14 @@ mod tests {
         let destination = fixture.0.join("winner");
         assert!(
             seal_staged(&destination, |stage| {
-                write_seal(stage, 220)?;
+                write_seal(stage, 220, None)?;
                 // Interleave a second complete seal before the first publishes.
-                seal(&destination, 17)
+                seal(&destination, 17, None)
             })
             .is_err()
         );
         let winner = fs::read(destination.join("project.json")).unwrap();
-        assert!(seal(&destination, 220).is_err());
+        assert!(seal(&destination, 220, None).is_err());
         assert_eq!(fs::read(destination.join("project.json")).unwrap(), winner);
         let document = package::validate_package_with_composition(
             &destination,
@@ -350,7 +466,7 @@ mod tests {
             let destination = fixture.0.join(kind);
             assert!(
                 seal_staged(&destination, |stage| {
-                    write_seal(stage, 220)?;
+                    write_seal(stage, 220, None)?;
                     if kind == "file" {
                         fs::write(&destination, b"foreign").unwrap();
                     } else {
@@ -371,13 +487,13 @@ mod tests {
             let link = fixture.0.join("dangling");
             let target = fixture.0.join("absent");
             std::os::unix::fs::symlink(&target, &link).unwrap();
-            assert!(seal(&link, 220).is_err());
+            assert!(seal(&link, 220, None).is_err());
             assert_eq!(fs::read_link(&link).unwrap(), target);
             assert!(!target.exists());
             let racing_link = fixture.0.join("racing-link");
             assert!(
                 seal_staged(&racing_link, |stage| {
-                    write_seal(stage, 220)?;
+                    write_seal(stage, 220, None)?;
                     std::os::unix::fs::symlink(&target, &racing_link).unwrap();
                     Ok(())
                 })
