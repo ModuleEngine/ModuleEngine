@@ -385,10 +385,14 @@ caches are disposable. The final report records actual free-space change
 during retirement, which can include concurrent disk activity.
 
 Only the current job's recognized Cargo trees under its snapshot and
-numeric work directory qualify. A snapshot target containing only Custom
-workers qualifies after checking the Cargo layout and each SDK v3 namespace
-against its full key, ownership marker and recorded target path. A mismatch
-preserves the tree for review. Results, named replay roots, shared caches
+numeric work directory qualify. For a target containing Custom workers,
+the queue checks the Cargo layout and each SDK v3 namespace against its
+full key, ownership marker and recorded path. In a snapshot target the
+worker root may contain just Cargo compiler metadata and a nonempty
+`sdk-v3` directory. In that case all output files in each keyed directory
+must also match the recorded paths and hashes, except the receipt, marker
+and known empty lock files. A mismatch preserves the tree for review.
+Results, named replay roots, shared caches
 and packaged deliveries need separate review. Use `submit.ps1 -KeepBuild`
 when another step needs the original layout or an investigation must keep
 the entire build. Preparation routes ending in `-prepare` and unsuccessful

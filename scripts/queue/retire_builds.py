@@ -84,13 +84,47 @@ def cargo_tree(path):
 CARGO_LAYOUT = {".rustc_info.json", "CACHEDIR.TAG", "debug", "release", "tmp", "x86_64-pc-windows-msvc"}
 
 
-def private_workers(path):
+def dependency_outputs_match(folder, pins):
+    """Compare local files only. A path in a receipt never selects a file to open."""
+    if not isinstance(pins, dict) or not pins:
+        return False
+    expected = {Path(k.removeprefix("\\\\?\\")): v for k, v in pins.items()}
+    if len(expected) != len(pins):
+        return False
+    metadata = {folder / name for name in ("module-engine-sdk-cache.txt", "module-engine-sdk-outputs.json")}
+    locks = {folder / "module-engine-sdk.lock"}
+    locks.update(folder / profile / name for profile in ("debug", "release")
+                 for name in (".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"))
+    files, _ = collect(folder)
+    for path, (size, _, _) in files.items():
+        if path in metadata or (path in locks and size == 0):
+            continue
+        if path not in expected or sha(path) != expected.pop(path):
+            return False
+    return not expected
+
+
+def private_workers(path, *, snapshot_target=False):
     # A check can build Editor elsewhere and leave ONLY Custom's SDK under
     # snapshot/target. Validate every versioned namespace as a single unit.
     plain(path)
-    if not cargo_tree(path) or any(p.name not in CARGO_LAYOUT | {"sdk-v3"} for p in path.iterdir()):
-        return False
+    names = {p.name for p in path.iterdir()}
     sdk = path / "sdk-v3"
+    dependency_only = not cargo_tree(path)
+    if dependency_only:
+        # Cargo queried rustc at the worker root but built only keyed SDKs.
+        if not snapshot_target or names != {".rustc_info.json", "sdk-v3"}:
+            return False
+        info = path / ".rustc_info.json"
+        if not info.is_file() or plain(info).st_size > 64 * 1024:
+            return False
+        compiler = read(info)
+        if not isinstance(compiler, dict) or not isinstance(compiler.get("rustc_fingerprint"), int):
+            return False
+        if not stat.S_ISDIR(plain(sdk).st_mode) or not any(sdk.iterdir()):
+            return False
+    elif not names.issubset(CARGO_LAYOUT | {"sdk-v3"}):
+        return False
     if not sdk.exists():
         return True
     plain(sdk)
@@ -112,6 +146,8 @@ def private_workers(path):
                 or folder.name != key[:16]
                 or Path(item.get("target", "").removeprefix("\\\\?\\")) != folder
                 or marker.read_bytes() != f"ModuleEngine SDK dependency cache v1\n{key}\n".encode()):
+            return False
+        if dependency_only and not dependency_outputs_match(folder, item.get("files")):
             return False
     return True
 
@@ -149,7 +185,8 @@ def select(roots, snapshot, work, preserved=None):
             keep(path, "custom-namespace-requires-parent-ownership")
             continue
         names = {p.name for p in path.iterdir()}
-        if "custom-workers" in names and not private_workers(path / "custom-workers"):
+        if "custom-workers" in names and not private_workers(
+                path / "custom-workers", snapshot_target=path == snapshot / "target"):
             keep(path, "unverified-custom-sdk")
             continue
         if not (path == snapshot / "target" and names == {"custom-workers"}):
