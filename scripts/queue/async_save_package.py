@@ -117,6 +117,14 @@ def compare(package, out, env, background):
 def edit_first_seed(project, out, source, env):
     from verified_editor import TRIPLE
 
+    test = "distribution::delivery_tests::full_sources_are_complete_versioned_and_editable_independent_of_tools"
+    log = out / "delivery-test.log"
+    run(["cargo", "test", "--offline", "--locked", "--release", "--target", TRIPLE,
+         "-p", "module-engine-editor", "--bin", "module-engine-editor", "--",
+         test, "--exact", "--format=pretty", "--test-threads=1"], source, env, log, 1800)
+    require(f"test {test} ... ok" in log.read_text(encoding="utf-8", errors="replace"),
+            "The native Full inventory test did not run")
+
     run(["cargo", "build", "--offline", "--locked", "--release", "--target", TRIPLE,
          "-p", "module-engine-g1", "--features", "verification", "--example", "first_seed_fixture"],
         source, env, out / "fixture-build.log", 1800)
