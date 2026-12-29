@@ -697,8 +697,49 @@ struct DocumentRequest {
     authoring: bool,
     request: u64,
 }
+#[cfg(any(test, feature = "native-inspector"))]
+struct InspectorLink {
+    port: Option<crate::native_link::GamePort>,
+    generation: u64,
+    edit: u64,
+    profiling: bool,
+    profile_baseline: bool,
+    session: u64,
+}
+
+#[cfg(any(test, feature = "native-inspector"))]
+impl InspectorLink {
+    fn take(host: &mut GameHost, shared: &Arc<Shared>) -> Self {
+        let mut port = host.native_attachment.take();
+        if let Some(port) = &mut port {
+            let weak = Arc::downgrade(shared);
+            let owner = thread::current();
+            port.set_waker(Arc::new(move || {
+                if let Some(shared) = weak.upgrade() {
+                    shared.wake.notify(&owner);
+                }
+            }));
+        }
+        Self {
+            port,
+            generation: 1,
+            edit: 0,
+            profiling: false,
+            profile_baseline: host.native_frame_profiling(),
+            session: 0,
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.edit = 0;
+    }
+}
+
 struct Actor {
     host: GameHost,
+    #[cfg(any(test, feature = "native-inspector"))]
+    inspector: InspectorLink,
     service_poll_trace: Option<ServicePollTrace>,
     replay: Option<Arc<dyn FixedInputReplay>>,
     presentation_target: Option<Arc<dyn module_engine_core::PresentationTarget>>,
@@ -755,7 +796,11 @@ impl Actor {
         let service_poll_trace = host
             .persistence_tracing_enabled()
             .then(ServicePollTrace::default);
+        #[cfg(any(test, feature = "native-inspector"))]
+        let mut host = host;
         Self {
+            #[cfg(any(test, feature = "native-inspector"))]
+            inspector: InspectorLink::take(&mut host, &shared),
             host,
             service_poll_trace,
             replay: None,
@@ -822,6 +867,12 @@ impl Actor {
                     return;
                 }
                 self.command(command);
+            }
+            // A queued close must take effect before an Inspector command
+            // from the same turn can attempt to resume or edit the world.
+            #[cfg(any(test, feature = "native-inspector"))]
+            {
+                changed |= self.service_attachment();
             }
             if self.save_close_previous_playing.is_none() {
                 changed |= self.update_document();
@@ -978,6 +1029,148 @@ impl Actor {
         }
     }
 
+    #[cfg(any(test, feature = "native-inspector"))]
+    fn attachment_revision(&self) -> crate::native_link::Revision {
+        crate::native_link::Revision {
+            generation: self.inspector.generation,
+            tick: self.host.session.state().tick,
+            edit: self.inspector.edit,
+        }
+    }
+
+    /// Commands and selected snapshots run on the game owner. Transport never
+    /// reads a mutable world, touches a GPU payload or waits for a tick.
+    #[cfg(any(test, feature = "native-inspector"))]
+    fn service_attachment(&mut self) -> bool {
+        use crate::native_link::{Action, Inspection, ObjectView};
+        let Some(mut port) = self.inspector.port.take() else {
+            return false;
+        };
+        let mut changed = false;
+        let session = port.session();
+        if session != self.inspector.session {
+            self.inspector.session = session;
+            if self.inspector.profiling {
+                self.host
+                    .set_frame_profiling(self.inspector.profile_baseline);
+                self.reset_presentation_grid();
+                self.inspector.profiling = false;
+                changed = true;
+            }
+        }
+        for _ in 0..4 {
+            let Some(request) = port.try_command() else {
+                break;
+            };
+            let actual = self.attachment_revision();
+            let result = if self.save_close_previous_playing.is_some() {
+                Err("Game is waiting for saves. Cancel closing before applying changes.".into())
+            } else if request.expected.generation != actual.generation
+                || request.expected.edit != actual.edit
+                || request.expected.tick > actual.tick
+            {
+                Err("Native command revision is stale or from another generation".into())
+            } else {
+                match request.action {
+                    Action::Pause => {
+                        self.command(WorkerCommand::SetPlaying(false));
+                        Ok(())
+                    }
+                    Action::Resume => {
+                        self.command(WorkerCommand::SetPlaying(true));
+                        Ok(())
+                    }
+                    Action::Profile(enabled) => {
+                        if enabled && (request.session == 0 || request.session != port.session()) {
+                            Err("Native profiling client disconnected before application".into())
+                        } else {
+                            self.host
+                                .set_frame_profiling(enabled || self.inspector.profile_baseline);
+                            self.reset_presentation_grid();
+                            self.inspector.profiling = enabled;
+                            Ok(())
+                        }
+                    }
+                    Action::SetColor { id, color } => {
+                        if self.playing || request.expected.tick != actual.tick {
+                            Err("Native object edits require the current paused tick".into())
+                        } else {
+                            self.host.native_set_object_color(id, color)
+                        }
+                    }
+                }
+            };
+            if result.is_ok() {
+                changed = true;
+                self.inspector.edit = self.inspector.edit.wrapping_add(1);
+            }
+            port.finish(request, self.attachment_revision(), result);
+        }
+        if let Some(sub) = port.sample_due() {
+            let object = sub
+                .selected
+                .and_then(|id| {
+                    self.host
+                        .native_inspect_objects(&[id])
+                        .ok()?
+                        .into_iter()
+                        .next()
+                })
+                .map(|object| ObjectView {
+                    id: object.id,
+                    name: format!("Object {}", object.id),
+                    color: object.color,
+                    position: object.transform.translation,
+                });
+            let objects = if sub.list {
+                self.host
+                    .native_object_ids()
+                    .into_iter()
+                    .map(|id| (id, format!("Object {id}")))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let debug = sub.debug.then(|| {
+                let mut value = format!(
+                    "tick={} fault={} render_error={}",
+                    self.host.session.state().tick,
+                    self.fault.as_deref().unwrap_or("none"),
+                    self.render_error.as_deref().unwrap_or("none")
+                );
+                if value.len() > 512 {
+                    let mut end = 512;
+                    while !value.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    value.truncate(end);
+                }
+                value
+            });
+            let profile = self.inspector.profiling.then(|| {
+                format!(
+                    "last_step_ms={:.6} last_render_ms={:.6}",
+                    self.host.last_step_ms, self.host.last_render_ms
+                )
+            });
+            port.publish(
+                sub,
+                Inspection {
+                    revision: self.attachment_revision(),
+                    paused: !self.playing,
+                    closing_for_save: self.save_close_previous_playing.is_some(),
+                    profiling: self.inspector.profiling,
+                    object,
+                    objects,
+                    debug,
+                    profile,
+                },
+            );
+        }
+        self.inspector.port = Some(port);
+        changed
+    }
+
     fn poll_services(&mut self) -> bool {
         if let Some(trace) = &mut self.service_poll_trace {
             let started = Instant::now();
@@ -1062,6 +1255,11 @@ impl Actor {
                 }
             }
             WorkerCommand::SetFrameProfiling(enabled) => {
+                #[cfg(any(test, feature = "native-inspector"))]
+                let enabled = {
+                    self.inspector.profile_baseline = enabled;
+                    enabled || self.inspector.profiling
+                };
                 self.host.set_frame_profiling(enabled);
                 self.reset_presentation_grid();
             }
@@ -1224,6 +1422,8 @@ impl Actor {
             return result;
         }
         self.epoch += 1;
+        #[cfg(any(test, feature = "native-inspector"))]
+        self.inspector.invalidate();
         self.presentation_phase
             .reset(self.epoch, self.host.session.state().tick, false);
         self.fault = None;
@@ -1348,6 +1548,10 @@ impl Actor {
         };
         match result {
             Ok(()) if self.host.accepted_execution_eq(&document) => {
+                #[cfg(any(test, feature = "native-inspector"))]
+                if !graphics {
+                    self.inspector.invalidate();
+                }
                 self.preparation_error = None;
                 self.document = None;
                 if authoring && let Some(target) = self.host.frame_target() {
@@ -1392,6 +1596,19 @@ impl Actor {
         pending_before: Option<PendingPresentationIdentity>,
         ended: Instant,
     ) {
+        #[cfg(any(test, feature = "native-inspector"))]
+        if self.inspector.port.is_some()
+            && succeeded
+            && ticks.1 > ticks.0
+            && self
+                .host
+                .session
+                .events()
+                .iter()
+                .any(|event| event.name == "PresentationReset")
+        {
+            self.inspector.invalidate();
+        }
         self.presentation_phase
             .observe_step(self.epoch, ticks, succeeded, self.next_render, ended);
         self.presentation_phase.observe_pending_step(
@@ -1917,6 +2134,304 @@ mod tests {
         assert_eq!(restarted.state.tick, 0);
         assert_eq!(tick.state.tick, 1);
         assert!(!Arc::ptr_eq(&restarted.state, &tick.state));
+    }
+
+    #[test]
+    fn native_commands_cannot_turn_save_close_into_an_editable_pause() {
+        use crate::native_link::{Action, Client, Outcome, View};
+
+        fn drive(actor: &mut Actor, client: &Client, ready: impl Fn(&View) -> bool) -> View {
+            let until = Instant::now() + Duration::from_secs(5);
+            loop {
+                actor.service_attachment();
+                actor.poll_services();
+                let view = client.view();
+                if ready(&view) {
+                    return view;
+                }
+                assert!(Instant::now() < until, "Inspector timed out: {view:?}");
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+
+        let fixture = Fixture::new(false);
+        let mut host = fixture.host().with_async_saves().unwrap();
+        let (port, ticket) = crate::native_link::serve().unwrap();
+        host.attach_native_editor(port).unwrap();
+        let mut actor = actor_with_host(host);
+        let client = Client::connect(&ticket).unwrap();
+        client.select(Some(1), true).unwrap();
+        actor.command(WorkerCommand::SetPlaying(true));
+        let initial = drive(&mut actor, &client, |v| {
+            v.state
+                .as_ref()
+                .is_some_and(|s| !s.paused && s.object.is_some())
+        })
+        .state
+        .unwrap();
+        let color = initial.object.as_ref().unwrap().color;
+        actor.command(WorkerCommand::BeginSaveClose { request: 17 });
+        let closing = drive(&mut actor, &client, |v| {
+            v.state.as_ref().is_some_and(|s| s.closing_for_save)
+        })
+        .state
+        .unwrap();
+        assert!(closing.paused && closing.debug.is_some());
+        assert_eq!(closing.revision, initial.revision);
+        for action in [
+            Action::Resume,
+            Action::Pause,
+            Action::Profile(true),
+            Action::SetColor {
+                id: 1,
+                color: color.map(|component| !component),
+            },
+        ] {
+            // A command can be in transit when the UI disables its controls.
+            let seq = client.submit(initial.revision, action).unwrap();
+            let receipt = drive(&mut actor, &client, |v| {
+                v.receipt.as_ref().is_some_and(|r| {
+                    r.seq == seq && !matches!(r.outcome, Outcome::Queued | Outcome::Accepted)
+                })
+            })
+            .receipt
+            .unwrap();
+            assert!(
+                matches!(receipt.outcome, Outcome::Failed(ref e) if e.contains("waiting for saves"))
+            );
+            assert_eq!(actor.attachment_revision(), initial.revision);
+            assert!(!actor.playing && !actor.inspector.profiling);
+            assert_eq!(actor.save_close_request, Some(17));
+            assert_eq!(
+                actor.host.native_inspect_objects(&[1]).unwrap()[0].color,
+                color
+            );
+        }
+        actor.command(WorkerCommand::CancelSaveClose);
+        let resumed = drive(&mut actor, &client, |v| {
+            v.state
+                .as_ref()
+                .is_some_and(|s| !s.paused && !s.closing_for_save)
+        });
+        assert!(actor.playing);
+        let seq = client
+            .submit(resumed.state.unwrap().revision, Action::Pause)
+            .unwrap();
+        let final_view = drive(&mut actor, &client, |v| {
+            v.receipt
+                .as_ref()
+                .is_some_and(|r| r.seq == seq && matches!(r.outcome, Outcome::Applied(_)))
+                && v.state
+                    .as_ref()
+                    .is_some_and(|s| s.paused && !s.closing_for_save)
+        });
+        assert_eq!(
+            final_view.state.unwrap().revision.edit,
+            initial.revision.edit + 1
+        );
+        assert!(!actor.playing);
+    }
+
+    #[test]
+    fn native_resume_already_in_flight_cannot_overtake_save_close_in_the_owner_loop() {
+        use crate::native_link::{Action, Client, Outcome, View};
+        use std::sync::mpsc;
+
+        const TIMEOUT: Duration = Duration::from_secs(5);
+        fn post(worker: &GameWorker, mut command: WorkerCommand) {
+            let until = Instant::now() + TIMEOUT;
+            while let Err(rejected) = worker.try_command(command) {
+                assert!(
+                    Instant::now() < until,
+                    "Game mailbox did not accept command"
+                );
+                command = rejected;
+                thread::yield_now();
+            }
+        }
+        fn wait(client: &Client, ready: impl Fn(&View) -> bool) -> View {
+            let until = Instant::now() + TIMEOUT;
+            loop {
+                let view = client.view();
+                if ready(&view) {
+                    return view;
+                }
+                assert!(Instant::now() < until, "Inspector timed out: {view:?}");
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+
+        let fixture = Fixture::new(false);
+        let mut host = fixture.host().with_async_saves().unwrap();
+        let (port, ticket) = crate::native_link::serve().unwrap();
+        host.attach_native_editor(port).unwrap();
+        // Hold exactly one publication. Both mailboxes must have work before
+        // the next owner turn, regardless of socket or scheduler timing.
+        let armed = Arc::new(AtomicBool::new(false));
+        let arm = armed.clone();
+        let (blocked, reached) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        let (ack, released) = mpsc::channel();
+        let resume = Mutex::new(resume);
+        let worker = GameWorker::spawn(
+            host,
+            Some(Arc::new(move || {
+                if arm.swap(false, Ordering::AcqRel) {
+                    let _ = blocked.send(());
+                    let _ = ack.send(resume.lock().unwrap().recv_timeout(TIMEOUT));
+                }
+            })),
+        );
+        let client = Client::connect(&ticket).unwrap();
+        client.select(Some(1), false).unwrap();
+        let initial = wait(&client, |v| v.state.as_ref().is_some_and(|s| s.paused))
+            .state
+            .unwrap()
+            .revision;
+        armed.store(true, Ordering::Release);
+        post(&worker, WorkerCommand::SetPlaying(false));
+        reached.recv_timeout(TIMEOUT).unwrap();
+        let seq = client.submit(initial, Action::Resume).unwrap();
+        wait(&client, |v| {
+            v.receipt
+                .as_ref()
+                .is_some_and(|r| r.seq == seq && r.outcome == Outcome::Accepted)
+        });
+        post(&worker, WorkerCommand::BeginSaveClose { request: 18 });
+        release.send(()).unwrap();
+        released
+            .recv_timeout(TIMEOUT)
+            .unwrap()
+            .expect("owner barrier expired");
+        let closed = wait(&client, |v| {
+            v.receipt
+                .as_ref()
+                .is_some_and(|r| r.seq == seq && r.outcome != Outcome::Accepted)
+                && v.state.as_ref().is_some_and(|s| s.closing_for_save)
+        });
+        assert!(
+            matches!(closed.receipt.unwrap().outcome, Outcome::Failed(e) if e.contains("waiting for saves"))
+        );
+        let held = closed.state.unwrap();
+        assert!(held.paused);
+        assert_eq!(held.revision, initial);
+        post(&worker, WorkerCommand::CancelSaveClose);
+        let restored = wait(&client, |v| {
+            v.state.as_ref().is_some_and(|s| !s.closing_for_save)
+        })
+        .state
+        .unwrap();
+        assert!(restored.paused);
+        assert_eq!(restored.revision, initial);
+        worker.shutdown();
+    }
+
+    #[test]
+    fn native_editor_attaches_to_live_owner_without_ui_or_pixels() {
+        use crate::native_link::{Action, Client, Inspection, Outcome};
+        fn state(client: &Client, predicate: impl Fn(&Inspection) -> bool) -> Inspection {
+            let until = Instant::now() + Duration::from_secs(5);
+            loop {
+                let view = client.view();
+                if let Some(state) = view.state.filter(|state| predicate(state)) {
+                    return state;
+                }
+                assert!(
+                    Instant::now() < until,
+                    "Native Inspector state did not arrive"
+                );
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+        fn applied(client: &Client, seq: u64) {
+            let until = Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Some(receipt) = client.view().receipt
+                    && receipt.seq == seq
+                {
+                    match receipt.outcome {
+                        Outcome::Applied(_) => return,
+                        Outcome::Failed(error) | Outcome::Refused(error) => panic!("{error}"),
+                        _ => {}
+                    }
+                }
+                assert!(
+                    Instant::now() < until,
+                    "Native command result did not arrive"
+                );
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+        let fixture = Fixture::new(false);
+        let mut host = fixture.host();
+        let (port, ticket) = crate::native_link::serve().unwrap();
+        host.attach_native_editor(port).unwrap();
+        let worker = GameWorker::spawn(host, None);
+        let client = Client::connect(&ticket).unwrap();
+        client.select(Some(1), false).unwrap();
+        let initial = state(&client, |state| {
+            state.object.as_ref().is_some_and(|object| object.id == 1)
+        });
+        assert!(initial.paused);
+        let pause = client.submit(initial.revision, Action::Pause).unwrap();
+        applied(&client, pause);
+        client.refresh().unwrap();
+        let paused = state(&client, |state| state.revision.edit > initial.revision.edit);
+        let color = [17, 31, 47, 255];
+        let edit = client
+            .submit(paused.revision, Action::SetColor { id: 1, color })
+            .unwrap();
+        applied(&client, edit);
+        client.refresh().unwrap();
+        let edited = state(&client, |state| {
+            state
+                .object
+                .as_ref()
+                .is_some_and(|object| object.color == color)
+        });
+        // The old revision can never silently apply a second mutation.
+        let seq = client
+            .submit(
+                paused.revision,
+                Action::SetColor {
+                    id: 1,
+                    color: [0; 4],
+                },
+            )
+            .unwrap();
+        {
+            let until = Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Some(receipt) = client.view().receipt
+                    && receipt.seq == seq
+                    && matches!(receipt.outcome, Outcome::Failed(_) | Outcome::Refused(_))
+                {
+                    break;
+                }
+                assert!(Instant::now() < until, "Stale command was not refused");
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+        let resume = client.submit(edited.revision, Action::Resume).unwrap();
+        applied(&client, resume);
+        client.refresh().unwrap();
+        let running = state(&client, |state| {
+            !state.paused && state.revision.tick > edited.revision.tick
+        });
+        let profile = client
+            .submit(running.revision, Action::Profile(true))
+            .unwrap();
+        applied(&client, profile);
+        client.refresh().unwrap();
+        state(&client, |state| state.profiling && state.profile.is_some());
+        drop(client);
+        let reconnected = Client::connect(&ticket).unwrap();
+        reconnected.select(Some(1), false).unwrap();
+        let again = state(&reconnected, |state| !state.profiling && !state.paused);
+        assert!(again.profile.is_none());
+        assert_eq!(again.object.unwrap().color, color);
+        drop(reconnected);
+        worker.shutdown();
     }
 
     #[test]

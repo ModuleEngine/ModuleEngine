@@ -3,12 +3,15 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import queue
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = {"bootstrap.ps1", "env.ps1", "python-runtime.ps1", "python_runtime.py",
@@ -205,6 +208,136 @@ def verify_project_pair(folder, full, env, cwd, runtime, expected_player, eviden
     print("Verified six packaged scenes, isolated saves and ACES / Reinhard / ACES frames", flush=True)
 
 
+def panel_progress(report, receipt):
+    """Keep only typed counters from a failed run. Raw output can contain a ticket."""
+    status = {}
+    for source, fields in (
+        (receipt, ("paused_tick", "resumed_tick", "panel_submissions", "edit")),
+        (report, ("warmup_completed", "measured_completed", "unique_game_frames",
+                  "focused_frames", "error_frames")),
+        (report.get("input_replay"), ("through_tick",)),
+    ):
+        if isinstance(source, dict):
+            status.update({k: source[k] for k in fields
+                           if type(source.get(k)) is int and 0 <= source[k] <= 2**63 - 1})
+    status.update({k: report[k] for k in ("complete", "preset_output_valid")
+                   if type(report.get(k)) is bool})
+    reason = report.get("interrupted")
+    status["watchdog"] = isinstance(reason, str) and reason.startswith("45-second watchdog:")
+    return status
+
+
+def verify_panel(folder, app, player, cwd, runtime, evidence):
+    """Exercise the actual Inspector across a process boundary on the CI X server."""
+    require(os.environ.get("GITHUB_ACTIONS") == "true" and sys.platform == "linux",
+            "Use the isolated Linux CI display for this check")
+    subprocess.run(["cargo", "build", "--release", "--offline", "--locked",
+                    "-p", "module-engine-editor", "--bin", "module-engine-editor",
+                    "--features", "verification"], cwd=ROOT, check=True)
+    editor = ROOT / "target/release/module-engine-editor"
+    display = folder / "session"
+    display.mkdir(mode=0o700)
+    audio = display / "alsa.conf"
+    audio.write_text('</usr/share/alsa/alsa.conf>\npcm.!default { type null }\n', encoding="ascii")
+    session = dict(runtime, DISPLAY=os.environ["DISPLAY"], XAUTHORITY=os.environ["XAUTHORITY"],
+                   XDG_RUNTIME_DIR=str(display), ALSA_CONFIG_PATH=str(audio))
+    dx = ROOT / ".tools/ci-dxc"
+    viewer = dict(session, MODULE_ENGINE_DXC=str(dx / "bin/dxc"), LD_LIBRARY_PATH=str(dx / "lib"))
+    report = folder / "native-session"
+    state = new_profile(folder / "game-profile")
+    replay = folder / "panel-input.json"
+    replay.write_text(json.dumps({
+        "version": 1, "entity": 900001, "segments": [
+            {"ticks": 1}, {"ticks": 1, "actions": ["g1.play"]},
+            {"ticks": 1, "actions": ["g1.east"]}, {"ticks": 3597},
+        ],
+    }), encoding="utf-8")
+    private = queue.Queue(maxsize=1)
+    prefix = b"Native Editor private ticket: "
+
+    def consume(stream):
+        # Drain stderr continuously. Never forward it to logs or store it in
+        # an artifact, even on early failure or timeout.
+        for line in iter(lambda: stream.readline(1024), b""):
+            if line.startswith(prefix) and not private.full():
+                private.put_nowait(line[len(prefix):].strip())
+
+    # Frame count alone can close a fast game before the other window is ready.
+    # Keep the application alive through at least 600 game ticks. No OS input.
+    cmd = [app, "--allow-editor", "--async-saves", "--state-root", state, "--benchmark-preset", report]
+    game_env = dict(session, MODULE_ENGINE_BENCHMARK_FRAMES="120", MODULE_ENGINE_BENCHMARK_MIN_TICK="600",
+                    MODULE_ENGINE_BENCHMARK_REPLAY=str(replay))
+    with subprocess.Popen(cmd, cwd=cwd, env=game_env,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as game:
+        reader = threading.Thread(target=consume, args=(game.stderr,), daemon=True)
+        reader.start()
+        try:
+            try:
+                ticket = private.get(timeout=40)
+            except queue.Empty:
+                raise RuntimeError("Native game did not offer a private attachment") from None
+            require(re.fullmatch(rb"ME2-[0-9]+-[0-9a-f]{16}-[0-9a-f]{32}", ticket),
+                    "Malformed local attachment")
+            # This is the only handoff. Keep the ticket off disk, the command
+            # line, the environment, the clipboard and all console output.
+            scenario = {"ticket": ticket.decode("ascii"), "object": 900001, "first_tick": 3,
+                        "color": [21, 43, 65, 255]}
+            output = subprocess.run([editor, "--verify-native-panel"], cwd=ROOT, env=viewer, timeout=55,
+                                    input=json.dumps(scenario).encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            if output.returncode:
+                step = re.search(rb"Native panel (?:timed out|command failed) in ([A-Za-z]+)", output.stderr)
+                phase = step[1].decode() if step and step[1] in (
+                    b"Running", b"Pause", b"Apply", b"Show", b"Reconnect", b"Resume", b"Finish"
+                ) else "startup or validation"
+                raise RuntimeError(f"Verification Editor failed during {phase}, code {output.returncode}")
+            receipt = json.loads(output.stdout)
+            code = game.wait(timeout=55)
+            if code:
+                path = report / "native-frame-report.json"
+                summary = panel_progress(read(path) if path.is_file() else {}, receipt)
+                summary["exit_code"] = code
+                (evidence / "panel-failure.json").write_text(json.dumps(summary), encoding="utf-8")
+                raise ValueError(f"Native game failed during the window check: {summary}")
+        finally:
+            if game.poll() is None:
+                game.kill()
+                game.wait()
+            reader.join(timeout=2)
+    require(not reader.is_alive() and private.empty(), "Extra ticket or an open attachment pipe")
+    require(set(receipt) == {"object", "paused_tick", "resumed_tick", "edit", "reconnected", "panel_submissions"}
+            and all(type(v) is int for k, v in receipt.items() if k != "reconnected")
+            and receipt["object"] == 900001 and receipt["reconnected"] is True
+            and 3 <= receipt["paused_tick"] < receipt["resumed_tick"]
+            and receipt["edit"] == 2 and receipt["panel_submissions"] >= 2, "Missing native panel evidence")
+    data = read(report / "native-frame-report.json")
+    require(data["kind"] == "native-player-window" and data["complete"] and data["error_frames"] == 0
+            and data["unique_game_frames"] >= 120 and data["preset_output_valid"]
+            and data["render_success_samples"] and all(data["render_success_samples"]),
+            "Missing game window submissions")
+    track = data["input_replay"]
+    require(track["sha256"] == digest(replay) and track["entity"] == receipt["object"]
+            and track["complete_prefix"] and track["through_tick"] >= max(600, receipt["resumed_tick"])
+            and len(track["committed"]) == track["through_tick"]
+            and not any(step["halted"] for step in track["committed"]), "Incomplete game input recording")
+    # Reopen the real slot in the original Player, outside the interactive
+    # session. The color edit must not change the game's confirmed progress.
+    slot, = state.rglob("slot-*.json")
+    saved = slot.read_bytes()
+    reference = play(player, cwd, runtime, new_profile(folder / "reference-profile"),
+                     [None, "g1.play", "g1.east"], False)
+    restored = play(player, cwd, runtime, state, [None, "g1.continue"], False)
+    view = restored["g1.view/1"]
+    require(view["phase"] == "Playing" and view["moves"] == 1 and not view["warning"]
+            and restored["g1.profile/1"] == json.loads(saved)["data"] == reference["g1.profile/1"]
+            and slot.read_bytes() == saved,
+            "Player could not restore the native game's one-move profile")
+    receipt.update(game_frames=data["unique_game_frames"], application_sha256=digest(app),
+                   editor_sha256=digest(editor), replay_sha256=digest(replay), through_tick=track["through_tick"],
+                   slot_sha256=digest(slot), restored_moves=view["moves"])
+    (evidence / "native-panel.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print("Verified pause, live color, Inspector reconnect and resumed ticks across processes", flush=True)
+
+
 def verify_native_zip(folder, source, cwd, runtime, evidence):
     # Only the new ZIP from this job is exercised. Validate its inventory
     # before writing any member and never run the input Player as the game.
@@ -237,6 +370,8 @@ def verify_native_zip(folder, source, cwd, runtime, evidence):
     # application pin must not become a default native installation.
     explicit = json.loads(execute(app, "--check-content", "--content-root", source, cwd=cwd, env=runtime))
     require(explicit == result, "The original development export no longer opens")
+    verify_panel(folder, app, source / "Player", cwd, runtime, evidence)
+    require(delivery.read_files(package) == members, "The live game changed its distribution")
     marker = read(package / "player.json")
     marker["files"].pop("NativeGarden")
     (package / "player.json").write_text(json.dumps(marker), encoding="utf-8")

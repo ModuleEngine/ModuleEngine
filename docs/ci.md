@@ -93,7 +93,22 @@ The required matrix and the documentation route stay the same.
   checks it from a new location without build tools on PATH and confirms that
   changing a WAV without changing its size causes rejection. The receipt is
   `team-delivery/native.json`.
-- **Player** checks changes to SDK export, its verification tool or code in the
+  Changes to the native panel, its transport or the host manifest also select this job. On a
+  private Xvfb display, the game from the relocated ZIP and the verification
+  Editor open separate Vulkan windows. The Editor runs its Native Game panel
+  in the native shell. It pauses the game, changes the pawn color, reconnects
+  to the same instance and resumes. The ticket passes through private pipes.
+  The game runs a fixed input recording through at least 600 ticks. After
+  exit the original Player restores the one-move game from its separate slot
+  and checks progress against the same move without an attached Editor.
+  The check records window submissions, revisions, recording and slot hashes
+  in `team-delivery/native-panel.json`. The game uses the preset for automatic
+  shutdown. Its frame timings on software Vulkan carry no performance claim.
+  The test drives panel operations directly. The ordinary Editor rejects
+  `--verify-native-panel` before reading any input.
+  On a nonzero game exit the check records only selected counters, flags and the
+  exit code in `team-delivery/panel-failure.json`. Child logs stay private.
+- **Player** checks changes to SDK export, its verification tool, the host manifest or code in the
   external counter template. A [pinned older game](external-sdk.md#sdk-upgrade-check)
   is built with its own SDK, the current SDK and its original SDK again.
   A stale pin must fail before either switch.

@@ -36,7 +36,7 @@ module-engine-native-ui = { path = "../native-ui" }
 module-engine-game-ui = { path = "../game-ui" }
 module-engine-editor-composition = { path = "../editor-composition", default-features = false }
 module-engine-player = { path = "../player", features = ["ui"] }
-module-engine-host = { path = "../game-host" }
+module-engine-host = { path = "../game-host", features = ["native-inspector"] }
 module-engine-host-services = { path = "../host-services" }
 module-engine-core = { path = "../engine-core" }
 module-engine-custom = { path = "../custom-rust" }

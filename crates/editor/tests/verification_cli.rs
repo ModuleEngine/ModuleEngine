@@ -59,6 +59,26 @@ fn self_check_matches_editor_features() {
 }
 
 #[test]
+fn native_panel_check_requires_verification_and_a_private_input() {
+    let output = Command::new(env!("CARGO_BIN_EXE_module-engine-editor"))
+        .arg("--verify-native-panel")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let expected = if cfg!(feature = "verification") {
+        "Missing or oversized native panel scenario"
+    } else {
+        "--verify-native-panel requires an Editor built with --features verification"
+    };
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .any(|line| line == format!("ModuleEngine: {expected}"))
+    );
+}
+
+#[test]
 fn graph_only_project_is_rejected_before_render_or_export() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let fixture = module_engine_script::TestArtifactGuard::new(

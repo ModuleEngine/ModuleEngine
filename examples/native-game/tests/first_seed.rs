@@ -4,6 +4,29 @@ use module_engine_g1::{Phase, profile, view};
 use serde_json::Value;
 
 #[test]
+fn native_inspector_color_is_a_visible_garden_parameter_without_moving_the_pawn() {
+    let source = module_engine_g1::project();
+    let authored = serde_json::to_vec(&source).unwrap();
+    let registry = module_engine_g1::registry();
+    let prepared = source.prepare_runtime(&registry).unwrap();
+    let mut game = GameSession::new_with_registry(prepared, WorldKind::Ecs, registry).unwrap();
+    let before = game.state().world.object(900001).unwrap();
+    game.apply_commands(&[module_engine_core::WorldCommand::SetColor {
+        id: 900001,
+        color: [21, 43, 65, 255],
+    }])
+    .unwrap();
+    let after = game.state().world.object(900001).unwrap();
+    assert_eq!(after.transform, before.transform);
+    assert_eq!(after.color, [21, 43, 65, 255]);
+    let scene = game.presentation_snapshot().unwrap();
+    let pawn = scene.items.iter().find(|item| item.id == 900001).unwrap();
+    assert_eq!(pawn.color, [21, 43, 65, 255]);
+    assert_eq!(serde_json::to_vec(&source).unwrap(), authored);
+    assert_eq!(game.state().tick, 0);
+}
+
+#[test]
 fn first_seed_replay_commits_real_native_movement_victory_and_restart() {
     let tape: Value = serde_json::from_str(include_str!("../first-seed.json")).unwrap();
     assert_eq!(tape["version"], 1);

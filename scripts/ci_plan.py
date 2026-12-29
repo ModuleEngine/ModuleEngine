@@ -219,14 +219,17 @@ def delivery_checks(selected):
     """Extra Linux checks inside existing full jobs. Keep the required matrix unchanged."""
     paths = set(selected["paths"])
     both = not paths or bool(paths & {"<initial-or-manual-run>", ".github/workflows/ci.yml",
-                                      "scripts/check_game_delivery.py"})
+                                      "scripts/check_game_delivery.py", "crates/game-host/Cargo.toml"})
     return {
         "team_delivery": both or bool(paths & {
             "scripts/ci_team_delivery.py", "crates/editor/src/distribution.rs",
             "crates/editor/src/project.rs", "crates/editor/src/game_package.rs",
             "crates/editor/src/workspace_files.rs", "crates/engine-core/src/settings.rs",
             "crates/player/examples/garden_frame.rs",
-        }) or any(path.startswith("examples/native-game/") and not path.endswith(".md") for path in paths),
+            "crates/editor/src/native_game_panel.rs", "crates/game-host/src/native_link.rs",
+        }) or any(path.startswith(("examples/native-game/", "crates/editor/src/native_game_panel/",
+                                   "crates/game-host/src/native_link/"))
+                  and not path.endswith(".md") for path in paths),
         "sdk_upgrade": both or bool(paths & {"scripts/external_sdk.py", "scripts/queue/external_sdk.py"})
         or any(path.startswith("examples/external-counter/") and not path.endswith(".md") for path in paths),
     }
