@@ -1620,6 +1620,50 @@
       ]
     ]
   },
+  "template-source-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification",
+        "--bin",
+        "module-engine-editor",
+        "workspace_files::tests::",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    ]
+  },
+  "v053-delivery-prepare": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 7200,
+    "artifacts": [
+      "v053/inputs.json",
+      "v053/prepared.json"
+    ],
+    "steps": [
+      [
+        "python",
+        "-B",
+        "scripts/queue/v053_player.py",
+        "{artifacts}/v053",
+        "--prepare-only"
+      ]
+    ]
+  },
   "v053-player-package": {
     "group": "gpu",
     "render": "window",

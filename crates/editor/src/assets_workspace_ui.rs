@@ -744,13 +744,7 @@ impl super::Editor {
             .as_ref()
             .map(|distribution| distribution.package_root.clone())
             .unwrap_or_else(crate::project::source_root);
-        if let (Ok(root), Ok(backend)) = (root.canonicalize(), backend.canonicalize())
-            && root == backend
-        {
-            vec!["assets/gpu".into()]
-        } else {
-            vec![]
-        }
+        crate::workspace_files::protected_asset_paths(&root, &backend)
     }
     pub(super) fn assets_panel(&mut self, ui: &mut egui::Ui, pane_id: u64) {
         let root = self.project_asset_root();
