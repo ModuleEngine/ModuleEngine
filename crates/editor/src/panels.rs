@@ -465,10 +465,9 @@ impl Editor {
                             .add_enabled(blocker.is_none(), egui::Button::new("Restore"))
                             .on_disabled_hover_text(blocker.as_deref().unwrap_or_default())
                             .clicked()
+                            && let Err(error) = self.restore_saved_version(&entry.document)
                         {
-                            if let Err(error) = self.restore_saved_version(&entry.document) {
-                                self.status = error;
-                            }
+                            self.status = error;
                         }
                     });
                 }
