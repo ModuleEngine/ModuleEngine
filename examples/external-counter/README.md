@@ -2,17 +2,26 @@
 
 [English](README.md) | [Русский](README.ru.md)
 
-This is a separate Cargo workspace and a separately delivered example template.
-It is not an installed SDK module. The Full SDK tool exports the template with
-its source commit and file hashes, then creates a new consumer beside its fixed
-`../sdk` installation and writes `sdk.lock.json`. Do not build this template in
-place or change SDK source files to implement game rules.
+The template creates a separate Cargo workspace. Keep the installed SDK
+unchanged in a sibling directory called `sdk`. Use a trusted exported template
+with Python 3.9 or later, Rust, the platform toolchain and cached dependencies.
+From the exported template directory, use new destinations for projects.
 
-The project owns `sample.counter`, `CounterState`, its state schema and object
-motion rule. Build both binaries with `cargo build --offline --release`. Keep the
-resulting project `Cargo.lock` and use `--locked` for later builds and tests.
-Run `cargo test --offline --locked --release -- --test-threads=1` for catalog,
-write-access rollback and independent-session checks.
+```text
+python -IB sdk.py create E:/my-counter/sdk E:/my-counter/game my.counter .
+cd E:/my-counter/game
+python -IB sdk.py verify .
+python -IB build.py first
+python -IB build.py test
+```
+
+The project owns `sample.counter`, `CounterState`, its schema and motion rule.
+Keep the resulting `Cargo.lock`. Use `python -IB build.py build` for subsequent
+Release builds. Builds and tests check the SDK before and after Cargo. Raw Cargo
+skips those checks. Replace the SDK only after review, keep the old copy for
+rollback and update this project's binding with
+`python -IB sdk.py pin . <reviewed-sdk-package-sha256>`. The tests cover catalog,
+write-access rollback and independent sessions.
 
 Keep `sample-counter-pack` in the build directory. Copy `sample-counter-game`
 to a new delivery folder and run the build's `sample-counter-pack --seal

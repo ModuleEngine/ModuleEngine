@@ -16,8 +16,16 @@ Cargo workspace. Это совместимость исходников, а не
 ```text
 python scripts/external_sdk.py export . E:/my-counter/sdk
 python scripts/external_sdk.py export-template . E:/counter-template
-python scripts/external_sdk.py create E:/my-counter/sdk E:/my-counter/game my.counter E:/counter-template
-python scripts/external_sdk.py verify E:/my-counter/game
+```
+
+Разработчику нужны эти две выгрузки и инструментарий. В шаблон входят
+`sdk.py` из проверенного коммита и проектный `build.py`. До запуска любых
+инструментов убедитесь, что доверяете источнику обеих выгрузок. Используйте
+Python 3.9 или новее. Следующие команды работают без исходной копии движка.
+
+```text
+python -IB E:/counter-template/sdk.py create E:/my-counter/sdk E:/my-counter/game my.counter E:/counter-template
+python -IB E:/my-counter/game/sdk.py verify E:/my-counter/game
 ```
 
 Для каждой выгрузки нужен новый каталог. Экспорт нативного SDK и шаблона
@@ -37,12 +45,10 @@ python scripts/external_sdk.py verify E:/my-counter/game
 и имеет собственные `[workspace]`, `sdk.lock.json` и `Cargo.lock`. ID проекта и
 точный дайджест пакета SDK встроены в приложение. У второго проекта независимые
 пины и файлы фиксации зависимостей.
-
-Перед каждой сборкой запускайте `verify`. Не меняйте установленные файлы SDK ради
-реализации игры. Заменяйте фиксированный SDK только как явное обновление проекта,
-проверяйте изменённый дайджест SDK и разрешение зависимостей, обновляйте
-пин именно этого проекта явной командой
-`python scripts/external_sdk.py pin E:/my-counter/game <reviewed-sdk-package-sha256>`.
+Поставленная команда сборки сверяет установленный SDK до и после Cargo.
+Не изменяйте установленные файлы SDK для реализации игры. Для обновления
+явно замените SDK, проверьте дайджест и разрешение зависимостей, выполните
+`python -IB E:/my-counter/game/sdk.py pin E:/my-counter/game <reviewed-sdk-package-sha256>`.
 Она обновляет `sdk.lock.json` только у выбранного проекта. Хеши обнаруживают
 изменение байтов. Они не подтверждают личность издателя и не изолируют нативный код.
 
@@ -57,9 +63,17 @@ python scripts/external_sdk.py verify E:/my-counter/game
 
 ```text
 cd E:/my-counter/game
-cargo build --offline --release
-cargo test --offline --locked --release -- --test-threads=1
+python -IB build.py first
+python -IB build.py test
+python -IB build.py build
 ```
+
+Выполните `first` один раз с исходным файлом фиксации SDK. Две другие
+команды используют `--locked`. Все три работают офлайн в Release. Необязательный
+параметр `--target` задаёт целевую платформу Cargo. Прямой запуск Cargo
+пропускает эти проверки SDK. Если проверка не прошла, отклоните сборку.
+Не меняйте SDK и проект в процессе сборки. Проверки на границах не обнаружат
+временную подмену, отменённую до окончания компиляции.
 
 Первая сборка берёт исходный выбор зависимостей из фиксации SDK и добавляет новый
 корневой пакет в файл потребителя. Проверьте и сохраните этот файл. Последующие
