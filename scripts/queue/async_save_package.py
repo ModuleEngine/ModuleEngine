@@ -189,6 +189,22 @@ def play_campaign(package, out, env, levels):
             data = solve(game, index, route)
     with session("complete") as game:
         reopen(game, data)
+    # A combined level switch and move is outside the bounded diagnostic.
+    slot = owned_save(profile)
+    before = digest(slot)
+    mixed = Player(package, profile, out / "campaign-mixed.jsonl", env)
+    try:
+        require(mixed.receive()["ready"], "Missing refusal control")
+        mixed.process.stdin.write('{"actions":["g1.next","g1.north"]}\n')
+        mixed.process.stdin.flush()
+        require(mixed.receive() is None and mixed.process.wait(timeout=30) != 0,
+                "Mixed level switch was accepted")
+        mixed.stderr.flush()
+        require("only bounded stock G1 actions" in Path(mixed.stderr.name).read_text(encoding="utf-8"),
+                "Unexpected reason for mixed input failure")
+    finally:
+        mixed.close()
+    require(digest(slot) == before, "Rejected input overwrote the campaign")
     return data["campaign"]["best"]
 
 
