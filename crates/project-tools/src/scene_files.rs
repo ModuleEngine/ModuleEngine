@@ -197,7 +197,16 @@ fn lock_error(error: fs::TryLockError) -> String {
     }
 }
 
-pub(crate) fn begin_publication(root: &Path) -> Result<fs::File, String> {
+/// Exclusive, nonblocking writer for one project directory. Keep this guard
+/// alive until the last publication or rollback operation has completed.
+#[must_use]
+pub struct ProjectPublication {
+    _file: fs::File,
+}
+
+/// Accepts the canonical project directory. Acquisition creates a persistent
+/// lock file in project history, but ownership ends when the guard is dropped.
+pub fn begin_publication(root: &Path) -> Result<ProjectPublication, String> {
     let path = source_target(root, PUBLICATION_LOCK)?;
     fs::create_dir_all(path.parent().ok_or("Missing publication directory")?)
         .map_err(|error| format!("Create project history directory: {error}"))?;
@@ -210,7 +219,7 @@ pub(crate) fn begin_publication(root: &Path) -> Result<fs::File, String> {
         .open(path)
         .map_err(|error| format!("Open project publication lock: {error}"))?;
     file.try_lock().map_err(lock_error)?;
-    Ok(file)
+    Ok(ProjectPublication { _file: file })
 }
 
 // Opening an unmodified or read-only project must not create editor files.

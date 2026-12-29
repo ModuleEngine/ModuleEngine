@@ -3,7 +3,8 @@
 use crate::distribution::{Distribution, ProjectEngineBinding, project_binding_path};
 use module_engine_core::{AuthoredScene, GameProject, GraphDocument, ModuleRegistry, ScriptMode};
 use module_engine_project::{
-    AssetManifest, collect_hlsl_dependencies, hash_file, normalize_relative, resolve_relative,
+    AssetManifest, collect_hlsl_dependencies, hash_bytes, hash_file, normalize_relative,
+    resolve_relative,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -892,35 +893,114 @@ fn remove_empty_created_directories(created: Vec<PathBuf>) {
         let _ = fs::remove_dir(directory);
     }
 }
-fn publish_metadata(
-    staged: &Path,
-    target: &Path,
-    original: Option<&[u8]>,
-    created: &mut Vec<PathBuf>,
-    replaced: &mut Vec<(PathBuf, PathBuf)>,
-) -> Result<(), String> {
-    if let Some(original) = original {
-        if fs::read(target).map_err(|e| e.to_string())? != original {
-            return Err(format!(
-                "Destination changed after overwrite confirmation: {}",
-                target.display()
-            ));
+fn check_metadata(target: &Path, expected: Option<&[u8]>) -> Result<(), String> {
+    match (fs::symlink_metadata(target), expected) {
+        (Err(error), None) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        (Ok(metadata), Some(bytes))
+            if metadata.is_file() && hash_file(target)? == hash_bytes(bytes) =>
+        {
+            Ok(())
         }
+        _ => Err(format!(
+            "Destination changed after overwrite confirmation: {}",
+            target.display()
+        )),
+    }
+}
+
+#[derive(Clone)]
+struct PublishedFile {
+    path: PathBuf,
+    hash: String,
+}
+
+impl PublishedFile {
+    fn check(&self) -> Result<(), String> {
+        if fs::symlink_metadata(&self.path).is_ok_and(|meta| meta.is_file())
+            && hash_file(&self.path).is_ok_and(|hash| hash == self.hash)
+        {
+            return Ok(());
+        }
+        Err(format!("Changed output or backup: {}", self.path.display()))
+    }
+}
+
+#[derive(Default)]
+struct SaveCommit {
+    created: Vec<PublishedFile>,
+    replaced: Vec<(PublishedFile, PublishedFile)>,
+}
+
+impl SaveCommit {
+    fn install_new(&mut self, staged: &Path, target: &Path) -> Result<(), String> {
+        let hash = hash_file(staged)?;
+        move_new_file(staged, target)?;
+        self.created.push(PublishedFile {
+            path: target.to_path_buf(),
+            hash,
+        });
+        Ok(())
+    }
+
+    fn publish_metadata(
+        &mut self,
+        staged: &Path,
+        target: &Path,
+        original: Option<&[u8]>,
+    ) -> Result<(), String> {
+        let Some(original) = original else {
+            return self.install_new(staged, target);
+        };
+        check_metadata(target, Some(original))?;
         let mut name = target
             .file_name()
             .ok_or("Metadata target has no filename")?
             .to_os_string();
         name.push(format!(".backup-{}", nonce()?));
-        let backup = target.with_file_name(name);
-        write_new(&backup, original)?;
-        created.push(backup.clone());
+        let backup = PublishedFile {
+            path: target.with_file_name(name),
+            hash: hash_bytes(original),
+        };
+        let installed = PublishedFile {
+            path: target.to_path_buf(),
+            hash: hash_file(staged)?,
+        };
+        write_new(&backup.path, original)?;
+        self.created.push(backup.clone());
+        check_metadata(target, Some(original))?;
         fs::rename(staged, target).map_err(|e| e.to_string())?;
-        replaced.push((target.to_path_buf(), backup));
-    } else {
-        move_new_file(staged, target)?;
-        created.push(target.to_path_buf());
+        self.replaced.push((installed, backup));
+        Ok(())
     }
-    Ok(())
+
+    // A writer outside the project protocol might have changed an output or
+    // backup. Check every path before the first undo and keep evidence on conflict.
+    fn rollback(self, stage: &Path) -> Result<(), String> {
+        for output in self
+            .created
+            .iter()
+            .chain(self.replaced.iter().map(|(file, _)| file))
+        {
+            output.check()?;
+        }
+        for (target, backup) in self.replaced.into_iter().rev() {
+            let recovery = stage.join(format!("recovery-{}", nonce()?));
+            fs::copy(&backup.path, &recovery).map_err(|e| e.to_string())?;
+            if hash_file(&recovery)? != backup.hash {
+                return Err(format!(
+                    "Backup changed during recovery: {}",
+                    backup.path.display()
+                ));
+            }
+            target.check()?;
+            fs::rename(&recovery, &target.path).map_err(|e| e.to_string())?;
+        }
+        for output in self.created.into_iter().rev() {
+            output.check()?;
+            fs::remove_file(&output.path).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
 }
 /// Publish a flushed staging file without replacing a racing writer. Windows
 /// hard links are unavailable in some managed workspaces, so use the native
@@ -998,7 +1078,7 @@ fn publish(
         None
     };
     let mut binding_changed = !binding_exists;
-    if binding_exists {
+    if let Some(bytes) = old_binding.as_deref() {
         if fs::symlink_metadata(&existing_binding)
             .map_err(|e| e.to_string())?
             .file_type()
@@ -1007,8 +1087,7 @@ fn publish(
             return Err("Destination project binding is a symbolic link".into());
         }
         let existing: ProjectEngineBinding =
-            serde_json::from_slice(&fs::read(&existing_binding).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
+            serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         binding_changed = existing != binding;
         if binding_changed && !overwrite_confirmed {
             return Err("Destination folder is bound to another engine/profile".into());
@@ -1093,7 +1172,12 @@ fn publish(
         for (relative, source) in &files {
             let target = stage.join(relative);
             fs::create_dir_all(target.parent().unwrap()).map_err(|e| e.to_string())?;
-            fs::copy(source, &target).map_err(|e| e.to_string())?;
+            let mut input = fs::File::open(source).map_err(|e| e.to_string())?;
+            let mut output = fs::File::create_new(&target).map_err(|e| e.to_string())?;
+            std::io::copy(&mut input, &mut output)
+                .and_then(|_| output.sync_all())
+                .map_err(|e| e.to_string())?;
+            drop(output);
             if hash_file(&target)? != hash_file(source)? {
                 return Err(format!("Resource changed during copy: {relative}"));
             }
@@ -1114,9 +1198,11 @@ fn publish(
             fs::rename(&stage, root).map_err(|e| e.to_string())?;
             return Ok(());
         }
-        let mut created = vec![];
+        let _publication = module_engine_project::begin_publication(root)?;
+        check_metadata(&destination, old_project.as_deref())?;
+        check_metadata(&existing_binding, old_binding.as_deref())?;
+        let mut changes = SaveCommit::default();
         let mut created_directories = vec![];
-        let mut replaced = vec![];
         let commit = (|| {
             for relative in &output_paths {
                 let target = root.join(relative);
@@ -1150,60 +1236,28 @@ fn publish(
                         "Destination resource parent was redirected: {relative}"
                     ));
                 }
-                // create_new reserves a destination without overwriting a race.
-                let mut output = fs::OpenOptions::new()
-                    .create_new(true)
-                    .write(true)
-                    .open(&target)
-                    .map_err(|e| e.to_string())?;
-                created.push(target);
-                let mut input = fs::File::open(stage.join(relative)).map_err(|e| e.to_string())?;
-                std::io::copy(&mut input, &mut output)
-                    .and_then(|_| output.sync_all())
-                    .map_err(|e| e.to_string())?;
+                changes.install_new(&stage.join(relative), &target)?;
             }
             if binding_changed {
-                publish_metadata(
+                changes.publish_metadata(
                     &stage.join(&binding_name),
                     &existing_binding,
                     old_binding.as_deref(),
-                    &mut created,
-                    &mut replaced,
                 )?;
+            } else {
+                check_metadata(&existing_binding, old_binding.as_deref())?;
             }
-            publish_metadata(
-                &stage.join(name),
-                &destination,
-                old_project.as_deref(),
-                &mut created,
-                &mut replaced,
-            )
+            changes.publish_metadata(&stage.join(name), &destination, old_project.as_deref())
         })();
-        if commit.is_err() {
-            // Metadata had valid backups before replacement. Restore binding if
-            // publishing the JSON failed; the editor has not changed its state.
-            let mut restore_failed = false;
-            for (target, backup) in replaced.into_iter().rev() {
-                let recovery = stage.join(format!("recovery-{}", nonce()?));
-                if fs::copy(&backup, &recovery)
-                    .and_then(|_| fs::rename(&recovery, target))
-                    .is_err()
-                {
-                    restore_failed = true;
-                }
-            }
-            if restore_failed {
-                return Err(format!(
-                    "Metadata restore failed; exact backups retained in {}",
-                    root.display()
-                ));
-            }
-            for path in created.into_iter().rev() {
-                let _ = fs::remove_file(path);
-            }
+        if let Err(error) = commit {
+            changes.rollback(&stage).map_err(|conflict| format!(
+                "{error}. Rollback incomplete in {}. Inspect remaining files and backups. {conflict}",
+                root.display()
+            ))?;
             remove_empty_created_directories(created_directories);
+            return Err(error);
         }
-        commit
+        Ok(())
     })();
     // This is our fresh sibling staging directory, never a computed user tree.
     if stage.exists() {
@@ -2251,6 +2305,77 @@ mod tests {
         }
         cleanup(&root);
     }
+    #[test]
+    fn confirmed_overwrite_cannot_publish_during_another_project_write() {
+        let root = fixture();
+        let source = root.join("source");
+        let target = root.join("target");
+        fs::create_dir_all(source.join("assets")).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        fs::write(source.join("assets/item.txt"), b"resource").unwrap();
+        let original = source.join("source.json");
+        fs::write(&original, b"source").unwrap();
+        let doc = document();
+        let (_full_sources, full) = distribution(&doc, DistributionProfile::Full);
+        let path = target.join("project.json");
+        fs::write(&path, b"first generation").unwrap();
+        let guard =
+            module_engine_project::begin_publication(&target.canonicalize().unwrap()).unwrap();
+        let error = save_as_confirmed(&original, &path, &doc, &full).unwrap_err();
+        assert!(error.contains("in use"), "{error}");
+        assert_eq!(fs::read(&path).unwrap(), b"first generation");
+        assert!(!target.join("assets/item.txt").exists());
+        assert!(!project_binding_path(&path).unwrap().exists());
+        assert!(fs::read_dir(&target).unwrap().all(|entry| {
+            let name = entry.unwrap().file_name();
+            let name = name.to_string_lossy();
+            !name.contains(".backup-") && !name.starts_with(".module-engine-save-")
+        }));
+        drop(guard);
+        save_as_confirmed(&original, &path, &doc, &full).unwrap();
+        cleanup(&root);
+    }
+
+    #[test]
+    fn rollback_preserves_external_changes_and_recovers_only_its_own_writes() {
+        for conflict in ["binding", "backup", "resource", "none"] {
+            let root = fixture();
+            let stage = root.join("stage");
+            fs::create_dir(&stage).unwrap();
+            let binding = root.join("binding");
+            let resource = root.join("item");
+            fs::write(&binding, b"initial").unwrap();
+            fs::write(stage.join("binding"), b"new").unwrap();
+            fs::write(stage.join("item"), b"ours").unwrap();
+            let mut changes = SaveCommit::default();
+            changes.install_new(&stage.join("item"), &resource).unwrap();
+            changes
+                .publish_metadata(&stage.join("binding"), &binding, Some(b"initial"))
+                .unwrap();
+            let backup = changes.replaced[0].1.path.clone();
+            let changed = match conflict {
+                "binding" => &binding,
+                "backup" => &backup,
+                "resource" => &resource,
+                _ => {
+                    changes.rollback(&stage).unwrap();
+                    assert_eq!(fs::read(&binding).unwrap(), b"initial");
+                    assert!(!backup.exists() && !resource.exists());
+                    cleanup(&root);
+                    continue;
+                }
+            };
+            fs::write(changed, b"external").unwrap();
+            assert!(changes.rollback(&stage).is_err());
+            assert_eq!(fs::read(changed).unwrap(), b"external");
+            assert!(backup.exists() && resource.exists());
+            if conflict != "binding" {
+                assert_eq!(fs::read(&binding).unwrap(), b"new");
+            }
+            cleanup(&root);
+        }
+    }
+
     #[test]
     fn confirmed_overwrite_keeps_exact_metadata_backups_and_rejects_resource_conflicts_first() {
         let root = fixture();
