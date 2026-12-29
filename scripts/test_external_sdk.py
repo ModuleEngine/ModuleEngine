@@ -33,11 +33,66 @@ class FixedSdkTests(unittest.TestCase):
                 exe.write_bytes(b"prefix" + marker + b"suffix")
                 with self.assertRaisesRegex(ValueError, "authoring generator"):
                     runner.check_release_image(exe, prefixes)
+            for marker in runner.PACKER_MARKERS:
+                exe.write_bytes(b"prefix" + marker + b"suffix")
+                with self.assertRaisesRegex(ValueError, "content preparation"):
+                    runner.check_release_image(exe, prefixes)
             for path in prefixes:
                 for encoding in ("utf-8", "utf-16-le"):
                     exe.write_bytes(b"prefix" + path.encode(encoding) + b"suffix")
                     with self.assertRaisesRegex(ValueError, "local build path"):
                         runner.check_release_image(exe, prefixes)
+
+    def test_game_inventory_rejects_the_producer_and_unlisted_metadata(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            (root / "content").mkdir()
+            game = "sample-counter-game"
+            files = (game, "content/application.json", "content/project.json", "content/player.json",
+                     "content/README.txt", "content/LICENSE-MIT", "content/LICENSE-APACHE",
+                     "content/THIRD-PARTY-LICENSES.txt")
+            for file in files:
+                (root / file).write_bytes(b"fixture")
+            self.assertEqual(set(runner.delivery_inventory(root, game)), set(files))
+            # sdk.inventory intentionally omits the SDK manifest at its root.
+            # A game delivery must reject it along with the development tool.
+            for file in ("sample-counter-pack", "sdk-package.json", "content/authored.rs"):
+                extra = root / file
+                extra.write_bytes(b"unexpected")
+                with self.assertRaisesRegex(ValueError, "sealed content"):
+                    runner.delivery_inventory(root, game)
+                extra.unlink()
+            (root / "content/project.json").unlink()
+            with self.assertRaisesRegex(ValueError, "sealed content"):
+                runner.delivery_inventory(root, game)
+
+    def test_delivery_notices_are_sealed_and_match_the_installed_sdk(self):
+        with tempfile.TemporaryDirectory() as name:
+            product = Path(name) / "product"
+            content = product / "content"
+            content.mkdir(parents=True)
+            installed = Path(name) / "sdk"
+            installed.mkdir()
+            for file in sdk.NOTICES:
+                for location in (content, installed):
+                    (location / file).write_bytes(file.encode())
+            sdk.write(installed / "sdk-package.json", {"files": sdk.inventory(installed)})
+            (content / "README.txt").write_text("\n".join(sdk.NOTICES), encoding="utf8")
+            sealed = sdk.inventory(content)
+            sdk.write(content / "player.json", {"files": sealed})
+            runner.check_delivery_documents(product, installed)
+            for file in (*sdk.NOTICES, "README.txt"):
+                with self.subTest(unlisted=file):
+                    sdk.write(content / "player.json", {"files": {k: v for k, v in sealed.items() if k != file}})
+                    with self.assertRaisesRegex(ValueError, "notice|README"):
+                        runner.check_delivery_documents(product, installed)
+            # A self-consistent package can still contain notices from the wrong SDK.
+            notice = content / "THIRD-PARTY-LICENSES.txt"
+            notice.write_bytes(b"different")
+            sealed[notice.name] = sdk.digest(notice)
+            sdk.write(content / "player.json", {"files": sealed})
+            with self.assertRaisesRegex(ValueError, "delivery notice"):
+                runner.check_delivery_documents(product, installed)
 
     def test_native_diagnostics_do_not_corrupt_replay_or_rejection(self):
         with tempfile.TemporaryDirectory() as name:

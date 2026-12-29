@@ -15,6 +15,8 @@ import shutil
 import subprocess
 import tempfile
 
+NOTICES = ("LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-LICENSES.txt")
+
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -101,12 +103,14 @@ def export(source, destination, package_revision="1"):
         name = encoded.decode("utf-8")
         if name.startswith("examples/external-counter/"):
             continue  # Consumer template is a separate delivery, never SDK code.
-        if name in ("Cargo.toml", "Cargo.lock", "engine-sdk.json", "LICENSE-MIT", "LICENSE-APACHE") or name.startswith(("crates/", "assets/", "examples/")):
+        if name in ("Cargo.toml", "Cargo.lock", "engine-sdk.json", *NOTICES) or name.startswith(("crates/", "assets/", "examples/")):
             relative(name)
             mode, kind, oid = attrs.split()
             if mode not in (b"100644", b"100755") or kind != b"blob":
                 raise ValueError(f"SDK source is not a regular file: {name}")
             selected.append((name, oid.decode()))
+    if not set(NOTICES).issubset(name for name, _ in selected):
+        raise ValueError("Incomplete distribution notices in the SDK source")
     destination.mkdir(parents=True)
     blobs = subprocess.run(["git", "cat-file", "--batch"], cwd=source,
                            input="".join(oid + "\n" for _, oid in selected).encode(),
