@@ -183,6 +183,51 @@ pub fn validate_scene_sources(document: &GraphDocument) -> Result<(), String> {
     bindings(document).map(|_| ())
 }
 
+// A project save can replace several paths, including the project file itself.
+// The lock must live on a stable, separate file. Never unlink it on unlock:
+// another process may already be using that same file identity.
+const PUBLICATION_LOCK: &str = ".asset-history/publication.lock";
+
+fn lock_error(error: fs::TryLockError) -> String {
+    match error {
+        fs::TryLockError::WouldBlock => {
+            "Project files are in use by another operation. Retry after it finishes".into()
+        }
+        fs::TryLockError::Error(error) => format!("Lock project files: {error}"),
+    }
+}
+
+pub(crate) fn begin_publication(root: &Path) -> Result<fs::File, String> {
+    let path = source_target(root, PUBLICATION_LOCK)?;
+    fs::create_dir_all(path.parent().ok_or("Missing publication directory")?)
+        .map_err(|error| format!("Create project history directory: {error}"))?;
+    let path = source_target(root, PUBLICATION_LOCK)?;
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|error| format!("Open project publication lock: {error}"))?;
+    file.try_lock().map_err(lock_error)?;
+    Ok(file)
+}
+
+// Opening an unmodified or read-only project must not create editor files.
+fn try_read_generation(root: &Path) -> Result<Option<fs::File>, String> {
+    if !root
+        .join(PUBLICATION_LOCK)
+        .try_exists()
+        .map_err(|error| error.to_string())?
+    {
+        return Ok(None);
+    }
+    let file = fs::File::open(source_target(root, PUBLICATION_LOCK)?)
+        .map_err(|error| format!("Read project publication lock: {error}"))?;
+    file.try_lock_shared().map_err(lock_error)?;
+    Ok(Some(file))
+}
+
 pub fn read_project_source(path: &Path) -> Result<LoadedProject, String> {
     let root = path
         .parent()
@@ -195,6 +240,7 @@ pub fn read_project_source(path: &Path) -> Result<LoadedProject, String> {
         .and_then(|p| p.to_str())
         .ok_or("Project filename is not UTF-8")?
         .to_owned();
+    let reading = try_read_generation(&root)?;
     let raw = fs::read(source_target(&root, &project)?)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let mut value = crate::engine_migration::parse_source(&raw)?;
@@ -293,6 +339,13 @@ pub fn read_project_source(path: &Path) -> Result<LoadedProject, String> {
     let document: GraphDocument =
         serde_json::from_value(value).map_err(|e| format!("{}: {e}", path.display()))?;
     bindings(&document)?;
+    // The first writer may have created the lock after we started reading.
+    // Reject a partial generation even if that writer has already finished.
+    if reading.is_none()
+        && let Some(_guard) = try_read_generation(&root)?
+    {
+        accepted.verify(&root)?;
+    }
     Ok(LoadedProject {
         document,
         files: accepted,
@@ -1168,6 +1221,112 @@ mod tests {
         assert!(result.unwrap_err().contains("Target recheck failed"));
         state.verify(&f.0).unwrap();
         assert_eq!(read_project_source(&f.project()).unwrap().document, base);
+    }
+
+    #[test]
+    fn another_process_cannot_read_a_partial_project() {
+        const CHILD: &str = "MODULE_ENGINE_PUBLICATION_READER_TEST";
+        if std::env::var_os(CHILD).is_some() {
+            let root = std::env::current_dir().unwrap().canonicalize().unwrap();
+            let failure = read_project_source(&root.join("project.json"))
+                .err()
+                .unwrap();
+            assert!(failure.contains("Project files are in use"), "{failure}");
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(root.join(PUBLICATION_LOCK))
+                .unwrap();
+            assert!(matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock)));
+            return;
+        }
+        let f = Fixture::new();
+        let base = externalize_scenes(&document(), false).unwrap();
+        let state = write(&f, &base);
+        let mut candidate = base.clone();
+        candidate.name = "Updated metadata".into();
+        candidate
+            .game
+            .as_mut()
+            .unwrap()
+            .scenes
+            .get_mut("empty")
+            .unwrap()
+            .name = "Updated scene".into();
+        let root = f.0.clone();
+        crate::asset_workspace::with_path_probe(
+            1,
+            move || {
+                let out = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "scene_files::tests::another_process_cannot_read_a_partial_project",
+                        "--nocapture",
+                    ])
+                    .env(CHILD, "1")
+                    .current_dir(root)
+                    .output()
+                    .unwrap();
+                assert!(
+                    out.status.success()
+                        && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+                    "child failed: {} {}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                Ok(())
+            },
+            || save_project_with_state(&f.project(), &candidate, &state),
+        )
+        .unwrap();
+        let loaded = read_project_source(&f.project()).unwrap();
+        assert_eq!(loaded.document, candidate);
+        save_project_with_state(&f.project(), &base, &loaded.files).unwrap();
+        assert_eq!(read_project_source(&f.project()).unwrap().document, base);
+    }
+
+    #[test]
+    fn a_late_external_edit_survives_rollback_of_other_scenes() {
+        let f = Fixture::new();
+        let base = externalize_scenes(&document(), false).unwrap();
+        let state = write(&f, &base);
+        let mut candidate = base.clone();
+        candidate.name = "Last file".into();
+        for scene in candidate.game.as_mut().unwrap().scenes.values_mut() {
+            scene.name.push_str(" changed");
+        }
+        let mut scenes = state.scene_paths.iter();
+        let first = f.0.join(scenes.next().unwrap());
+        let last = f.0.join(scenes.next().unwrap());
+        let first_bytes = fs::read(&first).unwrap();
+        let metadata = fs::read(f.project()).unwrap();
+        let modified = last.clone();
+        let failure = crate::asset_workspace::with_path_probe(
+            2,
+            move || {
+                fs::write(modified, b"external revision").unwrap();
+                Err("Last target unavailable".into())
+            },
+            || save_project_with_state(&f.project(), &candidate, &state),
+        )
+        .unwrap_err();
+        assert!(
+            failure.contains("Last target unavailable") && failure.contains("rollback errors"),
+            "{failure}"
+        );
+        assert_eq!(fs::read(first).unwrap(), first_bytes);
+        assert_eq!(fs::read(last).unwrap(), b"external revision");
+        assert_eq!(fs::read(f.project()).unwrap(), metadata);
+    }
+
+    #[test]
+    fn opening_an_unmodified_project_does_not_create_a_publication_lock() {
+        let f = Fixture::new();
+        let base = document();
+        fs::write(f.project(), serde_json::to_vec(&base).unwrap()).unwrap();
+        let loaded = read_project_source(&f.project()).unwrap();
+        assert_eq!(loaded.document, base);
+        assert!(!f.0.join(".asset-history").exists());
     }
 
     #[test]

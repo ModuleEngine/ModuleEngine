@@ -37,6 +37,8 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 
 ## Implemented
 
+- **Project files.** Concurrent edits to the same generation cannot both replace the same [authored sources](scene-files.md) through ProjectTools. A late target check failure triggers rollback of earlier writes. Recovery after a process crash across several files remains unconfirmed.
+
 - **Minimal audio delivery.** Player selects playback from actual requests. A registered owner can prove the exact stock controller does not read files, allowing unused cue WAVs to be omitted. Unknown or changed code retains the declared library. Authored data and Team rights remain intact. See [audio delivery boundaries](player.md#minimal-audio-package).
 
 - **V0.5.2.** Checked Full can prepare and apply changes to the existing Engine module library with named-consumer refusal, explicit request removal, retained inactive values and Undo. Team keeps read-only discovery. See [composition editing](engine-overview.md#composition-edit-v052).
