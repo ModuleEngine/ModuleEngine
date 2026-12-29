@@ -750,6 +750,77 @@ mod tests {
         assert!(scene_resource_metadata_changed(&before, &after));
     }
     #[test]
+    fn cancelling_a_transform_restores_the_document_when_preview_loses_its_model() {
+        module_engine_script::requires_offline_sdk!();
+        crate::requires_editor_vulkan!();
+        let mut editor = editor();
+        let (root, compile, kind) = editor.game_context().unwrap();
+        let initial = editor.document.clone();
+        let original = initial.game.as_ref().unwrap().scenes["arena"]
+            .objects
+            .iter()
+            .find(|object| object.object.id == 1)
+            .unwrap()
+            .object
+            .transform;
+        let mut moved = original;
+        moved.translation[0] += 2.0;
+        let empty = std::env::temp_dir().join(format!(
+            "module-empty-preview-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&empty).unwrap();
+        for escape in [true, false] {
+            editor
+                .game_workbench
+                .ensure_preview(&initial, &root, compile.as_deref(), kind)
+                .unwrap();
+            editor
+                .apply_scene_action(SceneAction::BeginGesture { id: 1 })
+                .unwrap();
+            editor
+                .apply_scene_action(SceneAction::SetTransform {
+                    id: 1,
+                    transform: moved,
+                })
+                .unwrap();
+            assert!(editor.document != initial);
+            // Simulate a missing dependency without touching any project files.
+            editor.game_workbench.preview_host.as_mut().unwrap().content =
+                module_engine_content::ContentLibrary::new(&empty).unwrap();
+            if escape {
+                let error = editor
+                    .apply_scene_action(SceneAction::CancelGesture {
+                        id: 1,
+                        transform: original,
+                    })
+                    .unwrap_err();
+                assert!(!error.is_empty());
+            } else {
+                editor.cancel_active_scene_gestures();
+            }
+            assert!(
+                editor.document == initial,
+                "Failed Preview left a cancelled transform in the source"
+            );
+            assert_eq!(
+                editor.json_draft,
+                serde_json::to_string_pretty(&initial).unwrap()
+            );
+            assert!(editor.scene_gesture_before.is_none());
+            assert!(editor.scene_gesture_scene.is_none());
+            assert!(!editor.history_dirty);
+            assert_eq!(editor.history.entries().len(), 1);
+            assert!(editor.game_workbench.preview_host.is_none());
+            assert!(editor.game_workbench.error.is_some());
+        }
+        std::fs::remove_dir(empty).unwrap();
+    }
+    #[test]
     fn gesture_is_one_history_entry_escape_restores_and_play_blocks_author_edits() {
         let mut editor = editor();
         let initial = editor.document.clone();
