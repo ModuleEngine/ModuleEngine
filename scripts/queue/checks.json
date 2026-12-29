@@ -226,6 +226,151 @@
       ]
     ]
   },
+  "resident-mesh-contracts": {
+    "group": "gpu",
+    "timeout_seconds": 3600,
+    "render": "offscreen",
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-vulkan",
+        "--lib",
+        "--",
+        "replaced_meshes_do_not_consume",
+        "gpu_scene_capacity_fallback",
+        "retained_alpha_transition_",
+        "masked_and_blended_surfaces_respect_alpha_order_and_opaque_depth",
+        "resident_reset_releases_obsolete",
+        "posed_layout_reconciles",
+        "posed_meshes_reuse",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    ]
+  },
+  "asset-retention-contracts": {
+    "group": "gpu",
+    "timeout_seconds": 3600,
+    "render": "offscreen",
+    "artifacts": [
+      "bridge.json"
+    ],
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-host-services",
+        "--features",
+        "audio",
+        "--lib",
+        "audio::tests::contracts",
+        "--",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-vulkan",
+        "--lib",
+        "materials::upload_tests",
+        "--",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "run",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-player",
+        "--features",
+        "ui,vulkan",
+        "--example",
+        "gpu_presentation_check",
+        "--",
+        "{artifacts}/bridge.json"
+      ]
+    ]
+  },
+  "gpu-transfer-evidence": {
+    "group": "gpu",
+    "timeout_seconds": 3600,
+    "render": "offscreen",
+    "artifacts": [
+      "bridge.json"
+    ],
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-player",
+        "--features",
+        "ui,vulkan",
+        "--lib",
+        "gpu_presentation::tests",
+        "--",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "run",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-player",
+        "--features",
+        "ui,vulkan",
+        "--example",
+        "gpu_presentation_check",
+        "--",
+        "{artifacts}/bridge.json"
+      ],
+      [
+        "cargo",
+        "check",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification"
+      ]
+    ]
+  },
   "headless-save-contracts": {
     "group": "gpu",
     "render": "offscreen",

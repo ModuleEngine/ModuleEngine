@@ -175,7 +175,6 @@ struct MaterialTexture {
     image: Image,
     source: Option<Arc<TextureImage>>,
     blocks: Option<TextureEncoding>,
-    rgba_mips: Vec<u8>,
 }
 
 impl MaterialTexture {
@@ -187,7 +186,9 @@ impl MaterialTexture {
         if self.blocks.is_some() {
             &self.source.as_ref().unwrap().blocks.as_ref().unwrap().bytes
         } else {
-            &self.rgba_mips
+            self.source
+                .as_ref()
+                .map_or(&[255; 4], |source| source.rgba8.as_slice())
         }
     }
 }
@@ -240,19 +241,76 @@ impl Drop for MaterialSet {
     }
 }
 
+// The descriptor cache keeps the immutable source and its GPU image. Only a new
+// upload needs the derived RGBA levels. BC sources already contain every level.
+struct MaterialUpload {
+    texture: Arc<MaterialTexture>,
+    offset: usize,
+    lower_mips: Vec<Vec<u8>>,
+}
+
+fn rgba_lower_mips(
+    base: &[u8],
+    [width, height]: [u32; 2],
+    encoding: TextureEncoding,
+) -> Result<Vec<Vec<u8>>, VulkanError> {
+    let mut mips = Vec::new();
+    for [w, h] in texture_mip_extents(width, height) {
+        if [w, h] == [1, 1] {
+            break;
+        }
+        let previous = mips.last().map_or(base, Vec::as_slice);
+        let level = texture_downsample_rgba8(previous, w, h, encoding)
+            .ok_or_else(|| VulkanError::Resource("Malformed decoded mip level".into()))?;
+        mips.push(level);
+    }
+    Ok(mips)
+}
+
+impl MaterialUpload {
+    fn chunks(&self) -> impl Iterator<Item = &[u8]> {
+        std::iter::once(self.texture.pixels()).chain(self.lower_mips.iter().map(Vec::as_slice))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct MaterialUploads {
-    regions: Vec<(Arc<MaterialTexture>, u64)>,
+    regions: Vec<MaterialUpload>,
     pub(super) bytes: usize,
 }
 
 impl MaterialUploads {
-    fn add(&mut self, texture: Arc<MaterialTexture>) {
-        if texture.blocks.is_some() {
-            self.bytes = self.bytes.next_multiple_of(16);
-        }
-        self.regions.push((texture.clone(), self.bytes as u64));
-        self.bytes += texture.pixels().len();
+    fn add(
+        &mut self,
+        texture: Arc<MaterialTexture>,
+        encoding: TextureEncoding,
+    ) -> Result<(), VulkanError> {
+        let overflow =
+            || VulkanError::Resource("Material staging size exceeds address space".into());
+        let (offset, lower_mips) = if texture.blocks.is_some() {
+            (
+                self.bytes
+                    .checked_next_multiple_of(16)
+                    .ok_or_else(overflow)?,
+                Vec::new(),
+            )
+        } else {
+            (
+                self.bytes,
+                rgba_lower_mips(texture.pixels(), texture.extent(), encoding)?,
+            )
+        };
+        let upload = MaterialUpload {
+            texture,
+            offset,
+            lower_mips,
+        };
+        self.bytes = upload
+            .chunks()
+            .try_fold(offset, |cursor, chunk| cursor.checked_add(chunk.len()))
+            .ok_or_else(overflow)?;
+        self.regions.push(upload);
+        Ok(())
     }
 
     pub(super) fn image_count(&self) -> usize {
@@ -264,22 +322,25 @@ impl MaterialUploads {
             return Ok(None);
         }
         let buffer = renderer.buffer(self.bytes as u64, vk::BufferUsageFlags::TRANSFER_SRC)?;
-        // SAFETY: The fresh host-visible staging buffer covers the packed upload size. Every source
-        // and destination range has the validated RGBA byte count and no GPU submission uses the
-        // buffer yet.
+        // SAFETY: add checked the end of each immutable chunk range in this same order.
+        // The fresh mapped buffer covers the total including BC alignment gaps. It cannot
+        // alias a source slice and no GPU submission references the buffer yet.
         unsafe {
             buffer
                 .memory
                 .as_ref()
                 .unwrap()
                 .access(buffer.size, |mapped| {
-                    for (texture, offset) in &self.regions {
-                        let pixels = texture.pixels();
-                        std::ptr::copy_nonoverlapping(
-                            pixels.as_ptr(),
-                            mapped.add(*offset as usize),
-                            pixels.len(),
-                        );
+                    for upload in &self.regions {
+                        let mut cursor = upload.offset;
+                        for chunk in upload.chunks() {
+                            std::ptr::copy_nonoverlapping(
+                                chunk.as_ptr(),
+                                mapped.add(cursor),
+                                chunk.len(),
+                            );
+                            cursor += chunk.len();
+                        }
                     }
                 })?;
         }
@@ -292,8 +353,14 @@ impl MaterialUploads {
         command: vk::CommandBuffer,
         staging: &Buffer,
     ) {
-        for (texture, offset) in &self.regions {
-            record_mip_upload(device, command, staging.buffer, *offset, texture);
+        for upload in &self.regions {
+            record_mip_upload(
+                device,
+                command,
+                staging.buffer,
+                upload.offset as u64,
+                &upload.texture,
+            );
         }
     }
 }
@@ -379,7 +446,7 @@ impl VulkanRenderer {
                     TextureEncoding::Srgb,
                     limits.max_image_dimension2_d,
                 )?);
-                uploads.add(texture.clone());
+                uploads.add(texture.clone(), TextureEncoding::Srgb)?;
                 texture
             }
         };
@@ -393,7 +460,7 @@ impl VulkanRenderer {
                         key.1,
                         limits.max_image_dimension2_d,
                     )?);
-                    uploads.add(texture.clone());
+                    uploads.add(texture.clone(), key.1)?;
                     texture
                 }
             };
@@ -635,20 +702,6 @@ impl VulkanRenderer {
                                     .sum::<u64>()
                     })
             });
-        let mut rgba_mips = Vec::new();
-        if blocks.is_none() {
-            let mut level = source
-                .as_ref()
-                .map_or_else(|| vec![255; 4], |image| image.rgba8.clone());
-            for [w, h] in texture_mip_extents(width, height) {
-                rgba_mips.extend_from_slice(&level);
-                if w != 1 || h != 1 {
-                    level = texture_downsample_rgba8(&level, w, h, encoding).ok_or_else(|| {
-                        VulkanError::Resource("Malformed decoded mip level".into())
-                    })?;
-                }
-            }
-        }
         let format = match blocks {
             Some(TextureEncoding::Srgb | TextureEncoding::SrgbOpaque) => vk::Format::BC7_SRGB_BLOCK,
             Some(TextureEncoding::Linear) => vk::Format::BC7_UNORM_BLOCK,
@@ -689,7 +742,6 @@ impl VulkanRenderer {
             image,
             source,
             blocks,
-            rgba_mips,
         })
     }
 }
@@ -784,4 +836,42 @@ fn record_mip_upload(
             vk::AccessFlags2::SHADER_SAMPLED_READ,
         ),
     );
+}
+
+#[cfg(test)]
+mod upload_tests {
+    use super::*;
+
+    #[test]
+    fn staging_builds_only_lower_levels_with_the_material_encoding() {
+        for encoding in [
+            TextureEncoding::Srgb,
+            TextureEncoding::SrgbOpaque,
+            TextureEncoding::Normal,
+            TextureEncoding::Linear,
+        ] {
+            for [w, h] in [[1, 1], [7, 5], [1, 15], [16, 8]] {
+                let base = (0..w * h * 4)
+                    .map(|index| (index * 37) as u8)
+                    .collect::<Vec<_>>();
+                let lower = rgba_lower_mips(&base, [w, h], encoding).unwrap();
+                let mut previous = base.clone();
+                let mut expected = Vec::new();
+                for [width, height] in texture_mip_extents(w, h) {
+                    expected.extend_from_slice(&previous);
+                    if width != 1 || height != 1 {
+                        previous =
+                            texture_downsample_rgba8(&previous, width, height, encoding).unwrap();
+                    }
+                }
+                assert_eq!(lower.len() + 1, mip_count(w, h) as usize);
+                assert_eq!(
+                    lower.iter().map(Vec::len).sum::<usize>(),
+                    expected.len() - base.len()
+                );
+                assert_eq!(lower.concat(), &expected[base.len()..]);
+            }
+        }
+        assert!(rgba_lower_mips(&[0; 15], [2, 2], TextureEncoding::Srgb).is_err());
+    }
 }
