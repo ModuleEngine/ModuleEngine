@@ -914,13 +914,9 @@ impl GameSession {
         transition.state.time = self.state.time;
         transition.state.tick = self.state.tick;
         let destination = transition.state.scene.clone();
-        // Stop hooks can fail after mutating their context. Keep the visible
-        // scene/events until replacement succeeds; external shutdown effects
-        // still follow the executor's best-effort, exactly-once contract.
-        let mut stopped_state = self.state.clone();
-        let mut stopped_events = self.events.clone();
-        self.executor
-            .stop(&mut stopped_state, &mut stopped_events)?;
+        let stopped_events = self
+            .executor
+            .stop_for_replacement(&self.state, &self.events)?;
         self.state = transition.state;
         self.published_state.take();
         self.provider = transition.provider;
@@ -954,10 +950,8 @@ impl GameSession {
         if !data.is_empty() {
             replacement.seed_module_data(data)?;
         }
-        let mut stopped_state = self.state.clone();
-        let mut stopped_events = self.events.clone();
         self.executor
-            .stop(&mut stopped_state, &mut stopped_events)?;
+            .stop_for_replacement(&self.state, &self.events)?;
         *self = replacement;
         Ok(())
     }
@@ -2861,6 +2855,37 @@ mod tests {
         session.step(1. / 60., &GameInput::default()).unwrap();
         assert_eq!(session.state().tick, 2);
         assert_eq!(control.started.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn failed_scene_stop_keeps_a_prepared_system_replacement() {
+        let current = FixtureControl::default();
+        let next = FixtureControl::default();
+        let mut session =
+            GameSession::new_with_registry(project(), WorldKind::Ecs, registry(current.clone()))
+                .unwrap();
+        session.step(1. / 60., &GameInput::default()).unwrap();
+        session
+            .replace_system("step", &registry(next.clone()), Some(json!(41)), false)
+            .unwrap();
+        current.reject_stop.store(true, Ordering::SeqCst);
+        assert!(
+            session
+                .transition("destination")
+                .unwrap_err()
+                .contains("stop rejected")
+        );
+        assert_eq!(session.system_states()["step"], json!(41));
+        assert_eq!(session.executor.resources()["counter"].value, json!(1));
+        assert_eq!(current.stopped.load(Ordering::SeqCst), 1);
+        assert_eq!(next.started.load(Ordering::SeqCst), 0);
+        session.step(1. / 60., &GameInput::default()).unwrap();
+        assert_eq!(session.system_states()["step"], json!(42));
+        assert_eq!(session.executor.resources()["counter"].value, json!(2));
+        assert_eq!(current.stopped.load(Ordering::SeqCst), 1);
+        assert_eq!(next.started.load(Ordering::SeqCst), 1);
+        drop(session);
+        assert_eq!(next.stopped.load(Ordering::SeqCst), 1);
     }
 
     #[test]

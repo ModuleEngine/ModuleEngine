@@ -1259,6 +1259,12 @@ struct StateValidation {
     clock_independent: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StopKind {
+    Shutdown,
+    Replacement,
+}
+
 /// Executor of arbitrary registered systems; it does not inspect module IDs.
 pub struct SystemExecutor {
     systems: Vec<LiveSystem>,
@@ -1702,26 +1708,68 @@ impl SystemExecutor {
         game: &mut GameState,
         events: &mut Vec<GameEvent>,
     ) -> Result<(), String> {
+        Self::stop_systems(
+            &mut self.systems,
+            game,
+            &mut self.resources,
+            events,
+            StopKind::Shutdown,
+        )
+    }
+
+    /// A scene switch or Restart can fail after a stop hook has run. Isolate
+    /// portable edits across the entire reverse walk, including successful hooks
+    /// before a rejection. Only a published transition takes the resulting events.
+    pub(crate) fn stop_for_replacement(
+        &mut self,
+        game: &GameState,
+        events: &[GameEvent],
+    ) -> Result<Vec<GameEvent>, String> {
+        let mut stopped_events = events.to_vec();
+        if self.systems.iter().any(|system| system.initialized) {
+            Self::stop_systems(
+                &mut self.systems,
+                &mut game.clone(),
+                &mut self.resources.clone(),
+                &mut stopped_events,
+                StopKind::Replacement,
+            )?;
+        }
+        Ok(stopped_events)
+    }
+
+    fn stop_systems(
+        systems: &mut [LiveSystem],
+        game: &mut GameState,
+        resources: &mut ResourceStore,
+        events: &mut Vec<GameEvent>,
+        kind: StopKind,
+    ) -> Result<(), String> {
         let input = GameInput::default();
         let mut errors = vec![];
-        for system in self.systems.iter_mut().rev() {
-            // Prepared candidates never received initialize and own no active
-            // lifecycle. Shutdown cancels them without invoking stop.
-            system.pending = None;
+        for system in systems.iter_mut().rev() {
+            if kind == StopKind::Shutdown {
+                // A pending replacement has never been initialized. A rejected
+                // scene change must leave it available for the next tick.
+                system.pending = None;
+            }
             if system.initialized {
-                // Mark first so a later best-effort shutdown cannot invoke a
-                // failing stop hook twice; other instances still receive stop.
+                // A stop can have irreversible private effects. Never call it
+                // twice without a fresh initialization, even after a failure.
                 system.initialized = false;
-                let mut ctx = SystemContext::new(
-                    game,
-                    &mut self.resources,
-                    events,
-                    0.,
-                    &input,
-                    &system.node.bindings,
-                );
+                let mut retired;
+                let state = match kind {
+                    StopKind::Shutdown => &mut system.state,
+                    StopKind::Replacement => {
+                        system.preserve_on_initialize = true;
+                        retired = system.state.clone();
+                        &mut retired
+                    }
+                };
+                let mut ctx =
+                    SystemContext::new(game, resources, events, 0., &input, &system.node.bindings);
                 ctx.jobs = Some(&system.jobs);
-                if let Err(error) = system.implementation.stop(&mut ctx, &mut system.state) {
+                if let Err(error) = system.implementation.stop(&mut ctx, state) {
                     errors.push(format!("System '{}': {error}", system.node.id));
                 }
             }

@@ -80,6 +80,8 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 
 ## Implemented
 
+- **Scene changes and Restart.** If a [stop hook fails](scenes.md), edits from teardown cannot replace the last accepted system state or resources. A tick committed before the refusal stays committed.
+
 - **Project files.** Concurrent edits to the same generation cannot both replace the same [authored sources](scene-files.md) through ProjectTools. A late target check failure triggers rollback of earlier writes. Recovery after a process crash across several files remains unconfirmed.
 - **Inspector.** A rejected [scene component edit](component-schemas.md) retains the draft and leaves the document and history unchanged.
 - **Scene editing.** Redrawing Inspector with the same selection avoids copying other scenes. [Cancelling a transform](scene-files.md) restores the authored pose even when preview preparation fails.
