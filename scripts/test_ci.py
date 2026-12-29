@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import ci_feature_subsets as subsets
+import ci_editor_loader
 import ci_plan
 import ci_linux_dxc
 import ci_workspace_tests
@@ -127,7 +128,7 @@ class PolicyTests(unittest.TestCase):
                 patches.enter_context(patch.object(ci_plan, "plan", return_value={"route": route}))
                 run = patches.enter_context(patch.object(ci_plan.subprocess, "run"))
                 patches.enter_context(patch.object(ci_plan.sys, "argv", ["ci_plan.py"]))
-                patches.enter_context(patch.dict(os.environ, {}, clear=True))
+                patches.enter_context(patch.object(os, "environ", {}))
                 patches.enter_context(patch("builtins.print"))
                 ci_plan.main()
                 if route == "policy":
@@ -387,6 +388,64 @@ class PackagePinRouteTests(unittest.TestCase):
                 self.assertEqual(self.route(paths, edit, **options), "full")
         self.assertEqual(self.route((self.doc,), no_op, executable=ci_plan.PACKAGE_MANIFEST), "full")
         self.assertEqual(self.route(("scripts/other.py",), no_op, extra_pins=("scripts/other.py",)), "full")
+
+
+class EditorLoaderTests(unittest.TestCase):
+    def setUp(self):
+        self.base = {
+            "GITHUB_WORKSPACE": "/repo", "CARGO_TARGET_DIR": "/work/target",
+            "MODULE_ENGINE_DXC": "/repo/.tools/ci-dxc/bin/dxc",
+            "LD_LIBRARY_PATH": "/repo/.tools/ci-dxc/lib", "GITHUB_ACTIONS": "true", "RUNNER_ARCH": "X64",
+        }
+
+    def test_uses_only_the_original_pinned_ci_loader_and_selected_toolchain(self):
+        with patch.object(ci_editor_loader, "SCRIPT", "/repo/scripts/ci_editor_loader.py"), \
+                patch.object(ci_editor_loader, "ROOT", "/repo"), \
+                patch.object(ci_editor_loader.sys, "platform", "linux"), \
+                patch.object(ci_editor_loader.sys, "executable", "/usr/bin/python"), \
+                patch.object(ci_editor_loader.subprocess, "check_output", return_value="/rust\n/native\n") as query:
+            for override in ({"GITHUB_ACTIONS": "false"}, {"LD_LIBRARY_PATH": "/extra"},
+                             {"MODULE_ENGINE_DXC": "/other"}, {"RUNNER_ARCH": "ARM64"},
+                             {ci_editor_loader.RUNNER: "another-runner"}, {"CARGO_TARGET_DIR": "relative"}):
+                env = {**self.base, **override}
+                self.assertIs(ci_editor_loader.nextest_env(env), env)
+            query.assert_not_called()
+            with patch.object(ci_editor_loader.sys, "platform", "win32"):
+                self.assertIs(ci_editor_loader.nextest_env(self.base), self.base)
+            launch = ci_editor_loader.nextest_env(self.base)
+            self.assertNotIn(ci_editor_loader.RUNNER, self.base)
+            self.assertEqual(launch[ci_editor_loader.RUNNER].split(),
+                             ["/usr/bin/python", "-I", "-S", "/repo/scripts/ci_editor_loader.py",
+                              "/rust/lib", "/native"])
+            query.assert_called_once()
+            query.return_value = "/rust with spaces\n/native\n"
+            self.assertIs(ci_editor_loader.nextest_env(self.base), self.base)
+
+    def test_preserves_foreign_paths_lists_and_other_binaries(self):
+        dxc = self.base["LD_LIBRARY_PATH"]
+        paths = "/work/target/debug:/work/target/debug/deps:/rust/lib:/native:" + dxc
+        ready = {**self.base, "LD_LIBRARY_PATH": paths, ci_editor_loader.RUNNER: "outer",
+                 "NEXTEST_BINARY_ID": ci_editor_loader.EDITOR, "NEXTEST_TEST_NAME": "actual"}
+        for override in ({"NEXTEST_BINARY_ID": "module-engine-script"}, {"NEXTEST_TEST_NAME": ""},
+                         {"LD_LIBRARY_PATH": paths + ":/foreign"}, {"LD_LIBRARY_PATH": paths + ":"},
+                         {"LD_LIBRARY_PATH": paths + ":" + dxc}, {"LD_LIBRARY_PATH": "/native"}):
+            env = {**ready, **override}
+            expected = env.copy()
+            del expected[ci_editor_loader.RUNNER]
+            ci_editor_loader.restore(env, "/rust/lib", "/native")
+            self.assertEqual(env, expected)
+        self.assertEqual(ci_editor_loader.restore(ready, "/rust/lib", "/native"), "dxc")
+        self.assertEqual(ready["LD_LIBRARY_PATH"], dxc)
+        self.assertNotIn(ci_editor_loader.RUNNER, ready)
+
+    def test_runner_executes_the_original_binary_with_exact_arguments(self):
+        command = ["/bin/test binary", "--exact", "a test", "--nocapture"]
+        with patch.object(ci_editor_loader.sys, "argv", ["runner", "/lib", "/native", *command]), \
+                patch.object(os, "environ", {ci_editor_loader.RUNNER: "outer"}), \
+                patch.object(os, "execv") as execute:
+            ci_editor_loader.main()
+            self.assertNotIn(ci_editor_loader.RUNNER, os.environ)
+            execute.assert_called_once_with(command[0], command)
 
 
 class WorkspaceReportingTests(unittest.TestCase):

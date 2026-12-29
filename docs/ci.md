@@ -78,6 +78,17 @@ native renderer without compiling gameplay code. The Rust test gives each of
 the three compiler requests its own deadline. The preceding exact Vulkan check
 runs with Mesa and no DXC and requires one test and its explicit DXC skip reason.
 
+In the hosted x64 Linux workspace, [Nextest](https://nexte.st/docs/configuration/env-vars/)
+adds library search paths to the DXC directory set by the job. Custom treats the
+extra paths as an unsupported build environment and compiles in a fresh target.
+A [target runner](https://nexte.st/docs/features/target-runners/) restores the original
+DXC-only path for Editor test executions when all additions match the selected
+Rust library paths or Cargo's debug and deps directories. Unknown paths stay
+intact. The job reports counts from JUnit. The runner preserves the binary,
+arguments and exit status. It leaves discovery, other test environments, the
+separate no-DXC check and doc-tests unchanged. All SDK freshness checks and
+the separate export compilation still apply.
+
 The minimal Player is built and tested in separate Cargo invocations with
 `-p module-engine-player --no-default-features`. Its normal and build dependency
 graph must exclude game packages and Vulkan. The Player's test-only Two Arenas

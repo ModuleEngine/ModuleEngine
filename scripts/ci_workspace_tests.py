@@ -9,6 +9,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+import ci_editor_loader
 from ci_feature_subsets import EDITOR_MINIMAL, EDITOR_WITHOUT_PHYSICS, PLAYER_MINIMAL, check_case
 from python_runtime import require_python
 from verify import VerificationError, test_skips
@@ -112,6 +113,7 @@ def nextest_skips(captured, name):
 
 def nextest_results(xml, counts, executed):
     cases = 0
+    loaders = {"dxc": 0, "unchanged": 0}
     for suite in ET.parse(xml).getroot().findall("testsuite"):
         # Nextest binary IDs are package or package::kind/target.
         package = suite.attrib["name"].split("::", 1)[0]
@@ -122,6 +124,11 @@ def nextest_results(xml, counts, executed):
             cases += 1
             name = case.attrib["name"]
             captured = "\n".join(case.findtext(tag) or "" for tag in ("system-out", "system-err"))
+            for line in captured.splitlines():
+                if line.startswith(ci_editor_loader.MARKER):
+                    action = line.removeprefix(ci_editor_loader.MARKER)
+                    if action in loaders:
+                        loaders[action] += 1
             if "Vulkan validation ERROR:" in captured:
                 raise VerificationError("Workspace tests reported Vulkan validation errors")
             if case.find("skipped") is not None:
@@ -135,6 +142,8 @@ def nextest_results(xml, counts, executed):
                 executed.add((package, name))
     if not cases:
         raise VerificationError("No nextest cases in JUnit report")
+    if any(loaders.values()):
+        print(f"Editor loader in CI: {loaders['dxc']} DXC only, {loaders['unchanged']} unchanged")
 
 
 def workspace(output, nextest=False):
@@ -162,7 +171,10 @@ def workspace(output, nextest=False):
                    "--config", "profile.test.debug=0", "--config", linker]
         junit = Path(env["CARGO_TARGET_DIR"]) / "nextest/ci/workspace.xml"
         junit.unlink(missing_ok=True)
-        nextest_code = subprocess.run(["cargo", "nextest", "run", "--profile", "ci", *options], env=env).returncode
+        runner_env = ci_editor_loader.nextest_env(env)
+        nextest_code = subprocess.run(
+            ["cargo", "nextest", "run", "--profile", "ci", *options], env=runner_env
+        ).returncode
         if not junit.is_file():
             raise VerificationError(f"Nextest produced no JUnit report (exit {nextest_code})")
         shutil.copyfile(junit, output / "workspace.xml")
