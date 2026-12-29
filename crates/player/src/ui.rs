@@ -1591,6 +1591,46 @@ fn project_evidence(
 mod project_evidence_tests {
     use super::*;
 
+    // Keep the comparison independent of JSON object order and the sign of floating
+    // zero, as in GameProject equality. Do not conflate integral and floating values.
+    fn benchmark_game_hash(game: &module_engine_core::GameProject) -> Result<String, String> {
+        use serde_json::Value;
+        fn normalize_zero(value: &mut Value) {
+            match value {
+                Value::Array(values) => values.iter_mut().for_each(normalize_zero),
+                Value::Object(fields) => fields.values_mut().for_each(normalize_zero),
+                Value::Number(n) if n.is_f64() && n.as_f64() == Some(0.0) => {
+                    *value = Value::from(0.0)
+                }
+                _ => {}
+            }
+        }
+        let mut value = serde_json::to_value(game).map_err(|error| error.to_string())?;
+        value.sort_all_objects();
+        normalize_zero(&mut value);
+        benchmark_hash(&value)
+    }
+
+    fn benchmark_hash(value: &impl serde::Serialize) -> Result<String, String> {
+        let bytes = serde_json::to_vec(value).map_err(|error| error.to_string())?;
+        Ok(module_engine_project::hash_bytes(&bytes))
+    }
+
+    #[test]
+    fn stock_game_fingerprints_are_distinct_with_a_shared_controller() {
+        let identities = [benchmark_reference::PLANAR, benchmark_reference::RAPIER].map(|text| {
+            let doc: module_engine_core::GraphDocument = serde_json::from_str(text).unwrap();
+            let game = benchmark_game_hash(doc.game.as_ref().unwrap()).unwrap();
+            let custom = benchmark_hash(&doc.custom_sources).unwrap();
+            let source = module_engine_project::hash_bytes(text.as_bytes());
+            println!("Authored hashes: {game} {custom} {source}");
+            (game, custom, source)
+        });
+        assert_ne!(identities[0].0, identities[1].0);
+        assert_eq!(identities[0].1, identities[1].1);
+        assert_ne!(identities[0].2, identities[1].2);
+    }
+
     #[test]
     fn pinned_reference_matches_current_stock_template() {
         let reference: module_engine_core::GraphDocument =
