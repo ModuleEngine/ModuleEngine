@@ -20,6 +20,9 @@ The [product roadmap](product-roadmap.md#map) owns current priorities, status an
 
 The Release Player provides an uncapped preset benchmark with Immediate window presentation and real-time fixed-step simulation. See the [Player command and measurement boundaries](../crates/player/README.md).
 
+[Crate Garden](g1-game.md) validates saved moves without copying the entire
+Undo journal. Restoring a session still checks each state and transition.
+
 An application can [save gameplay without rendering](player.md#headless-saves)
 to an explicit separate profile. The G1 storage diagnostic uses this path.
 Ordinary headless verification still opens no slot. Audio, preference storage

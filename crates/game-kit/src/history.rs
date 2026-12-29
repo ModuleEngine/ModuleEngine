@@ -24,6 +24,12 @@ impl<T> UndoJournal<T> {
     pub fn undo_len(&self) -> usize {
         self.past.len()
     }
+    /// Borrow the states that successive Undo operations would restore,
+    /// newest first. Excludes the current state and leaves the journal intact.
+    pub fn undo_states(&self) -> impl ExactSizeIterator<Item = &T> {
+        self.past.iter().rev()
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.past.is_empty()
     }
@@ -60,6 +66,25 @@ impl<T> UndoJournal<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn borrowed_history_matches_undo_order_without_cloning_or_moving_the_cursor() {
+        #[derive(PartialEq)]
+        struct Turn(u32);
+
+        let mut turns = UndoJournal::new(Turn(0));
+        assert_eq!(turns.undo_states().len(), 0);
+        for value in 1..=3 {
+            assert!(turns.commit(Turn(value)));
+        }
+        assert!(turns.undo_states().map(|v| v.0).eq([2, 1, 0]));
+        assert_eq!(turns.current().0, 3);
+        assert_eq!(turns.undo().unwrap().0, 2);
+        assert!(turns.commit(Turn(4)));
+        assert!(turns.undo_states().map(|v| v.0).eq([2, 1, 0]));
+        turns.reset(Turn(5));
+        assert_eq!(turns.undo_states().len(), 0);
+    }
 
     #[test]
     fn accepted_turns_round_trip_and_undo_without_recording_blocked_moves() {

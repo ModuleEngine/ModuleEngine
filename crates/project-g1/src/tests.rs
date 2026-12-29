@@ -426,6 +426,7 @@ fn refused_restart_keeps_live_victory_on_idle_and_next_save() {
         tick(&mut session, &direction_input(Direction::North));
         let accepted = profile(session.state()).unwrap();
         assert_eq!(accepted.campaign.best("level01"), Some(1));
+        let held = session.shared_state();
         let error = session.restart().unwrap_err();
         assert_eq!(error.matches("restart rejected by peer").count(), 2);
         assert!(error.find("'last'").unwrap() < error.find("'first'").unwrap());
@@ -443,10 +444,36 @@ fn refused_restart_keeps_live_victory_on_idle_and_next_save() {
             saved.payload["data"],
             session.state().module_data[PROFILE_KEY]
         );
+        let updated = profile(session.state()).unwrap();
+        assert_eq!(updated.campaign.best("level01"), Some(1));
+        assert_eq!(updated.settings.music_volume, 0.25);
+        assert_eq!(updated.settings.sfx_volume, 0.6);
+
+        // Restore the actual outgoing payload in another session, with the
+        // original accepted snapshot still reachable in the first one.
+        let mut resumed = session_from(&project(), kind);
+        resumed
+            .seed_module_data([(SAVED_KEY.into(), saved.payload["data"].clone())].into())
+            .unwrap();
+        initialize(&mut resumed);
+        assert_eq!(profile(resumed.state()).unwrap(), updated);
+        action(&mut resumed, "g1.continue");
+        assert_eq!(view(resumed.state()).unwrap().phase, Phase::Victory);
+        action(&mut resumed, "g1.undo");
+        let after_undo = profile(resumed.state()).unwrap();
+        assert_eq!(after_undo.campaign.best("level01"), Some(1));
         assert_eq!(
-            profile(session.state()).unwrap().campaign.best("level01"),
-            Some(1)
+            after_undo
+                .campaign
+                .attempt()
+                .unwrap()
+                .history
+                .current()
+                .moves,
+            0
         );
+        assert_eq!(profile(&held).unwrap(), accepted);
+        assert_eq!(profile(session.state()).unwrap(), updated);
     }
 }
 
@@ -528,8 +555,21 @@ fn unlimited_journal_accepts_more_than_legacy_turn_limit_and_restores_every_move
             .unwrap();
         assert!(journal.commit(next));
     }
-    let mut journal: UndoJournal<Position> =
-        serde_json::from_value(serde_json::to_value(journal).unwrap()).unwrap();
+    let mut baseline = session_from(&source, WorldKind::Ecs);
+    initialize(&mut baseline);
+    let mut saved = profile(baseline.state()).unwrap();
+    saved.campaign.set_attempt(Attempt {
+        level_revision: level.revision.clone(),
+        history: journal,
+    });
+    let mut restored = session_from(&source, WorldKind::Ecs);
+    restored
+        .seed_module_data([(SAVED_KEY.into(), serde_json::to_value(&saved).unwrap())].into())
+        .unwrap();
+    initialize(&mut restored);
+    let mut loaded = profile(restored.state()).unwrap();
+    assert_eq!(loaded, saved);
+    let journal = &mut loaded.campaign.attempt_mut().unwrap().history;
     assert_eq!(journal.current().moves, 2048);
     for moves in (0..2048).rev() {
         assert_eq!(journal.undo().unwrap().moves, moves);
@@ -656,20 +696,29 @@ fn legal_positions_with_illegal_undo_edges_are_not_accepted_as_resume_data() {
     initialize(&mut source);
     action(&mut source, "g1.play");
     tick(&mut source, &direction_input(Direction::East));
-    let mut payload = serde_json::to_value(profile(source.state()).unwrap()).unwrap();
-    payload["campaign"]["attempt"]["history"]["current"]["pawn"] = json!({"x":5,"y":3});
-    let mut loaded = session(WorldKind::Ecs);
-    loaded
-        .seed_module_data([(SAVED_KEY.into(), payload)].into_iter().collect())
-        .unwrap();
-    initialize(&mut loaded);
-    assert!(
-        view(loaded.state())
-            .unwrap()
-            .warning
-            .unwrap()
-            .contains("disconnected")
-    );
+    let mut jump = serde_json::to_value(profile(source.state()).unwrap()).unwrap();
+    jump["campaign"]["attempt"]["history"]["current"]["pawn"] = json!({"x":5,"y":3});
+    walk(&mut source, "WEW");
+    let mut wrong_count = serde_json::to_value(profile(source.state()).unwrap()).unwrap();
+    // Legal pawn and crate positions, valid last move and total, but a
+    // disconnected edge inside the history. Checking only the head misses it.
+    wrong_count["campaign"]["attempt"]["history"]["past"][1]["moves"] = json!(7);
+    for payload in [jump, wrong_count] {
+        let mut loaded = session(WorldKind::Ecs);
+        loaded
+            .seed_module_data([(SAVED_KEY.into(), payload.clone())].into())
+            .unwrap();
+        initialize(&mut loaded);
+        assert!(
+            view(loaded.state())
+                .unwrap()
+                .warning
+                .unwrap()
+                .contains("disconnected")
+        );
+        assert_eq!(loaded.state().module_data[SAVED_KEY], payload);
+        assert!(!loaded.events().iter().any(|event| event.name == "g1.save"));
+    }
 }
 
 #[test]

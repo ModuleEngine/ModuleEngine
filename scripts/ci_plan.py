@@ -256,7 +256,7 @@ def affected_profile(base, registry, by_id):
     # tests live in another crate or require an opt-in feature.
     physics = ("physics-provider-cpu", "physics-rollback-cpu")
     storage = ("save-publication-cpu", "save-owner-cpu")
-    garden = ("g1-restart-cpu", "g1-resume-cpu")
+    garden = ("g1-restart-cpu", "g1-resume-cpu", "g1-journal-cpu", "g1-invalid-edge-cpu")
     host = ("host-worker-cpu", "host-session-cpu")
     specific = {
         "crates/host-services/": storage,
