@@ -282,7 +282,7 @@ fn probe_document(delay_ms: u64) -> GraphDocument {
         }
     }
     document.asset_manifest = Value::Null;
-    let source = r#"// module-engine-state: {"schema":"worker.probe.v1","initial":{"ticks":0,"slow_ticks":0,"interacts":0,"aims":[]}}
+    let source = r#"// module-engine-state: {"schema":"worker.probe.v1","initial":{"ticks":0,"slow_ticks":0,"burst_finished":false,"interacts":0,"aims":[]}}
 fn update(ctx: &mut ScriptContext) {
     let attempts = match std::fs::read_to_string("worker-started.txt") {
         Ok(previous) => previous.parse::<u64>().unwrap() + 1,
@@ -294,6 +294,9 @@ fn update(ctx: &mut ScriptContext) {
     std::fs::write("worker-started.txt", attempts.to_string()).unwrap();
     if slow {
         std::thread::sleep(std::time::Duration::from_millis(DELAY));
+        if attempts == 1 {
+            ctx.state["burst_finished"] = serde_json::json!(std::path::Path::new("worker-burst-finished").is_file());
+        }
         ctx.state["slow_ticks"] = serde_json::json!(ctx.state["slow_ticks"].as_u64().unwrap() + 1);
     }
     ctx.state["ticks"] = serde_json::json!(ctx.state["ticks"].as_u64().unwrap() + 1);
@@ -334,7 +337,7 @@ fn configure(worker: &GameWorker, timings: &mut ClientTimings) -> Result<(), Str
 fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, String> {
     let folder = case_folder(output, "slow-custom")?;
     let marker = folder.join("worker-started.txt");
-    slow_through(&folder, u64::MAX)?;
+    slow_through(&folder, 1)?;
     let document = probe_document(SLOW_CUSTOM_MS);
     let initial_host = host(document.clone(), &folder, backend, compile)?;
     let stale_custom = initial_host.slots["game-controller"]
@@ -356,6 +359,10 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
     )?;
     let initial_epoch = initial.epoch;
     let actor_id = initial.actor_id;
+    let mut newest_document = document.clone();
+    newest_document.name = "Newest actor document".into();
+    let mut late_document = document.clone();
+    late_document.name = "Late stale actor document".into();
     command(&worker, WorkerCommand::SetPlaying(true), &mut timings)?;
     wait_counter(&marker, 0)?;
     // The real script announces the selected call immediately before its 80 ms sleep.
@@ -385,10 +392,6 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
         busy_client_burst_ms < SLOW_CUSTOM_MS as f64 * 0.75,
         format!("UI bridge waited for slow Custom: {busy_client_burst_ms:.3} ms"),
     )?;
-    let mut newest_document = document.clone();
-    newest_document.name = "Newest actor document".into();
-    let mut late_document = document.clone();
-    late_document.name = "Late stale actor document".into();
     command(
         &worker,
         WorkerCommand::UpdateDocument {
@@ -406,6 +409,31 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
             request: 801,
         },
         &mut timings,
+    )?;
+    // Freeze at the boundary of the busy call. The script samples the marker
+    // before returning, so a fast burst after a missed call cannot pass.
+    command(&worker, WorkerCommand::SetPlaying(false), &mut timings)?;
+    fs::write(folder.join("worker-burst-finished"), b"done").map_err(|e| e.to_string())?;
+    let busy = wait_snapshot_policy(
+        &mut worker,
+        &mut timings,
+        "first slow step and client burst",
+        Some(initial_epoch),
+        |snapshot| !snapshot.playing && snapshot.state.tick > 0,
+    )?;
+    let first = script_state(&busy)?;
+    ensure(
+        busy.epoch == initial_epoch
+            && busy.state.tick == 1
+            && busy.fault.is_none()
+            && busy.input_ack == initial.input_ack
+            && busy.cancelled_input_ack == initial.cancelled_input_ack
+            && first["burst_finished"].as_bool() == Some(true)
+            && first["ticks"] == 1
+            && first["slow_ticks"] == 1
+            && first["interacts"] == 0
+            && busy.last_step_ms >= SLOW_CUSTOM_MS as f64 * 0.75,
+        "Expected one overlapping slow step with all three inputs still queued",
     )?;
     let newest = wait_reply(&mut worker, &mut timings, 802)?;
     ensure(
@@ -431,10 +459,12 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
         "Obsolete document token did not receive an explicit rejection",
     )?;
     let last_edge = *edges.last().unwrap();
-    let accepted = wait_snapshot(
+    command(&worker, WorkerCommand::SetPlaying(true), &mut timings)?;
+    let accepted = wait_snapshot_policy(
         &mut worker,
         &mut timings,
         &format!("ordered input edges committed (expected_ack={last_edge}, sequences={edges:?})"),
+        Some(initial_epoch),
         |snapshot| snapshot.input_ack >= last_edge,
     )?;
     ensure(
@@ -451,10 +481,11 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
         format!("Edge aim/order changed: {state}"),
     )?;
     ensure(
-        accepted.last_step_ms >= SLOW_CUSTOM_MS as f64 * 0.75
-            && state["slow_ticks"] == state["ticks"]
-            && state["slow_ticks"].as_u64().is_some_and(|n| n > 0),
-        "Slow Custom did not contribute to the measured worker step",
+        accepted.epoch == initial_epoch
+            && accepted.input_ack == last_edge
+            && accepted.cancelled_input_ack == initial.cancelled_input_ack
+            && state["slow_ticks"] == 1,
+        "Initial input ran with extra delay, cancellation or a different epoch",
     )?;
     command(&worker, WorkerCommand::SetPlaying(false), &mut timings)?;
     let paused = wait_snapshot(
@@ -706,7 +737,8 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
         thread::sleep(Duration::from_millis(1));
     }
     Ok(
-        json!({"passed":true,"slow_custom_ms":SLOW_CUSTOM_MS,"actual_worker_step_ms":accepted.last_step_ms,
+        json!({"passed":true,"slow_custom_ms":SLOW_CUSTOM_MS,"actual_worker_step_ms":busy.last_step_ms,
+        "busy_tick":busy.state.tick,"burst_before_return":first["burst_finished"],"initial_ack":accepted.input_ack,
         "initial_slow_ticks":state["slow_ticks"],"retry_slow_ticks":script_state(&retried)?["slow_ticks"],
         "after_restart_slow_ticks":script_state(&after_input_restart)?["slow_ticks"],
         "busy_client_burst_ms":busy_client_burst_ms,"busy_drop_ms":busy_drop_ms,"shutdown_dispatch_ms":shutdown_dispatch_ms,
