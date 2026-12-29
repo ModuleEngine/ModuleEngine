@@ -1140,11 +1140,11 @@ impl GameHost {
             .map_err(|_| "Player settings poisoned")?
             .controls(&self.document, self.session.state().time, raw)
     }
-    fn consume_services(&mut self, events: &[GameEvent]) {
-        if let Err(error) = self.services.consume(events) {
+    fn consume_session_events(&mut self) {
+        if let Err(error) = self.services.consume(self.session.events()) {
             self.record_service_error("step", error);
         }
-        if let Err(error) = self.preference_services.consume(events) {
+        if let Err(error) = self.preference_services.consume(self.session.events()) {
             self.record_service_error("player preferences", error);
         }
         if let Ok(mut settings) = self.player_settings.lock() {
@@ -1152,7 +1152,8 @@ impl GameHost {
                 self.preference_services
                     .slot_diagnostics(PREFERENCES_STORAGE_SLOT)
                     .as_ref(),
-                events
+                self.session
+                    .events()
                     .iter()
                     .any(|event| event.name == PLAYER_SETTINGS_WRITE_EVENT),
             );
@@ -1862,8 +1863,7 @@ impl GameHost {
                 // rejects. Those accepted events still own their effects. A
                 // no-commit error must not replay events retained by an earlier
                 // call (for example when dt validation failed before clearing).
-                let events = self.session.events().to_vec();
-                self.consume_services(&events);
+                self.consume_session_events();
             }
             return result;
         }
@@ -1895,8 +1895,7 @@ impl GameHost {
             self.presentation_revision = next_presentation_revision();
         }
         self.last_step_ms = started.elapsed().as_secs_f64() * 1000.;
-        let events = self.session.events().to_vec();
-        self.consume_services(&events);
+        self.consume_session_events();
         Ok(ticks)
     }
     /// Restart the whole hosted game, including state held outside GameSession.

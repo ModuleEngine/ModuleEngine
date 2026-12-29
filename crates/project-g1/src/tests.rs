@@ -1158,9 +1158,48 @@ fn diagnostic_loaded_history() {
             assert_eq!(event.payload["data"], raw);
         }
         assert_eq!(first.module_data[PROFILE_KEY], raw);
+        // Keep the original series intact. After an Undo the next call can
+        // also retire a large save event. Isolate that boundary from a fresh
+        // blocked direction without running another simulation tick.
+        let mut clear_after_save = vec![];
+        let mut blocked_after_clear = vec![];
+        let mut clear_after_cue = vec![];
+        let clear = |game: &mut GameSession| {
+            let tick = game.state().tick;
+            let started = Instant::now();
+            let result = game.step(0., &GameInput::default()).unwrap();
+            let ms = started.elapsed().as_secs_f64() * 1000.;
+            assert_eq!(result, 0);
+            assert_eq!(game.state().tick, tick);
+            assert!(game.events().is_empty());
+            ms
+        };
+        for n in 0..4 {
+            if n != 0 {
+                tick(&mut game, &direction_input(Direction::East));
+                action(&mut game, "g1.undo");
+            }
+            assert!(
+                game.events()
+                    .iter()
+                    .any(|e| e.name == "g1.save" && e.payload["data"] == raw)
+            );
+            clear_after_save.push(clear(&mut game));
+            let state = game.shared_state();
+            blocked_after_clear.push(play(&mut game, direction_input(Direction::South)));
+            assert_eq!(
+                game.events(),
+                &[GameEvent::new("g1.audio", json!({"cue":"blocked"}))]
+            );
+            assert!(std::ptr::eq(
+                &state.module_data[PROFILE_KEY],
+                &game.state().module_data[PROFILE_KEY]
+            ));
+            clear_after_cue.push(clear(&mut game));
+        }
         println!(
             "G1_HISTORY {}",
-            json!({"length":length,"bytes":serde_json::to_vec(&saved).unwrap().len(),"reused":reused,"restore":restore,"idle":idle,"blocked":blocked,"move":movement,"undo":undo})
+            json!({"length":length,"bytes":serde_json::to_vec(&saved).unwrap().len(),"reused":reused,"restore":restore,"idle":idle,"blocked":blocked,"move":movement,"undo":undo,"release_after_save":clear_after_save,"release_after_cue":clear_after_cue,"blocked_after_clear":blocked_after_clear})
         );
     }
 }
