@@ -20,3 +20,7 @@ glam.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 egui = { workspace = true, optional = true }
+
+[[example]]
+name = "first_seed_fixture"
+required-features = ["verification"]

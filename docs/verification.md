@@ -26,6 +26,10 @@ Use `external-inspector-contracts` to pass a component sheet through the Editor 
 
 `player-controls-contracts` exercises the ordinary Player with G1, Puzzle and ARPG callbacks installed together. It includes refusal of callbacks for a missing or already registered owner. This check runs without a native window.
 
+For the edited G1 delivery, run `g1-edited-package` with author `async-saves`. It creates a fresh Full project, paints one wall at (1, 1) in First Seed through the grid editing API, saves, reloads and exports. The check verifies the wall in the sealed game, compares both save modes and plays the ten catalog solutions through headless Player. It reopens the second level after one move and the completed campaign. The unedited `async-save-package` remains the timing fixture. Run the clean Windows check separately for actual controls, display and sound.
+
+The Full pin check requires every tracked Rust source and Cargo manifest under `crates/` in the editable `files` inventory. Before editing First Seed, the delivery check also exercises the minimal native source copy. Omitting the declared G1 example from that copy or its manifest fails the check.
+
 Use `inspector-edit-contracts` for component drafts, linked templates and the cost of updating the same selection while an inactive scene grows. Use `authoring-gesture-cost` for raw pointer input in the graph, scene drags, Undo and cancellation with a missing preview dependency. Both routes run in Release without a desktop window. Timings cover CPU work through the indicated operation and exclude display latency.
 
 <a id="запуск-и-окружение"></a>

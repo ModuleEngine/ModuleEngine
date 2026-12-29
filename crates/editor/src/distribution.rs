@@ -1323,6 +1323,7 @@ mod delivery_tests {
             "crates/runtime-script/src/worker_stdio.rs",
             "crates/editor/src/team_custom_consent.rs",
             "crates/editor/tests/verification_cli.rs",
+            "crates/project-g1/examples/first_seed_fixture.rs",
         ] {
             assert_eq!(m.files[required], hash_file(&root.join(required)).unwrap());
             let mut omitted = m.clone();

@@ -453,15 +453,15 @@ impl Rules {
             board: current.view(position),
             warning: ui.warning.clone(),
         };
-        game.module_data.insert(
+        game.module_data.set(
             PROFILE_KEY.into(),
             serde_json::to_value(profile).map_err(|e| e.to_string())?,
         );
-        game.module_data.insert(
+        game.module_data.set(
             UI_KEY.into(),
             serde_json::to_value(ui).map_err(|e| e.to_string())?,
         );
-        game.module_data.insert(
+        game.module_data.set(
             VIEW_KEY.into(),
             serde_json::to_value(view).map_err(|e| e.to_string())?,
         );

@@ -68,7 +68,8 @@ when safe. A background owner keeps its own bounded retry snapshot.
 
 The G1 pipe diagnostic `--persistence-check --state-root <profile>` uses this
 path and still requires a marked, isolated test profile. It refuses Custom
-sources. `--headless-check` remains a separate verification command with no
+sources. To advance after a win, send `g1.next` as the only action in the request.
+`--headless-check` remains a separate verification command with no
 gameplay saves. Neither command establishes window behavior or display timing.
 
 <a id="async-saves"></a>

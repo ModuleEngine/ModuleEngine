@@ -1156,6 +1156,13 @@ fn diagnostic_loaded_history() {
             assert_eq!(profile(game.state()).unwrap(), saved);
             let event = game.events().iter().find(|e| e.name == "g1.save").unwrap();
             assert_eq!(event.payload["data"], raw);
+            assert!(
+                std::ptr::eq(
+                    &game.state().module_data[SAVED_KEY],
+                    &first.module_data[SAVED_KEY]
+                ),
+                "Writing the active profile duplicated the unchanged bootstrap"
+            );
         }
         assert_eq!(first.module_data[PROFILE_KEY], raw);
         // Keep the original series intact. After an Undo the next call can
