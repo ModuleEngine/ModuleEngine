@@ -30,8 +30,11 @@ in the affected sequence and record these outcomes explicitly. Unchecked tempora
 effects stay open, even if selected still frames match.
 
 The CPU-only [frame evidence tool](../scripts/graphics_acceptance.py) compares raw
-RGBA8 repeats and reports every baseline-to-candidate frame delta, channel maxima,
-pixel count/fraction, bounding rectangle and largest four-connected pixel cluster.
+RGBA8 frames. In `differences`, each baseline capture is compared to the first
+candidate. For each version, `repeat_differences` compares the second and later
+captures to the first capture of that version, in file order. Each comparison
+reports channel maxima, changed pixel count and fraction, the bounding rectangle
+and the largest four-connected pixel cluster.
 It has no default numerical tolerance and does not detect semantic or temporal
 artifacts. The caller supplies recorded context, not a claim that the tool verified
 the GPU inputs. Its manifest describes **one matched frame**, with at least two

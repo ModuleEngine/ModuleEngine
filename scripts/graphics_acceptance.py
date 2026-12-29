@@ -125,6 +125,8 @@ def analyse(manifest, root):
         groups[role] = list(recorded_frames(root, manifest[role], width * height * 4, identities))
         hashes[role] = [hashlib.sha256(b).hexdigest() for b in groups[role]]
     stable = {k: all(b == v[0] for b in v) for k, v in groups.items()}
+    repeats = {role: [delta(frames[0], frame, width, height) for frame in frames[1:]]
+               for role, frames in groups.items()}
     baseline = groups["baseline"]
     metrics = [delta(b, groups["candidate"][0], width, height)
                for b in (baseline[:1] if stable["baseline"] else baseline)]
@@ -183,7 +185,8 @@ def analyse(manifest, root):
         status = "exact"
     return dict(schema_version=1, frame_id=manifest["frame_id"], status=status,
                 accepted=status in ("exact", "within_approved_scope"), comparable=comparable, repeatable=stable,
-                hashes=hashes, input_hashes=inputs, approval_scope=scope, context_sha256=context_sha, differences=metrics, declared_limits=limits,
+                hashes=hashes, input_hashes=inputs, approval_scope=scope, context_sha256=context_sha,
+                differences=metrics, repeat_differences=repeats, declared_limits=limits,
                 within_declared_limits=bounded, artifact_review=review,
                 scope="One matched frame under declared evidence; not complete graphics-route acceptance")
 

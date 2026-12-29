@@ -16386,7 +16386,7 @@
     "docs/assistant-workflow.md": "c5a51f4c2b0082f2e8e96782b609cfc5a2b7269ca155357e01f924698843c036",
     "docs/async-game-editor.md": "b2d34eee25734272401b4af49c1d67b6afc1a87ff79f9f21a1829c9e95fc3344",
     "docs/bench-temporal-localization.md": "35ae46a631309737c29ac3424fd77a253e1d5626d6391574000c43d8126b42f6",
-    "docs/bench.md": "c0605351f06f7d364d2adf4ee0318f1deec5fdcc73d7659045fa472db4a7bc69",
+    "docs/bench.md": "88a5dcd714d080dc62a94657f7c52c0ceda20a57791f2d3a9ccc075d2958af8f",
     "docs/build-verification-performance.md": "0382644cd1bd891f93a62f05bce836c13878d68c969e1ea88f0e6c5c015c2889",
     "docs/ci.md": "d1c6800dbe660aaa2f6cdf47847ceff73393a0e27c83ef5720d8af70d6838f68",
     "docs/combat-feedback.md": "2793392ba6e0e31ef6237629b8e4db9005c515292f1f523855fc6e513c65a8d5",
@@ -16725,7 +16725,7 @@
     "docs/ru/assistant-workflow.md": "b51525b9d2d28afd2ca7f8847fdbb836a86bc35c9ab3741079e72ae6bc623e90",
     "docs/ru/async-game-editor.md": "b41d0de749de8dada06c0cf51a43fe615cce5b0863b6218f0204133aed4a3aa1",
     "docs/ru/bench-temporal-localization.md": "da5f30ab0fbe5f9f1822bb9c18c928a14ff305571fe90bea1eb04bdd6e277c35",
-    "docs/ru/bench.md": "f001df5050dbed46eaa79a99f6031dcb4c10c5f0e7ce9ce2ae0c93acaa4f528a",
+    "docs/ru/bench.md": "8a6c11bf33612aaabb1f2f1e68e80e208c7b23add6b28752d067acafbf21341c",
     "docs/ru/build-verification-performance.md": "5740a67205047beb032cf378b39b1127526328fa61465eb82af239bc2404f34c",
     "docs/ru/ci.md": "fd3de7aee1687811ca6364e5ee564b3895b1e36eb7d463d8596e2f85d56fb4a8",
     "docs/ru/combat-feedback.md": "f5e9222dda210bb164c103b0c779bd0235ad891e0a14d1ebc15871ecd61d213a",
@@ -17148,7 +17148,7 @@
     "tools/dxc/lib/libdxil.so": "730b31420ea0c38f711c1eb581613bfd0797c53371a55f721838b29d10881c8c",
     "verify.ps1": "fb32a8f20ef4e49db44a36bd01561d92d854c311a4b105199f1e67ca7ddfbf7a",
     "verify.sh": "faaa02fa26034ab1f3cfb3ecb2f6a64e90c7f89d71ce87627dca4223f7b899ca",
-    "scripts/graphics_acceptance.py": "c95dae8a18f647b052f3398bdc94d8b2ea157ff8a3b28a9763ab8bc2547497e2",
-    "scripts/test_graphics_acceptance.py": "fa089b9bc8f397ad661da41d66107d7e8e101b69db163f6161514e36be54255f"
+    "scripts/graphics_acceptance.py": "d3116651b8b45d626b2a8fa18518c1987aafcc36b05c53b949bba862162ce2ac",
+    "scripts/test_graphics_acceptance.py": "127eb9389648cfc7174fb413e137940ef21f564cc1e9fc239c87d5c6ab9ba8b3"
   }
 }

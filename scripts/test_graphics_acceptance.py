@@ -102,6 +102,20 @@ class Acceptance(unittest.TestCase):
         (self.root/"d").write_bytes(bytes([1])*64)
         self.assertEqual(g.analyse(self.m, self.root)["status"], "candidate_unstable")
 
+    def test_later_candidate_repeat_is_located_even_when_first_frame_matches(self):
+        later = bytearray((self.root / "d").read_bytes())
+        later[4 * 9 + 2] += 1
+        (self.root / "d").write_bytes(later)
+        report = g.analyse(self.m, self.root)
+        self.assertEqual(report["status"], "candidate_unstable")
+        self.assertFalse(report["accepted"])
+        self.assertEqual([m["changed_pixels"] for m in report["differences"]], [0, 0])
+        self.assertEqual(report["repeat_differences"]["baseline"][0]["changed_pixels"], 0)
+        changed, = report["repeat_differences"]["candidate"]
+        self.assertEqual(changed["bounds_xy_inclusive"], [1, 2, 1, 2])
+        self.assertEqual(changed["max_channel_delta"], [0, 0, 1, 0])
+        self.assertEqual(changed["changed_pixels"], 1)
+
     def test_hash_without_data_and_unapproved_limits_fail(self):
         self.m["baseline"] = ["hash-only", "b"]
         with self.assertRaises(OSError):
