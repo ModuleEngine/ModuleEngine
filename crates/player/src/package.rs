@@ -282,6 +282,49 @@ pub fn build_package_host_with_composition(
     composition: module_engine_core::CompositionContext,
     accept: impl FnOnce(&GraphDocument) -> Result<(), String>,
 ) -> Result<GameHost, String> {
+    build_with_services(
+        root,
+        headless,
+        services_enabled,
+        composition,
+        accept,
+        || match state_root {
+            Some(state_root) => crate::service_registry_at(state_root.into()),
+            None => crate::service_registry(),
+        },
+    )
+}
+
+/// Run the packaged world with its declared gameplay save service. The caller
+/// supplies a separate existing profile. No renderer, sound or preferences.
+/// An absent persistence feature or missing gameplay request is an error.
+pub fn build_headless_save_host(
+    root: &Path,
+    state_root: &Path,
+    composition: module_engine_core::CompositionContext,
+    accept: impl FnOnce(&GraphDocument) -> Result<(), String>,
+) -> Result<GameHost, String> {
+    build_with_services(root, true, true, composition, accept, || {
+        #[cfg(feature = "persistence")]
+        {
+            module_engine_host_services::HostServiceRegistry::headless_saves_at(state_root.into())
+        }
+        #[cfg(not(feature = "persistence"))]
+        {
+            let _ = state_root;
+            Err("Headless saves require the Player persistence feature".into())
+        }
+    })
+}
+
+fn build_with_services(
+    root: &Path,
+    headless: bool,
+    services_enabled: bool,
+    composition: module_engine_core::CompositionContext,
+    accept: impl FnOnce(&GraphDocument) -> Result<(), String>,
+    services: impl FnOnce() -> Result<module_engine_host_services::HostServiceRegistry, String>,
+) -> Result<GameHost, String> {
     let root = root.canonicalize().map_err(|error| error.to_string())?;
     let document = validate_package_with_composition(&root, &composition)?;
     accept(&document)?;
@@ -324,10 +367,7 @@ pub fn build_package_host_with_composition(
             backend_root: Some(root),
             compile_root: None,
             render,
-            services: match state_root {
-                Some(state_root) => crate::service_registry_at(state_root.into())?,
-                None => crate::service_registry()?,
-            },
+            services: services()?,
             script_runtimes: crate::composition::packaged_script_runtimes()?,
             services_enabled,
         },
@@ -864,6 +904,120 @@ mod tests {
     }
 
     #[cfg(feature = "arpg")]
+    #[test]
+    fn headless_saves_fail_closed_without_a_selected_gameplay_service() {
+        let fixture = Fixture::new();
+        let profile = fixture.root.with_extension("absent");
+        let error = build_headless_save_host(
+            &fixture.root,
+            &profile,
+            crate::composition_at(&fixture.root).unwrap(),
+            |_| Ok(()),
+        )
+        .err()
+        .unwrap();
+        #[cfg(feature = "persistence")]
+        assert!(error.contains("explicit"), "{error}");
+        #[cfg(not(feature = "persistence"))]
+        assert!(error.contains("Player persistence feature"), "{error}");
+        assert!(!profile.exists());
+    }
+
+    #[cfg(all(feature = "g1", feature = "persistence"))]
+    #[test]
+    fn headless_saves_run_the_packaged_garden_without_audio_or_graphics() {
+        use module_engine_g1::{PROFILE_KEY, Phase, action_input, view};
+        let mut package = Fixture::new();
+        let mut game = module_engine_g1::project();
+        let mut assets = AssetManifest::default();
+        fs::create_dir(package.root.join("assets")).unwrap();
+        // Sealed assets still need valid hashes. No sound decoder may run.
+        let relative = "assets/unused.wav";
+        let path = package.root.join(relative);
+        fs::write(&path, b"not an audio stream").unwrap();
+        assets.register("cue", relative, &package.root).unwrap();
+        for cue in game.audio_cues.values_mut() {
+            *cue = "asset://cue".into();
+        }
+        package.document.asset_manifest = serde_json::to_value(assets).unwrap();
+        package
+            .manifest
+            .files
+            .insert(relative.into(), hash_file(&path).unwrap());
+        package.document.game = Some(game);
+        Fixture::pin_document(&package.root, &mut package.document);
+        package.write_document();
+        let profiles = Fixture::new();
+        let mut saves = Vec::new();
+        for background in [false, true] {
+            let profile = profiles.root.join(format!("profile-{background}"));
+            fs::create_dir(&profile).unwrap();
+            let build = || {
+                build_headless_save_host(
+                    &package.root,
+                    &profile,
+                    crate::composition_at(&package.root).unwrap(),
+                    |_| Ok(()),
+                )
+                .unwrap()
+            };
+            let mut host = build();
+            if background {
+                host = host.with_async_saves().unwrap();
+            }
+            assert!(!host.has_renderer());
+            assert_eq!(host.background_saves_enabled(), background);
+            assert_eq!(host.services.diagnostics().as_object().unwrap().len(), 1);
+            assert_eq!(host.player_preferences_diagnostics(), json!({}));
+            host.step(1. / 60., &GameInput::default()).unwrap();
+            let mut revisions = Vec::new();
+            for action in ["g1.play", "g1.east", "g1.undo", "g1.north"] {
+                host.step(1. / 60., &action_input(action)).unwrap();
+                let start = std::time::Instant::now();
+                while host.services.has_pending_effects() {
+                    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+                    host.poll_services();
+                    std::thread::yield_now();
+                }
+                assert!(!host.services.has_unsaved_effects());
+                revisions.push(host.session.state().module_data[PROFILE_KEY].clone());
+            }
+            assert_ne!(revisions[0], revisions[1]);
+            assert_eq!(revisions[0], revisions[2]);
+            assert_eq!(
+                host.services.diagnostics()["persistence.json"]["writes"],
+                json!(4)
+            );
+            drop(host);
+            let mut reopened = build();
+            reopened.step(1. / 60., &GameInput::default()).unwrap();
+            assert_eq!(
+                reopened.session.state().module_data[PROFILE_KEY],
+                revisions[3]
+            );
+            reopened
+                .step(1. / 60., &action_input("g1.continue"))
+                .unwrap();
+            let victory = view(reopened.session.state()).unwrap();
+            assert_eq!(victory.phase, Phase::Victory);
+            assert_eq!(victory.moves, 1);
+            saves.push(revisions);
+        }
+        assert_eq!(saves[0], saves[1]);
+        fs::write(&path, b"changed").unwrap();
+        assert!(
+            build_headless_save_host(
+                &package.root,
+                &profiles.root,
+                crate::composition_at(&package.root).unwrap(),
+                |_| Ok(())
+            )
+            .err()
+            .unwrap()
+            .contains("corrupt")
+        );
+    }
+
     #[test]
     fn headless_package_omits_a_requested_audio_service_even_when_services_are_enabled() {
         let mut fixture = Fixture::new();

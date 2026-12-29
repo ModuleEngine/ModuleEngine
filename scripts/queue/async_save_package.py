@@ -59,6 +59,9 @@ def compare(package, out, env, background):
     rows = []
     try:
         ready = owner.receive()["ready"]
+        require(ready["renderer"] is False and not ready["preferences"]
+                and set(ready["services"]) == {"persistence.json"},
+                "The isolated storage check must start only gameplay persistence")
         require(ready["services"]["persistence.json"]["mode"] == label, "Unexpected save mode")
         rival = Player(package, profile, out / (label + "-rival.jsonl"), env,
                        async_saves=not background)

@@ -147,6 +147,9 @@ pub struct HostServiceRegistry {
     manifests: BTreeMap<&'static str, HostServiceManifest>,
     aliases: BTreeMap<&'static str, &'static str>,
     slots: BTreeMap<&'static str, &'static str>,
+    // Only a dedicated application-selected registry can open a gameplay
+    // service without a renderer. Registering a factory is not an opt-in.
+    headless_gameplay: Option<&'static str>,
 }
 impl HostServiceRegistry {
     pub fn new() -> Self {
@@ -371,6 +374,27 @@ impl HostServiceRegistry {
         }
         inventory
     }
+    /// Ordinary headless builds perform validation only. A selected service
+    /// must still be requested by the game. Never fall back to other effects.
+    pub fn build_headless_gameplay(
+        &self,
+        requests: &[HostServiceRequest],
+        context: &HostServiceContext<'_>,
+        enabled: bool,
+    ) -> Result<HostServices, String> {
+        let Some(selected) = self.headless_gameplay.filter(|_| enabled) else {
+            return self.build(requests, context, false);
+        };
+        self.requested_ids(requests)?;
+        let request = requests
+            .iter()
+            .find(|request| self.canonical_id(&request.id) == selected)
+            .ok_or_else(|| {
+                format!("Headless gameplay requires an explicit '{selected}' request")
+            })?;
+        self.build(std::slice::from_ref(request), context, true)
+    }
+
     pub fn build(
         &self,
         requests: &[HostServiceRequest],
