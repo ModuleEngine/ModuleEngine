@@ -1870,6 +1870,29 @@
     "artifacts": ["protocol.json", "pair1-base/load.json", "pair1-candidate/load.json", "pair1-comparison.json"],
     "steps": [["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/queue/mf-animation-ab.ps1", "-Artifacts", "{artifacts}", "-QueueRoot", "{tools}/../../../.."]]
   },
+  "content-import-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-content",
+        "--features",
+        "gltf-playback",
+        "--lib",
+        "--",
+        "--test-threads=1"
+      ]
+    ]
+  },
   "mf35-animation-load": {
     "group": "gpu",
     "timeout_seconds": 7200,
