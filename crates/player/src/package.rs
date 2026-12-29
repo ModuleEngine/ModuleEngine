@@ -923,9 +923,7 @@ mod tests {
     }
 
     #[cfg(all(feature = "g1", feature = "persistence"))]
-    #[test]
-    fn headless_saves_run_the_packaged_garden_without_audio_or_graphics() {
-        use module_engine_g1::{PROFILE_KEY, Phase, action_input, view};
+    fn garden_with_save_service() -> (Fixture, PathBuf) {
         let mut package = Fixture::new();
         let mut game = module_engine_g1::project();
         let mut assets = AssetManifest::default();
@@ -946,6 +944,87 @@ mod tests {
         package.document.game = Some(game);
         Fixture::pin_document(&package.root, &mut package.document);
         package.write_document();
+        (package, path)
+    }
+
+    #[cfg(all(feature = "g1", feature = "persistence"))]
+    fn check_garden_world_restart(background: bool) {
+        use module_engine_g1::{action_input, profile, view};
+        let (package, _) = garden_with_save_service();
+        let profiles = Fixture::new();
+        let dir = profiles.root.join("restart");
+        fs::create_dir(&dir).unwrap();
+        let build = || {
+            let host = build_headless_save_host(
+                &package.root,
+                &dir,
+                crate::composition_at(&package.root).unwrap(),
+                |_| Ok(()),
+            )
+            .unwrap();
+            if background {
+                host.with_async_saves().unwrap()
+            } else {
+                host
+            }
+        };
+        let step = |host: &mut module_engine_host::GameHost, input: GameInput| {
+            host.step(1. / 60., &input).unwrap();
+            let start = std::time::Instant::now();
+            while host.services.has_pending_effects() {
+                assert!(start.elapsed() < std::time::Duration::from_secs(10));
+                host.poll_services();
+                std::thread::yield_now();
+            }
+            assert!(!host.services.has_unsaved_effects());
+        };
+        let mut host = build();
+        step(&mut host, GameInput::default());
+        step(&mut host, action_input("g1.play"));
+        step(&mut host, action_input("g1.north"));
+        let won = profile(host.session.state()).unwrap();
+        assert_eq!(won.campaign.best("level01"), Some(1));
+        assert!(view(host.session.state()).unwrap().levels[1].unlocked);
+        // This is the host's whole-world Restart, not g1.restart or an explicit reset.
+        host.restart().unwrap();
+        assert_eq!(host.session.state().tick, 0);
+        step(&mut host, GameInput::default());
+        let mut volumes = action_input("g1.set_volumes");
+        volumes.values.insert("g1.music_volume".into(), json!(0.25));
+        volumes.values.insert("g1.sfx_volume".into(), json!(0.5));
+        step(&mut host, volumes);
+        drop(host);
+        let mut reopened = build();
+        step(&mut reopened, GameInput::default());
+        let saved = profile(reopened.session.state()).unwrap();
+        assert_eq!(saved.settings.music_volume, 0.25);
+        assert_eq!(saved.settings.sfx_volume, 0.5);
+        assert_eq!(
+            saved.campaign.best("level01"),
+            Some(1),
+            "lost the saved win"
+        );
+        assert_eq!(saved.campaign, won.campaign);
+        assert!(view(reopened.session.state()).unwrap().levels[1].unlocked);
+    }
+
+    #[cfg(all(feature = "g1", feature = "persistence"))]
+    #[test]
+    fn headless_saves_world_restart_keeps_confirmed_garden_progress() {
+        check_garden_world_restart(false);
+    }
+
+    #[cfg(all(feature = "g1", feature = "persistence"))]
+    #[test]
+    fn headless_saves_world_restart_keeps_confirmed_background_progress() {
+        check_garden_world_restart(true);
+    }
+
+    #[cfg(all(feature = "g1", feature = "persistence"))]
+    #[test]
+    fn headless_saves_run_the_packaged_garden_without_audio_or_graphics() {
+        use module_engine_g1::{PROFILE_KEY, Phase, action_input, view};
+        let (package, path) = garden_with_save_service();
         let profiles = Fixture::new();
         let mut saves = Vec::new();
         for background in [false, true] {
