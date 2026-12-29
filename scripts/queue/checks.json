@@ -1,4 +1,29 @@
 {
+  "runtime-publication-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "--no-fail-fast",
+        "-p",
+        "module-engine-core",
+        "-p",
+        "module-engine-host",
+        "--lib",
+        "--",
+        "publication_",
+        "--test-threads=1"
+      ]
+    ]
+  },
   "headless-save-contracts": {
     "group": "gpu",
     "render": "offscreen",

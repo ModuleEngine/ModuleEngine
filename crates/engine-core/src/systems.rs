@@ -1764,6 +1764,51 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn publication_refresh_preserves_owned_payloads_and_updates_all_input_and_event_ports() {
+        let mut resources = ResourceStore::new();
+        for (id, kind) in [
+            ("data", "GameData"),
+            ("a", "GameInput"),
+            ("b", "GameInput"),
+            ("e1", "GameEvents"),
+            ("e2", "GameEvents"),
+        ] {
+            resources.insert(
+                id.into(),
+                ResourceValue {
+                    data_type: kind.into(),
+                    value: Value::Null,
+                },
+            );
+        }
+        resources.get_mut("data").unwrap().value = json!({"nested": ["x".repeat(65_536)]});
+        let payload =
+            |res: &ResourceStore| res["data"].value["nested"][0].as_str().unwrap().as_ptr();
+        let mut replacements = 0;
+        let mut events = vec![];
+        for index in 0..32 {
+            let before = payload(&resources);
+            let input = GameInput {
+                actions: BTreeSet::from([format!("action.{index}")]),
+                ..Default::default()
+            };
+            events.push(GameEvent::new("changed", json!(index)));
+            SystemExecutor::refresh_service_resources(&mut resources, &input, &events).unwrap();
+            for id in ["a", "b"] {
+                assert_eq!(resources[id].value, serde_json::to_value(&input).unwrap());
+            }
+            for id in ["e1", "e2"] {
+                assert_eq!(resources[id].value, serde_json::to_value(&events).unwrap());
+            }
+            replacements += usize::from(before != payload(&resources));
+        }
+        assert_eq!(
+            replacements, 0,
+            "ordinary payload replacements across 32 nodes"
+        );
+    }
+
     #[cfg(feature = "system-access-checks")]
     #[test]
     fn jobs_cannot_write_a_declared_live_component() {

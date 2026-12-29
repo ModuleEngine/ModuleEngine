@@ -1835,6 +1835,65 @@ mod tests {
     use crate::neutral_tests::Fixture;
 
     #[test]
+    fn publication_status_reuses_unchanged_state_and_document_independently() {
+        let fixture = Fixture::new(false);
+        let mut actor = actor(&fixture);
+        let publish = |actor: &mut Actor| {
+            actor.publish();
+            actor.shared.presentation.lock().unwrap().clone().unwrap()
+        };
+        let initial = publish(&mut actor);
+        let mut replacements = [0usize; 2];
+        for sequence in 1..=32 {
+            let next = publish(&mut actor);
+            assert_eq!(next.sequence, initial.sequence + sequence);
+            replacements[0] += usize::from(!Arc::ptr_eq(&next.state, &initial.state));
+            replacements[1] += usize::from(!Arc::ptr_eq(
+                &next.accepted_document,
+                &initial.accepted_document,
+            ));
+        }
+        assert_eq!(
+            replacements,
+            [0, 0],
+            "world and document replacements across 32 publications"
+        );
+
+        let mut layout = initial.accepted_document.as_ref().clone();
+        layout.root.nodes[2].label = "Different layout".into();
+        actor.host.sync_document(&layout).unwrap();
+        let accepted = publish(&mut actor);
+        assert!(Arc::ptr_eq(&accepted.state, &initial.state));
+        assert_eq!(&*accepted.accepted_document, &layout);
+        assert_ne!(initial.accepted_document, accepted.accepted_document);
+
+        actor.host.step(FIXED_DT, &GameInput::default()).unwrap();
+        let tick = publish(&mut actor);
+        assert_eq!(tick.state.tick, 1);
+        assert_eq!(accepted.state.tick, 0);
+        assert!(Arc::ptr_eq(
+            &tick.accepted_document,
+            &accepted.accepted_document
+        ));
+        assert!(!Arc::ptr_eq(&accepted.state, &tick.state));
+        assert!(actor.render_if_due());
+        let frame = publish(&mut actor);
+        assert!(frame.frame.is_some());
+        assert!(Arc::ptr_eq(&frame.state, &tick.state));
+        assert!(Arc::ptr_eq(
+            &frame.accepted_document,
+            &tick.accepted_document
+        ));
+
+        actor.command(WorkerCommand::Restart { request: 71 });
+        let restarted = publish(&mut actor);
+        assert_ne!(restarted.epoch, frame.epoch);
+        assert_eq!(restarted.state.tick, 0);
+        assert_eq!(tick.state.tick, 1);
+        assert!(!Arc::ptr_eq(&restarted.state, &tick.state));
+    }
+
+    #[test]
     fn service_poll_trace_separates_tick_totals_and_completion_without_a_tick() {
         let fixture = Fixture::new(false);
         let mut actor = actor(&fixture);
