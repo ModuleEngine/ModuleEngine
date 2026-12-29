@@ -33,11 +33,66 @@ class FixedSdkTests(unittest.TestCase):
                 exe.write_bytes(b"prefix" + marker + b"suffix")
                 with self.assertRaisesRegex(ValueError, "authoring generator"):
                     runner.check_release_image(exe, prefixes)
+            for marker in runner.PACKER_MARKERS:
+                exe.write_bytes(b"prefix" + marker + b"suffix")
+                with self.assertRaisesRegex(ValueError, "content preparation"):
+                    runner.check_release_image(exe, prefixes)
             for path in prefixes:
                 for encoding in ("utf-8", "utf-16-le"):
                     exe.write_bytes(b"prefix" + path.encode(encoding) + b"suffix")
                     with self.assertRaisesRegex(ValueError, "local build path"):
                         runner.check_release_image(exe, prefixes)
+
+    def test_game_inventory_rejects_the_producer_and_unlisted_metadata(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            (root / "content").mkdir()
+            game = "sample-counter-game"
+            files = (game, "content/application.json", "content/project.json", "content/player.json",
+                     "content/README.txt", "content/LICENSE-MIT", "content/LICENSE-APACHE",
+                     "content/THIRD-PARTY-LICENSES.txt")
+            for file in files:
+                (root / file).write_bytes(b"fixture")
+            self.assertEqual(set(runner.delivery_inventory(root, game)), set(files))
+            # sdk.inventory intentionally omits the SDK manifest at its root.
+            # A game delivery must reject it along with the development tool.
+            for file in ("sample-counter-pack", "sdk-package.json", "content/authored.rs"):
+                extra = root / file
+                extra.write_bytes(b"unexpected")
+                with self.assertRaisesRegex(ValueError, "sealed content"):
+                    runner.delivery_inventory(root, game)
+                extra.unlink()
+            (root / "content/project.json").unlink()
+            with self.assertRaisesRegex(ValueError, "sealed content"):
+                runner.delivery_inventory(root, game)
+
+    def test_delivery_notices_are_sealed_and_match_the_installed_sdk(self):
+        with tempfile.TemporaryDirectory() as name:
+            product = Path(name) / "product"
+            content = product / "content"
+            content.mkdir(parents=True)
+            installed = Path(name) / "sdk"
+            installed.mkdir()
+            for file in sdk.NOTICES:
+                for location in (content, installed):
+                    (location / file).write_bytes(file.encode())
+            sdk.write(installed / "sdk-package.json", {"files": sdk.inventory(installed)})
+            (content / "README.txt").write_text("\n".join(sdk.NOTICES), encoding="utf8")
+            sealed = sdk.inventory(content)
+            sdk.write(content / "player.json", {"files": sealed})
+            runner.check_delivery_documents(product, installed)
+            for file in (*sdk.NOTICES, "README.txt"):
+                with self.subTest(unlisted=file):
+                    sdk.write(content / "player.json", {"files": {k: v for k, v in sealed.items() if k != file}})
+                    with self.assertRaisesRegex(ValueError, "notice|README"):
+                        runner.check_delivery_documents(product, installed)
+            # A self-consistent package can still contain notices from the wrong SDK.
+            notice = content / "THIRD-PARTY-LICENSES.txt"
+            notice.write_bytes(b"different")
+            sealed[notice.name] = sdk.digest(notice)
+            sdk.write(content / "player.json", {"files": sealed})
+            with self.assertRaisesRegex(ValueError, "delivery notice"):
+                runner.check_delivery_documents(product, installed)
 
     def test_native_diagnostics_do_not_corrupt_replay_or_rejection(self):
         with tempfile.TemporaryDirectory() as name:
@@ -127,6 +182,8 @@ class FixedSdkTests(unittest.TestCase):
             if args[1] == "ls-tree":
                 return path + "\n"
             if args[1] == "show":
+                if args[2] == original + ":scripts/external_sdk.py":
+                    return b"committed tool"
                 return b"original" if args[2] == original + ":" + path else b"changed"
             if args[1] == "rev-parse":
                 return changed
@@ -139,7 +196,81 @@ class FixedSdkTests(unittest.TestCase):
                 with patch.object(sdk.subprocess, "check_output", side_effect=git):
                     sdk.export_template(source, out)
             self.assertEqual((out / "Cargo.toml").read_bytes(), b"original")
+            self.assertEqual((out / "sdk.py").read_bytes(), b"committed tool")
+            self.assertEqual(sdk.read(out / "template-package.json")["files"]["sdk.py"], sdk.digest(out / "sdk.py"))
             self.assertEqual(sdk.read(out / "template-package.json")["source_commit"], original)
+
+    def test_delivered_tools_need_no_full_checkout_and_check_every_build(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            template = root / "template"
+            template.mkdir()
+            (template / "sdk.py").write_bytes(Path(sdk.__file__).read_bytes())
+            source = Path(__file__).resolve().parents[1] / "examples/external-counter/build.py"
+            (template / "build.py").write_bytes(source.read_bytes())
+            sdk.write(template / "template-package.json", {
+                "schema_version": 1, "origin_profile": "full", "files": sdk.inventory(template),
+            })
+            self.package(root / "sdk")
+            pin = sdk.verify(root / "sdk")
+            project = root / "game"
+            env = os.environ.copy()
+            self.assertEqual(runner.delivered_tool(template, root, env, root / "create.log",
+                                                    "create", root / "sdk", project, "fixture", template), pin)
+            self.assertEqual(runner.delivered_tool(project, root, env, root / "verify.log",
+                                                    "verify", project), pin)
+            self.assertEqual(sdk.verify_consumer(project), pin)
+            self.assertFalse((project / "check_full_pins.py").exists())
+            spec = importlib.util.spec_from_file_location("external_build", project / "build.py")
+            builder = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(builder)
+            with patch.object(builder.subprocess, "run") as cargo:
+                builder.build(project, "first")
+                self.assertNotIn("--locked", cargo.call_args.args[0])
+                builder.build(project, "build")
+                self.assertIn("--locked", cargo.call_args.args[0])
+                builder.build(project, "test", "x86_64-pc-windows-msvc")
+                self.assertIn("--locked", cargo.call_args.args[0])
+                self.assertEqual(cargo.call_args.args[0][1], "test")
+                self.assertEqual(cargo.call_args.kwargs["cwd"], project)
+                cargo.reset_mock()
+                (project / "Cargo.lock").write_bytes(b"reviewed project dependencies")
+                with self.assertRaisesRegex(ValueError, "original lock"):
+                    builder.build(project, "first")
+                original = (root / "sdk/Cargo.lock").read_bytes()
+                (root / "sdk/Cargo.lock").write_bytes(b"changed")
+                for action in ("first", "build", "test"):
+                    with self.assertRaisesRegex(ValueError, "inventory"):
+                        builder.build(project, action)
+                cargo.assert_not_called()
+                (root / "sdk/Cargo.lock").write_bytes(original)
+
+                def mutate(*args, **kwargs):
+                    binding = sdk.read(project / "sdk.lock.json")
+                    binding["project_id"] = "different"
+                    sdk.write(project / "sdk.lock.json", binding)
+
+                cargo.side_effect = mutate
+                with self.assertRaisesRegex(ValueError, "binding changed"):
+                    builder.build(project, "build")
+
+    def test_template_inventory_covers_the_tool_and_all_unlisted_entries(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            self.package(root / "sdk")
+            template = root / "template"
+            template.mkdir()
+            tool = template / "sdk.py"
+            tool.write_bytes(b"original")
+            sdk.write(template / "template-package.json", {
+                "schema_version": 1, "origin_profile": "full", "files": sdk.inventory(template),
+            })
+            for target in (tool, template / "sdk-package.json"):
+                tool.write_bytes(b"original")
+                target.write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "template source inventory differs"):
+                    sdk.create(root / "sdk", root / "game", "fixture", template)
+                self.assertFalse((root / "game").exists())
 
     def test_explicit_valid_sdk_repin_preserves_other_project(self):
         with tempfile.TemporaryDirectory() as name:

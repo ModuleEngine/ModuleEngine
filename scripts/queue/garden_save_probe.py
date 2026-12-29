@@ -77,9 +77,9 @@ def prepare(copy, receipt):
     method = replace(method, lock,
                      '        let wait = crate::garden_save_probe::Span::new("publication_lock_wait");\n'
                      + lock + "\n        drop(wait);")
-    publish = "publish_atomic_observed(&self.path, &bytes, &self.retired, publish, trace.as_mut())?"
+    publish = "publish_atomic_observed(&self.path, &bytes, &self.retired, publish, trace.as_mut())"
     method = replace(method, publish, "if crate::garden_save_probe::memory() { "
-                     "!self.retired.load(Ordering::Acquire) } else { " + publish + " }")
+                     "Ok(!self.retired.load(Ordering::Acquire)) } else { " + publish + " }")
     p = p[:begin] + method + p[end:]
     p = replace(p, "        let lease = acquire_slot(&path, &config)?;", "        let _diagnostic_path_guard = crate::garden_save_probe::owned_path(&path);\n        let lease = acquire_slot(&path, &config)?;")
     p = replace(p, "        let observed = match observe_save(&self.path) {", "        let observe = crate::garden_save_probe::Span::new(\"observe_save\");\n        let observed = match if crate::garden_save_probe::memory() { Ok(self.source.clone()) } else { observe_save(&self.path) } {")

@@ -115,6 +115,79 @@ pub(crate) fn prepare_flag_probe(
     Ok(probe.join("resolved-rustflags"))
 }
 
+impl ScriptCompiler {
+    /// Preserve Cargo's effective flag selection and remap compiler source paths
+    /// for a Player distribution. Both commands must have the same Cargo, current
+    /// directory, environment and implicit target. No settings escape the child.
+    pub fn configure_player_paths(
+        &self,
+        build: &mut Command,
+        mut probe: Command,
+        target: &Path,
+    ) -> Result<(), ScriptError> {
+        let backend = build.get_current_dir().ok_or_else(|| {
+            ScriptError::Setup("Expected the Player backend as Cargo working directory".into())
+        })?;
+        let scratch =
+            crate::cleanup::OwnedTarget::create(target, "flags").map_err(ScriptError::Setup)?;
+        let selected = prepare_flag_probe(&mut probe, &scratch.directory)?;
+        let result = crate::run_bounded(
+            probe,
+            vec![],
+            self.compile_timeout,
+            &std::sync::atomic::AtomicBool::new(false),
+            None,
+        )?;
+        if !result.success {
+            return Err(ScriptError::Compile(format!(
+                "Player target flags could not be resolved: {}{}",
+                result.stderr, result.stdout
+            )));
+        }
+        let configured = fs::read_to_string(selected)
+            .map_err(|error| ScriptError::Setup(format!("Read Player Cargo flags: {error}")))?;
+        let mut flags = Vec::new();
+        if !configured.is_empty() {
+            flags.push(OsString::from(configured));
+        }
+        let home = env::home_dir();
+        let cargo = self
+            .cargo_home
+            .clone()
+            .or_else(|| env::var_os("CARGO_HOME").map(PathBuf::from))
+            .or_else(|| home.as_ref().map(|p| p.join(".cargo")));
+        let rustup = self
+            .rustup_home
+            .clone()
+            .or_else(|| env::var_os("RUSTUP_HOME").map(PathBuf::from))
+            .or_else(|| home.as_ref().map(|p| p.join(".rustup")));
+        for (path, logical) in [
+            (home, "/module-engine/home"),
+            (cargo, "/module-engine/cargo"),
+            (rustup, "/module-engine/rustup"),
+            (Some(backend.to_owned()), "/module-engine/sdk"),
+            (Some(target.to_owned()), "/module-engine/target"),
+        ] {
+            let Some(path) = path else { continue };
+            let path = backend.join(path);
+            if path.parent().is_some() {
+                let start = flags.len();
+                remap(&mut flags, &path, logical);
+                if flags[start..]
+                    .iter()
+                    .any(|flag| flag.as_encoded_bytes().contains(&0x1f))
+                {
+                    return Err(ScriptError::Setup(
+                        "Player source path contains the Cargo flag separator".into(),
+                    ));
+                }
+            }
+        }
+        build.env("CARGO_ENCODED_RUSTFLAGS", flags.join(OsStr::new("\x1f")));
+        Ok(())
+    }
+}
+
 pub(crate) fn configure(
     command: &mut Command,
     compiler: &ScriptCompiler,

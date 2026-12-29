@@ -273,7 +273,7 @@ mod tests {
                 time: 0.,
                 tick: 0,
                 world,
-                module_data: BTreeMap::new(),
+                module_data: Default::default(),
                 control: Default::default(),
             },
         )

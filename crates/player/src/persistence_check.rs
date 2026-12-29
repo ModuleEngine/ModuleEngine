@@ -42,25 +42,33 @@ pub fn run_with_mode(root: &Path, state_root: &Path, async_saves: bool) -> Resul
     {
         return Err("Persistence diagnostic requires a marked isolated G1 test profile".into());
     }
-    let document = crate::package::validate_package(&root)?;
-    let g1 = document.game.as_ref().is_some_and(|game| {
-        game.execution
-            .stages
-            .iter()
-            .flat_map(|stage| &stage.nodes)
-            .any(|node| node.module == "g1.rules")
-    });
-    if !g1 || !document.custom_sources.is_empty() {
-        return Err("Persistence diagnostic supports only the packaged stock G1 fixture".into());
-    }
-    let mut host =
-        crate::package::build_package_host_with_state_root(&root, false, true, Some(&state_root))?;
+    let mut host = crate::package::build_headless_save_host(
+        &root,
+        &state_root,
+        crate::composition_at(&root)?,
+        |document| {
+            let g1 = document.game.as_ref().is_some_and(|game| {
+                game.execution
+                    .stages
+                    .iter()
+                    .flat_map(|stage| &stage.nodes)
+                    .any(|node| node.module == "g1.rules")
+            });
+            if !g1 || !document.custom_sources.is_empty() {
+                return Err(
+                    "Persistence diagnostic supports only the packaged stock G1 fixture".into(),
+                );
+            }
+            Ok(())
+        },
+    )?;
     if async_saves {
         host = host.with_async_saves()?;
     }
     let snapshot = |host: &module_engine_host::GameHost| {
         json!({
             "process_id":std::process::id(), "tick":host.session.state().tick,"device":host.device,
+            "renderer":host.has_renderer(), "preferences":host.player_preferences_diagnostics(),
             "module_data":host.session.state().module_data,
             "services":host.services.diagnostics(), "game":host.game_diagnostics(),
             "control":host.session.state().control,

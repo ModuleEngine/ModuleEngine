@@ -59,6 +59,10 @@ def compare(package, out, env, background):
     rows = []
     try:
         ready = owner.receive()["ready"]
+        require(ready["device"] == "Headless" and ready["renderer"] is False
+                and ready["preferences"] == {}
+                and set(ready["services"]) == {"persistence.json"},
+                "The isolated storage check must start only gameplay persistence")
         require(ready["services"]["persistence.json"]["mode"] == label, "Unexpected save mode")
         rival = Player(package, profile, out / (label + "-rival.jsonl"), env,
                        async_saves=not background)
@@ -102,8 +106,8 @@ def compare(package, out, env, background):
         status = rejected["snapshot"]["services"]["persistence.json"]
         require(status["last_error"] and not status["writes"] and not status["resets"]
                 and slot.read_bytes() == changed, "Stale reset accepted")
-        if background:
-            require(rejected["unsaved_after_completion"], "Stale reset reported as saved")
+        require(rejected["unsaved_after_completion"] and status["unsaved"],
+                "Stale reset reported as saved")
     finally:
         reopen.close()
     return dict(mode=label, writes=rows, refused=refusal, rejected_reset=status), fresh

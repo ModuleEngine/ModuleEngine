@@ -847,8 +847,7 @@ impl Actor {
                 changed = false;
             }
             let mut step_attempted = false;
-            if self.playing
-                && self.fault.is_none()
+            if self.simulation_active()
                 && self
                     .replay
                     .as_ref()
@@ -922,6 +921,13 @@ impl Actor {
                     }
                     match result {
                         Ok(_) => {}
+                        Err(_) if input.restart && self.replay.is_none() => {
+                            // Same cancellation semantics as the priority path
+                            // when a restart arrived during this turn.
+                            if let Some((sequence, _)) = edge {
+                                self.cancel_restart_edge(sequence);
+                            }
+                        }
                         Err(error) => {
                             self.fault = Some(error);
                         }
@@ -929,7 +935,7 @@ impl Actor {
                     changed = true;
                 }
             } else {
-                // Pause/fault time never turns into a resume catch-up burst.
+                // Paused, halted and faulted time never turns into a resume catch-up burst.
                 self.clock = Instant::now();
             }
             if self.shared.shutdown.load(Ordering::Acquire) {
@@ -946,7 +952,7 @@ impl Actor {
             if changed {
                 self.publish();
             }
-            let simulation = (self.playing && self.fault.is_none()).then(|| {
+            let simulation = self.simulation_active().then(|| {
                 tick_wait(
                     self.host.session.pending_time(),
                     self.clock.elapsed().as_secs_f64(),
@@ -1188,17 +1194,17 @@ impl Actor {
         };
         match self.restart(Some(sequence)) {
             Ok(()) => self.input_ack = self.input_ack.max(sequence),
-            Err(error) => {
-                self.fault = Some(error);
-                // A failed explicit restart is reported once, not retried on
-                // every owner turn. Another R is a new explicit attempt.
-                if let Ok(mut mailbox) = self.shared.mailbox.lock() {
-                    mailbox.edges.retain(|edge| edge.sequence != sequence);
-                }
-                self.cancelled_input_ack = self.cancelled_input_ack.max(sequence);
-            }
+            Err(_) => self.cancel_restart_edge(sequence),
         }
         true
+    }
+
+    fn cancel_restart_edge(&mut self, sequence: u64) {
+        // Report a refused restart once. Only a new explicit action retries it.
+        if let Ok(mut mailbox) = self.shared.mailbox.lock() {
+            mailbox.edges.retain(|edge| edge.sequence != sequence);
+        }
+        self.cancelled_input_ack = self.cancelled_input_ack.max(sequence);
     }
 
     fn restart(&mut self, through: Option<u64>) -> Result<(), String> {
@@ -1210,7 +1216,9 @@ impl Actor {
                 .and_then(|mailbox| mailbox.edges.back().map(|edge| edge.sequence))
                 .unwrap_or(0)
         });
-        let result = self.host.restart();
+        // Service admission failures are recoverable in the current epoch.
+        let profile = self.host.prepare_restart()?;
+        let result = self.host.restart_prepared(profile);
         if let Err(error) = &result {
             self.fault = Some(error.clone());
             return result;
@@ -1221,11 +1229,10 @@ impl Actor {
         self.fault = None;
         self.clock = Instant::now();
         self.next_render = None;
-        let mut mailbox = self
-            .shared
-            .mailbox
-            .lock()
-            .map_err(|_| "Game mailbox poisoned")?;
+        let mut mailbox = self.shared.mailbox.lock().map_err(|_| {
+            self.fault = Some("Game mailbox poisoned".into());
+            "Game mailbox poisoned"
+        })?;
         self.cancelled_input_ack = self
             .cancelled_input_ack
             .max(through)
@@ -1374,10 +1381,7 @@ impl Actor {
         self.presentation_phase.reset(
             self.epoch,
             self.host.session.state().tick,
-            self.playing
-                && self.fault.is_none()
-                && self.size.is_some()
-                && !self.host.uncapped_presentation(),
+            self.simulation_active() && self.size.is_some() && !self.host.uncapped_presentation(),
         );
     }
 
@@ -1400,8 +1404,12 @@ impl Actor {
         );
     }
 
+    fn simulation_active(&self) -> bool {
+        self.playing && self.fault.is_none() && !self.host.session.state().control.halted
+    }
+
     fn uncapped(&self) -> bool {
-        self.playing && self.fault.is_none() && self.host.uncapped_presentation()
+        self.simulation_active() && self.host.uncapped_presentation()
     }
 
     // The save dialog owns the window until cancellation. Keep the viewport
@@ -1437,7 +1445,7 @@ impl Actor {
         let changed = self.attempted_revision != Some(revision)
             || self.rendered_camera != Some(self.host.camera)
             || self.rendered_size != self.size;
-        let playing = self.playing && self.fault.is_none();
+        let playing = self.simulation_active();
         let interval = if playing {
             PRESENTATION_INTERVAL
         } else {
@@ -1596,8 +1604,7 @@ impl Actor {
         else {
             return;
         };
-        if !self.playing
-            || self.fault.is_some()
+        if !self.simulation_active()
             || self.frame.as_ref().is_none_or(|frame| !frame.is_valid())
             || frame.epoch != self.epoch
             || frame.source_revision != identity.source_revision
@@ -1625,10 +1632,7 @@ impl Actor {
     }
 
     fn rephase_after_successful_publication(&mut self, deadline: Option<Instant>, now: Instant) {
-        if !self.playing
-            || self.fault.is_some()
-            || self.frame.as_ref().is_none_or(|frame| !frame.is_valid())
-        {
+        if !self.simulation_active() || self.frame.as_ref().is_none_or(|frame| !frame.is_valid()) {
             return;
         }
         let (Some(frame), Some(completed)) = (&self.frame_presentation, self.frame_completed_at)
@@ -1685,7 +1689,7 @@ impl Actor {
     fn publish(&mut self) {
         match self.host.player_settings_snapshot().and_then(|settings| {
             self.host
-                .script_ui_snapshot()
+                .script_ui_for(&settings)
                 .map(|menus| (settings, menus))
         }) {
             Ok((settings, menus)) => {
@@ -1751,7 +1755,7 @@ impl Actor {
             actor_id: self.actor_id,
             sequence: self.sequence,
             epoch: self.epoch,
-            state: Arc::new(self.host.session.state().clone()),
+            state: self.host.session.shared_state(),
             camera: self
                 .frame_presentation
                 .as_ref()
@@ -1799,7 +1803,7 @@ impl Actor {
                 })
                 .collect(),
             results: self.replies.iter().cloned().collect(),
-            accepted_document: Arc::new(self.host.accepted_document().clone()),
+            accepted_document: self.host.shared_document(),
             input_ack: self.input_ack,
             cancelled_input_ack: self.cancelled_input_ack,
             activity: self.host.activities(),
@@ -1825,6 +1829,95 @@ impl Actor {
 mod tests {
     use super::*;
     use crate::neutral_tests::Fixture;
+    #[test]
+    fn publication_halted_world_keeps_final_pose_resize_and_restart_without_a_tick_deadline() {
+        let fixture = Fixture::new(false);
+        let mut actor = actor(&fixture);
+        actor.command(WorkerCommand::SetPlaying(true));
+        assert!(actor.simulation_active());
+        let input = GameInput {
+            actions: std::collections::BTreeSet::from(["pulse".into(), "fixture.halt".into()]),
+            ..Default::default()
+        };
+        assert_eq!(actor.host.step(FIXED_DT, &input).unwrap(), 1);
+        assert!(actor.playing);
+        assert!(!actor.simulation_active());
+        assert!(actor.render_if_due());
+        let pose = actor.frame_presentation.as_ref().unwrap();
+        assert_eq!(pose.provenance.alpha, 1.);
+        assert_eq!(actor.frame_tick, Some(1));
+        let held = actor.host.session.shared_state();
+        actor.command(WorkerCommand::SetViewport {
+            width: 180,
+            height: 120,
+        });
+        assert!(actor.render_if_due());
+        assert_eq!(actor.rendered_size, Some([180, 120]));
+        assert!(Arc::ptr_eq(&held, &actor.host.session.shared_state()));
+        actor.command(WorkerCommand::Restart { request: 73 });
+        assert!(actor.simulation_active());
+        assert_eq!(actor.host.session.state().tick, 0);
+        assert!(held.control.halted);
+    }
+
+    #[test]
+    fn publication_status_reuses_unchanged_state_and_document_independently() {
+        let fixture = Fixture::new(false);
+        let mut actor = actor(&fixture);
+        let publish = |actor: &mut Actor| {
+            actor.publish();
+            actor.shared.presentation.lock().unwrap().clone().unwrap()
+        };
+        let initial = publish(&mut actor);
+        let mut replacements = [0usize; 2];
+        for sequence in 1..=32 {
+            let next = publish(&mut actor);
+            assert_eq!(next.sequence, initial.sequence + sequence);
+            replacements[0] += usize::from(!Arc::ptr_eq(&next.state, &initial.state));
+            replacements[1] += usize::from(!Arc::ptr_eq(
+                &next.accepted_document,
+                &initial.accepted_document,
+            ));
+        }
+        assert_eq!(
+            replacements,
+            [0, 0],
+            "world and document replacements across 32 publications"
+        );
+
+        let mut layout = initial.accepted_document.as_ref().clone();
+        layout.root.nodes[2].label = "Different layout".into();
+        actor.host.sync_document(&layout).unwrap();
+        let accepted = publish(&mut actor);
+        assert!(Arc::ptr_eq(&accepted.state, &initial.state));
+        assert_eq!(&*accepted.accepted_document, &layout);
+        assert_ne!(initial.accepted_document, accepted.accepted_document);
+
+        actor.host.step(FIXED_DT, &GameInput::default()).unwrap();
+        let tick = publish(&mut actor);
+        assert_eq!(tick.state.tick, 1);
+        assert_eq!(accepted.state.tick, 0);
+        assert!(Arc::ptr_eq(
+            &tick.accepted_document,
+            &accepted.accepted_document
+        ));
+        assert!(!Arc::ptr_eq(&accepted.state, &tick.state));
+        assert!(actor.render_if_due());
+        let frame = publish(&mut actor);
+        assert!(frame.frame.is_some());
+        assert!(Arc::ptr_eq(&frame.state, &tick.state));
+        assert!(Arc::ptr_eq(
+            &frame.accepted_document,
+            &tick.accepted_document
+        ));
+
+        actor.command(WorkerCommand::Restart { request: 71 });
+        let restarted = publish(&mut actor);
+        assert_ne!(restarted.epoch, frame.epoch);
+        assert_eq!(restarted.state.tick, 0);
+        assert_eq!(tick.state.tick, 1);
+        assert!(!Arc::ptr_eq(&restarted.state, &tick.state));
+    }
 
     #[test]
     fn service_poll_trace_separates_tick_totals_and_completion_without_a_tick() {
@@ -1855,6 +1948,56 @@ mod tests {
         assert_eq!(trace.dropped_ticks, 2);
         assert_eq!(retained.committed_ticks.len(), 1);
         assert_eq!(retained.committed_ticks[0].tick, 61);
+    }
+
+    #[test]
+    fn headless_restart_refusal_keeps_gameplay_and_retry_available_in_the_same_epoch() {
+        use module_engine_core::GameEvent;
+        let fixture = Fixture::new(false);
+        let storage = Fixture::new(false);
+        let mut actor = actor_with_host(fixture.host_with_profile(&storage));
+        actor.command(WorkerCommand::SetPlaying(true));
+        let epoch = actor.epoch;
+        let event = |data| GameEvent::new("fixture.persist", data);
+        actor
+            .host
+            .services
+            .consume(&[event(serde_json::json!({}))])
+            .unwrap_err();
+        assert!(actor.host.services.has_unsaved_effects());
+        actor.command(WorkerCommand::Restart { request: 17 });
+        assert!(actor.replies.back().unwrap().result.is_err());
+        assert!(actor.fault.is_none() && actor.playing);
+        actor
+            .shared
+            .mailbox
+            .lock()
+            .unwrap()
+            .edges
+            .push_back(InputEdge {
+                sequence: 81,
+                input: GameInput {
+                    restart: true,
+                    ..Default::default()
+                },
+            });
+        assert!(actor.process_restart_edge());
+        assert!(!actor.process_restart_edge());
+        assert_eq!(actor.cancelled_input_ack, 81);
+        assert_eq!(actor.epoch, epoch);
+        assert!(actor.fault.is_none() && actor.playing);
+        actor
+            .host
+            .services
+            .consume(&[event(serde_json::json!({"data": {"score": 7}}))])
+            .unwrap();
+        actor.command(WorkerCommand::Restart { request: 18 });
+        assert!(actor.replies.back().unwrap().result.is_ok());
+        assert_eq!(actor.epoch, epoch + 1);
+        assert_eq!(
+            actor.host.session.state().module_data["fixture.real-profile/1"]["score"],
+            7
+        );
     }
 
     #[test]

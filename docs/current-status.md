@@ -10,15 +10,46 @@ The [product roadmap](product-roadmap.md#map) owns current priorities, status an
 
 The Release Player provides an uncapped preset benchmark with Immediate window presentation and real-time fixed-step simulation. See the [Player command and measurement boundaries](../crates/player/README.md).
 
+An application can [save gameplay without rendering](player.md#headless-saves)
+to an explicit separate profile. The G1 storage diagnostic uses this path.
+Ordinary headless verification still opens no slot. Audio, preference storage
+and rendering stay inactive in both cases.
+
+Synchronous save failures also block ordinary Player exit until confirmation
+or an explicit choice to leave. A failed publication retains the latest
+validated snapshot for manual retry. A newer request invalidates it. Retry
+rechecks the file and cannot overwrite a newer version. A refused slot reset
+stays unconfirmed and requires a separate decision.
+
+The [Player benchmark](player.md) uses fingerprints of its authored reference
+workloads. The full Two Arenas documents and their controller source are now
+test fixtures. This change does not strip content supplied by a project.
+New native [Player exports](player.md) also remap local compiler source paths.
+
 Player can opt into [background progress saves](player.md#async-saves). The default remains synchronous. The game prepares the snapshot and the slot owner publishes it in order. Only a confirmed current revision counts as saved. A receipt can be released only after the slot owner has processed its outcome. This pilot leaves project files and Player preferences unchanged. A terminated background writer reports an unknown publication outcome and requires reopening the game before further saves.
 
 For opt-in background saves, Play can prepare an idle thread before the first request. Publication still requires an admitted operation. Once the owner collects all accepted receipts, it can poll an idle slot without acquiring the writer mailbox. On a restart, the [Vulkan renderer](gpu-hlsl.md) defers a draw that would create a second cold set of resources while a cancelled frame of the same size is still in flight. The renderer polls completion without waiting.
 
 If any service rejects background mode, setup drops the entire candidate before play. The Player distinguishes a retryable publication failure from a slot requiring recovery. The First Seed measurement separates the costs of tracing and repeatability from the two game comparisons, with the same required Bench decisions in each category.
 
+A [whole-game restart](shared-game-host.md) retains the last confirmed profile in both persistence modes. If a save is pending or failed, the current world stays active so the player can finish saving.
+
 Editor and Player use the shared Vulkan shell. The root and detached windows present Scene and Game graph images on the same device. On CPU Vulkan, the interactive shell lets the UI submit a completed image before more work from its producer. The [Player contract](player.md) describes the wait limit, image lifetime and diagnostic checks. The [Windows startup benchmark](bench.md#editor-first-frame) compares the first visible Editor frame with a rebuilt reference. The [paired S1/S2 result](evidence/r26-player/README.md) records the effect of native window pacing against R0.6.
 
 The [external SDK consumer](external-sdk.md) uses an exported source SDK and an independent Cargo project. Player validates and executes the selected composition with the game’s own registrations. For [#207](https://github.com/ModuleEngine/ModuleEngine/pull/207), two Windows projects built `sample.counter` without changing the SDK. Headless replay, separate windows, incompatible schema rejection and independent updates were verified. The example renders the scene on the CPU and presents the window through Vulkan. The check covers this source SDK and game. A stable Rust ABI, Vulkan timing and the complete 1.0 delivery remain outside its scope.
+
+Fresh external counter projects build a separate `sample-counter-pack`
+developer tool for preparing content. The game rejects preparation commands.
+Distribute only `sample-counter-game` and its sealed `content` directory.
+Content includes a README and three notices from the fixed SDK.
+New templates include the tools for project creation, explicit updates and
+builds with SDK verification. These commands work without the engine checkout.
+Existing projects keep their original command line.
+
+A game can pass its own controls and HUD to `run_host_with_ui` for the active
+runtime owner. The external counter demonstrates this binding without a stock
+registration. Its egui test covers input, state, HUD text and restart without
+a native window. Editor and benchmark registrations are unchanged.
 
 Packaged applications use the precompiled-only script provider. Editor Play and export retain the authoring provider. Existing Custom manifests are unchanged.
 
@@ -30,6 +61,8 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 
 - **Editor builds.** The default `full` Editor links ARPG, Puzzle, G1 and the reference capabilities. The `light` and `authoring-min` build profiles offer reduced project capabilities without stock games. One package table drives the stock Cargo and registration wiring. The CLI lists installed templates in `--help` and creates projects through `--new <template>`. The [composition contract](editor-extensions.md#r41-editor-extensions) describes build flags and package registration.
 - **World.** R1.8 completed the Bevy-backed ECS storage change within its accepted performance bounds. Core owns stable IDs, the fixed-tick schedule and rollback. Object remains a compatibility provider. The Editor world controls resolve installed defaults from the registry and operate on the connected world. An explicit replacement records `world.store@1` in the [Engine profile](engine-profiles.md). ARPG can borrow the native `actor` projection while authored and portable values remain exact JSON. Its [native tick frame](shared-game-host.md#native-module-data) can stay typed across Rapier and Custom Rust. GameHost extracts the retained render scene from the accepted world. R1.9 supports [batch edits of transforms and one named JSON component](ecs-world.md#r19-batch-motion). See the [R1 record](product-roadmap.md#rebuild-r1) and [ECS contract](ecs-world.md).
+- **Game snapshots.** The [worker](shared-game-host.md#worker-publications) shares an immutable copy of the last committed world and a separate accepted document across frame and status updates. A halted session keeps its last pose and no longer schedules fixed steps until the world resumes.
+- **Long games.** [Module data](optional-gameplay.md#module-data) is shared until mutable access. Garden reuses accepted state validation on idle ticks and checks a single blocked direction against the current position. A changed profile still goes through full validation.
 - **Renderer.** R2.4 is accepted on the recorded reference. The stock path uses retained GPU scene data, frustum culling and indirect draws on qualifying Vulkan devices. With a sampled D32 attachment, a current-frame depth seed also enables Hi-Z rejection. The measurements and their limits are in the [R2.4 receipt](evidence/r24/README.md). R2.5 derives image barriers and shares memory across disjoint transient lifetimes. In the [matched S4 check](evidence/r25-s4/receipt.md), Forward and Deferred match the reference pixels and use 43.48% and 51.85% less graph image memory per slot.
 - **Review follow-up.** RV-A, RV-B and RV-C are complete in the roadmap. Scene and Play follow the connected provider. History retains opaque authored data while checking required files. Linked-template drafts survive selection changes. The [ARPG tick trial](evidence/rv-c-arpg/README.md) with 20 live enemies supports the recorded [R6 decision](decisions.md#rv-c-arpg-tick). [RV-D scope](product-roadmap.md#rebuild-rv-d) records separate maintenance criteria.
 
