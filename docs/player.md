@@ -324,7 +324,7 @@ Each profile describes a specific fixture. Each top-level game in a comparison a
 
 The report identifies the executable separately. The counter executable sits outside its content manifest. Compare its hash with the trusted build receipt. A positive stock Forward shader signature reports Engine code embedded in the Vulkan build. Author-written shaders have a different ownership boundary. A negative signature cannot rule out arbitrary source text. This check complements the package loader and execution tests.
 
-A legacy Custom export can retain the same Rust text in `project.json` and `scripts/<id>/script.json`. Two Arenas is an example. Shipping a prebuilt worker removes the need for a compiler on the target. Check what the files contain before sharing such a package. Neither reference profile accepts it.
+A legacy Custom export can retain the same Rust text in `project.json` and `scripts/<id>/script.json`. Two Arenas is an example. Shipping a prebuilt worker removes the need for a compiler on the target. Check what the files contain before sharing such a package. All three reference profiles reject it.
 
 <a id="minimal-audio-package"></a>
 
