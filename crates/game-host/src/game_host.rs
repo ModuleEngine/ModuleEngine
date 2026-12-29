@@ -978,7 +978,7 @@ pub struct GameHost {
     pub device: String,
     pub root: PathBuf,
     pub backend_root: PathBuf,
-    document: GraphDocument,
+    document: Arc<GraphDocument>,
     live_document: Arc<Mutex<GraphDocument>>,
     renderer: Option<Box<dyn FrameRenderer>>,
     presentation_target: Option<Arc<dyn PresentationTarget>>,
@@ -1054,12 +1054,17 @@ impl GameHost {
             .snapshot(&self.document, self.session.state().time, &raw)
     }
     pub fn script_ui_snapshot(&self) -> Result<ScriptUiSnapshot, String> {
-        let settings = self.player_settings_snapshot()?;
+        self.script_ui_for(&self.player_settings_snapshot()?)
+    }
+    pub(crate) fn script_ui_for(
+        &self,
+        settings: &ScriptSettingsSnapshot,
+    ) -> Result<ScriptUiSnapshot, String> {
         Ok(self
             .player_settings
             .lock()
             .map_err(|_| "Player settings poisoned")?
-            .menus(&settings))
+            .menus(settings))
     }
     /// Diagnostic access to the separate preference service owner; no path is invented here.
     pub fn player_preferences_diagnostics(&self) -> Value {
@@ -1491,7 +1496,7 @@ impl GameHost {
             device,
             root,
             backend_root,
-            document,
+            document: Arc::new(document),
             contributions,
             live_document,
             renderer,
@@ -1775,7 +1780,7 @@ impl GameHost {
             .map_err(|_| "Game configuration poisoned")?;
         self.session = session;
         self.contributions = contributions;
-        self.document = document.clone();
+        self.document = Arc::new(document.clone());
         *live = document.clone();
         if let Some(content) = staged_content {
             self.content = content;
@@ -3038,7 +3043,7 @@ impl GameHost {
         Ok(())
     }
     pub fn sync_document(&mut self, document: &GraphDocument) -> Result<(), String> {
-        if document == &self.document {
+        if document == self.document.as_ref() {
             return Ok(());
         }
         self.validate_script_asset_manifest(document)?;
@@ -3175,7 +3180,7 @@ impl GameHost {
             self.render_activity = None;
         }
         self.poll_preparation(document)?;
-        if document == &self.document {
+        if document == self.document.as_ref() {
             return Ok(());
         }
         if document.execution_eq_with_registry(&self.document, &self.composition.modules) {
@@ -3325,6 +3330,9 @@ impl GameHost {
     pub fn accepted_document(&self) -> &GraphDocument {
         &self.document
     }
+    pub(crate) fn shared_document(&self) -> Arc<GraphDocument> {
+        Arc::clone(&self.document)
+    }
 
     pub(crate) fn accepted_execution_eq(&self, document: &GraphDocument) -> bool {
         self.document
@@ -3358,7 +3366,7 @@ impl GameHost {
             .overrides
             .lock()
             .map_err(|_| "Render controls poisoned")?;
-        self.document = document.clone();
+        self.document = Arc::new(document.clone());
         *live = document.clone();
         *overrides = controls;
         self.player_settings
@@ -3377,7 +3385,7 @@ impl GameHost {
             .live_document
             .lock()
             .map_err(|_| "Game configuration poisoned")?;
-        self.document = document.clone();
+        self.document = Arc::new(document.clone());
         *live = document.clone();
         self.player_settings
             .lock()

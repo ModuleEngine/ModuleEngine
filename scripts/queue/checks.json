@@ -19,7 +19,22 @@
         "module-engine-host",
         "--lib",
         "--",
-        "publication_",
+        "--test-threads=1"
+      ],
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-core",
+        "--features",
+        "system-access-checks",
+        "--lib",
+        "--",
         "--test-threads=1"
       ]
     ]

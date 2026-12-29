@@ -955,7 +955,7 @@ fn author_preview_reuses_content_and_custom_and_rejects_failed_edits_transaction
                 host.renderer_performance().pipeline_creations,
                 prepared_performance.pipeline_creations
             );
-            assert_eq!(host.document, document);
+            assert_eq!(host.accepted_document(), &document);
             assert_eq!(*host.live_document.lock().unwrap(), document);
             assert!(Arc::ptr_eq(&slot, &host.slots["game-controller"]));
             assert_eq!(slot.lock().unwrap().state().unwrap(), owned_state);

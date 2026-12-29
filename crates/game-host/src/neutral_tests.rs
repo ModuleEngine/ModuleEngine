@@ -849,6 +849,9 @@ impl ExecutableSystem for Step {
             .game
             .module_data
             .insert("fixture.steps".into(), state.clone());
+        if context.input.pressed("fixture.halt") {
+            context.game.control.halted = true;
+        }
         if context.input.pressed("pulse") {
             let pulses = context
                 .game

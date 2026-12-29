@@ -1604,8 +1604,8 @@ impl SystemExecutor {
             resource.value = match resource.data_type.as_str() {
                 "GameInput" => serde_json::to_value(input).map_err(|e| e.to_string())?,
                 "GameEvents" => serde_json::to_value(events).map_err(|e| e.to_string())?,
-                // GameWorld uses the typed capability, without copying entities.
-                _ => resource.value.clone(),
+                // The typed world and ordinary payloads already have owners.
+                _ => continue,
             };
         }
         Ok(())

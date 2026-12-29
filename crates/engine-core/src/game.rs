@@ -9,7 +9,7 @@ use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Module-defined input values and pressed action names. Restart is a host control.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -159,6 +159,7 @@ pub struct GameSession {
     project: GameProject,
     kind: WorldKind,
     state: GameState,
+    published_state: OnceLock<Arc<GameState>>,
     executor: SystemExecutor,
     registry: SystemRegistry,
     provider: Option<Box<dyn WorldProvider>>,
@@ -308,6 +309,7 @@ impl GameSession {
             project,
             kind,
             state,
+            published_state: OnceLock::new(),
             executor,
             registry,
             provider,
@@ -373,6 +375,14 @@ impl GameSession {
     pub fn state(&self) -> &GameState {
         &self.state
     }
+    /// The first reader of a committed state freezes a copy. Readers of
+    /// status and frame updates share it without lending out the live ECS.
+    pub fn shared_state(&self) -> Arc<GameState> {
+        Arc::clone(
+            self.published_state
+                .get_or_init(|| Arc::new(self.state.clone())),
+        )
+    }
     /// Seed opaque source-owned data before the first simulation operation.
     /// All keys are validated together; conflicts or a rejected contribution
     /// preserve the previous state. This is not whole-session restoration.
@@ -390,6 +400,7 @@ impl GameSession {
         }
         validate_game_state(&self.project, &self.registry, &candidate)?;
         self.state = candidate;
+        self.published_state.take();
         Ok(())
     }
     pub fn events(&self) -> &[GameEvent] {
@@ -513,6 +524,7 @@ impl GameSession {
         match self.apply_staged_commands(commands) {
             Ok(()) => {
                 self.state.world.finish_tick(original.world);
+                self.published_state.take();
                 Ok(())
             }
             Err(error) => {
@@ -632,6 +644,7 @@ impl GameSession {
             let transition = transaction.prepared_transition.take();
             drop(transaction);
             self.events.extend(tick_events);
+            self.published_state.take();
             self.state.tick += 1;
             self.state.time += 1. / 60.;
             self.accumulator -= 1. / 60.;
@@ -772,6 +785,7 @@ impl GameSession {
         self.executor
             .stop(&mut stopped_state, &mut stopped_events)?;
         self.state = transition.state;
+        self.published_state.take();
         self.provider = transition.provider;
         self.executor = transition.executor;
         self.events = stopped_events;
@@ -1388,6 +1402,58 @@ mod tests {
             .unwrap()
     }
     #[test]
+    fn publication_snapshots_follow_commits_even_without_a_tick() {
+        for kind in [WorldKind::Objects, WorldKind::Ecs] {
+            let mut session = session(kind);
+            let initial = session.shared_state();
+            session
+                .seed_module_data(BTreeMap::from([("fixture.shared".into(), json!(7))]))
+                .unwrap();
+            let seeded = session.shared_state();
+            assert!(!Arc::ptr_eq(&initial, &seeded));
+            assert!(!initial.module_data.contains_key("fixture.shared"));
+            assert_eq!(seeded.module_data["fixture.shared"], json!(7));
+            assert!(
+                session
+                    .seed_module_data(BTreeMap::from([("fixture.shared".into(), json!(2))]))
+                    .is_err()
+            );
+            assert!(Arc::ptr_eq(&seeded, &session.shared_state()));
+            let transform = Transform {
+                translation: [8., 4., 2.],
+                ..Default::default()
+            };
+            session
+                .apply_commands(&[WorldCommand::SetTransform { id: 2, transform }])
+                .unwrap();
+            let edited = session.shared_state();
+            assert_eq!(edited.world.object(2).unwrap().transform, transform);
+            assert_ne!(seeded.world.object(2).unwrap().transform, transform);
+            assert_eq!(edited.tick, initial.tick);
+            assert!(
+                session
+                    .apply_commands(&[WorldCommand::Remove { id: u64::MAX }])
+                    .is_err()
+            );
+            assert!(session.transition("unknown").is_err());
+            assert_eq!(session.step(0., &GameInput::default()).unwrap(), 0);
+            assert!(Arc::ptr_eq(&edited, &session.shared_state()));
+            assert_eq!(edited.as_ref(), session.state());
+            session.transition("destination").unwrap();
+            let moved = session.shared_state();
+            assert_eq!(moved.tick, edited.tick);
+            assert_eq!(moved.scene, "destination");
+            assert_eq!(edited.scene, "source");
+            session.restart().unwrap();
+            let restarted = session.shared_state();
+            assert_eq!(restarted.tick, initial.tick);
+            assert_eq!(restarted.scene, "source");
+            assert!(!restarted.module_data.contains_key("fixture.shared"));
+            assert!(!Arc::ptr_eq(&moved, &restarted));
+        }
+    }
+
+    #[test]
     fn fixed_tick_timing_tracks_commits_and_clears_on_restart_or_toggle() {
         let mut session = session(WorldKind::Ecs);
         let input = GameInput::default();
@@ -1423,11 +1489,14 @@ mod tests {
                 .unwrap();
         session.set_tick_profiling(true);
         control.reject_stop.store(true, Ordering::SeqCst);
+        let before = session.shared_state();
         let error = session
             .step(1. / 60., &input(&["transition"], 0.))
             .unwrap_err();
         assert!(error.contains("stop rejected"));
         assert_eq!(session.state().tick, 1);
+        assert_eq!(before.tick, 0);
+        assert_eq!(session.shared_state().tick, 1);
         assert!(session.take_profiled_ticks_ms().is_some());
     }
     #[test]
