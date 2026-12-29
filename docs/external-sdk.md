@@ -15,8 +15,16 @@ From the selected committed engine checkout, using Python 3.9 or newer:
 ```text
 python scripts/external_sdk.py export . E:/my-counter/sdk
 python scripts/external_sdk.py export-template . E:/counter-template
-python scripts/external_sdk.py create E:/my-counter/sdk E:/my-counter/game my.counter E:/counter-template
-python scripts/external_sdk.py verify E:/my-counter/game
+```
+
+The developer needs those two exports and the toolchain. The exported template
+contains `sdk.py` from the audited commit and the project's `build.py`. Check
+the trusted origin of both exports before running any of their tools. Use
+Python 3.9 or later. The following commands run without the engine checkout.
+
+```text
+python -IB E:/counter-template/sdk.py create E:/my-counter/sdk E:/my-counter/game my.counter E:/counter-template
+python -IB E:/my-counter/game/sdk.py verify E:/my-counter/game
 ```
 
 Use a new destination for each export. Only a committed `full` delivery with
@@ -34,10 +42,10 @@ The consumer is beside its own `sdk` directory and has its own `[workspace]`,
 `sdk.lock.json` and `Cargo.lock`. The project ID and exact SDK package digest are
 compiled into the application. A second project has independent pins and locks.
 
-Run `verify` before every build. Do not edit installed SDK files to implement a
-game. Replace a fixed SDK only as an explicit project upgrade, review the changed
-SDK digest and dependency resolution, then explicitly run
-`python scripts/external_sdk.py pin E:/my-counter/game <reviewed-sdk-package-sha256>`
+The delivered build command verifies the installed SDK before and after Cargo.
+Do not edit installed SDK files to implement a game. To upgrade, replace the
+SDK explicitly, review its digest and dependency resolution and run
+`python -IB E:/my-counter/game/sdk.py pin E:/my-counter/game <reviewed-sdk-package-sha256>`
 to update this project's `sdk.lock.json`.
 Changing one project's pin leaves the other projects unchanged. Hashes detect
 changes to bytes. They cannot establish publisher identity or isolate native code.
@@ -53,9 +61,17 @@ final replacement or guarantee recovery after power loss.
 
 ```text
 cd E:/my-counter/game
-cargo build --offline --release
-cargo test --offline --locked --release -- --test-threads=1
+python -IB build.py first
+python -IB build.py test
+python -IB build.py build
 ```
+
+Use `first` once with the original SDK lock. The other two commands use
+`--locked`. All three run offline in Release. An optional `--target` selects a
+Cargo target. Calling Cargo directly skips these SDK checks. After a failed
+check, discard the candidate build. Keep the SDK and project unchanged during
+the build. Checks at the boundaries cannot detect a temporary change that was
+reverted during compilation.
 
 The first build seeds dependency choices from the SDK lock and adds the new root
 package to the consumer lock. Review and retain that lock. Subsequent builds use

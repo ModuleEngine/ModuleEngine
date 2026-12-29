@@ -23,10 +23,6 @@ CONSUMER_TESTS = {
 
 
 def run(args, cwd, env, log, expected_code=0, diagnostic=None):
-    if args[0] == "cargo":
-        sdk.verify_consumer(Path(cwd))
-        if Path(cwd).resolve().is_relative_to(ROOT):
-            raise ValueError("Standalone Cargo consumer is inside the engine checkout")
     # The game's replay is a single JSON document. Shutdown diagnostics go to
     # stderr even on a clean exit, and are retained separately for inspection.
     errors = log.with_suffix(".stderr.log")
@@ -41,9 +37,47 @@ def run(args, cwd, env, log, expected_code=0, diagnostic=None):
     return result.returncode
 
 
+def delivered_tool(tool_root, cwd, env, log, *args):
+    run([sys.executable, "-I", "-B", tool_root / "sdk.py", *args], cwd, env, log)
+    return log.read_text(encoding="utf-8").strip()
+
+
+def create_consumer(template, project, name, pin, env, log):
+    parent = project.parent
+    if parent.resolve().is_relative_to(ROOT):
+        raise ValueError("Standalone Cargo consumer is inside the engine checkout")
+    actual = delivered_tool(template, parent, env, log, "create", parent / "sdk", project, name, template)
+    verified = delivered_tool(project, parent, env, log.with_suffix(".verify.log"), "verify", project)
+    if actual != pin or verified != pin or sdk.verify_consumer(project) != pin:
+        raise ValueError("Delivered SDK tools selected the wrong source")
+
+
+def build_consumer(project, action, target_args, env, log):
+    if project.resolve().is_relative_to(ROOT):
+        raise ValueError("Standalone Cargo consumer is inside the engine checkout")
+    sdk.verify_consumer(project)
+    run([sys.executable, "-I", "-B", project / "build.py", action, *target_args], project, env, log)
+    sdk.verify_consumer(project)
+
+
+def reject_changed_sdk(project, env, log):
+    # An extra newline changes the installed bytes while keeping valid JSON.
+    identity = project.parent / "sdk/engine-sdk.json"
+    previous = identity.read_bytes()
+    lock = (project / "Cargo.lock").read_bytes()
+    try:
+        identity.write_bytes(previous + b"\n")
+        run([sys.executable, "-I", "-B", project / "build.py", "first"], project, env, log,
+            expected_code=1, diagnostic="Fixed SDK source inventory differs")
+        if (project / "Cargo.lock").read_bytes() != lock:
+            raise ValueError("Rejected SDK changed the consumer lock")
+    finally:
+        identity.write_bytes(previous)
+    sdk.verify_consumer(project)
+
+
 def test_consumer(project, target_args, env, log):
-    run(["cargo", "test", "--offline", "--locked", "--release", *target_args,
-         "--", "--test-threads=1"], project, env, log)
+    build_consumer(project, "test", target_args, env, log)
     lines = set(log.read_text(encoding="utf-8").splitlines())
     missing = sorted(name for name in CONSUMER_TESTS if f"test tests::{name} ... ok" not in lines)
     if missing:
@@ -230,10 +264,11 @@ def main(output):
         project = parent / "game"
         if (parent / "sdk/examples/external-counter").exists():
             raise ValueError("External game leaked into installed SDK")
-        sdk.create(parent / "sdk", project, f"sample.counter.{side}", template)
-        sdk.verify_consumer(project)
+        create_consumer(template, project, f"sample.counter.{side}", pin, env, output / f"{side}-create.log")
+        if side == "A":
+            reject_changed_sdk(project, env, output / "changed-sdk.log")
         # First resolution only adds the new consumer to its seeded lock.
-        run(["cargo", "build", "--offline", "--release", *target_args], project, env, output / f"{side}-build.log")
+        build_consumer(project, "first", target_args, env, output / f"{side}-build.log")
         test_consumer(project, target_args, env, output / f"{side}-tests.log")
         sdk.verify_consumer(project)
         # Keep the exact dependency resolution for developer reproducibility,
@@ -318,11 +353,12 @@ def main(output):
     new_pin = sdk.export(ROOT, scratch / "A-hidden/sdk", package_revision="2")
     if sdk.inventory(scratch / "A-hidden/sdk") != sdk.inventory(scratch / "A-sdk-retained"):
         raise ValueError("SDK reissue changed source payload bytes")
-    sdk.pin_project(a, new_pin)
+    if delivered_tool(a, scratch, env, output / "A-pin.log", "pin", a, new_pin) != new_pin:
+        raise ValueError("Delivered updater selected the wrong SDK")
     sdk.verify_consumer(a)
     source = a / "src/counter.rs"
     source.write_text(source.read_text(encoding="utf-8").replace('VERSION: &str = "1.0.0"', 'VERSION: &str = "1.1.0"').replace('STEP: u64 = 1', 'STEP: u64 = 2'), encoding="utf-8")
-    run(["cargo", "build", "--offline", "--locked", "--release", *target_args], a, env, output / "A-updated-build.log")
+    build_consumer(a, "build", target_args, env, output / "A-updated-build.log")
     test_consumer(a, target_args, env, output / "A-updated-tests.log")
     updated = output / "A-updated"
     updated.mkdir()
@@ -362,6 +398,8 @@ def main(output):
               "replays": 4, "negative_package_controls": 12, "delivery_files": inventories,
               "data_without_rebuild": {"product": "A-data", "red": 17, "unchanged_exe": True},
               "independent_sdk_update_rejected": True,
+              "delivered_template_tools": {name: sdk.digest(template / name) for name in ("build.py", "sdk.py")},
+              "changed_sdk_refused_before_first_build": True,
               "valid_A_update": {"sdk_pin": new_pin, "module_version": "1.1.0", "counter": 240, "B_late_run_exact": True, "SDK_source_payload_unchanged": True},
               "developer_tools": {label: sdk.digest(tool) for label, tool in producers.items()},
               "runtime_authoring_refusals": 2 * len(deliveries), "rollback_A_exact": True,
@@ -369,5 +407,49 @@ def main(output):
               "window_tested": False})
 
 
+def ci_check():
+    """Exercise an external Cargo root in the existing hosted Player job."""
+    import tempfile
+
+    output = ROOT / "outputs/verification/external-sdk"
+    output.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env.pop("CARGO_BUILD_TARGET", None)
+    env["CARGO_TARGET_DIR"] = str(ROOT / "target")
+    products = ROOT / "target/release"
+    extension = ".exe" if os.name == "nt" else ""
+    with tempfile.TemporaryDirectory(prefix="me-sdk-", dir=env.get("RUNNER_TEMP")) as directory:
+        scratch = Path(directory).resolve()
+        if scratch.is_relative_to(ROOT):
+            raise ValueError("External consumer requires a temporary directory outside the checkout")
+        template, project = scratch / "template", scratch / "game"
+        sdk.export_template(ROOT, template)
+        pin = sdk.export(ROOT, scratch / "sdk")
+        create_consumer(template, project, "sample.counter.ci", pin, env, output / "create.log")
+        reject_changed_sdk(project, env, output / "changed-sdk.log")
+        build_consumer(project, "first", [], env, output / "build.log")
+        test_consumer(project, [], env, output / "tests.log")
+        game = products / ("sample-counter-game" + extension)
+        pack = products / ("sample-counter-pack" + extension)
+        delivery = scratch / "release"
+        delivery.mkdir()
+        shutil.copy2(game, delivery / game.name)
+        run([pack, "--seal", delivery / "content"], scratch, env, output / "seal.log")
+        files = delivery_inventory(delivery, game.name)
+        check_delivery_documents(delivery, scratch / "sdk")
+        for name in ("template", "game", "sdk"):
+            (scratch / name).rename(scratch / (name + "-hidden"))
+        run([delivery / game.name], scratch, env, output / "play.log")
+        report = sdk.read(output / "play.log")
+        if (report["sdk"]["project_id"] != "sample.counter.ci" or report["sdk"]["sdk_sha256"] != pin
+                or report["ticks"] != 120 or report["states"] != {"counter": {"ticks": 120}}
+                or report["module_version"] != "1.0.0" or files != delivery_inventory(delivery, game.name)):
+            raise ValueError("External consumer did not run its own fixed game and preserve the delivery")
+        print("External SDK verified, built and replayed for 120 ticks without a window", flush=True)
+
+
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    if sys.argv[1:] == ["--ci-check"]:
+        ci_check()
+    else:
+        main(Path(sys.argv[1]))
