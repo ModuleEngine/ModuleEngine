@@ -198,9 +198,10 @@ def verify_project_pair(folder, full, env, cwd, runtime, expected_player, eviden
     require(receipts["before-A"] == receipts["edit-A"] == receipts["rollback-A"], "A changed")
     first, active, last = (receipts[key] for key in ("before-B", "edit-B", "rollback-B"))
     require(first == last, "B rollback did not restore the original package and image")
-    require(first["view"] == active["view"] and first["resources"] == active["resources"]
-            and first["commands"] != active["commands"]
-            and first["rgba"] != active["rgba"], "B tone mapping did not change the rendered game in isolation")
+    require(first["commands"] == receipts["before-A"]["commands"], "Different starting render commands")
+    require(all(first[k] == active[k] for k in ("view", "geometry", "resources", "slot"))
+            and all(first[k] != active[k] for k in ("commands", "rgb", "rgba")),
+            "B tone mapping did not change the rendered game in isolation")
     (evidence / "pair.json").write_text(json.dumps(receipts, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print("Verified six packaged scenes, isolated saves and ACES / Reinhard / ACES frames", flush=True)
 

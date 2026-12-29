@@ -74,9 +74,10 @@ The exported executables load distinct profiles through Continue. A keeps its
 one-move win and B keeps a game in progress. To test the image independently
 of these saves, a small consumer of the Player library opens each sealed package
 with services off. It plays the first move east and renders tick 3 at 960×540
-on software Vulkan. The test requires the same game view and assets, different
-render commands and RGBA pixels only for the edited B, and exact recovery after
-rollback. The comparison applies to this fixed input and device within one run.
+on software Vulkan. The test requires visible geometry and stable geometry counts,
+game view and assets. Only the edited B must have different render commands
+and RGB values. Rollback must restore the original RGBA frame exactly.
+The comparison applies to this fixed input and device within one run.
 It does not measure window presentation or require identical pixels across drivers.
 
 <a id="миграция-существующего-проекта"></a>

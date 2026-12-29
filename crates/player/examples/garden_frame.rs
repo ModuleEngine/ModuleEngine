@@ -43,6 +43,7 @@ fn main() -> Result<(), String> {
     let state = host.session.state();
     let game = view(state)?;
     if state.tick != 3
+        || state.scene != "level01"
         || game.current_level != 0
         || game.phase != Phase::Playing
         || game.moves != 1
@@ -51,10 +52,28 @@ fn main() -> Result<(), String> {
         return Err("Expected the first move on First Seed".into());
     }
     let commands = project_commands(&host.shared_document(), 0.)?;
+    host.set_detailed_stats(true);
     let frame = host.render(960, 540)?;
+    if (frame.width, frame.height) != (960, 540)
+        || frame.stats.submitted_triangles == 0
+        || frame.stats.shaded_pixels == 0
+        || !frame
+            .rgba
+            .chunks_exact(4)
+            .any(|p| p[..3] != frame.rgba[..3])
+    {
+        return Err("Expected visible geometry in the First Seed frame".into());
+    }
+    let rgb: Vec<u8> = frame
+        .rgba
+        .chunks_exact(4)
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect();
     let receipt = serde_json::json!({
+        "geometry": frame.stats,
         "commands": canonical_contract_hash(&commands)?,
         "view": canonical_contract_hash(&game)?,
+        "rgb": module_engine_project::hash_bytes(&rgb),
         "rgba": module_engine_project::hash_bytes(&frame.rgba),
     });
     fs::create_dir(output).map_err(|e| e.to_string())?;
