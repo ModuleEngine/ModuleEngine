@@ -68,6 +68,8 @@ fn update(ctx: &mut ScriptContext) {
 
 `AssetWorkspace::new(root, protected_relative_paths)` canonicalizes the project root. The catalog scans `assets/` and additional files already declared in the manifest. External model and HLSL dependencies are included in the index. Protected files/directories are excluded from the browser; operations cannot change them or rewrite a dependency inside a protected backend. When the game and installed Engine share a directory, the editor passes, for example, `assets/gpu` as a protected area.
 
+New Project and `--new` index resources from a package or example before publishing the authored document. The initial scan uses the same protection for installed shaders as the Assets panel. With an unchanged template and no additional destination resources, the next scan preserves the published IDs and hashes. A missing resource or an indexing error aborts creation before publication. This does not change the legacy `--new-game` fixture or import arbitrary assets into an empty project.
+
 By default, preflight checks scene structure. The host passes `workspace.with_composition(composition)` to determine reference types and activity, while `with_validator(|document| ...)` validates the candidate before snapshots, trash, and modified files are written. Types cannot be reconstructed from the validator callback. Without composition, only explicit built-in render contracts are available; source components remain opaque. History replay returns previously recorded document and file boundaries.
 
 <a id="history-resource-check"></a>

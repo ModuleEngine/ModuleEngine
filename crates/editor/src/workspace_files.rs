@@ -395,7 +395,7 @@ pub fn new_project_with_choice(
         return Err("New Project requires a new or empty folder".into());
     }
     let (resource_root, files) =
-        new_template_resources(&mut document, &source_root, distribution, template)?;
+        new_template_resources(&mut document, &source_root, &folder, distribution, template)?;
     check_roots(&resource_root, &folder, &files)?;
     publish(
         folder.join("project.json"),
@@ -429,14 +429,26 @@ pub fn new_project_file_with_choice(
         .parent()
         .ok_or("Destination project has no folder")?;
     let (resource_root, files) =
-        new_template_resources(&mut document, &source_root, distribution, template)?;
+        new_template_resources(&mut document, &source_root, folder, distribution, template)?;
     check_roots(&resource_root, folder, &files)?;
     publish(destination, document, files, distribution, false)
+}
+
+/// Apply the same exclusions during template publication and later Assets scans.
+pub(crate) fn protected_asset_paths(project: &Path, backend: &Path) -> Vec<String> {
+    if let (Ok(project), Ok(backend)) = (project.canonicalize(), backend.canonicalize())
+        && project == backend
+    {
+        vec!["assets/gpu".into()]
+    } else {
+        vec![]
+    }
 }
 
 fn new_template_resources(
     document: &mut GraphDocument,
     source_root: &Path,
+    destination_root: &Path,
     distribution: &Distribution,
     template: ProjectTemplate,
 ) -> Result<(PathBuf, BTreeMap<String, PathBuf>), String> {
@@ -457,11 +469,16 @@ fn new_template_resources(
     }
     .canonicalize()
     .map_err(|e| e.to_string())?;
-    if matches!(resources, TemplateResources::Example(_)) {
-        // The same read-only indexer used by Assets discovers stable IDs and
-        // glTF palette dependencies before normal transactional publication.
+    if matches!(
+        resources,
+        TemplateResources::Example(_) | TemplateResources::Package
+    ) {
+        // Index the files the new project receives before sealing its document.
+        // A project sharing its source package must keep installed shaders out
+        // of its editable catalog just as the first Assets scan does.
         let composition = crate::host::composition_at(&distribution.package_root)?;
-        let infos = module_engine_project::AssetWorkspace::new(&resource_root, [])?
+        let protected = protected_asset_paths(destination_root, &distribution.package_root);
+        let infos = module_engine_project::AssetWorkspace::new(&resource_root, protected)?
             .with_composition(composition)
             .synchronize(document)?;
         if let Some(asset) = infos
@@ -2462,6 +2479,28 @@ mod tests {
                 })
             );
         }
+        let mut shared = template_document(&current, ProjectTemplate::TwoArenas, &full).unwrap();
+        new_template_resources(
+            &mut shared,
+            &source,
+            full_sources.path(),
+            &full,
+            ProjectTemplate::TwoArenas,
+        )
+        .unwrap();
+        let catalog = AssetManifest::from_value(&shared.asset_manifest).unwrap();
+        assert!(
+            catalog
+                .assets
+                .values()
+                .any(|asset| asset.path == "assets/audio/attack.wav")
+        );
+        assert!(
+            catalog
+                .assets
+                .values()
+                .all(|asset| !asset.path.starts_with("assets/gpu/"))
+        );
         assert_eq!(saved.document.game.unwrap().scenes.len(), 2);
         cleanup(&root);
     }
