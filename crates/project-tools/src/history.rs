@@ -149,7 +149,7 @@ impl CheckpointStore {
         };
         let path = self.root.join(format!("{}.json", checkpoint.id));
         let bytes = serde_json::to_vec_pretty(&checkpoint).map_err(|e| e.to_string())?;
-        publish_checkpoint(&path, |file| file.write_all(&bytes))?;
+        publish_new_file(&path, |file| file.write_all(&bytes))?;
         Ok(checkpoint)
     }
 
@@ -234,7 +234,7 @@ fn read_checkpoint(path: &Path) -> Result<Checkpoint, String> {
     Ok(item)
 }
 
-fn publish_checkpoint(
+pub(crate) fn publish_new_file(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
 ) -> Result<(), String> {
@@ -488,7 +488,7 @@ mod tests {
             .unwrap();
         let path = root.join("new.json");
         let before = fs::read(root.join(format!("{}.json", saved.id))).unwrap();
-        let failure = publish_checkpoint(&path, |file| {
+        let failure = publish_new_file(&path, |file| {
             file.write_all(b"{")?;
             assert!(!path.exists());
             assert_eq!(store.list().unwrap().len(), 1);
@@ -498,7 +498,7 @@ mod tests {
         assert!(failure.contains("simulated write failure"));
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         assert!(
-            publish_checkpoint(&path, |file| {
+            publish_new_file(&path, |file| {
                 file.write_all(b"candidate")?;
                 fs::write(&path, b"racing version")
             })
