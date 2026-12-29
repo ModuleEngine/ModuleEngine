@@ -86,6 +86,12 @@ pub trait HostService: Send {
     fn initial_module_data(&self) -> BTreeMap<String, Value> {
         BTreeMap::new()
     }
+    /// Called before a whole-world restart. A launch-only contribution stays
+    /// launch-only. A profile owner can supply confirmed state or refuse a
+    /// restart that would discard an unconfirmed revision.
+    fn restart_module_data(&self) -> Result<BTreeMap<String, Value>, String> {
+        Ok(BTreeMap::new())
+    }
     /// Prepare optional external resources before an interactive session starts.
     /// A service can record a failure in its diagnostics and retry on demand.
     fn prepare_for_play(&mut self) {}
@@ -675,9 +681,20 @@ pub struct HostServices {
 impl HostServices {
     /// Reject conflicting service namespaces before publishing any bootstrap.
     pub fn initial_module_data(&self) -> Result<BTreeMap<String, Value>, String> {
+        self.gather_module_data(|service| Ok(service.initial_module_data()))
+    }
+    pub fn restart_module_data(&self) -> Result<BTreeMap<String, Value>, String> {
+        self.gather_module_data(|service| service.restart_module_data())
+    }
+    fn gather_module_data(
+        &self,
+        read: impl Fn(&dyn HostService) -> Result<BTreeMap<String, Value>, String>,
+    ) -> Result<BTreeMap<String, Value>, String> {
         let mut result = BTreeMap::new();
         for (id, service) in &self.services {
-            for (key, value) in service.initial_module_data() {
+            for (key, value) in
+                read(service.as_ref()).map_err(|e| format!("Host service '{id}': {e}"))?
+            {
                 if key.trim().is_empty() || result.insert(key.clone(), value).is_some() {
                     return Err(format!(
                         "Host service '{id}' has an empty or duplicate bootstrap key '{key}'"

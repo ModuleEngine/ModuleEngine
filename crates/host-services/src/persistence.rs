@@ -575,6 +575,12 @@ impl HostService for PersistenceService {
             .map(|data| BTreeMap::from([(self.config.data_key.clone(), data.clone())]))
             .unwrap_or_default()
     }
+    fn restart_module_data(&self) -> Result<BTreeMap<String, Value>, String> {
+        if self.unconfirmed_effect {
+            return Err("Progress is not saved. Resolve the save error before restarting".into());
+        }
+        Ok(self.initial_module_data())
+    }
     fn consume(&mut self, events: &[GameEvent]) -> Result<(), String> {
         for event in events {
             if self.config.reset_event.as_ref() == Some(&event.name) {

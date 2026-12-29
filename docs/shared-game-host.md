@@ -46,6 +46,8 @@ preparation boundary. A rejected preparation preserves the accepted document,
 session and preview; restarting Play rebuilds from its accepted runtime copy.
 Preparation is not permission to alter a Team blueprint.
 
+On a whole-game Restart, the host requests the latest confirmed profile before stopping the old world. The persistence service contributes only its declared data key. Other services contribute nothing on restart by default. A pending or failed save refuses the restart. Wait for confirmation or resolve the save error, then retry explicitly. The previous session and worker epoch remain active. Ordinary Restart never asks the storage service to reset a slot.
+
 Editor delivery prepares active components and source-owned data, validates the
 derived projection and required contracts, then retains the exact authored
 execution graph. Derived parameter caches are rebuilt by Host on launch.

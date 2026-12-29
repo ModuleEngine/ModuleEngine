@@ -1132,6 +1132,26 @@ impl Fixture {
         )
         .unwrap()
     }
+    pub(crate) fn host_with_profile(&self, storage: &Fixture) -> GameHost {
+        fs::create_dir_all(storage.root.join("profile")).unwrap();
+        let mut doc = self.document.clone();
+        doc.game.as_mut().unwrap().execution.stages[0].nodes[0].params["host_services"] = json!([
+            {"id":"persistence.json","config":{"namespace":"fleet/profile","data_key":"fixture.real-profile/1","write_event":"fixture.persist","version":1},"asset_references":[]}
+        ]);
+        GameHost::build(
+            doc,
+            self.composition.clone(),
+            self.options(
+                RenderMode::Headless {
+                    world_node: "world".into(),
+                },
+                HostServiceRegistry::headless_saves_at(storage.root.join("profile")).unwrap(),
+                true,
+            ),
+            None,
+        )
+        .unwrap()
+    }
     fn candidate(&self, generation: u64, tint: [u8; 3]) -> GraphDocument {
         let mut document = self.document.clone();
         document
@@ -2720,26 +2740,7 @@ fn check_headless_save_conflict(background: bool) {
     let fixture = Fixture::new(false);
     let state = Fixture::new(false);
     let profile = state.root.join("profile");
-    fs::create_dir(&profile).unwrap();
-    let mut doc = fixture.document.clone();
-    doc.game.as_mut().unwrap().execution.stages[0].nodes[0].params["host_services"] = json!([
-        {"id":"persistence.json","config":{"namespace":"fleet/profile","data_key":"fixture.real-profile/1","write_event":"fixture.persist","version":1},"asset_references":[]}
-    ]);
-    let build = || {
-        GameHost::build(
-            doc.clone(),
-            fixture.composition.clone(),
-            fixture.options(
-                RenderMode::Headless {
-                    world_node: "world".into(),
-                },
-                HostServiceRegistry::headless_saves_at(profile.clone()).unwrap(),
-                true,
-            ),
-            None,
-        )
-        .unwrap()
-    };
+    let build = || fixture.host_with_profile(&state);
     let drain = |host: &mut GameHost| {
         let start = Instant::now();
         while host.services.has_pending_effects() {
@@ -2753,6 +2754,7 @@ fn check_headless_save_conflict(background: bool) {
         ..Default::default()
     };
     let mut host = build();
+    let doc = host.accepted_document().clone();
     if background {
         host = host.with_async_saves().unwrap();
     }
@@ -2786,6 +2788,13 @@ fn check_headless_save_conflict(background: bool) {
         host.services.has_unsaved_effects(),
         "background={background}"
     );
+    let before_restart = serde_json::to_value(host.session.state()).unwrap();
+    assert!(host.restart().unwrap_err().contains("not saved"));
+    assert_eq!(
+        serde_json::to_value(host.session.state()).unwrap(),
+        before_restart
+    );
+    assert_eq!(fs::read(&slot).unwrap(), changed);
     fs::write(&slot, &original).unwrap();
     assert!(!host.poll_services());
     assert_eq!(fs::read(&slot).unwrap(), original);

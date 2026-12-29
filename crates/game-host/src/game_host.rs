@@ -1017,6 +1017,8 @@ fn next_presentation_revision() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
+pub(crate) struct RestartProfile(BTreeMap<String, Value>);
+
 impl GameHost {
     pub fn presentation_ids(&self) -> Vec<String> {
         self.contributions
@@ -1808,8 +1810,8 @@ impl GameHost {
             if !dt.is_finite() || dt < 0. {
                 return Err("Game dt/input must be finite and dt nonnegative".into());
             }
-            self.simulation_started = true;
             self.restart()?;
+            self.simulation_started = true;
             return Ok(0);
         }
         self.simulation_started = true;
@@ -1895,6 +1897,28 @@ impl GameHost {
     /// Restart the whole hosted game, including state held outside GameSession.
     /// Retain compiled code, GPU resources and personal camera orbit.
     pub fn restart(&mut self) -> Result<(), String> {
+        let profile = self.prepare_restart()?;
+        self.restart_prepared(profile)
+    }
+
+    /// A refused restart must leave the current game able to resolve or retry
+    /// its save. This phase does not stop the executor or touch pending input.
+    pub(crate) fn prepare_restart(&mut self) -> Result<RestartProfile, String> {
+        self.poll_services();
+        self.services
+            .restart_module_data()
+            .map(RestartProfile)
+            .inspect_err(|error| {
+                let activity = self
+                    .service_activity
+                    .get_or_insert_with(|| BuildProgress::new("Game services"));
+                activity.fail(format!(
+                    "Restart refused. The current game is still active. {error}"
+                ));
+            })
+    }
+
+    pub(crate) fn restart_prepared(&mut self, profile: RestartProfile) -> Result<(), String> {
         let mut slots = self
             .slots
             .values()
@@ -1908,7 +1932,7 @@ impl GameHost {
             .overrides
             .lock()
             .map_err(|_| "Render controls poisoned")?;
-        self.session.restart()?;
+        self.session.restart_with_module_data(profile.0)?;
         for (slot, replacement) in slots.iter_mut().zip(replacements) {
             **slot = replacement;
         }
