@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -13,6 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLS = {"bootstrap.ps1", "env.ps1", "python-runtime.ps1", "python_runtime.py",
          "linux-toolchain.json", "linux_prerequisites.py"}
 FEATURES = ["audio", "g1", "persistence", "ui", "vulkan"]
+# A Team author can add/remove cues and replace a static mesh with an
+# animated one. Full delivers every combination, not only the initial game.
+TEAM_VARIANTS = [prefix + base for prefix in ([], ["animation-gltf"])
+                 for base in (FEATURES, FEATURES[1:])]
 
 
 def require(condition, message):
@@ -49,7 +54,8 @@ def prepare_full(folder):
         shutil.copy2(source, destination)
     # Share Release dependencies with the Editor build. Full still has to
     # select and pin the right variant, and Team has no Cargo workspace.
-    for features in (FEATURES, FEATURES[1:]):
+    for features in TEAM_VARIANTS:
+        print("Prebuilding", ",".join(features), flush=True)
         subprocess.run(["cargo", "build", "--release", "--offline", "--locked",
                         "-p", "module-engine-player", "--no-default-features",
                         "--features", ",".join(features), "--bin", "module-engine-player"],
@@ -70,8 +76,22 @@ def isolated_env(home, package=None):
 
 
 def execute(exe, *arguments, cwd, env, lines=None):
-    return subprocess.run([exe, *arguments], cwd=cwd, env=env, timeout=240, check=True,
-                          text=True, input=lines, stdout=subprocess.PIPE).stdout
+    # On this Linux runner the editor can also start build tools. Stop the
+    # command's own process group before the temporary directory is released.
+    with subprocess.Popen([exe, *arguments], cwd=cwd, env=env, text=True, start_new_session=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        try:
+            output, _ = process.communicate(lines, timeout=240)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+            raise
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, process.args, output)
+        return output
 
 
 def play(player, cwd, env, profile, actions, background):
@@ -103,6 +123,11 @@ def verify_delivery(folder, full):
     require(not read(game)["custom_sources"], "Unexpected source-owned Custom code in G1")
     source = folder / "team"
     execute(editor, "--export-team", game, source, cwd=full, env=env)
+    require(not (full / ".work/player-native-target").exists(), "Full built a missing Player variant")
+    players = {"-".join(features) + "/Player" for features in TEAM_VARIANTS}
+    sealed = inventory(full / "players")
+    require(set(sealed) == players and inventory(source / "players") == sealed,
+            "The G1 Team must carry the four prebuilt variants")
     team = source.rename(folder / "moved team")
     full.rename(folder / "retired full")
     marker = read(team / ".module-engine-package.json")
@@ -112,7 +137,8 @@ def verify_delivery(folder, full):
                                           for name, sha in support.items()), "Unexpected Team helpers")
     variant = f"players/{'-'.join(FEATURES)}/Player"
     expected = marker["backend_files"][variant]
-    require(digest(team / variant) == expected, "Team lost its pinned native Player")
+    require(all(marker["backend_files"][f"players/{p}"] == sha for p, sha in sealed.items()),
+            "Team lost a pinned native Player")
     product = folder / "export"
     execute(team / "ModuleEngine", "--export-game", team / "project.json", product,
             cwd=cwd, env=isolated_env(home, team))
@@ -155,7 +181,8 @@ def verify_delivery(folder, full):
     require(inventory(game_root) == before, "Player changed its own delivery")
     # Keep the evidence without staging paths or the contents of the save.
     receipt = {"player_sha256": expected, "files": len(before), "frame_sha256": digest(image),
-               "features": report["native_features"], "restored": modes, "support": support}
+               "features": report["native_features"], "restored": modes, "support": support,
+               "players": sealed}
     (evidence / "summary.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"Relocated Team exported G1, {len(before)} files, Player SHA-256={expected}", flush=True)
 

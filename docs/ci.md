@@ -76,8 +76,9 @@ The required matrix and the documentation route stay the same.
 
 - **Release** checks changes to Team packaging, project export or its
   [delivery test](../scripts/ci_team_delivery.py). The default Editor seals a
-  Full package with two prebuilt G1 variants. It exports a Team package for
-  Crate Garden without Custom code. The moved Team must export its pinned
+  Full package with four prebuilt G1 variants covering every combination of
+  audio and glTF animation. It exports a Team package for Crate Garden without
+  Custom code and checks all four binaries and pins. The moved Team must export its pinned
   Player without Cargo on the search path. A second move precedes a 960×540
   offscreen frame on lavapipe, a one-move win and a restart of the process with
   the winning profile. Separate profiles exercise both save modes. The Release
