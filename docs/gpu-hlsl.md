@@ -240,6 +240,18 @@ back into its persistent material slot. Changing a stock pass to Custom selects 
 published expanded vertex interface. Player export seals the internal vertex
 stage alongside the stock compatibility stage.
 
+With indexed materials and compatible retained geometry, a stock Forward or
+Deferred scene can keep its opaque and masked geometry on the GPU when a
+surface changes to Blend. The transparency pass still sorts objects by depth,
+preserves input order at equal depth and tests against the opaque depth image.
+Only blended triangles are expanded for this pass. Their material indices follow
+the pending scene's physical slots, even after a removal changes object order.
+`FrameWork.vertex_write_bytes` includes both persistent mesh writes and this
+temporary stream. The cumulative mesh upload counter covers persistent transfers
+only. A skin pose, an unsupported scene pass or insufficient device bindings
+keeps the existing expanded path for mixed scenes. The device must support the
+selected lighting layout for both resident and indexed draws.
+
 Exports seal both fragment variants. An existing Custom pass declaring only `scene_materials` keeps its atlas binding and all 16 parameter slots on every device. [Device selection](hardware-tiers.md#r22-materials).
 
 Inline HLSL searches for literal #include in assets/gpu of the selected package, then at that package's root. A nested quoted include first searches the containing file's directory; an angle include uses assets/gpu→root. JSON from a separate Full/Team package uses its marker/resource root. Standalone JSON without a marker does not make its directory a new compiler root; source_id is not a path. Export gathers these dependencies recursively. Resolved include contents are read before pipeline selection and included in the fingerprint: changing a header invalidates the compile/pipeline cache even when inline text is unchanged. This was verified by changes in real GPU pixels. A macro in place of an include name is rejected during dependency collection so export cannot lose unknown files.
