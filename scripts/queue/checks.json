@@ -15,11 +15,11 @@
         "-p",
         "module-engine-vulkan",
         "--lib",
+        "--",
         "replaced_meshes_do_not_consume",
         "gpu_scene_capacity_fallback",
         "posed_layout_reconciles",
         "posed_meshes_reuse",
-        "--",
         "--nocapture",
         "--test-threads=1"
       ]
