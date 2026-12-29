@@ -13,6 +13,7 @@ ROUTES_FILE = ROOT / ".github" / "ci-routes.json"
 WORKFLOW_FILE = ROOT / ".github" / "workflows" / "ci.yml"
 VERIFICATION_FILE = ROOT / "scripts" / "verification.json"
 ROUTES = ("native", "package", "light")
+DELIVERY_FLAGS = ("team_delivery", "sdk_upgrade")
 LIGHT_ROUTES = ("docs", "site", "policy")
 LIGHT_REASONS = {
     "docs": "only documentation changed",
@@ -311,11 +312,13 @@ def check_gate(needs, jobs=None):
     if not isinstance(selected, dict):
         raise ValueError("Missing or invalid route selection")
     flags = {key: value for key, value in selected.items() if key != "route"}
-    if set(flags) != set(ROUTES) or any(value not in ("true", "false") for value in flags.values()):
+    if set(flags) != set(ROUTES + DELIVERY_FLAGS) or any(value not in ("true", "false") for value in flags.values()):
         raise ValueError("Missing or invalid route selection")
     if selected.get("route") not in (*LIGHT_ROUTES, "full") or (selected["route"] in LIGHT_ROUTES) != (flags["light"] == "true"):
         raise ValueError("Route name does not match the light/full selection")
     light = flags["light"] == "true"
+    if light and any(flags[key] != "false" for key in DELIVERY_FLAGS):
+        raise ValueError("Delivery steps require the full route")
     expected_flag = "false" if light else "true"
     if any(flags[key] != expected_flag for key in ("native", "package")):
         raise ValueError("Native and package must both be selected exactly for the full route")
