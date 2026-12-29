@@ -94,12 +94,18 @@ enum CustomView {
     Both,
 }
 
+struct SceneGesture {
+    before: GraphDocument,
+    scene: String,
+    id: u64,
+    transform: module_engine_core::Transform,
+}
+
 pub struct Editor {
     interactive_ui: bool,
     game_workbench: crate::game_ui::GameWorkbench,
     pub(super) assets: assets_workspace_ui::AssetsWorkbench,
-    scene_gesture_before: Option<GraphDocument>,
-    scene_gesture_scene: Option<String>,
+    scene_gesture: Option<SceneGesture>,
     pub document: GraphDocument,
     registry: ModuleRegistry,
     overview: engine_overview::OverviewCache,
@@ -534,8 +540,7 @@ impl Editor {
                 workbench
             },
             assets: assets_workspace_ui::AssetsWorkbench::default(),
-            scene_gesture_before: None,
-            scene_gesture_scene: None,
+            scene_gesture: None,
             json_draft: serde_json::to_string_pretty(&document).unwrap_or_default(),
             workflow: editor_workflow::Workflow::new(document.clone()),
             document,
@@ -800,7 +805,7 @@ impl Editor {
     }
 
     fn flush_history(&mut self) {
-        if self.scene_gesture_before.is_some() {
+        if self.scene_gesture.is_some() {
             return;
         }
         if self.history_dirty {

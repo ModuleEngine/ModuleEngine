@@ -662,9 +662,7 @@ impl Editor {
         if self.playing || self.game_workbench.is_play_session() {
             return Err("Stop Play before applying a module tool".into());
         }
-        if self.json_dirty
-            || self.game_workbench.has_graph_draft()
-            || self.scene_gesture_before.is_some()
+        if self.json_dirty || self.game_workbench.has_graph_draft() || self.scene_gesture.is_some()
         {
             return Err(
                 "Finish or discard active authoring drafts before applying a module tool".into(),

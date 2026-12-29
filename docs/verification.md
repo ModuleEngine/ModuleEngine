@@ -26,6 +26,8 @@ Use `external-inspector-contracts` to pass a component sheet through the Editor 
 
 `player-controls-contracts` exercises the ordinary Player with G1, Puzzle and ARPG callbacks installed together. It includes refusal of callbacks for a missing or already registered owner. This check runs without a native window.
 
+Use `inspector-edit-contracts` for component drafts, linked templates and the cost of updating the same selection while an inactive scene grows. Use `authoring-gesture-cost` for raw pointer input in the graph, scene drags, Undo and cancellation with a missing preview dependency. Both routes run in Release without a desktop window. Timings cover CPU work through the indicated operation and exclude display latency.
+
 <a id="запуск-и-окружение"></a>
 
 ## Launch and Environment

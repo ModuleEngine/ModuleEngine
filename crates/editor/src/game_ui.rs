@@ -2023,6 +2023,34 @@ impl GameWorkbench {
         }
         Ok(())
     }
+
+    /// The document has already rolled back. Do not keep the cancelled pose
+    /// available for picking when its replacement cannot be prepared.
+    pub fn refresh_cancelled_preview(&mut self, document: &GraphDocument) -> Result<(), String> {
+        if let Err(error) = self.restore_author_candidate(document) {
+            if let Some(job) = self.preview_preparation.take() {
+                job.progress
+                    .succeed("Scene preparation superseded by gesture cancellation");
+                job.retire();
+            }
+            if let Some(mut host) = self.preview_host.take() {
+                host.services.stop();
+                host.cancel_preparation();
+                if self.deferred_preparation {
+                    retire_in_background(host);
+                }
+            }
+            self.preview_document = None;
+            self.accepted_preview_context = None;
+            self.rejected_preview = None;
+            self.rejected_preview_dependencies = None;
+            let message =
+                format!("Scene gesture cancelled. Preview could not be restored: {error}");
+            self.error = Some(message.clone());
+            return Err(message);
+        }
+        Ok(())
+    }
     /// Stopped Game displays authored geometry; Play/Pause retain the source HUD.
     pub fn scene_ui(
         &mut self,

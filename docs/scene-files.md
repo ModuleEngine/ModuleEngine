@@ -141,6 +141,10 @@ from authored `name`, then prefab identity, then `Object <id>`; the engine does
 not infer game-specific roles. ID, parent, prefab and component keys are in the
 hover detail. The selected name also appears in Inspector.
 
+With an unchanged selection, Inspector reads the selected object, its component drafts and linked template without copying the project's other scenes on every redraw. Applying an edit still validates the candidate document.
+
+A transform drag records the scene, object ID and original authored transform. Escape or a document transition restores that transform even after the pane has closed. Other field changes and pending raw JSON stay intact. If the restored scene can no longer load a dependency, the editor reports the error and retires the stale preview. The document stays restored and the cancelled motion adds no Undo entry.
+
 Click a row to select the shared Scene/Inspector object. **F2** or its context
 menu opens Rename; **Delete** removes the object and descendants as one validated
 Undo, clearing existing same-scene references through the existing deletion
