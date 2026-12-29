@@ -180,7 +180,9 @@ class PolicyTests(unittest.TestCase):
                          aabb | render)
         self.assertTrue({"host-worker-cpu", "host-session-cpu"} <= broad)
         self.assertIn("content-cpu", steps("crates/engine-content/src/lib.rs"))
-        self.assertIn("g1-restart-cpu", steps("crates/project-g1/src/lib.rs"))
+        garden = {"g1-restart-cpu", "g1-resume-cpu", "g1-journal-cpu", "g1-invalid-edge-cpu"}
+        self.assertTrue(garden <= steps("crates/project-g1/src/lib.rs"))
+        self.assertTrue(garden <= steps("crates/game-kit/src/history.rs"))
         self.assertIn("custom-cpu", steps("crates/custom-rust/src/lib.rs"))
         self.assertIn("game-kit-cpu", steps("crates/game-kit/src/history.rs"))
         self.assertIn("game-ui-cpu", steps("crates/game-ui/src/lib.rs"))

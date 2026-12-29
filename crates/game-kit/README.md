@@ -60,6 +60,10 @@ call it only after accepting its operation. `undo()` restores the previous state
 and returns a reference, or `None` when exhausted. A new commit after Undo starts
 a new branch; there is no Redo API. `reset(initial)` clears the entire journal.
 
+`undo_states()` borrows previous states in the order that repeated Undo
+would restore them, newest first. It excludes `current()`, does not advance
+the cursor and works without `T: Clone`.
+
 The journal serializes `current` and `past`, including all Undo states. There is
 no fixed history length. Memory and serialized-input limits belong to the
 consumer/storage boundary. `validate(callback)` checks every past state and the

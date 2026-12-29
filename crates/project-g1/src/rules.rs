@@ -142,32 +142,29 @@ fn validate_attempt(attempt: &Attempt, level: &Level) -> Result<(), String> {
     {
         return Err("Saved move count disagrees with Undo history".into());
     }
-    let mut history = attempt.history.clone();
-    while history.can_undo() {
-        let next = history.current().clone();
-        let previous = history.undo().ok_or("Missing saved Undo entry")?;
+    let mut next = attempt.history.current();
+    for previous in attempt.history.undo_states() {
         if level.solved(previous) {
             return Err("Saved Undo history continues after a completed level".into());
         }
-        let mut legal = false;
-        for direction in [
-            Direction::North,
-            Direction::East,
-            Direction::South,
-            Direction::West,
-        ] {
-            if move_position(level, previous, direction)?
-                .is_some_and(|(position, _)| position == next)
-            {
-                legal = true;
-                break;
-            }
-        }
+        // Every accepted move advances the pawn by one cell. Use that fact
+        // only to select the candidate. Replay still checks the whole result,
+        // including the counter, crate identities, pushes and obstacles.
+        let direction = DIRECTIONS.into_iter().find(|d| {
+            let (dx, dy) = d.delta();
+            previous.pawn.offset(dx, dy) == Some(next.pawn)
+        });
+        let legal = match direction {
+            Some(direction) => move_position(level, previous, direction)?
+                .is_some_and(|(position, _)| position == *next),
+            None => false,
+        };
         if !legal {
             return Err("Saved Undo history contains a noncanonical or disconnected move".into());
         }
+        next = previous;
     }
-    if history.current() != &level.initial {
+    if next != &level.initial {
         return Err("Saved Undo history does not begin at the authored level".into());
     }
     Ok(())
