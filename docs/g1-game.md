@@ -80,6 +80,13 @@ handles music and sound effects. The game's source package does not write files
 or open an audio device itself. Service configuration and supported platforms
 belong to the delivered package.
 
+On load, the game checks every state and replays each saved transition against
+the level rules. The pawn's destination identifies the only possible direction.
+The entire result must match, including crate identities, positions and the move
+counter. Validation walks the journal by reference back to the authored level.
+A broken link anywhere in the journal blocks automatic saving. The on-disk
+format and the amount of history retained stay the same.
+
 **Testing two copies.** Crate Garden uses the `crate-garden/default` namespace
 and the `state` slot. Under one user profile, ordinary Player builds share
 progress even when installed in different directories. To test A and B

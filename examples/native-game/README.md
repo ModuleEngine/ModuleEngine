@@ -56,6 +56,10 @@ does not establish who supplied them.
 Extract into an empty folder. On Linux preserve the execute bit on `NativeGarden`.
 The game reads the adjacent `player.json` when the development `content/`
 directory is absent. An explicit `--content-root` still takes precedence.
+For an adjacent package, both `--check-content` and startup require an entry for
+`NativeGarden` (`NativeGarden.exe` on Windows) and reject a stock Player entry.
+Each operation uses the same verified inventory as its project check. An explicit
+development package can still list the stock Player.
 Only the reference First Seed layout is supported by this packaging command.
 
 ## Run

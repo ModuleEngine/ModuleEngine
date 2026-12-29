@@ -6,6 +6,10 @@
 
 The [approved 1.0 architecture](decisions.md#native-sdk-10) is a target, not a claim of implementation. The [roadmap transition](product-roadmap.md#transition-10) separates merged technical work, open candidates and outstanding owner checks.
 
+Native Garden checks its application entry against the same `player.json`
+inventory that Player uses to validate the project. Each launch checks the
+installed package again.
+
 [CI](ci.md#stage-boundary) runs fast checks on code PRs. The final integration PR
 updates the stage key so the queue tests the whole stage on Windows and Linux.
 Record the stage result against the merged SHA.
@@ -19,6 +23,9 @@ metadata together. Asset scans refuse incomplete generations.
 The [product roadmap](product-roadmap.md#map) owns current priorities, status and user acceptance. This page describes implemented technical boundaries. The Cargo version remains 0.4.0. MF-8.1 documentation, the MF-8.2 audit and two accepted cleanups are delivered. Runtime/PreviewBuilder, scalar and register_module_tool extraction remain separate work. The G1/V0.5.4, V0.7.1 and V0.5.0 cards in the roadmap define independent verification. Technical evidence on this page does not replace user acceptance.
 
 The Release Player provides an uncapped preset benchmark with Immediate window presentation and real-time fixed-step simulation. See the [Player command and measurement boundaries](../crates/player/README.md).
+
+[Crate Garden](g1-game.md) validates saved moves without copying the entire
+Undo journal. Restoring a session still checks each state and transition.
 
 An application can [save gameplay without rendering](player.md#headless-saves)
 to an explicit separate profile. The G1 storage diagnostic uses this path.

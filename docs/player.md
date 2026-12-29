@@ -300,6 +300,12 @@ once in that pass. The asset manifest must agree with the verified hashes for
 the normalized paths, including all IDs that refer to a shared file. Missing
 dependencies, uncovered paths and either hash mismatch stop launch.
 
+Native applications can use `validate_package_with_inventory` for an offline
+check and `build_package_host_with_inventory` at startup. Both pass the application
+the document and the verified file hashes from the same read of `player.json`.
+The application can reject the package before renderer selection and service
+startup. The check does not lock installed files against later replacement.
+
 The check is local to one operation. A new launch checks the files again.
 Package verification uses the launch receipt and rechecks project and manifest
 bytes after the run. The settings diagnostic compares the full inventory before

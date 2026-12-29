@@ -1,6 +1,30 @@
 //! Read-only application policy, evaluated before Host/services construction.
 use module_engine_core::{Graph, GraphDocument};
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+
+pub fn accept_package(
+    document: &GraphDocument,
+    files: &BTreeMap<String, String>,
+    installed: Option<&Path>,
+) -> Result<(), String> {
+    // A development export intentionally pins the stock Player. Only the flat
+    // layout needs a pin for this application in the already checked inventory.
+    if let Some(exe) = installed {
+        let game = format!("NativeGarden{}", std::env::consts::EXE_SUFFIX);
+        let name = exe.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let player = module_engine_player::package::PLAYER_EXECUTABLE;
+        if !(name == game || cfg!(windows) && name.eq_ignore_ascii_case(&game))
+            || !files.contains_key(&game)
+            || files
+                .keys()
+                .any(|file| file == player || cfg!(windows) && file.eq_ignore_ascii_case(player))
+        {
+            return Err("Adjacent package must pin Native Garden as its only application".into());
+        }
+    }
+    accept(document)
+}
 
 pub fn accept(document: &GraphDocument) -> Result<(), String> {
     if !document.custom_sources.is_empty() {
@@ -118,6 +142,26 @@ mod tests {
         );
         d
     }
+    #[test]
+    fn installed_game_requires_its_own_pin_while_development_can_use_player() {
+        let doc = garden();
+        let name = format!("NativeGarden{}", std::env::consts::EXE_SUFFIX);
+        let exe = Path::new(&name);
+        let player = module_engine_player::package::PLAYER_EXECUTABLE;
+        let mut files = BTreeMap::from([(player.to_owned(), "a".repeat(64))]);
+        assert!(accept_package(&doc, &files, None).is_ok());
+        assert!(accept_package(&doc, &files, Some(exe)).is_err());
+        files.insert(name.clone(), "b".repeat(64));
+        assert!(accept_package(&doc, &files, Some(exe)).is_err());
+        files.remove(player);
+        assert!(accept_package(&doc, &files, Some(exe)).is_ok());
+        assert!(accept_package(&doc, &files, Some(Path::new("other"))).is_err());
+        if cfg!(windows) {
+            files.insert(player.to_ascii_uppercase(), "a".repeat(64));
+            assert!(accept_package(&doc, &files, Some(exe)).is_err());
+        }
+    }
+
     #[test]
     fn native_content_accepts_g1_and_rejects_custom_or_other_rules_without_mutation() {
         let d = garden();
