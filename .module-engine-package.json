@@ -384,7 +384,7 @@
     "crates/render-vulkan/src/temporal.rs": "a0abe562b84ae62b725b4036370e9ef41f97b4c9c4424f7e8a4530776db731af",
     "crates/render-vulkan/src/temporal_probe.rs": "fc11c88e425881a660686c721407b3659ba8822b740dd42373ac41bfec0889d7",
     "crates/render-vulkan/src/transfer.rs": "9d98264bc1f7f4400d4a013f6bd98bba6be8798ae79acbcd2a5c2079b270737e",
-    "crates/render-vulkan/src/vulkan.rs": "53dd03a39bd786d4ea3420984e44cb842a85731d624841c788b5a65fb0e0b2a5",
+    "crates/render-vulkan/src/vulkan.rs": "e063ae226876b2f9f648b9f3264b87a1e99bf3684fb12a6efec0108886672d6e",
     "crates/render-vulkan/src/window_diagnostic.rs": "bd0bd3cd7bd8b2516dafb4c4640446fa2de4cf50454a19f380b0dc3db52701d1",
     "crates/runtime-script/Cargo.toml": "dd45c33580e87f5ea6c9e051fce48c242e43b481214eb55a55455945479d51ce",
     "crates/runtime-script/src/cache_context.rs": "18d0f003fb2c7ede6ffb7631e7b734dd64458ad675162418dd292caef2ca7e00",
