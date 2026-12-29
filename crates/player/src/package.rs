@@ -992,12 +992,17 @@ mod tests {
         drop(held);
         host.step(1. / 60., &GameInput::default()).unwrap();
         assert_eq!(fs::read(&slot).unwrap(), confirmed);
-        host.retry_saves();
-        assert!(
-            !host.services.has_unsaved_effects(),
-            "retry did not save the win"
-        );
-        drop(host);
+        #[cfg(feature = "ui")]
+        crate::ui::retry_rejected_save_on_exit(host);
+        #[cfg(not(feature = "ui"))]
+        {
+            host.retry_saves();
+            assert!(
+                !host.services.has_unsaved_effects(),
+                "retry did not save the win"
+            );
+            drop(host);
+        }
         let mut reopened = build();
         reopened.step(1. / 60., &GameInput::default()).unwrap();
         reopened

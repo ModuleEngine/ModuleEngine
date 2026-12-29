@@ -273,6 +273,9 @@ struct PersistenceService {
     // An opening error alone is not an attempted write. Once an effect is
     // admitted, only confirmation of the current data or reset clears it.
     unconfirmed_effect: bool,
+    // Only a size-checked synchronous publication failure has replayable
+    // bytes. A new write or reset invalidates them before any validation.
+    retry_bytes: Option<Box<[u8]>>,
     last_error: Option<String>,
     error_kind: Option<&'static str>,
     recovery_file: Option<PathBuf>,
@@ -374,6 +377,7 @@ impl PersistenceService {
             resets: 0,
             write_blocked,
             unconfirmed_effect: false,
+            retry_bytes: None,
             last_error,
             error_kind,
             recovery_file: None,
@@ -388,6 +392,7 @@ impl PersistenceService {
         publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
     ) -> Result<(), String> {
         self.unconfirmed_effect = true;
+        self.retry_bytes = None;
         let mut trace = self.tracing.then(|| SaveTiming {
             mode: "sync",
             attempt: 1,
@@ -473,11 +478,17 @@ impl PersistenceService {
                 capture_trace_bytes(trace, &bytes, self.trace_count < 8);
                 trace.accepted_at = Some(Instant::now());
             }
-            if publish_atomic_observed(&self.path, &bytes, &self.retired, publish, trace.as_mut())?
-            {
-                Ok(Some(bytes))
-            } else {
-                Ok(None)
+            let publication =
+                publish_atomic_observed(&self.path, &bytes, &self.retired, publish, trace.as_mut());
+            match publication {
+                Ok(true) => Ok(Some(bytes)),
+                Ok(false) => Ok(None),
+                Err(error) => {
+                    if !self.background_access {
+                        self.retry_bytes = Some(bytes.into_boxed_slice());
+                    }
+                    Err(error)
+                }
             }
         })();
         if let Some(mut trace) = trace {
@@ -508,6 +519,7 @@ impl PersistenceService {
     }
     fn clear_error(&mut self) {
         self.unconfirmed_effect = false;
+        self.retry_bytes = None;
         self.last_error = None;
         self.error_kind = None;
     }
@@ -525,6 +537,7 @@ impl PersistenceService {
         quarantine: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
     ) -> Result<(), String> {
         self.unconfirmed_effect = true;
+        self.retry_bytes = None;
         let publication = self._lease.clone();
         let _guard = publication
             .publication
@@ -582,8 +595,9 @@ impl HostService for PersistenceService {
         Ok(self.initial_module_data())
     }
     fn consume(&mut self, events: &[GameEvent]) -> Result<(), String> {
-        for event in events {
+        for (index, event) in events.iter().enumerate() {
             if self.config.reset_event.as_ref() == Some(&event.name) {
+                self.retry_bytes = None;
                 self.reset_requests = self.reset_requests.saturating_add(1);
                 if !self.enabled || self.retired.load(Ordering::Acquire) {
                     continue;
@@ -600,6 +614,7 @@ impl HostService for PersistenceService {
                 continue;
             }
             self.requests = self.requests.saturating_add(1);
+            self.retry_bytes = None;
             if !self.enabled || self.retired.load(Ordering::Acquire) {
                 continue;
             }
@@ -619,7 +634,17 @@ impl HostService for PersistenceService {
                     ),
                 ));
             };
-            self.write(data)?;
+            if let Err(error) = self.write(data) {
+                // The rest of a rejected batch is not consumed. Never offer
+                // an older snapshot when a newer request was already made.
+                if events[index + 1..].iter().any(|next| {
+                    next.name == self.config.write_event
+                        || self.config.reset_event.as_ref() == Some(&next.name)
+                }) {
+                    self.retry_bytes = None;
+                }
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -627,10 +652,20 @@ impl HostService for PersistenceService {
         self.unconfirmed_effect
     }
     fn retry_pending(&mut self) -> Result<(), String> {
-        if self.unconfirmed_effect {
-            return Err("Synchronous persistence retains no pending snapshot. Resolve the error and submit the current state again".into());
+        if !self.unconfirmed_effect {
+            return Ok(());
         }
-        Ok(())
+        if !self.can_retry() {
+            return Err("No current save is available for retry. Resolve the error and submit the current state again".into());
+        }
+        let bytes = self.retry_bytes.take().expect("checked retry snapshot");
+        let envelope: Envelope = serde_json::from_slice(&bytes).map_err(|error| {
+            self.latch("write", format!("Cannot decode the pending save: {error}"))
+        })?;
+        drop(bytes);
+        // Recheck ownership and the exact last confirmed source under the
+        // same publication lock as an ordinary write.
+        self.write(&envelope.data)
     }
     fn reset(&mut self) -> Result<(), String> {
         self.requests = 0;
@@ -644,6 +679,7 @@ impl HostService for PersistenceService {
     }
     fn stop(&mut self) {
         self.enabled = false;
+        self.retry_bytes = None;
     }
     fn diagnostics(&self) -> Value {
         self.capture_diagnostics(None)
@@ -654,6 +690,13 @@ impl HostService for PersistenceService {
     }
 }
 impl PersistenceService {
+    fn can_retry(&self) -> bool {
+        self.retry_bytes.is_some()
+            && self.enabled
+            && !self.write_blocked
+            && !self.background_access
+            && !self.retired.load(Ordering::Acquire)
+    }
     fn capture_diagnostics(&self, frame: Option<(&str, &mut crate::ServiceHistory)>) -> Value {
         let mut value = json!({"enabled":self.enabled,"namespace":self.config.namespace,"slot":self.config.slot,
             "data_key":self.config.data_key,"version":self.config.version,"loaded":self.data.is_some(),
@@ -661,6 +704,10 @@ impl PersistenceService {
             "write_blocked":self.write_blocked,"unsaved":self.unconfirmed_effect,
             "last_error":self.last_error,"error_kind":self.error_kind,
             "recovery_file":self.recovery_file.as_ref().map(|path|path.to_string_lossy().into_owned())});
+        if self.unconfirmed_effect {
+            value["mode"] = Value::from("sync");
+            value["retry_available"] = Value::Bool(self.can_retry());
+        }
         if self.tracing {
             self.trace.capture(&mut value, frame);
         }
@@ -1311,6 +1358,118 @@ mod tests {
         drop(saved);
         cleanup(&root);
     }
+    #[test]
+    fn explicit_retry_rechecks_ownership_and_never_restores_an_older_request() {
+        let root = root("sync-retry");
+        let mut saved = service(&root, "profile");
+        let reject =
+            |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        let first = json!({"original":1});
+        let latest = json!({"level":2,"unknown":[null,true,1.2345678901234567]});
+        saved.write(&first).unwrap();
+        let bytes = fs::read(&saved.path).unwrap();
+        saved.write_with(&latest, reject).unwrap_err();
+        assert_eq!(saved.diagnostics()["retry_available"], true);
+        assert!(!saved.has_pending_effects());
+        saved.set_enabled(false);
+        assert!(saved.retry_pending().is_err());
+        saved.set_enabled(true);
+        assert_eq!(fs::read(&saved.path).unwrap(), bytes);
+        saved.retry_pending().unwrap();
+        assert!(!saved.has_unsaved_effects() && saved.retry_bytes.is_none());
+        saved.retry_pending().unwrap();
+        assert_eq!(saved.writes, 2);
+        assert_eq!(
+            service(&root, "profile").initial_module_data()["fixture.resume/1"],
+            latest
+        );
+        // An invalid newer request supersedes the old one too.
+        saved.write_with(&first, reject).unwrap_err();
+        saved
+            .consume(&[GameEvent::new("fixture.save", json!({}))])
+            .unwrap_err();
+        assert_eq!(saved.diagnostics()["retry_available"], false);
+        assert!(saved.retry_pending().is_err());
+        saved.write_with(&first, reject).unwrap_err();
+        let mut other = service(&root, "profile");
+        other.write(&json!({"newer":true})).unwrap();
+        let replaced = fs::read(&saved.path).unwrap();
+        assert!(saved.retry_pending().is_err());
+        assert_eq!(saved.diagnostics()["error_kind"], "stale_save");
+        assert!(saved.retry_bytes.is_none());
+        assert_eq!(fs::read(&saved.path).unwrap(), replaced);
+        drop((saved, other));
+        cleanup(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_unprocessed_later_request_blocks_retry_of_a_superseded_save() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = root("sync-batch");
+        let mut saved = PersistenceService::new(
+            &root,
+            recoverable("profile"),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        saved.write(&json!(0)).unwrap();
+        let original = fs::read(&saved.path).unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&saved.path)
+            .unwrap();
+        let write = |n: u32| GameEvent::new("fixture.save", json!({"data":n}));
+        for next in [write(2), confirmed_reset()] {
+            saved.consume(&[write(1), next]).unwrap_err();
+            assert!(saved.has_unsaved_effects() && !saved.can_retry());
+            assert!(saved.retry_pending().is_err());
+        }
+        saved
+            .consume(&[write(3), GameEvent::new("fixture.unrelated", Value::Null)])
+            .unwrap_err();
+        assert!(saved.can_retry());
+        saved.retry_pending().unwrap_err();
+        assert!(saved.can_retry());
+        drop(held);
+        assert_eq!(fs::read(&saved.path).unwrap(), original);
+        saved.retry_pending().unwrap();
+        assert_eq!(
+            service(&root, "profile").initial_module_data()["fixture.resume/1"],
+            3
+        );
+        drop(saved);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn reset_and_shutdown_invalidate_a_rejected_synchronous_save() {
+        let root = root("sync-stop");
+        let mut saved = PersistenceService::new(
+            &root,
+            recoverable("profile"),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        let reject =
+            |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        saved.write(&json!({"initial":true})).unwrap();
+        saved.write_with(&json!(1), reject).unwrap_err();
+        saved.consume(&[confirmed_reset()]).unwrap();
+        assert!(saved.retry_bytes.is_none());
+        saved.retry_pending().unwrap();
+        assert!(!saved.path.exists());
+        saved.write_with(&json!(2), reject).unwrap_err();
+        assert!(saved.can_retry());
+        saved.stop();
+        assert!(saved.retry_bytes.is_none());
+        assert!(saved.retry_pending().is_err());
+        assert!(!saved.path.exists());
+        drop(saved);
+        cleanup(&root);
+    }
+
     #[test]
     fn disabled_retired_and_unconfigured_reset_events_preserve_file_and_latched_error() {
         let root = root("reset-gates");

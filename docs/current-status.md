@@ -15,9 +15,11 @@ to an explicit separate profile. The G1 storage diagnostic uses this path.
 Ordinary headless verification still opens no slot. Audio, preference storage
 and rendering stay inactive in both cases.
 
-Failed synchronous writes and slot resets now mark progress as unsaved even
-when the queue is empty. The game must submit its current data again after
-resolving the error. A stale owner cannot overwrite the newer file.
+Synchronous save failures also block ordinary Player exit until confirmation
+or an explicit choice to leave. A failed publication retains the latest
+validated snapshot for manual retry. A newer request invalidates it. Retry
+rechecks the file and cannot overwrite a newer version. A refused slot reset
+stays unconfirmed and requires a separate decision.
 
 The [Player benchmark](player.md) uses fingerprints of its authored reference
 workloads. The full Two Arenas documents and their controller source are now

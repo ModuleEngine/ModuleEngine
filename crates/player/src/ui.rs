@@ -696,6 +696,13 @@ pub fn run_benchmark_with_pacing(
         .unwrap_or_else(|| Err("Native benchmark closed without a report".into()))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SaveCloseMode {
+    Direct,
+    Synchronous,
+    Background,
+}
+
 struct Player {
     previous_ui_seconds: Option<f32>,
     worker: GameWorker,
@@ -722,7 +729,7 @@ struct Player {
     save_notice_right: bool,
     benchmark_ready_to_finish: bool,
     save_close_retry_sent: bool,
-    background_saves: bool,
+    save_mode: SaveCloseMode,
 }
 impl Player {
     fn request_viewport(&mut self, size: [u32; 2]) {
@@ -768,7 +775,13 @@ impl Player {
         benchmark: Option<NativeBenchmark>,
         target: Option<Arc<dyn module_engine_core::PresentationTarget>>,
     ) -> Self {
-        let background_saves = host.background_saves_enabled();
+        let save_mode = if host.background_saves_enabled() {
+            SaveCloseMode::Background
+        } else if host.services.requires_save_confirmation() {
+            SaveCloseMode::Synchronous
+        } else {
+            SaveCloseMode::Direct
+        };
         let waiting_for_stand = benchmark.as_ref().is_some_and(|b| b.stand.is_some());
         Self {
             previous_ui_seconds: None,
@@ -812,7 +825,7 @@ impl Player {
             save_notice_right: false,
             benchmark_ready_to_finish: false,
             save_close_retry_sent: false,
-            background_saves,
+            save_mode,
         }
     }
 
@@ -882,7 +895,7 @@ pub fn update_render_diagnostic(
 }
 impl Player {
     fn request_close(&mut self, ctx: &egui::Context) {
-        if !self.background_saves || self.save_close_permitted {
+        if self.save_mode == SaveCloseMode::Direct || self.save_close_permitted {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         } else if self.save_close.is_none() {
             self.next_save_close += 1;
@@ -898,7 +911,7 @@ impl Player {
 
     /// This runs even while minimized or paused, before shell shutdown retires services.
     fn save_ui(&mut self, ctx: &egui::Context) {
-        if !self.background_saves {
+        if self.save_mode == SaveCloseMode::Direct {
             return;
         }
         if ctx.input(|input| input.viewport().close_requested()) && !self.save_close_permitted {
@@ -906,6 +919,9 @@ impl Player {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
         self.save_close_frame = self.save_close.is_some();
+        if !self.save_close_frame && self.save_mode == SaveCloseMode::Synchronous {
+            return;
+        }
         let snapshot = self.snapshot.clone();
         let diagnostics = snapshot
             .as_ref()
@@ -931,7 +947,10 @@ impl Player {
                     .and_then(|services| {
                         services
                             .values()
-                            .filter(|service| service["mode"] == "background")
+                            .filter(|service| {
+                                service["mode"] == "background"
+                                    || (service["mode"] == "sync" && service["unsaved"] == true)
+                            })
                             .find_map(|service| service["last_error"].as_str().map(str::to_owned))
                     })
             });
@@ -961,12 +980,25 @@ impl Player {
             return;
         }
         if self.save_close.is_some() {
+            let may_retry = acknowledged
+                && !pending
+                && self.worker.is_alive()
+                && diagnostics
+                    .and_then(|d| d.as_object())
+                    .is_some_and(|services| {
+                        services.values().any(|service| {
+                            (service["mode"] == "sync" && service["retry_available"] == true)
+                                || (service["mode"] == "background"
+                                    && (service["unsaved"] == true
+                                        || !service["last_error"].is_null()))
+                        })
+                    });
             egui::Window::new("Saving before exit")
                 .collapsible(false).resizable(false).show(ctx, |ui| {
                     ui.label("The game is paused. Progress is saved only after the current revision is confirmed.");
                     ui.label(if pending { "Saving…" } else { "Current progress has not been confirmed." });
                     if let Some(error) = &error { ui.colored_label(egui::Color32::LIGHT_RED, error); }
-                    if ui.add_enabled(acknowledged && !pending, egui::Button::new("Retry save")).clicked() {
+                    if ui.add_enabled(may_retry, egui::Button::new("Retry save")).clicked() {
                         self.pending_commands.push_back(WorkerCommand::RetrySaves);
                     }
                     // A completed measurement or interrupted run requests closure
@@ -1001,7 +1033,7 @@ impl Player {
     }
 
     fn update_logic(&mut self, ctx: &egui::Context) {
-        if self.background_saves
+        if self.save_mode != SaveCloseMode::Direct
             && ctx.input(|input| input.viewport().close_requested())
             && !self.save_close_permitted
         {
@@ -1082,7 +1114,7 @@ impl Player {
                             .exit_start
                             .get_or_insert_with(|| (Instant::now(), std::time::SystemTime::now()));
                     }
-                    if self.background_saves {
+                    if self.save_mode != SaveCloseMode::Direct {
                         self.benchmark_ready_to_finish = true;
                         self.request_close(ui.ctx());
                         return;
@@ -2740,7 +2772,7 @@ mod timing_tests {
         let ctx = egui::Context::default();
         let mut player =
             Player::new_with_target(neutral_test_host(), &ctx, Some(benchmark()), None);
-        player.background_saves = true;
+        player.save_mode = SaveCloseMode::Background;
         player.save_close = Some(77);
         for (ready, finished) in [(false, false), (true, false), (false, true)] {
             player.benchmark_ready_to_finish = ready;
@@ -2784,7 +2816,7 @@ mod timing_tests {
         assert!(run.completion_reached(None));
         let outcome = run.outcome.clone();
         let mut player = Player::new_with_target(neutral_test_host(), &ctx, Some(run), None);
-        player.background_saves = true;
+        player.save_mode = SaveCloseMode::Background;
         player.benchmark_ready_to_finish = true;
         player.save_close = Some(77);
         player.save_close_permitted = true;
@@ -2810,7 +2842,7 @@ mod timing_tests {
         let ctx = egui::Context::default();
         let mut player =
             Player::new_with_target(neutral_test_host(), &ctx, Some(benchmark()), None);
-        player.background_saves = true;
+        player.save_mode = SaveCloseMode::Background;
         let count = |player: &Player| {
             player
                 .benchmark
@@ -3486,7 +3518,13 @@ fn can_retry_saves_on_close(diagnostics: &serde_json::Value) -> bool {
         return false;
     };
     let mut retry = false;
-    for service in services.values().filter(|s| s["mode"] == "background") {
+    for service in services.values() {
+        if service["mode"] == "sync" && service["unsaved"] == true {
+            return false;
+        }
+        if service["mode"] != "background" {
+            continue;
+        }
         if service["unsaved"] == true || !service["last_error"].is_null() {
             if service["retry_on_close"] != true {
                 return false;
@@ -3617,6 +3655,11 @@ mod save_close_tests {
         assert!(!can_retry_saves_on_close(&services));
         services["one"]["retry_on_close"] = serde_json::json!(true);
         assert!(can_retry_saves_on_close(&services));
+        for available in [false, true] {
+            services["two"] =
+                serde_json::json!({"mode":"sync", "unsaved":true, "retry_available":available});
+            assert!(!can_retry_saves_on_close(&services));
+        }
         services["two"] = serde_json::json!({
             "mode":"background", "unsaved":true, "last_error":"write failure"
         });
@@ -3628,9 +3671,9 @@ mod save_close_tests {
     }
 
     #[test]
-    fn synchronous_player_close_keeps_the_original_direct_path() {
+    fn player_without_a_save_service_keeps_the_original_direct_close_path() {
         let mut player = player();
-        assert!(!player.background_saves);
+        assert_eq!(player.save_mode, SaveCloseMode::Direct);
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(Default::default(), |ui| player.request_close(ui.ctx()));
         output.textures_delta.clear();
@@ -3647,7 +3690,7 @@ mod save_close_tests {
     fn live_worker_with_unsaved_or_failed_retry_cannot_confirm_close() {
         let mut player = player();
         player.pending_commands.clear();
-        player.background_saves = true; // UI-only failure fixture, no disk effects.
+        player.save_mode = SaveCloseMode::Background; // UI-only failure fixture, no disk effects.
         player.save_close = Some(11);
         player
             .worker
@@ -3703,6 +3746,81 @@ mod save_close_tests {
         );
         player.worker.shutdown();
     }
+}
+
+#[cfg(all(test, windows, feature = "g1", feature = "persistence"))]
+pub(crate) fn retry_rejected_save_on_exit(host: GameHost) {
+    // Exercise the real actor and close dialog without creating a native window.
+    let ctx = egui::Context::default();
+    let mut player = Player::new_with_target(host, &ctx, None, None);
+    player.pending_commands.clear();
+    assert_eq!(player.save_mode, SaveCloseMode::Synchronous);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let frame = |player: &mut Player, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.))),
+            events,
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            player.snapshot = player.worker.latest();
+            if player.save_close.is_none() {
+                player.request_close(ui.ctx());
+            }
+            player.save_ui(ui.ctx());
+        });
+        let closed = output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&egui::ViewportCommand::Close);
+        let retry = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Retry save" => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        });
+        output.drop_without_applying_deltas();
+        assert!(
+            Instant::now() < deadline,
+            "missing worker acknowledgement or retry"
+        );
+        (closed, retry)
+    };
+    loop {
+        assert!(!frame(&mut player, vec![]).0);
+        if player.snapshot.as_ref().is_some_and(|s| {
+            s.save_close_request == Some(1) && s.services_unsaved && !s.services_pending
+        }) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    for _ in 0..3 {
+        assert!(!frame(&mut player, vec![]).0);
+    }
+    let (closed, pos) = frame(&mut player, vec![]);
+    assert!(!closed && !player.save_close_permitted && !player.save_close_retry_sent);
+    let pos = pos.expect("explicit retry is visible");
+    assert!(!frame(&mut player, vec![egui::Event::PointerMoved(pos)]).0);
+    for pressed in [true, false] {
+        assert!(
+            !frame(
+                &mut player,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }]
+            )
+            .0
+        );
+    }
+    while !frame(&mut player, vec![]).0 {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(player.save_close_permitted);
+    assert!(!player.snapshot.as_ref().unwrap().services_unsaved);
+    player.worker.shutdown();
 }
 
 #[cfg(test)]

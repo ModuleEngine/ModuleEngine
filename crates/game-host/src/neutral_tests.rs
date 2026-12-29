@@ -2803,7 +2803,7 @@ fn check_headless_save_conflict(background: bool) {
     } else {
         assert!(host.services.retry_pending().is_err());
         assert!(host.services.has_unsaved_effects());
-        // The synchronous service does not own a pending payload to replay.
+        // A stale source is never retained as a retryable publication.
         host.step(DT, &input(latest.clone())).unwrap();
     }
     drain(&mut host);

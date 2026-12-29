@@ -29,9 +29,20 @@ After a failed synchronous write or reset, `has_unsaved_effects()` and
 `unsaved` remain true through idle polling and a host reset. A confirmed save
 of the current data or a successful slot reset clears the flag. An opening
 error alone sets no such flag. Always check `last_error` and `write_blocked`
-as well. The synchronous owner retains no retry payload. Submit the current
-state again after resolving the error. `retry_pending()` reports an error if
-called on an unconfirmed synchronous effect.
+as well. When publication of the current validated snapshot fails, the
+synchronous owner retains one serialized envelope of at most 8 MiB. An
+unconfirmed synchronous operation exposes `retry_available`. If true, call
+`retry_pending()` explicitly after resolving the cause. The same slot lease
+and source comparison apply. A failed repeat of the publication can be retried.
+A newer request, even a malformed request or an unprocessed later write or
+reset in the same batch, invalidates the older snapshot. Stop releases it.
+Failed validation, changed sources and slot resets cannot be replayed. Submit
+the latest state again only when the slot permits it.
+
+A service that requires a final confirmation declares
+`HostService::requires_save_confirmation()`. The default follows background
+write support. The gameplay persistence owner requests this check in both
+modes. Player pauses the worker for that check before ordinary shutdown.
 
 An explicitly enabled request acquires an OS lease for the canonical application root, namespace and slot before reading. Another process receives a named-slot refusal without replacing the save. Instances in one process share the lease so a candidate service can be prepared before replacing the previous service. They retain independent source revisions: a stale instance cannot overwrite the newer instance's publication. The last instance releases the lease; process termination releases it as well. Disable and Stop suppress effects; neither they nor ordinary reset release ownership before the instances are dropped. Different slots remain independent. Factory installation and omitted/disabled requests perform no filesystem access.
 

@@ -285,7 +285,10 @@ class PreparationTests(unittest.TestCase):
             lease = service.index("let _guard = publication\n            .publication", wait)
             self.assertLess(lease, service.index("drop(wait);", wait))
             self.assertIn("if !self.background_access && publication.background_owner.load", service)
-            self.assertIn("else { publish_atomic_observed(&self.path, &bytes, &self.retired, publish, trace.as_mut())? }", service)
+            self.assertIn("if crate::garden_save_probe::memory() { Ok(!self.retired.load(Ordering::Acquire)) } "
+                          "else { publish_atomic_observed(&self.path, &bytes, &self.retired, publish, trace.as_mut()) }", service)
+            self.assertIn("match publication {", service)
+            self.assertIn("self.retry_bytes = Some(bytes.into_boxed_slice())", service)
             for phase, statement in (("write_all", "let written = file.write_all(bytes);"),
                                      ("sync_all", "let synced = file.sync_all();"),
                                      ("close", "drop(file);"),

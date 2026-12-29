@@ -98,6 +98,9 @@ impl HostService for PersistenceOwner {
     fn background_writes_enabled(&self) -> bool {
         self.background.is_some()
     }
+    fn requires_save_confirmation(&self) -> bool {
+        true
+    }
     fn acknowledge_effect(&mut self, session: u64, ticket: u64) -> bool {
         self.service_mut().acknowledge_effect(session, ticket)
     }

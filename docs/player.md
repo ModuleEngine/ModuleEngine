@@ -59,9 +59,12 @@ can leave progress unsaved even when no operation is pending.
 
 Inspect the service's `last_error` and `write_blocked` diagnostics on open
 and after a refusal. An invalid read-only slot can already have an error
-before the game tries to write. A synchronous refusal retains no new payload.
-Resolve the cause and have the game submit its current state again. Only
-the background owner can retry its retained snapshot through `retry_saves()`.
+before the game tries to write. If a synchronous publication fails after
+validation, `retry_available` is true while its current snapshot can be retried.
+Resolve the cause and call `retry_saves()` explicitly. Idle polling does not
+retry it. A newer request supersedes the snapshot. A reset or stale file
+cannot be retried this way. Check the slot and submit current data again
+when safe. A background owner keeps its own bounded retry snapshot.
 
 The G1 pipe diagnostic `--persistence-check --state-root <profile>` uses this
 path and still requires a marked, isolated test profile. It refuses Custom
@@ -101,11 +104,12 @@ while the profile is still valid.
 
 If the background writer unwinds, its current request fails with an unknown publication outcome and accepted dependants fail with `failed_dependency`. No successful receipt is fabricated. The terminated queue rejects new requests and retries; reopen the game to read and validate the actual save before continuing. Idle polling and close do not restart the writer. The slot is released only after the writer stops. This handles Rust unwinding in this writer, not process abort or power loss. Source reads grow their buffer for the actual bytes up to the existing 8 MiB limit, without trusting file metadata or skipping byte comparison.
 
-Closing pauses game mutations before retirement. The responsive window waits for
-the acknowledged current revision, submits an unaccepted snapshot after a busy
-queue drains, and offers Retry, Return to game, or explicit exit without confirmed
-progress. There is no automatic timeout or implicit discard. Emergency exit can
-lose unconfirmed progress; an already running publication can still complete.
+With either persistence mode, the Player pauses the game before retiring
+services and checks the result on the worker. A failed save requires a choice.
+Use `Retry save` when available, return to the game, or explicitly exit without
+confirmed progress. Player never discards it on a timer. Exit can lose
+unconfirmed progress. An in-flight publication can still complete.
+With no gameplay save owner the window closes directly.
 The background writer retains ownership until its accepted work finishes.
 While the close dialog is active, GameWorker keeps polling save completions
 and stops submitting new game frames. Returning to the game restores rendering
