@@ -122,6 +122,9 @@ class PolicyTests(unittest.TestCase):
                      "crates/player/examples/garden_frame.rs"):
             self.assertEqual(picks(path), {"team_delivery"}, path)
         self.assertEqual(picks("scripts/queue/external_sdk.py"), {"sdk_upgrade"})
+        self.assertEqual(picks("examples/native-game/package.py"), {"team_delivery"})
+        self.assertEqual(picks("examples/native-game/src/main.rs"), {"team_delivery"})
+        self.assertEqual(picks("examples/native-game/README.ru.md"), set())
         self.assertEqual(picks("examples/external-counter/src/main.rs"), {"sdk_upgrade"})
         self.assertEqual(picks("scripts/external_sdk.py", "crates/editor/src/game_package.rs"), both)
         self.assertEqual(picks("docs/ci.md", "examples/external-counter/README.md"), set())

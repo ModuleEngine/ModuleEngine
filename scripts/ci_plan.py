@@ -225,7 +225,7 @@ def delivery_checks(selected):
             "crates/editor/src/project.rs", "crates/editor/src/game_package.rs",
             "crates/editor/src/workspace_files.rs", "crates/engine-core/src/settings.rs",
             "crates/player/examples/garden_frame.rs",
-        }),
+        }) or any(path.startswith("examples/native-game/") and not path.endswith(".md") for path in paths),
         "sdk_upgrade": both or bool(paths & {"scripts/external_sdk.py", "scripts/queue/external_sdk.py"})
         or any(path.startswith("examples/external-counter/") and not path.endswith(".md") for path in paths),
     }

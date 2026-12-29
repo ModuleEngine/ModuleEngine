@@ -87,6 +87,11 @@ The required matrix and the documentation route stay the same.
   compares pixels across fresh exports. Changes to project creation, Project
   settings and the [frame example](../crates/player/examples/garden_frame.rs)
   also select this job. Its six images and checksums go to `team-delivery/pair/`.
+  Changes to Native Garden code or packaging also run these checks. The job
+  [builds a one-executable ZIP](../examples/native-game/README.md#ship-one-executable),
+  checks it from a new location without build tools on PATH and confirms that
+  changing a WAV without changing its size causes rejection. The receipt is
+  `team-delivery/native.json`.
 - **Player** checks changes to SDK export, its verification tool or code in the
   external counter template. A [pinned older game](external-sdk.md#sdk-upgrade-check)
   is built with its own SDK, the current SDK and its original SDK again.

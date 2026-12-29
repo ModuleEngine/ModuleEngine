@@ -1,4 +1,4 @@
-"""Check the two reference game deliveries without executing or extracting them."""
+"""Check reference game deliveries without executing or extracting them."""
 import argparse
 import hashlib
 import json
@@ -10,6 +10,7 @@ import zipfile
 
 
 NOTICES = {"LICENSE-APACHE", "LICENSE-MIT", "THIRD-PARTY-LICENSES.txt", "README.txt"}
+APPLICATIONS = {"first-seed": "Player", "native-garden": "NativeGarden", "counter": "sample-counter-game"}
 GARDEN_ASSETS = {
     *("assets/audio/" + cue + ".wav" for cue in "blocked goal move music push ui undo win".split()),
     *("assets/models/" + model + ".gltf" for model in "crate floor goal pawn wall".split()),
@@ -119,6 +120,7 @@ def digest(data):
 
 
 def check_one(profile, files):
+    require(profile in APPLICATIONS, "Unknown reference profile")
     counter = profile == "counter"
     folder = "content/" if counter else ""
     # Check decoded project data even if a package carries another disallowed file.
@@ -130,7 +132,7 @@ def check_one(profile, files):
     require(manifest["schema_version"] == 2 and manifest["project"] == "project.json",
             "Not a supported Player manifest")
     windows = manifest["native_platform"].startswith("windows-")
-    executable = ("sample-counter-game" if counter else "Player") + (".exe" if windows else "")
+    executable = APPLICATIONS[profile] + (".exe" if windows else "")
     expected = NOTICES | {"project.json"}
     if counter:
         expected.add("application.json")
@@ -171,7 +173,7 @@ def check_one(profile, files):
 
 
 def check(path, profile):
-    require(profile in ("first-seed", "counter"), "Unknown reference profile")
+    require(profile in APPLICATIONS, "Unknown reference profile")
     files = read_files(path)
     manifest = "content/player.json" if profile == "counter" else "player.json"
     if manifest in files:
@@ -185,7 +187,7 @@ def check(path, profile):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("profile", choices=["first-seed", "counter"])
+    parser.add_argument("profile", choices=sorted(APPLICATIONS))
     parser.add_argument("package", type=Path)
     args = parser.parse_args()
     try:

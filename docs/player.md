@@ -316,10 +316,11 @@ Run the checker from the checkout on a complete game directory or ZIP. It reads 
 
 ```text
 python scripts/check_game_delivery.py first-seed Crate-Garden-First-Seed.zip
+python scripts/check_game_delivery.py native-garden NativeGarden.zip
 python scripts/check_game_delivery.py counter Motion-comparison-Windows.zip
 ```
 
-The two profiles describe specific fixtures. Each top-level game in a comparison archive must pass. The checker verifies the expected file set, hashes from `player.json`, required resources and empty Rust and shader source maps in the project and Engine blueprint. It inspects decoded JSON and glTF, rejects authoring archives, and searches for known authoring and Two Arenas markers in files including the executable. Test bounds are 512 entries, 128 MiB per file and 256 MiB total.
+Each profile describes a specific fixture. Each top-level game in a comparison archive must pass. The checker verifies the expected file set, hashes from `player.json`, required resources and empty Rust and shader source maps in the project and Engine blueprint. It inspects decoded JSON and glTF, rejects authoring archives, and searches for known authoring and Two Arenas markers in files including the executable. Test bounds are 512 entries, 128 MiB per file and 256 MiB total.
 
 The report identifies the executable separately. The counter executable sits outside its content manifest. Compare its hash with the trusted build receipt. A positive stock Forward shader signature reports Engine code embedded in the Vulkan build. Author-written shaders have a different ownership boundary. A negative signature cannot rule out arbitrary source text. This check complements the package loader and execution tests.
 
@@ -574,8 +575,9 @@ The [Player installer](../crates/player/src/install.rs) registers the linked
 GameHost runs `g1.rules` in the game process. The game uses the same window,
 input, worker, Vulkan presentation and shutdown paths as Player. The example
 rejects Custom scripts. Existing Player games retain their separate workers and
-limits. The application needs the intact export, including any sealed Player
-binary. It starts neither Player nor Editor.
+limits. The development layout retains the intact export with its pinned Player.
+The [single-executable archive](../examples/native-game/README.md#ship-one-executable)
+pins Native Garden in its place in a new package. Neither layout starts Player or Editor.
 
 ### Checking GPU submissions on recorded input
 

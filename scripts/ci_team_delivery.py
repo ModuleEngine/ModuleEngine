@@ -206,6 +206,60 @@ def verify_project_pair(folder, full, env, cwd, runtime, expected_player, eviden
     print("Verified six packaged scenes, isolated saves and ACES / Reinhard / ACES frames", flush=True)
 
 
+def verify_native_zip(folder, source, cwd, runtime, evidence):
+    # Only the new ZIP from this job is exercised. Validate its inventory
+    # before writing any member and never run the input Player as the game.
+    import check_game_delivery as delivery
+    archive = folder / "NativeGarden.zip"
+    built = subprocess.run([sys.executable, "-I", "-B", ROOT / "examples/native-game/package.py",
+                            source, archive], cwd=ROOT, check=True, text=True, stdout=subprocess.PIPE)
+    receipt = json.loads(built.stdout)
+    require(digest(archive) == receipt.pop("archive_sha256"), "Native archive changed")
+    members = delivery.read_files(archive)
+    require(delivery.check_one("native-garden", members) == receipt, "Native ZIP inventory changed")
+    package = folder / "relocated native game"
+    package.mkdir()
+    for name, data in members.items():
+        target = package / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as out:
+            out.write(data)
+    app = package / "NativeGarden"
+    app.chmod(0o755)
+    require(digest(app) == receipt["executable_sha256"] != digest(source / "Player"),
+            "Expected the separately linked game")
+    require((package / "project.json").read_bytes() == (source / "project.json").read_bytes(),
+            "Native packaging changed the game")
+    result = json.loads(execute(app, "--check-content", cwd=cwd, env=runtime))
+    require(result["valid"] and result["rules"] == "g1.rules" and result["native_features"] == FEATURES,
+            "Native game did not validate its own content")
+    require(delivery.read_files(package) == members, "Checking the native game changed the delivery")
+    # An explicit development export remains usable. A directory without an
+    # application pin must not become a default native installation.
+    explicit = json.loads(execute(app, "--check-content", "--content-root", source, cwd=cwd, env=runtime))
+    require(explicit == result, "The original development export no longer opens")
+    marker = read(package / "player.json")
+    marker["files"].pop("NativeGarden")
+    (package / "player.json").write_text(json.dumps(marker), encoding="utf-8")
+    loose = subprocess.run([app, "--check-content"], cwd=cwd, env=runtime, timeout=120,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    require(loose.returncode == 1 and b"Adjacent package must pin Native Garden" in loose.stderr,
+            "Native game accepted an unpinned application")
+    (package / "player.json").write_bytes(members["player.json"])
+    # Negative control on the disposable extraction. Leave the ZIP untouched.
+    asset = package / "assets/audio/push.wav"
+    asset.write_bytes(b"\0" * asset.stat().st_size)
+    failed = subprocess.run([app, "--check-content"], cwd=cwd, env=runtime, timeout=120,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    require(failed.returncode == 1 and b"Player file changed or corrupt: assets/audio/push.wav" in failed.stderr,
+            "Native game did not reject the modified WAV")
+    receipt.update(archive_sha256=digest(archive), native_features=FEATURES, changed_wav_rejected=True,
+                   explicit_development_export=True, missing_executable_pin_rejected=True,
+                   stock_player_bytes=(source / "Player").stat().st_size, application_bytes=app.stat().st_size)
+    (evidence / "native.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print("Single-executable Native Garden verified after relocation", flush=True)
+
+
 def verify_delivery(folder, full):
     home = folder / "home"
     (home / "empty-bin").mkdir(parents=True)
@@ -282,6 +336,8 @@ def verify_delivery(folder, full):
                "players": sealed}
     (evidence / "summary.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"Relocated Team exported G1, {len(before)} files, Player SHA-256={expected}", flush=True)
+    verify_native_zip(folder, game_root, cwd, runtime, evidence)
+    require(inventory(game_root) == before, "Native packaging changed the original Player delivery")
 
     # Restore the original engine location only after Team and Player have
     # proved they work with the source package out of reach.
