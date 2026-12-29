@@ -117,63 +117,119 @@ pub struct SceneTransition {
     pub spawn: Option<[f32; 3]>,
 }
 
-/// Opaque JSON keyed by module. A checkpoint and its readers share the
-/// entire immutable table until the first mutable access. Deserialization
-/// never interns input, so a newly supplied table always needs validation.
+/// A checkpoint shares the ordered table. A write detaches its index and
+/// keeps each untouched JSON record shared with the accepted state.
+/// Deserialization starts with fresh identities, even for identical values.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ModuleData(Arc<BTreeMap<String, Value>>);
+pub struct ModuleData(Arc<BTreeMap<String, Arc<Value>>>);
 
 impl ModuleData {
     pub(crate) fn shares_storage(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
-}
-impl std::ops::Deref for ModuleData {
-    type Target = BTreeMap<String, Value>;
 
-    fn deref(&self) -> &Self::Target {
-        &self.0
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.0.contains_key(key)
+    }
+    pub fn keys(&self) -> impl ExactSizeIterator<Item = &String> + DoubleEndedIterator {
+        self.0.keys()
+    }
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.0.get(key).map(Arc::as_ref)
+    }
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
+        Arc::make_mut(&mut self.0).get_mut(key).map(Arc::make_mut)
+    }
+    /// Publish an owned replacement without making an owned copy of the old record.
+    pub fn set(&mut self, key: String, value: Value) {
+        Arc::make_mut(&mut self.0).insert(key, Arc::new(value));
+    }
+    /// Use set when the old value is not needed. Returning a shared record by
+    /// value requires a copy so the caller can mutate it independently.
+    pub fn insert(&mut self, key: String, value: Value) -> Option<Value> {
+        Arc::make_mut(&mut self.0)
+            .insert(key, Arc::new(value))
+            .map(Arc::unwrap_or_clone)
+    }
+    pub fn remove(&mut self, key: &str) -> Option<Value> {
+        Arc::make_mut(&mut self.0)
+            .remove(key)
+            .map(Arc::unwrap_or_clone)
+    }
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+    pub fn iter(&self) -> <&Self as IntoIterator>::IntoIter {
+        self.into_iter()
+    }
+    pub fn iter_mut(&mut self) -> <&mut Self as IntoIterator>::IntoIter {
+        self.into_iter()
     }
 }
-impl std::ops::DerefMut for ModuleData {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        Arc::make_mut(&mut self.0)
+impl<Q: Ord + ?Sized> std::ops::Index<&Q> for ModuleData
+where
+    String: std::borrow::Borrow<Q>,
+{
+    type Output = Value;
+    fn index(&self, key: &Q) -> &Self::Output {
+        &self.0[key]
     }
 }
 impl From<BTreeMap<String, Value>> for ModuleData {
     fn from(data: BTreeMap<String, Value>) -> Self {
-        Self(Arc::new(data))
+        data.into_iter().collect()
     }
 }
 impl FromIterator<(String, Value)> for ModuleData {
     fn from_iter<T: IntoIterator<Item = (String, Value)>>(items: T) -> Self {
-        BTreeMap::from_iter(items).into()
+        Self(Arc::new(
+            items.into_iter().map(|(k, v)| (k, Arc::new(v))).collect(),
+        ))
     }
 }
 impl<'a> IntoIterator for &'a ModuleData {
     type Item = (&'a String, &'a Value);
-    type IntoIter = std::collections::btree_map::Iter<'a, String, Value>;
+    type IntoIter = std::iter::Map<
+        std::collections::btree_map::Iter<'a, String, Arc<Value>>,
+        fn((&'a String, &'a Arc<Value>)) -> Self::Item,
+    >;
     fn into_iter(self) -> Self::IntoIter {
-        self.iter()
+        self.0.iter().map(|(k, v)| (k, v.as_ref()))
     }
 }
 impl<'a> IntoIterator for &'a mut ModuleData {
     type Item = (&'a String, &'a mut Value);
-    type IntoIter = std::collections::btree_map::IterMut<'a, String, Value>;
+    type IntoIter = std::iter::Map<
+        std::collections::btree_map::IterMut<'a, String, Arc<Value>>,
+        fn((&'a String, &'a mut Arc<Value>)) -> Self::Item,
+    >;
     fn into_iter(self) -> Self::IntoIter {
-        self.iter_mut()
+        Arc::make_mut(&mut self.0)
+            .iter_mut()
+            .map(|(k, v)| (k, Arc::make_mut(v)))
     }
 }
 impl IntoIterator for ModuleData {
     type Item = (String, Value);
-    type IntoIter = std::collections::btree_map::IntoIter<String, Value>;
+    type IntoIter = std::iter::Map<
+        std::collections::btree_map::IntoIter<String, Arc<Value>>,
+        fn((String, Arc<Value>)) -> Self::Item,
+    >;
     fn into_iter(self) -> Self::IntoIter {
-        Arc::unwrap_or_clone(self.0).into_iter()
+        Arc::unwrap_or_clone(self.0)
+            .into_iter()
+            .map(|(k, v)| (k, Arc::unwrap_or_clone(v)))
     }
 }
 impl Serialize for ModuleData {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.as_ref().serialize(serializer)
+        serializer.collect_map(self)
     }
 }
 impl<'de> Deserialize<'de> for ModuleData {
@@ -2501,6 +2557,40 @@ mod tests {
         assert_eq!(restored, accepted);
         assert!(!restored.shares_storage(&accepted));
         assert_eq!(restored.into_iter().collect::<BTreeMap<_, _>>(), original);
+    }
+    #[test]
+    fn replacing_one_record_keeps_the_other_payloads_shared_and_readers_independent() {
+        let mut live = ModuleData::from(BTreeMap::from([
+            (
+                "journal".to_string(),
+                json!({"past": [null, {"moves": 10}]}),
+            ),
+            ("view".to_string(), json!({"x": 3})),
+        ]));
+        let reader = live.clone();
+        live.set("view".into(), json!({"x": 4}));
+        assert!(!live.shares_storage(&reader));
+        assert!(std::ptr::eq(&live["journal"], &reader["journal"]));
+        assert_eq!(reader["view"]["x"], 3);
+        assert_eq!(live["view"]["x"], 4);
+        let unchanged = live.clone();
+        let mut old = live.insert("view".into(), Value::Null).unwrap();
+        old["x"] = json!(99);
+        assert_eq!(unchanged["view"]["x"], 4);
+        assert!(std::ptr::eq(&live["journal"], &reader["journal"]));
+        for (key, value) in &mut live {
+            if key == "journal" {
+                value["past"][1]["moves"] = json!(11);
+            }
+        }
+        assert_eq!(reader["journal"]["past"][1]["moves"], 10);
+        assert_eq!(live["journal"]["past"][1]["moves"], 11);
+        assert_eq!(live.remove("view"), Some(Value::Null));
+        assert_eq!(
+            live.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["journal"]
+        );
+        assert_eq!(unchanged.len(), 2);
     }
     #[test]
     fn canonical_entity_wire_roundtrip_is_semantic_and_rejects_bad_ids_references() {
