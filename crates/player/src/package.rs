@@ -232,8 +232,19 @@ fn validate_package_contents_with(
 /// A launched binary must match the exact compiled feature fingerprint, even
 /// when a larger build could otherwise execute the document.
 pub fn validate_package(root: &Path) -> Result<GraphDocument, String> {
+    validate_package_with_inventory(root, |_, _| Ok(()))
+}
+
+/// Apply the application's read-only policy to the document and the same
+/// normalized file hashes used to validate it. No host or services are created.
+pub fn validate_package_with_inventory(
+    root: &Path,
+    accept: impl FnOnce(&GraphDocument, &BTreeMap<String, String>) -> Result<(), String>,
+) -> Result<GraphDocument, String> {
     let composition = crate::composition_at(root)?;
-    validate_package_with_composition(root, &composition)
+    let (document, receipt) = validate_binary(root, &composition)?;
+    accept(&document, &receipt.files)?;
+    Ok(document)
 }
 
 /// Validate against the exact source-installed catalog supplied by a native
@@ -288,7 +299,7 @@ pub(crate) fn start_package(
     headless: bool,
     services_enabled: bool,
     state_root: Option<&Path>,
-    accept: impl FnOnce(&GraphDocument) -> Result<(), String>,
+    accept: impl FnOnce(&GraphDocument, &BTreeMap<String, String>) -> Result<(), String>,
 ) -> Result<(GameHost, PackageReceipt), String> {
     let root = root.canonicalize().map_err(|error| error.to_string())?;
     let composition = crate::composition_at(&root)?;
@@ -321,6 +332,20 @@ pub fn build_checked_package_host(
     state_root: Option<&Path>,
     accept: impl FnOnce(&GraphDocument) -> Result<(), String>,
 ) -> Result<GameHost, String> {
+    build_package_host_with_inventory(root, headless, services_enabled, state_root, |doc, _| {
+        accept(doc)
+    })
+}
+
+/// Apply the same inventory policy as in [`validate_package_with_inventory`]
+/// before selecting the renderer, opening a save slot or starting the game.
+pub fn build_package_host_with_inventory(
+    root: &Path,
+    headless: bool,
+    services_enabled: bool,
+    state_root: Option<&Path>,
+    accept: impl FnOnce(&GraphDocument, &BTreeMap<String, String>) -> Result<(), String>,
+) -> Result<GameHost, String> {
     start_package(root, headless, services_enabled, state_root, accept).map(|(host, _)| host)
 }
 
@@ -339,7 +364,7 @@ pub fn build_package_host_with_composition(
         headless,
         services_enabled,
         composition,
-        accept,
+        |doc, _| accept(doc),
         || default_services(state_root),
     )
     .map(|(host, _)| host)
@@ -354,17 +379,26 @@ pub fn build_headless_save_host(
     composition: module_engine_core::CompositionContext,
     accept: impl FnOnce(&GraphDocument) -> Result<(), String>,
 ) -> Result<GameHost, String> {
-    build_with_services(root, true, true, composition, accept, || {
-        #[cfg(feature = "persistence")]
-        {
-            module_engine_host_services::HostServiceRegistry::headless_saves_at(state_root.into())
-        }
-        #[cfg(not(feature = "persistence"))]
-        {
-            let _ = state_root;
-            Err("Headless saves require the Player persistence feature".into())
-        }
-    })
+    build_with_services(
+        root,
+        true,
+        true,
+        composition,
+        |doc, _| accept(doc),
+        || {
+            #[cfg(feature = "persistence")]
+            {
+                module_engine_host_services::HostServiceRegistry::headless_saves_at(
+                    state_root.into(),
+                )
+            }
+            #[cfg(not(feature = "persistence"))]
+            {
+                let _ = state_root;
+                Err("Headless saves require the Player persistence feature".into())
+            }
+        },
+    )
     .map(|(host, _)| host)
 }
 
@@ -373,12 +407,12 @@ fn build_with_services(
     headless: bool,
     services_enabled: bool,
     composition: module_engine_core::CompositionContext,
-    accept: impl FnOnce(&GraphDocument) -> Result<(), String>,
+    accept: impl FnOnce(&GraphDocument, &BTreeMap<String, String>) -> Result<(), String>,
     services: impl FnOnce() -> Result<module_engine_host_services::HostServiceRegistry, String>,
 ) -> Result<(GameHost, PackageReceipt), String> {
     let root = root.canonicalize().map_err(|error| error.to_string())?;
     let (document, receipt) = validate_binary(&root, &composition)?;
-    accept(&document)?;
+    accept(&document, &receipt.files)?;
     let render = if headless {
         let world = if let Ok(route) = composition.modules.render_route(&document) {
             route.world.id.clone()
@@ -447,7 +481,7 @@ pub(crate) fn check_receipt(
 /// A real relocated binary can emit construction, simulation and pixel evidence
 /// without opening a window. This never rewrites or migrates its authored JSON.
 pub fn verify_package(root: &Path, output: Option<&Path>, headless: bool) -> Result<Value, String> {
-    let (mut host, receipt) = start_package(root, headless, false, None, |_| Ok(()))?;
+    let (mut host, receipt) = start_package(root, headless, false, None, |_, _| Ok(()))?;
     for _ in 0..3 {
         host.step(1. / 60., &module_engine_core::GameInput::default())?;
     }
@@ -741,6 +775,51 @@ mod tests {
     }
 
     #[test]
+    fn application_policy_uses_one_inventory_per_check_and_reopens_before_launch() {
+        let mut fixture = Fixture::new();
+        let root = fixture.root.clone();
+        let previous = fixture.manifest.files.clone();
+        let state = root.join("must-stay-absent");
+        let extra = "next.txt";
+        fs::write(root.join(extra), b"next").unwrap();
+        let checked = validate_package_with_inventory(&root, |doc, files| {
+            // A later installation changes the descriptor, not this operation's
+            // document and proof of the exact files it checked.
+            fixture
+                .manifest
+                .files
+                .insert(extra.into(), hash_bytes(b"next"));
+            fixture.write_manifest();
+            assert_eq!(doc, &fixture.document);
+            assert_eq!(files, &previous);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(checked, fixture.document);
+
+        let rejected =
+            build_package_host_with_inventory(&root, false, true, Some(&state), |doc, files| {
+                assert_eq!(doc, &checked);
+                assert_eq!(files, &fixture.manifest.files);
+                assert!(files.contains_key(extra));
+                Err("unexpected application inventory".into())
+            });
+        assert_eq!(
+            rejected.err().as_deref(),
+            Some("unexpected application inventory")
+        );
+        assert!(!state.exists());
+
+        fs::write(root.join(extra), b"bad!").unwrap();
+        assert!(
+            validate_package_with_inventory(&root, |_, _| {
+                panic!("an invalid inventory must fail before application policy")
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
     fn player_decodes_the_same_project_bytes_it_checked_and_reopens_on_next_validation() {
         let fixture = Fixture::new();
         let checked = read_checked_files(&fixture.root).unwrap();
@@ -822,7 +901,8 @@ mod tests {
     #[test]
     fn settings_receipt_detects_a_manifest_only_edit_after_launch() {
         let fixture = Fixture::new();
-        let (host, receipt) = start_package(&fixture.root, true, false, None, |_| Ok(())).unwrap();
+        let (host, receipt) =
+            start_package(&fixture.root, true, false, None, |_, _| Ok(())).unwrap();
         let reported = check_receipt(&fixture.root, &receipt).unwrap();
         let mut expected = fixture.manifest.files.clone();
         expected.insert(

@@ -240,7 +240,7 @@ pub fn run(
         return Err("Player preferences must be outside the sealed package".into());
     }
     let (mut host, before_files) =
-        crate::package::start_package(&root, false, true, profile.as_deref(), |_| Ok(()))?;
+        crate::package::start_package(&root, false, true, profile.as_deref(), |_, _| Ok(()))?;
     for _ in 0..3 {
         host.step(1. / 60., &GameInput::default())?;
     }

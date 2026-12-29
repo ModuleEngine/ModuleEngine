@@ -78,27 +78,11 @@ fn run() -> Result<(), String> {
         .content
         .canonicalize()
         .map_err(|e| format!("Content: {e}"))?;
-    if flat && !options.explicit_content {
-        // A loose executable next to another game's export must not silently
-        // take ownership of it. The normal loader still checks every hash.
-        let marker: module_engine_player::package::PlayerManifest = serde_json::from_slice(
-            &std::fs::read(&adjacent).map_err(|e| format!("Application inventory: {e}"))?,
-        )
-        .map_err(|e| format!("Application inventory: {e}"))?;
-        let game = format!("NativeGarden{}", std::env::consts::EXE_SUFFIX);
-        let name = exe.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-        if !(name == game || cfg!(windows) && name.eq_ignore_ascii_case(&game))
-            || !marker.files.contains_key(&game)
-            || marker
-                .files
-                .contains_key(module_engine_player::package::PLAYER_EXECUTABLE)
-        {
-            return Err("Adjacent package must pin Native Garden as its only application".into());
-        }
-    }
+    let installed = (flat && !options.explicit_content).then_some(exe.as_path());
     if options.mode == Mode::Check {
-        let document = module_engine_player::package::validate_package(&content)?;
-        policy::accept(&document)?;
+        module_engine_player::package::validate_package_with_inventory(&content, |doc, files| {
+            policy::accept_package(doc, files, installed)
+        })?;
         println!(
             "{}",
             serde_json::json!({"valid":true,"game":"Crate Garden","rules":module_engine_g1::RULES.module,"native_features":module_engine_player::compiled_features()})
@@ -112,12 +96,12 @@ fn run() -> Result<(), String> {
         policy::disjoint(state, output)?;
     }
     let host = module_engine_player::ui::prepare_host(|| {
-        module_engine_player::package::build_checked_package_host(
+        module_engine_player::package::build_package_host_with_inventory(
             &content,
             false,
             true,
             Some(state),
-            policy::accept,
+            |doc, files| policy::accept_package(doc, files, installed),
         )
     })?;
     // Defensive check of the prepared native contribution, no change to the game.
