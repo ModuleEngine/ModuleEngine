@@ -77,6 +77,8 @@ hidden must pass without a skip in the workspace run. The Scene test uses a
 native renderer without compiling gameplay code. The Rust test gives each of
 the three compiler requests its own deadline. The preceding exact Vulkan check
 runs with Mesa and no DXC and requires one test and its explicit DXC skip reason.
+The [worker lifecycle and timeout](game-worker.md) cases must also execute on Linux.
+A capability skip in either case fails the workspace job.
 
 In the hosted x64 Linux workspace, [Nextest](https://nexte.st/docs/configuration/env-vars/)
 adds library search paths to the DXC directory set by the job. Custom treats the

@@ -224,6 +224,15 @@ fn script_state(snapshot: &GameSnapshot) -> Result<&Value, String> {
         .map(|script| &script.state)
         .ok_or("Probe Custom snapshot missing".into())
 }
+// Only change the delay schedule before starting a paused actor. An in-flight
+// call decides whether to sleep before publishing its attempt marker.
+fn slow_through(folder: &Path, last_attempt: u64) -> Result<(), String> {
+    fs::write(
+        folder.join("worker-slow-through.txt"),
+        last_attempt.to_string(),
+    )
+    .map_err(|error| error.to_string())
+}
 fn counter(path: &Path) -> u64 {
     fs::read_to_string(path)
         .ok()
@@ -235,6 +244,7 @@ fn wait_counter(path: &Path, previous: u64) -> Result<u64, String> {
     loop {
         let current = counter(path);
         if current > previous {
+            ensure(current == previous + 1, "Missed the armed Custom attempt")?;
             return Ok(current);
         }
         ensure(Instant::now() < deadline, "Probe Custom did not start")?;
@@ -272,12 +282,20 @@ fn probe_document(delay_ms: u64) -> GraphDocument {
         }
     }
     document.asset_manifest = Value::Null;
-    let source = r#"// module-engine-state: {"schema":"worker.probe.v1","initial":{"ticks":0,"interacts":0,"aims":[]}}
+    let source = r#"// module-engine-state: {"schema":"worker.probe.v1","initial":{"ticks":0,"slow_ticks":0,"interacts":0,"aims":[]}}
 fn update(ctx: &mut ScriptContext) {
-    let attempts = std::fs::read_to_string("worker-started.txt").ok()
-        .and_then(|text| text.parse::<u64>().ok()).unwrap_or(0) + 1;
+    let attempts = match std::fs::read_to_string("worker-started.txt") {
+        Ok(previous) => previous.parse::<u64>().unwrap() + 1,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 1,
+        Err(e) => panic!("cannot read probe marker: {e}"),
+    };
+    let through = std::fs::read_to_string("worker-slow-through.txt").unwrap().parse::<u64>().unwrap();
+    let slow = attempts <= through;
     std::fs::write("worker-started.txt", attempts.to_string()).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(DELAY));
+    if slow {
+        std::thread::sleep(std::time::Duration::from_millis(DELAY));
+        ctx.state["slow_ticks"] = serde_json::json!(ctx.state["slow_ticks"].as_u64().unwrap() + 1);
+    }
     ctx.state["ticks"] = serde_json::json!(ctx.state["ticks"].as_u64().unwrap() + 1);
     if ctx.input["interact"].as_bool() == Some(true) {
         ctx.state["interacts"] = serde_json::json!(ctx.state["interacts"].as_u64().unwrap() + 1);
@@ -316,6 +334,7 @@ fn configure(worker: &GameWorker, timings: &mut ClientTimings) -> Result<(), Str
 fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, String> {
     let folder = case_folder(output, "slow-custom")?;
     let marker = folder.join("worker-started.txt");
+    slow_through(&folder, u64::MAX)?;
     let document = probe_document(SLOW_CUSTOM_MS);
     let initial_host = host(document.clone(), &folder, backend, compile)?;
     let stale_custom = initial_host.slots["game-controller"]
@@ -339,7 +358,7 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
     let actor_id = initial.actor_id;
     command(&worker, WorkerCommand::SetPlaying(true), &mut timings)?;
     wait_counter(&marker, 0)?;
-    // This call burst happens after the actual script entered its 80 ms sleep.
+    // The real script announces the selected call immediately before its 80 ms sleep.
     // No Host, ScriptSlot or GPU lock is touched by the measured client path.
     let burst_started = Instant::now();
     let mut edges = vec![];
@@ -432,7 +451,9 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
         format!("Edge aim/order changed: {state}"),
     )?;
     ensure(
-        accepted.last_step_ms >= SLOW_CUSTOM_MS as f64 * 0.75,
+        accepted.last_step_ms >= SLOW_CUSTOM_MS as f64 * 0.75
+            && state["slow_ticks"] == state["ticks"]
+            && state["slow_ticks"].as_u64().is_some_and(|n| n > 0),
         "Slow Custom did not contribute to the measured worker step",
     )?;
     command(&worker, WorkerCommand::SetPlaying(false), &mut timings)?;
@@ -546,6 +567,8 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
         cancelled.cancelled_input_ack >= *queued.last().unwrap(),
         "Restart did not acknowledge cancelled old inputs",
     )?;
+    // Acknowledgement checks run the real script with no artificial wait.
+    slow_through(&folder, 0)?;
     let retry = input(&worker, pending, &mut timings)?.ok_or("Retried edge missing sequence")?;
     command(&worker, WorkerCommand::SetPlaying(true), &mut timings)?;
     let retried = wait_snapshot_policy(
@@ -560,12 +583,17 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
             && script_state(&retried)?["aims"] == json!([404.]),
         "Cancelled inputs leaked, or retained edge was lost/duplicated",
     )?;
+    ensure(
+        script_state(&retried)?["slow_ticks"] == 0,
+        "Retried input ran with artificial delay",
+    )?;
     command(&worker, WorkerCommand::SetPlaying(false), &mut timings)?;
     wait_snapshot(&mut worker, &mut timings, "second Pause", |snapshot| {
         !snapshot.playing
     })?;
 
     let before_restart_burst = counter(&marker);
+    slow_through(&folder, before_restart_burst + 1)?;
     command(&worker, WorkerCommand::SetPlaying(true), &mut timings)?;
     wait_counter(&marker, before_restart_burst)?;
     let obsolete_edge = input(
@@ -621,6 +649,10 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
             && script_state(&after_input_restart)?["aims"] == json!([555.]),
         "R replayed a cancelled edge or lost/duplicated a later edge",
     )?;
+    ensure(
+        script_state(&after_input_restart)?["slow_ticks"] == 0,
+        "Restart carried artificial delay into the new epoch",
+    )?;
     command(&worker, WorkerCommand::SetPlaying(false), &mut timings)?;
     wait_snapshot(&mut worker, &mut timings, "Pause after R", |snapshot| {
         !snapshot.playing
@@ -628,6 +660,7 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
 
     let replacement_host = host(document, &folder, backend, compile)?;
     let before_busy = counter(&marker);
+    slow_through(&folder, before_busy + 1)?;
     command(&worker, WorkerCommand::SetPlaying(true), &mut timings)?;
     let active_attempt = wait_counter(&marker, before_busy)?;
     let dropped = Instant::now();
@@ -674,6 +707,8 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
     }
     Ok(
         json!({"passed":true,"slow_custom_ms":SLOW_CUSTOM_MS,"actual_worker_step_ms":accepted.last_step_ms,
+        "initial_slow_ticks":state["slow_ticks"],"retry_slow_ticks":script_state(&retried)?["slow_ticks"],
+        "after_restart_slow_ticks":script_state(&after_input_restart)?["slow_ticks"],
         "busy_client_burst_ms":busy_client_burst_ms,"busy_drop_ms":busy_drop_ms,"shutdown_dispatch_ms":shutdown_dispatch_ms,
         "poll":statistics(&timings.poll),"input":statistics(&timings.input),"command":statistics(&timings.command),
         "ordered_edges":edges,"bounded_queue_accepted":queued.len(),"retry_sequence":retry,"restart_input_sequence":restart_edge,"full_queue_restart_sequence":full_queue_restart,
@@ -706,6 +741,7 @@ fn snapshot_timeout(snapshot: &GameSnapshot) -> Result<u128, String> {
 fn fault_latch(backend: &Path, compile: &Path, output: &Path) -> Result<Value, String> {
     let folder = case_folder(output, "fault-latch")?;
     let marker = folder.join("worker-started.txt");
+    slow_through(&folder, u64::MAX)?;
     let document = probe_document(240); // Host's actual Custom deadline is 150 ms.
     let mut worker = GameWorker::spawn(host(document, &folder, backend, compile)?, None);
     let mut timings = ClientTimings::default();
@@ -886,7 +922,7 @@ pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
     )?;
     let report = json!({"passed":true,"lifecycle_and_client_performance":performance,"fault_latch":fault,
         "elapsed_ms":millis(started),"source_project_unchanged":true,
-        "measurement_scope":"Actual GameWorker/GameHost, real 80 ms Custom, Vulkan frames 160x90. Timings measure dispatch/poll client calls while the owner thread is busy. Host construction, Rust/DXC compilation, eframe drawing, display latency and vsync are outside client-call timings; this is not an FPS measurement.",
+        "measurement_scope":"Actual GameWorker/GameHost, real 80 ms Custom on busy calls, no artificial wait for retried or post-restart input, Vulkan frames 160x90. Timings measure dispatch/poll client calls while the owner thread is busy. Host construction, Rust/DXC compilation, eframe drawing, display latency and vsync are outside client-call timings; this is not an FPS measurement.",
         "fixture":"Separate folders with player/obstacles from the demo, no enemies/audio/imported meshes; disposable scripts only write their own attempt marker. Interactive game content is unchanged."});
     fs::create_dir_all(output).map_err(|error| error.to_string())?;
     fs::write(

@@ -221,6 +221,10 @@ def workspace(output, nextest=False):
             ("module-engine-editor", MIGRATION_TEST),
             ("module-engine-editor", SCENE_PREPARATION_TEST),
             ("module-engine-editor", HIDDEN_GAME_RUST_TEST),
+            ("module-engine-editor",
+             "game_worker_verification::tests::worker_slow_custom_client_stays_nonblocking_and_preserves_edges_lifecycle"),
+            ("module-engine-editor",
+             "game_worker_verification::tests::worker_fault_latches_without_retry_until_explicit_restart"),
             ("module-engine-vulkan", ALLOCATION_TEST),
         }
         if missing := required - executed:
