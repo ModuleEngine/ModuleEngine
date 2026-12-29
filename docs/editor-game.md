@@ -118,6 +118,8 @@ The selected node displays params JSON and lists of compatible resources for eac
 
 Changes initially live in a local draft: a required pin may be temporarily disconnected, a resource renamed, or several nodes restructured. **Apply graph draft** validates the full graph, source scenes, and whether an execution candidate can be created. Only a successful candidate replaces the document and runtime. An invalid candidate remains editable; the previous graph continues working. **Discard draft** restores the saved graph. Save/Export requires applying or discarding the draft before proceeding; an unfinished draft is not retained between editor launches. Opening another project and exiting treat it as unsaved work.
 
+In the interactive editor, **Apply graph draft** prepares the selected Scene in the background. The current graph and its preview stay available until preparation and a final project policy check both succeed. The editor records the accepted graph as one Undo step and keeps the authored entry scene. If preparation fails, fix the draft and apply it again. Editing the draft, changing the project or stopping preparation cancels the pending application. A late result cannot replace a newer edit.
+
 Undo/Redo, JSON application, checkpoints, and merge do not replace the document over an unfinished Gameplay Systems draft. First use **Apply graph draft** or **Discard draft**. Save checks for this draft before applying JSON so that another graph cannot destroy unsaved work.
 
 Canvas coordinates are personal settings, written separately into `.user/full/game-systems-positions.json`; they are not part of the game's ExecutionGraph.

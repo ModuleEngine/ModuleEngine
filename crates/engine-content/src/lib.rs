@@ -507,12 +507,26 @@ impl ContentLibrary {
     /// Import a model and its relative buffers/images into one project directory.
     /// The source model's directory bounds this import; outside references are rejected.
     pub fn import_model(&mut self, source: &Path, destination: &str) -> Result<String, String> {
+        self.import_model_with_owner(source, destination, None)
+    }
+
+    /// Staged projects can keep their derived texture cache in the enclosing
+    /// authoring library. Authored bytes still go only to this library.
+    pub fn import_model_with_owner(
+        &mut self,
+        source: &Path,
+        destination: &str,
+        owner: Option<&Self>,
+    ) -> Result<String, String> {
+        if owner.is_some_and(|project| !self.root.starts_with(&project.root)) {
+            return Err("Model staging must be inside its owning project".into());
+        }
         validate_relative(destination)?;
         let source = source
             .canonicalize()
             .map_err(|e| format!("Import source: {e}"))?;
         let source_root = source.parent().ok_or("Import source has no parent")?;
-        let model = load_model(source_root, &source)?;
+        let (model, inputs) = ModelInputs::prepare(source_root, &source)?;
         let target = self.root.join(destination);
         std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
         let target = target.canonicalize().map_err(|e| e.to_string())?;
@@ -526,9 +540,9 @@ impl ContentLibrary {
             .map(|p| owned_path(source_root, p).map(|s| (p.clone(), s)))
             .collect::<Result<Vec<_>, _>>()?;
         #[cfg(feature = "texture-bake")]
-        material::bake_model(&self.root, &model)?;
+        material::bake_model(&owner.unwrap_or(self).root, &model)?;
         for (relative, from) in sources {
-            let to = target.join(relative);
+            let to = target.join(&relative);
             if let Some(parent) = to.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
@@ -546,9 +560,7 @@ impl ContentLibrary {
             {
                 return Err("Import dependency file leaves project".into());
             }
-            if from != to {
-                std::fs::copy(from, to).map_err(|e| format!("Import copy: {e}"))?;
-            }
+            inputs.copy_checked(&relative, &from, &to)?;
         }
         self.invalidate();
         Ok(format!(
@@ -621,12 +633,56 @@ fn owned_path(root: &Path, path: &str) -> Result<PathBuf, String> {
     }
     Ok(file)
 }
+/// Fingerprints are only retained during import. Runtime loads do not
+/// re-read, hash, or retain a second copy of the encoded model.
+#[derive(Default)]
+struct ModelInputs(BTreeMap<String, [u8; 32]>);
+
+impl ModelInputs {
+    fn prepare(root: &Path, source: &Path) -> Result<(LoadedModel, Self), String> {
+        let mut inputs = Self::default();
+        let model = load_model_observed(root, source, |path, bytes| inputs.record(path, bytes))?;
+        Ok((model, inputs))
+    }
+
+    fn record(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        use sha2::{Digest, Sha256};
+        let digest: [u8; 32] = Sha256::digest(bytes).into();
+        if let Some(previous) = self.0.get(path) {
+            if previous != &digest {
+                return Err(format!("Model input changed during validation: {path}"));
+            }
+        } else {
+            self.0.insert(path.into(), digest);
+        }
+        Ok(())
+    }
+
+    fn copy_checked(&self, path: &str, from: &Path, to: &Path) -> Result<(), String> {
+        use sha2::{Digest, Sha256};
+        let expected = self
+            .0
+            .get(path)
+            .ok_or_else(|| format!("Unvalidated model input: {path}"))?;
+        let bytes = read_file(from, "Model input", FILE_BYTES)?;
+        let actual: [u8; 32] = Sha256::digest(&bytes).into();
+        if &actual != expected {
+            return Err(format!("Model input changed after validation: {path}"));
+        }
+        if from != to {
+            std::fs::write(to, &bytes).map_err(|e| format!("Import copy: {e}"))?;
+        }
+        Ok(())
+    }
+}
+
 fn uri_bytes(
     root: &Path,
     parent: &Path,
     uri: &str,
     dependencies: &mut BTreeSet<String>,
     available: usize,
+    observe: &mut impl FnMut(&str, &[u8]) -> Result<(), String>,
 ) -> Result<Vec<u8>, String> {
     if let Some(data) = uri.strip_prefix("data:") {
         let (header, data) = data.split_once(',').ok_or("Malformed asset data URI")?;
@@ -675,8 +731,11 @@ fn uri_bytes(
     if !file.starts_with(root) || !file.is_file() {
         return Err(format!("Asset dependency leaves project: {uri}"));
     }
-    dependencies.insert(relative(root, &file)?);
-    read_file(&file, "glTF dependency", available)
+    let name = relative(root, &file)?;
+    let bytes = read_file(&file, "glTF dependency", available)?;
+    observe(&name, &bytes)?;
+    dependencies.insert(name);
+    Ok(bytes)
 }
 fn relative(root: &Path, file: &Path) -> Result<String, String> {
     Ok(file
@@ -727,6 +786,14 @@ fn decode_texture(
     }))
 }
 fn load_model(root: &Path, path: &Path) -> Result<LoadedModel, String> {
+    load_model_observed(root, path, |_, _| Ok(()))
+}
+
+fn load_model_observed(
+    root: &Path,
+    path: &Path,
+    mut observe: impl FnMut(&str, &[u8]) -> Result<(), String>,
+) -> Result<LoadedModel, String> {
     if !matches!(
         path.extension()
             .and_then(|s| s.to_str())
@@ -737,6 +804,8 @@ fn load_model(root: &Path, path: &Path) -> Result<LoadedModel, String> {
         return Err("Models must be glTF 2.0 .gltf or .glb".into());
     }
     let bytes = read_file(path, "Model file", FILE_BYTES)?;
+    let name = relative(root, path)?;
+    observe(&name, &bytes)?;
     let mut gltf =
         gltf::Gltf::from_slice(&bytes).map_err(|e| format!("glTF {}: {e}", path.display()))?;
     drop(bytes);
@@ -750,7 +819,7 @@ fn load_model(root: &Path, path: &Path) -> Result<LoadedModel, String> {
         .ok_or("glTF has no scene")?;
     let mut payload = Payload::new();
     let plan = ScenePlan::build(scene, &mut payload)?;
-    let mut dependencies = BTreeSet::from([relative(root, path)?]);
+    let mut dependencies = BTreeSet::from([name]);
     let parent = path.parent().unwrap();
     let buffers = gltf
         .buffers()
@@ -762,9 +831,14 @@ fn load_model(root: &Path, path: &Path) -> Result<LoadedModel, String> {
                 gltf::buffer::Source::Bin => binary
                     .take()
                     .ok_or("Missing or repeated GLB binary chunk")?,
-                gltf::buffer::Source::Uri(uri) => {
-                    uri_bytes(root, parent, uri, &mut dependencies, payload.remaining())?
-                }
+                gltf::buffer::Source::Uri(uri) => uri_bytes(
+                    root,
+                    parent,
+                    uri,
+                    &mut dependencies,
+                    payload.remaining(),
+                    &mut observe,
+                )?,
             };
             if bytes.len() < b.length() {
                 return Err("glTF buffer shorter than declared byteLength".into());
@@ -810,7 +884,14 @@ fn load_model(root: &Path, path: &Path) -> Result<LoadedModel, String> {
             let external;
             let bytes = match image.source() {
                 gltf::image::Source::Uri { uri, .. } => {
-                    external = uri_bytes(root, parent, uri, &mut dependencies, FILE_BYTES)?;
+                    external = uri_bytes(
+                        root,
+                        parent,
+                        uri,
+                        &mut dependencies,
+                        FILE_BYTES,
+                        &mut observe,
+                    )?;
                     external.as_slice()
                 }
                 gltf::image::Source::View { view, .. } => buffers
@@ -1262,7 +1343,8 @@ mod tests {
                 &root,
                 "%2e%2e/other.bin",
                 &mut BTreeSet::new(),
-                FILE_BYTES
+                FILE_BYTES,
+                &mut |_, _| Ok(()),
             )
             .is_err()
         );
@@ -1424,6 +1506,37 @@ mod tests {
         for file in &model.dependencies {
             assert!(project.join(file).is_file());
         }
+
+        // An external exporter may replace an input after validation. A
+        // same-length replacement must be caught before touching a target.
+        let canonical = source.canonicalize().unwrap();
+        let (_, mut inputs) =
+            ModelInputs::prepare(&canonical, &canonical.join("model.gltf")).unwrap();
+        assert_eq!(inputs.0.len(), 3);
+        let unchanged = project.join("keep.bin");
+        std::fs::write(&unchanged, b"old").unwrap();
+        for name in ["model.bin", "checker.png", "model.gltf"] {
+            let from = canonical.join(name);
+            let mut replacement = std::fs::read(&from).unwrap();
+            replacement[0] ^= 1;
+            std::fs::write(&from, &replacement).unwrap();
+            let error = inputs.copy_checked(name, &from, &unchanged).unwrap_err();
+            assert!(error.contains("changed after validation"), "{error}");
+            assert!(inputs.record(name, &replacement).is_err());
+            assert_eq!(std::fs::read(&unchanged).unwrap(), b"old");
+            replacement[0] ^= 1;
+            std::fs::write(&from, replacement).unwrap();
+        }
+        let grown = canonical.join("grown.bin");
+        std::fs::File::create(&grown)
+            .unwrap()
+            .set_len(FILE_BYTES as u64 + 1)
+            .unwrap();
+        let error = inputs
+            .copy_checked("model.bin", &grown, &unchanged)
+            .unwrap_err();
+        assert!(error.contains("128 MiB"), "{error}");
+        assert_eq!(std::fs::read(&unchanged).unwrap(), b"old");
         let png = library
             .load_texture("assets/imported/crystal/checker.png")
             .unwrap();

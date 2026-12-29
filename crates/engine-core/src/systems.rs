@@ -463,6 +463,16 @@ pub trait ExecutableSystem: Send {
     ) -> Result<(), String> {
         Ok(())
     }
+    /// Restore private resources after a stop rejected a scene change, Restart
+    /// or hot replacement. The context is isolated. Only the subsequent step
+    /// can publish edits. Override when starting fresh would reset a live service.
+    fn resume_after_stop(
+        &mut self,
+        context: &mut SystemContext<'_>,
+        state: &Value,
+    ) -> Result<(), String> {
+        self.initialize(context, &mut state.clone())
+    }
     fn step(&mut self, context: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String>;
     /// Check a staged external output after every system has completed its step.
     fn validate_tick(&mut self) -> Result<(), String> {
@@ -1121,13 +1131,20 @@ impl PreparedReplacement {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Initialization {
+    Fresh,
+    RetainState,
+    Resume,
+}
+
 struct LiveSystem {
     node: SystemNode,
     descriptor: SystemDescriptor,
     implementation: Box<dyn ExecutableSystem>,
     state: Value,
     initialized: bool,
-    preserve_on_initialize: bool,
+    initialization: Initialization,
     physics_publisher: bool,
     jobs: Arc<Jobs>,
     pending: Option<PreparedReplacement>,
@@ -1137,6 +1154,52 @@ struct LiveSystem {
     ecs_access: Option<EcsAccess>,
     #[cfg(feature = "system-access-checks")]
     warned_access: bool,
+}
+
+impl LiveSystem {
+    fn needs_resume(&self) -> bool {
+        !self.initialized && self.initialization == Initialization::Resume
+    }
+
+    fn resume(
+        &mut self,
+        game: &GameState,
+        resources: &ResourceStore,
+        events: &[GameEvent],
+        dt: f32,
+        input: &GameInput,
+        physics: Option<Arc<dyn PhysicsQueries>>,
+    ) -> Result<(), String> {
+        // The previous world already contains initialized data. Replay only
+        // private setup. Startup defaults, events and physics stay in scratch.
+        let mut game = game.clone();
+        let mut resources = resources.clone();
+        let mut events = events.to_vec();
+        let mut physics = physics;
+        let mut ctx = SystemContext::new(
+            &mut game,
+            &mut resources,
+            &mut events,
+            dt,
+            input,
+            &self.node.bindings,
+        );
+        ctx.jobs = Some(&self.jobs);
+        ctx.physics = Some(&mut physics);
+        ctx.physics_publisher = self.physics_publisher;
+        #[cfg(feature = "system-access-checks")]
+        let audit = self
+            .verify_access
+            .then(|| ctx.begin_access_check(&self.descriptor.ports, self.ecs_access));
+        let result = self.implementation.resume_after_stop(&mut ctx, &self.state);
+        #[cfg(feature = "system-access-checks")]
+        let result = audit
+            .map_or(Ok(()), |audit| ctx.finish_access_check(audit))
+            .and(result);
+        result.map_err(|error| format!("System '{}' resume: {error}", self.node.id))?;
+        self.initialized = true;
+        Ok(())
+    }
 }
 
 struct ScheduledTick {
@@ -1188,9 +1251,9 @@ impl ScheduledTick {
                 system.node.id, system.node.module
             ));
         }
-        // Replacements initialize against current portable state, even when
-        // the old implementation belonged to a native contribution.
-        if system.pending.is_some() {
+        // Replacement and recovery hooks get the current portable view,
+        // including writes from earlier native nodes.
+        if system.pending.is_some() || system.needs_resume() {
             self.tick_data.boundary(None, &mut self.game)?;
         }
         SystemExecutor::activate_replacement(
@@ -1202,6 +1265,19 @@ impl ScheduledTick {
             &mut self.physics,
             &mut self.states[index],
         )?;
+        if system.needs_resume() {
+            system.resume(
+                &self.game,
+                &self.resources,
+                &self.events,
+                self.dt,
+                &self.input,
+                self.physics.clone(),
+            )?;
+            // Successful private recovery precedes this tick's transaction.
+            // A later step failure must not start the same resources twice.
+            self.states[index].1 = true;
+        }
         let participant = system.implementation.tick_data_contribution();
         let native_access = participant.is_some();
         if !native_access && !system.implementation.accesses_module_data() {
@@ -1230,7 +1306,8 @@ impl ScheduledTick {
             .then(|| ctx.begin_access_check(&system.descriptor.ports, system.ecs_access));
         let result = (|| {
             if !system.initialized {
-                let retained = system.preserve_on_initialize.then(|| system.state.clone());
+                let retained = (system.initialization == Initialization::RetainState)
+                    .then(|| system.state.clone());
                 system
                     .implementation
                     .initialize(&mut ctx, &mut system.state)?;
@@ -1259,6 +1336,12 @@ struct StateValidation {
     clock_independent: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StopKind {
+    Shutdown,
+    Replacement,
+}
+
 /// Executor of arbitrary registered systems; it does not inspect module IDs.
 pub struct SystemExecutor {
     systems: Vec<LiveSystem>,
@@ -1285,7 +1368,7 @@ impl SystemExecutor {
                 implementation: f(&node.params)?,
                 state: Value::Null,
                 initialized: false,
-                preserve_on_initialize: false,
+                initialization: Initialization::Fresh,
                 physics_publisher: registry
                     .physics_providers
                     .get(node.module.as_str())
@@ -1603,7 +1686,7 @@ impl SystemExecutor {
             // once, retaining portable state and requiring reinitialization
             // if shutdown rejects the replacement.
             system.initialized = false;
-            system.preserve_on_initialize = true;
+            system.initialization = Initialization::Resume;
             rollback_state.1 = false;
             let mut old_state = system.state.clone();
             if let Err(error) = system.implementation.stop(&mut teardown, &mut old_state) {
@@ -1625,7 +1708,11 @@ impl SystemExecutor {
             candidate_state = state.clone();
         }
         *rollback_state = (before_initialize, false);
-        system.preserve_on_initialize = candidate.state.is_some();
+        system.initialization = if candidate.state.is_some() {
+            Initialization::RetainState
+        } else {
+            Initialization::Fresh
+        };
         system.descriptor = candidate.descriptor;
         #[cfg(feature = "system-access-checks")]
         {
@@ -1702,26 +1789,68 @@ impl SystemExecutor {
         game: &mut GameState,
         events: &mut Vec<GameEvent>,
     ) -> Result<(), String> {
+        Self::stop_systems(
+            &mut self.systems,
+            game,
+            &mut self.resources,
+            events,
+            StopKind::Shutdown,
+        )
+    }
+
+    /// A scene switch or Restart can fail after a stop hook has run. Isolate
+    /// portable edits across the entire reverse walk, including successful hooks
+    /// before a rejection. Only a published transition takes the resulting events.
+    pub(crate) fn stop_for_replacement(
+        &mut self,
+        game: &GameState,
+        events: &[GameEvent],
+    ) -> Result<Vec<GameEvent>, String> {
+        let mut stopped_events = events.to_vec();
+        if self.systems.iter().any(|system| system.initialized) {
+            Self::stop_systems(
+                &mut self.systems,
+                &mut game.clone(),
+                &mut self.resources.clone(),
+                &mut stopped_events,
+                StopKind::Replacement,
+            )?;
+        }
+        Ok(stopped_events)
+    }
+
+    fn stop_systems(
+        systems: &mut [LiveSystem],
+        game: &mut GameState,
+        resources: &mut ResourceStore,
+        events: &mut Vec<GameEvent>,
+        kind: StopKind,
+    ) -> Result<(), String> {
         let input = GameInput::default();
         let mut errors = vec![];
-        for system in self.systems.iter_mut().rev() {
-            // Prepared candidates never received initialize and own no active
-            // lifecycle. Shutdown cancels them without invoking stop.
-            system.pending = None;
+        for system in systems.iter_mut().rev() {
+            if kind == StopKind::Shutdown {
+                // A pending replacement has never been initialized. A rejected
+                // scene change must leave it available for the next tick.
+                system.pending = None;
+            }
             if system.initialized {
-                // Mark first so a later best-effort shutdown cannot invoke a
-                // failing stop hook twice; other instances still receive stop.
+                // A stop can have irreversible private effects. Never call it
+                // twice without a fresh initialization, even after a failure.
                 system.initialized = false;
-                let mut ctx = SystemContext::new(
-                    game,
-                    &mut self.resources,
-                    events,
-                    0.,
-                    &input,
-                    &system.node.bindings,
-                );
+                let mut retired;
+                let state = match kind {
+                    StopKind::Shutdown => &mut system.state,
+                    StopKind::Replacement => {
+                        system.initialization = Initialization::Resume;
+                        retired = system.state.clone();
+                        &mut retired
+                    }
+                };
+                let mut ctx =
+                    SystemContext::new(game, resources, events, 0., &input, &system.node.bindings);
                 ctx.jobs = Some(&system.jobs);
-                if let Err(error) = system.implementation.stop(&mut ctx, &mut system.state) {
+                if let Err(error) = system.implementation.stop(&mut ctx, state) {
                     errors.push(format!("System '{}': {error}", system.node.id));
                 }
             }
@@ -1789,7 +1918,10 @@ impl SystemExecutor {
             Some(state)
         } else if let Some(candidate) = &live.pending {
             candidate.state.clone()
-        } else if live.initialized || !live.state.is_null() || live.preserve_on_initialize {
+        } else if live.initialized
+            || !live.state.is_null()
+            || live.initialization != Initialization::Fresh
+        {
             Some(live.state.clone())
         } else {
             None
@@ -2586,6 +2718,7 @@ mod tests {
         let calls = Arc::new(std::sync::Mutex::new(vec![]));
         let mut config = LifecycleConfig::new("old", 10);
         config.reject_stop = true;
+        config.initialize_outputs = true;
         let old = lifecycle_registry("1", config, &calls);
         let mut config = LifecycleConfig::new("new", 100);
         config.initialize_outputs = true;
@@ -2596,6 +2729,7 @@ mod tests {
             .step(&mut game, &GameInput::default(), 0.01, &mut events)
             .unwrap();
         let original_game = game.clone();
+        events.clear();
         let original_resources = executor.resources().clone();
         executor.replace("probe", &new, None, false).unwrap();
         assert!(
@@ -2614,6 +2748,9 @@ mod tests {
             .step(&mut game, &GameInput::default(), 0.01, &mut events)
             .unwrap();
         assert_eq!(executor.states()["probe"], json!(12));
+        assert_eq!(game.time, original_game.time);
+        assert_eq!(executor.resources(), &original_resources);
+        assert!(events.is_empty());
         assert_eq!(call_count(&calls, "old:stop"), 1);
         assert_eq!(call_count(&calls, "old:initialize:11"), 1);
         assert_eq!(call_count(&calls, "new:initialize"), 1);

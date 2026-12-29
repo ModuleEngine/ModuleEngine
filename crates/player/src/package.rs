@@ -3,7 +3,7 @@
 use module_engine_core::{GraphDocument, SCHEMA_VERSION, SDK_DATA_API_FINGERPRINT, SdkIdentity};
 use module_engine_host::{GameHost, HostOptions, RenderMode};
 use module_engine_project::{
-    AssetManifest, EngineProfile, hash_file, normalize_relative, resolve_relative,
+    AssetManifest, EngineProfile, hash_bytes, hash_file, normalize_relative, resolve_relative,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -46,11 +46,35 @@ pub struct PlayerManifest {
     pub native_platform: Option<String>,
 }
 
-pub(crate) fn read_manifest(root: &Path) -> Result<PlayerManifest, String> {
-    let manifest: PlayerManifest = serde_json::from_slice(
-        &fs::read(root.join("player.json")).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| format!("Player manifest: {error}"))?;
+/// One validation call owns this snapshot. Never reuse it across launches.
+struct CheckedFiles {
+    manifest: PlayerManifest,
+    descriptor_hash: String,
+    project_bytes: Vec<u8>,
+}
+
+#[derive(PartialEq)]
+pub(crate) struct PackageReceipt {
+    project: String,
+    files: BTreeMap<String, String>,
+    descriptor_hash: String,
+}
+
+impl CheckedFiles {
+    fn into_receipt(self) -> PackageReceipt {
+        PackageReceipt {
+            project: self.manifest.project,
+            files: self.manifest.files,
+            descriptor_hash: self.descriptor_hash,
+        }
+    }
+}
+
+fn read_checked_files(root: &Path) -> Result<CheckedFiles, String> {
+    let descriptor =
+        fs::read(resolve_relative(root, "player.json")?).map_err(|error| error.to_string())?;
+    let manifest: PlayerManifest =
+        serde_json::from_slice(&descriptor).map_err(|error| format!("Player manifest: {error}"))?;
     if manifest.schema_version != 2 || manifest.engine_version != env!("CARGO_PKG_VERSION") {
         return Err("Player package requires the exact manifest/engine version".into());
     }
@@ -77,6 +101,7 @@ pub(crate) fn read_manifest(root: &Path) -> Result<PlayerManifest, String> {
     if project != manifest.project || !manifest.files.contains_key(&project) {
         return Err("Player project must be a normalized file covered by package hashes".into());
     }
+    let mut project_bytes = None;
     let mut folded = BTreeSet::new();
     for (relative, hash) in &manifest.files {
         if normalize_relative(relative)? != *relative || !folded.insert(relative.to_lowercase()) {
@@ -93,11 +118,24 @@ pub(crate) fn read_manifest(root: &Path) -> Result<PlayerManifest, String> {
                 "Player file needs a lowercase SHA-256 hash: {relative}"
             ));
         }
-        if hash_file(&resolve_relative(root, relative)?)? != *hash {
+        let path = resolve_relative(root, relative)?;
+        let actual = if relative == &project {
+            let bytes = fs::read(path).map_err(|error| error.to_string())?;
+            let digest = hash_bytes(&bytes);
+            project_bytes = Some(bytes);
+            digest
+        } else {
+            hash_file(&path)?
+        };
+        if actual != *hash {
             return Err(format!("Player file changed or corrupt: {relative}"));
         }
     }
-    Ok(manifest)
+    Ok(CheckedFiles {
+        manifest,
+        descriptor_hash: hash_bytes(&descriptor),
+        project_bytes: project_bytes.ok_or("Missing Player project")?,
+    })
 }
 
 fn validate_sealed_tree(
@@ -143,24 +181,18 @@ fn validate_sealed_tree(
 /// Check a selected Player package from an Editor compiled with a superset of
 /// native packages. Its declared installation still validates every active pin.
 pub fn validate_package_metadata(root: &Path) -> Result<GraphDocument, String> {
-    let manifest = read_manifest(root)?;
-    validate_package_contents(root, &manifest)
-}
-
-fn validate_package_contents(
-    root: &Path,
-    manifest: &PlayerManifest,
-) -> Result<GraphDocument, String> {
-    let features = manifest.native_features.iter().cloned().collect();
+    let checked = read_checked_files(root)?;
+    let features = checked.manifest.native_features.iter().cloned().collect();
     let composition = crate::composition_for_features(root, &features)?;
-    validate_package_contents_with(root, manifest, &composition)
+    validate_package_contents_with(root, &checked, &composition)
 }
 
 fn validate_package_contents_with(
     root: &Path,
-    manifest: &PlayerManifest,
+    checked: &CheckedFiles,
     composition: &module_engine_core::CompositionContext,
 ) -> Result<GraphDocument, String> {
+    let manifest = &checked.manifest;
     for directory in [
         ".spirv",
         "scripts",
@@ -169,10 +201,10 @@ fn validate_package_contents_with(
     ] {
         validate_sealed_tree(root, &root.join(directory), manifest)?;
     }
-    let document: GraphDocument = serde_json::from_slice(
-        &fs::read(resolve_relative(root, &manifest.project)?).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| format!("Player project: {error}"))?;
+    // Parse exactly the bytes covered by the project entry, even if the
+    // pathname has been replaced since the file was opened.
+    let document: GraphDocument = serde_json::from_slice(&checked.project_bytes)
+        .map_err(|error| format!("Player project: {error}"))?;
     if document.schema_version != SCHEMA_VERSION {
         return Err("Player project migration must be completed before packaging".into());
     }
@@ -191,18 +223,9 @@ fn validate_package_contents_with(
         return Err(errors.join("; "));
     }
     let assets = AssetManifest::from_value(&document.asset_manifest)?;
-    for asset in assets.assets.values() {
-        if !manifest
-            .files
-            .contains_key(&normalize_relative(&asset.path)?)
-        {
-            return Err(format!(
-                "Player asset is not covered by package hashes: {}",
-                asset.path
-            ));
-        }
-    }
-    assets.verify(root)?;
+    // Every normalized file was streamed against this inventory above.
+    // Check the asset IDs, declarations and dependencies against that same read.
+    assets.check_inventory(&manifest.files)?;
     Ok(document)
 }
 
@@ -220,15 +243,23 @@ pub fn validate_package_with_composition(
     root: &Path,
     composition: &module_engine_core::CompositionContext,
 ) -> Result<GraphDocument, String> {
-    let manifest = read_manifest(root)?;
-    let features: BTreeSet<_> = manifest.native_features.iter().cloned().collect();
+    validate_binary(root, composition).map(|(document, _)| document)
+}
+
+fn validate_binary(
+    root: &Path,
+    composition: &module_engine_core::CompositionContext,
+) -> Result<(GraphDocument, PackageReceipt), String> {
+    let checked = read_checked_files(root)?;
+    let features: BTreeSet<_> = checked.manifest.native_features.iter().cloned().collect();
     if features != crate::compiled_features() {
         return Err(format!(
             "Player native features differ: package {features:?}, compiled {:?}",
             crate::compiled_features()
         ));
     }
-    validate_package_contents_with(root, &manifest, composition)
+    let document = validate_package_contents_with(root, &checked, composition)?;
+    Ok((document, checked.into_receipt()))
 }
 
 pub fn build_package_host(
@@ -250,6 +281,36 @@ pub fn build_package_host_with_state_root(
     build_checked_package_host(root, headless, services_enabled, state_root, |_| Ok(()))
 }
 
+/// Keep the original inventory for diagnostics without validating the same
+/// package twice. Ordinary launches immediately discard the receipt.
+pub(crate) fn start_package(
+    root: &Path,
+    headless: bool,
+    services_enabled: bool,
+    state_root: Option<&Path>,
+    accept: impl FnOnce(&GraphDocument) -> Result<(), String>,
+) -> Result<(GameHost, PackageReceipt), String> {
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
+    let composition = crate::composition_at(&root)?;
+    build_with_services(
+        &root,
+        headless,
+        services_enabled,
+        composition,
+        accept,
+        || default_services(state_root),
+    )
+}
+
+fn default_services(
+    state_root: Option<&Path>,
+) -> Result<module_engine_host_services::HostServiceRegistry, String> {
+    match state_root {
+        Some(state_root) => crate::service_registry_at(state_root.into()),
+        None => crate::service_registry(),
+    }
+}
+
 /// Let a standalone game restrict the packages it runs. The callback sees the
 /// validated document that will move into GameHost. It can only reject it.
 /// No runtime, service or renderer is started before this additional check.
@@ -260,16 +321,7 @@ pub fn build_checked_package_host(
     state_root: Option<&Path>,
     accept: impl FnOnce(&GraphDocument) -> Result<(), String>,
 ) -> Result<GameHost, String> {
-    let root = root.canonicalize().map_err(|error| error.to_string())?;
-    let composition = crate::composition_at(&root)?;
-    build_package_host_with_composition(
-        &root,
-        headless,
-        services_enabled,
-        state_root,
-        composition,
-        accept,
-    )
+    start_package(root, headless, services_enabled, state_root, accept).map(|(host, _)| host)
 }
 
 /// Use one catalog for validation and execution. No second stock composition
@@ -288,11 +340,9 @@ pub fn build_package_host_with_composition(
         services_enabled,
         composition,
         accept,
-        || match state_root {
-            Some(state_root) => crate::service_registry_at(state_root.into()),
-            None => crate::service_registry(),
-        },
+        || default_services(state_root),
     )
+    .map(|(host, _)| host)
 }
 
 /// Run the packaged world with its declared gameplay save service. The caller
@@ -315,6 +365,7 @@ pub fn build_headless_save_host(
             Err("Headless saves require the Player persistence feature".into())
         }
     })
+    .map(|(host, _)| host)
 }
 
 fn build_with_services(
@@ -324,9 +375,9 @@ fn build_with_services(
     composition: module_engine_core::CompositionContext,
     accept: impl FnOnce(&GraphDocument) -> Result<(), String>,
     services: impl FnOnce() -> Result<module_engine_host_services::HostServiceRegistry, String>,
-) -> Result<GameHost, String> {
+) -> Result<(GameHost, PackageReceipt), String> {
     let root = root.canonicalize().map_err(|error| error.to_string())?;
-    let document = validate_package_with_composition(&root, &composition)?;
+    let (document, receipt) = validate_binary(&root, &composition)?;
     accept(&document)?;
     let render = if headless {
         let world = if let Ok(route) = composition.modules.render_route(&document) {
@@ -359,7 +410,8 @@ fn build_with_services(
         }
         RenderMode::Graph
     };
-    GameHost::build(
+    let script_runtimes = crate::composition::packaged_script_runtimes(&composition.modules)?;
+    let host = GameHost::build(
         document,
         composition,
         HostOptions {
@@ -368,20 +420,34 @@ fn build_with_services(
             compile_root: None,
             render,
             services: services()?,
-            script_runtimes: crate::composition::packaged_script_runtimes()?,
+            script_runtimes,
             services_enabled,
         },
         None,
-    )
+    )?;
+    Ok((host, receipt))
+}
+
+#[cfg(feature = "ui")]
+pub(crate) fn check_receipt(
+    root: &Path,
+    receipt: &PackageReceipt,
+) -> Result<BTreeMap<String, String>, String> {
+    let mut after = read_checked_files(root)?.into_receipt();
+    if after != *receipt {
+        return Err("Settings diagnostics changed the sealed package".into());
+    }
+    // The settings report uses a flat file-to-hash map, including its descriptor.
+    after
+        .files
+        .insert("player.json".into(), after.descriptor_hash);
+    Ok(after.files)
 }
 
 /// A real relocated binary can emit construction, simulation and pixel evidence
 /// without opening a window. This never rewrites or migrates its authored JSON.
 pub fn verify_package(root: &Path, output: Option<&Path>, headless: bool) -> Result<Value, String> {
-    let manifest = read_manifest(root)?;
-    let project_path = resolve_relative(root, &manifest.project)?;
-    let before = hash_file(&project_path)?;
-    let mut host = build_package_host(root, headless, false)?;
+    let (mut host, receipt) = start_package(root, headless, false, None, |_| Ok(()))?;
     for _ in 0..3 {
         host.step(1. / 60., &module_engine_core::GameInput::default())?;
     }
@@ -401,7 +467,12 @@ pub fn verify_package(root: &Path, output: Option<&Path>, headless: bool) -> Res
             } else {
                 target
             };
-            for relative in manifest.files.keys() {
+            for relative in receipt
+                .files
+                .keys()
+                .map(String::as_str)
+                .chain(["player.json"])
+            {
                 if target == resolve_relative(root, relative)? {
                     return Err(format!(
                         "Player evidence would overwrite a sealed package file: {relative}"
@@ -413,8 +484,12 @@ pub fn verify_package(root: &Path, output: Option<&Path>, headless: bool) -> Res
             crate::write_png(&output.join("player-frame.png"), frame)?;
         }
     }
-    if hash_file(&project_path)? != before {
+    let project_path = resolve_relative(root, &receipt.project)?;
+    if hash_file(&project_path)? != receipt.files[&receipt.project] {
         return Err("Player verification changed authored bytes".into());
+    }
+    if hash_file(&resolve_relative(root, "player.json")?)? != receipt.descriptor_hash {
+        return Err("Player verification changed the package manifest".into());
     }
     let state = serde_json::to_value(host.session.state()).map_err(|error| error.to_string())?;
     let mut report = json!({
@@ -446,18 +521,17 @@ mod tests {
         root: PathBuf,
         document: GraphDocument,
         manifest: PlayerManifest,
+        _artifacts: module_engine_script::TestArtifactGuard,
     }
     impl Fixture {
         fn new() -> Self {
-            let root = std::env::temp_dir().join(format!(
-                "ModuleEngine player package {} {}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-            fs::create_dir_all(&root).unwrap();
+            // Tests share a PID. Clock samples alone do not reserve names.
+            let artifacts = module_engine_script::TestArtifactGuard::new(
+                &std::env::temp_dir(),
+                "player-package",
+            )
+            .unwrap();
+            let root = artifacts.path().to_owned();
             let mut document = demo_document(WorldKind::Ecs);
             document.root.nodes.retain(|node| node.id == "world");
             document.root.edges.clear();
@@ -467,6 +541,7 @@ mod tests {
             Self::pin_document(&root, &mut document);
             let mut fixture = Self {
                 root,
+                _artifacts: artifacts,
                 document,
                 manifest: PlayerManifest {
                     schema_version: 2,
@@ -545,19 +620,19 @@ mod tests {
             self.write_manifest();
         }
     }
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let root = self.root.canonicalize().unwrap();
-            let temporary = std::env::temp_dir().canonicalize().unwrap();
-            assert!(root.starts_with(&temporary) && root != temporary);
-            assert!(
-                root.file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with("ModuleEngine player package ")
-            );
-            fs::remove_dir_all(root).unwrap();
+    #[test]
+    fn simultaneous_packages_keep_separate_validation_and_cleanup_scopes() {
+        let first = Fixture::new();
+        let bytes = fs::read(first.root.join("project.json")).unwrap();
+        {
+            let second = Fixture::new();
+            assert_ne!(first.root, second.root);
+            fs::write(second.root.join("project.json"), b"invalid").unwrap();
+            assert!(validate_package(&second.root).is_err());
+            assert_eq!(validate_package(&first.root).unwrap(), first.document);
         }
+        assert_eq!(fs::read(first.root.join("project.json")).unwrap(), bytes);
+        assert_eq!(validate_package(&first.root).unwrap(), first.document);
     }
 
     #[test]
@@ -662,6 +737,109 @@ mod tests {
                 panic!("must not delegate validation of a broken seal to the game")
             })
             .is_err()
+        );
+    }
+
+    #[test]
+    fn player_decodes_the_same_project_bytes_it_checked_and_reopens_on_next_validation() {
+        let fixture = Fixture::new();
+        let checked = read_checked_files(&fixture.root).unwrap();
+        let composition = crate::composition_at(&fixture.root).unwrap();
+        let mut replacement = fixture.document.clone();
+        replacement.name.push_str(" replaced");
+        fs::write(
+            fixture.root.join("project.json"),
+            serde_json::to_vec(&replacement).unwrap(),
+        )
+        .unwrap();
+
+        // This call may use only its owned bytes. A second validation must
+        // start at the filesystem boundary and reject the new file.
+        let first = validate_package_contents_with(&fixture.root, &checked, &composition).unwrap();
+        assert_eq!(first, fixture.document);
+        assert!(
+            validate_package(&fixture.root)
+                .unwrap_err()
+                .contains("changed or corrupt: project.json")
+        );
+    }
+
+    #[test]
+    fn checked_assets_require_both_hashes_and_dependencies_even_for_a_shared_file() {
+        let mut fixture = Fixture::new();
+        let relative = "assets/shared.txt";
+        fs::create_dir(fixture.root.join("assets")).unwrap();
+        let file = fixture.root.join(relative);
+        fs::write(&file, b"original").unwrap();
+        let hash = hash_file(&file).unwrap();
+        fixture.manifest.files.insert(relative.into(), hash.clone());
+        fixture.document.asset_manifest = json!({
+            "schema_version":1,
+            "assets":{
+                "first":{"path":"assets/./shared.txt","sha256":hash.to_uppercase()},
+                "second":{"path":relative,"sha256":hash,"dependencies":["first"]}
+            }
+        });
+        fixture.write_document();
+        assert_eq!(validate_package(&fixture.root).unwrap(), fixture.document);
+        fs::write(&file, b"replacement").unwrap();
+        assert!(
+            validate_package_metadata(&fixture.root)
+                .unwrap_err()
+                .contains("changed or corrupt: assets/shared.txt")
+        );
+        fixture
+            .manifest
+            .files
+            .insert(relative.into(), hash_file(&file).unwrap());
+        fixture.write_manifest();
+        assert!(
+            validate_package(&fixture.root)
+                .unwrap_err()
+                .contains("content hash mismatch")
+        );
+        fs::write(&file, b"original").unwrap();
+        fixture.manifest.files.insert(relative.into(), hash);
+        fixture.document.asset_manifest["assets"]["second"]["dependencies"] = json!(["missing"]);
+        fixture.write_document();
+        assert!(
+            validate_package_metadata(&fixture.root)
+                .unwrap_err()
+                .contains("missing dependency missing")
+        );
+        fixture.document.asset_manifest["assets"]["second"]["dependencies"] = json!([]);
+        fixture.document.asset_manifest["assets"]["second"]["path"] = json!("elsewhere.txt");
+        fs::write(fixture.root.join("elsewhere.txt"), b"original").unwrap();
+        fixture.write_document();
+        assert!(
+            validate_package(&fixture.root)
+                .unwrap_err()
+                .contains("not covered by package hashes: elsewhere.txt")
+        );
+    }
+
+    #[cfg(feature = "ui")]
+    #[test]
+    fn settings_receipt_detects_a_manifest_only_edit_after_launch() {
+        let fixture = Fixture::new();
+        let (host, receipt) = start_package(&fixture.root, true, false, None, |_| Ok(())).unwrap();
+        let reported = check_receipt(&fixture.root, &receipt).unwrap();
+        let mut expected = fixture.manifest.files.clone();
+        expected.insert(
+            "player.json".into(),
+            hash_file(&fixture.root.join("player.json")).unwrap(),
+        );
+        assert_eq!(reported, expected);
+        drop(host);
+        fs::write(
+            fixture.root.join("player.json"),
+            serde_json::to_vec(&fixture.manifest).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            check_receipt(&fixture.root, &receipt)
+                .unwrap_err()
+                .contains("changed the sealed package")
         );
     }
 
@@ -1297,6 +1475,25 @@ mod tests {
         assert!(error.contains("sealed .spirv artifacts"), "{error}");
         assert_eq!(fs::read(fixture.root.join("project.json")).unwrap(), before);
         assert!(!fixture.root.join(".work").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verification_output_also_preserves_the_package_descriptor() {
+        let fixture = Fixture::new();
+        let evidence = fixture.root.join("evidence");
+        fs::create_dir(&evidence).unwrap();
+        let descriptor = fixture.root.join("player.json");
+        let before = fs::read(&descriptor).unwrap();
+        std::os::unix::fs::symlink(&descriptor, evidence.join("player-verification.json")).unwrap();
+        assert!(
+            verify_package(&fixture.root, Some(&evidence), true)
+                .unwrap_err()
+                .contains("would overwrite a sealed package file: player.json")
+        );
+        assert_eq!(fs::read(&descriptor).unwrap(), before);
+        // The shared fixture guard deliberately refuses trees with links.
+        fs::remove_file(evidence.join("player-verification.json")).unwrap();
     }
 
     #[test]

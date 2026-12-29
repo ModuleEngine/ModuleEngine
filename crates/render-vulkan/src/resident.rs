@@ -593,6 +593,19 @@ struct Rows {
 }
 
 impl Rows {
+    // All five CPU columns have a row per physical slot, including holes.
+    // The GPU and the ID map have different layouts and are not part of this estimate.
+    const SLOT_BYTES: usize = size_of::<Instance>()
+        + size_of::<Color>()
+        + size_of::<Draw>()
+        + size_of::<[u32; 1]>()
+        + size_of::<GeometryRow>();
+
+    fn should_compact(&self, live: usize) -> bool {
+        let slots = self.instances.len();
+        slots.saturating_mul(Self::SLOT_BYTES) >= 1024 * 1024 && slots > live.saturating_mul(2)
+    }
+
     fn place(&self, scene: &SceneSnapshot) -> (Vec<Drawable>, Vec<usize>) {
         let keys: Vec<_> = scene
             .items
@@ -834,9 +847,13 @@ impl GpuScene {
             return Ok(None);
         }
         let limit = limit.min(u64::from(u32::MAX));
-        let (keys, order) = self.rows.place(scene);
-        let items = self
-            .rows
+        // A scene can have thousands of copies of one small mesh. Compact
+        // the row address space separately, preserving the mesh prefix.
+        let compact = self.rows.should_compact(scene.items.len());
+        let empty = compact.then(Rows::default);
+        let layout = empty.as_ref().unwrap_or(&self.rows);
+        let (keys, order) = layout.place(scene);
+        let items = layout
             .instances
             .len()
             .max(order.iter().max().map_or(0, |slot| slot + 1));
@@ -844,6 +861,7 @@ impl GpuScene {
             return Ok(None);
         }
         let prior = self.buffers.as_ref();
+        let prior_rows = prior.filter(|_| !compact);
         let buffer = |previous: Option<&Arc<Buffer>>, bytes: usize, usage| {
             let bytes = bytes as u64;
             if let Some(previous) = previous.filter(|buffer| buffer.size >= bytes) {
@@ -874,7 +892,7 @@ impl GpuScene {
         {
             return Ok(None);
         }
-        let image_rows = buffer(prior.map(|b| &b.images), (items + 1) * 4, storage)?;
+        let image_rows = buffer(prior_rows.map(|b| &b.images), (items + 1) * 4, storage)?;
         let Some((materials, uploads)) = renderer.prepare_resident_materials(
             scene,
             self.materials.as_ref(),
@@ -885,14 +903,14 @@ impl GpuScene {
             return Ok(None);
         };
 
-        // Vacant rows keep their payload until they are reused. Ordered draw
-        // runs omit them, so deleting an object has no scene-buffer writes.
+        // Vacant rows keep their payload between compactions. Draw runs
+        // omit holes, so small deletions still avoid rewriting live rows.
         let mut rows = Rows {
-            instances: self.rows.instances.clone(),
-            colors: self.rows.colors.clone(),
-            draws: self.rows.draws.clone(),
-            images: self.rows.images.clone(),
-            geometry: self.rows.geometry.clone(),
+            instances: layout.instances.clone(),
+            colors: layout.colors.clone(),
+            draws: layout.draws.clone(),
+            images: layout.images.clone(),
+            geometry: layout.geometry.clone(),
             slots: HashMap::with_capacity(order.len()),
             order,
             ..Default::default()
@@ -994,11 +1012,7 @@ impl GpuScene {
         let mut runs: Vec<DrawRun> = Vec::new();
         let mut skin_shadows = Vec::new();
         for (i, ((item, key), &slot)) in scene.items.iter().zip(keys).zip(&rows.order).enumerate() {
-            let old = self
-                .rows
-                .slots
-                .get(&key)
-                .map(|&slot| self.rows.geometry[slot]);
+            let old = layout.slots.get(&key).map(|&slot| layout.geometry[slot]);
             let mesh = ranges[i];
             if !safe_model(item, mesh.extent) {
                 return Ok(None);
@@ -1070,7 +1084,7 @@ impl GpuScene {
                     index_usage,
                 )?,
                 runs: buffer(
-                    prior_culling.map(|b| &b.runs),
+                    prior_culling.filter(|_| !compact).map(|b| &b.runs),
                     rows.cull_runs.len() * 16,
                     storage,
                 )?,
@@ -1094,17 +1108,17 @@ impl GpuScene {
                 },
             )?,
             instances: buffer(
-                prior.map(|b| &b.instances),
+                prior_rows.map(|b| &b.instances),
                 items * size_of::<Instance>(),
                 storage,
             )?,
             colors: buffer(
-                prior.map(|b| &b.colors),
+                prior_rows.map(|b| &b.colors),
                 items * size_of::<Color>(),
                 storage,
             )?,
             draws: buffer(
-                prior.map(|b| &b.draws),
+                prior_rows.map(|b| &b.draws),
                 items * size_of::<Draw>(),
                 if gpu_culling {
                     indirect | storage
@@ -1546,6 +1560,123 @@ mod tests {
                 (0, 0)
             );
         }
+    }
+
+    #[test]
+    fn instance_reclamation_keeps_small_edits_and_half_full_layouts() {
+        let mut rows = Rows::default();
+        let minimum = (1024usize * 1024).div_ceil(Rows::SLOT_BYTES);
+        rows.instances.resize(minimum - 1, [0; 16]);
+        assert!(!rows.should_compact(1));
+        rows.instances.push([0; 16]);
+        assert!(rows.should_compact(1));
+        rows.instances.resize(2 * minimum, [0; 16]);
+        assert!(!rows.should_compact(minimum));
+        assert!(rows.should_compact(minimum - 1));
+        assert!(!rows.should_compact(2 * minimum + 1));
+    }
+
+    #[test]
+    fn many_instances_of_one_mesh_shrink_without_reuploading_the_mesh() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        let mut renderer = VulkanRenderer::new().unwrap();
+        if !renderer.capabilities().resident_scene {
+            return;
+        }
+        let graph = default_graph(RenderPath::Forward);
+        let draw = |r: &mut VulkanRenderer, input: super::super::SceneInput<'_>| {
+            r.render_scene(
+                input,
+                Camera::default(),
+                96,
+                64,
+                &graph,
+                &BTreeMap::new(),
+                &RenderOverrides::default(),
+            )
+            .unwrap()
+        };
+        let mut small = ObjectsWorld::demo().snapshot();
+        small.items.truncate(1);
+        let survivor = &mut small.items[0];
+        survivor.id = 11_000;
+        survivor.material.base_color_texture = None;
+        let mut many = small.clone();
+        let mut copy = small.items[0].clone();
+        copy.model[0][3] += 10_000.;
+        many.items = (1..=11_000)
+            .map(|id| {
+                if id == 11_000 {
+                    return small.items[0].clone();
+                }
+                copy.id = id;
+                copy.clone()
+            })
+            .collect();
+        let mut source = ResidentScene::default();
+        source
+            .apply(SceneUpdate::Reset {
+                revision: 0,
+                snapshot: many,
+            })
+            .unwrap();
+        draw(
+            &mut renderer,
+            super::super::SceneInput::Retained(&mut source),
+        );
+        let original = &renderer.gpu_scene;
+        assert_eq!(original.rows.instances.len(), 11_000);
+        assert_eq!(
+            original.pool.vertex_count,
+            small.items[0].mesh.vertices.len()
+        );
+        assert!(!original.pool.mostly_obsolete(&small));
+        let buffers = original.buffers.as_ref().unwrap();
+        let vertices = buffers.vertices.clone();
+        let prior = Arc::downgrade(&buffers.instances);
+        let sizes = |b: &Buffers| [b.instances.size, b.colors.size, b.draws.size, b.images.size];
+        let before = sizes(buffers);
+        source
+            .apply(SceneUpdate::Reset {
+                revision: 1,
+                snapshot: small.clone(),
+            })
+            .unwrap();
+        let candidate = original.prepare(&renderer, &source).unwrap().unwrap();
+        assert!(!candidate.replace_pool);
+        assert!(Arc::ptr_eq(&vertices, &candidate.buffers.vertices));
+        assert_eq!(original.material_slots(&candidate), &[0]);
+        assert!(
+            sizes(&candidate.buffers)
+                .iter()
+                .zip(before)
+                .all(|(&after, old)| after < old)
+        );
+        drop(candidate);
+        assert_eq!(original.rows.order.last(), Some(&10_999));
+        assert!(prior.upgrade().is_some());
+        let actual = draw(
+            &mut renderer,
+            super::super::SceneInput::Retained(&mut source),
+        );
+        let work = renderer.last_frame_work().unwrap();
+        assert!(work.resident_scene);
+        assert_eq!(
+            (work.vertex_write_bytes, work.mesh_index_write_bytes),
+            (0, 0)
+        );
+        assert_eq!(renderer.gpu_scene.rows.instances.len(), 1);
+        assert_eq!(renderer.gpu_scene.rows.order, [0]);
+        assert!(prior.upgrade().is_none());
+        let repeat = draw(
+            &mut renderer,
+            super::super::SceneInput::Retained(&mut source),
+        );
+        assert_eq!(renderer.last_frame_work().unwrap().instance_write_bytes, 0);
+        let reference = draw(&mut renderer, super::super::SceneInput::Snapshot(&small));
+        assert_eq!(actual.rgba, reference.rgba);
+        assert_eq!(actual.stats, reference.stats);
+        assert_eq!(repeat.rgba, reference.rgba);
     }
 
     #[test]

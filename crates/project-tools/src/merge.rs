@@ -1,7 +1,10 @@
 use module_engine_core::GraphDocument;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocumentChange {
@@ -275,6 +278,210 @@ fn diff_value(path: &str, a: Option<&Value>, b: Option<&Value>, out: &mut Vec<Do
         after: b.cloned(),
     });
 }
+// Private order vectors live only in the keyed merge representation. Use
+// exact graph paths: arbitrary module parameters may contain the same keys.
+const NODE_ORDER: &str = "$node_order";
+const EDGE_ORDER: &str = "$edge_order";
+
+fn graph_scope(path: &str) -> bool {
+    let mut parts = path.split('/');
+    if parts.next() != Some("") || parts.next() != Some("root") {
+        return false;
+    }
+    while let Some(part) = parts.next() {
+        if part != "nodes" || parts.next().is_none() || parts.next() != Some("subgraph") {
+            return false;
+        }
+    }
+    true
+}
+
+// An edit against a deletion keeps the base entry in the preview. Retain
+// its position if the author only removed keys. Otherwise the graph needs
+// a single decision rather than inventing a position during resolution.
+fn graph_order(
+    base: &Value,
+    ours: &Value,
+    theirs: &Value,
+    merged: &Map<String, Value>,
+    field: &str,
+    order: &str,
+) -> Option<Value> {
+    let b = base[order].as_array()?;
+    let a = ours[order].as_array()?;
+    let t = theirs[order].as_array()?;
+    let chosen = if a == t || t == b {
+        a
+    } else if a == b {
+        t
+    } else {
+        return None;
+    };
+    let records = merged.get(field)?.as_object()?;
+    let mut order = chosen.as_slice();
+    let seen: BTreeSet<_> = chosen.iter().map(Value::as_str).collect::<Option<_>>()?;
+    if records.keys().any(|id| !seen.contains(id.as_str())) {
+        let filtered = b
+            .iter()
+            .filter(|v| v.as_str().is_some_and(|id| seen.contains(id)));
+        if !filtered.eq(chosen.iter()) {
+            return None;
+        }
+        order = b;
+    }
+    // A contested addition has no slot in the base preview. A single
+    // trailing addition can be appended on resolve. A non-terminal one
+    // or several cannot be reconstructed from the saved preview alone.
+    let mut missing = order.iter().filter(|v| {
+        let Some(id) = v.as_str() else {
+            return true;
+        };
+        !records.contains_key(id) && base[field].get(id).is_none()
+    });
+    if let Some(id) = missing.next()
+        && (Some(id) != order.last() || missing.next().is_some())
+    {
+        return None;
+    }
+    Some(Value::Array(order.to_vec()))
+}
+
+// Select a complete record. Opaque component values, nulls and absent
+// fields must travel together; independent fields are not a schema.
+fn agree<T: PartialEq>(base: T, ours: T, theirs: T) -> Option<T> {
+    if ours == theirs || theirs == base {
+        Some(ours)
+    } else if ours == base {
+        Some(theirs)
+    } else {
+        None
+    }
+}
+
+struct SceneRows<'a> {
+    ids: Vec<u64>,
+    rows: BTreeMap<u64, &'a Value>,
+}
+
+impl<'a> SceneRows<'a> {
+    fn index(objects: &'a [Value]) -> Option<Self> {
+        let mut ids = Vec::with_capacity(objects.len());
+        let mut rows = BTreeMap::new();
+        for obj in objects {
+            let id = obj["object"]["id"].as_u64()?;
+            if id == 0 || rows.insert(id, obj).is_some() {
+                return None;
+            }
+            ids.push(id);
+        }
+        Some(Self { ids, rows })
+    }
+
+    fn same_layout(&self, base: &Self) -> bool {
+        self.ids == base.ids
+            && self.rows.iter().all(|(id, value)| {
+                base.rows.get(id).is_some_and(|old| {
+                    old["object"]["parent"] == value["object"]["parent"]
+                        && old["references"] == value["references"]
+                })
+            })
+    }
+}
+
+fn scene_objects(base: &[Value], ours: &[Value], theirs: &[Value]) -> Option<Vec<Value>> {
+    let b = SceneRows::index(base)?;
+    let a = SceneRows::index(ours)?;
+    let t = SceneRows::index(theirs)?;
+    // Combining two independent hierarchy edits can create a cycle or
+    // remove a reference target. Keep the complete topology of one side.
+    if !a.same_layout(&b) && !t.same_layout(&b) && !a.same_layout(&t) {
+        return None;
+    }
+    let order = agree(&b.ids, &a.ids, &t.ids)?;
+    for id in b.rows.keys() {
+        if (!a.rows.contains_key(id) || !t.rows.contains_key(id))
+            && agree(b.rows.get(id), a.rows.get(id), t.rows.get(id)).is_none()
+        {
+            return None;
+        }
+    }
+    order
+        .iter()
+        .map(|id| {
+            agree(b.rows.get(id), a.rows.get(id), t.rows.get(id))?
+                .copied()
+                .cloned()
+        })
+        .collect()
+}
+
+// Stage names are not persistent IDs. Match a schedule only when every
+// stage, instance, module, binding and dependency is still in place.
+fn stage_params(base: &[Value], ours: &[Value], theirs: &[Value]) -> Option<Vec<Value>> {
+    if base.len() != ours.len() || base.len() != theirs.len() {
+        return None;
+    }
+    let mut stages = BTreeSet::new();
+    let mut instances = BTreeSet::new();
+    let mut result = Vec::with_capacity(base.len());
+    for ((b, a), t) in base.iter().zip(ours).zip(theirs) {
+        let name = b["name"].as_str()?;
+        if name.trim().is_empty()
+            || !stages.insert(name)
+            || a.as_object()?.len() != b.as_object()?.len()
+            || t.as_object()?.len() != b.as_object()?.len()
+        {
+            return None;
+        }
+        let (bs, aa, tt) = (
+            b["nodes"].as_array()?,
+            a["nodes"].as_array()?,
+            t["nodes"].as_array()?,
+        );
+        if bs.len() != aa.len() || bs.len() != tt.len() {
+            return None;
+        }
+        let mut rows = Vec::with_capacity(bs.len());
+        for ((node, left), right) in bs.iter().zip(aa).zip(tt) {
+            let id = node["id"].as_str()?;
+            if id.trim().is_empty()
+                || !instances.insert(id)
+                || ["id", "module", "bindings", "after"]
+                    .into_iter()
+                    .any(|k| node[k] != left[k] || node[k] != right[k])
+            {
+                return None;
+            }
+            rows.push(agree(node, left, right)?.clone());
+        }
+        let mut stage = Map::new();
+        for (key, value) in b.as_object()? {
+            if key != "nodes" {
+                if a.get(key) != Some(value) || t.get(key) != Some(value) {
+                    return None;
+                }
+                stage.insert(key.clone(), value.clone());
+            }
+        }
+        stage.insert("nodes".into(), Value::Array(rows));
+        result.push(Value::Object(stage));
+    }
+    Some(result)
+}
+
+fn merge_authored_array(path: &str, b: &[Value], a: &[Value], t: &[Value]) -> Option<Vec<Value>> {
+    if path == "/game/execution/stages" {
+        return stage_params(b, a, t);
+    }
+    let scene = path
+        .strip_prefix("/game/scenes/")?
+        .strip_suffix("/objects")?;
+    if scene.is_empty() || scene.contains('/') {
+        return None;
+    }
+    scene_objects(b, a, t)
+}
+
 fn merge_value(
     path: &str,
     base: Option<&Value>,
@@ -291,23 +498,44 @@ fn merge_value(
     if theirs == base {
         return ours.cloned();
     }
-    if ours.is_some_and(Value::is_object)
-        && theirs.is_some_and(Value::is_object)
-        && base.is_some_and(Value::is_object)
+    if let (Some(b @ Value::Object(_)), Some(a @ Value::Object(_)), Some(t @ Value::Object(_))) =
+        (base, ours, theirs)
     {
+        let start = conflicts.len();
+        let graph = graph_scope(path);
         let mut map = Map::new();
         for key in keys(&[base, ours, theirs]) {
+            if graph && matches!(key.as_str(), NODE_ORDER | EDGE_ORDER) {
+                continue;
+            }
             if let Some(value) = merge_value(
                 &path_join(path, &key),
-                base.and_then(|v| v.get(&key)),
-                ours.and_then(|v| v.get(&key)),
-                theirs.and_then(|v| v.get(&key)),
+                b.get(&key),
+                a.get(&key),
+                t.get(&key),
                 conflicts,
             ) {
                 map.insert(key, value);
             }
         }
-        return Some(Value::Object(map));
+        if !graph {
+            return Some(Value::Object(map));
+        }
+        if let (Some(nodes), Some(edges)) = (
+            graph_order(b, a, t, &map, "nodes", NODE_ORDER),
+            graph_order(b, a, t, &map, "edges", EDGE_ORDER),
+        ) {
+            map.insert(NODE_ORDER.into(), nodes);
+            map.insert(EDGE_ORDER.into(), edges);
+            return Some(Value::Object(map));
+        }
+        conflicts.truncate(start);
+    }
+    if let (Some(Value::Array(b)), Some(Value::Array(a)), Some(Value::Array(t))) =
+        (base, ours, theirs)
+        && let Some(merged) = merge_authored_array(path, b, a, t)
+    {
+        return Some(Value::Array(merged));
     }
     let merged_source = if kind(path) == "source" {
         base.and_then(Value::as_str)
@@ -338,6 +566,7 @@ fn normalize_graph(graph: &mut Value) -> Result<(), String> {
         .get_mut("nodes")
         .and_then(Value::as_array_mut)
         .ok_or("Missing nodes")?;
+    let mut ids = Vec::with_capacity(nodes.len());
     let mut map = Map::new();
     for mut node in std::mem::take(nodes) {
         let id = node["id"].as_str().ok_or("Missing node ID")?.to_owned();
@@ -349,13 +578,16 @@ fn normalize_graph(graph: &mut Value) -> Result<(), String> {
         if let Some(inner) = node.get_mut("subgraph").filter(|v| !v.is_null()) {
             normalize_graph(inner)?;
         }
+        ids.push(Value::String(id.clone()));
         map.insert(id, node);
     }
     graph["nodes"] = Value::Object(map);
+    graph[NODE_ORDER] = Value::Array(ids);
     let edges = graph
         .get_mut("edges")
         .and_then(Value::as_array_mut)
         .ok_or("Missing edges")?;
+    let mut targets = Vec::with_capacity(edges.len());
     let mut map: Map<String, Value> = Map::new();
     for edge in std::mem::take(edges) {
         let key = serde_json::to_string(&[
@@ -363,6 +595,7 @@ fn normalize_graph(graph: &mut Value) -> Result<(), String> {
             edge["to_port"].as_str().ok_or("Missing target port")?,
         ])
         .map_err(|e| e.to_string())?;
+        targets.push(Value::String(key.clone()));
         map.entry(key)
             .or_insert_with(|| Value::Array(vec![]))
             .as_array_mut()
@@ -370,6 +603,7 @@ fn normalize_graph(graph: &mut Value) -> Result<(), String> {
             .push(edge);
     }
     graph["edges"] = Value::Object(map);
+    graph[EDGE_ORDER] = Value::Array(targets);
     Ok(())
 }
 fn denormalize(mut value: Value) -> Result<GraphDocument, String> {
@@ -377,34 +611,63 @@ fn denormalize(mut value: Value) -> Result<GraphDocument, String> {
     serde_json::from_value(value).map_err(|e| e.to_string())
 }
 fn denormalize_graph(graph: &mut Value) -> Result<(), String> {
-    let nodes = graph
-        .get_mut("nodes")
-        .and_then(Value::as_object_mut)
-        .ok_or("Missing normalized nodes")?;
-    let mut array = vec![];
-    for (_, mut node) in std::mem::take(nodes) {
+    let obj = graph.as_object_mut().ok_or("Missing normalized graph")?;
+    let mut nodes = std::mem::take(
+        obj.get_mut("nodes")
+            .and_then(Value::as_object_mut)
+            .ok_or("Missing normalized nodes")?,
+    );
+    let mut array = Vec::with_capacity(nodes.len());
+    for key in take_order(obj, NODE_ORDER)? {
+        if let Some(node) = nodes.remove(&key) {
+            array.push(node);
+        }
+    }
+    // Also support old normalized conflict records without order vectors
+    // and an appended node that was absent before resolving its conflict.
+    array.extend(nodes.into_values());
+    for node in &mut array {
         if let Some(inner) = node.get_mut("subgraph").filter(|v| !v.is_null()) {
             denormalize_graph(inner)?;
         }
-        array.push(node);
     }
-    graph["nodes"] = Value::Array(array);
-    let edges = graph
+    obj.insert("nodes".into(), Value::Array(array));
+    let order = take_order(obj, EDGE_ORDER)?;
+    let edges = obj
         .get_mut("edges")
         .and_then(Value::as_object_mut)
         .ok_or("Missing normalized edges")?;
-    let mut array = vec![];
-    for (_, value) in std::mem::take(edges) {
+    for group in edges.values_mut() {
+        group.as_array_mut().ok_or("Invalid edge group")?.reverse();
+    }
+    let mut array = Vec::with_capacity(order.len());
+    for key in order {
+        if let Some(edge) = edges
+            .get_mut(&key)
+            .and_then(Value::as_array_mut)
+            .and_then(Vec::pop)
+        {
+            array.push(edge);
+        }
+    }
+    for group in edges.values_mut() {
         array.extend(
-            value
-                .as_array()
+            group
+                .as_array_mut()
                 .ok_or("Invalid edge group")?
-                .iter()
-                .cloned(),
+                .drain(..)
+                .rev(),
         );
     }
-    graph["edges"] = Value::Array(array);
+    obj.insert("edges".into(), Value::Array(array));
     Ok(())
+}
+
+fn take_order(obj: &mut Map<String, Value>, key: &str) -> Result<Vec<String>, String> {
+    match obj.remove(key) {
+        Some(order) => serde_json::from_value(order).map_err(|e| e.to_string()),
+        None => Ok(Vec::new()),
+    }
 }
 #[derive(Clone, PartialEq)]
 struct Edit {

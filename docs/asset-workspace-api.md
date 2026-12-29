@@ -96,9 +96,10 @@ filter, the catalog and dependency reader, and the native import picker's
 supported extension groups. Extension matching is ASCII case-insensitive.
 Each importable type declares the importer that Editor dispatches after
 selection. Models and textures use the content library. Radiance HDR and
-audio are validated before copying. The Editor's import transaction
-reserves a fresh directory and adopts its files through `adopt_import`.
-The existing Save and Undo/Redo flow publishes the result. Material and HLSL
+audio are validated before copying. The Editor uses `import_project_asset`
+to prepare the selected file and its dependencies outside the live catalog.
+It reserves a fresh destination and publishes the checked bytes and project
+metadata in a single file-history operation. Material and HLSL
 are catalog types with no picker importer. The Editor assigns `Scene` to
 registered scene sources explicitly. An ordinary JSON file remains `Other`.
 The table is compiled into the stock Editor; project files carry no importer
@@ -123,6 +124,7 @@ Paths normalize to `/`. Absolute paths, escaping the root, external symlinks/jun
 | `delete_asset(document, id, Detach)` | Explicitly removes structural references while preserving objects; puts the source in trash. |
 | `delete_asset(document, id, ReplaceWith(other_id))` | Replaces references with a resource of the same kind and moves the source to trash. |
 | `create_folder(document, path)` | Creates one directory inside an existing asset directory; the first call can also create the `assets/` root. |
+| `import_project_asset(document, prepare)` | Stages a single import in a private project-relative layout. Requires an accepted project generation. The callback returns its entry path. |
 | `adopt_import(document, fresh_paths)` | Registers only new files of a unique import, including dependencies, and creates an Undo/Redo record. |
 | `usages(document, id)` | Returns structural-reference locations, usages in models/HLSL, and available inline includes. |
 | `list_deleted()` / `restore_deleted(document, trash_id)` | Lists trash and restores a file with its previous ID. |
@@ -192,13 +194,26 @@ covers replacement and rollback. Source readers share the lock when present
 and recheck the generation if it first appeared during a read. See
 [scene files](scene-files.md) for retry and recovery limits.
 
+Save As and other deliveries into an existing folder also take the destination
+writer guard before installing files. They recheck project and binding contents
+including absence, install new resources without replacing an existing file,
+and keep the guard through rollback. Before exposing a backup, the editor
+flushes it in the staging directory and compares it against the confirmed
+original. A partial write cannot become a visible recovery copy. If a created
+file, replaced metadata or a backup has changed, rollback reports a conflict
+and leaves recovery material. Writers outside this protocol can still race a
+filesystem operation.
+
 `with_project_source(ProjectFileState)` attaches the accepted project/scene
 file generation. Resource operations that update a scene reference then publish
 resource changes, source scene bodies and project metadata in one rollback unit,
 with the project DTO last. `AssetOperation.source_files` returns the next accepted
 generation only on success; Editor adopts it and does not perform a second Save.
-Folder creation/import records without a combined source generation retain the
-legacy guarded save-and-rollback path described above.
+The import worker stages under a private history directory. A competing
+catalog scan takes a shared lock or rejects an overlapping first publication,
+so files later rolled back cannot enter the other editor's index. Imports
+publish the project last. Folder creation and standalone `adopt_import`
+records without source state retain the separate save-and-rollback route.
 
 `edit_scene_source` and its create/move/delete/restore routes manage registered
 mutable sources outside `assets/`. They never add scene bodies to the immutable

@@ -124,3 +124,5 @@ Ordinary Apply preserves compatible state. An incompatible candidate stays with 
 ```
 
 Worker acceptance uses real compiled Rust Custom and checks mailboxes while it runs, delivery of presses, session control and stale candidates. Native benchmarks measure the UI and completion of new game frames separately. Displaying the previous `Frame` again does not count as a new game frame. Overall audit results and limitations are in [stability-audit.md](archive/stability-audit.md).
+
+The client lifecycle probe keeps the 80 ms delay on the initial busy steps, on the call during which Restart and the adjacent input edges are submitted, and on the call in flight during Drop. The actor is paused while the harness arms each phase. Retried input and input accepted after Restart run the real script without an injected delay. The report checks the number of delayed ticks in each epoch. The separate fault probe still delays every call by 240 ms and requires the actual 150 ms timeout. No production deadline changes.

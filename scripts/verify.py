@@ -467,7 +467,9 @@ def main(argv=None, root=None):
         print("Verification: " + str(error), file=sys.stderr)
         return 2
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=sorted(data["profiles"]), default="quick")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--profile", choices=sorted(data["profiles"]), default="quick")
+    scope.add_argument("--affected-since", metavar="SHA", help="Select CPU contracts from a Git diff against HEAD")
     read_only = parser.add_mutually_exclusive_group()
     read_only.add_argument("--list", action="store_true")
     read_only.add_argument("--plan", action="store_true")
@@ -477,6 +479,10 @@ def main(argv=None, root=None):
     parser.add_argument("--timeout", type=float, help="Explicit per-command timeout override, including compilation; never changes product watchdogs")
     args = parser.parse_args(argv)
     try:
+        if args.affected_since is not None:
+            from ci_plan import affected_profile
+            args.profile = "affected"
+            data["profiles"][args.profile] = affected_profile(args.affected_since, data, by_id)
         selected = plan(data, by_id, args.profile)
         require_capabilities = args.require_capabilities or data["profiles"][args.profile].get("require_capabilities", False)
         if args.timeout is not None and (not math.isfinite(args.timeout) or args.timeout <= 0):

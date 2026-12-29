@@ -1,8 +1,284 @@
-use module_engine_core::{WorldKind, demo_document};
+use module_engine_core::{
+    AuthoredName, AuthoredObject, GameProject, Graph, GraphDocument, SystemNode, SystemStage,
+    WorldKind, WorldObject, demo_document,
+};
 use module_engine_project::{
     ConflictChoice, DocumentChange, MergeResult, diff_documents, merge_documents,
 };
 use serde_json::{Value, json};
+
+fn nested_graph(doc: &mut GraphDocument) -> &mut Graph {
+    doc.root
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == "renderer")
+        .unwrap()
+        .subgraph
+        .as_deref_mut()
+        .unwrap()
+}
+
+#[test]
+fn disputed_nested_insert_keeps_both_exact_positions_and_outer_edits() {
+    let base = unordered_fixture();
+    let mut ours = base.clone();
+    let mut theirs = base.clone();
+    ours.name = "Our name".into();
+    theirs.name = ours.name.clone();
+    for (doc, label) in [(&mut ours, "Local"), (&mut theirs, "Other")] {
+        let inner = nested_graph(doc);
+        let mut added = inner.nodes[0].clone();
+        added.id = "ambiguous/~insertion".into();
+        added.label = label.into();
+        inner.nodes.insert(1, added);
+    }
+    let result = merge_documents(&base, &ours, &theirs).unwrap();
+    assert_eq!(result.conflicts.len(), 1);
+    assert_eq!(result.conflicts[0].path, "/root/nodes/renderer/subgraph");
+    let bytes = serde_json::to_vec(&result).unwrap();
+    for (choice, doc) in [
+        (ConflictChoice::Ours, &ours),
+        (ConflictChoice::Theirs, &theirs),
+    ] {
+        let mut restored: MergeResult = serde_json::from_slice(&bytes).unwrap();
+        restored.resolve(0, choice).unwrap();
+        assert_eq!(&restored.document, doc);
+    }
+}
+
+fn scene_fixture() -> GraphDocument {
+    let mut doc = demo_document(WorldKind::Ecs);
+    let mut game = GameProject::empty();
+    let mut scene = game.scenes.remove("empty").unwrap();
+    scene.objects = [90, 7, 14]
+        .into_iter()
+        .map(|id| {
+            AuthoredObject::new(WorldObject {
+                id,
+                parent: None,
+                transform: Default::default(),
+                color: [255; 4],
+            })
+        })
+        .collect();
+    game.entry_scene = "a/b~c".into();
+    game.scenes.insert(game.entry_scene.clone(), scene);
+    game.execution.stages.push(SystemStage {
+        name: "Main".into(),
+        nodes: ["first", "next", "last"]
+            .into_iter()
+            .map(|id| SystemNode {
+                id: id.into(),
+                module: "test".into(),
+                params: Value::Null,
+                bindings: Default::default(),
+                after: Vec::new(),
+            })
+            .collect(),
+    });
+    doc.game = Some(game);
+    doc
+}
+
+fn objects(doc: &mut GraphDocument) -> &mut Vec<AuthoredObject> {
+    &mut doc
+        .game
+        .as_mut()
+        .unwrap()
+        .scenes
+        .get_mut("a/b~c")
+        .unwrap()
+        .objects
+}
+
+#[test]
+fn scene_edits_follow_ids_through_a_delete_and_a_rename() {
+    let base = scene_fixture();
+    let mut ours = base.clone();
+    objects(&mut ours).remove(0);
+    objects(&mut ours)[0].name = AuthoredName::Text("Renamed".into());
+    let mut theirs = base.clone();
+    objects(&mut theirs)[2].name = AuthoredName::Null;
+    objects(&mut theirs)[2]
+        .components
+        .insert("opaque".into(), json!({"rows": [null, {}, 1, 1.0]}));
+    let mut expected = ours.clone();
+    objects(&mut expected)[1] = objects(&mut theirs)[2].clone();
+    for (a, b) in [(&ours, &theirs), (&theirs, &ours)] {
+        let result = merge_documents(&base, a, b).unwrap();
+        assert!(result.is_resolved());
+        assert_eq!(
+            serde_json::to_vec(&result.document).unwrap(),
+            serde_json::to_vec(&expected).unwrap()
+        );
+    }
+}
+
+#[test]
+fn overlapping_scene_edits_and_ambiguous_links_preserve_the_complete_array() {
+    let base = scene_fixture();
+    for case in 0..4 {
+        let mut ours = base.clone();
+        let mut theirs = base.clone();
+        let (a, t) = (objects(&mut ours), objects(&mut theirs));
+        match case {
+            0 => {
+                a.remove(0);
+                t[0].name = AuthoredName::Null;
+            }
+            1 => {
+                a[0].object.id = 7;
+                t[1].name = AuthoredName::Null;
+            }
+            2 => {
+                a[0].object.parent = Some(7);
+                t[1].object.parent = Some(90);
+            }
+            _ => {
+                a.reverse();
+                t.rotate_left(1);
+            }
+        }
+        let result = merge_documents(&base, &ours, &theirs).unwrap();
+        assert_eq!(result.document, base);
+        assert_eq!(result.conflicts.len(), 1);
+        assert_eq!(result.conflicts[0].path, "/game/scenes/a~1b~0c/objects");
+        let bytes = serde_json::to_vec(&result).unwrap();
+        for (choice, doc) in [
+            (ConflictChoice::Ours, &ours),
+            (ConflictChoice::Theirs, &theirs),
+        ] {
+            let mut restored: MergeResult = serde_json::from_slice(&bytes).unwrap();
+            restored.resolve(0, choice).unwrap();
+            assert_eq!(&restored.document, doc);
+        }
+    }
+}
+
+#[test]
+fn separate_system_parameters_merge_only_on_the_same_schedule() {
+    fn nodes(doc: &mut GraphDocument) -> &mut Vec<SystemNode> {
+        &mut doc.game.as_mut().unwrap().execution.stages[0].nodes
+    }
+    let base = scene_fixture();
+    let mut ours = base.clone();
+    let mut theirs = base.clone();
+    nodes(&mut ours)[0].params = json!({"speed": 2});
+    nodes(&mut theirs)[2].params = json!({"external": [null, 9]});
+    let mut expected = ours.clone();
+    nodes(&mut expected)[2] = nodes(&mut theirs)[2].clone();
+    let merged = merge_documents(&base, &ours, &theirs).unwrap();
+    assert!(merged.is_resolved());
+    assert_eq!(merged.document, expected);
+    for case in 0..4 {
+        let mut changed = theirs.clone();
+        match case {
+            0 => nodes(&mut changed).reverse(),
+            1 => nodes(&mut changed)[2].after.push("next".into()),
+            2 => nodes(&mut changed)[0].params = json!(1),
+            _ => nodes(&mut changed)[2].id = "next".into(),
+        }
+        let result = merge_documents(&base, &ours, &changed).unwrap();
+        assert_eq!(result.conflicts.len(), 1);
+        assert_eq!(result.conflicts[0].path, "/game/execution/stages");
+        assert_eq!(result.document, base);
+    }
+}
+
+fn unordered_fixture() -> module_engine_core::GraphDocument {
+    let mut doc = demo_document(WorldKind::Objects);
+    doc.root.nodes.sort_by(|a, b| b.id.cmp(&a.id));
+    let inner = doc
+        .root
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == "renderer")
+        .unwrap()
+        .subgraph
+        .as_mut()
+        .unwrap();
+    inner.nodes.sort_by(|a, b| b.id.cmp(&a.id));
+    inner.edges.reverse();
+    doc.root.edges.reverse();
+    // Even a malformed, interleaved input group must survive an authoring round trip.
+    doc.root.edges.push(doc.root.edges[0].clone());
+    doc
+}
+
+#[test]
+fn graph_merge_preserves_authored_sequences_and_opaque_order_names() {
+    let base = unordered_fixture();
+    let same = merge_documents(&base, &base, &base).unwrap();
+    assert_eq!(same.document, base);
+    let mut named = base.clone();
+    named.root.nodes[0].label = "Renamed".into();
+    let mut changed = base.clone();
+    changed.root.nodes[1].params = json!({"$node_order": ["first"], "$edge_order": null});
+    let mut expected = changed.clone();
+    expected.root.nodes[0].label = "Renamed".into();
+    let result = merge_documents(&base, &named, &changed).unwrap();
+    assert!(result.is_resolved());
+    assert_eq!(result.document, expected);
+    assert!(base.execution_eq(&named));
+}
+
+#[test]
+fn graph_reorder_combines_with_a_label_but_incompatible_orders_require_a_choice() {
+    let base = unordered_fixture();
+    let mut ours = base.clone();
+    ours.name = "Local".into();
+    ours.root.nodes[0].label = "Revised".into();
+    let mut theirs = base.clone();
+    theirs.root.nodes.reverse();
+    theirs.root.edges.rotate_left(1);
+    let changes = diff_documents(&base, &theirs).unwrap();
+    assert!(changes.iter().any(|c| c.path == "/root/$node_order"));
+    assert!(changes.iter().any(|c| c.path == "/root/$edge_order"));
+    let mut expected = ours.clone();
+    expected.root.nodes.reverse();
+    expected.root.edges.rotate_left(1);
+    for (a, b) in [(&ours, &theirs), (&theirs, &ours)] {
+        let result = merge_documents(&base, a, b).unwrap();
+        assert!(result.is_resolved());
+        assert_eq!(result.document, expected);
+    }
+    ours.root.nodes.rotate_left(1);
+    let result = merge_documents(&base, &ours, &theirs).unwrap();
+    assert_eq!(result.conflicts.len(), 1);
+    assert_eq!(result.conflicts[0].path, "/root");
+    assert_eq!(result.document.root, base.root);
+    let saved = serde_json::to_vec(&result).unwrap();
+    for (choice, doc) in [
+        (ConflictChoice::Ours, &ours),
+        (ConflictChoice::Theirs, &theirs),
+        (ConflictChoice::Base, &base),
+    ] {
+        let mut restored: MergeResult = serde_json::from_slice(&saved).unwrap();
+        restored.resolve(0, choice).unwrap();
+        assert_eq!(restored.document.root, doc.root);
+        assert_eq!(restored.document.name, "Local");
+    }
+}
+
+#[test]
+fn deleted_node_keeps_its_slot_while_resolving_an_edit() {
+    let base = unordered_fixture();
+    let mut ours = base.clone();
+    ours.root.nodes.remove(1);
+    let mut theirs = base.clone();
+    theirs.root.nodes[1].label = "Edited".into();
+    for (choice, expected) in [
+        (ConflictChoice::Ours, &ours),
+        (ConflictChoice::Theirs, &theirs),
+    ] {
+        let mut result = merge_documents(&base, &ours, &theirs).unwrap();
+        assert_eq!(result.conflicts.len(), 1);
+        assert!(result.conflicts[0].ours.is_none());
+        assert_eq!(result.document, base);
+        result.resolve(0, choice).unwrap();
+        assert_eq!(result.document, *expected);
+    }
+}
 
 #[test]
 fn merge_report_roundtrip_keeps_explicit_null_and_absence() {
@@ -32,10 +308,7 @@ fn merge_report_roundtrip_keeps_explicit_null_and_absence() {
             "saved report changed explicit null into absence"
         );
         recovered.resolve(0, ConflictChoice::Ours).unwrap();
-        assert_eq!(
-            recovered.document,
-            merge_documents(&ours, &ours, &ours).unwrap().document
-        );
+        assert_eq!(recovered.document, ours);
         let changes = diff_documents(&base, &ours).unwrap();
         let encoded = serde_json::to_vec(&changes).unwrap();
         let decoded: Vec<DocumentChange> = serde_json::from_slice(&encoded).unwrap();
@@ -125,16 +398,7 @@ fn resolving_each_saved_side_keeps_exact_authored_document() {
                     assert!(recovered.is_resolved());
                     assert_eq!(
                         serde_json::to_vec(&recovered.document).unwrap(),
-                        serde_json::to_vec(
-                            &merge_documents(
-                                &documents[index],
-                                &documents[index],
-                                &documents[index]
-                            )
-                            .unwrap()
-                            .document
-                        )
-                        .unwrap()
+                        serde_json::to_vec(&documents[index]).unwrap()
                     );
                 }
             }

@@ -233,6 +233,86 @@ fn host_with_pose(
 }
 
 #[test]
+fn host_bindings_share_one_generation_and_keep_old_readers_stable() {
+    let (mut host, _, _root) = host();
+    let original = host.shared_document();
+    assert!(Arc::ptr_eq(&original, &host.live_document.lock().unwrap()));
+
+    let mut layout = (*original).clone();
+    layout.root.nodes[0].position[0] += 45.;
+    host.sync_document(&layout).unwrap();
+    let after_layout = host.shared_document();
+    assert_eq!(*after_layout, layout);
+    assert!(Arc::ptr_eq(
+        &after_layout,
+        &host.live_document.lock().unwrap()
+    ));
+    assert_ne!(original.root, after_layout.root);
+
+    let mut moved = layout.clone();
+    let game = moved.game.as_mut().unwrap();
+    let scene = game.scenes.get_mut("empty").unwrap();
+    scene.objects[0].object.transform.translation[0] += 1.;
+    host.refresh_author_preview(&moved).unwrap();
+    let current = host.shared_document();
+    assert_eq!(*current, moved);
+    assert!(Arc::ptr_eq(&current, &host.live_document.lock().unwrap()));
+    assert_eq!(*after_layout, layout);
+    assert_eq!(original.game, after_layout.game);
+
+    let mut render = moved.clone();
+    render.root.nodes[0].label.push_str(" changed");
+    host.accept_render_document(&render, RenderOverrides::default())
+        .unwrap();
+    assert_eq!(*current, moved);
+    assert_eq!(host.accepted_document(), &render);
+    assert!(Arc::ptr_eq(
+        &host.shared_document(),
+        &host.live_document.lock().unwrap()
+    ));
+}
+
+#[test]
+fn poisoned_settings_refuse_document_and_controls_before_publication() {
+    let (mut host, _, _root) = host();
+    let original = host.shared_document();
+    let revision = host.presentation_revision;
+    let controls = host.overrides.lock().unwrap().clone();
+    let mut candidate = (*original).clone();
+    candidate.root.nodes[0].label.push_str(" not published");
+    let mut replacement = controls.clone();
+    replacement.enabled.insert("edge".into(), false);
+    assert_ne!(controls, replacement);
+
+    // Preserve the poisoned lock until both publication paths have refused.
+    let settings = Arc::clone(&host.player_settings);
+    assert!(
+        std::thread::spawn(move || {
+            let _held = settings.lock().unwrap();
+            panic!("fixture interrupted while changing settings");
+        })
+        .join()
+        .is_err()
+    );
+    for with_controls in [false, true] {
+        let error = if with_controls {
+            host.accept_render_document(&candidate, replacement.clone())
+        } else {
+            host.sync_document(&candidate)
+        }
+        .unwrap_err();
+        assert_eq!(error, "Player settings poisoned");
+        assert!(Arc::ptr_eq(&original, &host.shared_document()));
+        assert!(Arc::ptr_eq(&original, &host.live_document.lock().unwrap()));
+        assert_eq!(host.presentation_revision, revision);
+        assert_eq!(*host.overrides.lock().unwrap(), controls);
+    }
+    host.player_settings.clear_poison();
+    host.sync_document(&candidate).unwrap();
+    assert_eq!(host.accepted_document(), &candidate);
+}
+
+#[test]
 fn source_pose_enters_actual_host_interpolation_without_canonical_motion_or_extra_game_calls() {
     let (mut host, draws, _temp) = host_with_pose(Some(|snapshot, state| {
         let mut model = snapshot.items[0].model;

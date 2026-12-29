@@ -4,30 +4,31 @@
 
 [English](ci.md) | [Русский](ru/ci.md) | [Documentation](README.md)
 
-Ordinary PRs run the workspace tests, the minimal Player configuration, the
-default Release Editor's CLI test, the feature-subset builds, and separate `contracts` and `clippy`
-checks on Windows and Linux.
-Executable-source changes add native and package checks.
-Documentation, `site/` and narrowly scoped CI policy changes can skip the build matrix. `CI required` succeeds after planning and
-every job required by the selected route. Performance, desktop dialogs, hardware
-GPU and full Full/Team/Player delivery are outside this CI scope.
+Code PRs get formatting, static analysis and selected CPU contracts on Ubuntu.
+The final merge group of a stage runs the full Windows and Linux matrix.
+The push to `main` checks the resulting files without repeating the build.
+The required GitHub status remains **CI required**. Desktop interaction,
+hardware performance and release acceptance have their own checks.
 
 <a id="что-выполняется"></a>
 
 ## What Runs
 
-The [workflow](../.github/workflows/ci.yml) runs for all PRs, pushes to `main`, the merge queue,
-and manual invocation; there are no workflow-level path filters. [ci_plan.py](../scripts/ci_plan.py)
-reads the Git diff, including deleted files and both sides of renames, and routes it by
-[.github/ci-routes.json](../.github/ci-routes.json): one folder is one route, the first matching rule wins,
-and a path with no rule runs the full matrix. Routes:
+The [workflow](../.github/workflows/ci.yml) has no event-level path filter.
+[Planning](../scripts/ci_plan.py) compares the event base with the checked-out
+commit. The [path table](../.github/ci-routes.json) uses the first matching
+rule. Every tracked file needs a rule. Keep generated `work/` and `outputs/`
+outside Git.
 
-| Route | Paths | Runs |
+| Event | Route | Work in addition to planning, documentation and the required status |
 | --- | --- | --- |
-| `docs` | `docs/**/*.md`, root `AGENTS.md` and README, README in a crate or example | Documentation and site checks only |
-| `site` | `site/**` (roadmap and site generator, its templates and tests) | Documentation and site checks only |
-| `policy` | In-place edits to `scripts/ci_plan.py` or `scripts/test_ci.py` with verified package pins and optional `docs` or `site` changes | Python CI policy tests in planning, plus documentation and site checks |
-| `full` | everything else: `crates/`, `assets/`, `examples/`, `scripts/`, `tools/`, `.github/`, root manifests, non-Markdown files in `docs/` | The full matrix below, plus the documentation job |
+| Code PR, including a stage proposal | `quick` | Two parallel Ubuntu jobs for lint and affected contracts |
+| Ordinary merge group with code | `quick` | Repeat the fast checks on the actual candidate, including changes from a moving base |
+| PR or ordinary group with only documentation or site files | `docs`, `site` | No Rust builds |
+| Edits confined to the planner or its unit tests with verified pins and optional docs/site | `policy` | Planner tests |
+| Group changing [the stage key](../.github/ci-stage) | `stage` | The complete matrix including both Linux delivery scenarios |
+| Push to `main` | `receipt` | Source inventory and documentation only. Verify that the accepted SHA matches the passing group. |
+| Manual dispatch | `stage` | Full matrix on the chosen revision, including both delivery scenarios |
 
 These light routes accept a companion `.module-engine-package.json` update only for SHA-256 pins
 in `sdk_files` or Full's `backend_files`. Every updated pin must refer to a regular file changed in
@@ -35,15 +36,40 @@ the same light diff. Edits use the SHA-256 of the new Git blob and can repair a 
 Full's `backend_files` also accepts added or deleted paths for packaged Markdown on the docs route.
 The added pin must match the new blob. The removed pin must match the old blob. A move verifies both
 paths, including moves with edits. An omitted inventory change, an unrelated key, a change in SDK
-membership or other package metadata, or an executable or symlink selects the full matrix.
-Manifest-only and mixed engine changes also run the full matrix.
+membership or other package metadata, or an executable or symlink requires code checks.
+An empty or unknown diff also takes the code path. A missing or invalid PR
+or queue base fails planning. Initial pushes take the receipt route.
 
-A PR, a merge group and a push to `main` use the same rule on the diff against the event's base, so a
-merge group or a push is the union of its changes: one code file anywhere selects the full matrix. An empty
-diff, a non-regular or executable file, an initial push and a manual run also select it. Failure to
-determine the diff fails planning. The planning step prints the chosen route and the files that selected
-it in the run summary. `scripts/test_ci.py` requires every tracked file to match a rule, so a new folder
-must be added to the routes file; do not commit `outputs/` or `work/`, they are ignored.
+<a id="stage-boundary"></a>
+
+### Closing a stage
+
+Include a new identifier in [`.github/ci-stage`](../.github/ci-stage) in the final PR
+of a stage. Use a single regular line with an LF, 1–64 lowercase ASCII letters,
+digits or hyphens, starting with a letter or digit. A deletion, symlink or
+invalid key fails planning. Leave this file alone in an ordinary PR.
+A title or label cannot close a stage. Changing this file on a PR keeps the
+PR checks fast. The protected queue builds the complete candidate with its
+actual base and the new key. Confirm the full run and the exact merged commit
+before marking the stage complete. If no key changed, a quick merge does
+not establish stage acceptance. A manual full run can check a specific SHA.
+
+For a chain of dependent changes, keep its commits in one integration PR.
+Review the combined diff, include every dependent change and exclude
+unrelated work. If the candidate changes, recheck the new version.
+Independent development can continue during the full run. A failure blocks
+the affected stage until it is resolved.
+
+### Fast code checks
+
+The lint job checks workspace and Native Garden formatting, strict Clippy
+for all workspace targets with all features, package declarations, licenses
+and Python tooling tests. The second Ubuntu job prints and runs the
+[affected CPU contracts](verification.md#affected-contracts) against the same
+event base. It includes Core and Project and selects additional tests by
+source location. Cross-cutting, unrecognized or irregular changes take the
+broad CPU set. Release builds, the complete workspace suite, offscreen GPU
+tests and game deliveries run at the stage boundary.
 
 `Documentation and site checks` is a few-minute Linux job that runs on every route. It runs the
 generator and Node model tests from `site/`, checks [roadmap EN/RU consistency](roadmap-map.md),
@@ -60,12 +86,43 @@ the same PR group. Each push to `main`, merge-queue event, and manual run has
 its own group keyed by run ID. A second merge can start before the first
 finishes and cannot cancel or replace its run.
 
-The `full` route runs both platforms with native and package checks.
+The `stage` route requires both platforms, including native and package checks.
 
-| Runner | Ordinary matrix | When sources change |
+| Runner | Stage matrix | Additional mandatory jobs |
 | --- | --- | --- |
 | `windows-2025` | Workspace, minimal Player, Python unit checks, [license policy](licensing.md#third-party-code), `contracts`, `clippy`, feature subsets | `native-tools` and `package` |
 | `ubuntu-24.04` | Workspace on Mesa lavapipe with pinned DXC, exact no-DXC check, minimal Player, Python unit checks, [license policy](licensing.md#third-party-code), `contracts`, `clippy`, feature subsets | `native` on Mesa lavapipe and `package` |
+
+### Delivery checks on Linux
+
+Every full stage run exercises both delivery scenarios, even when the
+last commit only changed the stage key. They run inside the Linux matrix.
+
+- **Release** runs the [delivery test](../scripts/ci_team_delivery.py).
+  The default Editor seals a
+  Full package with two prebuilt G1 variants, with and without glTF animation.
+  Both include audio because Crate Garden requires its eight cues. Full exports
+  a Team package without Custom code. The test verifies both binaries and their
+  hashes. The moved Team must export its pinned
+  Player without Cargo on the search path. A second move precedes a 960×540
+  offscreen frame on lavapipe, a one-move win and a restart of the process with
+  the winning profile. Separate profiles exercise both save modes. The Release
+  artifact keeps the PNG and a summary of checksums under `team-delivery/`.
+  This transfer checks the frame size. A separate [two-project check](engine-profiles.md#two-games)
+  compares pixels across fresh exports using the
+  [frame example](../crates/player/examples/garden_frame.rs).
+  Its six images and checksums go to `team-delivery/pair/`. The job
+  [builds a one-executable ZIP](../examples/native-game/README.md#ship-one-executable),
+  checks it from a new location without build tools on PATH and confirms that
+  changing a WAV without changing its size causes rejection. The receipt is
+  `team-delivery/native.json`.
+- **Player** exercises the external counter template across SDK changes.
+  A [pinned older game](external-sdk.md#sdk-upgrade-check)
+  is built with its own SDK, the current SDK and its original SDK again.
+  A stale pin must fail before either switch.
+
+These checks leave out Team consent to run Custom code, actual window input,
+sound output, GPU hardware and clean Windows acceptance.
 
 Every Rust job fetches locked dependencies. The workspace job runs the regular tests
 with pinned cargo-nextest and the doc-tests with Cargo. It combines Nextest JUnit
@@ -77,6 +134,19 @@ hidden must pass without a skip in the workspace run. The Scene test uses a
 native renderer without compiling gameplay code. The Rust test gives each of
 the three compiler requests its own deadline. The preceding exact Vulkan check
 runs with Mesa and no DXC and requires one test and its explicit DXC skip reason.
+The [worker lifecycle and timeout](game-worker.md) cases must also execute on Linux.
+A capability skip in either case fails the workspace job.
+
+In the hosted x64 Linux workspace, [Nextest](https://nexte.st/docs/configuration/env-vars/)
+adds library search paths to the DXC directory set by the job. Custom treats the
+extra paths as an unsupported build environment and compiles in a fresh target.
+A [target runner](https://nexte.st/docs/features/target-runners/) restores the original
+DXC-only path for Editor test executions when all additions match the selected
+Rust library paths or Cargo's debug and deps directories. Unknown paths stay
+intact. The job reports counts from JUnit. The runner preserves the binary,
+arguments and exit status. It leaves discovery, other test environments, the
+separate no-DXC check and doc-tests unchanged. All SDK freshness checks and
+the separate export compilation still apply.
 
 The minimal Player is built and tested in separate Cargo invocations with
 `-p module-engine-player --no-default-features`. Its normal and build dependency
@@ -102,7 +172,7 @@ normal and build dependency tree for the native target, then builds and
 hashes the resulting executable. The profile reports each case and its time.
 Planning fails if the build step is unavailable on either CI platform.
 
-The ordinary matrix plans and runs `clippy` separately on both platforms. On the pinned
+The stage matrix plans and runs `clippy` separately on both platforms. On the pinned
 native target it runs `--workspace --all-targets --all-features` and then
 `--release -p module-engine-editor --bins` with the default features. Both
 offline, locked runs pass `-D warnings`.
@@ -122,9 +192,9 @@ Successful CI does not confirm hardware Linux, strict 60 FPS, cold-start, or
 interactive desktop acceptance. `package` uses minimal Cargo fixtures,
 not a real game export. Linux CI passes `--require-capabilities` so missing Vulkan or DXC fails the required offscreen check.
 
-Each platform runs separate workspace, default Release Editor build and CLI test,
-Clippy, contracts, minimal Player and feature-subset jobs. The plan can also select native and package
-jobs independently. Each job gets its own hosted VM and TEMP. GPU and native tests
+Each platform in the stage matrix runs separate workspace, default Release Editor
+build and CLI test, Clippy, contracts, minimal Player, feature subsets, native and
+package jobs. Each job gets its own hosted VM and TEMP. GPU and native tests
 within a job run serially. Windows places Cargo products on a Dev Drive.
 The release job also builds the Editor with `--no-default-features` and rejects game crates in its normal or build dependency tree.
 Top-level workspace builds use rust-lld on Windows and lld on Linux. Release Editor,
@@ -164,11 +234,12 @@ workflow appears in the target GitHub repository and the first successful PR/pus
 3. Check a test failure in a separate PR: a failed prerequisite must block
    `CI required`. A new PR version must pass again; the old SHA is insufficient.
 
-The aggregate with `if: always()` rejects any required job result other than
-`success` and rejects missing route outputs. It expects the unselected job to be
-skipped. The ordinary matrix requires success on both OSes, including its selected
-native/package steps and each feature subset. [The verification registry](../scripts/verification.json)
-defines the profile names and all prerequisite jobs with their route conditions.
+The aggregate uses `if: always()` and computes the expected route again from
+the checked-out commit, event and base. The planner output must match exactly.
+Every selected job must succeed. Other jobs must be skipped. Missing jobs
+and failed or cancelled prerequisites fail the aggregate. The stage matrix
+requires both operating systems and all feature subsets. The
+[registry](../scripts/verification.json) defines the job list and conditions.
 After editing the job table, run `python scripts/ci_plan.py --sync-workflow`
 to update GitHub's static `required.needs` list. Planning and the required check
 both fail if the checked-in list differs from the registry or a native job
@@ -183,11 +254,11 @@ There are no secrets, `pull_request_target`, privileged PR execution, or
 unprepared self-hosted jobs. All external actions are pinned to full commit SHAs.
 Fresh CI tools are downloaded only inside an explicitly started hosted job.
 
-For [ModuleEngine/ModuleEngine](https://github.com/ModuleEngine/ModuleEngine), public
-access is enabled by the owner's decision. `main` has required PRs, an up-to-date branch,
-**`CI required` with GitHub Actions app ID 15368**, administrator protection, and resolution
-of review discussions; force pushes and branch deletion are prohibited. Required human approvals = 0:
-separate independent AI review is not presented as approval from another GitHub account.
+[ModuleEngine/ModuleEngine](https://github.com/ModuleEngine/ModuleEngine)
+requires a PR, a merge queue, resolution of review discussions and
+**`CI required` from GitHub Actions app ID 15368** on `main`. Force pushes and
+branch deletion are prohibited. The ruleset requires no human approvals.
+An independent AI review does not provide a GitHub account approval.
 In [service PR #2](https://github.com/ModuleEngine/ModuleEngine/pull/2), an invalid base SHA
 caused planning failure, a skipped matrix, and failed aggregate; GitHub showed
 `mergeable_state=blocked`. The PR was closed without merging. This proves prerequisite
@@ -217,7 +288,9 @@ Previously saved executables and packages remain evidence for their original run
 
 ```sh
 python -B -m unittest discover -s scripts -p 'test_*.py' -v
-python scripts/ci_plan.py --base <full-base-SHA>
+python scripts/ci_plan.py --base <full-base-SHA> --event pull_request
+python scripts/ci_plan.py --base <full-base-SHA> --event merge_group
+python scripts/verify.py --affected-since <full-base-SHA> --plan
 python scripts/verify.py --profile clippy --plan
 python scripts/verify.py --profile clippy
 python scripts/verify.py --profile native-tools --plan

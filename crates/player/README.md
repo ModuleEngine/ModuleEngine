@@ -20,6 +20,12 @@ and the UI's `run_host`/`run_benchmark_host`. The Editor can add source contract
 through the composition callback before metadata is synchronized. The Player's
 ordinary dispatch paths select source UI callbacks by contribution ID.
 
+Use `native_game_with` for a game that installs its own systems on top of Core
+and the compiled native packages. It omits the stock spin example and both
+Custom Rust nodes. A catalog without an update script contract needs no
+precompiled worker provider. Keep `composition_with` when extending the stock
+catalog. The same catalog must drive the packer and the game.
+
 For a native game outside the stock catalog, use `run_host_with_ui(host, source)`
 with a `presentations::UiContribution`. Its ID must match the only active
 `GameContribution` in the host. A missing owner, a different ID or an attempt

@@ -18,6 +18,12 @@ The editor writes and synchronizes a temporary sibling before publishing the che
 
 **Saved versions** shows up to 30 readable checkpoints, newest first. It reports unreadable JSON, non-regular entries and mismatched file names separately. Other checkpoints stay available. Resolve pending File JSON, Gameplay Systems, Inspector, material, module parameter and stateful tool drafts before **Restore**. Finish or cancel an open scene dialog first. The strict `CheckpointStore::list` API still reports a failed scan when any published entry is invalid.
 
+Checkpoints reject repeated JSON keys, even in nested opaque data and when
+different spellings decode to the same name. Restore and Merge finish their
+admission checks before recording the accepted document. File history and
+completed asset jobs validate before acknowledging an edit. A refused job
+reports its rollback result and keeps the pending draft.
+
 Assets-window operations, including import, folder creation, rename, move, file deletion and restoration, have their own history boundary even without a JSON change. Undo/Redo restore files and document together, checking current file contents before rollback; the result is saved. If an external tool changed a file after the operation, the editor refuses to overwrite it through history. A completed Move/Rotate/Scale gesture also creates one entry; Escape cancels an unfinished gesture.
 
 A checkpoint or merge contains the document, not a complete historical snapshot of all files. Asset paths, IDs, hashes and dependencies are checked before application. A version with a missing file, old path after a move or deleted ID is rejected before document and history changes. Restore required files first through file Undo or the Assets trash. Rust/HLSL sources are not overwritten automatically when restoring a version. Details: [Scene and Assets](scene-assets.md) and [file-transaction API](asset-workspace-api.md).
@@ -32,7 +38,11 @@ In the **History / Merge** tab, specify a common original version (base) and ano
 
 The prepared result belongs to the opened file and its authored revision. A later edit, Undo/Redo, successful Open or Save As to another file requires a new Prepare. Apply also checks the exact source document before changing the document or history. A failed Open or unchanged Save (including Save As to the same file) preserves the current candidate. Starting a new Prepare discards the preceding candidate even if the new preparation fails.
 
-Ordinary Graph nodes are matched by ID within their scope; edges by target node/input. Two different reconnections of the same input therefore conflict, whereas edits to different nodes may merge. Nested Graphs are handled the same way. For game.scenes[*].objects, ExecutionGraph stages/nodes and other ordinary arrays, element-wise ID-aware merge is not yet available: independent edits to the same array in both branches conflict at the whole-array level with base/ours/theirs. Different fields/maps of a scene or template can merge through ordinary object merging. Nonoverlapping Rust/HLSL lines merge; overlapping ones are retained as a source conflict. This does not prove program or scene correctness.
+Graph nodes match by ID within their scope and edges by target node and input. Different reconnections of the same input conflict. Nested graphs follow the same rules. Object fields in separate scene or template maps can merge independently. Nonoverlapping Rust/HLSL lines merge. Overlaps produce a source conflict.
+
+For concurrent edits to `game.scenes[*].objects`, Merge matches whole objects by unique nonzero ID. Deleting one object can coexist with renaming a different one. An absent name, an explicit null and unknown component data retain their representation. The result must use the order and hierarchy of an input. A conflict covers the whole array if two edits affect the same record differently, including a deletion against an edit, or if choosing an order or links would require guessing.
+
+For concurrent edits to `game.execution.stages`, only independent parameter edits to separate system instances merge automatically. Stage names, node IDs, modules, bindings, dependencies and both sequences must stay unchanged. Ambiguity preserves the complete stages array for a choice. Other arrays remain atomic. Merge does not validate game behavior, compilation or scene references.
 
 Each conflict stores path, base, ours and theirs. The preliminary document retains the base value; for conflicting new nodes it is absent. Both new versions are preserved in full in the conflict report. Select **Keep current**, **Take other** or **Use base**. Applying the result becomes available only after every conflict is resolved; ordinary graph validation and compilation then check executability.
 
@@ -40,7 +50,7 @@ Save result with conflicts creates a new merge-*.json with the document and conf
 
 Persisted `MergeConflict` and `DocumentChange` records use `schema_version: 1`. Each optional JSON value is `{ "state": "missing" }` or `{ "state": "present", "value": ... }`; the latter preserves explicit `null`, empty objects and opaque payloads. Unversioned records are readable only when every value field is present and non-null. A legacy null is ambiguous and is rejected: prepare a fresh report from the original documents. Missing fields, malformed values and unsupported versions are rejected before a result can be resolved; no project is changed by report loading. The public `Option<Value>` API and project/checkpoint formats are unchanged.
 
-The library offers diff_documents, merge_documents, MergeResult::resolve and ConflictChoice::Custom for a custom value. Duplicate IDs are rejected so normalization cannot lose nodes. After a merge the nodes array may change order. IDs define connection semantics. [Local file publication](scene-files.md) uses a short-lived OS lock. Live coediting, collaborative editing locks, server synchronization and automatic asset merging remain unsupported.
+The library offers diff_documents, merge_documents, MergeResult::resolve and ConflictChoice::Custom for a custom value. Duplicate IDs are rejected so normalization cannot lose nodes. Merge preserves node and edge order, including nested graphs. A reorder on one side combines with independent label changes. A diff shows the order as `$node_order` and `$edge_order`, internal lists of node IDs and input keys. Project files keep their original arrays. Incompatible orders or ambiguous insertion positions require a choice for the entire affected graph scope. A normalized subgraph in an old conflict report may lack order information. Prepare again from the original projects to recover that order. [Local file publication](scene-files.md) uses a short-lived OS lock. Live coediting, collaborative editing locks, server synchronization and automatic asset merging remain unsupported.
 
 <a id="ресурсы"></a>
 

@@ -8,7 +8,7 @@ use std::path::Path;
 pub const SDK_PIN: &str = include_str!("../sdk.lock.json");
 
 pub fn composition(root: &Path) -> Result<CompositionContext, String> {
-    module_engine_player::composition_with(root, |_, systems| {
+    module_engine_player::native_game_with(root, |_, systems| {
         systems.enable_system_access_checks();
         counter::install(systems)
     })

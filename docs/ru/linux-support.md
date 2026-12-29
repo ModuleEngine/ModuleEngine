@@ -45,7 +45,7 @@ sh run.sh /path/to/linux-project-v4.json
 
 На проверяемом ПК подготовлена отдельная native среда: `. .tools/linux-x86_64/env.sh` в Ubuntu. Этот локальный файл содержит абсолютные пути текущей машины и не поставляется как переносимый SDK. Он задаёт отдельные Linux Cargo/rustup homes и ext4 target; не изменяет Windows `.tools/cargo`, `.tools/rustup` или профили оболочки.
 
-Проверенные версии, официальные URL и SHA-256 Linux Rust/DXC сохранены в `scripts/linux-toolchain.json`; этот файл переносится Full/Team вместе со `scripts/`. Это metadata для явного восстановления, не автоматически исполняемый installer. Windows-манифест и его pins сохранены.
+Full и Team поставляют проверку зависимостей Linux и `scripts/linux-toolchain.json` с проверенными версиями, официальными URL и хешами SHA-256 для Rust и DXC под Linux. Сведения служат для явного восстановления. Автоматической установки нет. [Комплект Team](distribution.md) сохраняет и манифест Windows с его хешами.
 
 Проверочные CLI после `verify.sh`:
 

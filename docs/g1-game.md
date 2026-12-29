@@ -80,6 +80,15 @@ handles music and sound effects. The game's source package does not write files
 or open an audio device itself. Service configuration and supported platforms
 belong to the delivered package.
 
+**Testing two copies.** Crate Garden uses the `crate-garden/default` namespace
+and the `state` slot. Under one user profile, ordinary Player builds share
+progress even when installed in different directories. To test A and B
+independently, start each with `Player.exe --state-root <profile-folder>`.
+Use a different empty, writable directory outside each package for the first
+launch and reuse the matching directory for Continue. Reverting an authored
+render setting leaves these profiles in place. Editor Play keeps its own
+state under `.user/editor-play-state` in the project folder.
+
 If the save service cannot accept a file or cannot read its location, the UI
 shows a persistent warning and the game can continue without overwriting it.
 Open the warning for diagnostic detail. Recovery is an explicit Reset progress

@@ -465,22 +465,9 @@ impl Editor {
                             .add_enabled(blocker.is_none(), egui::Button::new("Restore"))
                             .on_disabled_hover_text(blocker.as_deref().unwrap_or_default())
                             .clicked()
+                            && let Err(error) = self.restore_saved_version(&entry.document)
                         {
-                            if let Err(error) =
-                                self.validate_asset_restore(&entry.document).and_then(|_| {
-                                    self.validate_candidate(
-                                        &entry.document,
-                                        self.can_author_engine(),
-                                    )
-                                })
-                            {
-                                self.status = error;
-                                return;
-                            }
-                            self.flush_history();
-                            self.history.record("Restore version", &entry.document);
-                            self.prune_asset_history();
-                            self.restore_document(entry.document.clone());
+                            self.status = error;
                         }
                     });
                 }

@@ -145,6 +145,16 @@ impl ModuleRegistry {
 
     /// Create the installed source registry for this prototype.
     pub fn builtin() -> Self {
+        Self::build_builtin::<true>()
+    }
+
+    /// Core providers for a native application that does not use script nodes.
+    /// Script contracts, delivery sources and metadata are omitted together.
+    pub fn builtin_without_scripts() -> Self {
+        Self::build_builtin::<false>()
+    }
+
+    fn build_builtin<const SCRIPTS: bool>() -> Self {
         let mut registry = Self {
             descriptors: vec![],
             world_factories: BTreeMap::new(),
@@ -155,7 +165,7 @@ impl ModuleRegistry {
             versions: BTreeMap::new(),
             capability_metadata: BTreeMap::new(),
         };
-        for descriptor in [
+        registry.descriptors.extend([
             module(
                 SCENE_EXTRACT_ID,
                 "Scene extraction",
@@ -204,14 +214,20 @@ impl ModuleRegistry {
                 vec![pin("value", "Scalar", false)],
             )
             .with_roles([ModuleRole::ClockTime]),
-            module(
-                SCRIPT_SCALAR_ID,
-                "Custom Rust",
-                "Host-evaluated supported Rust expressions; unsupported source remains explicit.",
-                vec![pin("time", "Scalar", false), pin("base", "Scalar", false)],
-                vec![pin("value", "Scalar", false)],
-            )
-            .with_roles([ModuleRole::ScriptRuntime(ScriptMode::Scalar)]),
+        ]);
+        if SCRIPTS {
+            registry.descriptors.push(
+                module(
+                    SCRIPT_SCALAR_ID,
+                    "Custom Rust",
+                    "Host-evaluated supported Rust expressions; unsupported source remains explicit.",
+                    vec![pin("time", "Scalar", false), pin("base", "Scalar", false)],
+                    vec![pin("value", "Scalar", false)],
+                )
+                .with_roles([ModuleRole::ScriptRuntime(ScriptMode::Scalar)]),
+            );
+        }
+        registry.descriptors.extend([
             module(
                 "interface.input",
                 "Interface input",
@@ -228,9 +244,7 @@ impl ModuleRegistry {
                 vec![],
             )
             .with_roles([ModuleRole::InterfaceOutput]),
-        ] {
-            registry.descriptors.push(descriptor);
-        }
+        ]);
         registry.renderer_factories.insert(
             "render.software3d".into(),
             Arc::new(|_, _| Ok(Box::new(SoftwareRenderer))),
@@ -239,20 +253,22 @@ impl ModuleRegistry {
             "render.software3d".into(),
             Arc::new(crate::backend::SoftwareRendererAdapter),
         );
-        registry.descriptors.push(module(
-            SCRIPT_UPDATE_ID,
-            "Custom update",
-            "Compiled Rust produces portable world and renderer commands for the current frame.",
-            vec![],
-            vec![
-                pin("world", "WorldCommands", false),
-                pin("render", "RenderCommands", false),
-            ],
-        ).with_roles([ModuleRole::ScriptRuntime(ScriptMode::Update)]));
-        for id in [SCRIPT_SCALAR_ID, SCRIPT_UPDATE_ID] {
-            registry
-                .declare_delivery_source(id, DeliverySourceKind::Rust)
-                .expect("registered built-in source module");
+        if SCRIPTS {
+            registry.descriptors.push(module(
+                SCRIPT_UPDATE_ID,
+                "Custom update",
+                "Compiled Rust produces portable world and renderer commands for the current frame.",
+                vec![],
+                vec![
+                    pin("world", "WorldCommands", false),
+                    pin("render", "RenderCommands", false),
+                ],
+            ).with_roles([ModuleRole::ScriptRuntime(ScriptMode::Update)]));
+            for id in [SCRIPT_SCALAR_ID, SCRIPT_UPDATE_ID] {
+                registry
+                    .declare_delivery_source(id, DeliverySourceKind::Rust)
+                    .expect("registered built-in source module");
+            }
         }
         registry
             .register_module(crate::motion_property_module())
@@ -382,6 +398,9 @@ impl ModuleRegistry {
                 vec![Route::RootGraph],
             ),
         ] {
+            if !SCRIPTS && matches!(id, SCRIPT_SCALAR_ID | SCRIPT_UPDATE_ID) {
+                continue;
+            }
             let descriptor = registry
                 .descriptor(id)
                 .expect("Installed built-in contract");

@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import ci_feature_subsets as subsets
+import ci_editor_loader
 import ci_plan
 import ci_linux_dxc
 import ci_workspace_tests
@@ -42,10 +43,10 @@ class PolicyTests(unittest.TestCase):
             folders.setdefault(top, set()).add(ci_plan.classify(path, rules))
         self.assertEqual(folders["site"], {"site"})
         for folder in ("scripts", ".github", ".agents", ".codex", ".config", "tools", "assets"):
-            self.assertEqual(folders.get(folder, {"full"}), {"full"}, folder)
+            self.assertEqual(folders.get(folder, {"code"}), {"code"}, folder)
         # docs/ holds Markdown plus data files; crates/ and examples/ hold only README text beside code.
         for folder in ("docs", "crates", "examples"):
-            self.assertLessEqual(folders[folder], {"docs", "full"}, folder)
+            self.assertLessEqual(folders[folder], {"docs", "code"}, folder)
         self.assertNotIn("outputs", folders)
         self.assertNotIn("work", folders)
 
@@ -55,11 +56,11 @@ class PolicyTests(unittest.TestCase):
         for paths, route in [(docs, "docs"), (docs + ["site/roadmap_map.py"], "site"),
                              (["site/roadmap_world.html", "site/test_roadmap_map.py"], "site")]:
             selected = self.route(paths)
-            self.assertEqual((selected["route"], selected["light"], selected["native"], selected["package"]),
-                             (route, True, False, False), paths)
+            self.assertEqual((selected["route"], selected["light"]),
+                             (route, True), paths)
             self.assertEqual(selected["triggers"], [])
 
-    def test_any_code_unknown_or_irregular_change_runs_the_full_matrix(self):
+    def test_code_unknown_and_irregular_diffs_require_code_checks(self):
         light = ["docs/current-status.md", "site/roadmap_map.py"]
         for extra in ["crates/editor/src/game_ui.rs", "Cargo.lock", "scripts/verify.py", "scripts/test_ci.py",
                       "assets/texture.png", "game-project-v4.json", ".cargo/config.toml", "docs/editor-ui-tokens.json",
@@ -68,20 +69,20 @@ class PolicyTests(unittest.TestCase):
                       "future/new-source", "future/README.md", "work/notes.md", "outputs/report.html",
                       "crates/editor/src/README.md", "scripts/help.md"]:
             selected = self.route(light + [extra])
-            self.assertEqual((selected["route"], selected["light"], selected["native"], selected["package"]),
-                             ("full", False, True, True), extra)
+            self.assertEqual((selected["route"], selected["light"]),
+                             ("code", False), extra)
             self.assertEqual(selected["triggers"], [extra])
-        self.assertEqual(self.route(light, regular=False)["route"], "full")
-        self.assertEqual(self.route([])["route"], "full")
+        self.assertEqual(self.route(light, regular=False)["route"], "code")
+        self.assertEqual(self.route([])["route"], "code")
 
     def test_unknown_paths_are_reported_as_unclassified(self):
         selected = self.route(["docs/a.md", "future/new-source"])
-        self.assertEqual((selected["route"], selected["unclassified"]), ("full", ["future/new-source"]))
+        self.assertEqual((selected["route"], selected["unclassified"]), ("code", ["future/new-source"]))
 
-    def test_one_rule_for_every_event_uses_the_union_against_the_base(self):
+    def test_diff_classification_uses_the_union_against_the_base(self):
         # pull_request, merge_group and push all call plan(base); a group or push carries the union of its changes.
         self.assertEqual(self.route(["docs/ci.md", "docs/ru/ci.md"])["route"], "docs")
-        self.assertEqual(self.route(["docs/ci.md", "crates/core/src/lib.rs"])["route"], "full")
+        self.assertEqual(self.route(["docs/ci.md", "crates/core/src/lib.rs"])["route"], "code")
         import inspect
         self.assertNotIn("event", inspect.signature(ci_plan.plan).parameters)
 
@@ -92,19 +93,107 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(any(regex.fullmatch(path) for _, regex in rules), expected, path)
 
     def test_summary_names_the_route_and_the_triggering_files(self):
-        text = ci_plan.summary(self.route(["docs/a.md", "crates/x/src/lib.rs"]))
-        self.assertIn("CI route: `full`", text)
+        text = ci_plan.summary(self.route(["docs/a.md", "crates/x/src/lib.rs"]), "quick")
+        self.assertIn("CI route: `quick`", text)
         self.assertIn("`crates/x/src/lib.rs`", text)
         self.assertNotIn("`docs/a.md`", text)
-        text = ci_plan.summary(self.route(["site/roadmap_map.py"]))
+        text = ci_plan.summary(self.route(["site/roadmap_map.py"]), "site")
         self.assertIn("CI route: `site`", text)
         self.assertIn("`site/roadmap_map.py`", text)
 
-    def test_initial_and_manual_run_require_every_route(self):
+    def test_missing_base_is_never_classified_as_documentation(self):
         with patch("ci_plan.subprocess.run") as process:
-            self.assertEqual(ci_plan.select(*ci_plan.changed_files("0" * 40))["route"], "full")
-            self.assertEqual(ci_plan.select(*ci_plan.changed_files(""))["route"], "full")
+            self.assertEqual(ci_plan.select(*ci_plan.changed_files("0" * 40))["route"], "code")
+            self.assertEqual(ci_plan.select(*ci_plan.changed_files(""))["route"], "code")
             process.assert_not_called()
+
+    def test_stage_only_closes_on_the_queue_commit(self):
+        for files, quick, queue in [
+            (["docs/ci.md"], "docs", "docs"),
+            (["crates/editor/src/app.rs"], "quick", "quick"),
+            ([ci_plan.STAGE_PATH], "quick", "stage"),
+            ([ci_plan.STAGE_PATH, "docs/a.md", "scripts/verify.py"], "quick", "stage"),
+        ]:
+            selected = ci_plan.select(files)
+            for event, expected in [("pull_request", quick), ("merge_group", queue),
+                                    ("push", "receipt"), ("workflow_dispatch", "stage")]:
+                with self.subTest(event=event, files=files):
+                    self.assertEqual(ci_plan.event_route(event, selected), expected)
+        with self.assertRaises(ValueError):
+            ci_plan.event_route("unknown", selected)
+
+    def test_stage_marker_must_be_a_regular_file_with_a_single_key(self):
+        key = ci_plan.STAGE_PATH
+        for record, payload in [(None, b"stage-1\n"), (("a", None), b"stage-1\n"),
+                                (("a", "b"), b""), (("a", "b"), b"stage-1\nsecond\n"),
+                                (("a", "b"), b"../../a\n")]:
+            with self.subTest(record=record, payload=payload), \
+                    patch.object(ci_plan, "changed_files", return_value=({key: record}, True)), \
+                    patch.object(ci_plan, "git_blob", return_value=payload), self.assertRaises(ValueError):
+                ci_plan.plan("a" * 40)
+        with patch.object(ci_plan, "changed_files", return_value=({key: (None, "b")}, True)), \
+                patch.object(ci_plan, "git_blob", return_value=b"native-delivery-1\n"):
+            self.assertEqual(ci_plan.event_route("merge_group", ci_plan.plan("a" * 40)), "stage")
+
+    def test_affected_contracts_follow_the_diff_and_reject_an_empty_core(self):
+        registry = json.loads(ci_plan.VERIFICATION_FILE.read_text(encoding="utf-8"))
+        by_id = {step["id"]: step for step in registry["steps"]}
+
+        def steps(*paths):
+            changes = dict.fromkeys((*paths, ci_plan.PACKAGE_MANIFEST))
+            with patch.object(ci_plan, "changed_files", return_value=(changes, True)):
+                return set(ci_plan.affected_profile("a" * 40, registry, by_id)["steps"])
+
+        editor = steps("crates/editor/src/project.rs")
+        audio = steps("crates/host-services/src/audio.rs")
+        self.assertTrue({"core", "project", "inspector-noop", "mf64-asset-import"} <= editor)
+        self.assertIn("r63-audio-contract", audio)
+        self.assertNotIn("inspector-noop", audio)
+        self.assertEqual(steps("crates/host-services/src/audio.rs", "crates/editor/src/project.rs"), audio | editor)
+        self.assertIn("player-cpu", steps("crates/player/src/main.rs"))
+        broad = steps("crates/game-host/src/game_worker.rs")
+        self.assertEqual(broad, steps("new-module/src/lib.rs"))
+        self.assertEqual(broad, steps())
+        saves = steps("crates/host-services/src/persistence_async.rs")
+        self.assertTrue({"save-publication-cpu", "save-owner-cpu"} <= saves)
+        for name in ("save-publication-cpu", "save-owner-cpu"):
+            self.assertEqual(by_id[name]["package"], "module-engine-host-services")
+            self.assertIn("persistence", by_id[name]["features"])
+        self.assertEqual(by_id["save-publication-cpu"]["filter"], "persistence::")
+        self.assertEqual(by_id["save-owner-cpu"]["target_name"], "slot_ownership")
+        self.assertNotIn("player-ui-cpu", saves)
+
+        render = steps("crates/render-vulkan/src/resident.rs")
+        self.assertTrue({"vulkan-graph-cpu", "vulkan-rows-cpu", "vulkan-layout-cpu"} <= render)
+        self.assertEqual(by_id["vulkan-rows-cpu"]["package"], "module-engine-vulkan")
+        self.assertNotIn("mf73-software3d-slot", render)
+        self.assertNotIn("save-publication-cpu", render)
+
+        aabb = steps("crates/physics-aabb/src/lib.rs")
+        self.assertNotIn("mf16-access-rapier", aabb)
+        for name in ("physics-provider-cpu", "physics-rollback-cpu"):
+            self.assertIn(name, aabb)
+            self.assertEqual(by_id[name]["target_name"], "physics_slot")
+            self.assertTrue({"aabb-physics", "rapier-physics"} <= set(by_id[name]["features"]))
+        self.assertNotIn("physics-provider-cpu", render)
+        self.assertEqual(steps("crates/physics-aabb/src/lib.rs", "crates/render-vulkan/src/resident.rs"),
+                         aabb | render)
+        self.assertTrue({"host-worker-cpu", "host-session-cpu"} <= broad)
+        self.assertIn("content-cpu", steps("crates/engine-content/src/lib.rs"))
+        self.assertIn("g1-restart-cpu", steps("crates/project-g1/src/lib.rs"))
+        self.assertIn("custom-cpu", steps("crates/custom-rust/src/lib.rs"))
+        self.assertIn("game-kit-cpu", steps("crates/game-kit/src/history.rs"))
+        self.assertIn("game-ui-cpu", steps("crates/game-ui/src/lib.rs"))
+        self.assertTrue(editor | audio | saves | render | aabb <= broad)
+        for name in broad:
+            self.assertEqual(by_id[name]["kind"], "tests")
+            self.assertFalse(any(by_id[name].get(flag) for flag in ("resources", "release", "ignored")))
+        with patch.dict(by_id["vulkan-rows-cpu"], {"resources": ["gpu"]}):
+            with self.assertRaises(ValueError):
+                steps("crates/render-vulkan/src/resident.rs")
+        registry["profiles"]["contracts"]["steps"].remove("core")
+        with self.assertRaises(ValueError):
+            steps("Cargo.toml")
 
     def test_diff_uses_nul_separation_no_rename_and_no_shell(self):
         with patch("ci_plan.subprocess.run", return_value=subprocess.CompletedProcess([], 0, b":000000 100644 0 a A\0docs/a.md\0:100755 000000 b 0 D\0crates/space name.rs\0")) as process:
@@ -122,12 +211,12 @@ class PolicyTests(unittest.TestCase):
                 ci_plan.changed_files("a" * 40)
 
     def test_policy_cli_runs_checks_before_emitting_outputs(self):
-        for route in ("docs", "site", "policy", "full"):
+        for route in ("docs", "site", "policy", "code"):
             with ExitStack() as patches:
                 patches.enter_context(patch.object(ci_plan, "plan", return_value={"route": route}))
                 run = patches.enter_context(patch.object(ci_plan.subprocess, "run"))
                 patches.enter_context(patch.object(ci_plan.sys, "argv", ["ci_plan.py"]))
-                patches.enter_context(patch.dict(os.environ, {}, clear=True))
+                patches.enter_context(patch.object(os, "environ", {}))
                 patches.enter_context(patch("builtins.print"))
                 ci_plan.main()
                 if route == "policy":
@@ -138,39 +227,69 @@ class PolicyTests(unittest.TestCase):
                 else:
                     run.assert_not_called()
 
-    def test_gate_rejects_every_non_success_prerequisite(self):
-        for route in ("docs", "site", "policy", "full"):
-            light = route != "full"
-            native = package = not light
-            selected = {"light": str(light).lower(), "native": str(native).lower(),
-                        "package": str(package).lower(), "route": route}
-            needs = {job: {"result": "skipped" if light else "success"} for job in
-                     ("workspace", "release", "player", "clippy", "contracts", "subsets")}
-            for job, enabled in (("documentation", True), ("native", native), ("package", package)):
-                needs[job] = {"result": "success" if enabled else "skipped"}
-            needs["plan"] = {"result": "success", "outputs": selected}
-            ci_plan.check_gate(needs)
+    @staticmethod
+    def prerequisites(route):
+        jobs = ci_plan.load_jobs()
+        needs = {name: {"result": "success" if when in ("always", route) else "skipped"}
+                 for name, when in jobs.items()}
+        needs["plan"]["outputs"] = {"route": route}
+        return needs
+
+    def test_gate_consumes_the_single_output_declared_by_the_workflow(self):
+        workflow = ci_plan.WORKFLOW_FILE.read_text(encoding="utf-8")
+        block = workflow.split("\n  plan:\n", 1)[1].split("\n    outputs:\n", 1)[1].split("\n    steps:\n", 1)[0]
+        self.assertEqual(block.strip(), "route: ${{ steps.routes.outputs.route }}")
+        for path, event, route in [("docs/ci.md", "pull_request", "docs"),
+                                   (ci_plan.STAGE_PATH, "pull_request", "quick"),
+                                   (ci_plan.STAGE_PATH, "merge_group", "stage"),
+                                   (ci_plan.STAGE_PATH, "push", "receipt"),
+                                   ("docs/ci.md", "workflow_dispatch", "stage")]:
+            with self.subTest(event=event, path=path), tempfile.TemporaryDirectory() as tmp, ExitStack() as ctx:
+                dest = Path(tmp) / "outputs"
+                ctx.enter_context(patch.object(ci_plan, "plan", return_value=ci_plan.select([path])))
+                args = ["ci_plan.py", "--base", "a" * 40]
+                ctx.enter_context(patch.object(ci_plan.sys, "argv", args))
+                env = {"GITHUB_OUTPUT": str(dest), "GITHUB_EVENT_NAME": event}
+                ctx.enter_context(patch.object(os, "environ", env))
+                ctx.enter_context(patch("builtins.print"))
+                ci_plan.main()
+                self.assertEqual(dest.read_text(encoding="utf-8").splitlines(), ["route=" + route])
+                args.append("--gate")
+                env["CI_NEEDS"] = json.dumps(self.prerequisites(route))
+                ci_plan.main()
+                env["CI_NEEDS"] = json.dumps(self.prerequisites("receipt" if route != "receipt" else "quick"))
+                with self.assertRaisesRegex(ValueError, "Route outputs"):
+                    ci_plan.main()
+
+    def test_gate_rejects_every_non_success_or_unexpected_prerequisite(self):
+        for route in ("docs", "site", "policy", "quick", "stage", "receipt"):
+            needs = self.prerequisites(route)
+            ci_plan.check_gate(needs, route)
+            for outputs in ({}, {"route": "other"}, {"route": route, "extra": "true"}, None):
+                with self.assertRaises(ValueError):
+                    ci_plan.check_gate({**needs, "plan": {"result": "success", "outputs": outputs}}, route)
             with self.assertRaisesRegex(ValueError, "unexpected prerequisite"):
-                ci_plan.check_gate({**needs, "unlisted": {"result": "success"}})
+                ci_plan.check_gate({**needs, "unlisted": {"result": "success"}}, route)
             for job in needs:
                 with self.assertRaises(ValueError):
-                    ci_plan.check_gate({k: v for k, v in needs.items() if k != job})
+                    ci_plan.check_gate({k: v for k, v in needs.items() if k != job}, route)
                 for result in {"success", "failure", "skipped", "cancelled", None} - {needs[job]["result"]}:
-                    with self.subTest(job=job, result=result), self.assertRaises(ValueError):
-                        ci_plan.check_gate({**needs, job: {**needs[job], "result": result}})
-            if not light:
-                for omitted in (("native",), ("package",), ("native", "package")):
-                    outputs = {**selected, **dict.fromkeys(omitted, "false")}
-                    partial = {**needs, "plan": {"result": "success", "outputs": outputs}}
-                    partial.update({job: {"result": "skipped"} for job in omitted})
-                    with self.subTest(omitted=omitted), self.assertRaises(ValueError):
-                        ci_plan.check_gate(partial)
-            flags = {key: value for key, value in selected.items() if key != "route"}
-            for invalid in ({}, {**selected, "native": ""}, {**selected, "native": "true", "light": "true"},
-                            {**selected, "route": "other"}, {**selected, "route": "full" if light else "site"},
-                            flags):
-                with self.assertRaises(ValueError):
-                    ci_plan.check_gate({**needs, "plan": {"result": "success", "outputs": invalid}})
+                    with self.subTest(route=route, job=job, result=result), self.assertRaises(ValueError):
+                        ci_plan.check_gate({**needs, job: {**needs[job], "result": result}}, route)
+
+    def test_quick_routes_cannot_skip_a_contract_or_replace_the_stage(self):
+        workflow = ci_plan.WORKFLOW_FILE.read_text(encoding="utf-8")
+        for source, target in [("    if: needs.plan.outputs.route == 'quick'", "    if: false"),
+                               ("    if: needs.plan.outputs.route == 'stage'", ""),
+                               ("    name: Affected CPU contracts", "    continue-on-error: true")]:
+            with self.assertRaises(ValueError):
+                ci_plan.check_workflow(workflow.replace(source, target, 1), ci_plan.load_jobs())
+        self.assertIn('python scripts/ci_plan.py --base "$CI_BASE" --gate', workflow)
+        self.assertIn('python scripts/verify.py --affected-since "$CI_BASE" --plan', workflow)
+        self.assertIn("cargo clippy --offline --locked --workspace --all-targets --all-features -- -D warnings", workflow)
+        self.assertIn("cargo fmt --all -- --check", workflow)
+        for output in ("sdk_upgrade", "team_delivery"):
+            self.assertNotIn("needs.plan.outputs." + output, workflow)
 
     def test_required_needs_generation_rejects_drift(self):
         jobs = ci_plan.load_jobs()
@@ -218,13 +337,14 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("if: steps.cargo-cache-context.outputs.enabled == 'true'", setup)
         cases = {
             "workspace": ["--without-dxc", "ci_linux_dxc.py", "ci_workspace_tests.py --nextest"],
-            "release": ["cargo build --offline --locked --release", "--test verification_cli"],
+            "release": ["cargo build --offline --locked --release", "--test verification_cli", "scripts/ci_team_delivery.py"],
             "clippy": ["--profile clippy --plan", "--profile clippy --timeout"],
             "contracts": ["third_party_licenses.py --check", "unittest discover", "--profile contracts --plan",
                           "--profile contracts --timeout", "--manifest-path crates/ecs-spike/Cargo.toml"],
             "player": ["--check-minimal-player", "cargo build --locked -p module-engine-player",
                        "cargo test --locked -p module-engine-player",
-                       "python -B scripts/queue/external_sdk.py --ci-check"],
+                       "python -B scripts/queue/external_sdk.py --ci-check",
+                       "--ci-upgrade work/previous-sdk"],
             "subsets": ["--profile feature-subsets --plan", "--profile feature-subsets\n"],
             "native": ["--profile native-tools", "--profile native --require-capabilities"],
             "package": ["--profile package --timeout"],
@@ -232,9 +352,7 @@ class PolicyTests(unittest.TestCase):
         for job, required in cases.items():
             block = text.split(f"\n  {job}:\n", 1)[1].split("\n\n  ", 1)[0]
             self.assertIn("strategy: " + ("&os_matrix" if job == "workspace" else "*os_matrix"), block)
-            route = job if job in ("native", "package") else "light"
-            flag = "true" if route == job else "false"
-            self.assertIn(f"if: needs.plan.outputs.{route} == '{flag}'", block)
+            self.assertIn("if: needs.plan.outputs.route == 'stage'", block)
             self.assertEqual([block.index(cmd) for cmd in required], sorted(block.index(cmd) for cmd in required))
             self.assertIn("uses: ./.github/actions/ci-setup", block)
             self.assertIn("&reports" if job == "workspace" else "*reports", block)
@@ -344,26 +462,26 @@ class PackagePinRouteTests(unittest.TestCase):
         for writes, deletes in [((added,), ()), ((), (self.doc,)), ((added,), (self.doc,))]:
             with self.subTest(writes=writes, deletes=deletes):
                 self.assertEqual(self.route(writes, lambda *_: None, deletes=deletes), "docs")
-                self.assertEqual(self.route(writes, None, deletes=deletes), "full")
+                self.assertEqual(self.route(writes, None, deletes=deletes), "code")
 
     def test_inventory_membership_requires_matching_regular_blobs_in_full_backend(self):
         added = "docs/new.md"
         keep = lambda *_: None
-        self.assertEqual(self.route((added,), keep, executable=added), "full")
-        self.assertEqual(self.route((added,), keep, field="sdk_files"), "full")
-        self.assertEqual(self.route((added,), keep, field="sdk_files", profile="team"), "full")
-        self.assertEqual(self.route((added, self.code), keep), "full")
-        self.assertEqual(self.route((added,), lambda _, pins: pins.update({added: "0" * 64})), "full")
+        self.assertEqual(self.route((added,), keep, executable=added), "code")
+        self.assertEqual(self.route((added,), keep, field="sdk_files"), "code")
+        self.assertEqual(self.route((added,), keep, field="sdk_files", profile="team"), "code")
+        self.assertEqual(self.route((added, self.code), keep), "code")
+        self.assertEqual(self.route((added,), lambda _, pins: pins.update({added: "0" * 64})), "code")
         def omit_added_pin(_, pins):
             del pins[added]
 
-        self.assertEqual(self.route((added, self.doc), omit_added_pin), "full")
-        self.assertEqual(self.route((), keep, deletes=(self.doc,), stale_base_pin=self.doc), "full")
+        self.assertEqual(self.route((added, self.doc), omit_added_pin), "code")
+        self.assertEqual(self.route((), keep, deletes=(self.doc,), stale_base_pin=self.doc), "code")
         for path in ("site/new.html", "scripts/new.py", "docs/target/excluded.md"):
             with self.subTest(path=path):
-                self.assertEqual(self.route((path,), keep), "full")
+                self.assertEqual(self.route((path,), keep), "code")
 
-    def test_other_changes_and_unverified_pins_are_full(self):
+    def test_other_changes_and_unverified_pins_require_code_checks(self):
         no_op = lambda *_: None
         cases = [
             ((self.doc, self.code), no_op, {}),
@@ -384,9 +502,67 @@ class PackagePinRouteTests(unittest.TestCase):
         ]
         for index, (paths, edit, options) in enumerate(cases):
             with self.subTest(case=index):
-                self.assertEqual(self.route(paths, edit, **options), "full")
-        self.assertEqual(self.route((self.doc,), no_op, executable=ci_plan.PACKAGE_MANIFEST), "full")
-        self.assertEqual(self.route(("scripts/other.py",), no_op, extra_pins=("scripts/other.py",)), "full")
+                self.assertEqual(self.route(paths, edit, **options), "code")
+        self.assertEqual(self.route((self.doc,), no_op, executable=ci_plan.PACKAGE_MANIFEST), "code")
+        self.assertEqual(self.route(("scripts/other.py",), no_op, extra_pins=("scripts/other.py",)), "code")
+
+
+class EditorLoaderTests(unittest.TestCase):
+    def setUp(self):
+        self.base = {
+            "GITHUB_WORKSPACE": "/repo", "CARGO_TARGET_DIR": "/work/target",
+            "MODULE_ENGINE_DXC": "/repo/.tools/ci-dxc/bin/dxc",
+            "LD_LIBRARY_PATH": "/repo/.tools/ci-dxc/lib", "GITHUB_ACTIONS": "true", "RUNNER_ARCH": "X64",
+        }
+
+    def test_uses_only_the_original_pinned_ci_loader_and_selected_toolchain(self):
+        with patch.object(ci_editor_loader, "SCRIPT", "/repo/scripts/ci_editor_loader.py"), \
+                patch.object(ci_editor_loader, "ROOT", "/repo"), \
+                patch.object(ci_editor_loader.sys, "platform", "linux"), \
+                patch.object(ci_editor_loader.sys, "executable", "/usr/bin/python"), \
+                patch.object(ci_editor_loader.subprocess, "check_output", return_value="/rust\n/native\n") as query:
+            for override in ({"GITHUB_ACTIONS": "false"}, {"LD_LIBRARY_PATH": "/extra"},
+                             {"MODULE_ENGINE_DXC": "/other"}, {"RUNNER_ARCH": "ARM64"},
+                             {ci_editor_loader.RUNNER: "another-runner"}, {"CARGO_TARGET_DIR": "relative"}):
+                env = {**self.base, **override}
+                self.assertIs(ci_editor_loader.nextest_env(env), env)
+            query.assert_not_called()
+            with patch.object(ci_editor_loader.sys, "platform", "win32"):
+                self.assertIs(ci_editor_loader.nextest_env(self.base), self.base)
+            launch = ci_editor_loader.nextest_env(self.base)
+            self.assertNotIn(ci_editor_loader.RUNNER, self.base)
+            self.assertEqual(launch[ci_editor_loader.RUNNER].split(),
+                             ["/usr/bin/python", "-I", "-S", "/repo/scripts/ci_editor_loader.py",
+                              "/rust/lib", "/native"])
+            query.assert_called_once()
+            query.return_value = "/rust with spaces\n/native\n"
+            self.assertIs(ci_editor_loader.nextest_env(self.base), self.base)
+
+    def test_preserves_foreign_paths_lists_and_other_binaries(self):
+        dxc = self.base["LD_LIBRARY_PATH"]
+        paths = "/work/target/debug:/work/target/debug/deps:/rust/lib:/native:" + dxc
+        ready = {**self.base, "LD_LIBRARY_PATH": paths, ci_editor_loader.RUNNER: "outer",
+                 "NEXTEST_BINARY_ID": ci_editor_loader.EDITOR, "NEXTEST_TEST_NAME": "actual"}
+        for override in ({"NEXTEST_BINARY_ID": "module-engine-script"}, {"NEXTEST_TEST_NAME": ""},
+                         {"LD_LIBRARY_PATH": paths + ":/foreign"}, {"LD_LIBRARY_PATH": paths + ":"},
+                         {"LD_LIBRARY_PATH": paths + ":" + dxc}, {"LD_LIBRARY_PATH": "/native"}):
+            env = {**ready, **override}
+            expected = env.copy()
+            del expected[ci_editor_loader.RUNNER]
+            ci_editor_loader.restore(env, "/rust/lib", "/native")
+            self.assertEqual(env, expected)
+        self.assertEqual(ci_editor_loader.restore(ready, "/rust/lib", "/native"), "dxc")
+        self.assertEqual(ready["LD_LIBRARY_PATH"], dxc)
+        self.assertNotIn(ci_editor_loader.RUNNER, ready)
+
+    def test_runner_executes_the_original_binary_with_exact_arguments(self):
+        command = ["/bin/test binary", "--exact", "a test", "--nocapture"]
+        with patch.object(ci_editor_loader.sys, "argv", ["runner", "/lib", "/native", *command]), \
+                patch.object(os, "environ", {ci_editor_loader.RUNNER: "outer"}), \
+                patch.object(os, "execv") as execute:
+            ci_editor_loader.main()
+            self.assertNotIn(ci_editor_loader.RUNNER, os.environ)
+            execute.assert_called_once_with(command[0], command)
 
 
 class WorkspaceReportingTests(unittest.TestCase):

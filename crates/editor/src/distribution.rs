@@ -18,6 +18,16 @@ pub const EDITOR_EXECUTABLE: &str = if cfg!(windows) {
 };
 /// Project license and third-party notices shipped with every Full, Team and Player delivery.
 pub const LICENSE_FILES: [&str; 3] = ["LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-LICENSES.txt"];
+/// Fixed support closure for Team. Verification, CI and development
+/// tools in the Full package have no role in a game-author installation.
+pub(crate) const TEAM_SUPPORT: [&str; 6] = [
+    "scripts/bootstrap.ps1",
+    "scripts/env.ps1",
+    "scripts/python-runtime.ps1",
+    "scripts/python_runtime.py",
+    "scripts/linux-toolchain.json",
+    "scripts/linux_prerequisites.py",
+];
 pub const PROJECT_BINDING_NAME: &str = ".module-engine-project.json";
 pub fn project_binding_path(project_path: &Path) -> Result<PathBuf, String> {
     let name = project_path
@@ -398,6 +408,14 @@ impl Distribution {
 
     pub fn can_author_engine(&self) -> bool {
         self.profile == DistributionProfile::Full && self.source_status.available
+    }
+
+    pub(crate) fn full_backend_pins(&self) -> Result<&BTreeMap<String, String>, String> {
+        self.manifest
+            .as_ref()
+            .filter(|m| m.profile == DistributionProfile::Full && self.can_author_engine())
+            .map(|m| &m.backend_files)
+            .ok_or_else(|| "Team export requires a verified Full inventory".to_string())
     }
 
     /// Operation-boundary recheck. Source edits are permitted in Full, but a
@@ -880,7 +898,10 @@ pub fn write_team_manifest(
             backend_files.insert(path.clone(), hash_file(&root.join(path))?);
         }
     }
-    for name in [EDITOR_EXECUTABLE, "toolchain-manifest.json"] {
+    for name in [EDITOR_EXECUTABLE, "toolchain-manifest.json"]
+        .into_iter()
+        .chain(TEAM_SUPPORT)
+    {
         if !root.join(name).is_file() {
             return Err(format!("Team package missing {name}"));
         }
@@ -1118,6 +1139,18 @@ fn verify_team_backend(
     m: &PackageManifest,
     document: &GraphDocument,
 ) -> Result<(), String> {
+    // Previously shipped packages have no support pins. Never accept a
+    // partial inventory when the package declares the new support set.
+    if TEAM_SUPPORT
+        .iter()
+        .any(|file| m.backend_files.contains_key(*file))
+    {
+        for file in TEAM_SUPPORT {
+            if !m.backend_files.contains_key(file) {
+                return Err(format!("Team support inventory missing {file}"));
+            }
+        }
+    }
     for file in team_backend_requirements(document, root)? {
         if !m.backend_files.contains_key(file) {
             return Err(format!("Team backend inventory missing {file}"));
@@ -1605,6 +1638,29 @@ mod delivery_tests {
         binding.profile = DistributionProfile::Full;
         fs::write(&sidecar, serde_json::to_vec(&binding).unwrap()).unwrap();
         assert!(detect(&path, &doc, None).unwrap_err().contains("promote"));
+        let mut inventory = read_manifest(&package).unwrap();
+        for name in TEAM_SUPPORT {
+            let dst = package.join(name);
+            fs::create_dir_all(dst.parent().unwrap()).unwrap();
+            fs::write(&dst, name).unwrap();
+            inventory
+                .backend_files
+                .insert(name.into(), hash_file(&dst).unwrap());
+        }
+        verify_team_backend(&package, &inventory, &doc).unwrap();
+        fs::write(package.join(TEAM_SUPPORT[0]), b"modified").unwrap();
+        assert!(
+            verify_team_backend(&package, &inventory, &doc)
+                .unwrap_err()
+                .contains("differs")
+        );
+        inventory.backend_files.remove(TEAM_SUPPORT[0]);
+        assert!(
+            verify_team_backend(&package, &inventory, &doc)
+                .unwrap_err()
+                .contains("inventory missing")
+        );
+
         cleanup(&project);
         cleanup(&package);
     }

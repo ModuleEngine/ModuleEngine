@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parent.parent
 ROUTES_FILE = ROOT / ".github" / "ci-routes.json"
 WORKFLOW_FILE = ROOT / ".github" / "workflows" / "ci.yml"
 VERIFICATION_FILE = ROOT / "scripts" / "verification.json"
-ROUTES = ("native", "package", "light")
+STAGE_PATH = ".github/ci-stage"
+EVENTS = ("pull_request", "merge_group", "push", "workflow_dispatch")
 LIGHT_ROUTES = ("docs", "site", "policy")
 LIGHT_REASONS = {
     "docs": "only documentation changed",
@@ -62,21 +63,21 @@ def classify(path, rules=None):
 
 
 def select(paths, regular=True, rules=None, policy=False):
-    """Route a set of changed paths. Anything unknown, irregular or empty runs the full matrix."""
+    """Route a set of changed paths. Unknown, irregular or empty diffs require code checks."""
     rules = load_rules() if rules is None else rules
     routes = {path: "policy" if policy and path in POLICY_PATHS else classify(path, rules) for path in paths}
     triggers = sorted(path for path, route in routes.items() if route not in LIGHT_ROUTES)
     if not paths or not regular:
-        route = "full"
+        route = "code"
         reason = "no changed files in the diff" if not paths else "a changed file is not a regular, non-executable file"
     elif triggers:
-        route = "full"
+        route = "code"
         reason = "files outside the light routes"
     else:
         route = next(name for name in reversed(LIGHT_ROUTES) if name in routes.values())
         reason = LIGHT_REASONS[route]
     light = route in LIGHT_ROUTES
-    return {"native": not light, "package": not light, "light": light, "route": route,
+    return {"light": light, "route": route,
             "reason": reason, "paths": sorted(paths), "triggers": triggers,
             "unclassified": sorted(path for path, found in routes.items() if found is None)}
 
@@ -193,9 +194,12 @@ def derived_pins(changes, policy_paths, document_path_changes):
 
 
 def plan(base, head="HEAD"):
-    """One routing rule for every event. On pull_request, merge_group and push the diff runs from the event's
-    base SHA, so a merge group or a push is the union of every change it carries: any code means the full matrix."""
+    """Classify the entire diff before applying the event policy."""
     changes, regular = changed_files(base, head)
+    if STAGE_PATH in changes:
+        entry = changes[STAGE_PATH]
+        if not entry or not entry[1] or not re.fullmatch(rb"[a-z0-9][a-z0-9-]{0,63}\n", git_blob(entry[1])):
+            raise ValueError("The CI stage must be one lowercase identifier in a regular file")
     rules = load_rules()
     document_path_changes = {path for path, blobs in changes.items()
                       if blobs and None in blobs and packaged_markdown(path, rules)}
@@ -209,16 +213,94 @@ def plan(base, head="HEAD"):
             return selected
     selected = select(changes, regular, rules)
     if selected["light"] and document_path_changes and PACKAGE_MANIFEST not in changes:
-        selected.update(route="full", native=True, package=True, light=False, triggers=sorted(document_path_changes),
+        selected.update(route="code", light=False, triggers=sorted(document_path_changes),
                         reason="packaged Markdown added or deleted without its inventory update")
     return selected
 
 
-def summary(selected, limit=40):
-    lines = ["### CI route: `" + selected["route"] + "`", "",
+def event_route(event, selected):
+    """A stage runs once, against the commit proposed by the protected queue."""
+    if event not in EVENTS:
+        raise ValueError("Unknown CI event")
+    if event == "workflow_dispatch":
+        return "stage"
+    if event == "push":
+        return "receipt"
+    if event == "merge_group" and STAGE_PATH in selected["paths"]:
+        return "stage"
+    return "quick" if selected["route"] == "code" else selected["route"]
+
+
+def affected_profile(base, registry, by_id):
+    """Reuse bounded CPU tests. New and cross-cutting paths take the full CPU subset."""
+    if not base or base == "0" * 40:
+        raise ValueError("Affected contracts need a base commit")
+    changes, regular = changed_files(base)
+    paths = set(changes) - {PACKAGE_MANIFEST}
+    # The manifest changes alongside normal edits. Only verified documentation
+    # is uninteresting here, and a manifest-only change needs broad coverage.
+    rules = load_rules()
+    sources = {p for p in paths if classify(p, rules) not in LIGHT_ROUTES}
+    groups = {
+        "module-engine-editor": ("crates/editor/", "crates/editor-composition/", "crates/game-ui/",
+                                 "crates/native-ui/", "crates/engine-content/", "crates/project-tools/"),
+        "module-engine-player": ("crates/player/", "examples/native-game/", "crates/game-ui/"),
+        "module-engine-script": ("crates/runtime-script/", "crates/custom-rust/"),
+        "module-engine-host": ("crates/game-kit/", "crates/engine-content/"),
+        "module-engine-host-services": ("crates/host-services/",),
+        "module-engine-arpg": ("crates/gameplay-arpg/",),
+        "module-engine-physics-rapier": ("crates/physics-rapier/",),
+        "module-engine-project-puzzle": ("crates/project-puzzle/",),
+    }
+    # Pick the contract that exercises the implementation, even when its
+    # tests live in another crate or require an opt-in feature.
+    physics = ("physics-provider-cpu", "physics-rollback-cpu")
+    storage = ("save-publication-cpu", "save-owner-cpu")
+    garden = ("g1-restart-cpu", "g1-resume-cpu")
+    host = ("host-worker-cpu", "host-session-cpu")
+    specific = {
+        "crates/host-services/": storage,
+        "crates/render-vulkan/": ("vulkan-graph-cpu", "vulkan-rows-cpu", "vulkan-layout-cpu"),
+        "crates/physics-aabb/": physics,
+        "crates/physics-rapier/": physics,
+        "crates/engine-content/": ("content-cpu",),
+        "crates/custom-rust/": ("custom-cpu",),
+        "crates/game-kit/": ("game-kit-cpu", *garden),
+        "crates/project-g1/": garden,
+        "examples/native-game/": (*garden, *host),
+        "crates/game-ui/": ("game-ui-cpu", "player-ui-cpu"),
+        "crates/native-ui/": ("player-ui-cpu",),
+        "crates/player/": ("player-ui-cpu", *host, *storage),
+    }
+    targets = {pkg for pkg, prefixes in groups.items() if any(p.startswith(prefixes) for p in sources)}
+    known = (*specific, *(prefix for prefixes in groups.values() for prefix in prefixes))
+    broad = not regular or not sources or any(not p.startswith(known) for p in sources)
+    steps = []
+    for name in [*registry["profiles"]["contracts"]["steps"], "player-cpu"]:
+        entry = by_id[name]
+        if entry["kind"] != "tests" or entry.get("release") or entry.get("ignored") or entry.get("resources"):
+            continue
+        if broad or entry["package"] in targets or name in ("core", "project"):
+            steps.append(name)
+    for prefix, names in specific.items():
+        if broad or any(p.startswith(prefix) for p in sources):
+            for name in names:
+                entry = by_id[name]
+                if entry["kind"] != "tests" or any(entry.get(k) for k in ("release", "ignored", "resources")):
+                    raise ValueError(f"Invalid affected CPU contract: {name}")
+                if name not in steps:
+                    steps.append(name)
+    if not {"core", "project"} <= set(steps) or len(steps) != len(set(steps)):
+        raise ValueError("Missing or duplicate CPU contracts")
+    return {"steps": steps, "require_all_steps": True,
+            "scope": f"Affected CPU contracts since {base}. Full stage acceptance is separate."}
+
+
+def summary(selected, route, limit=40):
+    lines = ["### CI route: `" + route + "`", "",
              "Reason: " + selected["reason"] + ". Changed files: " + str(len(selected["paths"])) + ".", ""]
-    shown = selected["triggers"] if selected["route"] == "full" and selected["triggers"] else selected["paths"]
-    title = "Files that selected the full matrix" if shown is selected["triggers"] else "Changed files"
+    shown = selected["triggers"] if selected["route"] == "code" and selected["triggers"] else selected["paths"]
+    title = "Files requiring code checks" if shown is selected["triggers"] else "Changed files"
     if shown:
         lines += ["**" + title + "**", ""]
         lines += ["- `" + path + "`" for path in shown[:limit]]
@@ -233,8 +315,11 @@ def load_jobs(path=VERIFICATION_FILE):
     registry = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_object)
     jobs = registry.get("ci_jobs")
     if (not isinstance(jobs, dict) or jobs.get("plan") != "always" or jobs.get("documentation") != "always"
+            or {k for k, v in jobs.items() if v == "quick"} != {"lint", "affected"}
+            or {k for k, v in jobs.items() if v == "stage"} != {
+                "workspace", "release", "clippy", "contracts", "player", "subsets", "native", "package"}
             or any(not re.fullmatch(r"[a-z][a-z0-9_-]*", job) or job == "required"
-                   or when not in ("always", "full", "native", "package") for job, when in jobs.items())):
+                   or when not in ("always", "stage", "quick") for job, when in jobs.items())):
         raise ValueError("Invalid verification registry CI job table")
     return jobs
 
@@ -269,7 +354,13 @@ def render_required_needs(workflow, jobs):
         raise ValueError("Workflow jobs do not match the verification registry")
     ends = [header.start() for header in headers[1:]] + [len(body)]
     spans = {header[1]: (header.end(), end) for header, end in zip(headers, ends)}
-    check_native_matrices({job: body[slice(*spans[job])] for job, when in jobs.items() if when != "always"})
+    check_native_matrices({job: body[slice(*spans[job])] for job, when in jobs.items() if when == "stage"})
+    for name, when in jobs.items():
+        block = body[slice(*spans[name])]
+        conditions = re.findall(r"^    if: [^\n]+", block, flags=re.M)
+        expected = [] if when == "always" else [f"    if: needs.plan.outputs.route == '{when}'"]
+        if conditions != expected or re.search(r"^ +continue-on-error:", block, flags=re.M):
+            raise ValueError(f"{name} must enforce its registered CI route")
     start, end = spans["required"]
     needs = "    needs: [" + ", ".join(jobs) + "]"
     block, count = re.subn(r"^    needs: [^\n]*$", needs, body[start:end], flags=re.M)
@@ -283,37 +374,25 @@ def check_workflow(workflow, jobs):
         raise ValueError("Update required.needs with python scripts/ci_plan.py --sync-workflow")
 
 
-def check_gate(needs, jobs=None):
+def check_gate(needs, expected, jobs=None):
     jobs = load_jobs() if jobs is None else jobs
     if (not isinstance(needs, dict) or set(needs) != set(jobs)
             or not all(isinstance(job, dict) for job in needs.values())):
         raise ValueError("Missing or unexpected prerequisite job")
-    if needs.get("plan", {}).get("result") != "success":
-        raise ValueError("CI requires successful route selection")
-    selected = needs["plan"].get("outputs", {})
-    if not isinstance(selected, dict):
-        raise ValueError("Missing or invalid route selection")
-    flags = {key: value for key, value in selected.items() if key != "route"}
-    if set(flags) != set(ROUTES) or any(value not in ("true", "false") for value in flags.values()):
-        raise ValueError("Missing or invalid route selection")
-    if selected.get("route") not in (*LIGHT_ROUTES, "full") or (selected["route"] in LIGHT_ROUTES) != (flags["light"] == "true"):
-        raise ValueError("Route name does not match the light/full selection")
-    light = flags["light"] == "true"
-    expected_flag = "false" if light else "true"
-    if any(flags[key] != expected_flag for key in ("native", "package")):
-        raise ValueError("Native and package must both be selected exactly for the full route")
-    enabled = {"always": True, "full": not light, "native": flags["native"] == "true",
-               "package": flags["package"] == "true"}
+    if expected not in (*LIGHT_ROUTES, "quick", "stage", "receipt"):
+        raise ValueError("Invalid expected route")
+    if needs["plan"].get("outputs") != {"route": expected}:
+        raise ValueError("Route outputs do not match the event and Git diff")
     for job, when in jobs.items():
-        required = enabled[when]
         result = needs[job].get("result")
-        if result != ("success" if required else "skipped"):
+        if result != ("success" if when in ("always", expected) else "skipped"):
             raise ValueError(f"Unexpected result for {job}: {result}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="")
+    parser.add_argument("--event", choices=EVENTS)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--gate", action="store_true")
     mode.add_argument("--sync-workflow", action="store_true")
@@ -329,24 +408,26 @@ def main():
             WORKFLOW_FILE.write_bytes(rendered.replace("\n", ending).encode("utf-8"))
         return
     check_workflow(workflow, jobs)
-    if args.gate:
-        check_gate(json.loads(os.environ["CI_NEEDS"], object_pairs_hook=unique_object), jobs)
-        print("CI required passed")
-        return
+    event = args.event or os.environ.get("GITHUB_EVENT_NAME") or ("pull_request" if args.base else "workflow_dispatch")
+    if event in ("pull_request", "merge_group") and (not args.base or args.base == "0" * 40):
+        raise ValueError("Missing base for review or queue")
     selected = plan(args.base)
-    print(json.dumps(selected, ensure_ascii=True, indent=2))
+    route = event_route(event, selected)
+    if args.gate:
+        check_gate(json.loads(os.environ["CI_NEEDS"], object_pairs_hook=unique_object), route, jobs)
+        print(f"CI required passed ({route})")
+        return
+    print(json.dumps({"event": event, "route": route, "diff": selected}, ensure_ascii=True, indent=2))
     if selected["route"] == "policy":
         subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("test_ci.py"))], check=True)
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
         with open(output, "a", encoding="utf-8") as stream:
-            for key in ROUTES:
-                stream.write(key + "=" + str(selected[key]).lower() + "\n")
-            stream.write("route=" + selected["route"] + "\n")
+            stream.write("route=" + route + "\n")
     report = os.environ.get("GITHUB_STEP_SUMMARY")
     if report:
         with open(report, "a", encoding="utf-8") as stream:
-            stream.write(summary(selected))
+            stream.write(summary(selected, route))
 
 
 if __name__ == "__main__":

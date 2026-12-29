@@ -29,6 +29,27 @@ pub fn composition_with(
     with_animation(modules, systems, &features)
 }
 
+/// Assemble a native game's catalog from Core, the compiled packages, and
+/// the game's registrations. Unlike the stock player this does not install
+/// the spin example or the compatibility Rust update system.
+pub fn native_game_with(
+    root: &Path,
+    install: impl FnOnce(&mut ModuleRegistry, &mut SystemRegistry) -> Result<(), String>,
+) -> Result<CompositionContext, String> {
+    let features = compiled_features();
+    let mut modules =
+        modules_for_features(ModuleRegistry::builtin_without_scripts(), root, &features)?;
+    let mut systems = native_systems(&features)?;
+    install(&mut modules, &mut systems)?;
+    with_animation(modules, systems, &features)
+}
+
+pub(crate) fn native_systems(features: &BTreeSet<String>) -> Result<SystemRegistry, String> {
+    let mut systems = SystemRegistry::builtin();
+    InstallContext::Systems(&mut systems).install_selected(features)?;
+    Ok(systems)
+}
+
 /// Editor metadata checks can model a smaller compiled Player using only the
 /// source packages actually available in this binary. This is installation
 /// metadata, never a second document activation list.
@@ -54,19 +75,27 @@ fn with_animation(
     Ok(composition)
 }
 
-fn catalogs_at(
+fn modules_for_features(
+    mut modules: ModuleRegistry,
     root: &Path,
     features: &BTreeSet<String>,
-) -> Result<(ModuleRegistry, SystemRegistry), String> {
+) -> Result<ModuleRegistry, String> {
     if !features.is_subset(&compiled_features()) {
         return Err("Player package requests native features absent from this build".into());
     }
-    let mut modules = ModuleRegistry::builtin();
     InstallContext::Modules {
         registry: &mut modules,
         resource_root: root,
     }
     .install_selected(features)?;
+    Ok(modules)
+}
+
+fn catalogs_at(
+    root: &Path,
+    features: &BTreeSet<String>,
+) -> Result<(ModuleRegistry, SystemRegistry), String> {
+    let modules = modules_for_features(ModuleRegistry::builtin(), root, features)?;
     let systems = if features == &compiled_features() {
         installed_systems()?.clone()
     } else {
@@ -107,17 +136,46 @@ pub fn script_runtime_registry() -> Result<ScriptRuntimeRegistry, String> {
         .clone()
 }
 
-pub(crate) fn packaged_script_runtimes() -> Result<ScriptRuntimeRegistry, String> {
+pub(crate) fn packaged_script_runtimes(
+    modules: &ModuleRegistry,
+) -> Result<ScriptRuntimeRegistry, String> {
     let mut runtimes = ScriptRuntimeRegistry::default();
-    InstallContext::ScriptRuntimes(&mut runtimes).install_rust_custom()?;
+    if modules
+        .descriptors()
+        .iter()
+        .any(|module| module.script_mode() == Some(module_engine_core::ScriptMode::Update))
+    {
+        InstallContext::ScriptRuntimes(&mut runtimes).install_rust_custom()?;
+    }
     Ok(runtimes)
+}
+
+#[cfg(test)]
+#[test]
+fn native_catalog_skips_script_contracts_sources_and_worker_provider() {
+    let modules = ModuleRegistry::builtin_without_scripts();
+    let stock = ModuleRegistry::builtin();
+    for id in ["custom.rust", "custom.rust.update"] {
+        assert!(stock.descriptor(id).is_some());
+        assert!(stock.delivery_source(id).is_some());
+        assert!(modules.descriptor(id).is_none());
+        assert!(modules.module_version(id).is_none());
+        assert!(modules.delivery_source(id).is_none());
+        assert!(modules.capability_metadata(id).is_none());
+    }
+    assert!(
+        packaged_script_runtimes(&modules)
+            .unwrap()
+            .resolve()
+            .is_err()
+    );
 }
 
 #[cfg(test)]
 #[test]
 fn packaged_registry_rejects_both_compiler_inputs_before_opening_an_sdk() {
     use module_engine_script::ScriptInput;
-    let registry = packaged_script_runtimes().unwrap();
+    let registry = packaged_script_runtimes(&ModuleRegistry::builtin()).unwrap();
     let runtime = registry.resolve().unwrap();
     let sdk = Path::new("Cargo.toml"); // An ordinary file, not an SDK root.
     let cancelled = std::sync::atomic::AtomicBool::new(false);
