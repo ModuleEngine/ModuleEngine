@@ -100,9 +100,10 @@
         "-p",
         "module-engine-g1",
         "--lib",
-        "diagnostic_loaded_history",
+        "tests::diagnostic_loaded_history",
         "--",
         "--ignored",
+        "--exact",
         "--test-threads=1",
         "--nocapture"
       ]
