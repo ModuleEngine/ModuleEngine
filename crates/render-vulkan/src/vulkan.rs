@@ -6009,7 +6009,8 @@ struct Config { float4 camera[4]; float4 values[4]; };
             item
         };
         let first = vec![item(1, 0.)];
-        let oversized = vec![item(1, 0.1), item(2, 0.2)];
+        // Three *live* cubes exceed the limit even after evicting the old prefix.
+        let oversized = vec![item(1, 0.1), item(2, 0.2), item(3, 0.4)];
         let next = vec![item(1, 0.), item(2, 0.3)];
         let graph = default_graph(RenderPath::Forward);
         let sources = BTreeMap::new();

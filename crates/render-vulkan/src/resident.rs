@@ -10,7 +10,7 @@ use module_engine_core::{
 use std::{
     collections::{BTreeSet, HashMap, HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
-    mem::size_of,
+    mem::{size_of, size_of_val},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -249,19 +249,50 @@ type MeshEntries = HashMap<u64, Vec<(Mesh, MeshRange)>>;
 #[derive(Default)]
 struct MeshPool {
     meshes: MeshEntries,
+    retained_bytes: usize,
     vertex_count: usize,
     index_count: usize,
     bounds_count: usize,
     corner_count: usize,
 }
 
+// Count the owned immutable CPU mesh entries, excluding container slack and
+// allocator overhead. Geometry referenced by more than one object is stored once.
+fn mesh_entry_bytes(mesh: &Mesh) -> usize {
+    size_of::<(Mesh, MeshRange)>()
+        + size_of_val(mesh.vertices.as_slice())
+        + size_of_val(mesh.triangles.as_slice())
+        + size_of_val(mesh.texcoords.as_slice())
+        + size_of_val(mesh.normals.as_slice())
+        + size_of_val(mesh.tangents.as_slice())
+}
+
 impl MeshPool {
+    fn mostly_obsolete(&self, scene: &SceneSnapshot) -> bool {
+        // Avoid repacking on small edits. Counting duplicate instances and posed
+        // meshes here deliberately overestimates the live immutable set.
+        if self.retained_bytes < 1024 * 1024 {
+            return false;
+        }
+        let mut live = 0usize;
+        for item in &scene.items {
+            live = live.saturating_add(mesh_entry_bytes(&item.mesh));
+            if live.saturating_mul(2) >= self.retained_bytes {
+                return false;
+            }
+        }
+        true
+    }
+
     fn commit(&mut self, upload: MeshUpload, persistent: MeshPrefix) {
         self.vertex_count += persistent.vertices;
         self.index_count += persistent.indices;
         self.bounds_count += persistent.bounds;
         self.corner_count += upload.corners.len();
         for (key, entries) in upload.meshes {
+            for (mesh, _) in &entries {
+                self.retained_bytes = self.retained_bytes.saturating_add(mesh_entry_bytes(mesh));
+            }
             self.meshes.entry(key).or_default().extend(entries);
         }
     }
@@ -686,6 +717,7 @@ enum RowsUpdate {
 }
 
 pub(super) struct SceneUpload {
+    replace_pool: bool,
     pub buffers: Buffers,
     pub materials: Arc<MaterialSet>,
     pub uploads: MaterialUploads,
@@ -720,6 +752,34 @@ impl GpuScene {
         source: &ResidentScene,
     ) -> Result<Option<SceneUpload>, VulkanError> {
         let scene = source.snapshot().map_err(VulkanError::Resource)?;
+        let rebuilding =
+            self.scene != Some(source.id) || source.rebuild || !source.changed_groups.is_empty();
+        if !rebuilding || !self.pool.mostly_obsolete(scene) {
+            match self.prepare_in_pool(renderer, source, scene) {
+                Err(VulkanError::SceneBufferLimit) if !self.pool.meshes.is_empty() => {}
+                result => return result,
+            }
+        }
+
+        // Repack once from live input, including posed and skinned suffixes.
+        // No old ranges or row addresses carry over. Reuse immutable images only.
+        let fresh = Self {
+            materials: self.materials.clone(),
+            ..Self::default()
+        };
+        let mut candidate = fresh.prepare_in_pool(renderer, source, scene)?;
+        if let Some(upload) = &mut candidate {
+            upload.replace_pool = true;
+        }
+        Ok(candidate)
+    }
+
+    fn prepare_in_pool(
+        &self,
+        renderer: &VulkanRenderer,
+        source: &ResidentScene,
+        scene: &SceneSnapshot,
+    ) -> Result<Option<SceneUpload>, VulkanError> {
         let incremental = self.scene == Some(source.id) && !source.rebuild;
         if incremental && source.changed_groups.is_empty() {
             let mut rows = Vec::with_capacity(source.moved.len());
@@ -738,6 +798,7 @@ impl GpuScene {
             rows.sort_unstable_by_key(|(i, _)| *i);
             rows.dedup_by_key(|(i, _)| *i);
             return Ok(Some(SceneUpload {
+                replace_pool: false,
                 buffers: self.buffers.clone().unwrap(),
                 materials: self.materials.clone().unwrap(),
                 uploads: MaterialUploads::default(),
@@ -1054,6 +1115,7 @@ impl GpuScene {
             })
             .transpose()?;
         Ok(Some(SceneUpload {
+            replace_pool: false,
             skin_shadows: rows.skin_shadows.clone(),
             skin_frame,
             skin_layout: skin_layout.map(|(layout, _)| layout),
@@ -1071,6 +1133,22 @@ impl GpuScene {
     }
 
     pub(super) fn record(
+        &self,
+        next: &SceneUpload,
+        device: &ash::Device,
+        command: vk::CommandBuffer,
+        work: &mut FrameWork,
+    ) {
+        // Record against the same empty prefix that produced the new offsets.
+        // Older submissions still own their buffers until completion.
+        if next.replace_pool {
+            Self::default().record_in_pool(next, device, command, work);
+        } else {
+            self.record_in_pool(next, device, command, work);
+        }
+    }
+
+    fn record_in_pool(
         &self,
         next: &SceneUpload,
         device: &ash::Device,
@@ -1214,6 +1292,10 @@ impl GpuScene {
     }
 
     pub(super) fn commit(&mut self, next: SceneUpload, source: &mut ResidentScene) {
+        if next.replace_pool {
+            debug_assert!(matches!(next.rows, RowsUpdate::Full(_)));
+            *self = Self::default();
+        }
         match next.rows {
             RowsUpdate::Full(rows) => {
                 self.rows = *rows;
@@ -1412,7 +1494,12 @@ mod tests {
                 .unwrap();
             if revision == 2 {
                 let before = renderer.gpu_scene.pool.vertex_count;
-                let candidate = renderer.gpu_scene.prepare(&renderer, &source);
+                let candidate = renderer
+                    .gpu_scene
+                    .prepare(&renderer, &source)
+                    .unwrap()
+                    .unwrap();
+                assert!(candidate.replace_pool);
                 drop(candidate);
                 assert_eq!(renderer.gpu_scene.pool.vertex_count, before);
             }
@@ -1452,6 +1539,98 @@ mod tests {
                 (0, 0)
             );
         }
+    }
+
+    #[test]
+    fn resident_reset_releases_obsolete_mesh_capacity_and_the_last_material_source() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        let mut renderer = VulkanRenderer::new().unwrap();
+        if !renderer.capabilities().resident_scene {
+            return;
+        }
+        let graph = default_graph(RenderPath::Forward);
+        let draw = |r: &mut VulkanRenderer, scene: &mut ResidentScene| {
+            let result = r
+                .render_scene(
+                    super::super::SceneInput::Retained(scene),
+                    Camera::default(),
+                    96,
+                    64,
+                    &graph,
+                    &BTreeMap::new(),
+                    &RenderOverrides::default(),
+                )
+                .unwrap();
+            assert!(r.last_frame_work().unwrap().resident_scene);
+            result.rgba
+        };
+        let mut small = ObjectsWorld::demo().snapshot();
+        small.items.truncate(1);
+        small.items[0].material.base_color_texture = None;
+        let mut large = small.clone();
+        let mut source = ResidentScene::default();
+        let texture = || {
+            Arc::new(module_engine_core::TextureImage {
+                width: 7,
+                height: 5,
+                rgba8: [213, 95, 33, 255].repeat(7 * 5),
+                blocks: None,
+            })
+        };
+        let image = texture();
+        let source_ref = Arc::downgrade(&image);
+        large.items[0].material.base_color_texture = Some(image);
+        large.items[0].mesh.vertices.resize(96 * 1024, [0.; 3]);
+        source
+            .apply(SceneUpdate::Reset {
+                revision: 0,
+                snapshot: large,
+            })
+            .unwrap();
+        let textured = draw(&mut renderer, &mut source);
+        assert!(renderer.gpu_scene.pool.retained_bytes >= 1024 * 1024);
+        let old_buffer = &renderer.gpu_scene.buffers.as_ref().unwrap().vertices;
+        let large_capacity = old_buffer.size;
+        let prior = Arc::downgrade(old_buffer);
+        source
+            .apply(SceneUpdate::Reset {
+                revision: 1,
+                snapshot: small.clone(),
+            })
+            .unwrap();
+        // A speculative replacement must not retire the accepted generation.
+        let replacement = renderer
+            .gpu_scene
+            .prepare(&renderer, &source)
+            .unwrap()
+            .unwrap();
+        assert!(replacement.replace_pool);
+        drop(replacement);
+        assert!(source_ref.upgrade().is_some() && prior.upgrade().is_some());
+        let plain = draw(&mut renderer, &mut source);
+        let small_capacity = renderer.gpu_scene.buffers.as_ref().unwrap().vertices.size;
+        assert!(small_capacity < large_capacity);
+        assert_eq!(
+            renderer.gpu_scene.pool.vertex_count,
+            small.items[0].mesh.vertices.len()
+        );
+        assert!(prior.upgrade().is_none() && source_ref.upgrade().is_none());
+        assert_ne!(plain, textured);
+        small.items[0].material.base_color_texture = Some(texture());
+        source
+            .apply(SceneUpdate::Reset {
+                revision: 2,
+                snapshot: small,
+            })
+            .unwrap();
+        assert_eq!(textured, draw(&mut renderer, &mut source));
+        assert_eq!(
+            renderer.last_frame_work().unwrap().material_uploaded_images,
+            1
+        );
+        eprintln!(
+            "RESIDENT_RESET vertex_capacity={large_capacity}->{small_capacity} texture_released=true reloaded=1"
+        );
     }
 
     #[test]

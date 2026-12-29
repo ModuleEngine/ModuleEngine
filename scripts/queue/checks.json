@@ -18,6 +18,7 @@
         "--",
         "replaced_meshes_do_not_consume",
         "gpu_scene_capacity_fallback",
+        "resident_reset_releases_obsolete",
         "posed_layout_reconciles",
         "posed_meshes_reuse",
         "--nocapture",
