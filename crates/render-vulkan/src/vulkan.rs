@@ -5989,6 +5989,164 @@ struct Config { float4 camera[4]; float4 values[4]; };
         }
     }
     #[test]
+    fn retained_alpha_transition_matches_the_snapshot() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        use module_engine_core::{
+            AlphaMode, Material, Mesh, MetallicRoughness, RenderItem, SceneChange, SceneChangeKind,
+            SceneUpdate, identity_matrix,
+        };
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut renderer = VulkanRenderer::new_at(root).unwrap();
+        if !renderer.capabilities().resident_scene {
+            eprintln!("Adapter does not support resident geometry");
+            return;
+        }
+        let mut reference = VulkanRenderer::new_at(root).unwrap();
+        let camera = Camera {
+            yaw: 0.,
+            pitch: 0.,
+            distance: 3.,
+            target: [0.; 3],
+        };
+        let controls = RenderOverrides::default();
+        let sources = BTreeMap::new();
+        let quad = |id, x, y, z, radius: f32, emissive, alpha_mode, alpha| {
+            let mut model = identity_matrix();
+            model[0][3] = x;
+            model[1][3] = y;
+            model[2][3] = z;
+            RenderItem {
+                id,
+                mesh: Mesh {
+                    vertices: vec![
+                        [-radius, -radius, 0.],
+                        [radius, -radius, 0.],
+                        [radius, radius, 0.],
+                        [-radius, radius, 0.],
+                    ],
+                    triangles: vec![[0, 1, 2], [0, 2, 3]],
+                    ..Mesh::default()
+                },
+                model,
+                color: [255; 4],
+                material: Material {
+                    base_color: [0., 0., 0., alpha],
+                    pbr: Some(MetallicRoughness {
+                        emissive,
+                        alpha_mode,
+                        double_sided: true,
+                        ..Default::default()
+                    }),
+                    ..Material::default()
+                },
+            }
+        };
+        // One changing pane over 384 fixed tiles. Compare complete output with
+        // the snapshot path on each edit and each subsequent unchanged frame.
+        let tiles: Vec<_> = (0..384)
+            .map(|i| {
+                quad(
+                    i + 1,
+                    ((i % 24) as f32 - 11.5) * 0.125,
+                    ((i / 24) as f32 - 7.5) * 0.125,
+                    0.,
+                    0.06,
+                    [0., 0.3, 0.],
+                    AlphaMode::Opaque,
+                    1.,
+                )
+            })
+            .collect();
+        for path in [RenderPath::Forward, RenderPath::Deferred] {
+            let graph = default_graph(path);
+            let mut scene = ResidentScene::default();
+            let mut frames = Vec::new();
+            for (revision, mode) in [
+                AlphaMode::Opaque,
+                AlphaMode::Mask,
+                AlphaMode::Blend,
+                AlphaMode::Opaque,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let pane = quad(385, 0., 0., 0.5, 0.55, [0.7, 0., 0.], mode, 0.35);
+                let revision = revision as u64;
+                if revision == 0 {
+                    let mut items = tiles.clone();
+                    items.push(pane);
+                    scene
+                        .apply(SceneUpdate::Reset {
+                            revision,
+                            snapshot: SceneSnapshot {
+                                items,
+                                time: 0.,
+                                lights: vec![],
+                                environment: None,
+                            },
+                        })
+                        .unwrap();
+                } else {
+                    scene
+                        .apply(SceneUpdate::Delta {
+                            base: revision - 1,
+                            revision,
+                            time: 0.,
+                            lights: &[],
+                            environment: None,
+                            changes: &[SceneChange {
+                                id: 385,
+                                kind: SceneChangeKind::Edited {
+                                    moved: false,
+                                    material_changed: true,
+                                    mesh_changed: false,
+                                },
+                                items: std::slice::from_ref(&pane),
+                            }],
+                        })
+                        .unwrap();
+                }
+                let expected = reference
+                    .render(
+                        scene.snapshot().unwrap(),
+                        camera,
+                        192,
+                        128,
+                        &graph,
+                        &sources,
+                        &controls,
+                    )
+                    .unwrap();
+                for repeat in 0..2 {
+                    let actual = renderer
+                        .render_scene(
+                            SceneInput::Retained(&mut scene),
+                            camera,
+                            192,
+                            128,
+                            &graph,
+                            &sources,
+                            &controls,
+                        )
+                        .unwrap();
+                    let work = renderer.last_frame_work().unwrap();
+                    eprintln!(
+                        "material-transition path={path:?} mode={mode:?} repeat={repeat} resident={} vertices={} indices={}",
+                        work.resident_scene, work.vertex_write_bytes, work.mesh_index_write_bytes
+                    );
+                    assert!(
+                        actual.rgba == expected.rgba,
+                        "{path:?} {mode:?} repeat {repeat}"
+                    );
+                }
+                frames.push(expected.rgba);
+            }
+            assert!(frames[0] == frames[3]);
+            assert!(frames[0] != frames[1] && frames[1] != frames[2] && frames[0] != frames[2]);
+        }
+    }
+
+    #[test]
     fn gpu_scene_capacity_fallback_does_not_keep_unsubmitted_meshes() {
         crate::requires_capabilities!(Vulkan, Dxc);
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

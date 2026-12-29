@@ -244,6 +244,8 @@
         "--",
         "replaced_meshes_do_not_consume",
         "gpu_scene_capacity_fallback",
+        "retained_alpha_transition_",
+        "masked_and_blended_surfaces_respect_alpha_order_and_opaque_depth",
         "resident_reset_releases_obsolete",
         "posed_layout_reconciles",
         "posed_meshes_reuse",
