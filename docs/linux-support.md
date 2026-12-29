@@ -51,7 +51,7 @@ Full source export includes the shell scripts and Python probe. Export performed
 
 A separate native environment is prepared on the test PC: `. .tools/linux-x86_64/env.sh` in Ubuntu. This local file contains absolute paths for the current machine and is not shipped as a portable SDK. It sets separate Linux Cargo/rustup homes and an ext4 target; it does not change Windows `.tools/cargo`, `.tools/rustup` or shell profiles.
 
-Verified versions, official URLs and SHA-256 hashes of Linux Rust/DXC are saved in `scripts/linux-toolchain.json`; this file is delivered with `scripts/` in Full/Team. It is metadata for explicit restoration, not an automatically executed installer. The Windows manifest and its pins are preserved.
+Full and Team ship the Linux prerequisite checker and `scripts/linux-toolchain.json` with verified versions, official URLs and SHA-256 hashes for Linux Rust/DXC. The metadata supports explicit restoration. It runs no installer. The [Team support set](distribution.md) also preserves the Windows manifest and its pins.
 
 Verification CLI commands after `verify.sh`:
 

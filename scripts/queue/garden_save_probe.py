@@ -110,7 +110,10 @@ def prepare(copy, receipt):
     w = replace(w, "                    let after_tick = self.host.session.state().tick;", f"                    let after_tick = self.host.session.state().tick;\n                    {probe}::confirmed(before_tick, after_tick, result.is_ok());")
     texts[worker] = w
     h = replace(texts[host], "        let result = self.session.step_budget(dt, input, max_ticks);", f"        let diagnostic_logic = {probe}::Span::new(\"session_logic\");\n        let result = self.session.step_budget(dt, input, max_ticks);\n        drop(diagnostic_logic);")
-    h = replace(h, "    fn consume_services(&mut self, events: &[GameEvent]) {", f"    fn consume_services(&mut self, events: &[GameEvent]) {{\n        {probe}::context(self.session.state().tick, events.iter().map(|e| e.name.as_str()));\n        let _service_span = {probe}::Span::new(\"consume_services\");")
+    consume = "    fn consume_session_events(&mut self) {"
+    h = replace(h, consume, consume + "\n"
+                f"        {probe}::context(self.session.state().tick, self.session.events().iter().map(|e| e.name.as_str()));\n"
+                f'        let _service_span = {probe}::Span::new("consume_services");')
     texts[host] = h
     r = replace(texts[rules], "    fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {", f"    fn step(&mut self, ctx: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {{\n        let _rules = {probe}::Span::new(\"g1_rules\");")
     r = replace(r, "        let mut profile = profile(ctx.game_state())?;", f"        let decode = {probe}::Span::new(\"profile_history_decode\");\n        let mut profile = profile(ctx.game_state())?;\n        drop(decode);")
@@ -120,7 +123,8 @@ def prepare(copy, receipt):
     if r.count(save_event) != 2:
         raise ValueError("Expected exactly two g1.save payload construction sites")
     r = r.replace(save_event, f'{{ let _payload = {probe}::Span::new("save_payload_prepare"); {save_event} }}')
-    state_publish = '        game.module_data.insert(\n            PROFILE_KEY.into(),'
+    state_publish = ('        game.module_data.set(\n            PROFILE_KEY.into(),\n'
+                     '            serde_json::to_value(profile).map_err(|e| e.to_string())?,')
     r = replace(r, state_publish, f'        let _publish = {probe}::Span::new("authored_state_serialization");\n' + state_publish)
     texts[rules] = r
     generated = copy / "crates/engine-core/src/garden_save_probe.rs"

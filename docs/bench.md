@@ -107,9 +107,31 @@ These commands use the stock Vulkan renderer with explicit PNG readback.
 The [S4 baseline for R2.5](evidence/r25-s4/README.md) records the Forward and
 Deferred images and the corresponding graph image memory measured at 1080p.
 
-The Player example `gpu_presentation_check` exercises native interop and
-checks that two in-flight material versions produce their individual reference
-pixels while the second submission reuses the unchanged texture.
+<a id="gpu-binding-evidence"></a>
+
+The Player example `gpu_presentation_check` compares two in-flight material
+versions with their individual reference pixels. The second submission reuses
+the unchanged texture. The resident scene check uses the renderer's packed
+vertex stride and requires exact byte counts for the changed mesh, indices,
+instance and material row.
+
+`gpu-transfer-evidence` runs this check offscreen with Vulkan. The report
+separates the producer's frame and readback deltas from the explicit pixel
+capture. A new image must advance the bridge and display binding counts once.
+Submitting the same image again must keep both counts stable. A weak reference
+to a particular GPU image verifies retention while the pane is live and
+release after descriptor collection. This does not time an OS display event
+or measure a separate consumer copy queue.
+
+**0.x report and source change.** `GpuPresentationCounters` exposes only
+`gpu_presentations`, the number of successful native texture bindings.
+`GpuRetirementReport` exposes only `producer` on Vulkan and is empty without
+it. Stop reading the old default counters for transfer bytes, skips, pending
+copies and top-level job totals. In archived reports those zeros have no
+measurement behind them. Use the renderer's counters, explicit captures and
+producer completion records for their respective scopes. Treat other fields
+as unavailable. The Editor scene benchmark requires all its submissions to
+complete, an empty producer queue and one binding per completed frame.
 
 <a id="r25-checks"></a>
 

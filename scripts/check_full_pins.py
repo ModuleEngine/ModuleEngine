@@ -9,13 +9,17 @@ import subprocess
 import sys
 
 
-def blobs(root, revision, paths):
+def git_modes(root, revision):
     tree = subprocess.check_output(["git", "ls-tree", "-rz", revision], cwd=root)
     modes = {}
     for entry in tree.split(b"\0"):
         if entry:
             attributes, name = entry.split(b"\t", 1)
             modes[name.decode()] = attributes.split()[0]
+    return modes
+
+
+def blobs(root, revision, paths, modes):
     requests = []
     for path in paths:
         if not path or any(c in path for c in "\r\n\\:") or path.startswith("/") or ".." in path.split("/"):
@@ -43,15 +47,20 @@ def blobs(root, revision, paths):
 
 def audit(root, revision="HEAD"):
     revision = subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options", revision + "^{commit}"], cwd=root, text=True).strip()
+    modes = git_modes(root, revision)
     metadata = blobs(root, revision, [".module-engine-package.json", "scripts/full-external-files.json",
-                                      "toolchain-manifest.json", "scripts/linux-toolchain.json"])
+                                      "toolchain-manifest.json", "scripts/linux-toolchain.json"], modes)
     manifest = json.loads(metadata[".module-engine-package.json"])
     external = json.loads(metadata["scripts/full-external-files.json"])
     windows = json.loads(metadata["toolchain-manifest.json"])["dxc"]["files"]
     linux = json.loads(metadata["scripts/linux-toolchain.json"])["dxc"]["files"]
     errors = []
     inventories = {name: manifest[name] for name in ("files", "backend_files")}
-    contents = blobs(root, revision, sorted(set().union(*inventories.values())))
+    for path in sorted(modes):
+        if (path.startswith("crates/") and path.endswith((".rs", "/Cargo.toml"))
+                and path not in inventories["files"]):
+            errors.append("Full source inventory omits tracked crate file: " + path)
+    contents = blobs(root, revision, sorted(set().union(*inventories.values())), modes)
     counts = {}
     for section, entries in inventories.items():
         checked = 0

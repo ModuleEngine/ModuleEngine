@@ -20,9 +20,17 @@ selection, changed binary or failed journal blocks timing. See the [P0 contract]
 [Editor diagnostics](editor-diagnostics.md) is a separate bounded route using a supplied
 normal executable, generated fixtures and validated native captures; it does not build an Editor.
 
-Submit `external-sdk-contracts` with author `sdk` to build two independent Cargo projects on a fixed SDK. The check runs the example's six tests, including a failed write with retry, concurrent publication and a key event through the Player HUD. It hides the project sources and SDK before launching the sealed applications. It verifies project isolation and rejection of incompatible packages. Then run `external-sdk-window` with the same author and commit for the relocated A, B and A-data packages. Inspect the object colors in the captures. These checks establish neither input latency nor display timing or performance. See the [external SDK contract](external-sdk.md).
+Submit `external-sdk-contracts` with author `sdk` to build two independent Cargo projects on a fixed SDK. The consumer tests cover component edits, invalid values, a failed write with retry, concurrent publication and a key event through the Player HUD. The check hides the project sources and SDK before launching the sealed applications. It verifies isolation and rejects incompatible packages. For the separate window check, submit `external-sdk-window` with the same author and commit. Inspect the object colors in the relocated A, B and A-data packages.
+
+Use `external-inspector-contracts` to pass a component sheet through the Editor executable without opening a window. The game packer verifies the returned proposal before producing a new package. Check that the game executable stays identical, only the expected coordinate changes and an incompatible source fails. This route does not test the native Inspector window. None of these checks measure presentation latency or performance. See the [external SDK contract](external-sdk.md#component-inspector).
 
 `player-controls-contracts` exercises the ordinary Player with G1, Puzzle and ARPG callbacks installed together. It includes refusal of callbacks for a missing or already registered owner. This check runs without a native window.
+
+For the edited G1 delivery, run `g1-edited-package` with author `async-saves`. It creates a fresh Full project, paints one wall at (1, 1) in First Seed through the grid editing API, saves, reloads and exports. The check verifies the wall in the sealed game, compares both save modes and plays the ten catalog solutions through headless Player. It reopens the second level after one move and the completed campaign. The unedited `async-save-package` remains the timing fixture. Run the clean Windows check separately for actual controls, display and sound.
+
+The Full pin check requires every tracked Rust source and Cargo manifest under `crates/` in the editable `files` inventory. Before editing First Seed, the delivery check also exercises the minimal native source copy. Omitting the declared G1 example from that copy or its manifest fails the check.
+
+Use `inspector-edit-contracts` for component drafts, linked templates and the cost of updating the same selection while an inactive scene grows. Use `authoring-gesture-cost` for raw pointer input in the graph, scene drags, Undo and cancellation with a missing preview dependency. Both routes run in Release without a desktop window. Timings cover CPU work through the indicated operation and exclude display latency.
 
 <a id="запуск-и-окружение"></a>
 
@@ -318,6 +326,10 @@ manual execution instructions. [Verification registry](../scripts/verification.j
   routes for the default WASAPI output and the virtual WSLg output.
 - `tests::diagnostic_long_attempt_and_idle_cpu_cost` in `module-engine-g1` runs
   through the explicit [`perf-cpu` profile](#perf-cpu) on an uncontended stand.
+- `tests::diagnostic_loaded_history` runs separately through the `g1-idle-history`
+  queue route. The exact Release test covers 10, 1,000 and 10,000 prior moves,
+  with separate simulation and first snapshot timings. It has no renderer or
+  disk service. Keep its samples separate from the paired `perf-cpu` results.
 - The two [R1.2 integration cases](ecs-world.md#r12-verification) run sequentially
   from the Full checkout. They compile Rust workers for the migrated game
   round trip and the standalone Player export.

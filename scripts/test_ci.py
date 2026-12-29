@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import ci_feature_subsets as subsets
+import ci_editor_loader
 import ci_plan
 import ci_linux_dxc
 import ci_workspace_tests
@@ -106,6 +107,23 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(ci_plan.select(*ci_plan.changed_files(""))["route"], "full")
             process.assert_not_called()
 
+    def test_optional_delivery_checks_follow_their_boundaries(self):
+        def picks(*paths):
+            selected = ci_plan.select(paths)
+            return {name for name, enabled in ci_plan.delivery_checks(selected).items() if enabled}
+
+        both = {"sdk_upgrade", "team_delivery"}
+        self.assertEqual(picks("<initial-or-manual-run>"), both)
+        self.assertEqual(picks(".github/workflows/ci.yml"), both)
+        self.assertEqual(picks("scripts/check_game_delivery.py"), both)
+        self.assertEqual(picks("scripts/ci_team_delivery.py"), {"team_delivery"})
+        self.assertEqual(picks("crates/editor/src/project.rs"), {"team_delivery"})
+        self.assertEqual(picks("scripts/queue/external_sdk.py"), {"sdk_upgrade"})
+        self.assertEqual(picks("examples/external-counter/src/main.rs"), {"sdk_upgrade"})
+        self.assertEqual(picks("scripts/external_sdk.py", "crates/editor/src/game_package.rs"), both)
+        self.assertEqual(picks("docs/ci.md", "examples/external-counter/README.md"), set())
+        self.assertEqual(picks("crates/editor/src/camera.rs"), set())
+
     def test_diff_uses_nul_separation_no_rename_and_no_shell(self):
         with patch("ci_plan.subprocess.run", return_value=subprocess.CompletedProcess([], 0, b":000000 100644 0 a A\0docs/a.md\0:100755 000000 b 0 D\0crates/space name.rs\0")) as process:
             self.assertEqual(ci_plan.changed_files("a" * 40), ({"crates/space name.rs": None, "docs/a.md": (None, "a")}, False))
@@ -127,7 +145,7 @@ class PolicyTests(unittest.TestCase):
                 patches.enter_context(patch.object(ci_plan, "plan", return_value={"route": route}))
                 run = patches.enter_context(patch.object(ci_plan.subprocess, "run"))
                 patches.enter_context(patch.object(ci_plan.sys, "argv", ["ci_plan.py"]))
-                patches.enter_context(patch.dict(os.environ, {}, clear=True))
+                patches.enter_context(patch.object(os, "environ", {}))
                 patches.enter_context(patch("builtins.print"))
                 ci_plan.main()
                 if route == "policy":
@@ -218,13 +236,14 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("if: steps.cargo-cache-context.outputs.enabled == 'true'", setup)
         cases = {
             "workspace": ["--without-dxc", "ci_linux_dxc.py", "ci_workspace_tests.py --nextest"],
-            "release": ["cargo build --offline --locked --release", "--test verification_cli"],
+            "release": ["cargo build --offline --locked --release", "--test verification_cli", "scripts/ci_team_delivery.py"],
             "clippy": ["--profile clippy --plan", "--profile clippy --timeout"],
             "contracts": ["third_party_licenses.py --check", "unittest discover", "--profile contracts --plan",
                           "--profile contracts --timeout", "--manifest-path crates/ecs-spike/Cargo.toml"],
             "player": ["--check-minimal-player", "cargo build --locked -p module-engine-player",
                        "cargo test --locked -p module-engine-player",
-                       "python -B scripts/queue/external_sdk.py --ci-check"],
+                       "python -B scripts/queue/external_sdk.py --ci-check",
+                       "--ci-upgrade work/previous-sdk"],
             "subsets": ["--profile feature-subsets --plan", "--profile feature-subsets\n"],
             "native": ["--profile native-tools", "--profile native --require-capabilities"],
             "package": ["--profile package --timeout"],
@@ -387,6 +406,64 @@ class PackagePinRouteTests(unittest.TestCase):
                 self.assertEqual(self.route(paths, edit, **options), "full")
         self.assertEqual(self.route((self.doc,), no_op, executable=ci_plan.PACKAGE_MANIFEST), "full")
         self.assertEqual(self.route(("scripts/other.py",), no_op, extra_pins=("scripts/other.py",)), "full")
+
+
+class EditorLoaderTests(unittest.TestCase):
+    def setUp(self):
+        self.base = {
+            "GITHUB_WORKSPACE": "/repo", "CARGO_TARGET_DIR": "/work/target",
+            "MODULE_ENGINE_DXC": "/repo/.tools/ci-dxc/bin/dxc",
+            "LD_LIBRARY_PATH": "/repo/.tools/ci-dxc/lib", "GITHUB_ACTIONS": "true", "RUNNER_ARCH": "X64",
+        }
+
+    def test_uses_only_the_original_pinned_ci_loader_and_selected_toolchain(self):
+        with patch.object(ci_editor_loader, "SCRIPT", "/repo/scripts/ci_editor_loader.py"), \
+                patch.object(ci_editor_loader, "ROOT", "/repo"), \
+                patch.object(ci_editor_loader.sys, "platform", "linux"), \
+                patch.object(ci_editor_loader.sys, "executable", "/usr/bin/python"), \
+                patch.object(ci_editor_loader.subprocess, "check_output", return_value="/rust\n/native\n") as query:
+            for override in ({"GITHUB_ACTIONS": "false"}, {"LD_LIBRARY_PATH": "/extra"},
+                             {"MODULE_ENGINE_DXC": "/other"}, {"RUNNER_ARCH": "ARM64"},
+                             {ci_editor_loader.RUNNER: "another-runner"}, {"CARGO_TARGET_DIR": "relative"}):
+                env = {**self.base, **override}
+                self.assertIs(ci_editor_loader.nextest_env(env), env)
+            query.assert_not_called()
+            with patch.object(ci_editor_loader.sys, "platform", "win32"):
+                self.assertIs(ci_editor_loader.nextest_env(self.base), self.base)
+            launch = ci_editor_loader.nextest_env(self.base)
+            self.assertNotIn(ci_editor_loader.RUNNER, self.base)
+            self.assertEqual(launch[ci_editor_loader.RUNNER].split(),
+                             ["/usr/bin/python", "-I", "-S", "/repo/scripts/ci_editor_loader.py",
+                              "/rust/lib", "/native"])
+            query.assert_called_once()
+            query.return_value = "/rust with spaces\n/native\n"
+            self.assertIs(ci_editor_loader.nextest_env(self.base), self.base)
+
+    def test_preserves_foreign_paths_lists_and_other_binaries(self):
+        dxc = self.base["LD_LIBRARY_PATH"]
+        paths = "/work/target/debug:/work/target/debug/deps:/rust/lib:/native:" + dxc
+        ready = {**self.base, "LD_LIBRARY_PATH": paths, ci_editor_loader.RUNNER: "outer",
+                 "NEXTEST_BINARY_ID": ci_editor_loader.EDITOR, "NEXTEST_TEST_NAME": "actual"}
+        for override in ({"NEXTEST_BINARY_ID": "module-engine-script"}, {"NEXTEST_TEST_NAME": ""},
+                         {"LD_LIBRARY_PATH": paths + ":/foreign"}, {"LD_LIBRARY_PATH": paths + ":"},
+                         {"LD_LIBRARY_PATH": paths + ":" + dxc}, {"LD_LIBRARY_PATH": "/native"}):
+            env = {**ready, **override}
+            expected = env.copy()
+            del expected[ci_editor_loader.RUNNER]
+            ci_editor_loader.restore(env, "/rust/lib", "/native")
+            self.assertEqual(env, expected)
+        self.assertEqual(ci_editor_loader.restore(ready, "/rust/lib", "/native"), "dxc")
+        self.assertEqual(ready["LD_LIBRARY_PATH"], dxc)
+        self.assertNotIn(ci_editor_loader.RUNNER, ready)
+
+    def test_runner_executes_the_original_binary_with_exact_arguments(self):
+        command = ["/bin/test binary", "--exact", "a test", "--nocapture"]
+        with patch.object(ci_editor_loader.sys, "argv", ["runner", "/lib", "/native", *command]), \
+                patch.object(os, "environ", {ci_editor_loader.RUNNER: "outer"}), \
+                patch.object(os, "execv") as execute:
+            ci_editor_loader.main()
+            self.assertNotIn(ci_editor_loader.RUNNER, os.environ)
+            execute.assert_called_once_with(command[0], command)
 
 
 class WorkspaceReportingTests(unittest.TestCase):

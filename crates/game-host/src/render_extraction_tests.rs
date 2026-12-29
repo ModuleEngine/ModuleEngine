@@ -129,6 +129,10 @@ impl FrameRenderer for Receiver {
         self.inner.performance()
     }
 
+    fn supports_deferred_skinning(&self) -> bool {
+        self.inner.supports_deferred_skinning()
+    }
+
     fn scene_sync(&self) -> SceneSync {
         self.cpu
             .as_ref()
@@ -429,8 +433,15 @@ fn s3_retained_scene(native: bool) {
     assert!(initial.frame.is_valid());
     let initial_uploads = host.renderer_performance();
     if native {
-        // One shared cube (8 vertices with position/UV and 36 indices).
-        assert_eq!(initial_uploads.mesh_upload_bytes, 8 * 20 + 36 * 4);
+        // The Vulkan adapter exposes deferred skinning on precisely its
+        // GPU-frustum-culling path. That path uploads a shared ascending
+        // triangle-corner stream alongside the ordinary index stream.
+        let corners = host.renderer.as_ref().unwrap().supports_deferred_skinning();
+        let index_bytes = 36 * size_of::<u32>();
+        let expected = 8 * module_engine_vulkan::RESIDENT_VERTEX_BYTES
+            + index_bytes
+            + if corners { index_bytes } else { 0 };
+        assert_eq!(initial_uploads.mesh_upload_bytes, expected as u64);
         assert_eq!(initial_uploads.instance_upload_bytes, 11_000 * 64);
         assert_eq!(initial_uploads.material_row_upload_bytes, 11_000 * 20 + 4);
     }

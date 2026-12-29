@@ -369,6 +369,88 @@ fn ten_original_levels_are_solved_by_real_registered_systems_in_both_worlds() {
 }
 
 #[test]
+fn refused_restart_keeps_live_victory_on_idle_and_next_save() {
+    struct StopGuard;
+    impl ExecutableSystem for StopGuard {
+        fn step(
+            &mut self,
+            _: &mut SystemContext<'_>,
+            _: &mut serde_json::Value,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn stop(
+            &mut self,
+            _: &mut SystemContext<'_>,
+            _: &mut serde_json::Value,
+        ) -> Result<(), String> {
+            Err("restart rejected by peer".into())
+        }
+    }
+    for kind in [WorldKind::Objects, WorldKind::Ecs] {
+        let mut systems = registry();
+        let mut game = project().prepare_runtime(&systems).unwrap();
+        systems
+            .register(
+                SystemDescriptor {
+                    id: "test.stop_guard".into(),
+                    state_schema: "guard/1".into(),
+                    components: vec![],
+                    ports: vec![],
+                    requires: vec![],
+                },
+                |_| Ok(Box::new(StopGuard)),
+            )
+            .unwrap();
+        let guard = |id: &str| SystemNode {
+            id: id.into(),
+            module: "test.stop_guard".into(),
+            params: serde_json::Value::Null,
+            bindings: Default::default(),
+            after: vec![],
+        };
+        game.execution.stages.insert(
+            0,
+            SystemStage {
+                name: "First guard".into(),
+                nodes: vec![guard("first")],
+            },
+        );
+        game.execution.stages.push(SystemStage {
+            name: "Last guard".into(),
+            nodes: vec![guard("last")],
+        });
+        let mut session = GameSession::new_with_registry(game, kind, systems).unwrap();
+        initialize(&mut session);
+        action(&mut session, "g1.play");
+        tick(&mut session, &direction_input(Direction::North));
+        let accepted = profile(session.state()).unwrap();
+        assert_eq!(accepted.campaign.best("level01"), Some(1));
+        let error = session.restart().unwrap_err();
+        assert_eq!(error.matches("restart rejected by peer").count(), 2);
+        assert!(error.find("'last'").unwrap() < error.find("'first'").unwrap());
+        tick(&mut session, &GameInput::default());
+        assert_eq!(profile(session.state()).unwrap(), accepted);
+        assert_eq!(view(session.state()).unwrap().phase, Phase::Victory);
+        assert!(sound_events(&session).is_empty());
+        tick(&mut session, &volumes_input(0.25, 0.6));
+        let saved = session
+            .events()
+            .iter()
+            .find(|event| event.name == "g1.save")
+            .unwrap();
+        assert_eq!(
+            saved.payload["data"],
+            session.state().module_data[PROFILE_KEY]
+        );
+        assert_eq!(
+            profile(session.state()).unwrap().campaign.best("level01"),
+            Some(1)
+        );
+    }
+}
+
+#[test]
 fn blocked_moves_do_not_count_or_save_and_undo_after_win_preserves_best_and_unlock() {
     for kind in [WorldKind::Objects, WorldKind::Ecs] {
         let mut session = session(kind);
@@ -1156,6 +1238,13 @@ fn diagnostic_loaded_history() {
             assert_eq!(profile(game.state()).unwrap(), saved);
             let event = game.events().iter().find(|e| e.name == "g1.save").unwrap();
             assert_eq!(event.payload["data"], raw);
+            assert!(
+                std::ptr::eq(
+                    &game.state().module_data[SAVED_KEY],
+                    &first.module_data[SAVED_KEY]
+                ),
+                "Writing the active profile duplicated the unchanged bootstrap"
+            );
         }
         assert_eq!(first.module_data[PROFILE_KEY], raw);
         // Keep the original series intact. After an Undo the next call can

@@ -55,13 +55,15 @@ Windows permissions as its daemon.
 | module-parity | gpu | [Module parity](verification.md#module-parity) with required offscreen capabilities. Retains the R1.5 input and event logs and Game/Player frame artifacts. |
 | v053-player-preflight | gpu | Runs the seven V0.5.3 Editor cases and three existing library/preflight regressions without windows, GPU rendering or a benchmark. |
 | v053-player-assets | gpu | Runs the addressable Editor asset-closure regressions, including the ordinary unchanged controller after removal of only its audio request. |
+| template-source-contracts | gpu | Runs the Editor workspace file tests without a window. Covers template creation, the first Assets scan, protected shaders, copies, conflicts and Full/Team boundaries. |
+| v053-delivery-prepare | gpu | Creates a checked Full installation and runs `--new two-arenas`. Checks the first index, active and silent Team exports, refusal to elevate or compile without consent and three Player projections. Only this route writes `v053/prepared.json`. Its packages stay under the job's private `work` folder. No window, live service execution, sound or owner acceptance. |
 | v053-player-package | gpu | Runs nine V0.5.3 tests, builds isolated checked Full and Team, exports real audio/no-audio/changed-source Players, verifies seals, unchanged source bytes and archives, records native Full/Team discovery windows, then executes uncapped Immediate Players with recorded interact input. Checks real service diagnostics and unchanged cue bytes; Team rejects Engine elevation and export without Custom consent. No consent is granted, positive Team Player export and manual UX/performance acceptance are outside this route. |
 | v052-composition | gpu | Runs the Full/Team usage matrix and Full Engine Overview controls with a real audio request and a separate prepared input without that request. Uses native window captures and in-app pointer and Undo events. Team must reject opening Engine Overview and retain the read-only map. No system input or audio device test. |
 | module-alternatives | gpu | [Engine Overview](engine-overview.md#alternatives) tests with pointer events on the ordinary panels, Save/reopen, and offscreen Vulkan. |
 | mf21-editor-no-physics | gpu | Checks the dependency tree and builds Release Editor with ARPG, Puzzle and G1 and without Rapier. The retained executable creates a Two Arenas project with planar collision. |
 | mf22-host-services | gpu | Runs host-service and legacy audio contracts, exports the settings sample to a Release Player without Kira and restores a preference across two isolated Player processes. |
 | mf24-gameplay-manifests | gpu | Runs the complete game package tests and the Custom/Rapier and scored CCD acceptance after moving integration checks to Two Arenas. |
-| mf23-delivery-parity | gpu | Exports a textured settings sample as Player and Team on the reference and candidate revisions, compares paths and hashes, and builds the actual exported Team SDK. |
+| mf23-delivery-parity | gpu | Historical MF23 comparison against `4a9bb4f2`. It checks the original native inventory, transaction layout and Team scripts. Later exports with a changed inventory, a persistent publication lock or the reduced Team support set fall outside that baseline. For current repeated exports see `scripts/verify-export-reproducibility.ps1`. |
 | r5-materials | gpu | Offscreen run of the original Khronos helmets, BC7/BC5, and the saved Editor material in the exported Player. |
 | r56-material-details | gpu | Windows Editor checks the single-click route to Assets Details in wide and compact panes, changes Roughness through the control, and checks both draft isolation and Apply. Reopens the saved Khronos project and matches its Game capture against a standalone exported Player. |
 | stabilize-merge-revision | gpu | Native History/Merge pointer events check stale edits, Open, Save As, failed Open/Prepare, conflict resolution and keyboard Undo. Uses isolated empty projects, production transition callbacks and native PNG captures; OS pickers are not automated. |
@@ -385,10 +387,14 @@ caches are disposable. The final report records actual free-space change
 during retirement, which can include concurrent disk activity.
 
 Only the current job's recognized Cargo trees under its snapshot and
-numeric work directory qualify. A snapshot target containing only Custom
-workers qualifies after checking the Cargo layout and each SDK v3 namespace
-against its full key, ownership marker and recorded target path. A mismatch
-preserves the tree for review. Results, named replay roots, shared caches
+numeric work directory qualify. For a target containing Custom workers,
+the queue checks the Cargo layout and each SDK v3 namespace against its
+full key, ownership marker and recorded path. In a snapshot target the
+worker root may contain just Cargo compiler metadata and a nonempty
+`sdk-v3` directory. In that case all output files in each keyed directory
+must also match the recorded paths and hashes, except the receipt, marker
+and known empty lock files. A mismatch preserves the tree for review.
+Results, named replay roots, shared caches
 and packaged deliveries need separate review. Use `submit.ps1 -KeepBuild`
 when another step needs the original layout or an investigation must keep
 the entire build. Preparation routes ending in `-prepare` and unsuccessful

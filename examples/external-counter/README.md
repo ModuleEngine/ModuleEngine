@@ -41,6 +41,22 @@ Build this template with a fixed SDK containing `LICENSE-MIT`, `LICENSE-APACHE`
 and `THIRD-PARTY-LICENSES.txt`. The packer includes those same files and
 `README.txt` in the sealed content. Keep all seven content files together.
 
+The game owns the component `sample.counter.motion`. Run
+`sample-counter-pack --motion-schema` to print its schema and exact pin.
+To halve the object's travel, copy the game into a fresh folder and run
+`sample-counter-pack --seal <new folder>/content --amplitude 0.5`.
+At tick 120 the first version reports x near 0.4546 instead of 0.9093.
+The allowed range is 0 through 2. The default is 1. Choose one option per seal.
+Keep earlier content with the executable that accepts its schema.
+
+For a component edit in the Editor, run `sample-counter-pack --export-motion motion.json`.
+Open it with `module-engine-editor --inspect-component motion.json edit.json`,
+change **Amplitude**, then choose **Save proposal**. For an unattended edit,
+append `--set sample.counter.motion.amplitude 0.5` to the Editor command.
+Use `sample-counter-pack --seal <new folder>/content --proposal edit.json`
+and a copy of the same game. Use fresh output names. A different project
+or upgraded packer refuses the proposal. Keep both JSON files out of the delivery.
+
 To vary data without recompiling, copy the same game executable to another
 new folder. Use the original `sample-counter-pack --seal <other folder>/content
 --red 17`. Its final-world report must show red 17 with an unchanged game

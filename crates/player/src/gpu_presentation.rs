@@ -10,24 +10,13 @@ use std::sync::{
 pub struct GpuPresentationCounters {
     /// Successful native texture bindings, not OS display completions.
     pub gpu_presentations: u64,
-    pub busy_skips: u64,
-    pub pending_copies: usize,
-    pub pending_high_water: usize,
-    pub cpu_readback_bytes: u64,
-    pub cpu_upload_bytes: u64,
-    pub diagnostic_readback_bytes: u64,
 }
 
-/// The remaining legacy transfer fields are defaults, not instrumentation.
+/// Only successful texture bindings are observed at this layer.
 pub const MEASURED_BRIDGE_COUNTER_FIELDS: &[&str] = &["gpu_presentations"];
 
 #[derive(Debug, Default, serde::Serialize)]
 pub struct GpuRetirementReport {
-    pub registered_jobs: usize,
-    pub joined_jobs: usize,
-    pub completed_copies: usize,
-    pub unconfirmed_copies: usize,
-    pub failed_jobs: usize,
     #[cfg(feature = "vulkan")]
     pub producer: module_engine_vulkan::ProducerRetirementReport,
 }
@@ -49,13 +38,7 @@ pub fn finish_gpu_retirements() -> Result<GpuRetirementReport, GpuRetirementFail
     #[cfg(feature = "vulkan")]
     let (report, errors) = {
         let (producer, errors) = module_engine_vulkan::finish_producer_retirements();
-        (
-            GpuRetirementReport {
-                producer,
-                ..Default::default()
-            },
-            errors,
-        )
+        (GpuRetirementReport { producer }, errors)
     };
     #[cfg(not(feature = "vulkan"))]
     let (report, errors) = (GpuRetirementReport::default(), Vec::<String>::new());
@@ -88,7 +71,6 @@ impl GpuPresentationBridge {
     pub fn counters(&self) -> GpuPresentationCounters {
         GpuPresentationCounters {
             gpu_presentations: self.presentations.load(Ordering::Relaxed),
-            ..Default::default()
         }
     }
 }
@@ -134,7 +116,33 @@ impl GpuTexture {
     pub fn counters(&self) -> GpuPresentationCounters {
         GpuPresentationCounters {
             gpu_presentations: self.presentations,
-            ..Default::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reports_expose_only_observed_bridge_and_producer_fields() {
+        let measured = serde_json::to_value(GpuPresentationCounters {
+            gpu_presentations: 7,
+        })
+        .unwrap();
+        assert_eq!(measured, serde_json::json!({"gpu_presentations":7}));
+        assert_eq!(MEASURED_BRIDGE_COUNTER_FIELDS, &["gpu_presentations"]);
+        let shutdown = serde_json::to_value(GpuRetirementReport::default()).unwrap();
+        #[cfg(feature = "vulkan")]
+        assert_eq!(
+            shutdown
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["producer"]
+        );
+        #[cfg(not(feature = "vulkan"))]
+        assert_eq!(shutdown, serde_json::json!({}));
     }
 }

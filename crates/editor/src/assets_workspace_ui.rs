@@ -701,10 +701,10 @@ impl super::Editor {
         let history_dirty = self.history_dirty;
         let edit_time = self.history_edit_time;
         if first_index {
-            if let Some(gesture) = &mut self.scene_gesture_before
-                && gesture.asset_manifest == before
+            if let Some(gesture) = &mut self.scene_gesture
+                && gesture.before.asset_manifest == before
             {
-                gesture.asset_manifest = candidate.asset_manifest.clone();
+                gesture.before.asset_manifest = candidate.asset_manifest.clone();
             }
             self.history
                 .rebase_asset_manifest(&before, &candidate.asset_manifest);
@@ -744,13 +744,7 @@ impl super::Editor {
             .as_ref()
             .map(|distribution| distribution.package_root.clone())
             .unwrap_or_else(crate::project::source_root);
-        if let (Ok(root), Ok(backend)) = (root.canonicalize(), backend.canonicalize())
-            && root == backend
-        {
-            vec!["assets/gpu".into()]
-        } else {
-            vec![]
-        }
+        crate::workspace_files::protected_asset_paths(&root, &backend)
     }
     pub(super) fn assets_panel(&mut self, ui: &mut egui::Ui, pane_id: u64) {
         let root = self.project_asset_root();

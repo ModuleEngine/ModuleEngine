@@ -94,13 +94,19 @@ enum CustomView {
     Both,
 }
 
+struct SceneGesture {
+    before: GraphDocument,
+    scene: String,
+    id: u64,
+    transform: module_engine_core::Transform,
+}
+
 pub struct Editor {
     interactive_ui: bool,
     native_game_panel: crate::native_game_panel::NativeGamePanel,
     game_workbench: crate::game_ui::GameWorkbench,
     pub(super) assets: assets_workspace_ui::AssetsWorkbench,
-    scene_gesture_before: Option<GraphDocument>,
-    scene_gesture_scene: Option<String>,
+    scene_gesture: Option<SceneGesture>,
     pub document: GraphDocument,
     registry: ModuleRegistry,
     overview: engine_overview::OverviewCache,
@@ -536,8 +542,7 @@ impl Editor {
                 workbench
             },
             assets: assets_workspace_ui::AssetsWorkbench::default(),
-            scene_gesture_before: None,
-            scene_gesture_scene: None,
+            scene_gesture: None,
             json_draft: serde_json::to_string_pretty(&document).unwrap_or_default(),
             workflow: editor_workflow::Workflow::new(document.clone()),
             document,
@@ -802,7 +807,7 @@ impl Editor {
     }
 
     fn flush_history(&mut self) {
-        if self.scene_gesture_before.is_some() {
+        if self.scene_gesture.is_some() {
             return;
         }
         if self.history_dirty {
@@ -812,23 +817,37 @@ impl Editor {
         }
     }
 
-    fn restore_document(&mut self, document: GraphDocument) {
-        self.overview.invalidate(self.last_tick);
-        self.cancel_active_scene_gestures();
+    fn validate_document_restore(&self, document: &GraphDocument) -> Result<(), String> {
         if self.json_dirty || self.game_workbench.has_graph_draft() {
-            self.status =
+            return Err(
                 "Apply or discard the JSON and Gameplay Systems drafts before restoring a version"
-                    .into();
-            return;
+                    .into(),
+            );
         }
-        if let Err(error) = self.validate_candidate(&document, self.can_author_engine()) {
-            self.status = error;
-            return;
+        self.validate_candidate(document, self.can_author_engine())?;
+        self.validate_asset_restore(document)
+    }
+
+    fn restore_saved_version(&mut self, document: &GraphDocument) -> Result<(), String> {
+        if let Some(blocker) = self.checkpoint_restore_blocker() {
+            return Err(blocker);
         }
-        if let Err(error) = self.validate_asset_restore(&document) {
-            self.status = error;
-            return;
-        }
+        self.validate_document_restore(document)?;
+        self.record_validated_restore("Restore version", document.clone());
+        Ok(())
+    }
+
+    fn record_validated_restore(&mut self, label: &str, document: GraphDocument) {
+        self.cancel_active_scene_gestures();
+        self.flush_history();
+        self.history.record(label, &document);
+        self.prune_asset_history();
+        self.apply_restored_document(document);
+    }
+
+    // All fallible admission checks precede a history cursor change.
+    fn apply_restored_document(&mut self, document: GraphDocument) {
+        self.overview.invalidate(self.last_tick);
         self.game_workbench.stop();
         self.game_workbench.invalidate_preview_assets();
         if document.asset_manifest != self.document.asset_manifest {
@@ -898,13 +917,13 @@ impl Editor {
             .cursor()
             .checked_sub(1)
             .and_then(|cursor| self.history.entries().get(cursor))
-            && let Err(error) = self.validate_asset_restore(&entry.document)
+            && let Err(error) = self.validate_document_restore(&entry.document)
         {
             self.status = error;
             return;
         }
         if let Some(document) = self.history.undo() {
-            self.restore_document(document);
+            self.apply_restored_document(document);
             self.status = "Change undone".into();
         }
     }
@@ -927,13 +946,13 @@ impl Editor {
             return;
         }
         if let Some(entry) = self.history.entries().get(self.history.cursor() + 1)
-            && let Err(error) = self.validate_asset_restore(&entry.document)
+            && let Err(error) = self.validate_document_restore(&entry.document)
         {
             self.status = error;
             return;
         }
         if let Some(document) = self.history.redo() {
-            self.restore_document(document);
+            self.apply_restored_document(document);
             self.status = "Change redone".into();
         }
     }
@@ -998,6 +1017,9 @@ impl Editor {
 
     fn poll_candidates(&mut self) {
         self.scripts.poll(&self.document, &self.registry);
+        if let Err(error) = self.poll_graph_apply() {
+            self.reject_graph_apply(error);
+        }
         if let Err(error) = self.game_workbench.poll_preparation(&self.document) {
             self.game_preparation_error = Some((error.clone(), error.clone()));
             self.runtime_error = Some(error);
@@ -1136,6 +1158,7 @@ impl Editor {
     }
 
     fn advance_document_revision(&mut self) {
+        self.game_workbench.cancel_graph_apply();
         self.document_revision = self
             .document_revision
             .checked_add(1)
@@ -1365,6 +1388,11 @@ impl Editor {
             .unwrap_or_default();
     }
 
+    fn parse_document_draft(&self) -> Result<GraphDocument, String> {
+        let value = module_engine_project::parse_authored_json(&self.json_draft)?;
+        serde_json::from_value(value).map_err(|error| error.to_string())
+    }
+
     fn apply_json(&mut self) -> bool {
         self.refresh_json_draft();
         if let Err(error) = self.require_resolved_module_tools("applying JSON") {
@@ -1375,7 +1403,7 @@ impl Editor {
             self.status = "Apply or discard the Gameplay Systems draft before applying JSON".into();
             return false;
         }
-        match serde_json::from_str::<GraphDocument>(&self.json_draft) {
+        match self.parse_document_draft() {
             Ok(document) => {
                 if let Err(error) = self.validate_file_bindings(&document) {
                     self.status = error;
@@ -2335,6 +2363,65 @@ impl Editor {
             }
         }
     }
+    fn graph_policy(&self, candidate: &GraphDocument) -> Result<(), String> {
+        if self.playing || self.game_workbench.is_play_session() {
+            return Err("Stop Play before applying the graph draft".into());
+        }
+        if self.json_dirty || self.scene_gesture.is_some() || self.workflow.blocks_document_edits()
+        {
+            return Err("Finish the current project edit before applying the graph draft".into());
+        }
+        self.validate_candidate(candidate, self.can_author_engine())?;
+        if let Some(distribution) = &self.distribution
+            && candidate
+                .game
+                .as_ref()
+                .is_some_and(|game| !crate::game_host::script_ids(game, &self.registry).is_empty())
+        {
+            distribution.check_custom_consent()?;
+        }
+        Ok(())
+    }
+
+    fn start_graph_apply(&mut self, candidate: GraphDocument, root: &Path) -> Result<(), String> {
+        self.graph_policy(&candidate)?;
+        let kind = crate::game_host::selected_world_kind(&candidate, &self.registry)?;
+        self.game_workbench.begin_graph_apply(
+            &self.document,
+            self.document_revision,
+            candidate,
+            root,
+            kind,
+        )
+    }
+
+    fn poll_graph_apply(&mut self) -> Result<(), String> {
+        let Some(ready) = self
+            .game_workbench
+            .poll_graph_apply(&self.document, self.document_revision)?
+        else {
+            return Ok(());
+        };
+        let policy = self.graph_policy(&ready.document);
+        if policy.is_ok() {
+            self.flush_history();
+        }
+        if self
+            .game_workbench
+            .finish_graph_apply(&mut self.document, ready, policy)?
+        {
+            self.changed(false);
+            self.flush_history();
+        }
+        self.status = "Gameplay graph applied".into();
+        Ok(())
+    }
+
+    fn reject_graph_apply(&mut self, error: String) {
+        self.status = format!("Graph not applied. Previous graph preserved. {error}");
+        self.game_workbench.error = Some(self.status.clone());
+    }
+
     pub(super) fn game_systems_panel(&mut self, ui: &mut egui::Ui) {
         let (root, _) = self.configure_game_roots();
         if self
@@ -2342,6 +2429,10 @@ impl Editor {
             .systems_ui(ui, &mut self.document, &root, &self.registry)
         {
             self.changed(false);
+        } else if let Some(candidate) = self.game_workbench.take_graph_request()
+            && let Err(error) = self.start_graph_apply(*candidate, &root)
+        {
+            self.reject_graph_apply(error);
         }
     }
     pub(super) fn stop_game(&mut self) {
@@ -2871,7 +2962,7 @@ impl Editor {
                             .desired_rows(4),
                     );
                     if ui.button("Apply with this state").clicked() {
-                        match serde_json::from_str(&self.state_migration) {
+                        match module_engine_project::parse_authored_json(&self.state_migration) {
                             Ok(state) => match self
                                 .scripts
                                 .apply_rejected_with_migration(&self.current_source, state)
@@ -2882,7 +2973,7 @@ impl Editor {
                                 }
                                 Err(e) => self.status = e,
                             },
-                            Err(e) => self.status = e.to_string(),
+                            Err(e) => self.status = e,
                         }
                     }
                 });
@@ -4043,6 +4134,11 @@ mod tests {
         let decisions = fixture.path().join("personal-decisions");
         crate::distribution::copy_native_fixture(&package);
         project::create_custom_sdk(&source, &package).unwrap();
+        for path in crate::distribution::TEAM_SUPPORT {
+            let to = package.join(path);
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::copy(source.join(path), to).unwrap();
+        }
         let tools = package.join("toolchain-manifest.json");
         fs::copy(source.join("toolchain-manifest.json"), &tools).unwrap();
         fs::write(
@@ -5913,6 +6009,81 @@ mod tests {
         assert!(editor.runtime_error.is_none(), "{:?}", editor.runtime_error);
     }
     #[test]
+    fn deferred_graph_apply_rechecks_the_editor_and_commits_one_undo() {
+        module_engine_script::requires_offline_sdk!();
+        crate::requires_editor_vulkan!();
+        fn wait(editor: &mut Editor) -> Result<(), String> {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while editor.game_workbench.has_pending_preparation() {
+                editor.poll_graph_apply()?;
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "graph preparation stalled"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Ok(())
+        }
+        let root = crate::project::source_root();
+        let mut editor = Editor::new(native_test_document(), root.join("unused-graph-apply.json"));
+        editor.playing = false;
+        editor.authoring_intent = true;
+        let (assets, compile, kind) = editor.game_context().unwrap();
+        editor
+            .game_workbench
+            .ensure_preview(&editor.document, &assets, compile.as_deref(), kind)
+            .unwrap();
+        editor
+            .game_workbench
+            .preview_host
+            .as_mut()
+            .unwrap()
+            .camera
+            .yaw = 0.245;
+        editor.game_workbench.set_deferred_preparation(true);
+        let before = editor.document.clone();
+        let cursor = editor.history.cursor();
+        let mut candidate = before.clone();
+        let graph = &mut candidate.game.as_mut().unwrap().execution;
+        graph.stages[0].name.push_str(" approved");
+        editor
+            .game_workbench
+            .stage_execution_draft_for_test(&before, graph.clone());
+        editor
+            .start_graph_apply(candidate.clone(), &assets)
+            .unwrap();
+        assert_eq!(editor.document, before);
+        assert_eq!(editor.history.cursor(), cursor);
+        editor.json_dirty = true;
+        assert!(wait(&mut editor).unwrap_err().contains("project edit"));
+        assert_eq!(editor.document, before);
+        assert_eq!(editor.history.cursor(), cursor);
+        assert!(editor.game_workbench.has_graph_draft());
+        assert_eq!(
+            editor
+                .game_workbench
+                .preview_host
+                .as_ref()
+                .unwrap()
+                .camera
+                .yaw,
+            0.245
+        );
+        editor.json_dirty = false;
+        editor
+            .start_graph_apply(candidate.clone(), &assets)
+            .unwrap();
+        wait(&mut editor).unwrap();
+        assert_eq!(editor.document, candidate);
+        assert!(!editor.game_workbench.has_graph_draft());
+        assert_eq!(editor.history.cursor(), cursor + 1);
+        editor.undo();
+        assert_eq!(editor.document, before);
+        editor.redo();
+        assert_eq!(editor.document, candidate);
+    }
+
+    #[test]
     fn graph_node_drag_preserves_game_and_scene_hosts() {
         module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
@@ -6593,6 +6764,80 @@ mod tests {
         editor.json_dirty = true;
         assert!(editor.apply_json(), "{}", editor.status);
         assert_eq!(editor.document, incomplete);
+    }
+
+    #[test]
+    fn rejected_history_target_keeps_cursor_document_and_reason_in_both_directions() {
+        let (_sources, mut editor) = isolated_editor(demo_document(WorldKind::Objects));
+        let current = editor.document.clone();
+        let mut stale = current.clone();
+        let mut unavailable = module_engine_core::GameProject::empty();
+        unavailable.scenes.clear();
+        stale.game = Some(unavailable);
+        // Model an entry that does not meet the current composition's rules.
+        let reason = editor
+            .validate_candidate(&stale, editor.can_author_engine())
+            .unwrap_err();
+        editor.validate_asset_restore(&stale).unwrap();
+        for forward in [false, true] {
+            editor.history = if forward {
+                let mut history = SnapshotHistory::new(current.clone(), 3);
+                history.record("Unavailable", &stale);
+                history.undo().unwrap();
+                history
+            } else {
+                let mut history = SnapshotHistory::new(stale.clone(), 3);
+                history.record("Current", &current);
+                history
+            };
+            editor.history_dirty = false;
+            let cursor = editor.history.cursor();
+            let id = editor.history.current_id();
+            let revision = editor.document_revision;
+            if forward {
+                editor.redo();
+            } else {
+                editor.undo();
+            }
+            assert_eq!(editor.status, reason);
+            assert_eq!(editor.history.cursor(), cursor);
+            assert_eq!(editor.history.current_id(), id);
+            assert_eq!(editor.history.current(), &current);
+            assert_eq!(editor.document, current);
+            assert_eq!(editor.document_revision, revision);
+        }
+    }
+
+    #[test]
+    fn ambiguous_draft_file_cannot_apply_or_stage_a_save() {
+        let (_sources, mut editor) = isolated_editor(demo_document(WorldKind::Objects));
+        let before = editor.document.clone();
+        let mut allowed = before.clone();
+        allowed.asset_manifest =
+            serde_json::to_value(module_engine_project::AssetManifest::default()).unwrap();
+        let draft = serde_json::to_string(&allowed).unwrap().replacen(
+            r#""assets":{}"#,
+            r#""assets":null,"\u0061ssets":{}"#,
+            1,
+        );
+        assert!(draft.contains(r#""assets":null"#));
+        // The previous permissive decoder silently chose the second map.
+        let collapsed: GraphDocument = serde_json::from_str(&draft).unwrap();
+        assert_eq!(collapsed, allowed);
+        editor.validate_file_bindings(&collapsed).unwrap();
+        editor.json_draft = draft.clone();
+        editor.json_dirty = true;
+        let status = editor.file_operation_candidate().unwrap_err();
+        assert!(status.contains("Duplicate JSON key 'assets'"), "{status}");
+        assert!(!editor.apply_json());
+        assert!(
+            editor.status.contains("Duplicate JSON key 'assets'"),
+            "{}",
+            editor.status
+        );
+        assert!(editor.json_dirty);
+        assert_eq!(editor.json_draft, draft);
+        assert_eq!(editor.document, before);
     }
 
     #[test]

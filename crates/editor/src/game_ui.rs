@@ -1,6 +1,8 @@
 //! Authored scenes and staged execution graphs. Play never writes authored data.
 #[path = "game_timing_overlay.rs"]
 mod game_timing_overlay;
+#[path = "graph_apply.rs"]
+mod graph_apply;
 #[path = "hierarchy_ui.rs"]
 mod hierarchy_ui;
 #[path = "inspector_drafts.rs"]
@@ -77,6 +79,14 @@ use std::{
     sync::{Arc, mpsc},
     time::Duration,
 };
+/// The document owner decides whether an Inspector edit is accepted. Keeping
+/// these acknowledgements next to the candidate makes rejection a simple drop.
+#[derive(Default)]
+pub(crate) struct InspectorChanges {
+    fields: Vec<(String, Option<Value>)>,
+    raw: bool,
+}
+
 struct InspectorSource {
     activity: CompositionActivity,
     manifest: module_engine_project::AssetManifest,
@@ -329,7 +339,7 @@ pub struct GameWorkbench {
     // document: sync_document intentionally does not replace GameSession.
     game_document: Option<GraphDocument>,
     pub preview_host: Option<GameHost>,
-    preview_document: Option<GraphDocument>,
+    preview_document: Option<Arc<GraphDocument>>,
     pub scene: String,
     pub selected: Option<u64>,
     pub input: GameInput,
@@ -354,6 +364,8 @@ pub struct GameWorkbench {
     systems: CanvasState,
     positions: BTreeMap<String, [f32; 2]>,
     positions_root: Option<PathBuf>,
+    graph_request: Option<Box<GraphDocument>>,
+    graph_apply: Option<Box<graph_apply::Pending>>,
     graph_draft: Option<ExecutionGraph>,
     graph_base: Option<ExecutionGraph>,
     graph_text: String,
@@ -457,6 +469,8 @@ impl GameWorkbench {
             },
             positions: BTreeMap::new(),
             positions_root: None,
+            graph_request: None,
+            graph_apply: None,
             graph_draft: None,
             graph_base: None,
             graph_text: String::new(),
@@ -592,6 +606,9 @@ impl GameWorkbench {
         DocumentCandidate::Shared(candidate)
     }
     pub fn set_deferred_preparation(&mut self, enabled: bool) {
+        if !enabled {
+            self.cancel_graph_apply();
+        }
         self.deferred_preparation = enabled;
     }
     /// Native Editor execution is asynchronous; headless/CLI callers opt in
@@ -890,6 +907,9 @@ impl GameWorkbench {
         .into_iter()
         .filter_map(|activity| activity.as_ref().map(BuildProgress::snapshot))
         .collect::<Vec<_>>();
+        if let Some(graph) = &self.graph_apply {
+            activities.push(graph.job.progress.snapshot());
+        }
         for host in [&self.host, &self.preview_host].into_iter().flatten() {
             if let Some(activity) = host.preparation_activity() {
                 activities.push(activity);
@@ -901,7 +921,8 @@ impl GameWorkbench {
         activities
     }
     pub fn has_pending_preparation(&self) -> bool {
-        self.game_preparation.is_some()
+        self.graph_apply.is_some()
+            || self.game_preparation.is_some()
             || self.preview_preparation.is_some()
             || self
                 .worker_requests
@@ -1103,7 +1124,7 @@ impl GameWorkbench {
                     Self::frame_game_start(&mut host);
                 }
                 let old = if preview {
-                    self.preview_document = Some(document.clone());
+                    self.preview_document = Some(host.shared_document());
                     self.accepted_preview_context = Some(job.context.clone());
                     self.rejected_preview = None;
                     self.rejected_preview_dependencies = None;
@@ -1172,12 +1193,9 @@ impl GameWorkbench {
         {
             return Err(error.clone());
         }
-        let slot = if preview {
-            &mut self.preview_preparation
-        } else {
-            &mut self.game_preparation
-        };
-        if slot.is_some() {
+        if (preview && self.preview_preparation.is_some())
+            || (!preview && self.game_preparation.is_some())
+        {
             return Ok(());
         }
         if let Some(host) = if preview {
@@ -1187,19 +1205,41 @@ impl GameWorkbench {
         } {
             host.cancel_preparation();
         }
-        let root = context.root.clone();
-        let compile = context.compile_root.clone();
-        let backend = context.backend_root.clone();
-        let candidate = document.clone();
-        let worker_document = candidate.clone();
         let progress = BuildProgress::new(if preview {
             "Preparing Scene"
         } else {
             "Preparing Game"
         });
+        let job = self.prepare_host_job(document.clone(), context, progress.clone());
+        if preview {
+            self.preview_preparation = Some(job);
+            self.preview_activity = Some(progress);
+            self.rejected_preview = None;
+            self.rejected_preview_dependencies = None;
+        } else {
+            self.game_preparation = Some(job);
+            self.game_activity = Some(progress);
+            self.rejected_game = None;
+            self.rejected_game_dependencies = None;
+            self.suspend_game_execution();
+        }
+        Ok(())
+    }
+
+    fn prepare_host_job(
+        &self,
+        candidate: GraphDocument,
+        context: PreparationContext,
+        progress: BuildProgress,
+    ) -> HostPreparation {
+        let kind = context.kind;
+        let root = context.root.clone();
+        let compile = context.compile_root.clone();
+        let backend = context.backend_root.clone();
+        let worker_document = candidate.clone();
         let worker_progress = progress.clone();
         let programs = self.programs.clone();
-        let dependencies = game_host::ShaderDependencyWatch::new(document, &context.backend_root);
+        let dependencies = game_host::ShaderDependencyWatch::new(&candidate, &context.backend_root);
         let presentation_target = self.gpu_bridge.as_ref().map(|bridge| bridge.target());
         let (receiver, job) = module_engine_script::spawn_job(move |cancelled| {
             crate::game_host::new_at_with_controls(
@@ -1221,25 +1261,14 @@ impl GameWorkbench {
                 Ok(host)
             })
         });
-        *slot = Some(HostPreparation {
+        HostPreparation {
             document: candidate,
             context,
             receiver,
-            progress: progress.clone(),
+            progress,
             dependencies,
             _job: Some(job),
-        });
-        if preview {
-            self.preview_activity = Some(progress);
-            self.rejected_preview = None;
-            self.rejected_preview_dependencies = None;
-        } else {
-            self.game_activity = Some(progress);
-            self.rejected_game = None;
-            self.rejected_game_dependencies = None;
-            self.suspend_game_execution();
         }
-        Ok(())
     }
     fn ensure_deferred(
         &mut self,
@@ -1305,9 +1334,9 @@ impl GameWorkbench {
             return Ok(());
         }
         let baseline = if preview {
-            &self.preview_document
+            self.preview_document.as_deref()
         } else {
-            &self.game_document
+            self.game_document.as_ref()
         };
         let host = if preview {
             &mut self.preview_host
@@ -1335,11 +1364,11 @@ impl GameWorkbench {
                     preview,
                 );
             }
-            if baseline.as_ref() == Some(candidate.as_ref()) && host.session.world_kind() == kind {
+            if baseline == Some(candidate.as_ref()) && host.session.world_kind() == kind {
                 return Ok(());
             }
             if !preview && self.play_session {
-                if baseline.as_ref().is_some_and(|previous| {
+                if baseline.is_some_and(|previous| {
                     host.session.world_kind() != kind
                         || !game_host::engine_structure_eq(
                             &self.modules,
@@ -1398,7 +1427,7 @@ impl GameWorkbench {
                     }
                 }
                 if preview {
-                    self.preview_document = Some(candidate.into_owned());
+                    self.preview_document = Some(host.shared_document());
                 } else {
                     self.game_document = Some(candidate.into_owned());
                 }
@@ -1451,6 +1480,7 @@ impl GameWorkbench {
         if self.compile_root.as_deref() != compile_root
             || self.backend_root.as_deref() != Some(backend_root)
         {
+            self.cancel_graph_apply();
             for slot in [&mut self.game_preparation, &mut self.preview_preparation] {
                 if let Some(job) = slot.take() {
                     job.progress
@@ -1477,13 +1507,22 @@ impl GameWorkbench {
     }
     /// Pending execution edits stay local until explicitly applied.
     pub fn has_graph_draft(&self) -> bool {
-        self.graph_text_dirty
+        self.graph_request.is_some()
+            || self.graph_apply.is_some()
+            || self.graph_text_dirty
             || self
                 .graph_draft
                 .as_ref()
                 .zip(self.graph_base.as_ref())
                 .is_some_and(|(draft, base)| draft != base)
     }
+    #[cfg(test)]
+    pub(crate) fn inspector_inputs_for_test(
+        &mut self,
+    ) -> (&mut BTreeMap<String, Value>, &mut String) {
+        (&mut self.component_drafts, &mut self.advanced)
+    }
+
     #[cfg(feature = "verification")]
     pub fn inspector_raw_text(&self) -> &str {
         &self.advanced
@@ -1506,6 +1545,7 @@ impl GameWorkbench {
         });
     }
     pub fn discard_graph_draft(&mut self) {
+        self.cancel_graph_apply();
         self.graph_draft = None;
         self.graph_base = None;
         self.graph_text_dirty = false;
@@ -1527,6 +1567,7 @@ impl GameWorkbench {
         }
     }
     pub fn stop(&mut self) {
+        self.cancel_graph_apply();
         self.clear_worker();
         if let Some(job) = self.game_preparation.take() {
             job.progress.succeed("Preparation cancelled after Stop");
@@ -1929,6 +1970,7 @@ impl GameWorkbench {
         }
     }
     pub fn invalidate_preview_assets(&mut self) {
+        self.cancel_graph_apply();
         self.preview_document = None;
         if let Some(host) = &mut self.preview_host {
             host.invalidate_content();
@@ -1938,6 +1980,15 @@ impl GameWorkbench {
         self.displayed_camera = None;
         self.displayed_settings.clear();
         self.game_frame = GameFrameCache::default();
+    }
+    // A legacy constructor can replace the requested world provider. Retain
+    // the exact authoring input for change detection if they differ.
+    fn initial_preview_document(host: &GameHost, source: GraphDocument) -> Arc<GraphDocument> {
+        if host.accepted_document() == &source {
+            host.shared_document()
+        } else {
+            Arc::new(source)
+        }
     }
     pub fn ensure_preview(
         &mut self,
@@ -1953,17 +2004,18 @@ impl GameWorkbench {
             }
             return result;
         }
-        let mut candidate = document.clone();
-        let game = candidate.game.as_mut().ok_or("No authored game project")?;
+        let game = document.game.as_ref().ok_or("No authored game project")?;
         self.normalize_selection(game);
-        game.entry_scene = self.scene.clone();
-        if self.preview_document.as_ref() == Some(&candidate) && self.preview_host.is_some() {
+        let candidate = self.preview_candidate(document);
+        if self.preview_document.as_deref() == Some(candidate.as_ref())
+            && self.preview_host.is_some()
+        {
             return Ok(());
         }
         if let Some(host) = &mut self.preview_host {
             match host.refresh_author_preview(&candidate) {
                 Ok(()) => {
-                    self.preview_document = Some(candidate);
+                    self.preview_document = Some(host.shared_document());
                     return Ok(());
                 }
                 Err(error) if host.session.world_kind() == kind && !error.contains("rebuild") => {
@@ -1977,6 +2029,7 @@ impl GameWorkbench {
             .clone()
             .map(Ok)
             .unwrap_or_else(|| game_host::backend_root_for(root, compile_root))?;
+        let candidate = candidate.into_owned();
         let mut host = crate::game_host::new_at_with_store(
             candidate.clone(),
             root,
@@ -1986,8 +2039,8 @@ impl GameWorkbench {
             self.programs.clone(),
         )?;
         host.set_services_enabled(false);
+        self.preview_document = Some(Self::initial_preview_document(&host, candidate));
         self.preview_host = Some(host);
-        self.preview_document = Some(candidate);
         Ok(())
     }
     pub fn accept_author_candidate(&mut self, document: &GraphDocument) -> Result<(), String> {
@@ -1998,13 +2051,43 @@ impl GameWorkbench {
     }
     /// Cancellation restores only the author's preview while its Play copy stays independent.
     pub fn restore_author_candidate(&mut self, document: &GraphDocument) -> Result<(), String> {
-        let mut candidate = document.clone();
-        let game = candidate.game.as_mut().ok_or("No authored game project")?;
+        let game = document.game.as_ref().ok_or("No authored game project")?;
         self.normalize_selection(game);
-        game.entry_scene = self.scene.clone();
+        if self.preview_host.is_none() {
+            return Ok(());
+        }
+        let candidate = self.preview_candidate(document);
         if let Some(host) = &mut self.preview_host {
             host.refresh_author_preview(&candidate)?;
-            self.preview_document = Some(candidate);
+            self.preview_document = Some(host.shared_document());
+        }
+        Ok(())
+    }
+
+    /// The document has already rolled back. Do not keep the cancelled pose
+    /// available for picking when its replacement cannot be prepared.
+    pub fn refresh_cancelled_preview(&mut self, document: &GraphDocument) -> Result<(), String> {
+        if let Err(error) = self.restore_author_candidate(document) {
+            if let Some(job) = self.preview_preparation.take() {
+                job.progress
+                    .succeed("Scene preparation superseded by gesture cancellation");
+                job.retire();
+            }
+            if let Some(mut host) = self.preview_host.take() {
+                host.services.stop();
+                host.cancel_preparation();
+                if self.deferred_preparation {
+                    retire_in_background(host);
+                }
+            }
+            self.preview_document = None;
+            self.accepted_preview_context = None;
+            self.rejected_preview = None;
+            self.rejected_preview_dependencies = None;
+            let message =
+                format!("Scene gesture cancelled. Preview could not be restored: {error}");
+            self.error = Some(message.clone());
+            return Err(message);
         }
         Ok(())
     }
@@ -2372,19 +2455,31 @@ impl GameWorkbench {
     }
     #[cfg(any(test, feature = "verification"))]
     pub fn inspector_ui(&mut self, ui: &mut egui::Ui, document: &mut GraphDocument) -> bool {
-        if let Some(game) = self.edit_inspector(ui, document, None) {
+        if let Some((game, changes)) = self.edit_inspector(ui, document, None) {
+            let changed = document.game.as_ref() != Some(&game);
             document.game = Some(game);
-            return true;
+            self.accept_inspector_changes(changes);
+            return changed;
         }
         false
     }
 
-    pub fn edit_inspector(
+    pub(crate) fn accept_inspector_changes(&mut self, changes: InspectorChanges) {
+        for (name, value) in changes.fields {
+            self.inspector_drafts
+                .accept(&name, value, &mut self.component_drafts);
+        }
+        if changes.raw {
+            self.inspector_drafts.accept_raw(&self.advanced);
+        }
+    }
+
+    pub(crate) fn edit_inspector(
         &mut self,
         ui: &mut egui::Ui,
         document: &GraphDocument,
         revision: Option<u64>,
-    ) -> Option<GameProject> {
+    ) -> Option<(GameProject, InspectorChanges)> {
         let Some(game) = document.game.as_ref() else {
             ui.label("No authored scene");
             return None;
@@ -2464,9 +2559,11 @@ impl GameWorkbench {
                 return false;
             }
         };
-        if let Some(game) = self.draw_inspector(ui, game, composition, &source) {
+        if let Some((game, changes)) = self.draw_inspector(ui, game, composition, &source) {
+            let changed = document.game.as_ref() != Some(&game);
             document.game = Some(game);
-            return true;
+            self.accept_inspector_changes(changes);
+            return changed;
         }
         false
     }
@@ -2477,8 +2574,11 @@ impl GameWorkbench {
         original: &GameProject,
         composition: &CompositionContext,
         source: &InspectorSource,
-    ) -> Option<GameProject> {
-        let mut game = original.clone();
+    ) -> Option<(GameProject, InspectorChanges)> {
+        // Edit only the selected object. A repaint must not duplicate unrelated
+        // scenes or prefabs, or compare the whole project to discover a no-op.
+        let mut game = std::borrow::Cow::Borrowed(original);
+        let mut changes = InspectorChanges::default();
         let InspectorSource {
             activity,
             manifest,
@@ -2517,12 +2617,17 @@ impl GameWorkbench {
             ui.label("Play · editing is available after Stop");
         }
         egui::ScrollArea::vertical().show(ui,|ui|{
-            if let Some(id)=self.selected && let Some(entity)=resolved.iter().find(|entity|entity.object.id==id).cloned(){
-                let templates=game.prefabs.clone();
-                let attached=entity.components.keys().cloned().collect::<BTreeSet<_>>();
-                let parents=game.scenes[&self.scene].objects.iter().filter(|object|object.object.id!=id).map(|object|object.object.id).collect::<Vec<_>>();
-                let object=game.scenes.get_mut(&self.scene).unwrap().objects.iter_mut().find(|object|object.object.id==id).unwrap();
-                let prefab=object.prefab.as_ref().and_then(|name|templates.get(name));
+            if let Some(id) = self.selected
+                && let Some(entity) = resolved.iter().find(|entity| entity.object.id == id)
+                && let Some(scene) = original.scenes.get(&self.scene)
+                && let Some(index) = scene.objects.iter().position(|object| object.object.id == id)
+            {
+                let templates = &original.prefabs;
+                let attached = entity.components.keys().cloned().collect::<BTreeSet<_>>();
+                let parents = scene.objects.iter().filter(|object| object.object.id != id).map(|object| object.object.id);
+                let mut edited = scene.objects[index].clone();
+                let object = &mut edited;
+                let prefab = object.prefab.as_ref().and_then(|name| templates.get(name));
                 let draft_base=entity.components.clone();
                 self.inspector_drafts.activate((self.scene.clone(),id),draft_base,draft_schemas.clone(),raw.clone().unwrap_or_default(),&mut self.component_drafts,&mut self.advanced);
                 ui.add_enabled_ui(!self.play_session,|ui|{
@@ -2549,7 +2654,7 @@ impl GameWorkbench {
                     egui::ComboBox::from_id_salt("object-prefab").selected_text(object.prefab.as_deref().unwrap_or("No template")).show_ui(ui,|ui|{
                         ui.selectable_value(&mut object.prefab,None,"No template");for name in templates.keys(){ui.selectable_value(&mut object.prefab,Some(name.clone()),name);}
                     });
-                    if object.prefab!=before{link_template(object,&entity,&templates);}
+                    if object.prefab!=before{link_template(object,entity,templates);}
                     let visible=self.component_drafts.keys().filter(|name|active.contains(*name)&&schemas.schema(name).is_some()).cloned().collect::<Vec<_>>();
                     for name in visible{let schema=schemas.schema(&name).unwrap();ui.add_space(16.);ui.push_id(&name,|ui|{egui::CollapsingHeader::new(egui::RichText::new(&schema.label).size(16.).strong()).default_open(true).show(ui,|ui|{
                         ui.small(format!("{} · contract {}",schema.owner_module,schema.version));
@@ -2563,12 +2668,19 @@ impl GameWorkbench {
                             {
                                 apply_component_with_defaults(object,prefab,&name,value,Some(&schema.defaults));
                                 let accepted=schemas.resolve_component(&name,&component_value(object,prefab,&name));
-                                self.inspector_drafts.accept(&name,Some(accepted),&mut self.component_drafts);
+                                changes.fields.push((name.clone(), Some(accepted)));
                             }
                             if ui.button("Discard fields").clicked(){let current=entity.components.get(&name).cloned();self.inspector_drafts.accept(&name,current,&mut self.component_drafts);}
                             if prefab.is_some_and(|prefab|prefab.components.contains_key(&name)){
-                                if ui.button("Inherit defaults").clicked(){reset_component(object,prefab,&name);let accepted=schemas.resolve_component(&name,&component_value(object,prefab,&name));self.inspector_drafts.accept(&name,Some(accepted),&mut self.component_drafts);}
-                            }else if ui.button("Remove component").clicked(){reset_component(object,prefab,&name);self.inspector_drafts.accept(&name,None,&mut self.component_drafts);}
+                                if ui.button("Inherit defaults").clicked() {
+                                    reset_component(object,prefab,&name);
+                                    let accepted=schemas.resolve_component(&name,&component_value(object,prefab,&name));
+                                    changes.fields.push((name.clone(), Some(accepted)));
+                                }
+                            } else if ui.button("Remove component").clicked() {
+                                reset_component(object,prefab,&name);
+                                changes.fields.push((name.clone(), None));
+                            }
                         });
                         ui.small(if self.inspector_drafts.changed(&name,&self.component_drafts){"Local draft · not yet applied"}else{"Fields match authored values"});
                     });});}
@@ -2579,30 +2691,54 @@ impl GameWorkbench {
                     ui.collapsing("Advanced: components / overrides / references",|ui|{
                         if self.inspector_drafts.raw_conflict(){ui.colored_label(Color32::LIGHT_RED,"Authored data changed; discard the raw draft before applying another version.");}
                         ui.add(egui::TextEdit::multiline(&mut self.advanced).code_editor().desired_rows(12).desired_width(f32::INFINITY));
-                        if ui.add_enabled(!self.inspector_drafts.raw_conflict(),egui::Button::new("Apply raw JSON")).clicked(){match apply_raw_object(object,&self.advanced){Ok(())=>{self.inspector_drafts.accept_raw(&self.advanced);},Err(error)=>self.error=Some(error)}}
+                        if ui.add_enabled(!self.inspector_drafts.raw_conflict(),egui::Button::new("Apply raw JSON")).clicked() {
+                            match apply_raw_object(object,&self.advanced) {
+                                Ok(()) => changes.raw = true,
+                                Err(error) => self.error = Some(error),
+                            }
+                        }
                     });
                 });
                 if active.contains("mesh")||active.contains("material"){self.asset_ui(ui,manifest,object,prefab,!self.play_session);}
                 if active.contains("mesh"){self.animation_ui(ui,manifest,object,prefab,&composition.animation);}
                 ui.add_enabled_ui(!self.play_session,|ui|{ui.horizontal_wrapped(|ui|{ui.label("New linked template");ui.text_edit_singleline(&mut self.template_name);});});
-                if ui.add_enabled(!self.play_session,egui::Button::new("Create template from selected")).clicked(){match create_template(&mut game,&self.scene,&entity,&self.template_name){Ok(_)=>self.template_name.clear(),Err(error)=>self.error=Some(error)}}
-                let template_name=game.scenes[&self.scene].objects.iter().find(|object|object.object.id==id).and_then(|object|object.prefab.clone());
-                if let Some(name)=template_name&&let Some(template)=game.prefabs.get_mut(&name){
-                    self.linked_template_ui(ui, &name, template, schemas, &fields);
+                if edited != scene.objects[index] {
+                    game.to_mut().scenes.get_mut(&self.scene).unwrap().objects[index] = edited;
+                }
+                if ui.add_enabled(!self.play_session, egui::Button::new("Create template from selected")).clicked() {
+                    match create_template(game.to_mut(), &self.scene, entity, &self.template_name) {
+                        Ok(_) => self.template_name.clear(),
+                        Err(error) => self.error = Some(error),
+                    }
+                }
+                if let Some(name) = game.scenes[&self.scene].objects[index].prefab.as_ref()
+                    && let Some(template) = game.prefabs.get(name)
+                    && let Some(replacement) = self.linked_template_ui(ui, name, template, schemas, &fields)
+                {
+                    let key = name.clone();
+                    game.to_mut().prefabs.insert(key, replacement);
                 }
             }
         });
-        (game != *original).then_some(game)
+        // A formatting-only Apply or a reset to the inherited value can be
+        // accepted without creating a new authored revision.
+        let applied = changes.raw || !changes.fields.is_empty();
+        match game {
+            std::borrow::Cow::Borrowed(_) if !applied => None,
+            std::borrow::Cow::Owned(ref value) if !applied && value == original => None,
+            candidate => Some((candidate.into_owned(), changes)),
+        }
     }
 
     fn linked_template_ui(
         &mut self,
         ui: &mut egui::Ui,
         name: &str,
-        template: &mut Prefab,
+        template: &Prefab,
         schemas: &ComponentRegistry,
         fields: &ComponentEditorContext<'_>,
-    ) {
+    ) -> Option<Prefab> {
+        let mut replacement = None;
         ui.collapsing(format!("Linked template source: {name}"), |ui| {
             let mut draft = self
                 .template_drafts
@@ -2632,7 +2768,7 @@ impl GameWorkbench {
                     }
                 }
                 if ui.add_enabled(draft.value != draft.base, egui::Button::new("Apply template defaults to instances")).clicked() {
-                    *template = draft.value.clone();
+                    replacement = Some(draft.value.clone());
                 }
             });
             // The editor still has to validate and publish this candidate. Keep
@@ -2641,6 +2777,7 @@ impl GameWorkbench {
                 self.template_drafts.insert(name.to_owned(), draft);
             }
         });
+        replacement
     }
     /// Shared controls for both the Rust editor and the Game window. Compiled
     /// instances and rejected state belong to Game, independently of preview Scripts.
@@ -2812,7 +2949,7 @@ impl GameWorkbench {
                             .desired_rows(4),
                     );
                     if ui.button("Apply with this state").clicked() {
-                        match serde_json::from_str(&self.migration) {
+                        match module_engine_project::parse_authored_json(&self.migration) {
                             Ok(state) => {
                                 let _ = self.apply_rejected_custom(
                                     &rejected_id,
@@ -2821,8 +2958,7 @@ impl GameWorkbench {
                                 );
                             }
                             Err(error) => {
-                                self.custom_errors
-                                    .insert(rejected_id.clone(), error.to_string());
+                                self.custom_errors.insert(rejected_id.clone(), error);
                             }
                         }
                     }
@@ -3206,6 +3342,7 @@ impl GameWorkbench {
         };
         if self.graph_base.as_ref() != Some(&game.execution) {
             self.graph_draft = None;
+            self.cancel_graph_apply();
             self.graph_text_dirty = false;
             self.params_id = None;
         }
@@ -3241,11 +3378,12 @@ impl GameWorkbench {
         let update_source = sole_update_source(game, modules, &document.custom_sources);
         let mut apply = false;
         let mut discard = false;
+        let mut params_changed = false;
         ui.horizontal_wrapped(|ui| {
             ui.strong("Executable systems / staged graph");
             apply = ui
                 .add_enabled(
-                    !self.play_session && !self.graph_text_dirty,
+                    !self.play_session && !self.graph_text_dirty && self.graph_apply.is_none(),
                     egui::Button::new("Apply graph draft"),
                 )
                 .clicked();
@@ -3348,11 +3486,11 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                 }
                 ui.horizontal(|ui| {
                     ui.label(&node.id);
-                    ui.text_edit_singleline(&mut self.params);
+                    params_changed |= ui.text_edit_singleline(&mut self.params).changed();
                     if ui.button("Update draft params").clicked() {
-                        match serde_json::from_str(&self.params) {
+                        match module_engine_project::parse_authored_json(&self.params) {
                             Ok(v) => node.params = v,
-                            Err(e) => self.error = Some(e.to_string()),
+                            Err(e) => self.error = Some(e),
                         }
                     }
                 });
@@ -3398,12 +3536,17 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                     self.graph_text_dirty = true;
                 }
                 if ui.button("Load JSON into draft").clicked() {
-                    match serde_json::from_str::<ExecutionGraph>(&self.graph_text) {
+                    match module_engine_project::parse_authored_json(&self.graph_text).and_then(
+                        |value| {
+                            serde_json::from_value::<ExecutionGraph>(value)
+                                .map_err(|error| error.to_string())
+                        },
+                    ) {
                         Ok(value) => {
                             draft = value;
                             self.graph_text_dirty = false;
                         }
-                        Err(e) => self.error = Some(e.to_string()),
+                        Err(e) => self.error = Some(e),
                     }
                 }
             });
@@ -3549,6 +3692,9 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
         if draft != before && !self.graph_text_dirty {
             self.graph_text = serde_json::to_string_pretty(&draft).unwrap_or_default();
         }
+        if params_changed || draft != before || self.graph_text_dirty {
+            self.cancel_graph_apply();
+        }
         self.graph_draft = Some(draft.clone());
         if discard {
             self.discard_graph_draft();
@@ -3580,19 +3726,10 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
             return false;
         }
         if self.deferred_preparation {
-            let changed = candidate.game != document.game;
-            document.game = candidate.game;
-            self.graph_draft = None;
-            self.graph_text_dirty = false;
-            self.error = None;
-            // The accepted document is the requested configuration. Its old
-            // executable hosts remain live until ensure's worker accepts it.
-            let compile = self.compile_root.clone();
-            if let Err(error) = self.ensure_deferred(document, root, compile.as_deref(), kind, true)
-            {
-                self.error = Some(error);
-            }
-            return changed;
+            // The document owner checks policy and starts the request in this
+            // frame. Neither a queued job nor a valid draft is an acceptance.
+            self.graph_request = Some(Box::new(candidate));
+            return false;
         }
         let compile = self.compile_root.clone();
         let backend = match self
@@ -3627,8 +3764,9 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                 let changed = candidate.game != document.game;
                 document.game = candidate.game;
                 host.set_services_enabled(false);
+                self.preview_document =
+                    Some(Self::initial_preview_document(&host, runtime_document));
                 self.preview_host = Some(host);
-                self.preview_document = Some(runtime_document);
                 self.host = None;
                 self.texture = None;
                 self.gpu_texture = Default::default();
@@ -4244,7 +4382,7 @@ fn apply_component_with_defaults(
     }
 }
 fn apply_raw_object(object: &mut AuthoredObject, text: &str) -> Result<(), String> {
-    let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let value: Value = module_engine_project::parse_authored_json(text)?;
     let components = serde_json::from_value(value["components"].clone())
         .map_err(|_| "components must be a map")?;
     let overrides = serde_json::from_value(value["overrides"].clone())
@@ -4622,6 +4760,31 @@ mod tests {
         workbench.host = Some(host);
         workbench.game_document = Some(document.clone());
         (document, workbench, root)
+    }
+
+    #[test]
+    fn preview_reuses_accepted_edits_and_keeps_legacy_input_distinct() {
+        let (mut document, mut workbench, _) = g1_game_pane_fixture();
+        let host = workbench.host.take().unwrap();
+        let source = GameWorkbench::initial_preview_document(&host, document.clone());
+        assert!(Arc::ptr_eq(&source, &host.shared_document()));
+        let mut alternate = document.clone();
+        alternate.root.nodes[0].label.push_str(" authoring input");
+        let separate = GameWorkbench::initial_preview_document(&host, alternate.clone());
+        assert_eq!(*separate, alternate);
+        assert_ne!(*separate, *source);
+
+        workbench.preview_host = Some(host);
+        document.root.nodes[0].position[0] += 5.;
+        workbench.restore_author_candidate(&document).unwrap();
+        let accepted = workbench.preview_host.as_ref().unwrap().shared_document();
+        assert!(Arc::ptr_eq(
+            workbench.preview_document.as_ref().unwrap(),
+            &accepted
+        ));
+        assert_eq!(*accepted, document);
+        assert_ne!(*source, document);
+        assert_eq!(workbench.game_document.as_ref(), Some(source.as_ref()));
     }
 
     #[test]
@@ -5802,6 +5965,65 @@ pub fn update(ctx: &mut ScriptContext) {
         });
         (send, progress)
     }
+    fn staged_graph_job(
+        workbench: &mut GameWorkbench,
+        source: &GraphDocument,
+        context: PreparationContext,
+    ) -> (mpsc::Sender<Result<GameHost, String>>, BuildProgress) {
+        let mut candidate = source.clone();
+        let draft = &mut candidate.game.as_mut().unwrap().execution;
+        draft.stages[0].name.push_str(" draft");
+        workbench.stage_execution_draft_for_test(source, draft.clone());
+        let (send, progress) = fake_host_job(workbench, &candidate, context);
+        let job = workbench.game_preparation.take().unwrap();
+        workbench.game_activity = None;
+        workbench.hold_graph_job(source, 9, job);
+        (send, progress)
+    }
+
+    #[test]
+    fn rejected_graph_host_keeps_the_draft_and_the_accepted_executors() {
+        let (mut workbench, document, _, context) = preparation_fixture();
+        workbench.preview_document = Some(Arc::new(document.clone()));
+        workbench.game_document = Some(document.clone());
+        let (send, progress) = staged_graph_job(&mut workbench, &document, context);
+        let draft = workbench.graph_draft.clone();
+        let text = workbench.graph_text.clone();
+        assert!(workbench.has_pending_preparation());
+        assert!(workbench.poll_graph_apply(&document, 9).unwrap().is_none());
+        assert!(send.send(Err("executor refused the graph".into())).is_ok());
+        assert!(
+            matches!(workbench.poll_graph_apply(&document, 9), Err(error) if error.contains("executor refused"))
+        );
+        assert_eq!(
+            progress.snapshot().state,
+            crate::activity::ActivityState::Failed
+        );
+        assert_eq!(workbench.preview_document.as_deref(), Some(&document));
+        assert_eq!(workbench.game_document.as_ref(), Some(&document));
+        assert_eq!(workbench.graph_draft, draft);
+        assert_eq!(workbench.graph_text, text);
+        assert!(workbench.has_graph_draft());
+        assert!(!workbench.has_pending_preparation());
+    }
+
+    #[test]
+    fn discarded_or_superseded_graph_has_no_late_effect() {
+        let (mut workbench, source, _, context) = preparation_fixture();
+        let (send, _) = staged_graph_job(&mut workbench, &source, context.clone());
+        assert!(workbench.poll_graph_apply(&source, 10).is_err());
+        assert!(workbench.has_graph_draft());
+        let _ = send.send(Err("late error".into()));
+        assert!(workbench.poll_graph_apply(&source, 10).unwrap().is_none());
+        let (send, _) = staged_graph_job(&mut workbench, &source, context);
+        workbench.discard_graph_draft();
+        let _ = send.send(Err("discarded error".into()));
+        assert!(workbench.poll_graph_apply(&source, 9).unwrap().is_none());
+        assert!(!workbench.has_pending_preparation());
+        assert!(!workbench.has_graph_draft());
+        assert!(workbench.error.is_none());
+    }
+
     #[test]
     fn preparation_poll_uses_the_same_active_kind_as_the_authored_request() {
         for kind in [WorldKind::Objects, WorldKind::Ecs] {
@@ -6434,6 +6656,67 @@ pub fn update(ctx: &mut ScriptContext) {
         document
     }
 
+    #[cfg(feature = "history-probe")]
+    #[test]
+    fn inspector_warm_draw_with_unrelated_scene() {
+        let root = crate::project::source_root();
+        for other_objects in [0_u64, 2048, 8192] {
+            let mut document = crate::source_modules::tests::document();
+            let game = document.game.as_mut().unwrap();
+            let seed = &game.scenes["empty"].objects[0];
+            let objects = (0..other_objects)
+                .map(|i| {
+                    let mut next = seed.clone();
+                    next.object.id = 2 + i;
+                    next.components
+                        .insert("example.spin".into(), json!({"speed": 1.0}));
+                    next
+                })
+                .collect();
+            game.scenes.insert(
+                "unrelated".into(),
+                AuthoredScene {
+                    name: "Unrelated".into(),
+                    objects,
+                },
+            );
+            crate::host::validate_document_at(&document, &root).unwrap();
+            let original = document.clone();
+            let mut workbench = GameWorkbench::default();
+            workbench.set_engine_context(None, &root);
+            workbench.scene = "empty".into();
+            workbench.select(Some(1));
+            let context = egui::Context::default();
+            let mut draw = || {
+                let mut output = context.run_ui(egui::RawInput::default(), |ui| {
+                    assert!(workbench.edit_inspector(ui, &document, Some(1)).is_none());
+                });
+                output.textures_delta.clear();
+                assert!(!output.shapes.is_empty());
+                assert!(workbench.error.is_none(), "{:?}", workbench.error);
+                let cache = workbench.inspector_cache.as_ref().unwrap();
+                assert_eq!(cache.selected, Some(1));
+                assert_eq!(cache.scene, "empty");
+                Arc::clone(&cache.prepared)
+            };
+            let warm = draw();
+            let mut times = Vec::with_capacity(40);
+            for _ in 0..40 {
+                let started = std::time::Instant::now();
+                let current = draw();
+                times.push(started.elapsed().as_secs_f64() * 1000.);
+                assert!(Arc::ptr_eq(&warm, &current));
+            }
+            assert_eq!(document, original);
+            assert!(!workbench.has_inspector_drafts());
+            times.sort_by(f64::total_cmp);
+            println!(
+                "INSPECTOR_WARM_DRAW {}",
+                json!({"other_objects":other_objects,"sorted_ms":times,"median_ms":(times[19]+times[20])/2.,"p95_ms":times[37],"scope":"cached selection, one egui update, no native presentation"})
+            );
+        }
+    }
+
     #[test]
     fn inspector_cache_reuses_source_and_reconciles_changed_authoring() {
         let root = crate::project::source_root();
@@ -6490,6 +6773,107 @@ pub fn update(ctx: &mut ScriptContext) {
         workbench.select(None);
         let no_selection = draw(&mut workbench, &document, 3);
         assert!(no_selection.1.raw.is_none());
+    }
+
+    #[test]
+    fn inspector_applies_only_the_linked_template_and_retains_a_rejected_draft() {
+        let root = crate::project::source_root();
+        let mut document = crate::source_modules::tests::document();
+        let game = document.game.as_mut().unwrap();
+        let base = Prefab {
+            color: [180, 150, 90, 255],
+            components: BTreeMap::new(),
+        };
+        let mut changed = base.clone();
+        changed.color = [80, 90, 100, 255];
+        game.prefabs.insert("linked".into(), base.clone());
+        game.prefabs.insert("untouched".into(), base.clone());
+        let scene = game.scenes.get_mut("empty").unwrap();
+        scene.objects[0].prefab = Some("linked".into());
+        let mut unrelated = scene.clone();
+        unrelated.objects[0].object.id = 7;
+        unrelated.objects[0]
+            .components
+            .insert("other".into(), json!({"tag":null}));
+        game.scenes.insert("other".into(), unrelated);
+        let original = game.clone();
+        let mut workbench = GameWorkbench::default();
+        workbench.set_engine_context(None, &root);
+        workbench.scene = "empty".into();
+        workbench.select(Some(1));
+        workbench.template_drafts.insert(
+            "linked".into(),
+            TemplateDraft {
+                base,
+                value: changed.clone(),
+            },
+        );
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| style.animation_time = 0.);
+        let frame = |workbench: &mut GameWorkbench, events| {
+            let mut proposal = None;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(1200., 1600.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    if let Some((candidate, _)) = workbench.edit_inspector(ui, &document, Some(5)) {
+                        proposal = Some(candidate);
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            (output, proposal)
+        };
+        let click = |workbench: &mut GameWorkbench, label: &str| {
+            let (before, untouched) = frame(workbench, vec![]);
+            assert!(untouched.is_none());
+            let point = before
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => {
+                        Some(text.pos + text.galley.size() * 0.5)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {label}"));
+            let mut proposal = None;
+            for pressed in [true, false] {
+                let (_, candidate) = frame(
+                    workbench,
+                    vec![
+                        egui::Event::PointerMoved(point),
+                        egui::Event::PointerButton {
+                            pos: point,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                );
+                if candidate.is_some() {
+                    assert!(proposal.is_none());
+                    proposal = candidate;
+                }
+            }
+            proposal
+        };
+        assert!(click(&mut workbench, "Linked template source: linked").is_none());
+        let candidate = click(&mut workbench, "Apply template defaults to instances").unwrap();
+        let mut expected = original.clone();
+        expected.prefabs.insert("linked".into(), changed.clone());
+        assert_eq!(candidate, expected);
+        assert_eq!(document.game.as_ref().unwrap(), &original);
+        workbench.reconcile_template_drafts(document.game.as_ref());
+        assert_eq!(workbench.template_drafts["linked"].value, changed);
+        workbench.reconcile_template_drafts(Some(&candidate));
+        assert!(workbench.template_drafts.is_empty());
     }
 
     #[test]
@@ -6772,6 +7156,30 @@ pub fn update(ctx: &mut ScriptContext) {
                 );
             }
         }
+    }
+
+    #[test]
+    fn ambiguous_draft_raw_component_is_never_partially_applied() {
+        let mut object = AuthoredObject::new(WorldObject {
+            id: 1,
+            parent: None,
+            transform: Transform::default(),
+            color: [255; 4],
+        });
+        let before = object.clone();
+        let text =
+            r#"{"components":{"foreign":{"a":[{"k":1,"k":2}]}},"overrides":{},"references":{}}"#;
+        assert!(
+            apply_raw_object(&mut object, text)
+                .unwrap_err()
+                .contains("Duplicate JSON key 'k'")
+        );
+        assert_eq!(object, before);
+        apply_raw_object(&mut object, r#"{"components":{"foreign":{"a":[{"k":1},{"k":null}]}},"overrides":{},"references":{}}"#).unwrap();
+        assert_eq!(
+            object.components["foreign"],
+            serde_json::json!({"a":[{"k":1},{"k":null}]})
+        );
     }
 
     #[test]

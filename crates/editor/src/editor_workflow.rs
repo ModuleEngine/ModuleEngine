@@ -312,6 +312,15 @@ impl Editor {
             }
         }
     }
+    /// The same accepted generation as the unsaved-work guard. A new
+    /// document has an in-memory baseline even before its first Save.
+    pub(super) fn saved_configuration(&self) -> Result<Option<&GraphDocument>, &str> {
+        let state = self.source_files.as_ref().map_err(String::as_str)?;
+        Ok(state
+            .source_size(&state.project)
+            .map(|_| &self.workflow.saved))
+    }
+
     pub(super) fn has_unsaved_work(&self) -> bool {
         self.assets.has_material_drafts() || self.has_non_material_unsaved_work()
     }
@@ -339,7 +348,8 @@ impl Editor {
             return Err("Apply or discard the Gameplay Systems draft before saving. It is not included in the saved project.".into());
         }
         if self.json_dirty {
-            let candidate = serde_json::from_str(&self.json_draft)
+            let candidate = self
+                .parse_document_draft()
                 .map_err(|error| format!("JSON not applied: {error}"))?;
             self.validate_file_bindings(&candidate)?;
             Ok(candidate)
@@ -947,8 +957,9 @@ impl Editor {
                     let Some(source) = pick_import(&root)? else {
                         return Ok(Outcome::Report("Import canceled".into()));
                     };
-                    import_resource_transaction(&root, &source, &folder, |path| {
-                        workspace.adopt_import(&before, &[path])
+                    accepted.require_project_path(&project_path)?;
+                    workspace.import_project_asset(&before, |stage| {
+                        import_resource_at(stage, &root, &source, &folder, Ok)
                     })?
                 }
                 _ => return Err("Unsupported asset transaction".into()),
@@ -1104,7 +1115,7 @@ impl Editor {
             } else {
                 self.history.undo();
             }
-            self.restore_document(document);
+            self.apply_restored_document(document);
             self.workflow.saved = self.document.clone();
             self.history_dirty = false;
             self.dirty = false;
@@ -1216,9 +1227,7 @@ impl Editor {
                         }
                         Ok(Outcome::Asset(operation)) => {
                             let operation = *operation;
-                            if let Err(error) = self
-                                .validate_candidate(&operation.document, self.can_author_engine())
-                                .and_then(|_| self.validate_asset_restore(&operation.document))
+                            if let Err(error) = self.validate_document_restore(&operation.document)
                             {
                                 let root = self.project_asset_root();
                                 let rollback = operation
@@ -1270,11 +1279,12 @@ impl Editor {
                                         })
                                         .cloned()
                                 });
+                            self.cancel_active_scene_gestures();
                             let label = operation.record.label.clone();
                             if let Some(state) = &operation.source_files {
                                 self.source_files = Ok(state.clone());
                             }
-                            self.restore_document(operation.document.clone());
+                            self.apply_restored_document(operation.document.clone());
                             material_accepted = true;
                             self.history_dirty = false;
                             let entry =
@@ -2263,10 +2273,21 @@ fn import_resource_into(root: &Path, source: &Path, folder: &str) -> Result<Stri
     import_resource_transaction(root, source, folder, Ok)
 }
 
-/// One import owns one fresh nonce directory. Adoption may still reject links
-/// or fail to persist history; neither failure may leave unindexed source files.
+#[cfg(any(test, feature = "verification"))]
 fn import_resource_transaction<T>(
     root: &Path,
+    source: &Path,
+    folder: &str,
+    commit: impl FnOnce(String) -> Result<T, String>,
+) -> Result<T, String> {
+    import_resource_at(root, root, source, folder, commit)
+}
+
+/// One import owns one fresh nonce directory. The authored files may be
+/// staged, but derived textures belong to the persistent project cache.
+fn import_resource_at<T>(
+    root: &Path,
+    cache_root: &Path,
     source: &Path,
     folder: &str,
     commit: impl FnOnce(String) -> Result<T, String>,
@@ -2275,7 +2296,6 @@ fn import_resource_transaction<T>(
     if folder != "assets" && !folder.starts_with("assets/") {
         return Err("Import folder must belong to assets/".into());
     }
-    let bytes = fs::read(source).map_err(|error| format!("Import: {error}"))?;
     let extension = source
         .extension()
         .unwrap_or_default()
@@ -2285,15 +2305,29 @@ fn import_resource_transaction<T>(
         .and_then(|asset_type| asset_type.import.as_ref())
         .ok_or("Supported formats: glTF/GLB, PNG/JPEG, Radiance HDR, and WAV/OGG/MP3/FLAC")?
         .importer;
-    match importer {
+    enum Input {
+        Model,
+        Texture,
+        Encoded(Vec<u8>),
+    }
+    let input = match importer {
         AssetImporter::Audio => {
-            module_engine_host_services::validate_audio_bytes(&extension, &bytes)?
+            let bytes = module_engine_content::read_import_source(source)?;
+            module_engine_host_services::validate_audio_bytes(&extension, &bytes)?;
+            Input::Encoded(bytes)
         }
         AssetImporter::Panorama => {
+            let bytes = module_engine_content::read_import_source(source)?;
             module_engine_content::decode_panorama(bytes.as_slice())?;
+            Input::Encoded(bytes)
         }
-        AssetImporter::Model | AssetImporter::Texture => {}
-    }
+        AssetImporter::Model => Input::Model,
+        AssetImporter::Texture => Input::Texture,
+    };
+    let hash = match &input {
+        Input::Model | Input::Texture => module_engine_content::import_source_hash(source)?,
+        Input::Encoded(bytes) => module_engine_project::hash_bytes(bytes),
+    };
     let root = root.canonicalize().map_err(|error| error.to_string())?;
     let parent = root.join(&folder);
     let mut ancestor = parent.as_path();
@@ -2314,7 +2348,6 @@ fn import_resource_transaction<T>(
     if !parent.starts_with(&root) {
         return Err("Import destination leaves project".into());
     }
-    let hash = module_engine_project::hash_bytes(&bytes);
     let import_id = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| error.to_string())?
@@ -2330,15 +2363,14 @@ fn import_resource_transaction<T>(
             .ok_or("Source has no filename")?
             .to_string_lossy();
         let mut library = module_engine_content::ContentLibrary::new(&root)?;
-        let imported = match importer {
-            AssetImporter::Model => library.import_model(source, &directory),
-            AssetImporter::Texture => {
-                library.import_texture(source, &format!("{directory}/{name}"))
+        let imported = match input {
+            Input::Model => {
+                let owner = module_engine_content::ContentLibrary::new(cache_root)?;
+                library.import_model_with_owner(source, &directory, Some(&owner))
             }
-            AssetImporter::Audio | AssetImporter::Panorama => {
-                AssetWorkspace::new(&root, Vec::<String>::new())?
-                    .write_new_file(&format!("{directory}/{name}"), &bytes)
-            }
+            Input::Texture => library.import_texture(source, &format!("{directory}/{name}")),
+            Input::Encoded(bytes) => AssetWorkspace::new(&root, Vec::<String>::new())?
+                .write_new_file(&format!("{directory}/{name}"), &bytes),
         }?;
         commit(imported)
     })();
@@ -2867,6 +2899,12 @@ pub(crate) mod workflow_tests {
         let saved = fs::read(&fixture.path).unwrap();
         editor.assets.test_material_details(&fixture.root).hide();
         assert_eq!(editor.assets.material_draft_labels().len(), 2);
+        assert!(
+            editor
+                .checkpoint_restore_blocker()
+                .unwrap()
+                .contains("material drafts")
+        );
         for action in [
             Action::Open,
             Action::OpenPath(fixture.path.clone()),
@@ -3298,6 +3336,78 @@ pub(crate) mod workflow_tests {
             b"external edit"
         );
     }
+    #[test]
+    fn saved_version_refusal_preserves_redo_and_acceptance_creates_a_single_step() {
+        let (fixture, mut editor) = Fixture::new(false);
+        let original = editor.document.clone();
+        edit_name(&mut editor);
+        editor.undo();
+        assert_eq!(editor.document, original);
+        let cursor = editor.history.cursor();
+        let redo = editor.history.redo_id();
+        assert!(redo.is_some());
+        let revision = editor.document_revision;
+        let mut version = original.clone();
+        version.name = "Restored version".into();
+        editor.json_draft = "{".into();
+        editor.json_dirty = true;
+        assert!(editor.restore_saved_version(&version).is_err());
+        assert_eq!(editor.json_draft, "{");
+        editor.json_dirty = false;
+        let mut missing = version.clone();
+        let absent = fixture.root.join("assets/absent.png");
+        fs::create_dir_all(absent.parent().unwrap()).unwrap();
+        fs::write(&absent, b"asset bytes").unwrap();
+        let mut manifest = AssetManifest::default();
+        manifest
+            .register("absent", "assets/absent.png", &fixture.root)
+            .unwrap();
+        missing.asset_manifest = serde_json::to_value(manifest).unwrap();
+        fs::remove_file(&absent).unwrap();
+        assert!(editor.restore_saved_version(&missing).is_err());
+        assert_eq!(editor.document, original);
+        assert_eq!(editor.document_revision, revision);
+        assert_eq!(editor.history.cursor(), cursor);
+        assert_eq!(editor.history.redo_id(), redo);
+        editor.restore_saved_version(&version).unwrap();
+        assert_eq!(editor.history.cursor(), cursor + 1);
+        assert_eq!(editor.document, version);
+        editor.undo();
+        assert_eq!(editor.document, original);
+    }
+
+    #[test]
+    fn late_json_draft_rejects_the_file_job_before_it_can_acknowledge_a_new_version() {
+        let (fixture, mut editor) = Fixture::new(false);
+        let ctx = egui::Context::default();
+        editor.perform_asset_action(
+            BrowserAction::NewFolder {
+                path: "assets/pending".into(),
+            },
+            &ctx,
+        );
+        assert!(editor.workflow.job.is_some(), "{}", editor.status);
+        let before = editor.document.clone();
+        let cursor = editor.history.cursor();
+        let saved = editor.workflow.saved.clone();
+        editor.json_draft = "{".into();
+        editor.json_dirty = true;
+        drain_file_job(&mut editor, &ctx);
+        assert!(editor.workflow.show_report, "{}", editor.status);
+        assert!(
+            editor.workflow.report.contains("JSON"),
+            "{}",
+            editor.workflow.report
+        );
+        assert!(editor.json_dirty);
+        assert_eq!(editor.json_draft, "{");
+        assert_eq!(editor.document, before);
+        assert_eq!(editor.history.cursor(), cursor);
+        assert_eq!(editor.workflow.saved, saved);
+        assert!(!fixture.root.join("assets/pending").exists());
+        assert_eq!(project::read(&fixture.path).unwrap(), before);
+    }
+
     #[test]
     fn folder_transaction_has_undo_even_when_project_json_is_identical() {
         let (fixture, mut editor) = Fixture::new(true);
@@ -5508,6 +5618,137 @@ pub(crate) mod workflow_tests {
         encoded.extend(json);
         encoded.extend(binary);
         encoded
+    }
+
+    #[test]
+    fn importer_commits_a_nested_gltf_closure_and_replays_the_exact_files() {
+        let (fixture, mut editor) = Fixture::new(false);
+        let source = fixture.owner.join("model-source");
+        fs::create_dir_all(source.join("textures")).unwrap();
+        let glb = include_bytes!("../../../assets/models/demo_crystal.glb");
+        let len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let mut model: serde_json::Value = serde_json::from_slice(&glb[20..20 + len]).unwrap();
+        let binary = &glb[28 + len..];
+        let index = model["images"][0]["bufferView"].as_u64().unwrap() as usize;
+        let view = &model["bufferViews"][index];
+        let offset = view["byteOffset"].as_u64().unwrap() as usize;
+        let size = view["byteLength"].as_u64().unwrap() as usize;
+        fs::write(
+            source.join("textures/image.png"),
+            &binary[offset..offset + size],
+        )
+        .unwrap();
+        fs::write(source.join("geometry.bin"), binary).unwrap();
+        model["buffers"][0]["uri"] = serde_json::json!("geometry.bin");
+        model["images"][0] = serde_json::json!({"uri":"textures/image.png"});
+        let selected = source.join("model.gltf");
+        fs::write(&selected, serde_json::to_vec(&model).unwrap()).unwrap();
+
+        // Undo returns to the accepted catalog, including the first scan's
+        // normalization of an empty manifest. Establish it before this edit.
+        let mut indexed = editor.document.clone();
+        AssetWorkspace::new(&fixture.root, [])
+            .unwrap()
+            .synchronize(&mut indexed)
+            .unwrap();
+        editor.accept_asset_index(indexed);
+        assert!(editor.save_workflow(), "{}", editor.status);
+        let before = editor.document.clone();
+        let initial = AssetManifest::from_value(&before.asset_manifest).unwrap();
+        let ctx = egui::Context::default();
+        editor.perform_asset_action_with_picker(
+            BrowserAction::Import {
+                folder: "assets".into(),
+            },
+            &ctx,
+            |_| Ok(Some(selected)),
+        );
+        drain_file_job(&mut editor, &ctx);
+        assert!(!editor.workflow.show_report, "{}", editor.workflow.report);
+        let after = editor.document.clone();
+        let manifest = AssetManifest::from_value(&after.asset_manifest).unwrap();
+        let added: Vec<_> = manifest
+            .assets
+            .iter()
+            .filter(|(id, _)| !initial.assets.contains_key(*id))
+            .map(|(_, entry)| entry)
+            .collect();
+        assert_eq!(added.len(), 3);
+        let entry = added
+            .iter()
+            .find(|e| e.path.ends_with("/model.gltf"))
+            .unwrap();
+        assert_eq!(entry.dependencies.len(), 2);
+        let root = fixture.root.join(&entry.path);
+        let directory = root.parent().unwrap();
+        let check = |present| {
+            for path in ["model.gltf", "geometry.bin", "textures/image.png"] {
+                let target = directory.join(path);
+                if present {
+                    assert_eq!(
+                        fs::read(&target).unwrap(),
+                        fs::read(source.join(path)).unwrap()
+                    );
+                } else {
+                    assert!(!target.exists());
+                }
+            }
+        };
+        check(true);
+        assert_eq!(project::read(&fixture.path).unwrap(), after);
+        editor.undo();
+        assert_eq!(editor.document, before);
+        assert_eq!(project::read(&fixture.path).unwrap(), before);
+        check(false);
+        editor.redo();
+        assert_eq!(editor.document, after);
+        assert_eq!(project::read(&fixture.path).unwrap(), after);
+        check(true);
+        let mut library = module_engine_content::ContentLibrary::new(&fixture.root).unwrap();
+        let loaded = library.load_model(&entry.path).unwrap();
+        assert_eq!(loaded.dependencies.len(), 3);
+        #[cfg(feature = "texture-bake")]
+        {
+            assert!(fixture.root.join(".work/texture-bc").is_dir());
+            assert!(
+                loaded.primitives[0]
+                    .material
+                    .base_color_texture
+                    .as_ref()
+                    .is_some_and(|image| image.blocks.is_some())
+            );
+        }
+    }
+
+    #[test]
+    fn asset_import_bounds_the_first_read_before_reserving_a_destination() {
+        let (fixture, _) = Fixture::new(false);
+        let source = fixture.owner.join("oversize.glb");
+        fs::File::create(&source)
+            .unwrap()
+            .set_len(128 * 1024 * 1024 + 1)
+            .unwrap();
+        let mut previous = source;
+        for extension in ["glb", "gltf", "png", "jpg", "ogg", "hdr"] {
+            let path = previous.with_extension(extension);
+            if path != previous {
+                fs::rename(&previous, &path).unwrap();
+            }
+            let error =
+                import_resource_transaction::<()>(&fixture.root, &path, "assets/refused", |_| {
+                    panic!("oversized import reached adoption")
+                })
+                .unwrap_err();
+            assert!(error.contains("128 MiB"), "{extension}: {error}");
+            assert!(!fixture.root.join("assets/refused").exists());
+            previous = path;
+        }
+        let encoded = b"small asset";
+        fs::write(&previous, encoded).unwrap();
+        assert_eq!(
+            module_engine_content::import_source_hash(&previous).unwrap(),
+            module_engine_project::hash_bytes(encoded)
+        );
     }
 
     #[test]

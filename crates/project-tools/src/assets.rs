@@ -10,8 +10,29 @@ use std::{
 /// Publish a prepared sibling directory without replacing an existing destination.
 /// Windows and Linux use native no-replace rename; callers own stage preparation
 /// and cleanup. Other platforms retain the Editor compatibility fallback.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub fn publish_new_directory(stage: &Path, destination: &Path) -> Result<(), String> {
+    rename_exclusive(stage, destination).map_err(|error| {
+        #[cfg(target_os = "linux")]
+        {
+            if matches!(
+                error.raw_os_error(),
+                Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
+            ) {
+                return format!(
+                    "Player destination filesystem/kernel does not support atomic no-replace directory publication ({error}). Choose a native Linux filesystem such as ext4 instead of this mounted filesystem. Export refused without falling back to replacement."
+                );
+            }
+            format!("Player destination was not published atomically without replacement: {error}")
+        }
+        #[cfg(windows)]
+        format!("Player destination was not published: {error}")
+    })
+}
+
+// Both directory exports and checkpoint files publish a fully prepared sibling.
+#[cfg(windows)]
+pub(crate) fn rename_exclusive(stage: &Path, destination: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -29,20 +50,16 @@ pub fn publish_new_directory(stage: &Path, destination: &Path) -> Result<(), Str
         .collect();
     // Same-volume rename, write-through, and deliberately NO replace-existing.
     if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), 0x0000_0008) } == 0 {
-        return Err(format!(
-            "Player destination was not published: {}",
-            std::io::Error::last_os_error()
-        ));
+        return Err(std::io::Error::last_os_error());
     }
     Ok(())
 }
 
 #[cfg(target_os = "linux")]
-pub fn publish_new_directory(stage: &Path, destination: &Path) -> Result<(), String> {
+pub(crate) fn rename_exclusive(stage: &Path, destination: &Path) -> std::io::Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
-    let source = CString::new(stage.as_os_str().as_bytes()).map_err(|error| error.to_string())?;
-    let target =
-        CString::new(destination.as_os_str().as_bytes()).map_err(|error| error.to_string())?;
+    let source = CString::new(stage.as_os_str().as_bytes())?;
+    let target = CString::new(destination.as_os_str().as_bytes())?;
     // Never replace a racing empty directory: exists()+rename() is not atomic
     // on Unix. An unsupported kernel/filesystem fails instead of weakening the
     // established no-replace publication guarantee.
@@ -56,18 +73,7 @@ pub fn publish_new_directory(stage: &Path, destination: &Path) -> Result<(), Str
         )
     };
     if result != 0 {
-        let error = std::io::Error::last_os_error();
-        if matches!(
-            error.raw_os_error(),
-            Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
-        ) {
-            return Err(format!(
-                "Player destination filesystem/kernel does not support atomic no-replace directory publication ({error}). Choose a native Linux filesystem such as ext4 instead of this mounted filesystem. Export refused without falling back to replacement."
-            ));
-        }
-        return Err(format!(
-            "Player destination was not published atomically without replacement: {error}"
-        ));
+        return Err(std::io::Error::last_os_error());
     }
     Ok(())
 }
@@ -200,6 +206,21 @@ impl AssetManifest {
         Ok(expanded)
     }
     pub fn verify(&self, project_root: &Path) -> Result<(), String> {
+        self.check_content(|path| hash_file(&resolve_relative(project_root, path)?))
+    }
+
+    /// Compare declarations with an already checked inventory. This method
+    /// does not inspect disk and cannot establish the inventory's integrity.
+    pub fn check_inventory(&self, files: &BTreeMap<String, String>) -> Result<(), String> {
+        self.check_content(|path| {
+            files
+                .get(&normalize_relative(path)?)
+                .cloned()
+                .ok_or_else(|| format!("Player asset is not covered by package hashes: {path}"))
+        })
+    }
+
+    fn check_content(&self, digest: impl Fn(&str) -> Result<String, String>) -> Result<(), String> {
         if self.schema_version != 1 {
             return Err("Unsupported asset manifest version".into());
         }
@@ -207,10 +228,9 @@ impl AssetManifest {
             if id.trim().is_empty() {
                 return Err("Empty asset ID".into());
             }
-            let file = resolve_relative(project_root, &entry.path)?;
             if entry.sha256.len() != 64
                 || !entry.sha256.bytes().all(|b| b.is_ascii_hexdigit())
-                || hash_file(&file)? != entry.sha256.to_ascii_lowercase()
+                || digest(&entry.path)? != entry.sha256.to_ascii_lowercase()
             {
                 return Err(format!(
                     "Asset {id}: content hash mismatch ({})",

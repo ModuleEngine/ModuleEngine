@@ -68,7 +68,8 @@ when safe. A background owner keeps its own bounded retry snapshot.
 
 The G1 pipe diagnostic `--persistence-check --state-root <profile>` uses this
 path and still requires a marked, isolated test profile. It refuses Custom
-sources. `--headless-check` remains a separate verification command with no
+sources. To advance after a win, send `g1.next` as the only action in the request.
+`--headless-check` remains a separate verification command with no
 gameplay saves. Neither command establishes window behavior or display timing.
 
 <a id="async-saves"></a>
@@ -290,6 +291,39 @@ Close button exits either game.
 The build is prepared in its own temporary directory beside the destination. Copying, Rust/HLSL compilation, package verification, and a trial render must finish before publication. On error, the temporary directory is removed, and the selected empty directory remains usable for another attempt. Publication on Windows does not replace a file or nonempty directory that appeared at the destination during the build. If temporary-directory cleanup also fails, the error reports its path; export does not attempt to delete other content at the destination.
 
 Game resources are resolved relative to the selected JSON project; GPU sources and HLSL include roots come from the selected backend package, and the Rust/Core SDK from its compile root. A project with its own models in another directory therefore does not borrow same-named resources from the engine directory. Before copying package files, normalized paths, Windows case conflicts, and matching bytes for an asset and GPU file sharing a path are checked. The exporter rejects assets declared at the reserved paths `Player.exe`, `project.json`, `player.json`, `README.txt`, `.spirv`, `.textures` or in a selected Rust worker directory.
+
+### How Player checks a package
+
+A validation reads the project into one buffer, verifies its hash from
+`player.json` and parses those exact bytes. Each other listed file is hashed
+once in that pass. The asset manifest must agree with the verified hashes for
+the normalized paths, including all IDs that refer to a shared file. Missing
+dependencies, uncovered paths and either hash mismatch stop launch.
+
+The check is local to one operation. A new launch checks the files again.
+Package verification uses the launch receipt and rechecks project and manifest
+bytes after the run. The settings diagnostic compares the full inventory before
+and after. Later use of a model, texture or sound can read the resource again.
+Install updates in a separate directory and keep the running package unchanged.
+The check does not lock the directory against concurrent writes or authenticate
+the publisher.
+
+<a id="reference-delivery"></a>
+
+### Checking the contents of a reference delivery
+
+Run the checker from the checkout on a complete game directory or ZIP. It reads the files in place without extracting or launching the game.
+
+```text
+python scripts/check_game_delivery.py first-seed Crate-Garden-First-Seed.zip
+python scripts/check_game_delivery.py counter Motion-comparison-Windows.zip
+```
+
+The two profiles describe specific fixtures. Each top-level game in a comparison archive must pass. The checker verifies the expected file set, hashes from `player.json`, required resources and empty Rust and shader source maps in the project and Engine blueprint. It inspects decoded JSON and glTF, rejects authoring archives, and searches for known authoring and Two Arenas markers in files including the executable. Test bounds are 512 entries, 128 MiB per file and 256 MiB total.
+
+The report identifies the executable separately. The counter executable sits outside its content manifest. Compare its hash with the trusted build receipt. A positive stock Forward shader signature reports Engine code embedded in the Vulkan build. Author-written shaders have a different ownership boundary. A negative signature cannot rule out arbitrary source text. This check complements the package loader and execution tests.
+
+A legacy Custom export can retain the same Rust text in `project.json` and `scripts/<id>/script.json`. Two Arenas is an example. Shipping a prebuilt worker removes the need for a compiler on the target. Check what the files contain before sharing such a package. Neither reference profile accepts it.
 
 <a id="minimal-audio-package"></a>
 

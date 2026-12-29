@@ -14,12 +14,14 @@ sdk = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sdk)
 
 CONSUMER_TESTS = {
+    "native_counter_excludes_stock_example_and_custom_systems",
     "access_violation_rejects_tick_and_preserves_world_and_portable_state",
     "external_controls_reject_wrong_owners_and_drive_the_counter_hud",
     "competing_seals_and_foreign_destinations_are_never_replaced",
     "failed_seal_removes_only_its_partial_stage_and_allows_retry",
     "missing_module_version_and_state_schema_reject_before_host_start",
     "sessions_are_independent_and_replay_is_exact",
+    "motion_uses_the_pinned_game_schema_and_rejects_invalid_edits",
 }
 
 
@@ -77,10 +79,10 @@ def reject_changed_sdk(project, env, log):
     sdk.verify_consumer(project)
 
 
-def test_consumer(project, target_args, env, log):
+def test_consumer(project, target_args, env, log, expected=CONSUMER_TESTS):
     build_consumer(project, "test", target_args, env, log)
     lines = set(log.read_text(encoding="utf-8").splitlines())
-    missing = sorted(name for name in CONSUMER_TESTS if f"test tests::{name} ... ok" not in lines)
+    missing = sorted(name for name in expected if f"test tests::{name} ... ok" not in lines)
     if missing:
         raise ValueError(f"Missing passing consumer tests in {log.name}: {missing}")
 
@@ -152,6 +154,7 @@ PACKER_MARKERS = (
     b"--seal",
     b"--red must be an integer",
     b".external-counter-seal-",
+    b"--amplitude must be a finite number",
     b"Seal destination must not already exist",
 )
 
@@ -196,6 +199,12 @@ def check_delivery_documents(product, installed):
             raise ValueError(f"Missing, changed or unlisted delivery notice: {name}")
 
 
+def check_reference(product, output, label, env):
+    run([sys.executable, "-I", "-B", ROOT / "scripts/check_game_delivery.py", "counter", product],
+        ROOT, env, output / f"{label}-delivery.json")
+
+
+
 def refuse_authoring(exe, scratch, label, env, output):
     product = exe.parent
     before = delivery_inventory(product, exe.name)
@@ -222,7 +231,79 @@ def check_release_image(exe, prefixes):
             raise ValueError("Release sample still contains a local build path")
 
 
-def main(output):
+def propose_motion(editor, pack, cwd, env, output):
+    """Only data crosses the Editor boundary. The game tool must validate again."""
+    source = output / "original-motion.json"
+    response = output / "motion-proposal.json"
+    run([pack, "--export-motion", source], cwd, env, output / "export-motion.log")
+    initial = sdk.digest(source)
+    field = "sample.counter.motion.amplitude"
+    args = [editor, "--inspect-component", source, response, "--set", field]
+    run([*args, "8"], cwd, env, output / "reject-range.log", 1, "Expected finite number")
+    if response.exists():
+        raise ValueError("Invalid proposal was published")
+    run([*args, "0.5"], cwd, env, output / "inspect-motion.log")
+    expected = sdk.read(source)
+    if expected["edits"]:
+        raise ValueError("Fresh producer supplied edits")
+    expected["edits"] = {field: 0.5}
+    if sdk.read(response) != expected:
+        raise ValueError("Edit changed unrelated proposal fields")
+    digest = sdk.digest(response)
+    run([*args, "1.5"], cwd, env, output / "reject-replace.log", 1, "Select a new file")
+    if sdk.digest(source) != initial or sdk.digest(response) != digest:
+        raise ValueError("Component edit replaced an existing file")
+    return response
+
+
+def reject_proposal(pack, proposal, label, cwd, env, output):
+    destination = cwd / f"foreign-{label}"
+    run([pack, "--seal", destination, "--proposal", proposal], cwd, env,
+        output / f"reject-proposal-{label}.log", 1, "Component sheet does not match the current game")
+    if destination.exists():
+        raise ValueError("Rejected proposal created a delivery")
+
+
+def check_motion(pack, exe, cwd, env, output, baseline, target, proposal=None):
+    """Read the producer's schema, then launch one changed component on identical code."""
+    key = "sample.counter.motion"
+    run([pack, "--motion-schema"], cwd, env, output / "motion-schema.json")
+    description = sdk.read(output / "motion-schema.json")
+    schema = description["schema"]
+    doc = sdk.read(exe.parent / "content/project.json")
+    if (schema["id"] != key or schema["owner_module"] != "sample.counter"
+            or schema["defaults"] != {"amplitude": 1.0}
+            or [field["id"] for field in schema["fields"]] != [key + ".amplitude"]
+            or description["pin"] != doc["engine_lock"]["component_schemas"][key]):
+        raise ValueError("Producer metadata does not describe the sealed game component")
+    target.mkdir()
+    changed = target / exe.name
+    shutil.copy2(exe, changed)
+    edit = ["--proposal", proposal] if proposal else ["--amplitude", "0.5"]
+    run([pack, "--seal", target / "content", *edit], cwd, env, output / "motion-seal.log")
+    content = sdk.read(target / "content/project.json")
+    check_reference(target, output, "motion", env)
+    motion = content["game"]["scenes"]["empty"]["objects"][0]["components"][key]
+    if motion != {"amplitude": 0.5}:
+        raise ValueError("Missing authored motion edit")
+    motion["amplitude"] = 1.0
+    if content != doc or sdk.digest(exe) != sdk.digest(changed):
+        raise ValueError("Motion edit changed executable, pins or unrelated data")
+    files = delivery_inventory(target, exe.name)
+    run([changed], cwd, env, output / "motion-run.log")
+    report = sdk.read(output / "motion-run.log")
+    x = baseline["world"][0]["transform"]["translation"][0]
+    translation = report["world"][0]["transform"]["translation"]
+    if (not 0.90 < x < 0.92 or abs(translation[0] - 0.5 * x) > 1e-6
+            or report["states"] != baseline["states"] or report["ticks"] != 120
+            or files != delivery_inventory(target, exe.name)):
+        raise ValueError("The motion edit did not reach the game-owned ECS projection")
+    return {"component": key, "pin": description["pin"], "original_x": x,
+            "edited_x": translation[0], "unchanged_exe": sdk.digest(changed), "files": files}
+
+
+
+def main(output, with_inspector=False):
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     # All scratch and targets belong to this queued operation on E. They are
@@ -253,6 +334,12 @@ def main(output):
     env.pop("CARGO_BUILD_TARGET", None)
     target_args = ["--target", "x86_64-pc-windows-msvc"] if os.name == "nt" else []
     products = target / "x86_64-pc-windows-msvc/release" if os.name == "nt" else target / "release"
+    if with_inspector:
+        run(["cargo", "build", "--offline", "--locked", "--release", *target_args,
+             "-p", "module-engine-editor", "--bin", "module-engine-editor"],
+            ROOT, env, output / "inspector-build.log")
+        editor = products / ("module-engine-editor.exe" if os.name == "nt" else "module-engine-editor")
+        inspector_hash = sdk.digest(editor)
     consumers = []
     producers = {}
     deliveries = {}
@@ -283,6 +370,7 @@ def main(output):
         check_release_image(exe, prefixes)
         producers[side] = retain_developer_tool(products, output, side, exe)
         run([producers[side], "--seal", product / "content"], output, env, output / f"{side}-seal.log")
+        check_reference(product, output, side, env)
         # Hide this project's SDK and source during runtime. CWD is an unrelated
         # empty directory; executable-relative content is the only launch input.
         parent.rename(scratch / f"{side}-hidden")
@@ -305,6 +393,10 @@ def main(output):
             "features": (lambda m, d, i: m.update(native_features=["unknown.external"]), "unique known native feature IDs"),
             "module": (lambda m, d, i: d["module_versions"].update({"sample.counter": "2.0.0"}), "Required module 'sample.counter' differs from its exact pin"),
             "schema": (lambda m, d, i: d["engine_lock"]["system_state_schemas"].update({"sample.counter": "sample.counter/state/2"}), "Required system state schema 'sample.counter' differs from its exact pin"),
+            "component-pin": (lambda m, d, i: d["engine_lock"]["component_schemas"]["sample.counter.motion"].update(version="2"),
+                              "Required component schema 'sample.counter.motion' differs from its exact pin"),
+            "component-value": (lambda m, d, i: d["game"]["scenes"]["empty"]["objects"][0]["components"]["sample.counter.motion"].update(amplitude=5),
+                                "sample.counter.motion.amplitude"),
             "provider": (lambda m, d, i: d["game"]["execution"]["stages"][0]["nodes"][0].update(module="sample.absent"), "No executable factory installed for 'sample.absent'"),
             "project": (lambda m, d, i: i.update(project_id="another-project"), "Application project/SDK pin differs"),
         }
@@ -320,6 +412,7 @@ def main(output):
     data_exe = data_product / filename
     shutil.copy2(output / "A" / filename, data_exe)
     run([producers["A"], "--seal", data_product / "content", "--red", "17"], output, runtime_env, output / "A-data-seal.log")
+    check_reference(data_product, output, "A-data", runtime_env)
     deliveries["A-data"] = refuse_authoring(data_exe, scratch / "cwd-A", "A-data", runtime_env, output)
     run([data_exe], scratch / "cwd-A", runtime_env, output / "A-data-run.log")
     changed_data = json.loads((output / "A-data-run.log").read_text(encoding="utf-8"))
@@ -330,6 +423,12 @@ def main(output):
     changed_doc["game"]["scenes"]["empty"]["objects"][0]["object"]["color"] = [220, 90, 40, 255]
     if changed_doc != baseline_doc or sdk.digest(data_exe) != sdk.digest(output / "A" / filename):
         raise ValueError("Changing one authored value changed the EXE or unrelated document fields")
+    proposal = None
+    if with_inspector:
+        proposal = propose_motion(editor, producers["A"], scratch / "cwd-A", runtime_env, output)
+        reject_proposal(producers["B"], proposal, "B", scratch / "cwd-B", runtime_env, output)
+    motion = check_motion(producers["A"], output / "A" / filename, scratch / "cwd-A", runtime_env,
+                          output, sdk.read(output / "A-run1.log"), output / "A-motion", proposal)
     # Updating A's project pin does not alter B, its SDK, executable or content.
     a = scratch / "A-hidden/game"
     b = scratch / "B-hidden/game"
@@ -368,6 +467,18 @@ def main(output):
     check_release_image(updated_exe, prefixes)
     producers["A-updated"] = retain_developer_tool(products, output, "A-updated", updated_exe)
     run([producers["A-updated"], "--seal", updated / "content"], output, env, output / "A-updated-seal.log")
+    check_reference(updated, output, "A-updated", runtime_env)
+    if with_inspector:
+        reject_proposal(producers["A-updated"], proposal, "A-updated", scratch / "cwd-A", runtime_env, output)
+        if inspector_hash != sdk.digest(editor):
+            raise ValueError("Editor changed during the run")
+        sdk.write(output / "inspector.json", {
+            "editor_sha256": inspector_hash,
+            "source_sha256": sdk.digest(output / "original-motion.json"),
+            "response_sha256": sdk.digest(proposal),
+            "rejected": ["out_of_range", "existing_file", "other_project", "changed_game"],
+            "native_window": False, "motion": motion,
+        })
     (scratch / "A-hidden").rename(scratch / "A-updated-hidden")
     deliveries["A-updated"] = refuse_authoring(updated_exe, scratch / "cwd-A", "A-updated", runtime_env, output)
     run([updated_exe], scratch / "cwd-A", runtime_env, output / "A-updated-run.log")
@@ -395,8 +506,11 @@ def main(output):
     for name in inventories:
         check_delivery_documents(output / name, scratch / fixed[name])
     sdk.write(output / "inventories.json", inventories)
+    check_delivery_documents(output / "A-motion", scratch / "A-sdk-retained")
+    if motion["files"] != delivery_inventory(output / "A-motion", filename):
+        raise ValueError("Motion delivery changed after the source update")
     sdk.write(output / "summary.json", {"passed": True, "consumers": consumers,
-              "replays": 4, "negative_package_controls": 12, "delivery_files": inventories,
+              "replays": 4, "negative_package_controls": len(controls) * len(consumers), "motion": motion, "delivery_files": inventories,
               "data_without_rebuild": {"product": "A-data", "red": 17, "unchanged_exe": True},
               "independent_sdk_update_rejected": True,
               "delivered_template_tools": {name: sdk.digest(template / name) for name in ("build.py", "sdk.py")},
@@ -437,6 +551,7 @@ def ci_check():
         shutil.copy2(game, delivery / game.name)
         run([pack, "--seal", delivery / "content"], scratch, env, output / "seal.log")
         files = delivery_inventory(delivery, game.name)
+        check_reference(delivery, output, "counter", env)
         check_delivery_documents(delivery, scratch / "sdk")
         for name in ("template", "game", "sdk"):
             (scratch / name).rename(scratch / (name + "-hidden"))
@@ -446,11 +561,97 @@ def ci_check():
                 or report["ticks"] != 120 or report["states"] != {"counter": {"ticks": 120}}
                 or report["module_version"] != "1.0.0" or files != delivery_inventory(delivery, game.name)):
             raise ValueError("External consumer did not run its own fixed game and preserve the delivery")
+        check_motion(pack, delivery / game.name, scratch, env, output, report, scratch / "motion")
         print("External SDK verified, built and replayed for 120 ticks without a window", flush=True)
+
+
+def ci_upgrade(previous):
+    """Rebuild a real consumer across the ModuleData change, retaining its source and lock."""
+    import tempfile
+
+    output = ROOT / "outputs/verification/sdk-upgrade"
+    output.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env.pop("CARGO_BUILD_TARGET", None)
+    env["CARGO_TARGET_DIR"] = str(ROOT / "target")
+    products = ROOT / "target/release"
+    project_id = "sample.counter.upgrade"
+    # This assertion first appeared in the newer template. Do not require
+    # test code that the previous consumer did not ship.
+    previous_tests = CONSUMER_TESTS - {"native_counter_excludes_stock_example_and_custom_systems"}
+    if sdk.full_source(previous) != "2e3193a3b39853c4e45f24142a11726c7569d21f":
+        raise ValueError("Expected the pinned SDK before ModuleData")
+    with tempfile.TemporaryDirectory(prefix="me-upgrade-", dir=env.get("RUNNER_TEMP")) as directory:
+        scratch = Path(directory).resolve()
+        if scratch.is_relative_to(ROOT):
+            raise ValueError("Upgrade requires an external Cargo project")
+        first, updated = scratch / "original", scratch / "updated"
+        first.mkdir()
+        updated.mkdir()
+        template = scratch / "template"
+        sdk.export_template(previous, template)
+        old = sdk.export(previous, first / "sdk")
+        new = sdk.export(ROOT, updated / "sdk")
+        key = "crates/engine-core/src/game.rs"
+        if old == new or sdk.digest(first / "sdk" / key) == sdk.digest(updated / "sdk" / key):
+            raise ValueError("Expected two SDKs with different Core implementations")
+        game = first / "game"
+        create_consumer(template, game, project_id, old, env, output / "create.log")
+        build_consumer(game, "first", [], env, output / "first.log")
+        locked = sdk.inventory(game, "sdk.lock.json")
+        binding = (game / "sdk.lock.json").read_bytes()
+        results = []
+        for label, owner, pin in [("before", first, old), ("upgrade", updated, new), ("rollback", first, old)]:
+            if owner != game.parent:
+                game = game.rename(owner / "game")
+                stale = (game / "sdk.lock.json").read_bytes()
+                run([sys.executable, "-I", "-B", game / "build.py", "build"], game, env,
+                    output / f"{label}-stale.log", expected_code=1, diagnostic="Consumer SDK pin differs")
+                if stale != (game / "sdk.lock.json").read_bytes() or locked != sdk.inventory(game, "sdk.lock.json"):
+                    raise ValueError("Rejected SDK altered the project or dependency lock")
+                actual = delivered_tool(game, owner, env, output / f"{label}-pin.log", "pin", game, pin)
+                if actual != pin or sdk.verify_consumer(game) != pin:
+                    raise ValueError("Explicit SDK update failed")
+                build_consumer(game, "build", [], env, output / f"{label}-build.log")
+            test_consumer(game, [], env, output / f"{label}-tests.log", expected=previous_tests)
+            if locked != sdk.inventory(game, "sdk.lock.json"):
+                raise ValueError("Upgrade changed code, template files or Cargo.lock")
+            delivery = scratch / label
+            delivery.mkdir()
+            exe = delivery / "sample-counter-game"
+            shutil.copy2(products / exe.name, exe)
+            run([products / "sample-counter-pack", "--seal", delivery / "content"], scratch, env,
+                output / f"{label}-seal.log")
+            check_delivery_documents(delivery, owner / "sdk")
+            check_reference(delivery, output, label, env)
+            inventory = delivery_inventory(delivery, exe.name)
+            # Neither the solution nor the installed SDK is at its build path.
+            hidden = owner.rename(scratch / "unavailable")
+            try:
+                log = output / f"{label}-replay.log"
+                run([exe], scratch, {"HOME": str(scratch), "PATH": ""}, log)
+                report = sdk.read(log)
+            finally:
+                hidden.rename(owner)
+            if (report["sdk"]["sdk_sha256"] != pin or report["sdk"]["project_id"] != project_id
+                    or report["module_version"] != "1.0.0" or report["ticks"] != 120
+                    or report["states"] != {"counter": {"ticks": 120}}
+                    or inventory != delivery_inventory(delivery, exe.name)):
+                raise ValueError(f"Consumer replay mismatch after {label}")
+            results.append({"case": label, "pin": pin, "exe": sdk.digest(exe), "ticks": report["ticks"]})
+        if (game / "sdk.lock.json").read_bytes() != binding:
+            raise ValueError("Rollback failed to restore the original SDK pin")
+        sdk.write(output / "upgrade.json", results)
+        print("One unchanged external project, seven tests and 120 ticks before, after and after rollback",
+              flush=True)
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--ci-check"]:
         ci_check()
+    elif len(sys.argv) == 3 and sys.argv[1] == "--ci-upgrade":
+        ci_upgrade(Path(sys.argv[2]).resolve(strict=True))
+    elif len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] == "--with-inspector"):
+        main(Path(sys.argv[1]), with_inspector=len(sys.argv) == 3)
     else:
-        main(Path(sys.argv[1]))
+        raise SystemExit("Expected --ci-check, --ci-upgrade previous, or output directory [--with-inspector]")

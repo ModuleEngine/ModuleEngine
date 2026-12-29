@@ -11,11 +11,14 @@ pub use module_engine_game_ui::{
 fn installed() -> &'static UiRegistry {
     static REGISTRY: OnceLock<UiRegistry> = OnceLock::new();
     REGISTRY.get_or_init(|| {
-        let mut registry = UiRegistry::for_systems(
-            crate::composition::installed_systems().expect("Valid installed runtime catalog"),
-        );
+        // Check duplicate UI owners against the compiled game packages.
+        // Binding a game's window must not install the stock example or scripts.
+        let features = crate::compiled_features();
+        let systems =
+            crate::composition::native_systems(&features).expect("Valid native game catalog");
+        let mut registry = UiRegistry::for_systems(&systems);
         crate::InstallContext::Presentations(&mut registry)
-            .install_selected(&crate::compiled_features())
+            .install_selected(&features)
             .expect("Valid installed UI contributions");
         registry
     })

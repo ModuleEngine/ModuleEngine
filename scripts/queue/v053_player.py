@@ -198,10 +198,31 @@ def check_team_audio(team, evidence, source):
             and document["legacy_archive"] == source["legacy_archive"], "Team authoring archive was lost")
 
 
+def check_team(team, reference, cue_hashes, logs, env, denied, prefix):
+    team_manifest = read(team / ".module-engine-package.json")
+    require(team_manifest["profile"] == "team", "Not an actual Team delivery")
+    for section in ("files", "backend_files", "sdk_files"):
+        for path, sha in team_manifest[section].items():
+            require(digest(team / path) == sha, "Team seal mismatch: " + path)
+    team_document = read(team / "project.json")
+    require(team_document["game"]["audio_cues"] == reference["game"]["audio_cues"]
+            and team_document["asset_manifest"] == reference["asset_manifest"]
+            and team_document["legacy_archive"] == reference["legacy_archive"], "Team authoring archive was pruned")
+    for path, sha in cue_hashes.items():
+        require(digest(team / path) == sha, "Team authoring cue bytes changed")
+    return [deny([team / "ModuleEngine.exe", "--profile", "full", "--check", team / "project.json"],
+                     team, env, logs / (prefix + "-full-denied.log"), "cannot enable Engine with --profile full"),
+                deny([team / "ModuleEngine.exe", "--export-game", team / "project.json", denied],
+                     team, env, logs / (prefix + "-consent-denied.log"), "Custom Rust compilation needs permission", denied)]
+
+
+
 def main():
     repo = Path.cwd()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("artifacts", type=Path)
+    parser.add_argument("--prepare-only", action="store_true",
+                        help="Use New Project and stop after the headless package checks")
     args = parser.parse_args()
     artifacts = args.artifacts.resolve()
     job = artifacts.parents[1].name
@@ -223,7 +244,7 @@ def main():
         if key.startswith("MODULE_ENGINE_V05") or key in ("EFRAME_SCREENSHOT_TO", "MODULE_ENGINE_UI_SCREENSHOT_TO",
                 "MODULE_ENGINE_RESOURCE_ROOT", "MODULE_ENGINE_CAPTURE_ATTACK", "MODULE_ENGINE_BENCHMARK_REPLAY"):
             env.pop(key)
-    write(artifacts / "preflight.json", {"commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+    write(artifacts / "preflight.json", {"prepare_only": args.prepare_only, "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "source_digest": os.environ.get("MODULE_ENGINE_QUEUE_SOURCE"), "queue_work": str(parent),
         "route": str(Path(__file__).resolve()), "route_sha256": digest(Path(__file__)),
         "initial_free_bytes": initial_space, "minimum_initial_bytes": 66 * GIB,
@@ -252,9 +273,22 @@ def main():
         shutil.copy2(dxc.parent / name, full / "tools/dxc" / name)
     run([editor, "--seal-source-project", full], full, env, logs / "seal-full.log")
     active = full / "v053-active.json"
-    run([editor, "--new-game", active], full, env, logs / "new-game.log")
-    index_fixture(editor, active, artifacts / "index-preparation", env, "full")
-    original = read(active)
+    if args.prepare_only:
+        # Use the same authoring path as New Project. Leave the bound
+        # template intact and create both comparison inputs beside it.
+        seed = full / "v053-template.json"
+        run([editor, "--new", "two-arenas", seed], full, env, logs / "template.log")
+        binding = read(seed.with_name(seed.name + ".module-engine-project.json"))
+        require(binding["profile"] == "full" and Path(binding["package_root"]).samefile(full),
+                "Template resolved another installation")
+        original = read(seed)
+        entries = original["asset_manifest"]["assets"].values()
+        require(not any(a["path"].lower().startswith("assets/gpu/") for a in entries),
+                "Backend assets leaked into the project index")
+    else:
+        run([editor, "--new-game", active], full, env, logs / "new-game.log")
+        index_fixture(editor, active, artifacts / "index-preparation", env, "full")
+        original = read(active)
     archive_value = {"null": None, "opaque": [1.0, {}, {"asset": "asset://archived", "parameter": "unchanged"}]}
     original.setdefault("legacy_archive", {})["v053.opaque"] = archive_value
     original["properties"]["inactive"]["global"]["v053.opaque"] = copy.deepcopy(archive_value)
@@ -291,21 +325,24 @@ def main():
     team = work / "team-silent"
     reserve(parent)
     run([editor, "--export-team", silent, team], full, env, logs / "team-export.log", 5400)
-    team_manifest = read(team / ".module-engine-package.json")
-    require(team_manifest["profile"] == "team", "Not an actual Team delivery")
-    for section in ("files", "backend_files", "sdk_files"):
-        for path, sha in team_manifest[section].items():
-            require(digest(team / path) == sha, "Team seal mismatch: " + path)
-    team_document = read(team / "project.json")
-    require(team_document["game"]["audio_cues"] == silent_data["game"]["audio_cues"]
-            and team_document["asset_manifest"] == silent_data["asset_manifest"]
-            and team_document["legacy_archive"] == silent_data["legacy_archive"], "Team authoring archive was pruned")
-    for path, sha in cue_hashes.items():
-        require(digest(team / path) == sha, "Team authoring cue bytes changed")
-    refusals = [deny([team / "ModuleEngine.exe", "--profile", "full", "--check", team / "project.json"],
-                     team, env, logs / "team-full-denied.log", "cannot enable Engine with --profile full"),
-                deny([team / "ModuleEngine.exe", "--export-game", team / "project.json", work / "denied-player"],
-                     team, env, logs / "team-consent-denied.log", "Custom Rust compilation needs permission", work / "denied-player")]
+    refusals = check_team(team, silent_data, cue_hashes, logs, env, work / "denied-player", "team")
+    if args.prepare_only:
+        active_team = work / "team-active"
+        reserve(parent)
+        run([editor, "--export-team", active, active_team], full, env, logs / "team-active-export.log", 5400)
+        active_refusals = check_team(active_team, original, cue_hashes, logs, env, work / "denied-active", "team-active")
+        for root, expected in ((team, False), (active_team, True)):
+            stages = read(root / "project.json")["game"]["execution"]["stages"]
+            requested = any(n["module"] == "game.audio" for stage in stages for n in stage["nodes"])
+            require(requested == expected, "Wrong Team audio request")
+        require(inventory(full) == before, "Team export changed the source project")
+        write(artifacts / "prepared.json", {
+            "prepared": True, "editor_sha256": digest(editor), "work": str(work),
+            "packages": rows, "source_files_after": before,
+            "team": {d.name: inventory(d) for d in (team, active_team)},
+            "refusals": {"silent": refusals, "active": active_refusals},
+            "scope": "No native windows, service activity, interactive acceptance or positive Team export."})
+        return
     # Real Editor windows inspect Full and Team without Play or audio execution.
     windows = []
     for name, app, project, expected in (("active", editor, active, True), ("silent", editor, silent, True),

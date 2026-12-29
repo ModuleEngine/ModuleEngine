@@ -9,6 +9,39 @@ pub const STEP: u64 = 1;
 pub const SCHEMA: &str = "sample.counter/state/1";
 pub const PRESENTATION: &str = "sample.counter.presentation";
 pub const BOOST: &str = "sample.counter.boost";
+pub const MOTION: &str = "sample.counter.motion";
+const DEFAULT_AMPLITUDE: f64 = 1.0;
+
+/// Only the game needs the read projection. The complete authored payload
+/// including any unknown fields remains in the portable component column.
+#[derive(Deserialize)]
+pub struct Motion {
+    pub amplitude: f32,
+}
+
+fn register_motion(registry: &mut ComponentRegistry) -> Result<(), String> {
+    registry.register(ComponentSchema {
+        id: MOTION.into(),
+        owner_module: MODULE.into(),
+        version: "1".into(),
+        label: "Counter motion".into(),
+        defaults: serde_json::json!({"amplitude": DEFAULT_AMPLITUDE}),
+        fields: vec![PropertySchema {
+            id: format!("{MOTION}.amplitude"),
+            label: "Amplitude".into(),
+            scope: PropertyScope::Component {
+                component: MOTION.into(),
+            },
+            value_type: PropertyType::Number { min: 0., max: 2. },
+            default: Value::from(DEFAULT_AMPLITUDE),
+            requires_modules: vec![],
+            requires_components: vec![],
+        }],
+        requires_modules: vec![],
+        requires_components: vec![],
+    })?;
+    registry.register_typed_codec::<Motion>(MOTION)
+}
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,7 +65,12 @@ impl ExecutableSystem for Counter {
             .ok_or("Counter overflow")?;
         // The game owns this rule; the same system runs headless and in Player.
         // A periodic motion makes the external system visible in the window.
-        let x = (counter.ticks as f32 / 60.).sin();
+        let motion = context
+            .world("world")?
+            .world
+            .typed_component::<Motion>(1)
+            .ok_or("Counter object has no valid motion component")?;
+        let x = motion.amplitude * (counter.ticks as f32 / 60.).sin();
         context
             .world_mut("world")?
             .apply_commands(&[WorldCommand::SetTransform {
@@ -65,7 +103,7 @@ pub fn install_contract(
         SystemDescriptor {
             id: MODULE.into(),
             state_schema: schema.into(),
-            components: vec![],
+            components: vec![MOTION.into()],
             ports: vec![
                 SystemPort {
                     name: "world".into(),
@@ -81,12 +119,13 @@ pub fn install_contract(
             requires: vec![],
         },
         EcsAccess {
-            reads: &[],
+            reads: &[MOTION],
             writes: &[ECS_TRANSFORM],
         },
         |_| Ok(Box::new(Counter)),
     )?;
     registry.set_module_version(MODULE, version)?;
+    register_motion(registry.components_mut())?;
     registry.register_game_contribution(GameContribution {
         id: PRESENTATION.into(),
         activation_modules: [MODULE.into()].into(),

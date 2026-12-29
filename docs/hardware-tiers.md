@@ -164,18 +164,26 @@ limits, and its transforms can be represented safely. Direct snapshots, Custom s
 use the existing vertex stream. Custom fullscreen and compute passes can run
 after resident geometry.
 
-Vulkan pools indexed mesh payloads for the lifetime of the device. The
+Vulkan shares indexed mesh payloads within a pool generation. The
 vertex stage reads local positions, UVs and triangle indices, applies the
 instance transform and computes the world-space face normal. A persistent
 instance buffer holds the transforms and material row indices. Persistent
 material rows hold the effective color and the R2.2 image index. The renderer
 keeps texture slots for unchanged images when it builds a new descriptor set.
-The mesh pool grows by copying its populated prefix on the GPU and recording
-only new mesh payloads from the CPU. Each stable object ID and primitive
-ordinal keeps its GPU slot while that drawable is present. Removing one
+Within a generation the mesh pool grows by copying its populated prefix on the GPU and recording
+only new mesh payloads from the CPU. Each object ID and primitive
+ordinal keeps its slot while present in that generation. Removing one
 drawable omits its slot from the ordered draw runs. Insertion can reuse a
 vacant slot, and changing a mesh updates the rows of that object. Unchanged
 buffer regions are copied on the GPU when an allocation grows.
+
+When previously cached geometry prevents a live scene from fitting, Vulkan
+tries one repack from the current inputs. A large pool with mostly obsolete
+entries can also trigger a repack during a layout change. See the
+[repack policy](gpu-hlsl.md#repack-live-meshes). Physical slots and buffer
+offsets can change together at successful submission. Published IDs and
+order stay stable. Previous frames retain the old buffers until completion.
+If the live scene still exceeds the limit, the renderer uses the compatibility path.
 
 Draw runs preserve the published order and IDs. A run covers consecutive
 physical slots that share the same differences between physical and

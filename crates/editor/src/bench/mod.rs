@@ -702,6 +702,11 @@ impl SceneApp {
         report["cpu_pixel_readback_bytes"] = json!(counters.cpu_readback_bytes);
         report["window_pixels_at_close"] = json!((self.window_state)().0);
         report["presentation"] = json!(self.texture.counters());
+        report["presentation_measured_fields"] =
+            json!(module_engine_player::gpu_presentation::MEASURED_BRIDGE_COUNTER_FIELDS);
+        report["presentation_scope"] = json!(
+            "Producer completions and successful native bindings. Consumer copies and OS display are unmeasured."
+        );
         report["first_completed_frame_work"] = json!(self.initial_work);
         report["samples"] = json!(self.samples);
         report["renderer_performance"] = json!({
@@ -806,9 +811,13 @@ impl SceneApp {
         let now = Instant::now();
         self.observe(now)?;
         if self.completed == self.warmup + self.frames {
-            if self.texture.counters().pending_copies == 0 {
-                self.finish("complete", None);
+            if self.submitted != self.completed
+                || !self.in_flight.is_empty()
+                || self.texture.counters().gpu_presentations != self.completed as u64
+            {
+                return Err("Producer completions and native bindings disagree".into());
             }
+            self.finish("complete", None);
             return Ok(());
         }
         while self.submitted < self.warmup + self.frames && self.in_flight.len() < self.frame_window

@@ -67,6 +67,14 @@ Before writing, current bytes must match that generation; new target paths must
 be absent. A refresh cannot silently adopt externally changed bodies or hashes.
 Reload is explicit; Save As can preserve the current authored work separately.
 
+Only one cooperating editor can publish changes in a project directory at a time.
+If a save is in progress, opening the sources or starting another save can fail
+with a busy message. Retry once the operation finishes. If the files changed,
+reload them or use Save As to keep the edits separately. The first write creates
+`.asset-history/publication.lock`. Leave that file in place. The operating
+system releases the lock when the handle closes. Opening an untouched project
+does not create it.
+
 Publication uses durable originals and rollback-capable file transactions.
 The project DTO is published last. A resource rename that changes a scene's
 references includes that scene file and project metadata in the same rollback
@@ -74,6 +82,11 @@ unit. Unchanged scene files are not rewritten. Failed publication retains the
 previous authored document, history cursor and accepted generation; recovery
 snapshots may remain in `.asset-history/`. This is not a process-crash atomicity
 guarantee for a populated multi-file workspace.
+
+On a late failure the editor tries to restore each published path in reverse
+order. If another tool changed one of those files, rollback preserves the
+detected edit, continues with the other files and reports the conflict. Check
+the reported paths before retrying. External tools can ignore the lock.
 
 Save As serializes **current in-memory bodies**, not stale source-file copies.
 Every Save As to a different project path allocates a fresh scene subtree,
@@ -127,6 +140,10 @@ search temporarily reveals matching objects and their ancestors. Names come
 from authored `name`, then prefab identity, then `Object <id>`; the engine does
 not infer game-specific roles. ID, parent, prefab and component keys are in the
 hover detail. The selected name also appears in Inspector.
+
+With an unchanged selection, Inspector reads the selected object, its component drafts and linked template without copying the project's other scenes on every redraw. Applying an edit still validates the candidate document.
+
+A transform drag records the scene, object ID and original authored transform. Escape or a document transition restores that transform even after the pane has closed. Other field changes and pending raw JSON stay intact. If the restored scene can no longer load a dependency, the editor reports the error and retires the stale preview. The document stays restored and the cancelled motion adds no Undo entry.
 
 Click a row to select the shared Scene/Inspector object. **F2** or its context
 menu opens Rename; **Delete** removes the object and descendants as one validated

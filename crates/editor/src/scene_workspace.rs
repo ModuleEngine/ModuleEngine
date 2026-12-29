@@ -194,15 +194,18 @@ impl Editor {
         let (root, _) = self.configure_game_roots();
         let can_select = self.can_author_engine();
         self.game_workbench.set_animation_context(&root, can_select);
-        if let Some(game) =
+        if let Some((game, changes)) =
             self.game_workbench
                 .edit_inspector(ui, &self.document, Some(self.document_revision))
         {
             let mut candidate = self.document.clone();
             candidate.game = Some(game);
-            if let Err(error) = self.commit_scene_document(candidate, "Scene object changed") {
-                self.game_workbench.error = Some(error.clone());
-                self.status = error;
+            match self.commit_scene_document(candidate, "Scene object changed") {
+                Ok(()) => self.game_workbench.accept_inspector_changes(changes),
+                Err(error) => {
+                    self.game_workbench.error = Some(error.clone());
+                    self.status = error;
+                }
             }
         }
         if let Some(error) = &self.game_workbench.error {
@@ -329,11 +332,33 @@ impl Editor {
                 if self.game_workbench.selected() != Some(id) {
                     return Err("Gesture selection changed".into());
                 }
+                if self.scene_gesture.is_some() {
+                    return Err("A scene gesture is already active".into());
+                }
+                let scene = self.game_workbench.scene.clone();
+                let transform = self
+                    .document
+                    .game
+                    .as_ref()
+                    .and_then(|game| game.scenes.get(&scene))
+                    .and_then(|scene| scene.objects.iter().find(|object| object.object.id == id))
+                    .ok_or("Selected object is missing")?
+                    .object
+                    .transform;
                 self.flush_history();
-                self.scene_gesture_before = Some(self.document.clone());
-                self.scene_gesture_scene = Some(self.game_workbench.scene.clone());
+                self.scene_gesture = Some(super::SceneGesture {
+                    before: self.document.clone(),
+                    scene,
+                    id,
+                    transform,
+                });
             }
             SceneAction::SetTransform { id, transform } => {
+                if self.scene_gesture.as_ref().is_some_and(|gesture| {
+                    gesture.id != id || gesture.scene != self.game_workbench.scene
+                }) {
+                    return Err("Gesture target changed".into());
+                }
                 let mut candidate = self.document.clone();
                 let scene = candidate
                     .game
@@ -351,8 +376,14 @@ impl Editor {
                 self.commit_scene_document(candidate, "Scene transform changed")?;
             }
             SceneAction::CommitGesture => self.finish_scene_gesture(),
-            SceneAction::CancelGesture { id, transform } => {
-                self.restore_gesture_transform(id, transform)?;
+            SceneAction::CancelGesture { id, .. } => {
+                if self
+                    .scene_gesture
+                    .as_ref()
+                    .is_some_and(|gesture| gesture.id == id)
+                {
+                    self.restore_gesture_transform()?;
+                }
             }
             SceneAction::DropModel { asset_ref, point } => {
                 self.place_scene_model(&asset_ref, point)?;
@@ -365,9 +396,8 @@ impl Editor {
         Ok(())
     }
     fn finish_scene_gesture(&mut self) {
-        self.scene_gesture_scene = None;
-        if let Some(before) = self.scene_gesture_before.take() {
-            if self.document != before {
+        if let Some(gesture) = self.scene_gesture.take() {
+            if self.document != gesture.before {
                 self.history
                     .record("Scene transform gesture", &self.document);
                 self.prune_asset_history();
@@ -375,60 +405,48 @@ impl Editor {
             self.history_dirty = false;
         }
     }
-    fn restore_gesture_transform(&mut self, id: u64, transform: Transform) -> Result<(), String> {
-        let Some(before) = self.scene_gesture_before.take() else {
+    fn restore_gesture_transform(&mut self) -> Result<(), String> {
+        let Some(gesture) = self.scene_gesture.take() else {
             return Ok(());
         };
-        let original_scene = self.scene_gesture_scene.take();
-        if let Some(scene) = original_scene {
-            let mut candidate = self.document.clone();
-            if let Some(object) = candidate
-                .game
-                .as_mut()
-                .and_then(|game| game.scenes.get_mut(&scene))
-                .and_then(|scene| {
-                    scene
-                        .objects
-                        .iter_mut()
-                        .find(|object| object.object.id == id)
-                })
-            {
-                object.object.transform = transform;
-                // Restoring a gesture is allowed when Play was just requested;
-                // the author's document still precedes its independent copy.
-                self.game_workbench.restore_author_candidate(&candidate)?;
-                self.document = candidate;
-                self.advance_document_revision();
+        // Roll back only this gesture. The input view can have gone away, and
+        // changes to other fields or a draft must survive that transition.
+        let mut restored = false;
+        if let Some(object) = self
+            .document
+            .game
+            .as_mut()
+            .and_then(|game| game.scenes.get_mut(&gesture.scene))
+            .and_then(|scene| scene.objects.iter_mut().find(|o| o.object.id == gesture.id))
+            && object.object.transform != gesture.transform
+        {
+            object.object.transform = gesture.transform;
+            self.advance_document_revision();
+            if !self.json_dirty {
+                self.json_draft = serde_json::to_string_pretty(&self.document).unwrap_or_default();
             }
+            restored = true;
         }
-        self.history_dirty = self.document != before;
-        self.json_draft = serde_json::to_string_pretty(&self.document).unwrap_or_default();
-        self.assets.invalidate_usages();
+        self.history_dirty = self.document != gesture.before;
         self.status = "Scene gesture cancelled".into();
+        if restored {
+            self.game_workbench
+                .refresh_cancelled_preview(&self.document)?;
+        }
         Ok(())
     }
-    /// Global transitions must finish/cancel pending drags before saving snapshots.
+    /// A global transition also covers a closed pane with no view left to send Escape.
     pub(super) fn cancel_active_scene_gestures(&mut self) {
-        let actions = self
+        for pane in self
             .engine_panes
             .values_mut()
             .chain(self.project_panes.values_mut())
-            .filter_map(|pane| pane.scene_view.cancel_gesture())
-            .collect::<Vec<_>>();
-        for action in actions {
-            if let Err(error) = self.apply_scene_action(action) {
-                self.status = error;
-            }
+        {
+            let _ = pane.scene_view.cancel_gesture();
         }
-        if let Some(before) = self.scene_gesture_before.take() {
-            let _ = self.game_workbench.restore_author_candidate(&before);
-            self.document = before;
-            self.advance_document_revision();
-            self.history_dirty = false;
-            self.json_draft = serde_json::to_string_pretty(&self.document).unwrap_or_default();
-            self.assets.invalidate_usages();
+        if let Err(error) = self.restore_gesture_transform() {
+            self.status = error;
         }
-        self.scene_gesture_scene = None;
     }
     pub(super) fn place_scene_model(
         &mut self,
@@ -747,6 +765,117 @@ mod tests {
         assert!(scene_resource_metadata_changed(&before, &after));
     }
     #[test]
+    fn closing_a_drag_preserves_other_fields_and_pending_raw_edits() {
+        let mut editor = editor();
+        let mut expected = editor.document.clone();
+        let mut transform = expected.game.as_ref().unwrap().scenes["arena"]
+            .objects
+            .iter()
+            .find(|object| object.object.id == 1)
+            .unwrap()
+            .object
+            .transform;
+        editor
+            .apply_scene_action(SceneAction::BeginGesture { id: 1 })
+            .unwrap();
+        transform.translation[0] += 2.;
+        editor
+            .apply_scene_action(SceneAction::SetTransform { id: 1, transform })
+            .unwrap();
+        for document in [&mut editor.document, &mut expected] {
+            document
+                .game
+                .as_mut()
+                .unwrap()
+                .scenes
+                .get_mut("arena")
+                .unwrap()
+                .objects[0]
+                .object
+                .color[0] ^= 1;
+        }
+        let draft = "{ \"pending\":".to_owned();
+        editor.json_draft = draft.clone();
+        editor.json_dirty = true;
+        // No pane can issue a cancel event once it has been removed.
+        editor.cancel_active_scene_gestures();
+        assert_eq!(editor.document, expected);
+        assert_eq!(editor.json_draft, draft);
+        assert!(editor.json_dirty && editor.history_dirty);
+        editor.flush_history();
+        assert_eq!(editor.history.entries().len(), 2);
+    }
+    #[test]
+    fn cancelling_a_transform_restores_the_document_when_preview_loses_its_model() {
+        module_engine_script::requires_offline_sdk!();
+        crate::requires_editor_vulkan!();
+        let mut editor = editor();
+        let (root, compile, kind) = editor.game_context().unwrap();
+        let initial = editor.document.clone();
+        let original = initial.game.as_ref().unwrap().scenes["arena"]
+            .objects
+            .iter()
+            .find(|object| object.object.id == 1)
+            .unwrap()
+            .object
+            .transform;
+        let mut moved = original;
+        moved.translation[0] += 2.0;
+        let empty = std::env::temp_dir().join(format!(
+            "module-empty-preview-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&empty).unwrap();
+        for escape in [true, false] {
+            editor
+                .game_workbench
+                .ensure_preview(&initial, &root, compile.as_deref(), kind)
+                .unwrap();
+            editor
+                .apply_scene_action(SceneAction::BeginGesture { id: 1 })
+                .unwrap();
+            editor
+                .apply_scene_action(SceneAction::SetTransform {
+                    id: 1,
+                    transform: moved,
+                })
+                .unwrap();
+            assert!(editor.document != initial);
+            // Simulate a missing dependency without touching any project files.
+            editor.game_workbench.preview_host.as_mut().unwrap().content =
+                module_engine_content::ContentLibrary::new(&empty).unwrap();
+            if escape {
+                let error = editor
+                    .apply_scene_action(SceneAction::CancelGesture {
+                        id: 1,
+                        transform: original,
+                    })
+                    .unwrap_err();
+                assert!(!error.is_empty());
+            } else {
+                editor.cancel_active_scene_gestures();
+            }
+            assert!(
+                editor.document == initial,
+                "Failed Preview left a cancelled transform in the source"
+            );
+            assert_eq!(
+                editor.json_draft,
+                serde_json::to_string_pretty(&initial).unwrap()
+            );
+            assert!(editor.scene_gesture.is_none());
+            assert!(!editor.history_dirty);
+            assert_eq!(editor.history.entries().len(), 1);
+            assert!(editor.game_workbench.preview_host.is_none());
+            assert!(editor.game_workbench.error.is_some());
+        }
+        std::fs::remove_dir(empty).unwrap();
+    }
+    #[test]
     fn gesture_is_one_history_entry_escape_restores_and_play_blocks_author_edits() {
         let mut editor = editor();
         let initial = editor.document.clone();
@@ -825,6 +954,230 @@ mod tests {
         );
         assert_eq!(editor.document, before_cancel);
     }
+    fn inspector_frame(
+        editor: &mut Editor,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        target: &str,
+    ) -> Option<egui::Pos2> {
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(620., 3000.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| editor.scene_inspector_panel(ui),
+        );
+        let point = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(label) if label.galley.text() == target => {
+                Some(label.pos + label.galley.size() * 0.5)
+            }
+            _ => None,
+        });
+        output.drop_without_applying_deltas();
+        point
+    }
+
+    fn press_inspector(editor: &mut Editor, ctx: &egui::Context, target: &str) {
+        let point = inspector_frame(editor, ctx, vec![], target)
+            .unwrap_or_else(|| panic!("Missing {target}: {:?}", editor.game_workbench.error));
+        for pressed in [true, false] {
+            inspector_frame(
+                editor,
+                ctx,
+                vec![
+                    egui::Event::PointerMoved(point),
+                    egui::Event::PointerButton {
+                        pos: point,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                target,
+            );
+        }
+        inspector_frame(editor, ctx, vec![], target);
+    }
+
+    #[test]
+    fn saved_versions_restores_a_healthy_sibling_only_after_inspector_resolution() {
+        let mut editor = editor();
+        let ctx = egui::Context::default();
+        let original = editor.document.clone();
+        let mut older = original.clone();
+        older
+            .game
+            .as_mut()
+            .unwrap()
+            .scenes
+            .get_mut("arena")
+            .unwrap()
+            .objects
+            .iter_mut()
+            .find(|o| o.object.id == 1)
+            .unwrap()
+            .object
+            .transform
+            .translation[0] += 2.;
+        let dir = std::env::temp_dir().join(format!(
+            "module-saved-versions-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let store = module_engine_project::CheckpointStore::new(&dir);
+        let good = store.save("working", &older).unwrap();
+        std::fs::write(dir.join("torn.json"), b"{").unwrap();
+        let frame = |editor: &mut Editor, events| {
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1600., 800.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| editor.saved_versions(ui, &store),
+            );
+            let mut restore = None;
+            let mut error = false;
+            for shape in &output.shapes {
+                if let egui::Shape::Text(label) = &shape.shape {
+                    error |= label.galley.text().contains("torn.json");
+                    if label.galley.text() == "Restore" {
+                        restore = Some(label.pos + label.galley.size() * 0.5);
+                    }
+                }
+            }
+            output.drop_without_applying_deltas();
+            assert!(error, "missing path of the broken checkpoint");
+            restore.expect("healthy restore button")
+        };
+        let restore = |editor: &mut Editor| {
+            let pos = frame(editor, Vec::new());
+            for pressed in [true, false] {
+                frame(
+                    editor,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+        };
+        inspector_frame(&mut editor, &ctx, vec![], "Apply fields");
+        let fields = editor.game_workbench.inspector_inputs_for_test().0;
+        fields.get_mut("actor").unwrap()["speed"] = serde_json::json!(9.75);
+        assert!(editor.game_workbench.has_inspector_drafts());
+        restore(&mut editor);
+        assert_eq!(editor.document, original);
+        assert!(editor.game_workbench.has_inspector_drafts());
+        editor.game_workbench.discard_inspector_drafts();
+        restore(&mut editor);
+        assert_eq!(editor.document, older, "{}", editor.status);
+        editor.undo();
+        assert_eq!(editor.document, original);
+        assert_eq!(std::fs::read(dir.join("torn.json")).unwrap(), b"{");
+        std::fs::remove_file(dir.join("torn.json")).unwrap();
+        std::fs::remove_file(dir.join(format!("{}.json", good.id))).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn inspector_rejected_raw_reference_keeps_the_exact_draft_until_discard() {
+        let mut editor = editor();
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| style.animation_time = 0.);
+        let original = editor.document.clone();
+        let revision = editor.document_revision;
+        let history = editor.history.entries().len();
+        press_inspector(
+            &mut editor,
+            &ctx,
+            "Advanced: components / overrides / references",
+        );
+        let raw = editor.game_workbench.inspector_inputs_for_test().1;
+        let baseline = raw.clone();
+        let mut invalid: serde_json::Value = serde_json::from_str(raw).unwrap();
+        invalid["references"]["missing"] = serde_json::json!(999999);
+        let pending = format!(" {invalid}  ");
+        raw.clone_from(&pending);
+        press_inspector(&mut editor, &ctx, "Apply raw JSON");
+        assert!(editor.game_workbench.error.is_some(), "{}", editor.status);
+        assert_eq!(editor.document, original);
+        assert_eq!(editor.document_revision, revision);
+        assert_eq!(editor.history.entries().len(), history);
+        assert!(
+            editor.game_workbench.has_inspector_drafts(),
+            "rejected JSON lost"
+        );
+        assert_eq!(
+            *editor.game_workbench.inspector_inputs_for_test().1,
+            pending
+        );
+        press_inspector(&mut editor, &ctx, "Discard Inspector drafts");
+        assert!(!editor.game_workbench.has_inspector_drafts());
+        assert_eq!(
+            *editor.game_workbench.inspector_inputs_for_test().1,
+            baseline
+        );
+    }
+
+    #[test]
+    fn inspector_rejected_fields_can_be_applied_after_resolving_another_draft() {
+        let mut editor = editor();
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| style.animation_time = 0.);
+        let original = editor.document.clone();
+        let history = editor.history.entries().len();
+        inspector_frame(&mut editor, &ctx, vec![], "Apply fields");
+        let speed = serde_json::json!(7.25);
+        let drafts = editor.game_workbench.inspector_inputs_for_test().0;
+        drafts.get_mut("actor").unwrap()["speed"] = speed.clone();
+        editor.json_dirty = true;
+        press_inspector(&mut editor, &ctx, "Apply fields");
+        assert!(
+            editor.status.contains("document/execution drafts"),
+            "{}",
+            editor.status
+        );
+        assert_eq!(editor.document, original);
+        assert_eq!(editor.history.entries().len(), history);
+        assert!(
+            editor.game_workbench.has_inspector_drafts(),
+            "rejected fields lost"
+        );
+        assert_eq!(
+            editor.game_workbench.inspector_inputs_for_test().0["actor"]["speed"],
+            speed
+        );
+        editor.json_dirty = false;
+        press_inspector(&mut editor, &ctx, "Apply fields");
+        assert!(editor.game_workbench.error.is_none(), "{}", editor.status);
+        assert!(!editor.game_workbench.has_inspector_drafts());
+        editor.flush_history();
+        assert_eq!(editor.history.entries().len(), history + 1);
+        let changed = editor.document.clone();
+        assert_ne!(changed, original);
+        editor.undo();
+        assert_eq!(editor.document, original);
+        editor.redo();
+        assert_eq!(editor.document, changed);
+    }
+
     #[test]
     fn hierarchy_and_inspector_share_scene_selection_without_legacy_runtime_selection() {
         let mut editor = editor();
@@ -1192,7 +1545,7 @@ mod tests {
         editor.cancel_active_scene_gestures();
         assert_eq!(editor.document, initial);
         assert!(editor.project_panes[&1].scene_view.gesture.is_none());
-        assert!(editor.scene_gesture_before.is_none());
+        assert!(editor.scene_gesture.is_none());
         assert_eq!(editor.history.entries().len(), 1);
     }
 }

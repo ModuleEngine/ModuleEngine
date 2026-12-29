@@ -214,6 +214,7 @@ module-engine-editor-composition = [
 ]
 
 module-engine-g1 = [
+    "examples/first_seed_fixture.rs",
     "src/authoring.rs",
     "src/components.rs",
     "src/editor_ui.rs",

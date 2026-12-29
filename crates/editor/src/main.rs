@@ -12,6 +12,7 @@ mod authoring;
 #[cfg(feature = "bench")]
 mod bench;
 mod canvas;
+mod component_inspector;
 mod distribution;
 #[cfg(feature = "verification")]
 mod engine_profile_verification;
@@ -254,6 +255,7 @@ fn run() -> Result<(), String> {
         println!(
             "  module-engine-editor [project.json] [--profile full|team]\n  module-engine-editor --new <template> [project.json]\n  module-engine-editor --play game-project.json\n  module-engine-editor --export-game game-project.json folder\n  module-engine-editor --check project.json\n  module-engine-editor --render project.json output.png\n  module-engine-editor --allow-team-custom-rust project.json\n  module-engine-editor --export project.json folder\n  module-engine-editor --export-team project.json folder\n  module-engine-editor --migrate-copy source.json new-project.json <engine-profile>"
         );
+        println!("  module-engine-editor {}", component_inspector::USAGE);
         let templates = module_engine_editor_composition::authoring()
             .templates()
             .map(|template| template.id);
@@ -306,6 +308,12 @@ fn run() -> Result<(), String> {
         ));
     }
     match args.first().map(String::as_str) {
+        Some("--inspect-component") => {
+            if requested_profile.is_some() {
+                return Err(component_inspector::USAGE.into());
+            }
+            return component_inspector::run(&args[1..]);
+        }
         Some("--allow-team-custom-rust") => {
             let [_, path] = args.as_slice() else {
                 return Err("Usage: --allow-team-custom-rust <project.json>".into());

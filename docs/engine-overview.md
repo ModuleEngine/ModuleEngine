@@ -57,6 +57,30 @@ usage/request relationships, **not execution, compilation or readiness**. For
 example, an installed audio implementation does not certify an output device,
 and a participating helper library is not an executable graph node.
 
+<a id="saved-pins"></a>
+
+## Compare saved and working pins
+
+In a checked Full installation, open **Engine Overview → Saved pins**.
+**Saved** is the document accepted by the last successful open or project save
+in this session. **Working** is the applied document. Pending JSON and tool
+drafts stay outside the comparison. The view uses the existing unsaved-work
+baseline and never rereads the project or changes its history. Another process
+can change the disk copy after the baseline was recorded.
+
+The view compares the profile ID, version and fingerprint, lock fingerprint,
+SDK version and data API fingerprint, component schema owners, versions and
+contract hashes, system state schema versions and all `module_versions`,
+including inactive entries. **Not pinned** marks a missing entry on one side.
+Expand **View matching pins** for shared values. A new project without a saved
+file, unavailable source evidence and a missing Engine lock are distinct cases.
+
+After applying a library change, inspect both profile identities before saving.
+A failed Save keeps the previous baseline. Successful Save moves it to the
+applied document. Undo can then make the working pins differ again. Matching
+pins say nothing about other edits, activation, build compatibility or runtime
+readiness. The view adds no persistent project or layout fields.
+
 ## Capability usage (V0.5.1)
 
 **Project Settings → Capability usage (read-only)** is available in Full and

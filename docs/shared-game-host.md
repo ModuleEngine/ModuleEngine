@@ -24,6 +24,15 @@ the snapshot. A committed tick stays visible even if scene teardown then fails.
 The accepted document has its own lifetime. A layout edit can replace it while
 the game state remains shared. Holding an old snapshot keeps its bytes alive.
 
+When a committed tick kept the same ECS storage and the entire staged row
+journal was empty, a new state can reuse the detached rows of a snapshot
+still held by a reader. The reference is weak. Releasing the last reader
+allows the old rows to be freed. The clock, control state, module data and
+diagnostic counter come from the new commit. A row edit, replacement of the
+world or an explicit state change outside the tick discards this opportunity.
+A retained snapshot cannot change the live renderer's change cursor. The
+first read after an entity edit can still copy the entire entity store.
+
 During a publication the settings and script menus use the same settings
 snapshot. Before each scheduled node the executor updates every `GameInput`
 and `GameEvents` binding in place and leaves ordinary resource payloads alone.
@@ -71,7 +80,26 @@ preparation boundary. A rejected preparation preserves the accepted document,
 session and preview; restarting Play rebuilds from its accepted runtime copy.
 Preparation is not permission to alter a Team blueprint.
 
+`GameHost::shared_document()` returns an immutable generation of the accepted
+document. The host's Custom bindings and the Editor preview can retain that
+same generation. An existing reader keeps its previous version across an edit.
+The host acquires the configuration, any affected render controls and player
+settings before publishing a replacement. A failed lock leaves the old
+document and controls in effect. Direct callers of `bind_game_registry` can
+still provide their own mutable document.
+
+With no preview host, the Editor updates its selection without preparing a
+document copy for preview. If a legacy world selection changes the input during
+host construction, the Editor keeps the exact requested document for comparison.
+An edit to a scene still validates resources and prepares a new session.
+These rules do not share live world or script state with Play.
+
 On a whole-game Restart, the host requests the latest confirmed profile before stopping the old world. The persistence service contributes only its declared data key. Other services contribute nothing on restart by default. A pending or failed save refuses the restart. Wait for confirmation or resolve the save error, then retry explicitly. The previous session and worker epoch remain active. Ordinary Restart never asks the storage service to reset a slot.
+
+If a peer rejects teardown after the restart candidate has been prepared, the
+active Custom slot retains its committed script state. The next step resumes
+that slot without resetting it to the initial declaration. A successful Restart
+continues to create new script instances.
 
 Editor delivery prepares active components and source-owned data, validates the
 derived projection and required contracts, then retains the exact authored

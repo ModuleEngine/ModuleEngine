@@ -1,5 +1,5 @@
 //! Native Vulkan renderer. All shading, postprocessing, and Custom passes execute
-//! on the GPU. Scene vertex preparation and final frame readback are CPU work.
+//! on the GPU. Explicit diagnostic output can request CPU readback.
 mod adapter;
 mod capabilities;
 mod compiler;
@@ -32,6 +32,8 @@ pub use graph::{
 pub use graph::{custom_fullscreen_manifest, demo_custom_fullscreen_source};
 pub use instance::validation_error_count;
 pub use module_engine_core::RendererPerformance;
+/// Byte stride of a packed resident vertex, for comparison with FrameWork.
+pub const RESIDENT_VERTEX_BYTES: usize = geometry::RESIDENT_VERTEX_BYTES;
 use presentation::instance;
 pub use retirement::{ProducerRetirementReport, finish_producer_retirements};
 #[cfg(feature = "window-surface")]

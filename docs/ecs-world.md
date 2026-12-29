@@ -234,10 +234,12 @@ canonical ECS. On error, it discards the journal and restores the portable
 system state, resources, events and session metadata. Existing rollback hooks
 restore external targets, including published Rust worker state and renderer
 controls. A retry starts from the last accepted tick.
-The checkpoint copies the scene ID and control data and shares the immutable
-[map of module data](optional-gameplay.md#module-data). First mutable access
-to a shared map copies the entire table to protect rollback and older
-snapshots. The cost of a write can still depend on the complete payload.
+The checkpoint copies the scene ID and control data. Readers share the
+[module index and immutable records](optional-gameplay.md#module-data).
+Writing to a shared index copies its keys and references. Replacing a
+record with `set` preserves the other records in place. Editing a shared
+value with `get_mut` can copy its JSON tree. Returning an owned previous
+value can also require that copy. Older snapshots keep their original data.
 [R1.8](product-roadmap.md#r18-session-checkpoint) records the original cost
 and the separate representative workload.
 

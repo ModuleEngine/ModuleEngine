@@ -1,4 +1,5 @@
 """Export a real G1 with the candidate Full backend and compare two save modes."""
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import shutil
@@ -113,8 +114,112 @@ def compare(package, out, env, background):
     return dict(mode=label, writes=rows, refused=refusal, rejected_reset=status), fresh
 
 
+def edit_first_seed(project, out, source, env):
+    from verified_editor import TRIPLE
+
+    test = "distribution::delivery_tests::full_sources_are_complete_versioned_and_editable_independent_of_tools"
+    log = out / "delivery-test.log"
+    run(["cargo", "test", "--offline", "--locked", "--release", "--target", TRIPLE,
+         "-p", "module-engine-editor", "--bin", "module-engine-editor", "--",
+         test, "--exact", "--format=pretty", "--test-threads=1"], source, env, log, 1800)
+    require(f"test {test} ... ok" in log.read_text(encoding="utf-8", errors="replace"),
+            "The native Full inventory test did not run")
+
+    run(["cargo", "build", "--offline", "--locked", "--release", "--target", TRIPLE,
+         "-p", "module-engine-g1", "--features", "verification", "--example", "first_seed_fixture"],
+        source, env, out / "fixture-build.log", 1800)
+    tool = Path(env["CARGO_TARGET_DIR"]) / TRIPLE / "release/examples/first_seed_fixture.exe"
+    # Only this newly generated project, before sealing. Never edit Player files.
+    inventory(project.parent)
+    (project.parent / ".first-seed-verification").touch(exist_ok=False)
+    routes = out / "routes.json"
+    run([tool], project.parent, dict(env, MODULE_ENGINE_G1_FIXTURE=str(project.parent)), routes, 120)
+    levels = read(routes)
+    require([name for name, _ in levels] == [f"level{i:02d}" for i in range(1, 11)]
+            and levels[0][1] == "N", "Unexpected G1 campaign")
+    return levels
+
+
+def play_campaign(package, out, env, levels):
+    cells = read(package / "project.json")["game"]["scenes"]["level01"]["objects"]
+    require(sum(obj["components"].get("g1.cell") == {"x": 1, "z": 1, "kind": "wall"}
+                for obj in cells) == 1, "Edited wall missing from exported First Seed")
+    profile = out / "campaign"
+    new_profile(profile)
+    moves = {"W": "west", "N": "north", "E": "east", "S": "south"}
+
+    def step(game, action=None):
+        result = game.step(action)
+        require(not result["unsaved_after_completion"]
+                and not result["snapshot"]["services"]["persistence.json"]["last_error"],
+                "Campaign progress was not acknowledged")
+        return result["snapshot"]["module_data"]["g1.profile/1"]
+
+    def reopen(game, expected):
+        slot = owned_save(profile)
+        require(read(slot)["data"] == expected, "Campaign changed on disk")
+        before = digest(slot)
+        require(step(game) == expected and digest(slot) == before, "Reopen lost progress")
+        require(step(game, "g1.continue") == expected, "Continue changed the saved attempt")
+
+    def solve(game, index, route):
+        require(route, "Expected a solution for " + levels[index][0])
+        for direction in route:
+            data = step(game, "g1." + moves[direction])
+        require(levels[index][0] in data["campaign"]["best"], "Unsolved " + levels[index][0])
+        return data
+
+    @contextmanager
+    def session(label):
+        game = Player(package, profile, out / f"campaign-{label}.jsonl", env)
+        try:
+            require(game.receive()["ready"]["device"] == "Headless", "Expected headless Player")
+            yield game
+        finally:
+            game.close()
+        require(game.process.returncode == 0, "Unexpected Player exit")
+
+    with session("new") as game:
+        require(not step(game)["campaign"]["best"], "Campaign must start fresh")
+        step(game, "g1.play")
+        solve(game, 0, levels[0][1])
+        step(game, "g1.next")
+        data = step(game, "g1." + moves[levels[1][1][0]])
+        campaign = data["campaign"]
+        require(campaign["current"] == 1 and saved_win(data)
+                and campaign["attempt"]["history"]["current"]["moves"] == 1,
+                "Expected second level in progress")
+    with session("resume") as game:
+        reopen(game, data)
+        data = solve(game, 1, levels[1][1][1:])
+        for index, (_, route) in enumerate(levels[2:], start=2):
+            require(step(game, "g1.next")["campaign"]["current"] == index, "Level selection failed")
+            data = solve(game, index, route)
+    with session("complete") as game:
+        reopen(game, data)
+    # A combined level switch and move is outside the bounded diagnostic.
+    slot = owned_save(profile)
+    before = digest(slot)
+    mixed = Player(package, profile, out / "campaign-mixed.jsonl", env)
+    try:
+        require(mixed.receive()["ready"], "Missing refusal control")
+        mixed.process.stdin.write('{"actions":["g1.next","g1.north"]}\n')
+        mixed.process.stdin.flush()
+        require(mixed.receive() is None and mixed.process.wait(timeout=30) != 0,
+                "Mixed level switch was accepted")
+        mixed.stderr.flush()
+        require("only bounded stock G1 actions" in Path(mixed.stderr.name).read_text(encoding="utf-8"),
+                "Unexpected reason for mixed input failure")
+    finally:
+        mixed.close()
+    require(digest(slot) == before, "Rejected input overwrote the campaign")
+    return data["campaign"]["best"]
+
+
 def main(output):
-    root, work, out = job_paths(output, "async-save-package", 84)
+    check = Path(output).name
+    require(check in {"async-save-package", "g1-edited-package"}, "Unexpected export check")
+    root, work, out = job_paths(output, check, 84)
     tmp = work / "export-temp"
     tmp.mkdir()
     source = Path.cwd()
@@ -123,6 +228,7 @@ def main(output):
     editor, head, editor_sha = prepare_editor(root, out, env)
     project = out / "fixture" / "project.json"
     run([editor, "--new", "g1", project], source, env, out / "new.log", 240)
+    levels = edit_first_seed(project, out, source, env) if check == "g1-edited-package" else None
     inputs = inventory(project.parent)
     binding = read(project.with_name(project.name + ".module-engine-project.json"))
     require(binding["profile"] == "full" and Path(binding["package_root"]).samefile(source),
@@ -134,6 +240,8 @@ def main(output):
     seal = verified_manifest(package)
     initial = inventory(package)
     require(set(initial) == set(seal["files"]) | {"player.json"}, "Unexpected package content")
+    run([sys.executable, "-I", "-B", source / "scripts/check_game_delivery.py", "first-seed", package],
+        source, env, out / "delivery-check.log", 120)
     native = isolated(work / "profiles")
     # The pipe diagnostic runs headlessly. Turn down only the test profile's
     # own mixer before the separate window comparisons.
@@ -141,6 +249,8 @@ def main(output):
     background, other = compare(package, out, native, True)
     require(fresh == other and [i["sha256"] for i in sync["writes"]] ==
             [i["sha256"] for i in background["writes"]], "Per-action bytes diverge")
+    if levels:
+        write(out / "campaign.json", play_campaign(package, out, native, levels))
     slot = owned_save(out / "sync")
     envelope = read(out / "sync-0.json")
     fresh["settings"].update(music_volume=0., sfx_volume=0.)

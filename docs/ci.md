@@ -67,6 +67,30 @@ The `full` route runs both platforms with native and package checks.
 | `windows-2025` | Workspace, minimal Player, Python unit checks, [license policy](licensing.md#third-party-code), `contracts`, `clippy`, feature subsets | `native-tools` and `package` |
 | `ubuntu-24.04` | Workspace on Mesa lavapipe with pinned DXC, exact no-DXC check, minimal Player, Python unit checks, [license policy](licensing.md#third-party-code), `contracts`, `clippy`, feature subsets | `native` on Mesa lavapipe and `package` |
 
+### Delivery checks on Linux
+
+Two existing jobs run additional checks for the files selected by
+[`delivery_checks`](../scripts/ci_plan.py). An initial or manual run, a change
+to this workflow or a change to the game delivery checker selects both.
+The required matrix and the documentation route stay the same.
+
+- **Release** checks changes to Team packaging, project export or its
+  [delivery test](../scripts/ci_team_delivery.py). The default Editor seals a
+  Full package with two prebuilt G1 variants. It exports a Team package for
+  Crate Garden without Custom code. The moved Team must export its pinned
+  Player without Cargo on the search path. A second move precedes a 960×540
+  offscreen frame on lavapipe, a one-move win and a restart of the process with
+  the winning profile. Separate profiles exercise both save modes. The Release
+  artifact keeps the PNG and a summary of checksums under `team-delivery/`.
+  The test checks the frame size. It does not compare pixels to a reference.
+- **Player** checks changes to SDK export, its verification tool or code in the
+  external counter template. A [pinned older game](external-sdk.md#sdk-upgrade-check)
+  is built with its own SDK, the current SDK and its original SDK again.
+  A stale pin must fail before either switch.
+
+These checks leave out Team consent to run Custom code, actual window input,
+sound output, GPU hardware and clean Windows acceptance.
+
 Every Rust job fetches locked dependencies. The workspace job runs the regular tests
 with pinned cargo-nextest and the doc-tests with Cargo. It combines Nextest JUnit
 results with doc-test counts and records capability skip reasons for each package.
@@ -77,6 +101,19 @@ hidden must pass without a skip in the workspace run. The Scene test uses a
 native renderer without compiling gameplay code. The Rust test gives each of
 the three compiler requests its own deadline. The preceding exact Vulkan check
 runs with Mesa and no DXC and requires one test and its explicit DXC skip reason.
+The [worker lifecycle and timeout](game-worker.md) cases must also execute on Linux.
+A capability skip in either case fails the workspace job.
+
+In the hosted x64 Linux workspace, [Nextest](https://nexte.st/docs/configuration/env-vars/)
+adds library search paths to the DXC directory set by the job. Custom treats the
+extra paths as an unsupported build environment and compiles in a fresh target.
+A [target runner](https://nexte.st/docs/features/target-runners/) restores the original
+DXC-only path for Editor test executions when all additions match the selected
+Rust library paths or Cargo's debug and deps directories. Unknown paths stay
+intact. The job reports counts from JUnit. The runner preserves the binary,
+arguments and exit status. It leaves discovery, other test environments, the
+separate no-DXC check and doc-tests unchanged. All SDK freshness checks and
+the separate export compilation still apply.
 
 The minimal Player is built and tested in separate Cargo invocations with
 `-p module-engine-player --no-default-features`. Its normal and build dependency

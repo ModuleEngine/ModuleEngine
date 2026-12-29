@@ -140,26 +140,36 @@ pub(super) fn pack_texture_atlas<'a>(
         _textures: textures.into_values().collect(),
     })
 }
-pub(crate) fn legacy_vertices(
+/// Without slots the whole scene is expanded. With slots, only the sorted
+/// transparency pass reads this stream. It indexes the resident material rows.
+pub(super) fn expanded_vertices(
     scene: &SceneSnapshot,
     rects: &BTreeMap<usize, [f32; 4]>,
     view: [f32; 3],
+    blend_slots: Option<&[usize]>,
 ) -> (Vec<u8>, usize, Vec<(u32, u32)>) {
+    let is_blended = |item: &module_engine_core::RenderItem| {
+        item.material
+            .pbr
+            .as_ref()
+            .is_some_and(|surface| surface.alpha_mode == AlphaMode::Blend)
+    };
     let mut bytes = Vec::with_capacity(
         scene
             .items
             .iter()
+            .filter(|item| blend_slots.is_none() || is_blended(item))
             .map(|i| i.mesh.triangles.len() * 3 * VERTEX_BYTES)
             .sum(),
     );
     let mut triangle = 0;
     let mut blended = Vec::new();
     for (object, item) in scene.items.iter().enumerate() {
-        let sorted = item
-            .material
-            .pbr
-            .as_ref()
-            .is_some_and(|surface| surface.alpha_mode == AlphaMode::Blend);
+        let sorted = is_blended(item);
+        if blend_slots.is_some() && !sorted {
+            continue;
+        }
+        let material_slot = blend_slots.map_or(object, |slots| slots[object]);
         let first = triangle;
         let mut depth = [f32::INFINITY, f32::NEG_INFINITY];
         let [x, y, z] = std::array::from_fn(|axis| {
@@ -254,7 +264,7 @@ pub(crate) fn legacy_vertices(
                     color[2],
                     color[3],
                     triangle as f32,
-                    (object + 1) as f32,
+                    (material_slot + 1) as f32,
                     uv[0],
                     uv[1],
                     rect[0],
@@ -377,9 +387,9 @@ mod tests {
                 ..Default::default()
             };
             let rects = BTreeMap::new();
-            let implicit = legacy_vertices(&scene, &rects, [0., 0., -1.]).0;
+            let implicit = expanded_vertices(&scene, &rects, [0., 0., -1.], None).0;
             scene.items[0].mesh.normals = vec![[0., 0., 1.]; 3];
-            let explicit = legacy_vertices(&scene, &rects, [0., 0., -1.]).0;
+            let explicit = expanded_vertices(&scene, &rects, [0., 0., -1.], None).0;
             for vertex in 0..3 {
                 let start = vertex * VERTEX_BYTES + 12;
                 let normal = |bytes: &[u8]| {
