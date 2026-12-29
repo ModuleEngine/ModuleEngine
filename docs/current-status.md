@@ -38,6 +38,7 @@ Editor uses GameHost for all playable projects. Opening a project requires `game
 ## Implemented
 
 - **Project files.** Concurrent edits to the same generation cannot both replace the same [authored sources](scene-files.md) through ProjectTools. A late target check failure triggers rollback of earlier writes. Recovery after a process crash across several files remains unconfirmed.
+- **Inspector.** A rejected [scene component edit](component-schemas.md) retains the draft and leaves the document and history unchanged.
 
 - **Minimal audio delivery.** Player selects playback from actual requests. A registered owner can prove the exact stock controller does not read files, allowing unused cue WAVs to be omitted. Unknown or changed code retains the declared library. Authored data and Team rights remain intact. See [audio delivery boundaries](player.md#minimal-audio-package).
 

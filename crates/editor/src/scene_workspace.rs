@@ -194,15 +194,18 @@ impl Editor {
         let (root, _) = self.configure_game_roots();
         let can_select = self.can_author_engine();
         self.game_workbench.set_animation_context(&root, can_select);
-        if let Some(game) =
+        if let Some((game, changes)) =
             self.game_workbench
                 .edit_inspector(ui, &self.document, Some(self.document_revision))
         {
             let mut candidate = self.document.clone();
             candidate.game = Some(game);
-            if let Err(error) = self.commit_scene_document(candidate, "Scene object changed") {
-                self.game_workbench.error = Some(error.clone());
-                self.status = error;
+            match self.commit_scene_document(candidate, "Scene object changed") {
+                Ok(()) => self.game_workbench.accept_inspector_changes(changes),
+                Err(error) => {
+                    self.game_workbench.error = Some(error.clone());
+                    self.status = error;
+                }
             }
         }
         if let Some(error) = &self.game_workbench.error {
@@ -946,6 +949,7 @@ mod tests {
         press_inspector(&mut editor, &ctx, "Apply fields");
         assert!(editor.game_workbench.error.is_none(), "{}", editor.status);
         assert!(!editor.game_workbench.has_inspector_drafts());
+        editor.flush_history();
         assert_eq!(editor.history.entries().len(), history + 1);
         let changed = editor.document.clone();
         assert_ne!(changed, original);
