@@ -120,6 +120,14 @@ pub struct Checkpoint {
     pub created_ms: u64,
     pub document: GraphDocument,
 }
+/// Entries are ordered from oldest to newest. Each rejected file retains
+/// its own diagnostic so a broken version cannot hide a good restore point.
+#[derive(Debug, Default)]
+pub struct CheckpointScan {
+    pub entries: Vec<Checkpoint>,
+    pub errors: Vec<String>,
+}
+
 pub struct CheckpointStore {
     root: PathBuf,
 }
@@ -139,36 +147,128 @@ impl CheckpointStore {
             created_ms: now_ms(),
             document: document.clone(),
         };
-        write_new_json(
-            &self.root.join(format!("{}.json", checkpoint.id)),
-            &checkpoint,
-        )?;
+        let path = self.root.join(format!("{}.json", checkpoint.id));
+        let bytes = serde_json::to_vec_pretty(&checkpoint).map_err(|e| e.to_string())?;
+        publish_checkpoint(&path, |file| file.write_all(&bytes))?;
         Ok(checkpoint)
     }
+
+    /// Strict callers still get an error if any published file is unreadable.
     pub fn list(&self) -> Result<Vec<Checkpoint>, String> {
-        if !self.root.exists() {
-            return Ok(vec![]);
+        let scan = self.recent(usize::MAX)?;
+        if let Some(error) = scan.errors.into_iter().next() {
+            return Err(error);
         }
-        let mut result = vec![];
-        for entry in fs::read_dir(&self.root).map_err(|e| e.to_string())? {
-            let path = entry.map_err(|e| e.to_string())?.path();
-            if path.extension().is_some_and(|x| x == "json") {
-                result.push(read_json::<Checkpoint>(&path)?);
+        Ok(scan.entries)
+    }
+
+    /// Keep at most `limit` complete documents, independent of directory order.
+    pub fn recent(&self, limit: usize) -> Result<CheckpointScan, String> {
+        let dir = match fs::read_dir(&self.root) {
+            Ok(dir) => dir,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(CheckpointScan::default());
+            }
+            Err(e) => return Err(format!("{}: {e}", self.root.display())),
+        };
+        let mut entries = std::collections::BTreeMap::new();
+        let mut errors = Vec::new();
+        for item in dir {
+            let path = match item {
+                Ok(entry) => entry.path(),
+                Err(e) => {
+                    errors.push(format!("{}: {e}", self.root.display()));
+                    continue;
+                }
+            };
+            if path.extension().is_none_or(|x| x != "json") {
+                continue;
+            }
+            match read_checkpoint(&path) {
+                Ok(item) => {
+                    entries.insert((item.created_ms, item.id.clone()), item);
+                    if entries.len() > limit {
+                        entries.pop_first();
+                    }
+                }
+                Err(error) => errors.push(error),
             }
         }
-        result.sort_by(|a, b| (a.created_ms, &a.id).cmp(&(b.created_ms, &b.id)));
-        Ok(result)
+        errors.sort();
+        Ok(CheckpointScan {
+            entries: entries.into_values().collect(),
+            errors,
+        })
     }
+
     pub fn load(&self, id: &str) -> Result<GraphDocument, String> {
-        if id.is_empty()
-            || !id
-                .bytes()
-                .all(|x| x.is_ascii_alphanumeric() || x == b'-' || x == b'_')
-        {
+        if !valid_checkpoint_id(id) {
             return Err("Invalid checkpoint identifier".into());
         }
-        Ok(read_json::<Checkpoint>(&self.root.join(format!("{id}.json")))?.document)
+        Ok(read_checkpoint(&self.root.join(format!("{id}.json")))?.document)
     }
+}
+
+fn valid_checkpoint_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|x| x.is_ascii_alphanumeric() || x == b'-' || x == b'_')
+}
+
+fn read_checkpoint(path: &Path) -> Result<Checkpoint, String> {
+    let metadata = fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !metadata.is_file() {
+        return Err(format!(
+            "{}: expected a regular checkpoint file",
+            path.display()
+        ));
+    }
+    let item: Checkpoint = read_json(path)?;
+    if !valid_checkpoint_id(&item.id) || path.file_stem() != Some(item.id.as_ref()) {
+        return Err(format!(
+            "{}: checkpoint identifier does not match the file name",
+            path.display()
+        ));
+    }
+    Ok(item)
+}
+
+fn publish_checkpoint(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let stage = path.with_extension(format!("{}.part", unique_id()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&stage)
+        .map_err(|e| format!("{}: {e}", stage.display()))?;
+    let written = write(&mut file).and_then(|()| file.sync_all());
+    drop(file);
+    let result = written.and_then(|()| {
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            crate::assets::rename_exclusive(&stage, path)
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            fs::hard_link(&stage, path)
+        }
+    });
+    if let Err(error) = result {
+        return match fs::remove_file(&stage) {
+            Ok(()) => Err(format!("{}: {error}", path.display())),
+            Err(cleanup) => Err(format!(
+                "{}: {error}. Could not remove {}: {cleanup}",
+                path.display(),
+                stage.display()
+            )),
+        };
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = fs::remove_file(&stage);
+    Ok(())
 }
 #[derive(Clone, Debug)]
 pub struct MigratedDocument {
@@ -379,6 +479,73 @@ mod tests {
         assert!(store.load("../project").is_err());
         remove_test_directory(&root);
     }
+    #[test]
+    fn checkpoint_is_hidden_until_complete_and_never_overwrites_a_racing_version() {
+        let root = std::env::temp_dir().join(format!("module-project-{}", unique_id()));
+        let store = CheckpointStore::new(&root);
+        let saved = store
+            .save("known", &demo_document(WorldKind::Objects))
+            .unwrap();
+        let path = root.join("new.json");
+        let before = fs::read(root.join(format!("{}.json", saved.id))).unwrap();
+        let failure = publish_checkpoint(&path, |file| {
+            file.write_all(b"{")?;
+            assert!(!path.exists());
+            assert_eq!(store.list().unwrap().len(), 1);
+            Err(std::io::Error::other("simulated write failure"))
+        })
+        .unwrap_err();
+        assert!(failure.contains("simulated write failure"));
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        assert!(
+            publish_checkpoint(&path, |file| {
+                file.write_all(b"candidate")?;
+                fs::write(&path, b"racing version")
+            })
+            .is_err()
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"racing version");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+        assert_eq!(
+            fs::read(root.join(format!("{}.json", saved.id))).unwrap(),
+            before
+        );
+        remove_test_directory(&root);
+    }
+
+    #[test]
+    fn checkpoint_scan_retains_valid_versions_and_reports_each_unreadable_entry() {
+        let root = std::env::temp_dir().join(format!("module-project-{}", unique_id()));
+        let store = CheckpointStore::new(&root);
+        assert!(store.recent(1).unwrap().entries.is_empty());
+        let original = demo_document(WorldKind::Ecs);
+        let mut record = store.save("good", &original).unwrap();
+        fs::write(root.join("torn.json"), b"{").unwrap();
+        fs::write(root.join("unpublished.part"), b"{").unwrap();
+        fs::create_dir(root.join("folder.json")).unwrap();
+        write_new_json(&root.join("wrong.json"), &record).unwrap();
+        assert!(store.load("wrong").is_err());
+        record.id = "newer".into();
+        record.created_ms += 1;
+        record.document.name = "newest".into();
+        write_new_json(&root.join("newer.json"), &record).unwrap();
+        assert!(store.list().is_err());
+        let scan = store.recent(30).unwrap();
+        assert_eq!(scan.errors.len(), 3);
+        for name in ["torn.json", "wrong.json", "folder.json"] {
+            assert!(scan.errors.iter().any(|error| error.contains(name)));
+        }
+        assert_eq!(scan.entries.len(), 2);
+        assert_eq!(store.load(&scan.entries[0].id).unwrap(), original);
+        assert_eq!(scan.entries[1].document, record.document);
+        let limited = store.recent(1).unwrap();
+        assert_eq!(limited.entries.len(), 1);
+        assert_eq!(limited.entries[0].id, "newer");
+        assert_eq!(fs::read(root.join("torn.json")).unwrap(), b"{");
+        assert_eq!(fs::read(root.join("unpublished.part")).unwrap(), b"{");
+        remove_test_directory(&root);
+    }
+
     #[test]
     fn identical_document_file_transactions_keep_identity_across_eviction_and_branches() {
         let document = demo_document(WorldKind::Objects);

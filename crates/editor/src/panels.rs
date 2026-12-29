@@ -443,6 +443,54 @@ impl Editor {
         }
     }
 
+    pub(super) fn saved_versions(&mut self, ui: &mut egui::Ui, store: &CheckpointStore) {
+        match store.recent(30) {
+            Ok(scan) => {
+                let can_restore = !self.json_dirty
+                    && !self.game_workbench.has_graph_draft()
+                    && !self.game_workbench.has_inspector_drafts()
+                    && !self.node_drafts.has_pending();
+                for entry in scan.entries.iter().rev() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(format!("{} · {}", entry.id, entry.label));
+                        if ui
+                            .add_enabled(
+                                can_restore,
+                                egui::Button::new("Restore"),
+                            )
+                            .on_disabled_hover_text(
+                                "Apply or discard document, graph, Inspector and module drafts before restoring a version."
+                            )
+                            .clicked()
+                        {
+                            if let Err(error) =
+                                self.validate_asset_restore(&entry.document).and_then(|_| {
+                                    self.validate_candidate(
+                                        &entry.document,
+                                        self.can_author_engine(),
+                                    )
+                                })
+                            {
+                                self.status = error;
+                                return;
+                            }
+                            self.flush_history();
+                            self.history.record("Restore version", &entry.document);
+                            self.prune_asset_history();
+                            self.restore_document(entry.document.clone());
+                        }
+                    });
+                }
+                for error in scan.errors {
+                    ui.colored_label(Color32::from_rgb(246, 134, 130), error);
+                }
+            }
+            Err(error) => {
+                ui.colored_label(Color32::from_rgb(246, 134, 130), error);
+            }
+        }
+    }
+
     pub(super) fn history_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("Project history");
         ui.label("History covers graph content, sources, parameters and graph positions. Personal workspaces and simulation state are separate.");
@@ -467,40 +515,8 @@ impl Editor {
                 }
             }
         });
-        egui::CollapsingHeader::new("Saved versions").show(ui, |ui| match store.list() {
-            Ok(checkpoints) => {
-                for entry in checkpoints.iter().rev().take(30) {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(format!("{} · {}", entry.id, entry.label));
-                        if ui
-                            .add_enabled(
-                                !self.json_dirty && !self.game_workbench.has_graph_draft(),
-                                egui::Button::new("Restore"),
-                            )
-                            .clicked()
-                        {
-                            if let Err(error) =
-                                self.validate_asset_restore(&entry.document).and_then(|_| {
-                                    self.validate_candidate(
-                                        &entry.document,
-                                        self.can_author_engine(),
-                                    )
-                                })
-                            {
-                                self.status = error;
-                                return;
-                            }
-                            self.flush_history();
-                            self.history.record("Restore version", &entry.document);
-                            self.prune_asset_history();
-                            self.restore_document(entry.document.clone());
-                        }
-                    });
-                }
-            }
-            Err(error) => {
-                ui.colored_label(Color32::from_rgb(246, 134, 130), error);
-            }
+        egui::CollapsingHeader::new("Saved versions").show(ui, |ui| {
+            self.saved_versions(ui, &store);
         });
         ui.separator();
         ui.heading("Compare and merge files");

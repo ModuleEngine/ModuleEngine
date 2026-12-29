@@ -20,6 +20,7 @@
         "module-engine-editor",
         "--",
         "inspector_rejected_",
+        "saved_versions_restores_",
         "inspector_cache_reuses_source",
         "inspector_component_apply_retains_second_draft",
         "inspector_drafts::tests",

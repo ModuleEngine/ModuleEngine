@@ -878,6 +878,99 @@ mod tests {
     }
 
     #[test]
+    fn saved_versions_restores_a_healthy_sibling_only_after_inspector_resolution() {
+        let mut editor = editor();
+        let ctx = egui::Context::default();
+        let original = editor.document.clone();
+        let mut older = original.clone();
+        older
+            .game
+            .as_mut()
+            .unwrap()
+            .scenes
+            .get_mut("arena")
+            .unwrap()
+            .objects
+            .iter_mut()
+            .find(|o| o.object.id == 1)
+            .unwrap()
+            .object
+            .transform
+            .translation[0] += 2.;
+        let dir = std::env::temp_dir().join(format!(
+            "module-saved-versions-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let store = CheckpointStore::new(&dir);
+        let good = store.save("working", &older).unwrap();
+        std::fs::write(dir.join("torn.json"), b"{").unwrap();
+        let frame = |editor: &mut Editor, events| {
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1600., 800.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| editor.saved_versions(ui, &store),
+            );
+            let mut restore = None;
+            let mut error = false;
+            for shape in &output.shapes {
+                if let egui::Shape::Text(label) = &shape.shape {
+                    error |= label.galley.text().contains("torn.json");
+                    if label.galley.text() == "Restore" {
+                        restore = Some(label.pos + label.galley.size() * 0.5);
+                    }
+                }
+            }
+            output.drop_without_applying_deltas();
+            assert!(error, "missing path of the broken checkpoint");
+            restore.expect("healthy restore button")
+        };
+        let restore = |editor: &mut Editor| {
+            let pos = frame(editor, Vec::new());
+            for pressed in [true, false] {
+                frame(
+                    editor,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+        };
+        inspector_frame(&mut editor, &ctx, vec![], "Apply fields");
+        let fields = editor.game_workbench.inspector_inputs_for_test().0;
+        fields.get_mut("actor").unwrap()["speed"] = serde_json::json!(9.75);
+        assert!(editor.game_workbench.has_inspector_drafts());
+        restore(&mut editor);
+        assert_eq!(editor.document, original);
+        assert!(editor.game_workbench.has_inspector_drafts());
+        editor.game_workbench.discard_inspector_drafts();
+        restore(&mut editor);
+        assert_eq!(editor.document, older, "{}", editor.status);
+        editor.undo();
+        assert_eq!(editor.document, original);
+        assert_eq!(std::fs::read(dir.join("torn.json")).unwrap(), b"{");
+        std::fs::remove_file(dir.join("torn.json")).unwrap();
+        std::fs::remove_file(dir.join(format!("{}.json", good.id))).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn inspector_rejected_raw_reference_keeps_the_exact_draft_until_discard() {
         let mut editor = editor();
         let ctx = egui::Context::default();
