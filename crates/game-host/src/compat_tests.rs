@@ -571,6 +571,85 @@ fn host_restart_restores_world_script_render_audio_and_camera_without_recompilin
     assert_eq!(host.session.state(), &initial);
 }
 #[test]
+fn rejected_restart_keeps_the_live_custom_script_slot() {
+    module_engine_script::requires_offline_sdk!();
+    struct Guard;
+    impl ExecutableSystem for Guard {
+        fn step(&mut self, _: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
+            Ok(())
+        }
+        fn stop(&mut self, _: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
+            Err("peer refused restart".into())
+        }
+    }
+
+    let root = super::test_support::workspace_root();
+    let fixture = module_engine_script::TestArtifactGuard::new(
+        &root.join(".work/test-temp"),
+        "resume-after-stop",
+    )
+    .unwrap();
+    let source = r#"// module-engine-state: {"schema":"resume.v1","initial":{"ticks":0}}
+fn update(ctx: &mut ScriptContext) {
+    ctx.state["ticks"] = serde_json::json!(ctx.state["ticks"].as_u64().unwrap() + 1);
+}
+"#;
+    let script = ScriptCompiler::new(root.clone(), fixture.path().join("compile"))
+        .compile_kind(source, ScriptKind::Update)
+        .unwrap();
+    let slot = Arc::new(Mutex::new(script));
+    let mut document = demo_document();
+    document
+        .custom_sources
+        .insert("game-controller".into(), source.into());
+    let mut registry = game_registry(
+        &document,
+        &root,
+        &BTreeMap::from([("game-controller".into(), slot.clone())]),
+        Arc::default(),
+    )
+    .unwrap();
+    registry
+        .register(
+            SystemDescriptor {
+                id: "test.reject_restart".into(),
+                state_schema: "guard/1".into(),
+                components: vec![],
+                ports: vec![],
+                requires: vec![],
+            },
+            |_| Ok(Box::new(Guard)),
+        )
+        .unwrap();
+    let mut game = document.game.unwrap();
+    game.execution.stages.push(SystemStage {
+        name: "Stop guard".into(),
+        nodes: vec![SystemNode {
+            id: "guard".into(),
+            module: "test.reject_restart".into(),
+            params: Value::Null,
+            bindings: Default::default(),
+            after: vec![],
+        }],
+    });
+    let mut session = GameSession::new_with_registry(game, WorldKind::Objects, registry).unwrap();
+    let tick = |session: &mut GameSession| {
+        assert_eq!(session.step(1. / 60., &GameInput::default()).unwrap(), 1);
+    };
+    tick(&mut session);
+    assert_eq!(slot.lock().unwrap().state().unwrap()["ticks"], 1);
+    assert!(
+        session
+            .restart()
+            .unwrap_err()
+            .contains("peer refused restart")
+    );
+    tick(&mut session);
+    assert_eq!(slot.lock().unwrap().state().unwrap()["ticks"], 2);
+    assert_eq!(session.system_states()["game-controller"]["ticks"], 2);
+}
+
+#[test]
 fn rejected_shader_dependency_watch_tracks_disk_repairs_without_document_edits() {
     module_engine_vulkan::requires_capabilities!(Vulkan, Dxc);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))

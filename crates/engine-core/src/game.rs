@@ -1272,6 +1272,8 @@ mod tests {
         invalid: Arc<AtomicBool>,
         invalid_request: Arc<AtomicUsize>,
         reject_stop: Arc<AtomicBool>,
+        reject_resume: Arc<AtomicBool>,
+        publish_defaults: Arc<AtomicBool>,
         reject_factory: Arc<AtomicBool>,
         published: Arc<AtomicUsize>,
         constructed: Arc<AtomicUsize>,
@@ -1286,12 +1288,24 @@ mod tests {
     impl ExecutableSystem for FixtureSystem {
         fn initialize(
             &mut self,
-            _: &mut SystemContext<'_>,
+            ctx: &mut SystemContext<'_>,
             state: &mut Value,
         ) -> Result<(), String> {
             // A real reinitialization can replace state with its defaults.
             *state = json!(0);
             self.control.started.fetch_add(1, Ordering::SeqCst);
+            if self.control.publish_defaults.load(Ordering::SeqCst) {
+                ctx.game
+                    .module_data
+                    .insert("fixture.startup".into(), json!(true));
+                ctx.set_resource("counter", json!(800))?;
+                ctx.game.world.transform_mut(1).unwrap().translation[0] = 90.;
+                ctx.events
+                    .push(GameEvent::new("Pulse", json!({"object":1})));
+                if self.control.reject_resume.load(Ordering::SeqCst) {
+                    return Err("resume refused".into());
+                }
+            }
             Ok(())
         }
         fn step(&mut self, ctx: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String> {
@@ -2855,6 +2869,57 @@ mod tests {
         session.step(1. / 60., &GameInput::default()).unwrap();
         assert_eq!(session.state().tick, 2);
         assert_eq!(control.started.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn failed_resume_and_later_step_failure_do_not_republish_startup_edits() {
+        for kind in [WorldKind::Objects, WorldKind::Ecs] {
+            let control = FixtureControl::default();
+            let mut session =
+                GameSession::new_with_registry(project(), kind, registry(control.clone())).unwrap();
+            session.step(1. / 60., &input(&[], 60.)).unwrap();
+            let before = session.state().clone();
+            control.reject_stop.store(true, Ordering::SeqCst);
+            assert!(session.restart().unwrap_err().contains("stop rejected"));
+            control.reject_stop.store(false, Ordering::SeqCst);
+            control.publish_defaults.store(true, Ordering::SeqCst);
+            control.reject_resume.store(true, Ordering::SeqCst);
+            assert!(
+                session
+                    .step(1. / 60., &GameInput::default())
+                    .unwrap_err()
+                    .contains("resume refused")
+            );
+            assert_eq!(session.state(), &before);
+            assert!(session.events().is_empty());
+            assert_eq!(session.executor.resources()["counter"].value, json!(1));
+            assert_eq!(control.published.load(Ordering::SeqCst), 1);
+
+            control.reject_resume.store(false, Ordering::SeqCst);
+            control.reject.store(true, Ordering::SeqCst);
+            assert!(
+                session
+                    .step(0., &GameInput::default())
+                    .unwrap_err()
+                    .contains("publication rejected")
+            );
+            assert_eq!(session.state(), &before);
+            assert!(session.events().is_empty());
+            assert_eq!(session.system_states()["step"], json!(1));
+
+            control.reject.store(false, Ordering::SeqCst);
+            assert_eq!(session.step(0., &GameInput::default()).unwrap(), 1);
+            assert_eq!(session.system_states()["step"], json!(2));
+            assert_eq!(session.executor.resources()["counter"].value, json!(2));
+            assert!(!session.state().module_data.contains_key("fixture.startup"));
+            assert_eq!(
+                session.state().world.object(1).unwrap().transform,
+                before.world.object(1).unwrap().transform
+            );
+            assert!(session.events().is_empty());
+            assert_eq!(control.started.load(Ordering::SeqCst), 3);
+            assert_eq!(control.stopped.load(Ordering::SeqCst), 1);
+        }
     }
 
     #[test]

@@ -73,6 +73,11 @@ Preparation is not permission to alter a Team blueprint.
 
 On a whole-game Restart, the host requests the latest confirmed profile before stopping the old world. The persistence service contributes only its declared data key. Other services contribute nothing on restart by default. A pending or failed save refuses the restart. Wait for confirmation or resolve the save error, then retry explicitly. The previous session and worker epoch remain active. Ordinary Restart never asks the storage service to reset a slot.
 
+If a peer rejects teardown after the restart candidate has been prepared, the
+active Custom slot retains its committed script state. The next step resumes
+that slot without resetting it to the initial declaration. A successful Restart
+continues to create new script instances.
+
 Editor delivery prepares active components and source-owned data, validates the
 derived projection and required contracts, then retains the exact authored
 execution graph. Derived parameter caches are rebuilt by Host on launch.

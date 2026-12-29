@@ -467,6 +467,15 @@ impl ExecutableSystem for RustSystem {
         *state = script.state_declaration().initial.clone();
         Ok(())
     }
+    fn resume_after_stop(
+        &mut self,
+        _ctx: &mut SystemContext<'_>,
+        _state: &Value,
+    ) -> Result<(), String> {
+        // The default stop leaves the slot alive. Its current committed state
+        // can include a migration newer than the executor's last mirror.
+        Ok(())
+    }
     fn step(&mut self, ctx: &mut SystemContext<'_>, state: &mut Value) -> Result<(), String> {
         self.pending = None;
         self.checkpoint = None;
