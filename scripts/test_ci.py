@@ -165,18 +165,53 @@ class PolicyTests(unittest.TestCase):
                 else:
                     run.assert_not_called()
 
+    def test_gate_consumes_the_outputs_declared_by_the_workflow(self):
+        # Exercise the actual command output, including the two inner steps.
+        workflow = ci_plan.WORKFLOW_FILE.read_text(encoding="utf-8")
+        block = workflow.split("\n  plan:\n", 1)[1].split("\n    outputs:\n", 1)[1].split("\n    steps:\n", 1)[0]
+        jobs = ci_plan.load_jobs()
+        for path in ("docs/ci.md", "crates/editor/src/camera.rs", "scripts/ci_team_delivery.py",
+                     "scripts/external_sdk.py", ".github/workflows/ci.yml"):
+            selection = ci_plan.select([path])
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp, ExitStack() as ctx:
+                dest = Path(tmp) / "outputs"
+                ctx.enter_context(patch.object(ci_plan, "plan", return_value=selection))
+                ctx.enter_context(patch.object(ci_plan.sys, "argv", ["ci_plan.py"]))
+                ctx.enter_context(patch.object(os, "environ", {"GITHUB_OUTPUT": str(dest)}))
+                ctx.enter_context(patch("builtins.print"))
+                ci_plan.main()
+                lines = dest.read_text(encoding="utf-8").splitlines()
+                outputs = dict(line.split("=", 1) for line in lines)
+                self.assertEqual(len(outputs), len(lines))
+                self.assertCountEqual(block.splitlines(), [
+                    "      " + name + ": ${{ steps.routes.outputs." + name + " }}" for name in outputs
+                ])
+                needs = {name: {"result": "success" if when == "always" or not selection["light"] else "skipped"}
+                         for name, when in jobs.items()}
+                needs["plan"]["outputs"] = outputs
+                ci_plan.check_gate(needs, jobs)
+
     def test_gate_rejects_every_non_success_prerequisite(self):
         for route in ("docs", "site", "policy", "full"):
             light = route != "full"
             native = package = not light
             selected = {"light": str(light).lower(), "native": str(native).lower(),
-                        "package": str(package).lower(), "route": route}
+                        "package": str(package).lower(), "route": route,
+                        "team_delivery": "false", "sdk_upgrade": "false"}
             needs = {job: {"result": "skipped" if light else "success"} for job in
                      ("workspace", "release", "player", "clippy", "contracts", "subsets")}
             for job, enabled in (("documentation", True), ("native", native), ("package", package)):
                 needs[job] = {"result": "success" if enabled else "skipped"}
             needs["plan"] = {"result": "success", "outputs": selected}
             ci_plan.check_gate(needs)
+            for flag in ("team_delivery", "sdk_upgrade"):
+                invalid_flags = [{k: v for k, v in selected.items() if k != flag}, {**selected, flag: ""},
+                                 {**selected, flag: True}, {**selected, "unknown": "false"}]
+                if light:
+                    invalid_flags.append({**selected, flag: "true"})
+                for outputs in invalid_flags:
+                    with self.subTest(route=route, outputs=outputs), self.assertRaises(ValueError):
+                        ci_plan.check_gate({**needs, "plan": {"result": "success", "outputs": outputs}})
             with self.assertRaisesRegex(ValueError, "unexpected prerequisite"):
                 ci_plan.check_gate({**needs, "unlisted": {"result": "success"}})
             for job in needs:
