@@ -33,7 +33,9 @@ as well. When publication of the current validated snapshot fails, the
 synchronous owner retains one serialized envelope of at most 8 MiB. An
 unconfirmed synchronous operation exposes `retry_available`. If true, call
 `retry_pending()` explicitly after resolving the cause. The same slot lease
-and source comparison apply. A failed repeat of the publication can be retried.
+and source comparison apply. If another writer temporarily holds the slot or a
+read fails during retry, the snapshot remains available unless the selected
+read-only policy blocks writes. Retry always checks the source again.
 A newer request, even a malformed request or an unprocessed later write or
 reset in the same batch, invalidates the older snapshot. Stop releases it.
 Failed validation, changed sources and slot resets cannot be replayed. Submit

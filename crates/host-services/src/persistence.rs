@@ -662,10 +662,16 @@ impl HostService for PersistenceService {
         let envelope: Envelope = serde_json::from_slice(&bytes).map_err(|error| {
             self.latch("write", format!("Cannot decode the pending save: {error}"))
         })?;
-        drop(bytes);
         // Recheck ownership and the exact last confirmed source under the
         // same publication lock as an ordinary write.
-        self.write(&envelope.data)
+        let result = self.write(&envelope.data);
+        // A temporary lease or IO refusal before publication must not
+        // consume the only copy. Respect blocked slots and stale revisions.
+        if result.is_err() && !self.write_blocked && matches!(self.error_kind, Some("owner" | "io"))
+        {
+            self.retry_bytes = Some(bytes);
+        }
+        result
     }
     fn reset(&mut self) -> Result<(), String> {
         self.requests = 0;
@@ -1400,6 +1406,52 @@ mod tests {
         assert_eq!(fs::read(&saved.path).unwrap(), replaced);
         drop((saved, other));
         cleanup(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn retry_keeps_its_payload_through_transient_read_failure_unless_policy_blocks_writes() {
+        use std::os::windows::fs::OpenOptionsExt;
+        for read_only in [false, true] {
+            let root = root("sync-retry-read");
+            let cfg = if read_only {
+                recoverable("profile")
+            } else {
+                config("profile")
+            };
+            let mut saved =
+                PersistenceService::new(&root, cfg, Arc::new(AtomicBool::new(false))).unwrap();
+            saved.write(&json!(1)).unwrap();
+            let original = fs::read(&saved.path).unwrap();
+            saved
+                .write_with(&json!(2), |_, _| {
+                    Err(std::io::ErrorKind::PermissionDenied.into())
+                })
+                .unwrap_err();
+            let held = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&saved.path)
+                .unwrap();
+            saved.retry_pending().unwrap_err();
+            assert_eq!(saved.error_kind, Some("io"));
+            assert_eq!(saved.write_blocked, read_only);
+            assert_eq!(saved.can_retry(), !read_only);
+            drop(held);
+            assert_eq!(fs::read(&saved.path).unwrap(), original);
+            if read_only {
+                saved.retry_pending().unwrap_err();
+                assert_eq!(fs::read(&saved.path).unwrap(), original);
+            } else {
+                saved.retry_pending().unwrap();
+                assert_eq!(
+                    service(&root, "profile").initial_module_data()["fixture.resume/1"],
+                    2
+                );
+            }
+            drop(saved);
+            cleanup(&root);
+        }
     }
 
     #[cfg(windows)]
