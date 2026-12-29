@@ -106,8 +106,8 @@ def compare(package, out, env, background):
         status = rejected["snapshot"]["services"]["persistence.json"]
         require(status["last_error"] and not status["writes"] and not status["resets"]
                 and slot.read_bytes() == changed, "Stale reset accepted")
-        if background:
-            require(rejected["unsaved_after_completion"], "Stale reset reported as saved")
+        require(rejected["unsaved_after_completion"] and status["unsaved"],
+                "Stale reset reported as saved")
     finally:
         reopen.close()
     return dict(mode=label, writes=rows, refused=refusal, rejected_reset=status), fresh

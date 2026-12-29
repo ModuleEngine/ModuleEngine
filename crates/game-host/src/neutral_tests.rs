@@ -2711,6 +2711,12 @@ fn headless_saves_require_a_requested_slot_and_a_separate_profile() {
 
 #[test]
 fn headless_saves_preserve_a_changed_slot_and_retry_only_the_current_revision() {
+    for background in [false, true] {
+        check_headless_save_conflict(background);
+    }
+}
+
+fn check_headless_save_conflict(background: bool) {
     let fixture = Fixture::new(false);
     let state = Fixture::new(false);
     let profile = state.root.join("profile");
@@ -2746,7 +2752,10 @@ fn headless_saves_preserve_a_changed_slot_and_retry_only_the_current_revision() 
         values: BTreeMap::from([("fixture.profile".into(), data)]),
         ..Default::default()
     };
-    let mut host = build().with_async_saves().unwrap();
+    let mut host = build();
+    if background {
+        host = host.with_async_saves().unwrap();
+    }
     host.step(DT, &input(json!({"n":1}))).unwrap();
     drain(&mut host);
     assert!(!host.services.has_unsaved_effects());
@@ -2767,12 +2776,27 @@ fn headless_saves_preserve_a_changed_slot_and_retry_only_the_current_revision() 
     let latest = json!({"n":2,"nested":{"new.field":[false,null]}});
     host.step(DT, &input(latest.clone())).unwrap();
     drain(&mut host);
-    assert!(host.services.has_unsaved_effects());
+    assert_eq!(
+        host.session.state().module_data["fixture.real-profile/1"],
+        latest
+    );
     assert_eq!(fs::read(&slot).unwrap(), changed);
+    assert!(host.services.diagnostics()["persistence.json"]["last_error"].is_string());
+    assert!(
+        host.services.has_unsaved_effects(),
+        "background={background}"
+    );
     fs::write(&slot, &original).unwrap();
     assert!(!host.poll_services());
     assert_eq!(fs::read(&slot).unwrap(), original);
-    host.retry_saves();
+    if background {
+        host.retry_saves();
+    } else {
+        assert!(host.services.retry_pending().is_err());
+        assert!(host.services.has_unsaved_effects());
+        // The synchronous service does not own a pending payload to replay.
+        host.step(DT, &input(latest.clone())).unwrap();
+    }
     drain(&mut host);
     assert!(!host.services.has_unsaved_effects());
     drop(host);

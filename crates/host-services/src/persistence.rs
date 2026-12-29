@@ -1078,6 +1078,10 @@ mod tests {
                 .unwrap();
         assert!(recover.initial_module_data().is_empty());
         assert_eq!(recover.diagnostics()["error_kind"], json!("invalid_save"));
+        assert!(
+            !recover.has_unsaved_effects(),
+            "Opening an invalid save is not a write"
+        );
         let error = recover.diagnostics()["last_error"].clone();
         recover.consume(&[]).unwrap();
         recover.reset().unwrap();
@@ -1228,6 +1232,7 @@ mod tests {
         assert!(error.contains("previous save preserved"));
         assert!(saved.write_blocked);
         assert_eq!(saved.diagnostics()["error_kind"], json!("reset"));
+        assert!(saved.has_unsaved_effects());
         assert_eq!(fs::read(&saved.path).unwrap(), bytes);
         assert_eq!(publication_entries(saved.path.parent().unwrap()), 1);
         saved.consume(&[]).unwrap();
@@ -1239,6 +1244,7 @@ mod tests {
             .reset_save_with(|from, to| fs::rename(from, to))
             .unwrap();
         assert!(!saved.write_blocked && saved.last_error.is_none());
+        assert!(!saved.has_unsaved_effects());
         assert_eq!(
             fs::read(saved.recovery_file.as_ref().unwrap()).unwrap(),
             bytes
@@ -1262,12 +1268,15 @@ mod tests {
             })
             .unwrap_err();
         assert_eq!(saved.diagnostics()["error_kind"], json!("write"));
+        assert!(saved.has_unsaved_effects());
         assert!(!saved.write_blocked);
         assert_eq!(fs::read(&saved.path).unwrap(), bytes);
         saved.consume(&[]).unwrap();
         saved.reset().unwrap();
         assert_eq!(saved.last_error.as_deref(), Some(error.as_str()));
+        assert!(saved.has_unsaved_effects());
         saved.write(&json!({"new":2})).unwrap();
+        assert!(!saved.has_unsaved_effects());
         assert!(saved.last_error.is_none() && saved.error_kind.is_none());
         assert_eq!(
             service(&root, "profile").initial_module_data()["fixture.resume/1"],
