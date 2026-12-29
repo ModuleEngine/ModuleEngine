@@ -28,6 +28,8 @@ Use `external-inspector-contracts` to pass a component sheet through the Editor 
 
 For the edited G1 delivery, run `g1-edited-package` with author `async-saves`. It creates a fresh Full project, paints one wall at (1, 1) in First Seed through the grid editing API, saves, reloads and exports. The check verifies the wall in the sealed game, compares both save modes and plays the ten catalog solutions through headless Player. It reopens the second level after one move and the completed campaign. The unedited `async-save-package` remains the timing fixture. Run the clean Windows check separately for actual controls, display and sound.
 
+The Full pin check requires every tracked Rust source and Cargo manifest under `crates/` in the editable `files` inventory. Before editing First Seed, the delivery check also exercises the minimal native source copy. Omitting the declared G1 example from that copy or its manifest fails the check.
+
 <a id="запуск-и-окружение"></a>
 
 ## Launch and Environment

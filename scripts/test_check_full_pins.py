@@ -45,6 +45,19 @@ class FullPinsTests(unittest.TestCase):
         self.write("source.txt", b"dirty checkout")
         self.assertTrue(audit(self.root)["passed"])
 
+    def test_tracked_crate_sources_must_be_in_the_editable_inventory(self):
+        paths = ["crates/demo/Cargo.toml", "crates/demo/examples/first.rs"]
+        for path in paths:
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            self.write(path, b"")
+            self.manifest["backend_files"][path] = hashlib.sha256(b"").hexdigest()
+        self.assertEqual(self.check()["errors"],
+                         ["Full source inventory omits tracked crate file: " + path for path in paths])
+        for path in paths:
+            self.manifest["files"][path] = self.manifest["backend_files"].pop(path)
+        self.assertTrue(self.check()["passed"])
+
+
     def test_incorrect_hash(self):
         self.manifest["files"]["source.txt"] = "0" * 64
         self.assertIn("SHA-256 mismatch", "\n".join(self.check()["errors"]))
