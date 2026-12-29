@@ -318,6 +318,10 @@ manual execution instructions. [Verification registry](../scripts/verification.j
   routes for the default WASAPI output and the virtual WSLg output.
 - `tests::diagnostic_long_attempt_and_idle_cpu_cost` in `module-engine-g1` runs
   through the explicit [`perf-cpu` profile](#perf-cpu) on an uncontended stand.
+- `tests::diagnostic_loaded_history` runs separately through the `g1-idle-history`
+  queue route. The exact Release test covers 10, 1,000 and 10,000 prior moves,
+  with separate simulation and first snapshot timings. It has no renderer or
+  disk service. Keep its samples separate from the paired `perf-cpu` results.
 - The two [R1.2 integration cases](ecs-world.md#r12-verification) run sequentially
   from the Full checkout. They compile Rust workers for the migrated game
   round trip and the standalone Player export.
