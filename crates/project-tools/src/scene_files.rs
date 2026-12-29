@@ -1267,6 +1267,48 @@ mod tests {
     }
 
     #[test]
+    fn import_rolls_back_nested_dependencies_when_the_last_project_write_fails() {
+        let f = Fixture::new();
+        let base = externalize_scenes(&document(), false).unwrap();
+        let state = write(&f, &base);
+        let expected = fs::read(f.project()).unwrap();
+        let workspace = crate::AssetWorkspace::new(&f.0, [])
+            .unwrap()
+            .with_project_source(state);
+        let folder = f.0.join("assets/fresh");
+        let inspect = folder.clone();
+        let result = crate::asset_workspace::with_path_probe(
+            3,
+            move || {
+                for file in ["model.gltf", "geometry.bin", "textures/image.png"] {
+                    assert!(inspect.join(file).is_file());
+                }
+                Err("Refuse final project write".into())
+            },
+            || {
+                workspace.import_project_asset(&base, |stage| {
+                    let files = crate::AssetWorkspace::new(stage, [])?;
+                    files.write_new_file("assets/fresh/geometry.bin", b"bin")?;
+                    files.write_new_file("assets/fresh/textures/image.png", b"png")?;
+                    files.write_new_file(
+                        "assets/fresh/model.gltf",
+                        &serde_json::to_vec(&json!({
+                            "asset":{"version":"2.0"},
+                            "buffers":[{"uri":"geometry.bin","byteLength":3}],
+                            "images":[{"uri":"textures/image.png"}]
+                        }))
+                        .unwrap(),
+                    )
+                })
+            },
+        );
+        assert!(result.unwrap_err().contains("Refuse final project write"));
+        assert!(!folder.exists());
+        assert_eq!(fs::read(f.project()).unwrap(), expected);
+        assert_eq!(read_project_source(&f.project()).unwrap().document, base);
+    }
+
+    #[test]
     fn import_never_claims_an_occupied_directory() {
         let f = Fixture::new();
         let base = externalize_scenes(&document(), false).unwrap();

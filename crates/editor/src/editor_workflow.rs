@@ -5522,6 +5522,88 @@ pub(crate) mod workflow_tests {
     }
 
     #[test]
+    fn importer_commits_a_nested_gltf_closure_and_replays_the_exact_files() {
+        let (fixture, mut editor) = Fixture::new(false);
+        let source = fixture.owner.join("model-source");
+        fs::create_dir_all(source.join("textures")).unwrap();
+        let glb = include_bytes!("../../../assets/models/demo_crystal.glb");
+        let len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let mut model: serde_json::Value = serde_json::from_slice(&glb[20..20 + len]).unwrap();
+        let binary = &glb[28 + len..];
+        let index = model["images"][0]["bufferView"].as_u64().unwrap() as usize;
+        let view = &model["bufferViews"][index];
+        let offset = view["byteOffset"].as_u64().unwrap() as usize;
+        let size = view["byteLength"].as_u64().unwrap() as usize;
+        fs::write(
+            source.join("textures/image.png"),
+            &binary[offset..offset + size],
+        )
+        .unwrap();
+        fs::write(source.join("geometry.bin"), binary).unwrap();
+        model["buffers"][0]["uri"] = serde_json::json!("geometry.bin");
+        model["images"][0] = serde_json::json!({"uri":"textures/image.png"});
+        let selected = source.join("model.gltf");
+        fs::write(&selected, serde_json::to_vec(&model).unwrap()).unwrap();
+
+        let before = editor.document.clone();
+        let initial = AssetManifest::from_value(&before.asset_manifest).unwrap();
+        let ctx = egui::Context::default();
+        editor.perform_asset_action_with_picker(
+            BrowserAction::Import {
+                folder: "assets".into(),
+            },
+            &ctx,
+            |_| Ok(Some(selected)),
+        );
+        drain_file_job(&mut editor, &ctx);
+        assert!(!editor.workflow.show_report, "{}", editor.workflow.report);
+        let after = editor.document.clone();
+        let manifest = AssetManifest::from_value(&after.asset_manifest).unwrap();
+        let added: Vec<_> = manifest
+            .assets
+            .iter()
+            .filter(|(id, _)| !initial.assets.contains_key(*id))
+            .map(|(_, entry)| entry)
+            .collect();
+        assert_eq!(added.len(), 3);
+        let entry = added
+            .iter()
+            .find(|e| e.path.ends_with("/model.gltf"))
+            .unwrap();
+        assert_eq!(entry.dependencies.len(), 2);
+        let root = fixture.root.join(&entry.path);
+        let directory = root.parent().unwrap();
+        let check = |present| {
+            for path in ["model.gltf", "geometry.bin", "textures/image.png"] {
+                let target = directory.join(path);
+                if present {
+                    assert_eq!(
+                        fs::read(&target).unwrap(),
+                        fs::read(source.join(path)).unwrap()
+                    );
+                } else {
+                    assert!(!target.exists());
+                }
+            }
+        };
+        check(true);
+        assert_eq!(project::read(&fixture.path).unwrap(), after);
+        editor.undo();
+        assert_eq!(editor.document, before);
+        assert_eq!(project::read(&fixture.path).unwrap(), before);
+        check(false);
+        editor.redo();
+        assert_eq!(editor.document, after);
+        assert_eq!(project::read(&fixture.path).unwrap(), after);
+        check(true);
+        let mut library = module_engine_content::ContentLibrary::new(&fixture.root).unwrap();
+        assert_eq!(
+            library.load_model(&entry.path).unwrap().dependencies.len(),
+            3
+        );
+    }
+
+    #[test]
     fn asset_import_bounds_the_first_read_before_reserving_a_destination() {
         let (fixture, _) = Fixture::new(false);
         let source = fixture.owner.join("oversize.glb");
