@@ -1101,7 +1101,7 @@ fn author_preview_reuses_content_and_custom_and_rejects_failed_edits_transaction
         assert_ne!(host.render(240, 135).unwrap().rgba, before_pixels);
         let accepted_state = host.session.state().clone();
         let accepted_project = host.session.project().clone();
-        let accepted_document = host.document.clone();
+        let accepted_document = host.accepted_document().clone();
         let mut invalid = document.clone();
         invalid
             .game
@@ -1151,7 +1151,7 @@ fn author_preview_reuses_content_and_custom_and_rejects_failed_edits_transaction
         assert!(host.refresh_author_preview(&structural).is_err());
         assert_eq!(host.session.state(), &accepted_state);
         assert_eq!(host.session.project(), &accepted_project);
-        assert_eq!(host.document, accepted_document);
+        assert_eq!(host.accepted_document(), &accepted_document);
         assert_eq!(*host.live_document.lock().unwrap(), accepted_document);
         assert!(Arc::ptr_eq(
             &cached,

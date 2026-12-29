@@ -209,7 +209,7 @@
     "crates/game-host/Cargo.toml": "b57dce5f89661fe2734e6a787a41bbeb94ea8f752c53073c6f372096ad74d677",
     "crates/game-host/examples/r110_arpg.rs": "ee551e9e1867c2368f6492765c50e2e735e929e53d2f5fead4e3399d53c63ee7",
     "crates/game-host/src/activity.rs": "229136561233b3a0ea302e8bc54462cca1a955d9394f7edc3c186e0eb4f27d71",
-    "crates/game-host/src/compat_tests.rs": "a365edffc50fbd0d7a4cd4ba2f45d5fd2a70c3e83f73ecc3580221f84686fead",
+    "crates/game-host/src/compat_tests.rs": "9a59a9444f0075b0202b7d31d33362c5d96fd4f357de41b45c458e98f9e0efdf",
     "crates/game-host/src/game_host.rs": "417af464ab3dcf8dfb0532e3c5823b66402c044ce2c6ff707928674bfaf52505",
     "crates/game-host/src/game_wait.rs": "f0ae83d6821e1148fd316e1e0bf79e74f7bb1eee1dd80ac1667ab82028c6bed9",
     "crates/game-host/src/game_worker.rs": "873c5436bb36fdb3868afa49166d6210a3f3784694ba39a8f96467145f0f77ee",
