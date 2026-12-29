@@ -906,7 +906,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir(&dir).unwrap();
-        let store = CheckpointStore::new(&dir);
+        let store = module_engine_project::CheckpointStore::new(&dir);
         let good = store.save("working", &older).unwrap();
         std::fs::write(dir.join("torn.json"), b"{").unwrap();
         let frame = |editor: &mut Editor, events| {

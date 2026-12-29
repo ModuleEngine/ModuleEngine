@@ -2862,6 +2862,12 @@ pub(crate) mod workflow_tests {
         let saved = fs::read(&fixture.path).unwrap();
         editor.assets.test_material_details(&fixture.root).hide();
         assert_eq!(editor.assets.material_draft_labels().len(), 2);
+        assert!(
+            editor
+                .checkpoint_restore_blocker()
+                .unwrap()
+                .contains("material drafts")
+        );
         for action in [
             Action::Open,
             Action::OpenPath(fixture.path.clone()),

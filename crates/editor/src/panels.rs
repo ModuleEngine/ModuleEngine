@@ -443,24 +443,27 @@ impl Editor {
         }
     }
 
+    pub(super) fn checkpoint_restore_blocker(&self) -> Option<String> {
+        if self.json_dirty || self.game_workbench.has_graph_draft() {
+            return Some(
+                "Apply or discard the JSON and Gameplay Systems drafts before restoring a version."
+                    .into(),
+            );
+        }
+        self.require_resolved_module_tools("restoring a version")
+            .err()
+    }
+
     pub(super) fn saved_versions(&mut self, ui: &mut egui::Ui, store: &CheckpointStore) {
         match store.recent(30) {
             Ok(scan) => {
-                let can_restore = !self.json_dirty
-                    && !self.game_workbench.has_graph_draft()
-                    && !self.game_workbench.has_inspector_drafts()
-                    && !self.node_drafts.has_pending();
+                let blocker = self.checkpoint_restore_blocker();
                 for entry in scan.entries.iter().rev() {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(format!("{} · {}", entry.id, entry.label));
                         if ui
-                            .add_enabled(
-                                can_restore,
-                                egui::Button::new("Restore"),
-                            )
-                            .on_disabled_hover_text(
-                                "Apply or discard document, graph, Inspector and module drafts before restoring a version."
-                            )
+                            .add_enabled(blocker.is_none(), egui::Button::new("Restore"))
+                            .on_disabled_hover_text(blocker.as_deref().unwrap_or_default())
                             .clicked()
                         {
                             if let Err(error) =

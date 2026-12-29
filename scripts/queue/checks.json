@@ -21,6 +21,8 @@
         "--",
         "inspector_rejected_",
         "saved_versions_restores_",
+        "material_drafts_guard_every_transition_and_save_even_when_hidden",
+        "stateful_tools_resolve_only_their_own_proposals_and_inactive_discard_needs_no_factory",
         "inspector_cache_reuses_source",
         "inspector_component_apply_retains_second_draft",
         "inspector_drafts::tests",

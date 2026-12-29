@@ -14,7 +14,7 @@ In-memory history belongs to the currently open document and resets when another
 
 The editor writes and synchronizes a temporary sibling before publishing the checkpoint under its final name without replacement. A leftover `.part` file is ignored. This procedure does not guarantee recovery after a power failure.
 
-**Saved versions** shows up to 30 readable checkpoints, newest first. It reports unreadable JSON, non-regular entries and mismatched file names separately. Other checkpoints stay available. Resolve pending File JSON, Gameplay Systems, Inspector and module parameter drafts before **Restore**. The strict `CheckpointStore::list` API still reports a failed scan when any published entry is invalid.
+**Saved versions** shows up to 30 readable checkpoints, newest first. It reports unreadable JSON, non-regular entries and mismatched file names separately. Other checkpoints stay available. Resolve pending File JSON, Gameplay Systems, Inspector, material, module parameter and stateful tool drafts before **Restore**. Finish or cancel an open scene dialog first. The strict `CheckpointStore::list` API still reports a failed scan when any published entry is invalid.
 
 Assets-window operations, including import, folder creation, rename, move, file deletion and restoration, have their own history boundary even without a JSON change. Undo/Redo restore files and document together, checking current file contents before rollback; the result is saved. If an external tool changed a file after the operation, the editor refuses to overwrite it through history. A completed Move/Rotate/Scale gesture also creates one entry; Escape cancels an unfinished gesture.
 

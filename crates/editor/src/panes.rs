@@ -2218,6 +2218,11 @@ mod tests {
             editor.module_tool_states["module.620"].dirty
                 && editor.module_tool_states["module.621"].dirty
         );
+        let blocker = editor.checkpoint_restore_blocker().unwrap();
+        assert!(
+            blocker.contains("Tool A") && blocker.contains("Tool B"),
+            "{blocker}"
+        );
         use super::super::editor_workflow::Command;
         for command in [
             Command::Open,
