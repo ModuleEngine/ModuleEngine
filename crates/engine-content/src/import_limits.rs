@@ -7,7 +7,7 @@ pub(super) const FILE_BYTES: usize = 128 * 1024 * 1024;
 const MODEL_BYTES: usize = 512 * 1024 * 1024;
 const MODEL_ERROR: &str = "glTF model exceeds the 512 MiB expanded payload budget";
 
-pub(super) fn read_file(path: &Path, kind: &str, available: usize) -> Result<Vec<u8>, String> {
+fn open_regular(path: &Path, kind: &str) -> Result<(fs::File, u64), String> {
     let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let meta = file
         .metadata()
@@ -18,8 +18,41 @@ pub(super) fn read_file(path: &Path, kind: &str, available: usize) -> Result<Vec
             path.display()
         ));
     }
-    read_bounded(file, meta.len(), kind, available.min(FILE_BYTES))
+    Ok((file, meta.len()))
+}
+
+pub(super) fn read_file(path: &Path, kind: &str, available: usize) -> Result<Vec<u8>, String> {
+    let (file, length) = open_regular(path, kind)?;
+    read_bounded(file, length, kind, available.min(FILE_BYTES))
         .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Read the encoded bytes once for an import that will publish the same bytes.
+pub fn read_import_source(path: &Path) -> Result<Vec<u8>, String> {
+    read_file(path, "Import source", FILE_BYTES)
+}
+
+/// Preserve the editor's content-based directory prefix without retaining a
+/// second full model or texture while the importer validates it independently.
+pub fn import_source_hash(path: &Path) -> Result<String, String> {
+    let (file, length) = open_regular(path, "Import source")?;
+    bounded_hash(file, length, FILE_BYTES as u64).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn bounded_hash(reader: impl Read, length: u64, limit: u64) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+
+    const TOO_LARGE: &str = "Import source exceeds 128 MiB";
+    if length > limit {
+        return Err(TOO_LARGE.into());
+    }
+    let mut hash = Sha256::new();
+    let count =
+        std::io::copy(&mut reader.take(limit + 1), &mut hash).map_err(|error| error.to_string())?;
+    if count > limit {
+        return Err(TOO_LARGE.into());
+    }
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 fn read_bounded(
@@ -194,6 +227,19 @@ mod tests {
         assert!(read_bounded(&mut source, 2, "buffer", 3).is_err());
         assert_eq!(source.position(), 4);
         assert_eq!(read_bounded(&mut source, 2, "buffer", 2).unwrap(), b"ef");
+    }
+
+    #[test]
+    fn import_name_hash_never_scans_past_the_growth_sentinel() {
+        let mut source = std::io::Cursor::new(b"abcdef");
+        assert!(bounded_hash(&mut source, 4, 3).is_err());
+        assert_eq!(source.position(), 0);
+        assert!(bounded_hash(&mut source, 2, 3).is_err());
+        assert_eq!(source.position(), 4);
+        assert_eq!(
+            bounded_hash(&b"abc"[..], 3, 3).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     fn scene_bytes(vertices: usize, instances: usize, primitives: usize) -> Vec<u8> {

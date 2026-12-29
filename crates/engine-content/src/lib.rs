@@ -9,6 +9,7 @@ mod texture_cache;
 use animation::{Matrix, PrimitiveNode, PrimitiveSkin, Rig, Skin, row_major};
 use base64::Engine;
 use import_limits::{FILE_BYTES, Payload, PlannedNode, ScenePlan, read_file};
+pub use import_limits::{import_source_hash, read_import_source};
 pub use module_engine_core::PoseClip as AnimationClip;
 use module_engine_core::{
     AlphaMode, Material, Mesh, MetallicRoughness, RenderItem, SceneSnapshot, TextureEncoding,
