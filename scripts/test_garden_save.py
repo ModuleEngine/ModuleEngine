@@ -280,6 +280,12 @@ class PreparationTests(unittest.TestCase):
             report = probe.prepare(root, receipt)
             self.assertEqual(len(report["files"]), 5)
             self.assertTrue((root / "crates/engine-core/src/garden_save_probe.rs").is_file())
+            host = (root / "crates/game-host/src/game_host.rs").read_text(encoding="utf-8")
+            body = host.split("fn consume_session_events(&mut self) {", 1)[1]
+            context = body.index("::context(self.session.state().tick, self.session.events().iter()")
+            span = body.index('::Span::new("consume_services")')
+            self.assertLess(context, span)
+            self.assertLess(span, body.index("self.services.consume(self.session.events())"))
             service = (root / "crates/host-services/src/persistence.rs").read_text(encoding="utf-8")
             wait = service.index('::Span::new("publication_lock_wait")')
             lease = service.index("let _guard = publication\n            .publication", wait)
