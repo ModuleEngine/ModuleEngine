@@ -1,4 +1,30 @@
 {
+  "resident-mesh-contracts": {
+    "group": "gpu",
+    "timeout_seconds": 3600,
+    "render": "offscreen",
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-vulkan",
+        "--lib",
+        "replaced_meshes_do_not_consume",
+        "gpu_scene_capacity_fallback",
+        "posed_layout_reconciles",
+        "posed_meshes_reuse",
+        "--",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    ]
+  },
   "asset-retention-contracts": {
     "group": "gpu",
     "timeout_seconds": 3600,

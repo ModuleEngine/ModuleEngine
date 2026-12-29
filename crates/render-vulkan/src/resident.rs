@@ -1371,6 +1371,90 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
+    fn replaced_meshes_do_not_consume_the_live_scenes_buffer_budget() {
+        crate::requires_capabilities!(Vulkan, Dxc);
+        let mut renderer = VulkanRenderer::new().unwrap();
+        if !renderer.capabilities().resident_scene {
+            return;
+        }
+        let mut snapshot = ObjectsWorld::demo().snapshot();
+        snapshot.items.truncate(1);
+        let mesh = &snapshot.items[0].mesh;
+        let vertices = mesh.vertices.len();
+        let indices = mesh.triangles.len() * 3;
+        renderer.storage_buffer_limit =
+            (2 * vertices * super::super::geometry::RESIDENT_VERTEX_BYTES).max(2 * indices * 4)
+                as u64;
+        let graph = default_graph(RenderPath::Forward);
+        let draw = |r: &mut VulkanRenderer, input: super::super::SceneInput<'_>| {
+            r.render_scene(
+                input,
+                Camera::default(),
+                96,
+                64,
+                &graph,
+                &BTreeMap::new(),
+                &RenderOverrides::default(),
+            )
+            .unwrap()
+        };
+        let mut source = ResidentScene::default();
+        for revision in 0..8 {
+            snapshot.items[0].mesh.vertices[0][0] += 0.03125;
+            if revision == 4 {
+                source = ResidentScene::default();
+            }
+            source
+                .apply(SceneUpdate::Reset {
+                    revision,
+                    snapshot: snapshot.clone(),
+                })
+                .unwrap();
+            if revision == 2 {
+                let before = renderer.gpu_scene.pool.vertex_count;
+                let candidate = renderer.gpu_scene.prepare(&renderer, &source);
+                drop(candidate);
+                assert_eq!(renderer.gpu_scene.pool.vertex_count, before);
+            }
+            let actual = draw(
+                &mut renderer,
+                super::super::SceneInput::Retained(&mut source),
+            );
+            let work = renderer.last_frame_work().unwrap();
+            let pool = &renderer.gpu_scene.pool;
+            let buffers = renderer.gpu_scene.buffers.as_ref().unwrap();
+            eprintln!(
+                "RESIDENT_EDIT revision={revision} live=1 resident={} meshes={} vertices={} indices={} vertex_capacity={} index_capacity={}",
+                work.resident_scene,
+                pool.meshes.values().map(Vec::len).sum::<usize>(),
+                pool.vertex_count,
+                pool.index_count,
+                buffers.vertices.size,
+                buffers.indices.size
+            );
+            let reference = draw(&mut renderer, super::super::SceneInput::Snapshot(&snapshot));
+            assert_eq!(actual.rgba, reference.rgba);
+            assert_eq!(actual.stats, reference.stats);
+            assert!(
+                work.resident_scene,
+                "single live mesh fell back at revision {revision}"
+            );
+            assert!(renderer.gpu_scene.pool.vertex_count <= 2 * vertices);
+            assert!(renderer.gpu_scene.pool.index_count <= 2 * indices);
+            draw(
+                &mut renderer,
+                super::super::SceneInput::Retained(&mut source),
+            );
+            let repeated = renderer.last_frame_work().unwrap();
+            assert!(repeated.resident_scene);
+            assert_eq!(
+                (repeated.vertex_write_bytes, repeated.mesh_index_write_bytes),
+                (0, 0)
+            );
+        }
+    }
+
+    #[test]
     fn gpu_culling_draws_zero_visible_items_and_respects_the_indirect_limit() {
         crate::requires_capabilities!(Vulkan, Dxc);
         let mut renderer = VulkanRenderer::new().unwrap();
