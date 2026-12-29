@@ -5559,6 +5559,15 @@ pub(crate) mod workflow_tests {
         let selected = source.join("model.gltf");
         fs::write(&selected, serde_json::to_vec(&model).unwrap()).unwrap();
 
+        // Undo returns to the accepted catalog, including the first scan's
+        // normalization of an empty manifest. Establish it before this edit.
+        let mut indexed = editor.document.clone();
+        AssetWorkspace::new(&fixture.root, [])
+            .unwrap()
+            .synchronize(&mut indexed)
+            .unwrap();
+        editor.accept_asset_index(indexed);
+        assert!(editor.save_workflow(), "{}", editor.status);
         let before = editor.document.clone();
         let initial = AssetManifest::from_value(&before.asset_manifest).unwrap();
         let ctx = egui::Context::default();
