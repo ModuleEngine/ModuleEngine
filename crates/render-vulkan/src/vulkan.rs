@@ -6310,10 +6310,14 @@ struct Config { float4 camera[4]; float4 values[4]; };
                         )
                         .unwrap();
                     let work = renderer.last_frame_work().unwrap();
+                    assert_eq!(actual.rgba.len(), 96 * 64 * 4);
+                    assert_eq!(expected.rgba.len(), actual.rgba.len());
                     let mismatch = actual
                         .rgba
-                        .chunks_exact(4)
-                        .zip(expected.rgba.chunks_exact(4))
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(expected.rgba.as_chunks::<4>().0)
                         .filter(|(a, b)| a != b)
                         .count();
                     eprintln!(
