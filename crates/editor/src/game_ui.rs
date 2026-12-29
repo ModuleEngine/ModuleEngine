@@ -2507,7 +2507,9 @@ impl GameWorkbench {
         composition: &CompositionContext,
         source: &InspectorSource,
     ) -> Option<(GameProject, InspectorChanges)> {
-        let mut game = original.clone();
+        // Edit only the selected object. A repaint must not duplicate unrelated
+        // scenes or prefabs, or compare the whole project to discover a no-op.
+        let mut game = std::borrow::Cow::Borrowed(original);
         let mut changes = InspectorChanges::default();
         let InspectorSource {
             activity,
@@ -2547,12 +2549,17 @@ impl GameWorkbench {
             ui.label("Play · editing is available after Stop");
         }
         egui::ScrollArea::vertical().show(ui,|ui|{
-            if let Some(id)=self.selected && let Some(entity)=resolved.iter().find(|entity|entity.object.id==id).cloned(){
-                let templates=game.prefabs.clone();
-                let attached=entity.components.keys().cloned().collect::<BTreeSet<_>>();
-                let parents=game.scenes[&self.scene].objects.iter().filter(|object|object.object.id!=id).map(|object|object.object.id).collect::<Vec<_>>();
-                let object=game.scenes.get_mut(&self.scene).unwrap().objects.iter_mut().find(|object|object.object.id==id).unwrap();
-                let prefab=object.prefab.as_ref().and_then(|name|templates.get(name));
+            if let Some(id) = self.selected
+                && let Some(entity) = resolved.iter().find(|entity| entity.object.id == id)
+                && let Some(scene) = original.scenes.get(&self.scene)
+                && let Some(index) = scene.objects.iter().position(|object| object.object.id == id)
+            {
+                let templates = &original.prefabs;
+                let attached = entity.components.keys().cloned().collect::<BTreeSet<_>>();
+                let parents = scene.objects.iter().filter(|object| object.object.id != id).map(|object| object.object.id);
+                let mut edited = scene.objects[index].clone();
+                let object = &mut edited;
+                let prefab = object.prefab.as_ref().and_then(|name| templates.get(name));
                 let draft_base=entity.components.clone();
                 self.inspector_drafts.activate((self.scene.clone(),id),draft_base,draft_schemas.clone(),raw.clone().unwrap_or_default(),&mut self.component_drafts,&mut self.advanced);
                 ui.add_enabled_ui(!self.play_session,|ui|{
@@ -2579,7 +2586,7 @@ impl GameWorkbench {
                     egui::ComboBox::from_id_salt("object-prefab").selected_text(object.prefab.as_deref().unwrap_or("No template")).show_ui(ui,|ui|{
                         ui.selectable_value(&mut object.prefab,None,"No template");for name in templates.keys(){ui.selectable_value(&mut object.prefab,Some(name.clone()),name);}
                     });
-                    if object.prefab!=before{link_template(object,&entity,&templates);}
+                    if object.prefab!=before{link_template(object,entity,templates);}
                     let visible=self.component_drafts.keys().filter(|name|active.contains(*name)&&schemas.schema(name).is_some()).cloned().collect::<Vec<_>>();
                     for name in visible{let schema=schemas.schema(&name).unwrap();ui.add_space(16.);ui.push_id(&name,|ui|{egui::CollapsingHeader::new(egui::RichText::new(&schema.label).size(16.).strong()).default_open(true).show(ui,|ui|{
                         ui.small(format!("{} · contract {}",schema.owner_module,schema.version));
@@ -2627,26 +2634,43 @@ impl GameWorkbench {
                 if active.contains("mesh")||active.contains("material"){self.asset_ui(ui,manifest,object,prefab,!self.play_session);}
                 if active.contains("mesh"){self.animation_ui(ui,manifest,object,prefab,&composition.animation);}
                 ui.add_enabled_ui(!self.play_session,|ui|{ui.horizontal_wrapped(|ui|{ui.label("New linked template");ui.text_edit_singleline(&mut self.template_name);});});
-                if ui.add_enabled(!self.play_session,egui::Button::new("Create template from selected")).clicked(){match create_template(&mut game,&self.scene,&entity,&self.template_name){Ok(_)=>self.template_name.clear(),Err(error)=>self.error=Some(error)}}
-                let template_name=game.scenes[&self.scene].objects.iter().find(|object|object.object.id==id).and_then(|object|object.prefab.clone());
-                if let Some(name)=template_name&&let Some(template)=game.prefabs.get_mut(&name){
-                    self.linked_template_ui(ui, &name, template, schemas, &fields);
+                if edited != scene.objects[index] {
+                    game.to_mut().scenes.get_mut(&self.scene).unwrap().objects[index] = edited;
+                }
+                if ui.add_enabled(!self.play_session, egui::Button::new("Create template from selected")).clicked() {
+                    match create_template(game.to_mut(), &self.scene, entity, &self.template_name) {
+                        Ok(_) => self.template_name.clear(),
+                        Err(error) => self.error = Some(error),
+                    }
+                }
+                if let Some(name) = game.scenes[&self.scene].objects[index].prefab.as_ref()
+                    && let Some(template) = game.prefabs.get(name)
+                    && let Some(replacement) = self.linked_template_ui(ui, name, template, schemas, &fields)
+                {
+                    let key = name.clone();
+                    game.to_mut().prefabs.insert(key, replacement);
                 }
             }
         });
         // A formatting-only Apply or a reset to the inherited value can be
         // accepted without creating a new authored revision.
-        (game != *original || changes.raw || !changes.fields.is_empty()).then_some((game, changes))
+        let applied = changes.raw || !changes.fields.is_empty();
+        match game {
+            std::borrow::Cow::Borrowed(_) if !applied => None,
+            std::borrow::Cow::Owned(ref value) if !applied && value == original => None,
+            candidate => Some((candidate.into_owned(), changes)),
+        }
     }
 
     fn linked_template_ui(
         &mut self,
         ui: &mut egui::Ui,
         name: &str,
-        template: &mut Prefab,
+        template: &Prefab,
         schemas: &ComponentRegistry,
         fields: &ComponentEditorContext<'_>,
-    ) {
+    ) -> Option<Prefab> {
+        let mut replacement = None;
         ui.collapsing(format!("Linked template source: {name}"), |ui| {
             let mut draft = self
                 .template_drafts
@@ -2676,7 +2700,7 @@ impl GameWorkbench {
                     }
                 }
                 if ui.add_enabled(draft.value != draft.base, egui::Button::new("Apply template defaults to instances")).clicked() {
-                    *template = draft.value.clone();
+                    replacement = Some(draft.value.clone());
                 }
             });
             // The editor still has to validate and publish this candidate. Keep
@@ -2685,6 +2709,7 @@ impl GameWorkbench {
                 self.template_drafts.insert(name.to_owned(), draft);
             }
         });
+        replacement
     }
     /// Shared controls for both the Rust editor and the Game window. Compiled
     /// instances and rejected state belong to Game, independently of preview Scripts.
@@ -6599,6 +6624,107 @@ pub fn update(ctx: &mut ScriptContext) {
         workbench.select(None);
         let no_selection = draw(&mut workbench, &document, 3);
         assert!(no_selection.1.raw.is_none());
+    }
+
+    #[test]
+    fn inspector_applies_only_the_linked_template_and_retains_a_rejected_draft() {
+        let root = crate::project::source_root();
+        let mut document = crate::source_modules::tests::document();
+        let game = document.game.as_mut().unwrap();
+        let base = Prefab {
+            color: [180, 150, 90, 255],
+            components: BTreeMap::new(),
+        };
+        let mut changed = base.clone();
+        changed.color = [80, 90, 100, 255];
+        game.prefabs.insert("linked".into(), base.clone());
+        game.prefabs.insert("untouched".into(), base.clone());
+        let scene = game.scenes.get_mut("empty").unwrap();
+        scene.objects[0].prefab = Some("linked".into());
+        let mut unrelated = scene.clone();
+        unrelated.objects[0].object.id = 7;
+        unrelated.objects[0]
+            .components
+            .insert("other".into(), json!({"tag":null}));
+        game.scenes.insert("other".into(), unrelated);
+        let original = game.clone();
+        let mut workbench = GameWorkbench::default();
+        workbench.set_engine_context(None, &root);
+        workbench.scene = "empty".into();
+        workbench.select(Some(1));
+        workbench.template_drafts.insert(
+            "linked".into(),
+            TemplateDraft {
+                base,
+                value: changed.clone(),
+            },
+        );
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|style| style.animation_time = 0.);
+        let frame = |workbench: &mut GameWorkbench, events| {
+            let mut proposal = None;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(1200., 1600.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    if let Some((candidate, _)) = workbench.edit_inspector(ui, &document, Some(5)) {
+                        proposal = Some(candidate);
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            (output, proposal)
+        };
+        let click = |workbench: &mut GameWorkbench, label: &str| {
+            let (before, untouched) = frame(workbench, vec![]);
+            assert!(untouched.is_none());
+            let point = before
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => {
+                        Some(text.pos + text.galley.size() * 0.5)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {label}"));
+            let mut proposal = None;
+            for pressed in [true, false] {
+                let (_, candidate) = frame(
+                    workbench,
+                    vec![
+                        egui::Event::PointerMoved(point),
+                        egui::Event::PointerButton {
+                            pos: point,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                );
+                if candidate.is_some() {
+                    assert!(proposal.is_none());
+                    proposal = candidate;
+                }
+            }
+            proposal
+        };
+        assert!(click(&mut workbench, "Linked template source: linked").is_none());
+        let candidate = click(&mut workbench, "Apply template defaults to instances").unwrap();
+        let mut expected = original.clone();
+        expected.prefabs.insert("linked".into(), changed.clone());
+        assert_eq!(candidate, expected);
+        assert_eq!(document.game.as_ref().unwrap(), &original);
+        workbench.reconcile_template_drafts(document.game.as_ref());
+        assert_eq!(workbench.template_drafts["linked"].value, changed);
+        workbench.reconcile_template_drafts(Some(&candidate));
+        assert!(workbench.template_drafts.is_empty());
     }
 
     #[test]
