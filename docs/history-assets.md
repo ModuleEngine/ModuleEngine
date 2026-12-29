@@ -34,7 +34,7 @@ Save result with conflicts creates a new merge-*.json with the document and conf
 
 Persisted `MergeConflict` and `DocumentChange` records use `schema_version: 1`. Each optional JSON value is `{ "state": "missing" }` or `{ "state": "present", "value": ... }`; the latter preserves explicit `null`, empty objects and opaque payloads. Unversioned records are readable only when every value field is present and non-null. A legacy null is ambiguous and is rejected: prepare a fresh report from the original documents. Missing fields, malformed values and unsupported versions are rejected before a result can be resolved; no project is changed by report loading. The public `Option<Value>` API and project/checkpoint formats are unchanged.
 
-Library functions: diff_documents, merge_documents, MergeResult::resolve and ConflictChoice::Custom for a custom value. Duplicate IDs are rejected so normalization cannot lose nodes. After a merge, nodes-array order may change; IDs define connection semantics. Live coediting, locks, server synchronization and automatic asset merging are not implemented.
+The library offers diff_documents, merge_documents, MergeResult::resolve and ConflictChoice::Custom for a custom value. Duplicate IDs are rejected so normalization cannot lose nodes. After a merge the nodes array may change order. IDs define connection semantics. [Local file publication](scene-files.md) uses a short-lived OS lock. Live coediting, collaborative editing locks, server synchronization and automatic asset merging remain unsupported.
 
 <a id="ресурсы"></a>
 
