@@ -339,7 +339,8 @@ impl Editor {
             return Err("Apply or discard the Gameplay Systems draft before saving. It is not included in the saved project.".into());
         }
         if self.json_dirty {
-            let candidate = serde_json::from_str(&self.json_draft)
+            let candidate = self
+                .parse_document_draft()
                 .map_err(|error| format!("JSON not applied: {error}"))?;
             self.validate_file_bindings(&candidate)?;
             Ok(candidate)

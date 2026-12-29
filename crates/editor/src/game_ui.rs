@@ -2856,7 +2856,7 @@ impl GameWorkbench {
                             .desired_rows(4),
                     );
                     if ui.button("Apply with this state").clicked() {
-                        match serde_json::from_str(&self.migration) {
+                        match module_engine_project::parse_authored_json(&self.migration) {
                             Ok(state) => {
                                 let _ = self.apply_rejected_custom(
                                     &rejected_id,
@@ -2865,8 +2865,7 @@ impl GameWorkbench {
                                 );
                             }
                             Err(error) => {
-                                self.custom_errors
-                                    .insert(rejected_id.clone(), error.to_string());
+                                self.custom_errors.insert(rejected_id.clone(), error);
                             }
                         }
                     }
@@ -3394,9 +3393,9 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                     ui.label(&node.id);
                     ui.text_edit_singleline(&mut self.params);
                     if ui.button("Update draft params").clicked() {
-                        match serde_json::from_str(&self.params) {
+                        match module_engine_project::parse_authored_json(&self.params) {
                             Ok(v) => node.params = v,
-                            Err(e) => self.error = Some(e.to_string()),
+                            Err(e) => self.error = Some(e),
                         }
                     }
                 });
@@ -3442,12 +3441,17 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                     self.graph_text_dirty = true;
                 }
                 if ui.button("Load JSON into draft").clicked() {
-                    match serde_json::from_str::<ExecutionGraph>(&self.graph_text) {
+                    match module_engine_project::parse_authored_json(&self.graph_text).and_then(
+                        |value| {
+                            serde_json::from_value::<ExecutionGraph>(value)
+                                .map_err(|error| error.to_string())
+                        },
+                    ) {
                         Ok(value) => {
                             draft = value;
                             self.graph_text_dirty = false;
                         }
-                        Err(e) => self.error = Some(e.to_string()),
+                        Err(e) => self.error = Some(e),
                     }
                 }
             });
@@ -4288,7 +4292,7 @@ fn apply_component_with_defaults(
     }
 }
 fn apply_raw_object(object: &mut AuthoredObject, text: &str) -> Result<(), String> {
-    let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let value: Value = module_engine_project::parse_authored_json(text)?;
     let components = serde_json::from_value(value["components"].clone())
         .map_err(|_| "components must be a map")?;
     let overrides = serde_json::from_value(value["overrides"].clone())
@@ -6816,6 +6820,30 @@ pub fn update(ctx: &mut ScriptContext) {
                 );
             }
         }
+    }
+
+    #[test]
+    fn ambiguous_draft_raw_component_is_never_partially_applied() {
+        let mut object = AuthoredObject::new(WorldObject {
+            id: 1,
+            parent: None,
+            transform: Transform::default(),
+            color: [255; 4],
+        });
+        let before = object.clone();
+        let text =
+            r#"{"components":{"foreign":{"a":[{"k":1,"k":2}]}},"overrides":{},"references":{}}"#;
+        assert!(
+            apply_raw_object(&mut object, text)
+                .unwrap_err()
+                .contains("Duplicate JSON key 'k'")
+        );
+        assert_eq!(object, before);
+        apply_raw_object(&mut object, r#"{"components":{"foreign":{"a":[{"k":1},{"k":null}]}},"overrides":{},"references":{}}"#).unwrap();
+        assert_eq!(
+            object.components["foreign"],
+            serde_json::json!({"a":[{"k":1},{"k":null}]})
+        );
     }
 
     #[test]
