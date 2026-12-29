@@ -202,6 +202,9 @@ jobs:
       - name: Build the separate native game in Release
         env: *build_env
         run: cargo build --offline --locked --manifest-path examples/native-game/Cargo.toml --target-dir target --release
+      - name: Build and replay the standalone SDK consumer outside the workspace
+        env: *build_env
+        run: python -B scripts/queue/external_sdk.py --ci-check
       - *reports
 
   subsets:

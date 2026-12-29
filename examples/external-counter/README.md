@@ -2,31 +2,49 @@
 
 [English](README.md) | [Русский](README.ru.md)
 
-This is a separate Cargo workspace and a separately delivered example template.
-It is not an installed SDK module. The Full SDK tool exports the template with
-its source commit and file hashes, then creates a new consumer beside its fixed
-`../sdk` installation and writes `sdk.lock.json`. Do not build this template in
-place or change SDK source files to implement game rules.
+The template creates a separate Cargo workspace. Keep the installed SDK
+unchanged in a sibling directory called `sdk`. Use a trusted exported template
+with Python 3.9 or later, Rust, the platform toolchain and cached dependencies.
+From the exported template directory, use new destinations for projects.
 
-The project owns `sample.counter`, `CounterState`, its state schema and object
-motion rule. Build explicitly with `cargo build --offline --release`; keep the
-resulting project `Cargo.lock` and use `--locked` for later builds and tests.
-Run `cargo test --offline --locked --release -- --test-threads=1` for catalog,
-write-access rollback and independent-session checks.
+```text
+python -IB sdk.py create E:/my-counter/sdk E:/my-counter/game my.counter .
+cd E:/my-counter/game
+python -IB sdk.py verify .
+python -IB build.py first
+python -IB build.py test
+```
 
-Copy the executable to a new delivery folder, call it with `--seal <new adjacent
-content directory>`, then run it without arguments for 120 headless GameHost
-ticks or with `--window` for the normal Player window and software renderer.
-Runtime uses only the executable and adjacent `content`, without Cargo, Editor
-or source discovery. It does not enable audio or persistence. A package for a
-different project ID or SDK pin is rejected; existing content is never repinned.
-Visible-window behavior needs separate verification; no performance claim is
-made by this example.
+The project owns `sample.counter`, `CounterState`, its schema and motion rule.
+Keep the resulting `Cargo.lock`. Use `python -IB build.py build` for subsequent
+Release builds. Builds and tests check the SDK before and after Cargo. Raw Cargo
+skips those checks. Replace the SDK only after review, keep the old copy for
+rollback and update this project's binding with
+`python -IB sdk.py pin . <reviewed-sdk-package-sha256>`. The tests cover catalog,
+write-access rollback and independent sessions.
 
-To vary data without rebuilding, copy the same executable to another new folder
-and call `--seal <new adjacent content directory> --red 17`. Its final-world
-report must show red 17 with the unchanged executable hash. The window title is
-`ModuleEngine / External Counter`. A separate window check confirms the visible
-result. Native code remains in this project: the version 1.1.0 upgrade used by
-the verification changes the counter increment from one to two, producing 240
-after 120 simulation ticks. It never edits the installed SDK.
+In the game window, Space adds 60 once per press. R restarts the session.
+The count on the HUD comes from the accepted game state. The game supplies
+its own callbacks to `run_host_with_ui`. The test sends a key event through
+egui and checks the next HUD text without opening a native window.
+
+Keep `sample-counter-pack` in the build directory. Copy `sample-counter-game`
+to a new delivery folder and run the build's `sample-counter-pack --seal
+<new delivery folder>/content` once. On Windows both binaries end in `.exe`.
+The game accepts no arguments for 120 headless GameHost ticks or `--window`
+for the Player window with software rendering. It rejects `--seal`. Deliver
+only the game and its adjacent `content`. Runtime needs no Cargo, Editor or
+source discovery. Audio and persistence are disabled. A different project ID
+or SDK pin fails validation. Existing content is never repinned.
+
+Build this template with a fixed SDK containing `LICENSE-MIT`, `LICENSE-APACHE`
+and `THIRD-PARTY-LICENSES.txt`. The packer includes those same files and
+`README.txt` in the sealed content. Keep all seven content files together.
+
+To vary data without recompiling, copy the same game executable to another
+new folder. Use the original `sample-counter-pack --seal <other folder>/content
+--red 17`. Its final-world report must show red 17 with an unchanged game
+executable hash. Verify the visible result separately in the window titled
+`ModuleEngine / External Counter`. This test establishes no performance budget.
+The version 1.1.0 check changes only the external game's increment from one to
+two and produces 240 after 120 ticks. It leaves installed SDK source untouched.

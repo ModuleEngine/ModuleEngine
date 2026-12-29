@@ -83,6 +83,13 @@ The minimal Player is built and tested in separate Cargo invocations with
 graph must exclude game packages and Vulkan. The Player's test-only Two Arenas
 fixture is outside that graph.
 
+In both Player jobs, a separate [external SDK consumer](external-sdk.md)
+builds from a committed SDK and template outside the engine workspace. The
+check rejects a changed SDK, builds and tests the project with its delivered
+tools, seals the eight-file game, relocates its development inputs and runs
+120 headless ticks. It checks the project identity and observed counter.
+This step uses the existing Cargo cache and needs no display or GPU.
+
 The feature subsets job builds each of G1, Puzzle and ARPG on its own for
 Editor and Player, the three Editor profiles, and a headless Player in all
 eight combinations of audio, persistence and Rapier. It also builds a Player

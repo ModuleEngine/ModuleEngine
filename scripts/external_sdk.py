@@ -15,6 +15,8 @@ import shutil
 import subprocess
 import tempfile
 
+NOTICES = ("LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-LICENSES.txt")
+
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -37,12 +39,12 @@ def relative(name):
     return path
 
 
-def inventory(root):
+def inventory(root, manifest="sdk-package.json"):
     files = {}
     for path in sorted(root.rglob("*")):
         if path.is_symlink():
             raise ValueError(f"SDK cannot contain links: {path}")
-        if path.is_file() and path != root / "sdk-package.json":
+        if path.is_file() and path != root / manifest:
             files[path.relative_to(root).as_posix()] = digest(path)
     return files
 
@@ -101,12 +103,14 @@ def export(source, destination, package_revision="1"):
         name = encoded.decode("utf-8")
         if name.startswith("examples/external-counter/"):
             continue  # Consumer template is a separate delivery, never SDK code.
-        if name in ("Cargo.toml", "Cargo.lock", "engine-sdk.json", "LICENSE-MIT", "LICENSE-APACHE") or name.startswith(("crates/", "assets/", "examples/")):
+        if name in ("Cargo.toml", "Cargo.lock", "engine-sdk.json", *NOTICES) or name.startswith(("crates/", "assets/", "examples/")):
             relative(name)
             mode, kind, oid = attrs.split()
             if mode not in (b"100644", b"100755") or kind != b"blob":
                 raise ValueError(f"SDK source is not a regular file: {name}")
             selected.append((name, oid.decode()))
+    if not set(NOTICES).issubset(name for name, _ in selected):
+        raise ValueError("Incomplete distribution notices in the SDK source")
     destination.mkdir(parents=True)
     blobs = subprocess.run(["git", "cat-file", "--batch"], cwd=source,
                            input="".join(oid + "\n" for _, oid in selected).encode(),
@@ -139,7 +143,14 @@ def export_template(source, destination):
     names = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", commit, "examples/external-counter"], cwd=source, text=True).splitlines()
     if not names:
         raise ValueError("Committed consumer template is absent")
+    # The exported developer template is self-contained. Bind the utility
+    # to the same audited commit, never the caller's working copy.
+    if any(Path(name).relative_to("examples/external-counter").parts[0].casefold() == "sdk.py"
+           for name in names):
+        raise ValueError("Reserved consumer tool path sdk.py")
+    utility = subprocess.check_output(["git", "show", commit + ":scripts/external_sdk.py"], cwd=source)
     destination.mkdir(parents=True)
+    (destination / "sdk.py").write_bytes(utility)
     for name in names:
         relative(name)
         path = destination / Path(name).relative_to("examples/external-counter")
@@ -149,7 +160,7 @@ def export_template(source, destination):
         "schema_version": 1,
         "origin_profile": "full",
         "source_commit": commit,
-        "files": inventory(destination),
+        "files": inventory(destination, "template-package.json"),
     })
     return digest(destination / "template-package.json")
 
@@ -171,8 +182,7 @@ def create(sdk, project, project_id, template):
         raise ValueError("Place the fixed SDK at the consumer's sibling ../sdk")
     template = template.resolve(strict=True)
     template_manifest = read(template / "template-package.json")
-    actual = inventory(template)
-    actual.pop("template-package.json", None)
+    actual = inventory(template, "template-package.json")
     if template_manifest.get("schema_version") != 1 or template_manifest.get("origin_profile") != "full" or actual != template_manifest.get("files"):
         raise ValueError("Consumer template source inventory differs")
     shutil.copytree(template, project)
@@ -238,13 +248,14 @@ def verify_consumer(project):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    command = commands.add_parser("export")
-    command.add_argument("source", type=Path)
-    command.add_argument("destination", type=Path)
-    command.add_argument("--package-revision", default="1")
-    command = commands.add_parser("export-template")
-    command.add_argument("source", type=Path)
-    command.add_argument("destination", type=Path)
+    if Path(__file__).with_name("check_full_pins.py").is_file():
+        command = commands.add_parser("export")
+        command.add_argument("source", type=Path)
+        command.add_argument("destination", type=Path)
+        command.add_argument("--package-revision", default="1")
+        command = commands.add_parser("export-template")
+        command.add_argument("source", type=Path)
+        command.add_argument("destination", type=Path)
     command = commands.add_parser("create")
     command.add_argument("sdk", type=Path)
     command.add_argument("project", type=Path)
