@@ -1,4 +1,60 @@
 {
+  "inspector-edit-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification,history-probe",
+        "--bin",
+        "module-engine-editor",
+        "--",
+        "game_ui::tests::inspector_",
+        "inspector_drafts::tests",
+        "inspector_rejected_",
+        "scene_copy_template_creation_and_instance_fields",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    ]
+  },
+  "authoring-gesture-cost": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 3600,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification,history-probe",
+        "--bin",
+        "module-engine-editor",
+        "--",
+        "first_history_raw_group_gesture_release_and_json_visibility",
+        "first_history_scene_preview_cost_and_cancel",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    ]
+  },
   "asset-import-reader-contracts": {
     "group": "gpu",
     "render": "offscreen",

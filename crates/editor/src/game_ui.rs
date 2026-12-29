@@ -6482,6 +6482,67 @@ pub fn update(ctx: &mut ScriptContext) {
         document
     }
 
+    #[cfg(feature = "history-probe")]
+    #[test]
+    fn inspector_warm_draw_with_unrelated_scene() {
+        let root = crate::project::source_root();
+        for other_objects in [0_u64, 2048, 8192] {
+            let mut document = crate::source_modules::tests::document();
+            let game = document.game.as_mut().unwrap();
+            let seed = &game.scenes["empty"].objects[0];
+            let objects = (0..other_objects)
+                .map(|i| {
+                    let mut next = seed.clone();
+                    next.object.id = 2 + i;
+                    next.components
+                        .insert("example.spin".into(), json!({"speed": 1.0}));
+                    next
+                })
+                .collect();
+            game.scenes.insert(
+                "unrelated".into(),
+                AuthoredScene {
+                    name: "Unrelated".into(),
+                    objects,
+                },
+            );
+            crate::host::validate_document_at(&document, &root).unwrap();
+            let original = document.clone();
+            let mut workbench = GameWorkbench::default();
+            workbench.set_engine_context(None, &root);
+            workbench.scene = "empty".into();
+            workbench.select(Some(1));
+            let context = egui::Context::default();
+            let mut draw = || {
+                let mut output = context.run_ui(egui::RawInput::default(), |ui| {
+                    assert!(workbench.edit_inspector(ui, &document, Some(1)).is_none());
+                });
+                output.textures_delta.clear();
+                assert!(!output.shapes.is_empty());
+                assert!(workbench.error.is_none(), "{:?}", workbench.error);
+                let cache = workbench.inspector_cache.as_ref().unwrap();
+                assert_eq!(cache.selected, Some(1));
+                assert_eq!(cache.scene, "empty");
+                Arc::clone(&cache.prepared)
+            };
+            let warm = draw();
+            let mut times = Vec::with_capacity(40);
+            for _ in 0..40 {
+                let started = std::time::Instant::now();
+                let current = draw();
+                times.push(started.elapsed().as_secs_f64() * 1000.);
+                assert!(Arc::ptr_eq(&warm, &current));
+            }
+            assert_eq!(document, original);
+            assert!(!workbench.has_inspector_drafts());
+            times.sort_by(f64::total_cmp);
+            println!(
+                "INSPECTOR_WARM_DRAW {}",
+                json!({"other_objects":other_objects,"sorted_ms":times,"median_ms":(times[19]+times[20])/2.,"p95_ms":times[37],"scope":"cached selection, one egui update, no native presentation"})
+            );
+        }
+    }
+
     #[test]
     fn inspector_cache_reuses_source_and_reconciles_changed_authoring() {
         let root = crate::project::source_root();
