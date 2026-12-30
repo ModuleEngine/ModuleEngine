@@ -2,12 +2,12 @@
 //! This emits portable input actions; the host remains the setting authority.
 use eframe::egui::{self, Rect};
 use module_engine_core::{
-    GameInput, ScriptSettingsSnapshot, ScriptUiItem, ScriptUiSnapshot, script_ui_action_key,
+    GameInput, PlayerSettingsSnapshot, PlayerUiItem, PlayerUiSnapshot, player_ui_action_key,
 };
 use serde_json::Value;
 
 #[derive(Default)]
-pub struct ScriptUiResponse {
+pub struct PlayerUiResponse {
     pub input: GameInput,
     pub blocks_world: bool,
 }
@@ -49,15 +49,15 @@ fn bound_choice_popup(ctx: &egui::Context, response: &egui::Response, rect: Rect
 
 /// Panel positions and widths are logical points relative to the Game viewport.
 /// `settings` is accepted host state; `displayed` belongs to the actual frame.
-pub fn draw_script_ui(
+pub fn draw_player_ui(
     ui: &mut egui::Ui,
     rect: Rect,
-    menus: &ScriptUiSnapshot,
-    settings: &ScriptSettingsSnapshot,
-    displayed: &ScriptSettingsSnapshot,
+    menus: &PlayerUiSnapshot,
+    settings: &PlayerSettingsSnapshot,
+    displayed: &PlayerSettingsSnapshot,
     error: Option<&str>,
-) -> ScriptUiResponse {
-    let mut result = ScriptUiResponse::default();
+) -> PlayerUiResponse {
+    let mut result = PlayerUiResponse::default();
     if !rect.is_positive() {
         return result;
     }
@@ -69,7 +69,7 @@ pub fn draw_script_ui(
             let position = rect.min + egui::vec2(panel.position[0], panel.position[1]);
             let window = egui::Window::new(&panel.title)
                 .auto_sized()
-                .id(egui::Id::new(("script-menu", ui.id(), instance, &panel.id)))
+                .id(egui::Id::new(("player-menu", ui.id(), instance, &panel.id)))
                 .fixed_pos(position)
                 .constrain_to(rect)
                 .min_width(0.)
@@ -94,10 +94,10 @@ pub fn draw_script_ui(
                     }
                     for item in &panel.items {
                         match item {
-                            ScriptUiItem::Text { text } => {
+                            PlayerUiItem::Text { text } => {
                                 ui.add(egui::Label::new(text).wrap());
                             }
-                            ScriptUiItem::Choice { id, label, setting } => {
+                            PlayerUiItem::Choice { id, label, setting } => {
                                 let Some(current) = settings
                                     .get(setting)
                                     .filter(|setting| !setting.options.is_empty())
@@ -161,7 +161,7 @@ pub fn draw_script_ui(
                                                             // Clicking the current option is meaningful: the host
                                                             // can retry a previously failed persistence write.
                                                             let key =
-                                                                script_ui_action_key(instance, id);
+                                                                player_ui_action_key(instance, id);
                                                             result
                                                                 .input
                                                                 .actions
@@ -229,7 +229,7 @@ pub fn draw_script_ui(
         }
     }
     if !drawn && let Some(error) = error {
-        let area = egui::Area::new(egui::Id::new(("script-menu-error", ui.id())))
+        let area = egui::Area::new(egui::Id::new(("player-menu-error", ui.id())))
             .fixed_pos(rect.min + egui::vec2(8., 8.))
             .constrain_to(rect)
             .show(ui.ctx(), |ui| {
@@ -249,24 +249,24 @@ pub fn draw_script_ui(
 mod tests {
     use super::*;
     use module_engine_core::{
-        ScriptSettingOption, ScriptSettingPersistence, ScriptSettingSnapshot, ScriptUiPanel,
-        script_ui_actions,
+        PlayerSettingOption, PlayerSettingPersistence, PlayerSettingSnapshot, PlayerUiPanel,
+        player_ui_actions,
     };
     use serde_json::json;
 
-    fn fixture() -> (ScriptUiSnapshot, ScriptSettingsSnapshot) {
+    fn fixture() -> (PlayerUiSnapshot, PlayerSettingsSnapshot) {
         let menus = [(
             "actor.one:[2]".into(),
-            vec![ScriptUiPanel {
+            vec![PlayerUiPanel {
                 id: "custom/panel".into(),
                 title: "Author menu".into(),
                 position: [16., 16.],
                 width: 260.,
                 items: vec![
-                    ScriptUiItem::Text {
+                    PlayerUiItem::Text {
                         text: "A game-owned explanation".into(),
                     },
-                    ScriptUiItem::Choice {
+                    PlayerUiItem::Choice {
                         id: "edge:choice/[0]".into(),
                         label: "Edge treatment".into(),
                         setting: "custom/setting:[1]".into(),
@@ -277,21 +277,21 @@ mod tests {
         .into();
         let settings = [(
             "custom/setting:[1]".into(),
-            ScriptSettingSnapshot {
+            PlayerSettingSnapshot {
                 label: "Arbitrary setting".into(),
                 options: vec![
-                    ScriptSettingOption {
+                    PlayerSettingOption {
                         id: "option/one".into(),
                         label: "Soft edges".into(),
                     },
-                    ScriptSettingOption {
+                    PlayerSettingOption {
                         id: "option:two".into(),
                         label: "Sharp pixels".into(),
                     },
                 ],
                 selected: Some("option/one".into()),
                 source: "project".into(),
-                persistence: ScriptSettingPersistence {
+                persistence: PlayerSettingPersistence {
                     enabled: true,
                     saved: true,
                     error: None,
@@ -305,12 +305,12 @@ mod tests {
 
     fn frame(
         ctx: &egui::Context,
-        menus: &ScriptUiSnapshot,
-        settings: &ScriptSettingsSnapshot,
-        displayed: &ScriptSettingsSnapshot,
+        menus: &PlayerUiSnapshot,
+        settings: &PlayerSettingsSnapshot,
+        displayed: &PlayerSettingsSnapshot,
         error: Option<&str>,
         events: Vec<egui::Event>,
-    ) -> (egui::FullOutput, ScriptUiResponse) {
+    ) -> (egui::FullOutput, PlayerUiResponse) {
         // egui Area::begin marks a previously unseen Window as an invisible,
         // non-interactable sizing pass. Settle that native container before
         // asserting visibility or sending a click, as the running UI does.
@@ -326,12 +326,12 @@ mod tests {
 
     fn raw_frame(
         ctx: &egui::Context,
-        menus: &ScriptUiSnapshot,
-        settings: &ScriptSettingsSnapshot,
-        displayed: &ScriptSettingsSnapshot,
+        menus: &PlayerUiSnapshot,
+        settings: &PlayerSettingsSnapshot,
+        displayed: &PlayerSettingsSnapshot,
         error: Option<&str>,
         events: Vec<egui::Event>,
-    ) -> (egui::FullOutput, ScriptUiResponse) {
+    ) -> (egui::FullOutput, PlayerUiResponse) {
         raw_frame_at(
             ctx,
             menus,
@@ -345,14 +345,14 @@ mod tests {
 
     fn raw_frame_at(
         ctx: &egui::Context,
-        menus: &ScriptUiSnapshot,
-        settings: &ScriptSettingsSnapshot,
-        displayed: &ScriptSettingsSnapshot,
+        menus: &PlayerUiSnapshot,
+        settings: &PlayerSettingsSnapshot,
+        displayed: &PlayerSettingsSnapshot,
         error: Option<&str>,
         rect: Rect,
         events: Vec<egui::Event>,
-    ) -> (egui::FullOutput, ScriptUiResponse) {
-        let mut result = ScriptUiResponse::default();
+    ) -> (egui::FullOutput, PlayerUiResponse) {
+        let mut result = PlayerUiResponse::default();
         let output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(
@@ -364,7 +364,7 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                result = draw_script_ui(ui, rect, menus, settings, displayed, error);
+                result = draw_player_ui(ui, rect, menus, settings, displayed, error);
             },
         );
         (output, result)
@@ -425,7 +425,7 @@ mod tests {
         output.drop_without_applying_deltas();
         let (output, result) = draw(click(visible));
         assert_eq!(
-            script_ui_actions(&result.input, "actor.one:[2]")["edge:choice/[0]"],
+            player_ui_actions(&result.input, "actor.one:[2]")["edge:choice/[0]"],
             json!("option:two")
         );
         assert!(result.blocks_world);
@@ -592,7 +592,7 @@ mod tests {
             output.drop_without_applying_deltas();
             let (output, result) = frame(&ctx, &menus, &settings, &settings, None, click(selected));
             assert_eq!(
-                script_ui_actions(&result.input, "actor.one:[2]")["edge:choice/[0]"],
+                player_ui_actions(&result.input, "actor.one:[2]")["edge:choice/[0]"],
                 json!(option)
             );
             assert!(result.input.values.is_empty() && !result.input.restart);
@@ -827,7 +827,7 @@ mod tests {
             }],
         );
         assert_eq!(
-            script_ui_actions(&result.input, "actor.one:[2]").get("edge:choice/[0]"),
+            player_ui_actions(&result.input, "actor.one:[2]").get("edge:choice/[0]"),
             Some(&json!(option)),
             "before={focused:?}/{focused_rect:?}; parent={choice_id:?}; after={:?}; space={}; open={}; input={:?}",
             ctx.memory(|memory| memory.focused()),
@@ -849,8 +849,8 @@ mod tests {
         let (output, _) = frame(&ctx, &menus, &settings, &settings, None, vec![]);
         assert_eq!(output.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "Soft edges")).count(), 2);
         assert_ne!(
-            script_ui_action_key("actor.one:[2]", "edge:choice/[0]"),
-            script_ui_action_key("actor:one.[2]", "edge:choice/[0]")
+            player_ui_action_key("actor.one:[2]", "edge:choice/[0]"),
+            player_ui_action_key("actor:one.[2]", "edge:choice/[0]")
         );
         assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().contains("Applying") || text.galley.text().contains("Not saved") || text.galley.text().contains("Saved"))));
         let second_choice = text_rect(&output, "Soft edges").center();
@@ -870,10 +870,10 @@ mod tests {
         output.drop_without_applying_deltas();
         let (output, result) = frame(&ctx, &menus, &settings, &settings, None, click(option));
         assert_eq!(
-            script_ui_actions(&result.input, "actor:one.[2]")["edge:choice/[0]"],
+            player_ui_actions(&result.input, "actor:one.[2]")["edge:choice/[0]"],
             json!("option:two")
         );
-        assert!(script_ui_actions(&result.input, "actor.one:[2]").is_empty());
+        assert!(player_ui_actions(&result.input, "actor.one:[2]").is_empty());
         output.drop_without_applying_deltas();
     }
 }

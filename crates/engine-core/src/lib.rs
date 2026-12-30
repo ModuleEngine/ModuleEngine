@@ -25,13 +25,13 @@ mod lighting;
 mod material_asset;
 mod module_manifest;
 mod physics;
+mod player_settings;
 mod presentation;
 mod registry;
 mod render;
 mod render_scene_update;
 mod runtime;
 mod scenes;
-mod script_settings;
 mod settings;
 mod skin_pose;
 #[cfg(feature = "system-access-checks")]
@@ -107,6 +107,13 @@ pub use physics::{
     PhysicsQueries, PhysicsQuery, PhysicsQueryError, PhysicsQueryFilter, PhysicsQueryResponse,
     PhysicsQueryResult, PhysicsShape,
 };
+pub use player_settings::{
+    PLAYER_SETTINGS_DATA_KEY, PLAYER_SETTINGS_WRITE_EVENT, PlayerPreferencesConfig,
+    PlayerSettingOption, PlayerSettingPersistence, PlayerSettingRequest, PlayerSettingSnapshot,
+    PlayerSettingsSnapshot, PlayerUiItem, PlayerUiPanel, PlayerUiSnapshot, player_ui_action_key,
+    player_ui_actions, resolve_player_settings, validate_player_setting_request,
+    validate_player_ui,
+};
 pub use presentation::{
     PRESENTATION_RESET_EVENT, PresentationIdentity, interpolate_model, interpolate_scene_models,
 };
@@ -123,12 +130,6 @@ pub use runtime::{RenderRoute, Runtime, RuntimeError};
 pub use scenes::{
     AuthoredName, AuthoredObject, AuthoredScene, GameEntity, GameProject, Prefab,
     SceneAssetBinding, component_override_owner,
-};
-pub use script_settings::{
-    PLAYER_SETTINGS_DATA_KEY, PLAYER_SETTINGS_WRITE_EVENT, PlayerPreferencesConfig,
-    ScriptSettingOption, ScriptSettingPersistence, ScriptSettingRequest, ScriptSettingSnapshot,
-    ScriptSettingsSnapshot, ScriptUiItem, ScriptUiPanel, ScriptUiSnapshot, resolve_script_settings,
-    script_ui_action_key, script_ui_actions, validate_script_setting_request, validate_script_ui,
 };
 pub use settings::{
     Comparison, ComponentValues, EngineConfiguration, EngineExposure, ExposedParameter,

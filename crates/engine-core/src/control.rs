@@ -288,7 +288,7 @@ fn validate_object_map(candidate: &BTreeMap<u64, WorldObject>) -> Result<(), Str
 }
 
 /// Dry-run portable world validation. Hosts can stage renderer controls first,
-/// then validate this batch before committing either side of a script packet.
+/// then validate this batch before applying any part of a native command batch.
 pub fn validate_world_commands(
     objects: &[WorldObject],
     commands: &[WorldCommand],

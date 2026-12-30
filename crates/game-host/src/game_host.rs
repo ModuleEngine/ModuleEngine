@@ -546,7 +546,7 @@ struct AuthoredPresentationRequest {
     camera: Camera,
     scene: AuthoredSceneKey,
     controls: RenderOverrides,
-    settings: ScriptSettingsSnapshot,
+    settings: PlayerSettingsSnapshot,
 }
 
 #[derive(Clone, PartialEq)]
@@ -602,7 +602,7 @@ pub(crate) struct PendingPresentationIdentity {
 }
 
 enum CompletedPresentation {
-    Authored(u64, Frame, Camera, u64, ScriptSettingsSnapshot),
+    Authored(u64, Frame, Camera, u64, PlayerSettingsSnapshot),
     Interpolated(RenderedPresentation),
 }
 
@@ -651,8 +651,8 @@ pub struct GameHost {
     authored_presentation_waiters: VecDeque<u64>,
     last_presented_camera: Option<Camera>,
     last_presented_revision: Option<u64>,
-    last_presented_settings: ScriptSettingsSnapshot,
-    ready_authored_presentations: BTreeMap<u64, (Frame, Camera, u64, ScriptSettingsSnapshot)>,
+    last_presented_settings: PlayerSettingsSnapshot,
+    ready_authored_presentations: BTreeMap<u64, (Frame, Camera, u64, PlayerSettingsSnapshot)>,
 }
 fn next_presentation_revision() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -688,7 +688,7 @@ impl GameHost {
             |contribution| (contribution.diagnostics)(self.session.state()),
         )
     }
-    pub fn player_settings_snapshot(&self) -> Result<ScriptSettingsSnapshot, String> {
+    pub fn player_settings_snapshot(&self) -> Result<PlayerSettingsSnapshot, String> {
         let raw = self
             .overrides
             .lock()
@@ -703,7 +703,7 @@ impl GameHost {
     /// the complete candidate before any choice or preference event is published.
     pub fn request_player_settings(
         &mut self,
-        requests: &[ScriptSettingRequest],
+        requests: &[PlayerSettingRequest],
     ) -> Result<(), String> {
         if requests.is_empty() {
             return Ok(());
@@ -714,7 +714,7 @@ impl GameHost {
 
     fn stage_player_settings(
         &self,
-        requests: &[ScriptSettingRequest],
+        requests: &[PlayerSettingRequest],
     ) -> Result<(PlayerSettingsState, Option<GameEvent>), String> {
         let raw = self
             .overrides
@@ -771,7 +771,7 @@ impl GameHost {
         Ok(())
     }
 
-    fn native_menu_requests(&self, input: &GameInput) -> Result<Vec<ScriptSettingRequest>, String> {
+    fn native_menu_requests(&self, input: &GameInput) -> Result<Vec<PlayerSettingRequest>, String> {
         if self
             .player_settings
             .lock()
@@ -781,13 +781,13 @@ impl GameHost {
         {
             return Ok(Vec::new());
         }
-        let menus = self.script_ui_snapshot()?;
+        let menus = self.player_ui_snapshot()?;
         let mut requests = Vec::new();
         for (instance, panels) in menus {
             for panel in panels {
                 for item in panel.items {
-                    if let ScriptUiItem::Choice { id, setting, .. } = item {
-                        let key = script_ui_action_key(&instance, &id);
+                    if let PlayerUiItem::Choice { id, setting, .. } = item {
+                        let key = player_ui_action_key(&instance, &id);
                         if input.actions.contains(&key) {
                             let option = input
                                 .action_values
@@ -797,7 +797,7 @@ impl GameHost {
                             if requests.len() == 128 {
                                 return Err("Player settings request batch exceeds 128".into());
                             }
-                            requests.push(ScriptSettingRequest {
+                            requests.push(PlayerSettingRequest {
                                 setting,
                                 option: option.into(),
                             });
@@ -814,7 +814,7 @@ impl GameHost {
     pub fn set_player_menu(
         &mut self,
         instance: &str,
-        panels: Vec<ScriptUiPanel>,
+        panels: Vec<PlayerUiPanel>,
     ) -> Result<(), String> {
         if !self
             .session
@@ -827,7 +827,7 @@ impl GameHost {
         {
             return Err("Player menu owner is not a scheduled native system".into());
         }
-        validate_script_ui(&panels)?;
+        validate_player_ui(&panels)?;
         let mut settings = self
             .player_settings
             .lock()
@@ -836,13 +836,13 @@ impl GameHost {
         Ok(())
     }
 
-    pub fn script_ui_snapshot(&self) -> Result<ScriptUiSnapshot, String> {
-        self.script_ui_for(&self.player_settings_snapshot()?)
+    pub fn player_ui_snapshot(&self) -> Result<PlayerUiSnapshot, String> {
+        self.player_ui_for(&self.player_settings_snapshot()?)
     }
-    pub(crate) fn script_ui_for(
+    pub(crate) fn player_ui_for(
         &self,
-        settings: &ScriptSettingsSnapshot,
-    ) -> Result<ScriptUiSnapshot, String> {
+        settings: &PlayerSettingsSnapshot,
+    ) -> Result<PlayerUiSnapshot, String> {
         Ok(self
             .player_settings
             .lock()
@@ -1999,7 +1999,7 @@ impl GameHost {
     pub fn last_presented_revision(&self) -> Option<u64> {
         self.last_presented_revision
     }
-    pub fn last_presented_settings(&self) -> &ScriptSettingsSnapshot {
+    pub fn last_presented_settings(&self) -> &PlayerSettingsSnapshot {
         &self.last_presented_settings
     }
 
@@ -2186,7 +2186,7 @@ impl GameHost {
         width: usize,
         height: usize,
         completed: bool,
-    ) -> Result<Option<(Frame, Camera, u64, ScriptSettingsSnapshot)>, String> {
+    ) -> Result<Option<(Frame, Camera, u64, PlayerSettingsSnapshot)>, String> {
         if self.pending_presentation.is_some() && !completed {
             if !self.has_pending_authored_presentation_for(owner) {
                 self.authored_presentation_waiters.push_back(owner);

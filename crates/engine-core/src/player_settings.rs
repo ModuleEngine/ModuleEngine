@@ -38,13 +38,13 @@ impl PlayerPreferencesConfig {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScriptSettingOption {
+pub struct PlayerSettingOption {
     pub id: String,
     pub label: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScriptSettingPersistence {
+pub struct PlayerSettingPersistence {
     pub enabled: bool,
     /// Whether the current choice will survive a process restart.
     pub saved: bool,
@@ -52,37 +52,37 @@ pub struct ScriptSettingPersistence {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScriptSettingSnapshot {
+pub struct PlayerSettingSnapshot {
     pub label: String,
-    pub options: Vec<ScriptSettingOption>,
+    pub options: Vec<PlayerSettingOption>,
     /// None means final render controls do not represent one unambiguous preset.
     pub selected: Option<String>,
     /// Stable literals: local, project, runtime, mixed. project includes rules/defaults.
     pub source: String,
-    pub persistence: ScriptSettingPersistence,
+    pub persistence: PlayerSettingPersistence,
     pub rejection: Option<String>,
 }
-pub type ScriptSettingsSnapshot = BTreeMap<String, ScriptSettingSnapshot>;
+pub type PlayerSettingsSnapshot = BTreeMap<String, PlayerSettingSnapshot>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptSettingRequest {
+pub struct PlayerSettingRequest {
     pub setting: String,
     pub option: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptUiPanel {
+pub struct PlayerUiPanel {
     pub id: String,
     pub title: String,
     pub position: [f32; 2],
     pub width: f32,
-    pub items: Vec<ScriptUiItem>,
+    pub items: Vec<PlayerUiItem>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub enum ScriptUiItem {
+pub enum PlayerUiItem {
     Text {
         text: String,
     },
@@ -92,18 +92,18 @@ pub enum ScriptUiItem {
         setting: String,
     },
 }
-pub type ScriptUiSnapshot = BTreeMap<String, Vec<ScriptUiPanel>>;
+pub type PlayerUiSnapshot = BTreeMap<String, Vec<PlayerUiPanel>>;
 
 /// A JSON tuple keeps arbitrary IDs distinct without splitting on punctuation.
-pub fn script_ui_action_key(instance: &str, control: &str) -> String {
-    format!("script-ui:{}", json!([instance, control]))
+pub fn player_ui_action_key(instance: &str, control: &str) -> String {
+    format!("player-ui:{}", json!([instance, control]))
 }
-pub fn script_ui_actions(input: &GameInput, instance: &str) -> BTreeMap<String, Value> {
+pub fn player_ui_actions(input: &GameInput, instance: &str) -> BTreeMap<String, Value> {
     input
         .actions
         .iter()
         .filter_map(|key| {
-            let pair: [String; 2] = serde_json::from_str(key.strip_prefix("script-ui:")?).ok()?;
+            let pair: [String; 2] = serde_json::from_str(key.strip_prefix("player-ui:")?).ok()?;
             (pair[0] == instance)
                 .then(|| {
                     input
@@ -119,7 +119,7 @@ pub fn script_ui_actions(input: &GameInput, instance: &str) -> BTreeMap<String, 
 fn bounded_text(value: &str, max: usize) -> bool {
     !value.contains('\0') && value.len() <= max
 }
-pub fn validate_script_ui(panels: &[ScriptUiPanel]) -> Result<(), String> {
+pub fn validate_player_ui(panels: &[PlayerUiPanel]) -> Result<(), String> {
     if panels.len() > 16 {
         return Err("Custom menu exceeds 16 panels".into());
     }
@@ -146,8 +146,8 @@ pub fn validate_script_ui(panels: &[ScriptUiPanel]) -> Result<(), String> {
         }
         for item in &panel.items {
             match item {
-                ScriptUiItem::Text { text } if bounded_text(text, 4096) => {}
-                ScriptUiItem::Choice { id, label, setting }
+                PlayerUiItem::Text { text } if bounded_text(text, 4096) => {}
+                PlayerUiItem::Choice { id, label, setting }
                     if !id.is_empty()
                         && bounded_text(id, 256)
                         && controls.insert(id)
@@ -171,9 +171,9 @@ fn target(command: &RenderCommand) -> Option<String> {
     }
 }
 /// Player choices must be persistent scalar/enabled presets with exclusive targets.
-pub fn validate_script_setting_request(
+pub fn validate_player_setting_request(
     document: &GraphDocument,
-    request: &ScriptSettingRequest,
+    request: &PlayerSettingRequest,
 ) -> Result<(), String> {
     let group = document
         .engine
@@ -269,16 +269,16 @@ fn matches_controls(commands: &[RenderCommand], controls: &RenderOverrides) -> b
         })
 }
 
-/// One resolver is used for script input, menu snapshots and all render routes.
+/// One resolver is used for native input, menu snapshots and all render routes.
 /// Local choices override group rules and raw commands; untouched groups retain legacy precedence.
-pub fn resolve_script_settings(
+pub fn resolve_player_settings(
     document: &GraphDocument,
     time: f64,
     raw: &RenderOverrides,
     choices: &BTreeMap<String, String>,
-    persistence: &ScriptSettingPersistence,
+    persistence: &PlayerSettingPersistence,
     rejections: &BTreeMap<String, String>,
-) -> Result<(RenderOverrides, ScriptSettingsSnapshot), String> {
+) -> Result<(RenderOverrides, PlayerSettingsSnapshot), String> {
     let commands = crate::project_commands(document, time)?
         .into_iter()
         .filter_map(|c| match c {
@@ -301,11 +301,11 @@ pub fn resolve_script_settings(
         .resource_commands
         .extend(raw.resource_commands.clone());
     for (setting, option) in choices {
-        let request = ScriptSettingRequest {
+        let request = PlayerSettingRequest {
             setting: setting.clone(),
             option: option.clone(),
         };
-        if validate_script_setting_request(document, &request).is_ok() {
+        if validate_player_setting_request(document, &request).is_ok() {
             controls.apply_commands(
                 &document.engine.exposure.variants[setting].options[option].commands,
             )?;
@@ -314,9 +314,9 @@ pub fn resolve_script_settings(
     let mut snapshots = BTreeMap::new();
     for (id, group) in &document.engine.exposure.variants {
         if !group.options.keys().any(|option| {
-            validate_script_setting_request(
+            validate_player_setting_request(
                 document,
-                &ScriptSettingRequest {
+                &PlayerSettingRequest {
                     setting: id.clone(),
                     option: option.clone(),
                 },
@@ -333,9 +333,9 @@ pub fn resolve_script_settings(
             .collect::<Vec<_>>();
         let selected = (matching.len() == 1).then(|| matching[0].clone());
         let local = choices.get(id).filter(|option| {
-            validate_script_setting_request(
+            validate_player_setting_request(
                 document,
-                &ScriptSettingRequest {
+                &PlayerSettingRequest {
                     setting: id.clone(),
                     option: (*option).clone(),
                 },
@@ -356,12 +356,12 @@ pub fn resolve_script_settings(
         };
         snapshots.insert(
             id.clone(),
-            ScriptSettingSnapshot {
+            PlayerSettingSnapshot {
                 label: group.label.clone(),
                 options: group
                     .options
                     .iter()
-                    .map(|(id, v)| ScriptSettingOption {
+                    .map(|(id, v)| PlayerSettingOption {
                         id: id.clone(),
                         label: v.label.clone(),
                     })
@@ -400,12 +400,12 @@ mod tests {
         let mut raw = RenderOverrides::default();
         raw.enabled.insert("aa".into(), true);
         let choices = BTreeMap::from([("antialiasing".into(), "off".into())]);
-        let (effective, settings) = resolve_script_settings(
+        let (effective, settings) = resolve_player_settings(
             &document,
             1.,
             &raw,
             &choices,
-            &ScriptSettingPersistence::default(),
+            &PlayerSettingPersistence::default(),
             &BTreeMap::new(),
         )
         .unwrap();
@@ -413,22 +413,22 @@ mod tests {
         assert_eq!(settings["antialiasing"].selected.as_deref(), Some("off"));
         assert_eq!(settings["antialiasing"].source, "local");
         assert_eq!(document, before);
-        let bad = ScriptSettingRequest {
+        let bad = PlayerSettingRequest {
             setting: "antialiasing".into(),
             option: "missing".into(),
         };
-        assert!(validate_script_setting_request(&document, &bad).is_err());
+        assert!(validate_player_setting_request(&document, &bad).is_err());
     }
     #[test]
     fn menu_actions_keep_instance_and_control_ids_distinct() {
         let mut input = GameInput::default();
-        let a = script_ui_action_key("one.two", "three");
-        let b = script_ui_action_key("one", "two.three");
+        let a = player_ui_action_key("one.two", "three");
+        let b = player_ui_action_key("one", "two.three");
         assert_ne!(a, b);
         input.actions.insert(a.clone());
         input.action_values.insert(a, json!("off"));
-        assert_eq!(script_ui_actions(&input, "one.two")["three"], json!("off"));
-        assert!(script_ui_actions(&input, "one").is_empty());
+        assert_eq!(player_ui_actions(&input, "one.two")["three"], json!("off"));
+        assert!(player_ui_actions(&input, "one").is_empty());
     }
     #[test]
     fn unsupported_groups_are_hidden_but_legacy_render_commands_are_preserved() {
@@ -452,21 +452,21 @@ mod tests {
                 )]),
             },
         );
-        let (controls, settings) = resolve_script_settings(
+        let (controls, settings) = resolve_player_settings(
             &document,
             0.,
             &RenderOverrides::default(),
             &BTreeMap::new(),
-            &ScriptSettingPersistence::default(),
+            &PlayerSettingPersistence::default(),
             &BTreeMap::new(),
         )
         .unwrap();
         assert!(!settings.contains_key("resource"));
         assert_eq!(controls.resource_commands.len(), 1);
         assert!(
-            validate_script_setting_request(
+            validate_player_setting_request(
                 &document,
-                &ScriptSettingRequest {
+                &PlayerSettingRequest {
                     setting: "missing".into(),
                     option: "clear".into()
                 }
@@ -477,12 +477,12 @@ mod tests {
             "overlap".into(),
             document.engine.exposure.variants["antialiasing"].clone(),
         );
-        let (_, settings) = resolve_script_settings(
+        let (_, settings) = resolve_player_settings(
             &document,
             0.,
             &RenderOverrides::default(),
             &BTreeMap::new(),
-            &ScriptSettingPersistence::default(),
+            &PlayerSettingPersistence::default(),
             &BTreeMap::new(),
         )
         .unwrap();
@@ -496,12 +496,12 @@ mod tests {
         let mut raw = RenderOverrides::default();
         raw.parameters
             .insert("tone".into(), BTreeMap::from([("mode".into(), json!(0.5))]));
-        let (_, settings) = resolve_script_settings(
+        let (_, settings) = resolve_player_settings(
             &document,
             0.,
             &raw,
             &BTreeMap::new(),
-            &ScriptSettingPersistence::default(),
+            &PlayerSettingPersistence::default(),
             &BTreeMap::new(),
         )
         .unwrap();

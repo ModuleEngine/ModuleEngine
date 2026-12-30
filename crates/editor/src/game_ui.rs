@@ -344,7 +344,7 @@ pub struct GameWorkbench {
     gpu_texture: module_engine_player::gpu_presentation::GpuTexture,
     gpu_bridge: Option<Arc<module_engine_player::gpu_presentation::GpuPresentationBridge>>,
     displayed_camera: Option<Camera>,
-    displayed_settings: module_engine_core::ScriptSettingsSnapshot,
+    displayed_settings: module_engine_core::PlayerSettingsSnapshot,
     visible_scene_owners: BTreeSet<u64>,
     pub error: Option<String>,
     render_error: Option<String>,
@@ -2105,9 +2105,9 @@ impl GameWorkbench {
                 };
                 let menu_data = host
                     .player_settings_snapshot()
-                    .and_then(|settings| host.script_ui_snapshot().map(|menus| (settings, menus)));
-                let script_ui = match menu_data {
-                    Ok((settings, menus)) => module_engine_player::script_ui::draw_script_ui(
+                    .and_then(|settings| host.player_ui_snapshot().map(|menus| (settings, menus)));
+                let player_ui = match menu_data {
+                    Ok((settings, menus)) => module_engine_player::player_ui::draw_player_ui(
                         ui,
                         rect,
                         &menus,
@@ -2130,7 +2130,7 @@ impl GameWorkbench {
                         camera: self.displayed_camera.unwrap_or(host.camera),
                         aim: if profile_blocks_input { None } else { aim },
                         respect_editor_focus: true,
-                        world_enabled: *playing && !script_ui.blocks_world && !profile_blocks_input,
+                        world_enabled: *playing && !player_ui.blocks_world && !profile_blocks_input,
                     },
                     &status,
                 );
@@ -2138,10 +2138,10 @@ impl GameWorkbench {
                     && (response.hovered()
                         || response.has_focus()
                         || collected.controls_active
-                        || script_ui.blocks_world);
+                        || player_ui.blocks_world);
                 let mut input = collected.input;
-                input.actions.extend(script_ui.input.actions);
-                input.action_values.extend(script_ui.input.action_values);
+                input.actions.extend(player_ui.input.actions);
+                input.action_values.extend(player_ui.input.action_values);
                 if active && (*playing || input.restart) {
                     self.aim_input = input.clone();
                     merge_view_input(&mut self.input, input, active);
@@ -2258,15 +2258,15 @@ impl GameWorkbench {
                 .cloned()
                 .collect(),
         };
-        let script_ui = module_engine_player::script_ui::draw_script_ui(
+        let player_ui = module_engine_player::player_ui::draw_player_ui(
             ui,
             rect,
-            &snapshot.script_ui,
+            &snapshot.player_ui,
             &snapshot.player_settings,
             &self.displayed_settings,
             // Render diagnostics have their own status; valid menu choices
             // remain usable to recover from a failed frame.
-            snapshot.script_ui_error.as_deref(),
+            snapshot.player_ui_error.as_deref(),
         );
         let collected = player::collect_input_with_status_for(
             ui,
@@ -2278,7 +2278,7 @@ impl GameWorkbench {
                 camera: self.displayed_camera.unwrap_or(snapshot.camera),
                 aim: if profile_blocks_input { None } else { aim },
                 respect_editor_focus: true,
-                world_enabled: playing && !script_ui.blocks_world && !profile_blocks_input,
+                world_enabled: playing && !player_ui.blocks_world && !profile_blocks_input,
             },
             &status,
         );
@@ -2286,10 +2286,10 @@ impl GameWorkbench {
             && (response.hovered()
                 || response.has_focus()
                 || collected.controls_active
-                || script_ui.blocks_world);
+                || player_ui.blocks_world);
         let mut input = collected.input;
-        input.actions.extend(script_ui.input.actions);
-        input.action_values.extend(script_ui.input.action_values);
+        input.actions.extend(player_ui.input.actions);
+        input.action_values.extend(player_ui.input.action_values);
         if active && (playing || input.restart) {
             self.aim_input = input.clone();
             merge_view_input(&mut self.input, input, active);

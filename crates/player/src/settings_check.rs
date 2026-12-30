@@ -1,7 +1,7 @@
 //! Bounded package diagnostic through a native menu and the settings API.
 //! Evidence is outside the sealed package; normal play does not run this code.
 use eframe::egui;
-use module_engine_core::{GameInput, ScriptSettingsSnapshot, ScriptUiItem, ScriptUiSnapshot};
+use module_engine_core::{GameInput, PlayerSettingsSnapshot, PlayerUiItem, PlayerUiSnapshot};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -34,9 +34,9 @@ fn destination(path: &Path) -> Result<PathBuf, String> {
 
 fn menu_frame(
     ctx: &egui::Context,
-    menus: &ScriptUiSnapshot,
-    settings: &ScriptSettingsSnapshot,
-    displayed: &ScriptSettingsSnapshot,
+    menus: &PlayerUiSnapshot,
+    settings: &PlayerSettingsSnapshot,
+    displayed: &PlayerSettingsSnapshot,
     events: Vec<egui::Event>,
 ) -> (egui::FullOutput, GameInput) {
     let mut input = GameInput::default();
@@ -53,7 +53,7 @@ fn menu_frame(
         |ui| {
             let rect = ui.max_rect();
             input =
-                crate::script_ui::draw_script_ui(ui, rect, menus, settings, displayed, None).input;
+                crate::player_ui::draw_player_ui(ui, rect, menus, settings, displayed, None).input;
         },
     );
     (output, input)
@@ -103,9 +103,9 @@ fn pointer(pos: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
 /// Select through the same egui control used in Player, then return its action.
 pub fn choose_in_menu(
     ctx: &egui::Context,
-    menus: &ScriptUiSnapshot,
-    settings: &ScriptSettingsSnapshot,
-    displayed: &ScriptSettingsSnapshot,
+    menus: &PlayerUiSnapshot,
+    settings: &PlayerSettingsSnapshot,
+    displayed: &PlayerSettingsSnapshot,
     setting: &str,
     option: &str,
 ) -> Result<GameInput, String> {
@@ -125,7 +125,7 @@ pub fn choose_in_menu(
         .flat_map(|(instance, panels)| {
             panels.iter().flat_map(move |panel| {
                 panel.items.iter().filter_map(move |item| match item {
-                    ScriptUiItem::Choice {
+                    PlayerUiItem::Choice {
                         id, setting: bound, ..
                     } if bound == setting => Some((instance, id)),
                     _ => None,
@@ -161,7 +161,7 @@ pub fn choose_in_menu(
         input.actions.extend(action.actions);
         input.action_values.extend(action.action_values);
     }
-    let key = module_engine_core::script_ui_action_key(bindings[0].0, bindings[0].1);
+    let key = module_engine_core::player_ui_action_key(bindings[0].0, bindings[0].1);
     if !input.actions.contains(&key) || input.action_values.get(&key) != Some(&json!(option)) {
         return Err("The actual menu control did not emit the requested scoped action".into());
     }
@@ -261,17 +261,17 @@ pub fn run(
             .ok_or("Native diagnostic requires a scheduled owner")?
             .id
             .clone();
-        if !host.script_ui_snapshot()?.is_empty() {
+        if !host.player_ui_snapshot()?.is_empty() {
             return Err("Settings diagnostic cannot replace an installed native menu".into());
         }
         host.set_player_menu(
             &owner,
-            vec![module_engine_core::ScriptUiPanel {
+            vec![module_engine_core::PlayerUiPanel {
                 id: "native-settings".into(),
                 title: "Display settings".into(),
                 position: [12.0, 12.0],
                 width: 360.,
-                items: vec![ScriptUiItem::Choice {
+                items: vec![PlayerUiItem::Choice {
                     id: "chosen-setting".into(),
                     label: definition.label.clone(),
                     setting: setting.into(),
@@ -279,7 +279,7 @@ pub fn run(
             }],
         )?;
     }
-    let menus = host.script_ui_snapshot()?;
+    let menus = host.player_ui_snapshot()?;
     let ctx = egui::Context::default();
     crate::configure_style(&ctx);
     ctx.all_styles_mut(|style| style.animation_time = 0.);
@@ -320,7 +320,7 @@ pub fn run(
         host.step(1. / 60., &input)?;
     }
     let current = host.player_settings_snapshot()?;
-    let current_menus = host.script_ui_snapshot()?;
+    let current_menus = host.player_ui_snapshot()?;
     let (view, _) = menu_frame(&ctx, &current_menus, &current, &before, vec![]);
     let transition_labels = text(&view);
     view.drop_without_applying_deltas();

@@ -724,7 +724,7 @@ struct Player {
     gpu_texture: GpuTexture,
     gpu_bridge: Option<Arc<GpuPresentationBridge>>,
     displayed_camera: Option<module_engine_core::Camera>,
-    displayed_settings: module_engine_core::ScriptSettingsSnapshot,
+    displayed_settings: module_engine_core::PlayerSettingsSnapshot,
     uploaded: Option<Arc<module_engine_core::Frame>>,
     pending_commands: VecDeque<WorkerCommand>,
     requested_viewport: Option<[u32; 2]>,
@@ -1360,15 +1360,15 @@ impl Player {
                     );
                 }
                 if let Some(snapshot) = &snapshot {
-                    let script_ui = crate::script_ui::draw_script_ui(
+                    let player_ui = crate::player_ui::draw_player_ui(
                         ui,
                         rect,
-                        &snapshot.script_ui,
+                        &snapshot.player_ui,
                         &snapshot.player_settings,
                         &self.displayed_settings,
                         // A failed image remains visible in the error overlay;
                         // a valid menu must still let the player restore a choice.
-                        snapshot.script_ui_error.as_deref(),
+                        snapshot.player_ui_error.as_deref(),
                     );
                     let aim = self.bindings.preview_aim(
                         presentation,
@@ -1399,7 +1399,7 @@ impl Player {
                             camera: self.displayed_camera.unwrap_or(snapshot.camera),
                             aim,
                             respect_editor_focus: false,
-                            world_enabled: new_frame && !script_ui.blocks_world,
+                            world_enabled: new_frame && !player_ui.blocks_world,
                         },
                         &status,
                     );
@@ -1407,8 +1407,8 @@ impl Player {
                         self.request_close(ui.ctx());
                     }
                     input = collected.input;
-                    input.actions.extend(script_ui.input.actions);
-                    input.action_values.extend(script_ui.input.action_values);
+                    input.actions.extend(player_ui.input.actions);
+                    input.action_values.extend(player_ui.input.action_values);
                     // Slow game code affects simulation speed, not window event
                     // handling. Show that distinction with the measured tick cost.
                     if snapshot.last_step_ms > FRAME_BUDGET_MS || snapshot.backlog_seconds > 0.05 {

@@ -59,7 +59,7 @@ mod tests {
                 .2;
             let audio = crate::AUDIO.required_instance(&game.execution).unwrap().2;
             assert_eq!(audio.id, "system-7");
-            assert_eq!(feedback.after, [audio.id.clone()]);
+            assert_eq!(feedback.after, std::slice::from_ref(&audio.id));
             assert_eq!(feedback.params["object"], 1);
             assert!(
                 registry

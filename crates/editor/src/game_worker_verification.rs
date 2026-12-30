@@ -462,7 +462,7 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
     command(&worker, WorkerCommand::SetPlaying(true), &mut timings)?;
     wait_counter(&marker, 0)?;
     // The native fixture announces the selected call immediately before its 80 ms sleep.
-    // No Host, ScriptSlot or GPU lock is touched by the measured client path.
+    // No Host or GPU lock is touched by the measured client path.
     let burst_started = Instant::now();
     let mut edges = vec![];
     for aim in [101., 102., 103.] {

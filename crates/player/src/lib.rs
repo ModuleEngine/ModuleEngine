@@ -12,9 +12,9 @@ pub mod source_modules;
 #[cfg(feature = "ui")]
 pub mod gpu_presentation;
 #[cfg(feature = "ui")]
-pub mod presentations;
+pub mod player_ui;
 #[cfg(feature = "ui")]
-pub mod script_ui;
+pub mod presentations;
 #[cfg(feature = "ui")]
 pub mod settings_check;
 #[cfg(feature = "ui")]

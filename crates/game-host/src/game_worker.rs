@@ -8,7 +8,7 @@ use crate::game_host::{
 use crate::game_wait::{DeadlineWait, WakeSignal};
 use module_engine_core::RendererPerformance;
 use module_engine_core::{
-    Camera, Frame, GameInput, GameState, GraphDocument, ScriptSettingsSnapshot, ScriptUiSnapshot,
+    Camera, Frame, GameInput, GameState, GraphDocument, PlayerSettingsSnapshot, PlayerUiSnapshot,
     WorldKind,
 };
 use serde_json::Value;
@@ -326,10 +326,10 @@ pub struct GameSnapshot {
     pub frame_completed_at: Option<Instant>,
     pub frame_presentation: Option<FramePresentation>,
     /// Settings used by the retained completed frame, not the newest tick.
-    pub frame_settings: ScriptSettingsSnapshot,
-    pub player_settings: ScriptSettingsSnapshot,
-    pub script_ui: ScriptUiSnapshot,
-    pub script_ui_error: Option<String>,
+    pub frame_settings: PlayerSettingsSnapshot,
+    pub player_settings: PlayerSettingsSnapshot,
+    pub player_ui: PlayerUiSnapshot,
+    pub player_ui_error: Option<String>,
     pub deadline_wait_strategy: &'static str,
     pub deadline_wait_error: Option<String>,
     pub presentation_revision: u64,
@@ -459,7 +459,7 @@ pub trait FixedInputReplay: Send + Sync {
 }
 
 /// Dropping a handle only signals shutdown. The host, queued candidates, native
-/// resources and script workers are destroyed by their owner thread.
+/// resources are destroyed by their owner thread.
 pub struct GameWorker {
     shared: Arc<Shared>,
     thread: thread::Thread,
@@ -556,7 +556,7 @@ impl GameWorker {
         }
     }
 
-    /// Never waits for a tick, GPU readback or script-state mutex. A contended
+    /// Never waits for a tick, GPU readback or the game-state mutex. A contended
     /// pointer swap simply returns this handle's previous completed snapshot.
     pub fn latest(&mut self) -> Option<Arc<GameSnapshot>> {
         if let Ok(presentation) = self.shared.presentation.try_lock() {
@@ -668,11 +668,11 @@ struct Actor {
     frame_revision: Option<u64>,
     frame_completed_at: Option<Instant>,
     frame_presentation: Option<FramePresentation>,
-    frame_settings: ScriptSettingsSnapshot,
-    pending_frame_settings: Option<ScriptSettingsSnapshot>,
-    player_settings: ScriptSettingsSnapshot,
-    script_ui: ScriptUiSnapshot,
-    script_ui_error: Option<String>,
+    frame_settings: PlayerSettingsSnapshot,
+    pending_frame_settings: Option<PlayerSettingsSnapshot>,
+    player_settings: PlayerSettingsSnapshot,
+    player_ui: PlayerUiSnapshot,
+    player_ui_error: Option<String>,
     attempted_revision: Option<u64>,
     rendered_camera: Option<Camera>,
     rendered_size: Option<[usize; 2]>,
@@ -727,8 +727,8 @@ impl Actor {
             frame_settings: Default::default(),
             pending_frame_settings: None,
             player_settings: Default::default(),
-            script_ui: Default::default(),
-            script_ui_error: None,
+            player_ui: Default::default(),
+            player_ui_error: None,
             attempted_revision: None,
             rendered_camera: None,
             rendered_size: None,
@@ -1514,7 +1514,7 @@ impl Actor {
     fn accept_rendered(
         &mut self,
         rendered: RenderedPresentation,
-        settings: ScriptSettingsSnapshot,
+        settings: PlayerSettingsSnapshot,
     ) -> Result<(), String> {
         let completed = Instant::now();
         let serial = self
@@ -1545,15 +1545,15 @@ impl Actor {
     fn publish(&mut self) {
         match self.host.player_settings_snapshot().and_then(|settings| {
             self.host
-                .script_ui_for(&settings)
+                .player_ui_for(&settings)
                 .map(|menus| (settings, menus))
         }) {
             Ok((settings, menus)) => {
                 self.player_settings = settings;
-                self.script_ui = menus;
-                self.script_ui_error = None;
+                self.player_ui = menus;
+                self.player_ui_error = None;
             }
-            Err(error) => self.script_ui_error = Some(error),
+            Err(error) => self.player_ui_error = Some(error),
         }
         let wait_state = (self.deadline_wait.strategy(), self.deadline_wait.error());
         self.sequence += 1;
@@ -1574,8 +1574,8 @@ impl Actor {
             frame_presentation: self.frame_presentation.clone(),
             frame_settings: self.frame_settings.clone(),
             player_settings: self.player_settings.clone(),
-            script_ui: self.script_ui.clone(),
-            script_ui_error: self.script_ui_error.clone(),
+            player_ui: self.player_ui.clone(),
+            player_ui_error: self.player_ui_error.clone(),
             deadline_wait_strategy: wait_state.0,
             deadline_wait_error: wait_state.1.clone(),
             presentation_revision: self.host.presentation_revision(),

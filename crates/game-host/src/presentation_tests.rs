@@ -917,7 +917,7 @@ pub(crate) fn gpu_settings_host() -> (
 }
 
 pub(crate) fn request_gpu_setting(host: &mut GameHost, option: &str) -> Result<(), String> {
-    host.request_player_settings(&[ScriptSettingRequest {
+    host.request_player_settings(&[PlayerSettingRequest {
         setting: "edge-mode".into(),
         option: option.into(),
     }])
@@ -1903,19 +1903,19 @@ fn native_teleport_reset_commits_once_and_rejection_preserves_history() {
 #[test]
 fn native_menu_validates_owner_and_description_without_replacing_last_good() {
     let (mut host, _, _root) = gpu_settings_host();
-    let panels = vec![ScriptUiPanel {
+    let panels = vec![PlayerUiPanel {
         id: "native-menu".into(),
         title: "Settings".into(),
         position: [0., 0.],
         width: 220.,
-        items: vec![ScriptUiItem::Choice {
+        items: vec![PlayerUiItem::Choice {
             id: "edge".into(),
             label: "Edges".into(),
             setting: "edge-mode".into(),
         }],
     }];
     host.set_player_menu("move", panels.clone()).unwrap();
-    let accepted = host.script_ui_snapshot().unwrap();
+    let accepted = host.player_ui_snapshot().unwrap();
     assert_eq!(accepted["move"], panels);
     assert!(
         host.set_player_menu("missing-owner", panels.clone())
@@ -1925,8 +1925,8 @@ fn native_menu_validates_owner_and_description_without_replacing_last_good() {
     let duplicate = invalid[0].items[0].clone();
     invalid[0].items.push(duplicate);
     assert!(host.set_player_menu("move", invalid).is_err());
-    assert_eq!(host.script_ui_snapshot().unwrap(), accepted);
-    host.request_player_settings(&[ScriptSettingRequest {
+    assert_eq!(host.player_ui_snapshot().unwrap(), accepted);
+    host.request_player_settings(&[PlayerSettingRequest {
         setting: "edge-mode".into(),
         option: "off".into(),
     }])
@@ -1938,7 +1938,7 @@ fn native_menu_validates_owner_and_description_without_replacing_last_good() {
         Some("off")
     );
     assert!(
-        host.request_player_settings(&[ScriptSettingRequest {
+        host.request_player_settings(&[PlayerSettingRequest {
             setting: "edge-mode".into(),
             option: "absent".into()
         }])
@@ -1950,7 +1950,7 @@ fn native_menu_validates_owner_and_description_without_replacing_last_good() {
             .as_deref(),
         Some("off")
     );
-    assert_eq!(host.script_ui_snapshot().unwrap(), accepted);
+    assert_eq!(host.player_ui_snapshot().unwrap(), accepted);
 }
 
 #[test]
@@ -1998,12 +1998,12 @@ fn native_menu_tick_rollback_and_reserved_event_preserve_confirmed_preferences()
     let mut host = GameHost::build(document, composition, options, None).unwrap();
     host.set_player_menu(
         "move",
-        vec![ScriptUiPanel {
+        vec![PlayerUiPanel {
             id: "prefs".into(),
             title: "Preferences".into(),
             position: [0., 0.],
             width: 220.,
-            items: vec![ScriptUiItem::Choice {
+            items: vec![PlayerUiItem::Choice {
                 id: "edges".into(),
                 label: "Edges".into(),
                 setting: "edge-mode".into(),
@@ -2011,7 +2011,7 @@ fn native_menu_tick_rollback_and_reserved_event_preserve_confirmed_preferences()
         }],
     )
     .unwrap();
-    host.request_player_settings(&[ScriptSettingRequest {
+    host.request_player_settings(&[PlayerSettingRequest {
         setting: "edge-mode".into(),
         option: "off".into(),
     }])
@@ -2032,7 +2032,7 @@ fn native_menu_tick_rollback_and_reserved_event_preserve_confirmed_preferences()
             .as_deref(),
         Some("off")
     );
-    let key = script_ui_action_key("move", "edges");
+    let key = player_ui_action_key("move", "edges");
     let mut choice = GameInput::default();
     choice.values.insert("fixture.reject".into(), json!(true));
     choice.actions.insert(key.clone());
@@ -2059,7 +2059,7 @@ fn native_menu_tick_rollback_and_reserved_event_preserve_confirmed_preferences()
     assert_eq!(host.instance_id(), identity);
     let accepted = saved_files(&profile);
     let mut forged = GameInput::default();
-    let forged_key = script_ui_action_key("unrelated", "edges");
+    let forged_key = player_ui_action_key("unrelated", "edges");
     forged.actions.insert(forged_key.clone());
     forged.action_values.insert(forged_key, json!("off"));
     host.step_budget(1. / 60., &forged, 1).unwrap();

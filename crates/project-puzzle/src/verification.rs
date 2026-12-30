@@ -92,7 +92,7 @@ pub fn independent_activity(
     )?;
     require(
         game.audio_cues.is_empty()
-            && serde_json::to_value(&document)
+            && serde_json::to_value(document)
                 .map_err(|e| e.to_string())?
                 .get("custom_sources")
                 .is_none(),

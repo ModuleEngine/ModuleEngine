@@ -495,7 +495,7 @@ pub trait ExecutableSystem: Send {
 
 /// A host-owned transactional target, such as the selected World provider.
 /// Validation runs after all systems stage outputs; target publication runs
-/// before system publication so any rejection retains last-good script state.
+/// before system publication so any rejection retains the last accepted system state.
 pub trait TickTransaction {
     fn validate(&mut self, _candidate: &GameState) -> Result<(), String> {
         Ok(())

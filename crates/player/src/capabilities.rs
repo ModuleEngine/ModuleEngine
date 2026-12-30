@@ -319,12 +319,10 @@ mod tests {
 
     fn document(composition: &CompositionContext, game: Option<GameProject>) -> GraphDocument {
         let mut document = demo_document(WorldKind::Ecs);
-        document.root.nodes.retain(|n| {
-            !matches!(
-                n.module.as_str(),
-                "custom.rust" | "clock.time" | "scalar.value"
-            )
-        });
+        document
+            .root
+            .nodes
+            .retain(|n| !matches!(n.module.as_str(), "clock.time" | "scalar.value"));
         let ids: BTreeSet<_> = document.root.nodes.iter().map(|n| n.id.clone()).collect();
         document
             .root

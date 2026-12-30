@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Default)]
 pub(crate) struct PlayerSettingsState {
     pub choices: BTreeMap<String, String>,
-    pub menus: ScriptUiSnapshot,
+    pub menus: PlayerUiSnapshot,
     pub rejection: BTreeMap<String, String>,
     payload: Value,
     enabled: bool,
@@ -29,11 +29,11 @@ impl PlayerSettingsState {
         self.payload = data.cloned().unwrap_or_else(|| json!({}));
         if let Some(options) = self.payload.get("variants").and_then(Value::as_object) {
             for (setting, option) in options {
-                let request = ScriptSettingRequest {
+                let request = PlayerSettingRequest {
                     setting: setting.clone(),
                     option: option.as_str().unwrap_or_default().into(),
                 };
-                match validate_script_setting_request(document, &request) {
+                match validate_player_setting_request(document, &request) {
                     Ok(()) => {
                         self.choices.insert(setting.clone(), request.option);
                     }
@@ -49,8 +49,8 @@ impl PlayerSettingsState {
         }
         self.observe_storage(diagnostics, false);
     }
-    pub fn persistence(&self) -> ScriptSettingPersistence {
-        ScriptSettingPersistence {
+    pub fn persistence(&self) -> PlayerSettingPersistence {
+        PlayerSettingPersistence {
             enabled: self.enabled,
             saved: self.saved,
             error: self.error.clone(),
@@ -61,8 +61,8 @@ impl PlayerSettingsState {
         document: &GraphDocument,
         time: f64,
         raw: &RenderOverrides,
-    ) -> Result<ScriptSettingsSnapshot, String> {
-        Ok(resolve_script_settings(
+    ) -> Result<PlayerSettingsSnapshot, String> {
+        Ok(resolve_player_settings(
             document,
             time,
             raw,
@@ -78,7 +78,7 @@ impl PlayerSettingsState {
         time: f64,
         raw: &RenderOverrides,
     ) -> Result<RenderOverrides, String> {
-        Ok(resolve_script_settings(
+        Ok(resolve_player_settings(
             document,
             time,
             raw,
@@ -88,7 +88,7 @@ impl PlayerSettingsState {
         )?
         .0)
     }
-    pub fn menus(&self, settings: &ScriptSettingsSnapshot) -> ScriptUiSnapshot {
+    pub fn menus(&self, settings: &PlayerSettingsSnapshot) -> PlayerUiSnapshot {
         self.menus
             .iter()
             .map(|(id, panels)| {
@@ -99,7 +99,7 @@ impl PlayerSettingsState {
                         .filter_map(|panel| {
                             let mut panel = panel.clone();
                             panel.items.retain(|item| match item {
-                                ScriptUiItem::Choice { setting, .. } => {
+                                PlayerUiItem::Choice { setting, .. } => {
                                     settings.contains_key(setting)
                                 }
                                 _ => true,
@@ -114,13 +114,13 @@ impl PlayerSettingsState {
     pub fn request(
         &mut self,
         document: &GraphDocument,
-        requests: &[ScriptSettingRequest],
+        requests: &[PlayerSettingRequest],
     ) -> Result<Option<GameEvent>, String> {
         if requests.len() > 128 {
             return Err("Player settings request batch exceeds 128".into());
         }
         for request in requests {
-            validate_script_setting_request(document, request)?;
+            validate_player_setting_request(document, request)?;
         }
         if requests.is_empty() {
             return Ok(None);
@@ -156,7 +156,7 @@ impl PlayerSettingsState {
             .enabled
             .then(|| GameEvent::new(PLAYER_SETTINGS_WRITE_EVENT, json!({"data":self.payload}))))
     }
-    pub fn reject(&mut self, requests: &[ScriptSettingRequest], error: &str) {
+    pub fn reject(&mut self, requests: &[PlayerSettingRequest], error: &str) {
         for request in requests {
             self.rejection.insert(request.setting.clone(), error.into());
         }
@@ -166,7 +166,7 @@ impl PlayerSettingsState {
         document: &GraphDocument,
         time: f64,
         raw: &RenderOverrides,
-        requests: &[ScriptSettingRequest],
+        requests: &[PlayerSettingRequest],
         validate: impl FnOnce(&RenderOverrides) -> Result<(), String>,
     ) -> Result<(Self, Option<GameEvent>), String> {
         let mut candidate = self.clone();
@@ -260,7 +260,7 @@ mod tests {
             state
                 .request(
                     &document,
-                    &[ScriptSettingRequest {
+                    &[PlayerSettingRequest {
                         setting: "antialiasing".into(),
                         option: "invalid".into()
                     }]
@@ -271,7 +271,7 @@ mod tests {
         let event = state
             .request(
                 &document,
-                &[ScriptSettingRequest {
+                &[PlayerSettingRequest {
                     setting: "antialiasing".into(),
                     option: "off".into(),
                 }],
@@ -299,18 +299,18 @@ mod tests {
         state.load(&document, None, Some(&json!({"enabled":true})));
         state.menus.insert(
             "instance".into(),
-            vec![ScriptUiPanel {
+            vec![PlayerUiPanel {
                 id: "menu".into(),
                 title: "Author menu".into(),
                 position: [0., 0.],
                 width: 240.,
-                items: vec![ScriptUiItem::Text {
+                items: vec![PlayerUiItem::Text {
                     text: "Last good".into(),
                 }],
             }],
         );
         let before = state.clone();
-        let request = ScriptSettingRequest {
+        let request = PlayerSettingRequest {
             setting: "antialiasing".into(),
             option: "off".into(),
         };
@@ -338,7 +338,7 @@ mod tests {
             let event = state
                 .request(
                     &document,
-                    &[ScriptSettingRequest {
+                    &[PlayerSettingRequest {
                         setting: "antialiasing".into(),
                         option: "off".into(),
                     }],

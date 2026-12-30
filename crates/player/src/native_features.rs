@@ -204,7 +204,6 @@ pub fn installed_native_features() -> Result<NativeFeatureCatalog, String> {
             .iter()
             .map(|m| m.id.clone()),
     )?;
-    catalog.register_base(["custom.rust.update".into()])?;
     let features = crate::compiled_features();
     let animation = module_engine_animation_composition::catalog(
         features.contains("animation-gltf"),
@@ -241,7 +240,15 @@ mod tests {
         let compiled = crate::compiled_features();
         let installed = crate::composition_at(root).unwrap();
         let catalog = installed_native_features().unwrap();
+        for id in ["custom.rust", "custom.rust.update"] {
+            assert!(catalog.select([id.into()], [], []).is_err(), "{id}");
+        }
         let contracts = [
+            (
+                "arpg",
+                "game.interaction-feedback",
+                Some("arpg.presentation"),
+            ),
             ("arpg", "game.movement", Some("arpg.presentation")),
             ("puzzle", "puzzle.turn", Some("puzzle.presentation")),
             ("g1", "g1.rules", Some("g1.presentation")),
