@@ -1538,10 +1538,10 @@ impl GameHost {
         }
         self.session.set_tick_profiling(self.frame_profiling);
         let result = self.session.step_budget(dt, input, max_ticks);
-        if self.session.state().tick > before_tick {
-            if let Some(staged) = menu_settings {
-                self.publish_player_settings(staged)?;
-            }
+        if self.session.state().tick > before_tick
+            && let Some(staged) = menu_settings
+        {
+            self.publish_player_settings(staged)?;
         }
         if self.renderer.is_none() {
             self.overrides

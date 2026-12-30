@@ -161,7 +161,6 @@ module-engine-editor = [
     "src/host.rs",
     "src/hot_path_bench.rs",
     "src/inspector_drafts.rs",
-    "src/layout.rs",
     "src/main.rs",
     "src/material_asset_ui.rs",
     "src/material_draft_capture.rs",

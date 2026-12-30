@@ -129,7 +129,7 @@ def verify_project_pair(folder, full, env, cwd, runtime, expected_player, eviden
         execute(editor, "--new-g1", source, cwd=full, env=env)
         game = read(source)
         require(game["engine_lock"] and len(game["game"]["scene_assets"]) == 10
-                and not game["custom_sources"], f"Incomplete First Seed project {name}")
+                and "custom_sources" not in game, f"Incomplete First Seed project {name}")
         require(game["project"]["variants"].get("tonemap", "aces") == "aces", "Expected ACES")
         games[name] = source
         original[name] = inventory(source.parent)
@@ -264,15 +264,14 @@ def verify_delivery(folder, full):
     (home / "empty-bin").mkdir(parents=True)
     cwd = folder / "unrelated"
     cwd.mkdir()
-    # Full uses cargo metadata to generate the Team SDK lock. Only the moved
-    # Team and Player run with all developer tools excluded from PATH.
+    # Exercise the relocated Team and Player without developer tools on PATH.
     env = dict(os.environ, MODULE_ENGINE_DXC=str(full / "tools/dxc/bin/dxc"),
                LD_LIBRARY_PATH=str(full / "tools/dxc/lib"))
     editor = full / "ModuleEngine"
     game = full / "garden.json"
     execute(editor, "--seal-source-project", full, cwd=full, env=env)
     execute(editor, "--new-g1", game, cwd=full, env=env)
-    require(not read(game)["custom_sources"], "Unexpected source-owned Custom code in G1")
+    require("custom_sources" not in read(game), "Unexpected script source map in G1")
     source = folder / "team"
     execute(editor, "--export-team", game, source, cwd=full, env=env)
     require(not (full / ".work/player-native-target").exists(), "Full built a missing Player variant")
@@ -285,6 +284,8 @@ def verify_delivery(folder, full):
     retired = full.rename(folder / "retired full")
     marker = read(team / ".module-engine-package.json")
     require(marker["profile"] == "team" and not (team / "Cargo.toml").exists(), "Expected Team")
+    require("sdk_files" not in marker and not (team / ".sdk").exists(), "Unexpected script SDK")
+    require(not any(p.suffix == ".rs" for p in team.rglob("*")), "Team includes a Rust source file")
     support = inventory(team / "scripts")
     require(set(support) == TOOLS and all(marker["backend_files"][f"scripts/{name}"] == sha
                                           for name, sha in support.items()), "Unexpected Team helpers")

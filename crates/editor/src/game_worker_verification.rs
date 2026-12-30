@@ -223,11 +223,11 @@ fn initial_probe_state() -> Value {
 }
 fn native_state(snapshot: &GameSnapshot) -> Result<&Value, String> {
     static EMPTY: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
-    Ok(snapshot
-        .state
-        .module_data
-        .get(PROBE)
-        .unwrap_or_else(|| EMPTY.get_or_init(initial_probe_state)))
+    match snapshot.state.module_data.get(PROBE) {
+        Some(state) => Ok(state),
+        None if snapshot.state.tick == 0 => Ok(EMPTY.get_or_init(initial_probe_state)),
+        None => Err("Native probe state is absent after a committed tick".into()),
+    }
 }
 fn require_native_fault(failure: Option<&str>) -> Result<(), String> {
     if failure.is_some_and(|error| error.contains(PROBE_FAILURE)) {

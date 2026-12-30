@@ -136,6 +136,27 @@ impl<'de> Deserialize<'de> for EditorType {
     }
 }
 
+#[cfg(test)]
+mod retired_personal_panel_tests {
+    use super::*;
+
+    #[test]
+    fn retired_source_area_is_inert_and_preserves_the_rest_of_the_layout() {
+        let retired: EditorType = serde_json::from_str("\"RustCustom\"").unwrap();
+        assert_eq!(retired, EditorType::Extension("builtin.rust-custom".into()));
+        assert!(
+            !EditorDescriptor::builtins(true)
+                .iter()
+                .any(|panel| panel.editor == retired)
+        );
+        let layout = DockLayout::single(retired);
+        let bytes = serde_json::to_vec(&layout).unwrap();
+        let restored: DockLayout = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(restored, layout);
+        assert!(serde_json::from_str::<EditorType>("\"unrelated-invalid-id\"").is_err());
+    }
+}
+
 #[derive(Clone)]
 pub struct EditorDescriptor {
     pub editor: EditorType,

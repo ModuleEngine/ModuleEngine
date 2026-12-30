@@ -15,39 +15,18 @@ def full_inventory(root):
     return {p.relative_to(root).as_posix(): digest(p) for p in sorted(root.rglob("*")) if p.is_file()}
 
 
-def verify_operation_files(before, after, root, process_id, started, finished, source_hashes, shader_reference=None):
+def verify_operation_files(before, after, shader_reference=None):
     removed = sorted(before.keys() - after.keys())
     changed = sorted(k for k in before.keys() & after.keys() if before[k] != after[k])
     added = sorted(after.keys() - before.keys())
-    allowed = {"build.log", "Cargo.toml", "module-engine-candidate.json", "failure.txt",
-               "src/user_program.rs", "Cargo.lock", "src/main.rs", "source.rs", "build.rs"}
     unexpected = []
-    candidates = {}
     shader_copies = []
     for name in added:
         if re.fullmatch(r"\.work/shader-cache/v1-[0-9a-f]{64}\.spv", name) and (shader_reference or {}).get(name) == after[name]:
             shader_copies.append({"path": name, "sha256": after[name], "proof": "Equal key and bytes in pre-process Full control"})
             continue
-        match = re.fullmatch(r"(\.work/game-scripts/module_engine_worker_([0-9a-f]+)_([0-9a-f]+)_([0-9a-f]+))/(.+)", name)
-        if not match or int(match.group(2), 16) != process_id or match.group(5) not in allowed:
-            unexpected.append(name)
-        else:
-            candidates.setdefault(match.group(1), set()).add(match.group(5))
-    ownership = []
-    for directory, files in candidates.items():
-        marker_path = root / directory / "module-engine-candidate.json"
-        marker = read(marker_path) if marker_path.is_file() else {}
-        completed = marker.get("completed_unix_nanos", "")
-        valid = (files == allowed and marker.get("owner") == "module-engine-script/1"
-                 and marker.get("state") == "failed" and str(completed).isdigit()
-                 and started <= int(completed) / 1e9 <= finished
-                 and after.get(directory + "/source.rs") in source_hashes)
-        ownership.append({"directory": directory, "files": sorted(files), "marker": marker,
-                          "process_id": process_id, "valid": valid})
-        if not valid:
-            unexpected.extend(directory + "/" + name for name in files)
+        unexpected.append(name)
     return {"removed": removed, "changed": changed, "added_operation_files": added,
-            "candidate_ownership": ownership,
             "shader_control_matches": shader_copies,
             "unexpected_additions": unexpected, "passed": not (removed or changed or unexpected)}
 
@@ -186,11 +165,7 @@ def main(*, composition=None):
             row = _captured(app, source, output, env, case="discovery", expected=profile == "full")
             after = full_inventory(source.parent)
             capture = read(output / "window.usage-frame.json")
-            execution = read(output / "execution.json")
-            preservation = verify_operation_files(before, after, source.parent, capture["process_id"],
-                                                  execution["started_unix"], execution["finished_unix"],
-                                                  {hashlib.sha256(code.encode()).hexdigest() for code in capture["map"]["document"]["custom_sources"].values()},
-                                                  shader_control["artifacts"])
+            preservation = verify_operation_files(before, after, shader_control["artifacts"])
             write(output / "complete-files.json", {"before": before, "after": after, "operation": preservation, "pre_process_shader_control": shader_control})
             require(preservation["passed"], "Existing files changed or unexpected operation files appeared")
             witness = capture["map"]

@@ -126,8 +126,9 @@ def check_one(profile, files):
     # Check decoded project data even if a package carries another disallowed file.
     project = checked_json(files[folder + "project.json"])
     require(project["schema_version"] == 4 and all(
-        data[field] == {} for data in (project, project["engine_profile"]["blueprint"]) for field in FIELD_NAMES
-    ), "Expected empty authoring maps at both levels")
+        "custom_sources" not in data and data["shader_sources"] == {}
+        for data in (project, project["engine_profile"]["blueprint"])
+    ), "Expected native-only content without embedded source maps at both levels")
     manifest = checked_json(files[folder + "player.json"])
     require(manifest["schema_version"] == 2 and manifest["project"] == "project.json",
             "Not a supported Player manifest")

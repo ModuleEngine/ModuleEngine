@@ -494,7 +494,7 @@ fn require_native_service_support(features: &BTreeSet<String>) -> Result<(), Str
 
 fn prepare_player_assets(
     document: &mut GraphDocument,
-    asset_root: &Path,
+    _asset_root: &Path,
     backend: &Path,
 ) -> Result<(), String> {
     module_engine_core::validate_native_only_document(document)?;

@@ -31,7 +31,7 @@ def seal(files, folder, features):
 
 
 def project(name, scenes):
-    empty = {"custom_sources": {}, "shader_sources": {}}
+    empty = {"shader_sources": {}}
     return {"name": name, "schema_version": 4, **empty, "engine_profile": {"blueprint": empty},
             "game": {"scenes": scenes}}
 
@@ -79,6 +79,17 @@ class DeliveryTests(unittest.TestCase):
         files["B/content/application.json"] = b"{}"
         with self.assertRaisesRegex(ValueError, "hash mismatch"):
             gate.check(self.zip(files), "counter")
+
+    def test_sealed_stale_empty_script_maps_are_not_native_output(self):
+        for nested in [False, True]:
+            files = counter()
+            doc = json.loads(files["content/project.json"])
+            owner = doc["engine_profile"]["blueprint"] if nested else doc
+            owner["custom_sources"] = {}
+            files["content/project.json"] = encode(doc)
+            seal(files, "content/", ["ui"])
+            with self.assertRaisesRegex(ValueError, "native-only"):
+                gate.check(self.zip(files), "counter")
 
     def test_embedded_code_is_rejected_even_if_sealed(self):
         for field in ["custom_sources", "shader_sources"]:

@@ -2119,7 +2119,7 @@ mod tests {
             assert_eq!(editor.module_tool_states["module.621"].context, b);
             assert_eq!(editor.document, document);
         }
-        editor.state_migration = "unrelated Rust migration".into();
+        editor.current_shader = "unrelated HLSL selection".into();
         editor.json_draft = "{ unresolved JSON draft".into();
         editor.json_dirty = true;
         for command in [Command::Save, Command::SaveAs] {
@@ -2269,7 +2269,7 @@ mod tests {
         assert!(!editor.module_tool_states["module.620"].dirty);
         assert!(editor.module_tool_states["module.621"].dirty);
         tool_test_click(&mut editor, &context, None, "Close");
-        assert_eq!(editor.state_migration, "unrelated Rust migration");
+        assert_eq!(editor.current_shader, "unrelated HLSL selection");
         assert_eq!(editor.json_draft, "{ isolated JSON draft");
         assert!(editor.json_dirty);
         editor.json_dirty = false;

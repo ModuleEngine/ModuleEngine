@@ -31,7 +31,7 @@ def nextest_env(env):
 
 
 def restore(env, library, native):
-    # Do not pass the outer runner to nested Cargo, including Custom workers.
+    # Do not pass the outer runner to nested native Cargo builds.
     env.pop(RUNNER, None)
     if env.get("NEXTEST_BINARY_ID") != EDITOR or not env.get("NEXTEST_TEST_NAME"):
         return None

@@ -153,12 +153,10 @@ def run(args):
             required_executed(args.scope, executed)
             if not executed:
                 raise ValueError("no executed tests")
-            if any(reason.startswith("Custom SDK:") for row in counts.values() for reason in row["capability_skips"].values()):
-                raise ValueError("missing offline Custom SDK")
             if sys.platform == "linux":
                 required = {("module-engine-editor", helper.MIGRATION_TEST),
                             ("module-engine-editor", helper.SCENE_PREPARATION_TEST),
-                            ("module-engine-editor", helper.HIDDEN_GAME_RUST_TEST),
+                            ("module-engine-editor", helper.NATIVE_ID_TEST),
                             ("module-engine-vulkan", helper.ALLOCATION_TEST)}
                 packages = {row["package"] for row in selected.values()}
                 missing = {case for case in required if case[0] in packages} - executed

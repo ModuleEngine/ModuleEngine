@@ -204,7 +204,7 @@ def main():
     mode.add_argument("--compare", metavar="BASE")
     mode.add_argument("--same-build", action="store_true")
     parser.add_argument("--candidate", metavar="REF")
-    parser.add_argument("--profile", choices=("perf-cpu", "perf-cpu-custom"), default="perf-cpu")
+    parser.add_argument("--profile", choices=("perf-cpu",), default="perf-cpu")
     parser.add_argument("--instrument-from", metavar="REF",
                         help="Apply the same emitter-only overlay to two matching pre-profile probe sources")
     parser.add_argument("--output", required=True, type=Path)

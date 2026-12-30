@@ -328,7 +328,7 @@ def main():
             row["discovery_validation_error"]=str(error)
     write(work/"result.json",{"schema_version":1,"base":BASE,"commit":commit,"editor_sha256":digest(editor),
           "cases":cases,"limitations":["Controlled callbacks, not OS picker selection", "No unfamiliar participant",
-          "No performance or physical audio measurement", "Explicit Team Custom Deny; no permission escalation"]})
+          "No performance or physical audio measurement", "Team package with no Engine elevation"]})
     write(artifacts/"receipt.json",{"root":str(work),"result_sha256":digest(work/"result.json"),"commit":commit,
           "editor_sha256":digest(editor),"case_count":len(cases),"target_bytes_after_build":used})
     require(all(c["report"]["passed"] for c in cases),"Native audit FAILED; all independent case evidence retained")

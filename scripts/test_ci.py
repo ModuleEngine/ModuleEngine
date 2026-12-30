@@ -183,7 +183,7 @@ class PolicyTests(unittest.TestCase):
         garden = {"g1-restart-cpu", "g1-resume-cpu", "g1-journal-cpu", "g1-invalid-edge-cpu"}
         self.assertTrue(garden <= steps("crates/project-g1/src/lib.rs"))
         self.assertTrue(garden <= steps("crates/game-kit/src/history.rs"))
-        self.assertIn("custom-cpu", steps("crates/custom-rust/src/lib.rs"))
+        self.assertIn("native-jobs-cpu", steps("crates/jobs/src/lib.rs"))
         self.assertIn("game-kit-cpu", steps("crates/game-kit/src/history.rs"))
         self.assertIn("game-ui-cpu", steps("crates/game-ui/src/lib.rs"))
         self.assertTrue(editor | audio | saves | render | aabb <= broad)
@@ -424,8 +424,8 @@ class PackagePinRouteTests(unittest.TestCase):
                 Path(path).parent.mkdir(parents=True, exist_ok=True)
                 Path(path).write_bytes(b"old\n")
             manifest = {"schema_version": 1, "engine_version": "0.4.0", "profile": profile, "files": {},
-                        "module_sources": {}, "gameplay_source_ids": [], "blueprint_hash": None,
-                        "sdk_files": {}, "backend_files": {}}
+                        "module_sources": {}, "blueprint_hash": None,
+                        "backend_files": {}}
             update_pins(manifest, initial_paths)
             if stale_base_pin:
                 manifest[field][stale_base_pin] = "0" * 64
@@ -450,11 +450,12 @@ class PackagePinRouteTests(unittest.TestCase):
             return ci_plan.plan(base, head)["route"]
 
     def test_verified_blob_pins_keep_light_routes(self):
-        for field, profile in (("sdk_files", "team"), ("backend_files", "full")):
-            for paths, expected in (((self.doc,), "docs"), ((self.doc, self.site), "site"),
-                                    ((self.plan_script, self.test_script, self.doc), "policy")):
-                with self.subTest(field=field, expected=expected):
-                    self.assertEqual(self.route(paths, lambda *_: None, field, profile), expected)
+        for paths, expected in (((self.doc,), "docs"), ((self.doc, self.site), "site"),
+                                ((self.plan_script, self.test_script, self.doc), "policy")):
+            with self.subTest(paths=paths, expected=expected):
+                self.assertEqual(self.route(paths, lambda *_: None), expected)
+                self.assertEqual(self.route(paths, lambda *_: None, profile="team"), "code")
+        self.assertEqual(self.route((self.doc,), lambda manifest, _: manifest.update(sdk_files={})), "code")
         text_paths = ("README.md", "AGENTS.md", "examples/crate-garden/README.ru.md")
         self.assertEqual(self.route(text_paths, lambda *_: None, extra_pins=text_paths), "docs")
         self.assertEqual(self.route((self.doc,), lambda *_: None, stale_base_pin=self.doc), "docs")
@@ -470,8 +471,8 @@ class PackagePinRouteTests(unittest.TestCase):
         added = "docs/new.md"
         keep = lambda *_: None
         self.assertEqual(self.route((added,), keep, executable=added), "code")
-        self.assertEqual(self.route((added,), keep, field="sdk_files"), "code")
-        self.assertEqual(self.route((added,), keep, field="sdk_files", profile="team"), "code")
+        self.assertEqual(self.route((added,), keep, field="files"), "code")
+        self.assertEqual(self.route((added,), keep, profile="team"), "code")
         self.assertEqual(self.route((added, self.code), keep), "code")
         self.assertEqual(self.route((added,), lambda _, pins: pins.update({added: "0" * 64})), "code")
         def omit_added_pin(_, pins):
@@ -545,7 +546,7 @@ class EditorLoaderTests(unittest.TestCase):
         paths = "/work/target/debug:/work/target/debug/deps:/rust/lib:/native:" + dxc
         ready = {**self.base, "LD_LIBRARY_PATH": paths, ci_editor_loader.RUNNER: "outer",
                  "NEXTEST_BINARY_ID": ci_editor_loader.EDITOR, "NEXTEST_TEST_NAME": "actual"}
-        for override in ({"NEXTEST_BINARY_ID": "module-engine-script"}, {"NEXTEST_TEST_NAME": ""},
+        for override in ({"NEXTEST_BINARY_ID": "module-engine-jobs"}, {"NEXTEST_TEST_NAME": ""},
                          {"LD_LIBRARY_PATH": paths + ":/foreign"}, {"LD_LIBRARY_PATH": paths + ":"},
                          {"LD_LIBRARY_PATH": paths + ":" + dxc}, {"LD_LIBRARY_PATH": "/native"}):
             env = {**ready, **override}

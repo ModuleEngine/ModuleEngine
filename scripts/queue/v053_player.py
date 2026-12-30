@@ -1,6 +1,6 @@
 """V0.5.3 real sealed audio/no-audio Players and checked Full/Team boundaries.
 
-Run in the one Pueue gpu slot. No system input, sound settings, consent override,
+Run in the one Pueue gpu slot. No system input, sound settings,
 performance acceptance, source heuristics or modification of personal projects.
 """
 import copy
@@ -17,8 +17,7 @@ from v051_usage import index_fixture
 TARGET = "x86_64-pc-windows-msvc"
 GIB = 1024 ** 3
 TESTS = {
-    "module-engine-editor": (7, ["--features", "verification", "--bin", "module-engine-editor"]),
-    "module-engine-game-ui": (1, ["--lib"]),
+    "module-engine-editor": (5, ["--features", "verification", "--bin", "module-engine-editor"]),
     "module-engine-two-arenas": (1, ["--features", "ui", "--lib"]),
 }
 
@@ -54,7 +53,7 @@ def deny(args, cwd, env, log, expected, destination=None):
                                 stdout=stream, stderr=subprocess.STDOUT, timeout=180)
     text = log.read_text(encoding="utf-8", errors="replace")
     require(result.returncode != 0 and expected in text, "Missing intended refusal: " + str(log))
-    require(inventory(cwd) == before, "A refused operation changed its Team package")
+    require(inventory(cwd) == before, "A refused operation changed the input package")
     if destination:
         require(not destination.exists() or not any(destination.iterdir()), "Refusal published partial output")
     return {"exit_code": result.returncode, "expected": expected, "log": str(log)}
@@ -72,18 +71,39 @@ def no_audio_node(document):
     return expected, sorted(removed)
 
 
-def verify_projection(package, source, cue_hashes, audio, retained, logs, env):
+def native_controller(document):
+    require("custom_sources" not in document
+            and "custom_sources" not in document.get("engine_profile", {}).get("blueprint", {}),
+            "Unexpected source map in a native project")
+    nodes = [n for s in document["game"]["execution"]["stages"] for n in s["nodes"]]
+    require(not any(n["module"] == "custom.rust.update" for n in nodes), "Retired execution node")
+    feedback = [n for n in nodes if n["id"] == "game-controller"]
+    require(len(feedback) == 1 and feedback[0]["module"] == "game.interaction-feedback",
+            "Missing native Two Arenas feedback system")
+    return feedback[0]
+
+
+def assert_native_files(package):
+    for path in package.rglob("*"):
+        relative = path.relative_to(package)
+        require(path.suffix.lower() != ".rs" and path.name.lower() not in
+                {"worker.exe", "worker", "cargo.toml", "cargo.lock", ".sdk", "script.json"},
+                "Script code, build manifest or worker in native delivery: " + str(relative))
+
+
+def verify_projection(package, source, cue_hashes, audio, logs, env):
     manifest = sealed(package)
     document = read(package / "project.json")
     require(("audio" in manifest["native_features"]) == audio, "Native audio feature differs from actual request")
-    require(document["custom_sources"] == source["custom_sources"], "Executable sources were rewritten")
+    assert_native_files(package)
+    require(native_controller(document) == native_controller(source), "Native controller changed during export")
     require(document.get("legacy_archive") == source.get("legacy_archive"), "Opaque archive was lost")
     for key in ("engine_profile", "engine_lock", "module_versions"):
         require(document.get(key) == source.get(key), "Inactive pins/profile changed: " + key)
     require(document["game"]["audio_cues"] == (source["game"]["audio_cues"] if audio else {}),
             "Operative cue settings differ from actual request")
     selected = {path for path in manifest["files"] if path in cue_hashes}
-    require(selected == (set(cue_hashes) if retained else set()), "Incorrect WAV package closure")
+    require(selected == (set(cue_hashes) if audio else set()), "Incorrect WAV package closure")
     require({path for path in manifest["files"] if path.lower().endswith(".wav")} == selected,
             "Unexpected WAV outside the four confirmed cues")
     for path in selected:
@@ -94,7 +114,7 @@ def verify_projection(package, source, cue_hashes, audio, retained, logs, env):
     proof = read(output / "player-verification.json")
     require(proof["package_hashes_verified"] and proof["exact_contract_lock_verified"]
             and proof["authored_project_bytes_unchanged"] and not proof["source_compilation"],
-            "Precompiled package did not validate/execute")
+            "Native package did not validate/execute")
     # This diagnostic intentionally disables services; native() establishes them.
     require(proof["services_enabled"] is False, "Changed verification semantics")
     sealed(package)
@@ -139,7 +159,7 @@ def native_report(package, output, replay, audio):
 
 
 def check_settings(report, document):
-    # The shared snapshot includes Engine render variants even without Custom UI.
+    # The shared snapshot includes Engine render variants even without an installed menu.
     # Check the real exposure, not an empty snapshot or labels guessed as audio.
     groups = document["engine"]["exposure"]["variants"]
     def graph_nodes(graph):
@@ -164,7 +184,7 @@ def check_settings(report, document):
                         "Fixture settings must control an actual render pass")
     require(report["menu_before"] == report["menu_after"]
             and all(not panels for panels in report["menu_before"].values()),
-            "Stock controller unexpectedly exposes an operative Custom control")
+            "Stock controller unexpectedly exposes a menu")
 
 
 def settings_negative_controls(report, document):
@@ -198,10 +218,13 @@ def check_team_audio(team, evidence, source):
             and document["legacy_archive"] == source["legacy_archive"], "Team authoring archive was lost")
 
 
-def check_team(team, reference, cue_hashes, logs, env, denied, prefix):
+def check_team(team, reference, cue_hashes, logs, env, player, prefix, audio):
     team_manifest = read(team / ".module-engine-package.json")
     require(team_manifest["profile"] == "team", "Not an actual Team delivery")
-    for section in ("files", "backend_files", "sdk_files"):
+    require("sdk_files" not in team_manifest and "gameplay_source_ids" not in team_manifest,
+            "Team contains obsolete script metadata")
+    assert_native_files(team)
+    for section in ("files", "backend_files"):
         for path, sha in team_manifest[section].items():
             require(digest(team / path) == sha, "Team seal mismatch: " + path)
     team_document = read(team / "project.json")
@@ -210,11 +233,14 @@ def check_team(team, reference, cue_hashes, logs, env, denied, prefix):
             and team_document["legacy_archive"] == reference["legacy_archive"], "Team authoring archive was pruned")
     for path, sha in cue_hashes.items():
         require(digest(team / path) == sha, "Team authoring cue bytes changed")
-    return [deny([team / "ModuleEngine.exe", "--profile", "full", "--check", team / "project.json"],
-                     team, env, logs / (prefix + "-full-denied.log"), "cannot enable Engine with --profile full"),
-                deny([team / "ModuleEngine.exe", "--export-game", team / "project.json", denied],
-                     team, env, logs / (prefix + "-consent-denied.log"), "Custom Rust compilation needs permission", denied)]
-
+    refusal = deny([team / "ModuleEngine.exe", "--profile", "full", "--check", team / "project.json"],
+                   team, env, logs / (prefix + "-full-denied.log"), "cannot enable Engine with --profile full")
+    before = inventory(team)
+    run([team / "ModuleEngine.exe", "--export-game", team / "project.json", player],
+        team, env, logs / (prefix + "-export-player.log"), 5400)
+    proof = verify_projection(player, team_document, cue_hashes, audio, logs, env)
+    require(inventory(team) == before, "Team export changed frozen project files")
+    return {"full_refusal": refusal, "export": proof}
 
 
 def main():
@@ -296,13 +322,18 @@ def main():
     silent_data, removed = no_audio_node(original)
     silent = full / "v053-silent.json"
     write(silent, silent_data)
-    require(original["custom_sources"] == silent_data["custom_sources"] and len(original["custom_sources"]) == 1,
-            "Do not remove or rewrite the ordinary game-controller")
-    changed_data = copy.deepcopy(silent_data)
-    source_id, = changed_data["custom_sources"]
-    changed_data["custom_sources"][source_id] += "\n"
-    changed = full / "v053-changed-byte.json"
-    write(changed, changed_data)
+    active_feedback = dict(native_controller(original))
+    silent_feedback = dict(native_controller(silent_data))
+    for node in (active_feedback, silent_feedback):
+        node.pop("after", None)
+    require(active_feedback == silent_feedback, "Native controller payload must remain identical")
+    # Prove that an obsolete authoring payload cannot silently export as a
+    # different game. This disposable input contains no executable code.
+    obsolete = full / "v053-obsolete.json"
+    write(obsolete, dict(silent_data, custom_sources={"retired": "unsupported payload"}))
+    denied = work / "denied-player"
+    refusal = deny([editor, "--export-game", obsolete, denied], full, env, logs / "obsolete-denied.log",
+                   "Unsupported legacy Custom Rust sources", denied)
     cues = original["game"]["audio_cues"]
     require(set(cues) == {"attack", "death", "hit", "victory"}, "Missing ordinary audio stimulus")
     cue_hashes = {path: digest(full / path) for path in cues.values()}
@@ -310,27 +341,26 @@ def main():
     require(len(cue_hashes) == 4 and all(manifest_paths.get(path) == sha for path, sha in cue_hashes.items()),
             "Actual manifest does not contain the four real WAVs")
     before = inventory(full)
-    write(artifacts / "inputs.json", {"active": original, "silent": silent_data, "changed_byte": changed_data,
+    write(artifacts / "inputs.json", {"active": original, "silent": silent_data, "retired_source_refusal": refusal,
           "removed_audio_node": removed, "cue_hashes": cue_hashes, "source_files_before": before,
           "only_silent_difference": "game.audio node and its ordering edges", "archive": archive_value})
     rows = []
-    for name, source, audio, retained in (("active", active, True, True), ("silent", silent, False, False),
-                                           ("changed-byte", changed, False, True)):
+    for name, source, audio in (("active", active, True), ("silent", silent, False)):
         reserve(parent)
         package = work / ("player-" + name)
         run([editor, "--export-game", source, package], full, env, logs / (name + "-export.log"), 5400)
         rows.append({"name": name, "package": str(package), **verify_projection(package, read(source), cue_hashes,
-                     audio, retained, logs, env)})
+                     audio, logs, env)})
         require(inventory(full) == before, "Export changed authored files, sources or inactive data")
     team = work / "team-silent"
     reserve(parent)
     run([editor, "--export-team", silent, team], full, env, logs / "team-export.log", 5400)
-    refusals = check_team(team, silent_data, cue_hashes, logs, env, work / "denied-player", "team")
+    refusals = check_team(team, silent_data, cue_hashes, logs, env, work / "team-player-silent", "team", False)
     if args.prepare_only:
         active_team = work / "team-active"
         reserve(parent)
         run([editor, "--export-team", active, active_team], full, env, logs / "team-active-export.log", 5400)
-        active_refusals = check_team(active_team, original, cue_hashes, logs, env, work / "denied-active", "team-active")
+        active_refusals = check_team(active_team, original, cue_hashes, logs, env, work / "team-player-active", "team-active", True)
         for root, expected in ((team, False), (active_team, True)):
             stages = read(root / "project.json")["game"]["execution"]["stages"]
             requested = any(n["module"] == "game.audio" for stage in stages for n in stage["nodes"])
@@ -340,8 +370,8 @@ def main():
             "prepared": True, "editor_sha256": digest(editor), "work": str(work),
             "packages": rows, "source_files_after": before,
             "team": {d.name: inventory(d) for d in (team, active_team)},
-            "refusals": {"silent": refusals, "active": active_refusals},
-            "scope": "No native windows, service activity, interactive acceptance or positive Team export."})
+            "team_controls": {"silent": refusals, "active": active_refusals},
+            "scope": "Headless Full and Team exports. No native windows, service activity or interactive acceptance."})
         return
     # Real Editor windows inspect Full and Team without Play or audio execution.
     windows = []
@@ -359,7 +389,7 @@ def main():
     write(replay, {"version": 1, "entity": 1,
         "segments": [{"ticks": 1, "actions": ["interact"]}, {"ticks": 29}] * 300})
     native_rows = []
-    for name in ("active", "silent", "changed-byte"):
+    for name in ("active", "silent"):
         reserve(parent)
         package = work / ("player-" + name)
         native_rows.append({"name": name, **native(package, artifacts / (name + "-native"), replay, name == "active", env)})
@@ -372,9 +402,9 @@ def main():
         sealed(package)
     require(inventory(full) == before, "Source data changed during exported Player execution")
     write(artifacts / "receipt.json", {"passed": True, "editor_sha256": digest(editor), "work": str(work),
-        "packages": rows, "team_refusals": refusals, "windows": windows, "native": native_rows,
+        "packages": rows, "team_controls": refusals, "windows": windows, "native": native_rows,
         "source_files_after": inventory(full), "remaining_free_bytes": reserve(parent),
-        "scope": "Real Full exports and native service execution; Team archive/rights/refusal plus unit projection. No Team consent granted or positive Team Player export; no human/novice or performance acceptance. Package verification disables services and is not the service proof."})
+        "scope": "Real Full exports and native service execution; Team archive, elevation refusal and native export. No human or performance acceptance. Package verification disables services and is not the service proof."})
 
 
 if __name__ == "__main__":

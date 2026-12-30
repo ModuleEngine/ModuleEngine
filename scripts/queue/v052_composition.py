@@ -1,5 +1,4 @@
 """V0.5.2. Extend the real V051 window matrix inside the same Pueue GPU slot."""
-import hashlib
 from v050_practical import _captured, digest, read, require, write
 from v051_usage import full_inventory, main, shader_reference_before, verify_operation_files
 
@@ -72,7 +71,6 @@ def exercise(editor, project, team, artifacts, env):
                         capability="ARPG sound events" if full else None)
         evidence = row["report"]
         discovery = evidence["discovery"]
-        execution = read(output / "execution.json")
         require(any(r["id"] == "audio.wav" for r in discovery["requests"]) == requested, "Wrong service request")
         require(discovery["audio_cues"] and all("Ok" in c["resource_sha256"] for c in discovery["audio_cues"]),
                 "No real cue resources")
@@ -84,10 +82,8 @@ def exercise(editor, project, team, artifacts, env):
             require(not discovery["author_can_open_overview"] and
                     discovery["denied_overview_attempt"] == "Engine editor unavailable in this distribution",
                     "Missing actual Team denial")
-        hashes = {hashlib.sha256(code.encode()).hexdigest() for code in evidence["after"]["document"]["custom_sources"].values()}
         after = full_inventory(app.parent)
-        check = verify_operation_files(before, after, app.parent, pid, execution["started_unix"],
-                                       execution["finished_unix"], hashes, control["artifacts"])
+        check = verify_operation_files(before, after, control["artifacts"])
         write(output / "complete-files.json", {"before": before, "after": after, "operation": check,
                                                "pre_process_shader_control": control})
         require(check["passed"], "Existing file changed or unexpected operation file appeared")

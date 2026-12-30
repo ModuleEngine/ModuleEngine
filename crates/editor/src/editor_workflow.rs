@@ -4855,7 +4855,7 @@ pub(crate) mod workflow_tests {
         editor.json_dirty = true;
         editor.playing = true;
         // Exercise the public Play lifecycle state without constructing a Host,
-        // renderer, compiled Custom or subprocess for this file-command test.
+        // renderer, native execution or subprocess for this file-command test.
         editor.game_workbench.tick(0., true).unwrap();
         assert!(editor.game_workbench.is_play_session());
         candidate
