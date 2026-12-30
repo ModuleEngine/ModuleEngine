@@ -825,17 +825,10 @@ impl SceneViewportState {
                 color,
             );
         }
-        let help = if self.gesture.is_some() {
-            "Esc: cancel · release LMB: apply"
-        } else {
-            "RMB: WASD fly · Q/E down/up · wheel speed · MMB orbit · Shift+MMB pan · wheel zoom · F focus"
-        };
-        painter.text(
-            rect.left_bottom() + Vec2::new(9., -9.),
-            egui::Align2::LEFT_BOTTOM,
-            help,
-            FontId::proportional(11.),
-            Color32::from_rgb(187, 201, 216),
+        crate::app::editor_ui::paint_scene_hint(
+            &painter,
+            &self.overlay_rects,
+            self.gesture.is_some(),
         );
         let overlay_error = self
             .overlay

@@ -15,6 +15,44 @@ pub fn status_frame() -> egui::Frame {
         .inner_margin(egui::Margin::symmetric(STATUS_BAR_PADDING_X, 0))
 }
 
+/// The scene can be any colour. Fit the entire hint inside its visible clip
+/// without adding an input target or covering the floating camera controls.
+pub(crate) fn paint_scene_hint(painter: &egui::Painter, tools: &[egui::Rect], dragging: bool) {
+    let area = painter.clip_rect().shrink(BLOCK_GAP);
+    let padding = Vec2::new(4., 2.);
+    let width = area.width() - 2. * padding.x;
+    if width <= 0. || area.height() <= 2. * padding.y {
+        return;
+    }
+    let (full, short) = if dragging {
+        ("Esc: cancel · release LMB: apply", "Esc: cancel")
+    } else {
+        (
+            "RMB: WASD fly · Q/E down/up · wheel speed · MMB orbit · Shift+MMB pan · wheel zoom · F focus",
+            "RMB: fly · F focus",
+        )
+    };
+    for label in [full, short] {
+        let galley = painter.layout(
+            label.to_owned(),
+            FontId::proportional(SMALL_TEXT_SIZE),
+            TEXT,
+            width,
+        );
+        let size = galley.size() + 2. * padding;
+        let pos = area.left_bottom() - Vec2::new(0., size.y);
+        let tag = egui::Rect::from_min_size(pos, size);
+        if galley.rows.len() <= 3
+            && area.contains_rect(tag)
+            && !tools.iter().any(|tool| tool.intersects(tag))
+        {
+            painter.rect_filled(tag, CHROME_GAP, CANVAS);
+            painter.galley(pos + padding, galley, TEXT);
+            break;
+        }
+    }
+}
+
 /// Allocate a render surface with both edges on the physical pixel grid.
 /// The same rectangle owns image placement and pointer coordinates.
 pub fn image_area(ui: &mut egui::Ui, size: Vec2, sense: egui::Sense) -> (egui::Rect, Response) {
@@ -331,6 +369,75 @@ mod tests {
         assert_eq!(background.a(), 255);
         let (a, b) = (luminance(foreground), luminance(background));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn scene_hint_fits_the_visible_team_pane_and_stays_readable_on_a_light_scene() {
+        for (width, height, scale, dragging) in [
+            (456., 503., 1., false),
+            (456., 503., 1.5, false),
+            (522., 164., 1.5, false),
+            (1100., 560., 1., false),
+            (186., 115., 1.5, true),
+        ] {
+            let ctx = egui::Context::default();
+            configure(&ctx);
+            ctx.set_pixels_per_point(scale);
+            let pane = egui::Rect::from_min_size(Pos2::new(5., 70.), Vec2::new(width, height));
+            let tools = egui::Rect::from_min_size(pane.min, Vec2::new(120., 36.));
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        Pos2::ZERO,
+                        Vec2::new(1280., 800.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let painter = ui.painter().with_clip_rect(pane);
+                    painter.rect_filled(pane, 0., Color32::WHITE);
+                    paint_scene_hint(&painter, &[tools], dragging);
+                },
+            );
+            let tag = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(b) if b.fill == CANVAS => Some(b.rect),
+                    _ => None,
+                })
+                .expect("opaque scene hint backing");
+            let text = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t)
+                        if t.galley
+                            .text()
+                            .starts_with(if dragging { "Esc:" } else { "RMB:" }) =>
+                    {
+                        Some(t)
+                    }
+                    _ => None,
+                })
+                .expect("camera or gesture hint");
+            assert!(tag.contains_rect(text.galley.rect.translate(text.pos.to_vec2())));
+            assert!(pane.shrink(4.).contains_rect(tag) && !tools.intersects(tag));
+            assert!(contrast(text.galley.job.sections[0].format.color, CANVAS) >= 4.5);
+            if dragging {
+                assert!(text.galley.text().contains("release LMB: apply"));
+            } else {
+                assert!(text.galley.text().contains("Shift+MMB pan"));
+                assert!(text.galley.text().ends_with("F focus"));
+                if width == 456. {
+                    assert!(
+                        text.galley.rows.len() > 1,
+                        "Team's narrow pane needs a second line"
+                    );
+                }
+            }
+            output.drop_without_applying_deltas();
+        }
     }
 
     #[test]
