@@ -81,6 +81,9 @@ fn legacy_source_schema(value: &Value) -> Result<u32, String> {
             "Explicit legacy migration supports formats 1, 2 and 3; found {source_schema}"
         ));
     }
+    // Known native contract fields must be checked before extracting unknown
+    // records. Otherwise a retired blueprint could be mistaken for opaque data.
+    module_engine_core::validate_native_only_document_value(value)?;
     Ok(source_schema)
 }
 
