@@ -883,7 +883,7 @@ impl Player {
         held.action_values.clear();
         held.restart = false;
         // A contended tiny mailbox is retried on the next UI frame; it never
-        // locks the UI behind a running script, renderer or state query.
+        // locks the UI behind a running system, renderer or state query.
         let _ = self.worker.submit_input(held);
     }
 }

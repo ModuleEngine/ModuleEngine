@@ -70,6 +70,18 @@ impl CheckedFiles {
     }
 }
 
+/// Paths reserved for authored Rust and its build products are never game
+/// resources. Validate the same normalized name on export and on open.
+pub fn reserved_rust_path(relative: &str) -> bool {
+    let name = relative.to_ascii_lowercase();
+    let leaf = name.rsplit('/').next().unwrap_or_default();
+    name == "scripts"
+        || name.starts_with("scripts/")
+        || name.split('/').any(|part| part == ".sdk")
+        || leaf.ends_with(".rs")
+        || matches!(leaf, "cargo.toml" | "cargo.lock" | "worker.exe")
+}
+
 fn read_checked_files(root: &Path) -> Result<CheckedFiles, String> {
     let descriptor =
         fs::read(resolve_relative(root, "player.json")?).map_err(|error| error.to_string())?;
@@ -107,6 +119,11 @@ fn read_checked_files(root: &Path) -> Result<CheckedFiles, String> {
         if normalize_relative(relative)? != *relative || !folded.insert(relative.to_lowercase()) {
             return Err(format!(
                 "Player paths must be normalized and distinct on Windows: {relative}"
+            ));
+        }
+        if reserved_rust_path(relative) {
+            return Err(format!(
+                "Retired Custom Rust workers and Rust sources are not supported in Player: {relative}"
             ));
         }
         if hash.len() != 64
@@ -1132,6 +1149,26 @@ mod tests {
             );
             fixture.write_manifest();
             validate_package_metadata(&fixture.root).unwrap();
+        }
+    }
+
+    #[test]
+    fn native_package_rejects_rust_sources_as_hashed_data() {
+        for name in ["assets/game.RS", "assets/Cargo.toml", "data/.SDK/pins.json"] {
+            let mut fixture = Fixture::new();
+            let path = fixture.root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, b"unexpected source").unwrap();
+            fixture
+                .manifest
+                .files
+                .insert(name.into(), hash_file(&path).unwrap());
+            fixture.write_manifest();
+            assert!(
+                validate_package_metadata(&fixture.root)
+                    .unwrap_err()
+                    .contains(name)
+            );
         }
     }
 

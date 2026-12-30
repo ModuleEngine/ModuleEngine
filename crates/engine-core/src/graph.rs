@@ -302,6 +302,9 @@ pub fn validate_graph(document: &GraphDocument, registry: &ModuleRegistry) -> Ve
 /// Only exact legacy executable module IDs are inspected. Shader text, unknown
 /// parameter payloads and unrelated namespaces retain their existing meaning.
 pub fn validate_native_only_document(document: &GraphDocument) -> Result<(), String> {
+    for module in document.module_versions.keys() {
+        validate_native_module(module)?;
+    }
     validate_native_only_graph(&document.root)?;
     if let Some(game) = &document.game {
         validate_native_only_execution(&game.execution)?;
@@ -316,6 +319,11 @@ pub fn validate_native_only_document(document: &GraphDocument) -> Result<(), Str
 /// scene files or other referenced data are opened. This is not schema validation.
 pub fn validate_native_only_document_value(document: &Value) -> Result<(), String> {
     reject_legacy_sources(document, "document")?;
+    if let Some(pins) = document.get("module_versions").and_then(Value::as_object) {
+        for module in pins.keys() {
+            validate_native_module(module)?;
+        }
+    }
     if let Some(root) = document.get("root") {
         validate_native_graph_value(root)?;
     }
@@ -366,6 +374,11 @@ fn validate_native_profile_value(profile: &Value) -> Result<(), String> {
     // Inspect known blueprint locations, never arbitrary params or archives.
     if let Some(blueprint) = profile.get("blueprint") {
         reject_legacy_sources(blueprint, "Engine profile")?;
+        if let Some(modules) = blueprint.get("available_modules").and_then(Value::as_array) {
+            for module in modules.iter().filter_map(Value::as_str) {
+                validate_native_module(module)?;
+            }
+        }
         if let Some(root) = blueprint.get("root") {
             validate_native_graph_value(root)?;
         }
@@ -395,7 +408,8 @@ pub fn validate_native_only_execution(execution: &crate::ExecutionGraph) -> Resu
     Ok(())
 }
 
-pub(crate) fn validate_native_module(module: &str) -> Result<(), String> {
+/// Reject reserved legacy executable identities before publishing a native contract.
+pub fn validate_native_module(module: &str) -> Result<(), String> {
     if matches!(module, "custom.rust" | "custom.rust.update") {
         Err(format!(
             "Unsupported legacy Custom Rust module '{module}'; use a native Cargo game project. Original data was not changed"
@@ -939,6 +953,14 @@ mod tests {
                 .is_none()
         );
         for module in ["custom.rust", "custom.rust.update"] {
+            let mut pinned = document.clone();
+            pinned.module_versions.insert(module.into(), "0.4.0".into());
+            let raw = serde_json::to_value(&pinned).unwrap();
+            assert!(validate_native_only_document(&pinned).is_err());
+            assert!(validate_native_only_document_value(&raw).is_err());
+            let mut available = document.clone();
+            available.engine_profile = Some(json!({"blueprint":{"available_modules":[module]}}));
+            assert!(validate_native_only_document(&available).is_err());
             let mut nested = document.clone();
             nested.root.nodes[2].subgraph.as_mut().unwrap().nodes[0].module = module.into();
             assert!(validate_native_only_document(&nested).is_err());

@@ -439,7 +439,10 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
     let marker = folder.join("worker-started.txt");
     slow_through(&folder, 1)?;
     let document = probe_document(SLOW_NATIVE_MS);
-    let initial_host = host(document.clone(), &folder, backend, compile)?;
+    let initial_host = host(document, &folder, backend, compile)?;
+    // host() installs and pins the diagnostic system. Compare edit tokens
+    // using that accepted profile, never the stock template from before setup.
+    let document = initial_host.accepted_document().clone();
     let mut worker = GameWorker::spawn(initial_host, None);
     let mut timings = ClientTimings::default();
     configure(&worker, &mut timings)?;
@@ -532,15 +535,16 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
         "Expected one overlapping slow step with all three inputs still queued",
     )?;
     let newest = wait_reply(&mut worker, &mut timings, 802)?;
+    newest
+        .results
+        .iter()
+        .find(|reply| reply.request == 802)
+        .ok_or("No reply for the newer document")?
+        .result
+        .as_ref()
+        .map_err(|error| format!("Newer native document rejected: {error}"))?;
     ensure(
-        newest
-            .results
-            .iter()
-            .find(|reply| reply.request == 802)
-            .unwrap()
-            .result
-            .is_ok()
-            && newest.accepted_document.name == "Newest actor document",
+        newest.accepted_document.name == "Newest actor document",
         "A late older document request replaced the newer pending request",
     )?;
     let obsolete_document = wait_reply(&mut worker, &mut timings, 801)?;

@@ -126,7 +126,6 @@ def compare(output, baseline_ref):
     baseline = resolve_commit(baseline_ref)
     rustc, host = native_host()
     work = ROOT / "work"
-    # Uncached Custom build-script names contain a generation and two hashes.
     # Keep the per-side targets as short as the single-side Windows probe.
     targets = dict(zip(SIDES, (work / "b", work / "c"), strict=True))
     if any(target.exists() for target in targets.values()):

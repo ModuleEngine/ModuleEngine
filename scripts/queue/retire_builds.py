@@ -84,74 +84,6 @@ def cargo_tree(path):
 CARGO_LAYOUT = {".rustc_info.json", "CACHEDIR.TAG", "debug", "release", "tmp", "x86_64-pc-windows-msvc"}
 
 
-def dependency_outputs_match(folder, pins):
-    """Compare local files only. A path in a receipt never selects a file to open."""
-    if not isinstance(pins, dict) or not pins:
-        return False
-    expected = {Path(k.removeprefix("\\\\?\\")): v for k, v in pins.items()}
-    if len(expected) != len(pins):
-        return False
-    metadata = {folder / name for name in ("module-engine-sdk-cache.txt", "module-engine-sdk-outputs.json")}
-    locks = {folder / "module-engine-sdk.lock"}
-    locks.update(folder / profile / name for profile in ("debug", "release")
-                 for name in (".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"))
-    files, _ = collect(folder)
-    for path, (size, _, _) in files.items():
-        if path in metadata or (path in locks and size == 0):
-            continue
-        if path not in expected or sha(path) != expected.pop(path):
-            return False
-    return not expected
-
-
-def private_workers(path, *, snapshot_target=False):
-    # A check can build Editor elsewhere and leave ONLY Custom's SDK under
-    # snapshot/target. Validate every versioned namespace as a single unit.
-    plain(path)
-    names = {p.name for p in path.iterdir()}
-    sdk = path / "sdk-v3"
-    dependency_only = not cargo_tree(path)
-    if dependency_only:
-        # Cargo queried rustc at the worker root but built only keyed SDKs.
-        if not snapshot_target or names != {".rustc_info.json", "sdk-v3"}:
-            return False
-        info = path / ".rustc_info.json"
-        if not info.is_file() or plain(info).st_size > 64 * 1024:
-            return False
-        compiler = read(info)
-        if not isinstance(compiler, dict) or not isinstance(compiler.get("rustc_fingerprint"), int):
-            return False
-        if not stat.S_ISDIR(plain(sdk).st_mode) or not any(sdk.iterdir()):
-            return False
-    elif not names.issubset(CARGO_LAYOUT | {"sdk-v3"}):
-        return False
-    if not sdk.exists():
-        return True
-    plain(sdk)
-    allowed = CARGO_LAYOUT | {"module-engine-sdk-cache.txt", "module-engine-sdk-outputs.json",
-                              "module-engine-sdk.lock"}
-    for folder in sdk.iterdir():
-        plain(folder)
-        if not cargo_tree(folder) or any(p.name not in allowed for p in folder.iterdir()):
-            return False
-        marker = folder / "module-engine-sdk-cache.txt"
-        receipt = folder / "module-engine-sdk-outputs.json"
-        if not marker.is_file() or not receipt.is_file():
-            return False
-        if plain(marker).st_size > 256 or plain(receipt).st_size > 2 * 1024 * 1024:
-            return False
-        item = read(receipt)
-        key = item.get("sdk_key", "")
-        if (item.get("schema") != 1 or not re.fullmatch("[a-f0-9]{64}", key)
-                or folder.name != key[:16]
-                or Path(item.get("target", "").removeprefix("\\\\?\\")) != folder
-                or marker.read_bytes() != f"ModuleEngine SDK dependency cache v1\n{key}\n".encode()):
-            return False
-        if dependency_only and not dependency_outputs_match(folder, item.get("files")):
-            return False
-    return True
-
-
 def select(roots, snapshot, work, preserved=None):
     # Inventory is broader than permission to delete. No result, package, named
     # replay root or other job may enter through a recorded extra path.
@@ -180,19 +112,15 @@ def select(roots, snapshot, work, preserved=None):
             keep(path, "package-input-or-evidence")
             continue
         anchored(path, base)
-        # Never bypass a failed ownership check by selecting a child.
+        # An old tool's cache is never a native build target. Reject both the
+        # parent with foreign children and any separately discovered child.
         if "custom-workers" in (part.lower() for part in local.parts):
-            keep(path, "custom-namespace-requires-parent-ownership")
+            keep(path, "retired-build-namespace")
             continue
         names = {p.name for p in path.iterdir()}
-        if "custom-workers" in names and not private_workers(
-                path / "custom-workers", snapshot_target=path == snapshot / "target"):
-            keep(path, "unverified-custom-sdk")
+        if not cargo_tree(path) or not names.issubset(CARGO_LAYOUT):
+            keep(path, "unrecognized-cargo-layout")
             continue
-        if not (path == snapshot / "target" and names == {"custom-workers"}):
-            if not cargo_tree(path) or not names.issubset(CARGO_LAYOUT | {"custom-workers"}):
-                keep(path, "unrecognized-cargo-layout")
-                continue
         if any((p / ".module-engine-package.json").exists() for p in path.parents
                if p.is_relative_to(base) and p != base):
             keep(path, "inside-package")

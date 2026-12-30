@@ -27,7 +27,16 @@ if ($serviceTree -match '^module-engine-project ') { throw 'Host audio links pro
 cargo build @cargoOptions -p module-engine-editor --features verification
 $targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
 $built = Join-Path $targetRoot "$target/release/module-engine-editor.exe"
-$editor = Join-Path $Artifacts 'ModuleEngine.exe'
+$backend = Join-Path $Artifacts 'full'
+$null = New-Item -ItemType Directory -Path $backend
+$archive = Join-Path $Artifacts 'full.tar'
+git archive --format=tar "--output=$archive" HEAD
+tar.exe -xf $archive -C $backend
+$dxc = Split-Path -Parent (Resolve-Path -LiteralPath $env:MODULE_ENGINE_DXC).Path
+foreach ($name in 'dxc.exe', 'dxcompiler.dll', 'dxil.dll') {
+    Copy-Item -LiteralPath "$dxc/$name" -Destination "$backend/tools/dxc/$name"
+}
+$editor = Join-Path $backend 'ModuleEngine.exe'
 Copy-Item -LiteralPath $built -Destination $editor
 $editorHash = (Get-FileHash -LiteralPath $editor).Hash.ToLowerInvariant()
 if ($editorHash -ne (Get-FileHash -LiteralPath $built).Hash) { throw 'Editor copy differs from the Cargo artifact' }
@@ -35,11 +44,17 @@ if ($editorHash -ne (Get-FileHash -LiteralPath $built).Hash) { throw 'Editor cop
 $sample = Join-Path $Artifacts 'sample'
 $package = Join-Path $Artifacts 'player'
 $state = Join-Path $Artifacts 'profile'
-& $editor --new-settings-sample $sample
-& $editor --export-game (Join-Path $sample 'project.json') $package
+Push-Location -LiteralPath $backend
+try {
+    & $editor --seal-source-project $backend
+    python -B "$PSScriptRoot/native_settings_fixture.py" $backend $sample --prepare
+    & $editor --export-game (Join-Path $backend 'native-settings.json') $package
+} finally {
+    Pop-Location
+}
 $manifest = Get-Content -LiteralPath (Join-Path $package 'player.json') -Raw | ConvertFrom-Json
 $features = @($manifest.native_features)
-if ($features -notcontains 'persistence' -or $features -contains 'audio') {
+if ($features -notcontains 'arpg' -or $features -notcontains 'persistence' -or $features -contains 'audio') {
     throw 'Settings sample export must select persistence and omit audio'
 }
 $playerTree = cargo tree @treeOptions -p module-engine-player --no-default-features --features ($features -join ',')
@@ -58,7 +73,9 @@ $reopen = Join-Path $Artifacts 'reopen'
 $first = Get-Content -LiteralPath (Join-Path $write 'settings-report.json') -Raw | ConvertFrom-Json -AsHashtable
 $second = Get-Content -LiteralPath (Join-Path $reopen 'settings-report.json') -Raw | ConvertFrom-Json -AsHashtable
 $saves = @(Get-ChildItem -LiteralPath $state -Recurse -File -Filter '*.json')
-if ($first.process_id -eq $second.process_id -or $saves.Count -ne 1 -or
+if ($first.kind -cne 'standalone-player-native-menu' -or $second.kind -cne $first.kind -or
+    $first.before[$choice.setting].selected -ne $choice.authored_selection -or
+    $first.process_id -eq $second.process_id -or $saves.Count -ne 1 -or
     $first.after[$choice.setting].selected -ne $option -or $second.before[$choice.setting].selected -ne $option -or
     -not $first.after[$choice.setting].persistence.saved -or -not $second.before[$choice.setting].persistence.saved -or
     -not $first.package_files_unchanged -or -not $second.package_files_unchanged -or

@@ -61,10 +61,10 @@ mod verification;
 mod workspace_files;
 
 use module_engine_core::Frame;
-#[cfg(test)]
-use module_engine_core::ModuleRegistry;
 #[cfg(any(test, feature = "verification"))]
-use module_engine_core::{GraphDocument, Runtime, WorldKind, demo_document};
+use module_engine_core::{GraphDocument, WorldKind, demo_document};
+#[cfg(test)]
+use module_engine_core::{ModuleRegistry, Runtime};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -1016,38 +1016,6 @@ fn default_project_path() -> PathBuf {
     current
 }
 
-#[cfg(feature = "verification")]
-fn advance(document: &GraphDocument, runtime: &mut Runtime, frames: usize) -> Result<(), String> {
-    advance_at(
-        document,
-        runtime,
-        frames,
-        &project::source_root(),
-        &project::source_root(),
-    )
-}
-
-#[cfg(feature = "verification")]
-fn advance_at(
-    document: &GraphDocument,
-    runtime: &mut Runtime,
-    frames: usize,
-    _native_root: &Path,
-    _asset_root: &Path,
-) -> Result<(), String> {
-    module_engine_core::validate_native_only_document(document)?;
-    let source = runtime.world_speed_source();
-    for frame in 0..frames {
-        let time = frame as f64 / 60.0;
-        runtime.begin_frame();
-        runtime.apply_project_settings(time)?;
-        let speed =
-            scalar::world_speed(document, runtime.module_registry(), source.as_deref(), time)?;
-        runtime.step(1.0 / 60.0, speed);
-    }
-    Ok(())
-}
-
 fn write_png(path: &Path, frame: &Frame) -> Result<(), String> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -1197,22 +1165,13 @@ mod tests {
     #[test]
     fn self_check_constructor_publishes_neutral_profile_before_public_persistence() {
         let backend = module_engine_vulkan::resource_root();
-        // These canonical locks were captured with the legacy role selection.
-        for (kind, lock_fingerprint) in [
-            (
-                WorldKind::Objects,
-                "f2886704dd09f1ec13a298db4a71e4622106ef859c3f0f241b79082375f87f46",
-            ),
-            (
-                WorldKind::Ecs,
-                "b395721d68cab28e3f34b57607ff38233ddb1165d6a0ea55ecd65ef4400dcca3",
-            ),
-        ] {
+        // Track both exact neutral compositions independently of the scene.
+        let mut locks = Vec::new();
+        for kind in [WorldKind::Objects, WorldKind::Ecs] {
             let authored = self_check_document(kind).unwrap();
             engine_profiles::validate(&authored, &backend).unwrap();
             project::require_game(&authored).unwrap();
             assert_eq!(game_host::world_kind(&authored).unwrap(), kind);
-            // Keep the historical pin regression check independent of the new scene.
             let mut document = demo_document(kind);
             engine_profiles::finish_template(
                 &mut document,
@@ -1226,10 +1185,12 @@ mod tests {
                 "module-engine.neutral"
             );
             assert!(document.engine_profile.is_some());
+            let lock = document.engine_lock.as_ref().unwrap();
             assert_eq!(
-                document.engine_lock.as_ref().unwrap().lock_fingerprint,
-                lock_fingerprint
+                lock.sdk.as_ref(),
+                Some(&module_engine_core::SdkIdentity::current())
             );
+            locks.push(lock.lock_fingerprint.clone());
             assert_eq!(
                 Runtime::from_document(&document, &ModuleRegistry::builtin())
                     .unwrap()
@@ -1237,5 +1198,12 @@ mod tests {
                 kind
             );
         }
+        assert_eq!(
+            locks,
+            [
+                "f2886704dd09f1ec13a298db4a71e4622106ef859c3f0f241b79082375f87f46",
+                "b395721d68cab28e3f34b57607ff38233ddb1165d6a0ea55ecd65ef4400dcca3",
+            ]
+        );
     }
 }

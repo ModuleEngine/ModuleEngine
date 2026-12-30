@@ -506,7 +506,7 @@ fn copy_new(source: &Path, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
+pub(crate) fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
     if !source.exists() {
         return Ok(());
     }

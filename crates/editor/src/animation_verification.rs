@@ -7,12 +7,12 @@ use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 const MODEL: &str = "assets/models/wave.gltf";
-const P0_PROJECT: &str = "a56674497454a6f69006d15eaefd3c30a75097a214bcd477c50270461151da14";
+const P0_PROJECT: &str = "e0b32770ca11b27e54ac1aa22701cc9d4441c7d33ea896969416c939cf345298";
 const P0_FRAME: &str = "44c918cd07809c964c14455f2e9f64228b709e0bc724ebf61e682660f965097f";
 
 pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     if hash_file(source)? != P0_PROJECT {
-        return Err("The animation check requires the original P0 project JSON".into());
+        return Err("The animation check requires the pinned native P0 project JSON".into());
     }
     let legacy = project::read(source)?;
     let package = distribution::detect(source, &legacy, None)?;

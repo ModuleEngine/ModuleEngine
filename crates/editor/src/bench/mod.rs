@@ -14,8 +14,8 @@ mod visibility;
 use eframe::egui;
 use fixtures::Fixture;
 use module_engine_core::{
-    CompositionContext, FrameTimings, Graph, GraphDocument, RenderOverrides, RenderSubmission,
-    RendererPerformance, SceneChange, SceneChangeKind, SceneUpdate,
+    FrameTimings, Graph, GraphDocument, RenderOverrides, RenderSubmission, RendererPerformance,
+    SceneChange, SceneChangeKind, SceneUpdate,
 };
 use module_engine_editor_composition::ProjectTemplate;
 use module_engine_host::{GameHost, HostOptions, RenderMode};
@@ -49,7 +49,6 @@ struct GameScenario {
     document: fn() -> GraphDocument,
     assets: &'static str,
     start: fn(&mut GameHost) -> Result<Value, String>,
-    reference_sha256: &'static str,
 }
 
 enum Scenario {
@@ -69,7 +68,6 @@ const SCENARIOS: &[(&str, Scenario)] = &[
             document: crate::game_templates::g1_document,
             assets: "examples/crate-garden",
             start: start_crate_garden,
-            reference_sha256: "71d44139df5d3c7eb42e5b1974bec80b37d4e3b496d0e9da77135d7c98ad73c8",
         }),
     ),
     (
@@ -79,7 +77,6 @@ const SCENARIOS: &[(&str, Scenario)] = &[
             document: crate::game_templates::demo_document,
             assets: "",
             start: |_| Ok(json!({"fixture":"Two Arenas ARPG source template","input":"idle"})),
-            reference_sha256: "cd71b49d91a25c174016e47b17ce09d0f00aebba26ea527d03ce1e8ee1a77439",
         }),
     ),
     ("S3", Scenario::Scene("S3", None)),
@@ -268,7 +265,9 @@ fn game(id: &str, scenario: &GameScenario, root: &Path, folder: &Path) -> Result
         ));
     }
     let storage = folder.join("profile");
-    let mut reference = None;
+    if std::env::var_os("MODULE_ENGINE_BENCHMARK_R06_GAME_FIXTURES").is_some() {
+        return Err("R0.6 game fixtures are archived. Capture new S1/S2 references from the native templates.".into());
+    }
     let mut host = ui::prepare_host(|| {
         let document = (scenario.document)();
         let asset_root = if scenario.assets.is_empty() {
@@ -277,20 +276,6 @@ fn game(id: &str, scenario: &GameScenario, root: &Path, folder: &Path) -> Result
             root.join(scenario.assets)
         };
         let composition = crate::host::composition_at(root)?;
-        let document =
-            if let Some(dir) = std::env::var_os("MODULE_ENGINE_BENCHMARK_R06_GAME_FIXTURES") {
-                let (prepared, proof) = prepare_r06_game_fixture(
-                    id,
-                    scenario.reference_sha256,
-                    Path::new(&dir),
-                    document,
-                    &composition,
-                )?;
-                reference = Some(proof);
-                prepared
-            } else {
-                document
-            };
         let host = GameHost::build(
             document,
             composition,
@@ -306,25 +291,7 @@ fn game(id: &str, scenario: &GameScenario, root: &Path, folder: &Path) -> Result
         Ok(host)
     })?;
     let document = serde_json::to_vec(host.accepted_document()).map_err(|e| e.to_string())?;
-    let host_document_sha256 = module_engine_project::hash_bytes(&document);
-    let document_sha256 = if let Some((reference_sha256, prepared_sha256)) = reference {
-        if host_document_sha256 != prepared_sha256 {
-            return Err(format!(
-                "{id} host did not retain the checked benchmark document"
-            ));
-        }
-        write(
-            &folder.join("r06-game-fixture.json"),
-            &json!({
-                "reference_head": R06_REFERENCE_HEAD,
-                "input_document_sha256": reference_sha256,
-                "host_document_sha256": host_document_sha256,
-            }),
-        )?;
-        reference_sha256
-    } else {
-        host_document_sha256
-    };
+    let document_sha256 = module_engine_project::hash_bytes(&document);
     let mut input = (scenario.start)(&mut host)?;
     input["document_sha256"] = json!(document_sha256);
     write(&folder.join("fixture.json"), &input)?;
@@ -350,38 +317,6 @@ fn start_crate_garden(_host: &mut GameHost) -> Result<Value, String> {
     }
     #[cfg(not(feature = "g1"))]
     Err("Benchmark S1 requires the g1 template".into())
-}
-
-const R06_REFERENCE_HEAD: &str = "731661c47e181847450e00480e60c0645abd4753";
-
-fn prepare_r06_game_fixture(
-    id: &str,
-    expected: &str,
-    directory: &Path,
-    stock: GraphDocument,
-    composition: &CompositionContext,
-) -> Result<(GraphDocument, (String, String)), String> {
-    let path = directory.join(format!("{id}.json"));
-    let bytes = fs::read(&path).map_err(|error| format!("Read {}: {error}", path.display()))?;
-    let input_sha256 = module_engine_project::hash_bytes(&bytes);
-    if input_sha256 != expected {
-        return Err(format!(
-            "{id} input does not match the pinned R0.6 document: {input_sha256}"
-        ));
-    }
-    let mut document = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-    let profile = module_engine_project::EngineProfile::from_document(&stock)?;
-    // The stock R0.6 binary validates this exact input with its own SDK.
-    // Reattach the installed profile in memory using the regular lock checks.
-    crate::engine_profiles::attach(&mut document, composition, &profile)?;
-    let prepared = serde_json::to_vec(&document).map_err(|error| error.to_string())?;
-    if prepared != serde_json::to_vec(&stock).map_err(|error| error.to_string())? {
-        return Err(format!(
-            "{id} replay differs from the current stock fixture after repinning"
-        ));
-    }
-    let prepared_sha256 = module_engine_project::hash_bytes(&prepared);
-    Ok((document, (input_sha256, prepared_sha256)))
 }
 
 fn write(path: &Path, value: &Value) -> Result<(), String> {

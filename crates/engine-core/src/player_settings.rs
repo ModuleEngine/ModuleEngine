@@ -121,7 +121,7 @@ fn bounded_text(value: &str, max: usize) -> bool {
 }
 pub fn validate_player_ui(panels: &[PlayerUiPanel]) -> Result<(), String> {
     if panels.len() > 16 {
-        return Err("Custom menu exceeds 16 panels".into());
+        return Err("Player menu exceeds 16 panels".into());
     }
     let mut ids = BTreeSet::new();
     let mut controls = BTreeSet::new();
@@ -138,11 +138,11 @@ pub fn validate_player_ui(panels: &[PlayerUiPanel]) -> Result<(), String> {
             || !panel.width.is_finite()
             || !(120. ..=1600.).contains(&panel.width)
         {
-            return Err("Invalid Custom menu panel identity, geometry or title".into());
+            return Err("Invalid Player menu panel identity, geometry or title".into());
         }
         count += panel.items.len();
         if count > 128 {
-            return Err("Custom menu exceeds 128 items".into());
+            return Err("Player menu exceeds 128 items".into());
         }
         for item in &panel.items {
             match item {
@@ -154,7 +154,7 @@ pub fn validate_player_ui(panels: &[PlayerUiPanel]) -> Result<(), String> {
                         && bounded_text(label, 1024)
                         && !setting.is_empty()
                         && bounded_text(setting, 256) => {}
-                _ => return Err("Invalid or duplicate Custom menu item".into()),
+                _ => return Err("Invalid or duplicate Player menu item".into()),
             }
         }
     }

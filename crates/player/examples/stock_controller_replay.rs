@@ -31,13 +31,13 @@ fn main() -> Result<(), String> {
 
         let state = host.session.state();
         let events = host.session.events();
-        let script_state = host
+        let controller_state = host
             .session
             .system_states()
             .get("game-controller")
             .cloned()
             .ok_or("Native controller did not activate")?;
-        if script_state["ticks"].as_u64() != Some(tick) {
+        if controller_state["ticks"].as_u64() != Some(tick) {
             return Err(format!("Sealed controller did not advance at tick {tick}"));
         }
         let color = state
@@ -60,7 +60,7 @@ fn main() -> Result<(), String> {
             "world": canonical_contract_hash(state)?,
             "systems": canonical_contract_hash(&host.session.system_states())?,
             "events": canonical_contract_hash(&events)?,
-            "controller_state": script_state,
+            "controller_state": controller_state,
             "event_count": events.len(),
             "interact": interact,
             "player_color": color,

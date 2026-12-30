@@ -4,9 +4,11 @@
     "render": "offscreen",
     "timeout_seconds": 7200,
     "steps": [
-      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "--", "game_package::tests::", "distribution::tests::", "native_build::tests::", "dock::retired_personal_panel_tests::", "game_worker_verification::tests::", "app::tests::world_switch_preserves_renderer_and_shaders", "app::tests::scene_and_play_become_ready_with_the_connected_world", "game_ui::tests::", "composition_edit::tests::", "app::scene_workspace::tests::", "schedule_replay::r15_schedule_event_replay", "engine_profiles::tests::", "workspace_files::tests::", "engine_overview::tests::", "--nocapture", "--test-threads=1"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "--", "game_package::tests::", "distribution::tests::", "native_build::tests::", "dock::retired_personal_panel_tests::", "game_worker_verification::tests::", "app::tests::", "authoring::tests::", "runtime_delivery::tests::", "app::panes::", "game_ui::tests::", "composition_edit::tests::", "app::scene_workspace::tests::", "schedule_replay::r62_gameplay_collision_parity", "engine_profiles::tests::", "workspace_files::tests::", "engine_overview::tests::", "--nocapture", "--test-threads=1"],
       ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--test", "verification_cli", "--", "--test-threads=1"],
-      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "--manifest-path", "examples/native-game/Cargo.toml", "--", "--test-threads=1"]
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "--manifest-path", "examples/native-game/Cargo.toml", "--", "--test-threads=1"],
+      ["pwsh", "-NoProfile", "-NonInteractive", "-File", "scripts/verify-r15.ps1", "-OutputRoot", "{artifacts}/native-r15"],
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "-p", "module-engine-editor", "--features", "verification", "--bin", "module-engine-editor", "tests::self_check_constructor_publishes_neutral_profile_before_public_persistence", "--", "--exact", "--test-threads=1"]
     ]
   },
   "native-integration-check": {

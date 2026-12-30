@@ -64,8 +64,8 @@ try {
     if ($rust -notcontains "host: $($expected.target)") {
         throw "The replay baseline was recorded for $($expected.target)."
     }
-    @("HEAD $revision", "Baseline $($expected.revision)", $rust) | Set-Content (Join-Path $OutputRoot 'source.txt')
-    $replay = @('test', '--offline', '--locked', '--release', '--target', $expected.target, '-p', 'module-engine-editor', '--features', 'verification',
+    @("HEAD $revision", "Native project $($expected.native_project_revision)", "Input and events $($expected.revision)", $rust) | Set-Content (Join-Path $OutputRoot 'source.txt')
+    $replay = @('test', '--offline', '--locked', '--release', '--target', $expected.target, '-p', 'module-engine-editor', '--features', 'verification', '--bin', 'module-engine-editor',
         'schedule_replay::r15_schedule_event_replay', '--', '--exact', '--nocapture', '--test-threads=1')
     foreach ($run in @('first', 'repeat')) {
         $env:MODULE_ENGINE_R15_RUN = Join-Path $OutputRoot $run

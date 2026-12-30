@@ -42,6 +42,9 @@ struct EngineBlueprintWire {
 impl TryFrom<EngineBlueprintWire> for EngineBlueprint {
     type Error = String;
     fn try_from(wire: EngineBlueprintWire) -> Result<Self, String> {
+        for module in &wire.available_modules {
+            module_engine_core::validate_native_module(module)?;
+        }
         if !wire.custom_sources.is_empty() {
             return Err("Unsupported legacy Custom Rust sources in Engine profile; use a native Cargo game project. Original data was not changed".into());
         }
@@ -151,6 +154,9 @@ impl EngineProfile {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        for module in &self.blueprint.available_modules {
+            module_engine_core::validate_native_module(module)?;
+        }
         module_engine_core::validate_native_only_graph(&self.blueprint.root)?;
         module_engine_core::validate_native_only_execution(&self.blueprint.default_execution)?;
         if let Some(bindings) = &self.bindings
@@ -491,6 +497,13 @@ mod tests {
             serde_json::from_value::<EngineBlueprint>(value).unwrap(),
             original
         );
+        let mut retired = original.clone();
+        retired
+            .available_modules
+            .insert("custom.rust.update".into());
+        let value = serde_json::to_value(&retired).unwrap();
+        assert!(serde_json::from_value::<EngineBlueprint>(value).is_err());
+        assert!(EngineProfile::new("fixture", "1", retired).is_err());
         let mut nested = original.clone();
         nested.root.nodes[2].subgraph.as_mut().unwrap().nodes[0].module = "custom.rust".into();
         assert!(

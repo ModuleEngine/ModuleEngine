@@ -12,7 +12,7 @@ fn installed() -> &'static UiRegistry {
     static REGISTRY: OnceLock<UiRegistry> = OnceLock::new();
     REGISTRY.get_or_init(|| {
         // Check duplicate UI owners against the compiled game packages.
-        // Binding a game's window must not install the stock example or scripts.
+        // Binding a game's window must not install the stock example.
         let features = crate::compiled_features();
         let systems =
             crate::composition::native_systems(&features).expect("Valid native game catalog");

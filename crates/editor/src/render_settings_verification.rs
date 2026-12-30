@@ -235,7 +235,7 @@ pub fn run(output: &Path) -> Result<Value, String> {
         "render_size":[WIDTH,HEIGHT],"camera":camera,"state":state,
         "changed_pixels":pixels,"restored_frame_exact":true,"world_camera_geometry_preserved":true,
         "authored_documents_unchanged":true,"authored_file_bytes_unchanged":true,"save_reopen_equal":true,
-        "geometry_stats":enabled.stats,"custom_workers":0,"services_enabled":false,
+        "geometry_stats":enabled.stats,"services_enabled":false,
         "fixture_on":{"project":on_root.join("project.json"),"files":on_hashes},
         "fixture_off":{"project":off_root.join("project.json"),"files":off_hashes},
         "composition":{"engine_profile":on.engine_profile,"engine_lock":on.engine_lock,"module_versions":on.module_versions},

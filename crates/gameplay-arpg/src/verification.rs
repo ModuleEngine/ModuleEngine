@@ -19,7 +19,7 @@ pub fn verify_health_component_reads() -> Result<Value, String> {
 }
 
 /// Normalize only this package's process-local incarnation bookkeeping.
-/// Node IDs are resolved through the authored graph so Custom state remains
+/// Node IDs are resolved through the authored graph so native system state remains
 /// exact, even when it uses similarly named fields.
 pub fn portable_system_states(
     graph: &ExecutionGraph,

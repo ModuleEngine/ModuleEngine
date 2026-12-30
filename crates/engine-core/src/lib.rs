@@ -88,7 +88,7 @@ pub use game_contributions::{
 };
 pub use graph::{
     Diagnostic, Edge, Graph, GraphDocument, Node, SCHEMA_VERSION, Severity, demo_document,
-    make_edge, make_node, node_ports, software3d_graph, validate_graph,
+    make_edge, make_node, node_ports, software3d_graph, validate_graph, validate_native_module,
     validate_native_only_document, validate_native_only_document_value,
     validate_native_only_execution, validate_native_only_graph,
 };

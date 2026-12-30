@@ -5224,22 +5224,24 @@ mod tests {
             },
         );
         pose_provider.game = Some(pose_game);
-        let mut missing_source = before.clone();
-        let mut script_game = module_engine_core::GameProject::empty();
-        script_game.execution = serde_json::from_value(serde_json::json!({
-            "resources":[
-                {"name":"world","data_type":"GameWorld","external":true},
-                {"name":"input","data_type":"GameInput","external":true},
-                {"name":"events","data_type":"GameEvents","external":true}
-            ],
-            "stages":[{"name":"Update","nodes":[{
-                "id":"controller","module":"custom.rust.update",
-                "params":{"source_id":"missing-controller"},
-                "bindings":{"world":"world","input":"input","events":"events"}
-            }]}]
-        }))
-        .unwrap();
-        missing_source.game = Some(script_game);
+        let mut retired = before.clone();
+        let mut retired_game = module_engine_core::GameProject::empty();
+        // Construct the invalid node in memory. The public reader rejects its
+        // module ID before resolving resources or touching authored data.
+        retired_game
+            .execution
+            .stages
+            .push(module_engine_core::SystemStage {
+                name: "Update".into(),
+                nodes: vec![module_engine_core::SystemNode {
+                    id: "controller".into(),
+                    module: "custom.rust.update".into(),
+                    params: serde_json::json!({}),
+                    bindings: Default::default(),
+                    after: vec![],
+                }],
+            });
+        retired.game = Some(retired_game);
         for (candidate, diagnostic) in [
             (
                 world_version,
@@ -5275,7 +5277,7 @@ mod tests {
                 pose_provider,
                 "input 'mesh.animation': Unavailable animation.pose@1 solver 'fixture.missing-pose' version 7",
             ),
-            (missing_source, "Custom Rust"),
+            (retired, "Custom Rust"),
         ] {
             let draft = serde_json::to_string(&candidate).unwrap();
             editor.json_draft = draft.clone();

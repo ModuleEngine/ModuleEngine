@@ -494,10 +494,41 @@ fn require_native_service_support(features: &BTreeSet<String>) -> Result<(), Str
 
 fn prepare_player_assets(
     document: &mut GraphDocument,
-    _asset_root: &Path,
+    asset_root: &Path,
     backend: &Path,
 ) -> Result<(), String> {
     module_engine_core::validate_native_only_document(document)?;
+    // A name conflict is an error even if reachability would hide one of the
+    // entries. Do not read missing unreferenced files just to project the game.
+    let declared = AssetManifest::from_value(&document.asset_manifest)?;
+    let mut names = BTreeMap::new();
+    for entry in declared.assets.values() {
+        let relative = module_engine_project::normalize_relative(&entry.path)?;
+        if reserved_player_path(&relative) {
+            return Err(format!(
+                "Player generated/control paths cannot be exported as assets: {relative}"
+            ));
+        }
+        if let Some(previous) = names.insert(relative.to_lowercase(), relative.clone())
+            && previous != relative
+        {
+            return Err(format!(
+                "Player asset paths collide: {previous} and {relative}"
+            ));
+        }
+    }
+    for dependency in crate::runtime_delivery::shader_dependencies(document, backend)? {
+        let relative = module_engine_project::normalize_relative(&dependency)?;
+        if let Some(asset) = names.get(&relative.to_lowercase())
+            && (*asset != relative
+                || hash_file(&resolve_relative(asset_root, asset)?)?
+                    != hash_file(&resolve_relative(backend, &relative)?)?)
+        {
+            return Err(format!(
+                "Player asset/backend paths or bytes collide: {asset} and {relative}"
+            ));
+        }
+    }
     select_player_assets(document, backend)
 }
 
@@ -619,7 +650,7 @@ pub fn export(
             Ok(destination.clone())
         });
     // Only this operation's freshly created sibling stage may be cleaned up.
-    // A failed export never leaves compiled workers/resources at the final path.
+    // A failed export never leaves runtime files at the final path.
     if stage.exists() {
         if stage.parent() != Some(parent.as_path())
             || stage.canonicalize().ok().as_ref() != Some(&stage)
@@ -911,7 +942,7 @@ fn reserved_player_path(relative: &str) -> bool {
     ) {
         return true;
     }
-    relative == "scripts" || relative.starts_with("scripts/")
+    module_engine_player::package::reserved_rust_path(&relative)
 }
 
 /// File identities are resolved before any destination is created. A selected
@@ -2260,6 +2291,17 @@ mod tests {
         manifest
             .register("project-data", "assets/data/project.txt", &assets)
             .unwrap();
+        // A referenced model owns this data file. Keeping an unreferenced
+        // entry would test the old assumption that code can read any asset.
+        fs::create_dir_all(assets.join("assets/models")).unwrap();
+        let model = "assets/models/demo_crystal.glb";
+        fs::copy(backend.join(model), assets.join(model)).unwrap();
+        manifest.register("model", model, &assets).unwrap();
+        manifest.assets.get_mut("model").unwrap().dependencies = vec!["project-data".into()];
+        let game = document.game.as_mut().unwrap();
+        game.scenes.get_mut(&game.entry_scene).unwrap().objects[0]
+            .components
+            .insert("mesh".into(), serde_json::json!({"path":"asset://model"}));
         document.asset_manifest = serde_json::to_value(manifest).unwrap();
         let mut invalid = document.clone();
         bind_include_source(&mut invalid, "this is not valid HLSL");
@@ -2749,6 +2791,8 @@ mod tests {
             "third-party-licenses.TXT",
             ".spirv/cache.spv",
             "scripts/game-controller/worker.exe",
+            "assets/source.RS",
+            "assets/Cargo.toml",
             ".module-engine-package.json",
         ] {
             let folder = fixture();

@@ -7,7 +7,6 @@ param(
     [switch]$Apply,
     [switch]$KeepBlocked,
     [switch]$PruneIncremental,
-    [switch]$ResetCustomCache,
     [switch]$Json,
     [switch]$SelfTest
 )
@@ -37,13 +36,12 @@ function Assert-WorkspacePath([string]$Workspace, [string]$Target) {
     return $targetPath
 }
 
-function Get-ArtifactKind([string]$Workspace, [string]$Target, [bool]$Incremental, [bool]$CustomCache) {
+function Get-ArtifactKind([string]$Workspace, [string]$Target, [bool]$Incremental) {
     $checkedPath = Assert-WorkspacePath $Workspace $Target
     $relative = $checkedPath.Substring([IO.Path]::GetFullPath($Workspace).TrimEnd('\', '/').Length + 1).Replace('/', '\')
-    if ($relative -match '^\.work\\(state-test|script-test|authoring-state-test|player-plan-test)-[0-9]+(?:-[0-9]+)*$') { return 'historical-fixture' }
+    if ($relative -match '^\.work\\(state-test|authoring-state-test|player-plan-test)-[0-9]+(?:-[0-9]+)*$') { return 'historical-fixture' }
     if ($relative -match '^\.work\\authoring-asset-context-[0-9]+(?:-[0-9]+)*\\target$') { return 'historical-asset-fixture-build-cache' }
     if ($Incremental -and $relative -eq 'target\debug\incremental') { return 'incremental-cache' }
-    if ($CustomCache -and $relative -eq 'target\custom-workers') { return 'custom-worker-cache' }
     throw "Path is outside the selected reproducible-artifact allowlist: $checkedPath"
 }
 
@@ -71,7 +69,7 @@ function Get-ProcessBlockers([string]$Workspace, [object]$Inventory, [string]$Ta
     $ownerPid = $null
     $ownerName = [IO.Path]::GetFileName($Target)
     if ($ownerName -eq 'target') { $ownerName = [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($Target)) }
-    if ($Target -and $ownerName -match '^(?:state-test|script-test|authoring-state-test|player-plan-test|authoring-asset-context)-([0-9]+)(?:-[0-9]+)*$') {
+    if ($Target -and $ownerName -match '^(?:state-test|authoring-state-test|player-plan-test|authoring-asset-context)-([0-9]+)(?:-[0-9]+)*$') {
         $ownerPid = [long]$Matches[1]
     }
     foreach ($process in $Inventory.processes) {
@@ -133,27 +131,26 @@ function Measure-SafeArtifact([string]$Workspace, [string]$Target, [bool]$ProbeL
     }
 }
 
-function Get-ArtifactCandidates([string]$Workspace, [bool]$Incremental, [bool]$CustomCache) {
+function Get-ArtifactCandidates([string]$Workspace, [bool]$Incremental) {
     $candidates = [Collections.Generic.List[string]]::new()
     $work = Join-Path $Workspace '.work'
     if (Test-Path -LiteralPath $work) {
         $null = Assert-WorkspacePath $Workspace $work
         foreach ($item in Get-ChildItem -LiteralPath $work -Directory -Force -ErrorAction Stop) {
-            if ($item.Name -match '^(state-test|script-test|authoring-state-test|player-plan-test)-[0-9]+(?:-[0-9]+)*$') { $candidates.Add($item.FullName) }
+            if ($item.Name -match '^(state-test|authoring-state-test|player-plan-test)-[0-9]+(?:-[0-9]+)*$') { $candidates.Add($item.FullName) }
             if ($item.Name -match '^authoring-asset-context-[0-9]+(?:-[0-9]+)*$') { $candidates.Add((Join-Path $item.FullName 'target')) }
         }
     }
     if ($Incremental) { $candidates.Add((Join-Path $Workspace 'target/debug/incremental')) }
-    if ($CustomCache) { $candidates.Add((Join-Path $Workspace 'target/custom-workers')) }
     return @($candidates | Sort-Object)
 }
 
-function New-ArtifactPlan([string]$Workspace, [bool]$Incremental, [bool]$CustomCache, [object]$Inventory) {
+function New-ArtifactPlan([string]$Workspace, [bool]$Incremental, [object]$Inventory) {
     $records = [Collections.Generic.List[object]]::new()
-    foreach ($path in Get-ArtifactCandidates $Workspace $Incremental $CustomCache) {
+    foreach ($path in Get-ArtifactCandidates $Workspace $Incremental) {
         $record = [ordered]@{ path = $path; kind = $null; status = 'blocked'; logical_bytes = 0L; files = 0L; directories = 0L; complete = $false; blockers = @(); diagnostics = @() }
         try {
-            $record.kind = Get-ArtifactKind $Workspace $path $Incremental $CustomCache
+            $record.kind = Get-ArtifactKind $Workspace $path $Incremental
             $record.blockers = @(Get-ProcessBlockers $Workspace $Inventory $path)
             if (-not (Test-Path -LiteralPath $path)) { $record.status = 'missing'; $record.complete = $true }
             elseif ($record.blockers.Count -eq 0) {
@@ -196,19 +193,19 @@ function Invoke-CleanupSelfTest([string]$Workspace) {
     $checks = [Collections.Generic.List[string]]::new()
     function Assert-Test([bool]$Condition, [string]$Description) { if (-not $Condition) { throw "Self-test failed: $Description" }; $checks.Add($Description) }
     $noProcesses = [pscustomobject]@{ available = $true; processes = @(); error = $null }
-    $plan = @(New-ArtifactPlan $sandbox $false $false $noProcesses)
+    $plan = @(New-ArtifactPlan $sandbox $false $noProcesses)
     Assert-Test ($plan.Count -eq 1 -and $plan[0].status -eq 'planned' -and $plan[0].logical_bytes -eq 12) 'allowlisted fixture is measured without deleting it'
     New-Item -ItemType Directory -Path (Join-Path $sandbox 'target/debug/incremental'), (Join-Path $sandbox 'target/custom-workers'), (Join-Path $sandbox '.work/state-test-user-project') -Force | Out-Null
-    Assert-Test (@(Get-ArtifactCandidates $sandbox $false $false).Count -eq 1) 'ordinary dry-run excludes both caches and nonnumeric fixture suffixes'
-    Assert-Test (@(Get-ArtifactCandidates $sandbox $true $true).Count -eq 3) 'incremental and Custom caches require explicit selection'
+    Assert-Test (@(Get-ArtifactCandidates $sandbox $false).Count -eq 1) 'ordinary dry-run excludes both caches and nonnumeric fixture suffixes'
+    Assert-Test (@(Get-ArtifactCandidates $sandbox $true).Count -eq 2) 'incremental selection excludes unrelated caches'
     $assetFixture = Join-Path $sandbox '.work/authoring-asset-context-424243'
     $assetTarget = Join-Path $assetFixture 'target'
     New-Item -ItemType Directory -Path $assetTarget -Force | Out-Null
     [IO.File]::WriteAllText((Join-Path $assetFixture 'failed-source.rs'), 'retained source')
-    $assetPlan = @(New-ArtifactPlan $sandbox $false $false $noProcesses | Where-Object kind -eq 'historical-asset-fixture-build-cache')
+    $assetPlan = @(New-ArtifactPlan $sandbox $false $noProcesses | Where-Object kind -eq 'historical-asset-fixture-build-cache')
     Assert-Test ($assetPlan.Count -eq 1 -and $assetPlan[0].path -eq $assetTarget -and (Test-Path -LiteralPath (Join-Path $assetFixture 'failed-source.rs'))) 'asset-context fixture selects only target and retains source/log evidence'
     $rejected = $false
-    try { $null = Get-ArtifactKind $sandbox $assetFixture $true $true } catch { $rejected = $true }
+    try { $null = Get-ArtifactKind $sandbox $assetFixture $true } catch { $rejected = $true }
     Assert-Test $rejected 'the asset-context fixture root is never a recursive target'
     $rejected = $false
     try { $null = Assert-WorkspacePath $sandbox $outside } catch { $rejected = $true }
@@ -217,36 +214,36 @@ function Invoke-CleanupSelfTest([string]$Workspace) {
     try { $null = Assert-WorkspacePath $sandbox $sandbox } catch { $rejected = $true }
     Assert-Test $rejected 'the complete workspace cannot be a recursive target'
     $rejected = $false
-    try { $null = Get-ArtifactKind $sandbox (Join-Path $sandbox 'outputs') $true $true } catch { $rejected = $true }
+    try { $null = Get-ArtifactKind $sandbox (Join-Path $sandbox 'outputs') $true } catch { $rejected = $true }
     Assert-Test $rejected 'output/project/export roots are outside the allowlist'
     $unavailable = [pscustomobject]@{ available = $false; processes = @(); error = 'fixture CIM access denied' }
-    Assert-Test (@(New-ArtifactPlan $sandbox $false $false $unavailable)[0].status -eq 'blocked') 'unavailable native inventory fails closed'
+    Assert-Test (@(New-ArtifactPlan $sandbox $false $unavailable)[0].status -eq 'blocked') 'unavailable native inventory fails closed'
     foreach ($name in @('cargo.exe', 'rustc.exe', 'module_engine_worker_1_2_3.exe')) {
         $active = [pscustomobject]@{ available = $true; error = $null; processes = @([pscustomobject]@{ Name = $name; ProcessId = 515151; ExecutablePath = 'C:\fixture\tool.exe' }) }
-        Assert-Test (@(New-ArtifactPlan $sandbox $false $false $active)[0].status -eq 'blocked') "active $name blocks maintenance"
+        Assert-Test (@(New-ArtifactPlan $sandbox $false $active)[0].status -eq 'blocked') "active $name blocks maintenance"
     }
     $active = [pscustomobject]@{ available = $true; error = $null; processes = @([pscustomobject]@{ Name = 'fixture-tests.exe'; ProcessId = 424242; ExecutablePath = 'C:\fixture\tests.exe' }) }
-    $mixedPlan = @(New-ArtifactPlan $sandbox $false $false $active)
+    $mixedPlan = @(New-ArtifactPlan $sandbox $false $active)
     Assert-Test (@($mixedPlan | Where-Object path -eq $safe)[0].status -eq 'blocked') 'a running fixture owner PID blocks its artifacts'
     $selection = Get-ArtifactApplyPlan $mixedPlan $false $true
     Assert-Test ($selection.preflight_blocked -and $selection.eligible.Count -eq 0) 'default apply planning remains all-or-nothing with a blocked fixture'
     $selection = Get-ArtifactApplyPlan $mixedPlan $true $true
     Assert-Test (-not $selection.preflight_blocked -and $selection.eligible.Count -eq 1 -and $selection.eligible[0].path -eq $assetTarget -and $selection.retained_blocked.Count -eq 1 -and $selection.retained_blocked[0].path -eq $safe -and (Test-Path -LiteralPath (Join-Path $safe 'payload.bin'))) 'KeepBlocked selects only already planned targets and retains the blocked fixture'
-    $unavailablePlan = @(New-ArtifactPlan $sandbox $false $false $unavailable)
+    $unavailablePlan = @(New-ArtifactPlan $sandbox $false $unavailable)
     $selection = Get-ArtifactApplyPlan $unavailablePlan $true $false
     Assert-Test ($selection.preflight_blocked -and $selection.eligible.Count -eq 0) 'KeepBlocked cannot bypass unavailable native inventory'
     $activeBuild = [pscustomobject]@{ available = $true; error = $null; processes = @([pscustomobject]@{ Name = 'cargo.exe'; ProcessId = 515151; ExecutablePath = 'C:\fixture\cargo.exe' }) }
-    $selection = Get-ArtifactApplyPlan @(New-ArtifactPlan $sandbox $false $false $activeBuild) $true $true
+    $selection = Get-ArtifactApplyPlan @(New-ArtifactPlan $sandbox $false $activeBuild) $true $true
     Assert-Test ($selection.eligible.Count -eq 0 -and $selection.retained_blocked.Count -eq $mixedPlan.Count) 'KeepBlocked cannot select a target while a global build blocker is active'
     $active = [pscustomobject]@{ available = $true; error = $null; processes = @([pscustomobject]@{ Name = 'fixture-tests.exe'; ProcessId = 424243; ExecutablePath = 'C:\fixture\tests.exe' }) }
     Assert-Test (@(Get-ProcessBlockers $sandbox $active $assetTarget).Count -eq 1) 'a running asset fixture owner PID blocks its target cache'
     $locked = [IO.File]::Open((Join-Path $safe 'payload.bin'), [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     try {
-        $plan = @(New-ArtifactPlan $sandbox $false $false $noProcesses | Where-Object path -eq $safe)
+        $plan = @(New-ArtifactPlan $sandbox $false $noProcesses | Where-Object path -eq $safe)
         Assert-Test ($plan[0].status -eq 'blocked' -and ($plan[0].diagnostics -join ' ') -match 'Locked/unreadable') 'locked files produce diagnostics before any deletion'
     } finally { $locked.Dispose() }
     New-Item -ItemType Junction -Path (Join-Path $safe 'outside-link') -Target $outside | Out-Null
-    $plan = @(New-ArtifactPlan $sandbox $false $false $noProcesses | Where-Object path -eq $safe)
+    $plan = @(New-ArtifactPlan $sandbox $false $noProcesses | Where-Object path -eq $safe)
     Assert-Test ($plan[0].status -eq 'blocked' -and ($plan[0].diagnostics -join ' ') -match 'Reparse') 'nested junctions are refused without traversing their destination'
     Assert-Test (Test-Path -LiteralPath (Join-Path $outside 'sentinel.bin')) 'outside sentinel is unchanged'
     return [pscustomobject]@{ self_test = $true; checks = $checks.ToArray(); passed = $true; fixture = $fixture; deleted_paths = @(); note = 'Read-only cleanup tests: the small isolated fixture is retained; no Remove-Item was invoked.' }
@@ -260,7 +257,7 @@ if ($SelfTest) {
 }
 $inventory = Read-NativeProcessInventory
 $beforeAvailable = Read-AvailableBytes $workspaceRoot
-$records = @(New-ArtifactPlan $workspaceRoot $PruneIncremental.IsPresent $ResetCustomCache.IsPresent $inventory)
+$records = @(New-ArtifactPlan $workspaceRoot $PruneIncremental.IsPresent $inventory)
 $applyPlan = Get-ArtifactApplyPlan $records $KeepBlocked.IsPresent $inventory.available
 $blocked = $applyPlan.retained_blocked.Count -gt 0 -or $applyPlan.preflight_blocked
 [long]$plannedLogicalBytes = 0
@@ -274,7 +271,7 @@ if ($Apply -and -not $applyPlan.preflight_blocked) {
             # Revalidate the exact absolute allowlist target, native process state
             # and complete tree immediately before the native recursive removal.
             $checkedPath = Assert-WorkspacePath $workspaceRoot $record.path
-            $null = Get-ArtifactKind $workspaceRoot $checkedPath $PruneIncremental.IsPresent $ResetCustomCache.IsPresent
+            $null = Get-ArtifactKind $workspaceRoot $checkedPath $PruneIncremental.IsPresent
             $freshInventory = Read-NativeProcessInventory
             $blockers = @(Get-ProcessBlockers $workspaceRoot $freshInventory $checkedPath)
             if ($blockers.Count -gt 0) { $record.blockers = $blockers; throw 'Process state changed; remaining cleanup aborted.' }
@@ -300,7 +297,7 @@ $report = [pscustomobject]@{
     keep_blocked = $KeepBlocked.IsPresent; apply_preflight_blocked = $applyPlan.preflight_blocked
     retained_blocked_count = $applyPlan.retained_blocked.Count
     eligible_logical_bytes = $eligibleLogicalBytes
-    prune_incremental = $PruneIncremental.IsPresent; reset_custom_cache = $ResetCustomCache.IsPresent
+    prune_incremental = $PruneIncremental.IsPresent
     native_process_inventory_available = $inventory.available; inventory_error = $inventory.error
     blocked = $blocked; targets = $records
     planned_logical_bytes = $plannedLogicalBytes

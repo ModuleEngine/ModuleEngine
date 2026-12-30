@@ -449,7 +449,7 @@ mod tests {
                 .find(|node| node.id == "speed")
                 .unwrap();
             let mut descriptor = registry.descriptor(&speed.module).unwrap().clone();
-            descriptor.id = "fixture.preview-script".into();
+            descriptor.id = "fixture.preview-scalar".into();
             speed.module.clone_from(&descriptor.id);
             registry.register_module(descriptor).unwrap();
             document.module_versions.insert(
@@ -478,11 +478,11 @@ mod tests {
                 .find(|node| node.id == "speed")
                 .unwrap();
             if layout_only {
-                speed.params["code_layout"] = serde_json::json!({"start":[1,2]});
+                speed.position = [230., 340.];
                 edited.root.nodes[0].position = [420., 210.];
                 edited.root.nodes[0].label.push_str(" renamed");
             } else {
-                edited.root.nodes[0].params["runtime_change"] = serde_json::json!(true);
+                speed.params["value"] = serde_json::json!(2.0);
             }
             assert_eq!(builder.poll(&edited, &registry).is_some(), layout_only);
             assert_eq!(builder.is_pending(), !layout_only);

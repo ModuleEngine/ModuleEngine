@@ -776,7 +776,7 @@ impl GameWorkbench {
         });
     }
     /// Only tiny owned snapshots/replies cross this boundary. In particular this
-    /// never locks GameHost, Custom slots, waits for a tick or reads GPU state.
+    /// never locks GameHost, waits for a tick or reads GPU state.
     fn poll_worker(&mut self) {
         self.flush_worker_commands();
         let Some(worker) = &mut self.worker else {
@@ -4339,8 +4339,24 @@ mod tests {
             .collect()
     }
 
-    fn g1_game_pane_fixture() -> (GraphDocument, GameWorkbench, PathBuf) {
-        let root = crate::project::source_root().join("examples/crate-garden");
+    fn g1_game_pane_fixture() -> (
+        module_engine_jobs::TestArtifactGuard,
+        GraphDocument,
+        GameWorkbench,
+        PathBuf,
+    ) {
+        let source = crate::project::source_root();
+        let guard = module_engine_jobs::TestArtifactGuard::new(
+            &source.join("work/native-pane"),
+            "g1-preview",
+        )
+        .unwrap();
+        let root = guard.path().to_path_buf();
+        crate::project::copy_tree(
+            &source.join("examples/crate-garden/assets"),
+            &root.join("assets"),
+        )
+        .unwrap();
         let mut document = module_engine_core::demo_document(WorldKind::Ecs);
         document.root.nodes.retain(|node| {
             matches!(
@@ -4382,12 +4398,12 @@ mod tests {
         let mut workbench = GameWorkbench::default();
         workbench.host = Some(host);
         workbench.game_document = Some(document.clone());
-        (document, workbench, root)
+        (guard, document, workbench, root)
     }
 
     #[test]
     fn preview_reuses_accepted_edits_and_keeps_legacy_input_distinct() {
-        let (mut document, mut workbench, _) = g1_game_pane_fixture();
+        let (_guard, mut document, mut workbench, _) = g1_game_pane_fixture();
         let host = workbench.host.take().unwrap();
         let source = GameWorkbench::initial_preview_document(&host, document.clone());
         assert!(Arc::ptr_eq(&source, &host.shared_document()));
@@ -4414,7 +4430,7 @@ mod tests {
     fn stopped_game_pane_uses_author_preview_and_paused_play_retains_source_controls() {
         crate::requires_editor_vulkan!();
         for worker in [false, true] {
-            let (mut document, mut workbench, root) = g1_game_pane_fixture();
+            let (_guard, mut document, mut workbench, root) = g1_game_pane_fixture();
             if worker {
                 workbench.worker = Some(GameWorker::spawn(workbench.host.take().unwrap(), None));
                 let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -4779,7 +4795,7 @@ mod tests {
         update_render_diagnostic(&mut error, &mut render_error, Ok(()));
         assert!(error.is_none() && render_error.is_none());
         for newer in [
-            "Custom state migration failed",
+            "Native state migration failed",
             "New renderer preparation failed",
         ] {
             update_render_diagnostic(
@@ -5268,9 +5284,9 @@ mod tests {
             "Reverting a rejected target clears its owned error"
         );
         workbench.last_preparation_error = Some("obsolete preparation error".into());
-        workbench.error = Some("unrelated Custom failure".into());
+        workbench.error = Some("unrelated system failure".into());
         workbench.poll_preparation(&accepted).unwrap();
-        assert_eq!(workbench.error.as_deref(), Some("unrelated Custom failure"));
+        assert_eq!(workbench.error.as_deref(), Some("unrelated system failure"));
         let context = workbench
             .preparation_context(&root, Some(&root), WorldKind::Ecs)
             .unwrap();
