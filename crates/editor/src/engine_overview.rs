@@ -418,6 +418,15 @@ impl Editor {
         let compact_chrome = ui.available_width() < super::editor_ui::COMPACT_HOST_WIDTH
             || ui.available_height() < super::editor_ui::COMPACT_HOST_HEIGHT;
         let split = !compact_chrome && ui.available_width() >= 1120.;
+        // Reserve the backdrop before shared controls are painted. Only the
+        // capabilities view replaces the host surface; the other tabs retain it.
+        let backdrop = split.then(|| {
+            (
+                ui.painter().add(egui::Shape::Noop),
+                ui.available_rect_before_wrap()
+                    .expand(super::editor_ui::PANE_BODY_INSET),
+            )
+        });
         let authority = if self.can_author_engine() {
             "Full · checked sources"
         } else {
@@ -525,7 +534,25 @@ impl Editor {
         if !short && !split {
             ui.add_space(8.);
         }
+        // Leave room above the independent rounded surfaces after the shared chrome.
+        if let Some((layer, rect)) = backdrop {
+            ui.painter().set(
+                layer,
+                egui::Shape::rect_filled(rect, 0, super::editor_ui::FRAME),
+            );
+        }
+        if split {
+            ui.add_space(super::editor_ui::PANE_BODY_INSET);
+        }
         let top = ui.available_rect_before_wrap().top();
+        // Reserve background layers before drawing search and filters. Their final
+        // height is known only after those controls have laid out.
+        let surfaces = split.then(|| {
+            [
+                ui.painter().add(egui::Shape::Noop),
+                ui.painter().add(egui::Shape::Noop),
+            ]
+        });
         ui.horizontal(|ui| {
             if split {
                 ui.set_max_width(super::editor_ui::CAPABILITIES_WIDTH);
@@ -682,21 +709,20 @@ impl Editor {
         // Navigation belongs to the left column. Keep actions and settings
         // aligned with the search box, including when a group label wraps.
         let detail_top = if split { top } else { body.top() };
-        if split {
-            let divider = egui::Rect::from_min_max(
-                egui::pos2(
-                    x + list_width + super::editor_ui::PANE_BODY_INSET,
-                    detail_top,
-                ),
-                egui::pos2(
-                    x + list_width
-                        + super::editor_ui::PANE_BODY_INSET
-                        + super::editor_ui::ISLAND_GAP,
-                    body.bottom(),
-                ),
-            );
-            ui.painter()
-                .rect_filled(divider, 0, super::editor_ui::FRAME);
+        if let Some(surfaces) = surfaces {
+            for (layer, rect) in surfaces
+                .into_iter()
+                .zip(panel::split_island_rects(body, top))
+            {
+                ui.painter().set(
+                    layer,
+                    egui::Shape::rect_filled(
+                        rect,
+                        super::editor_ui::ISLAND_RADIUS,
+                        super::editor_ui::PANEL,
+                    ),
+                );
+            }
         }
         if !compact || !pane.detail_open {
             let rect = egui::Rect::from_min_size(
@@ -818,13 +844,13 @@ impl Editor {
             })).unwrap()).unwrap();
         }
         ui.horizontal_wrapped(|ui| {
-            ui.heading(&record.metadata.label);
+            ui.heading(&record.metadata.label)
+                .on_hover_text(&record.metadata.purpose);
             ui.monospace(&record.id);
             if let Some(version) = &record.version {
                 ui.monospace(version);
             }
         });
-        ui.label(&record.metadata.purpose);
         let editable_module = manages_library(record);
         let service = record.metadata.kind == CapabilityKind::Service;
         let offered = if editable_module {
@@ -833,7 +859,8 @@ impl Editor {
             "Available in project"
         };
         panel::summary(ui, record, offered);
-        ui.small("Play, device readiness and Player delivery are unverified here.");
+        ui.small("Runtime unverified")
+            .on_hover_text("Play, device readiness and Player delivery are unverified here.");
         ui.add_space(6.);
 
         // For a service the actionable object is its requesting system.
@@ -912,6 +939,7 @@ impl Editor {
         egui::CollapsingHeader::new("Technical details and evidence")
             .id_salt(("capability-source", &record.id, record.metadata.kind as u8))
             .show(ui, |ui| {
+                ui.label(&record.metadata.purpose);
                 ui.monospace(&record.id);
                 ui.small(format!("{} · {}", owner_label(record.metadata.owner), kind_label(record.metadata.kind)));
                 ui.small("This view changes neither installed native code nor an existing Player export.");
@@ -2860,9 +2888,7 @@ mod tests {
         );
         assert!(editor.overview.invalidated_at.is_none());
         assert_visible_fact(&text, "Authored participation", "Yes");
-        assert!(text.iter().any(|(t, _)| {
-            t == "Play, device readiness and Player delivery are unverified here."
-        }));
+        assert!(text.iter().any(|(t, _)| t == "Runtime unverified"));
         assert_eq!(editor.document, document);
     }
 
@@ -2891,6 +2917,30 @@ mod tests {
                 },
                 |ui| editor.engine_overview_panel(ui, &mut pane),
             );
+            let islands: Vec<_> = frame
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(r)
+                        if r.fill == crate::app::editor_ui::PANEL
+                            && r.corner_radius
+                                == egui::CornerRadius::same(
+                                    crate::app::editor_ui::ISLAND_RADIUS,
+                                )
+                            && r.rect.height() > 500. =>
+                    {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(islands.len(), 2);
+            assert_eq!(
+                islands[1].left() - islands[0].right(),
+                crate::app::editor_ui::ISLAND_GAP
+            );
+            assert_eq!(islands[0].top(), islands[1].top());
+            assert_eq!(islands[0].bottom(), islands[1].bottom());
             let visible = frame
                 .shapes
                 .iter()
@@ -2921,6 +2971,7 @@ mod tests {
         let group = find("Technical systems");
         let summary = find("Summary");
         let choices = find("Project choices");
+        assert!(find("Node").x - find("Pass").x > 480.);
         assert!(group.x < summary.x && group.x < choices.x);
         assert!(summary.y < choices.y && choices.y < 832.);
         click("Working configuration", &mut draw);

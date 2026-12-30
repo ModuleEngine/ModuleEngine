@@ -356,8 +356,11 @@ path. Inspector and render errors and inventory warnings use the shared palette.
 
 Engine view state and read-only record painting live in
 `engine_overview/panel.rs`; discovery, validation, navigation and composition
-controllers stay on their existing paths. Summary uses flat labelled facts,
-the source-owned render pass graph has a striped table, Project choices retain
+controllers stay on their existing paths. A wide Capabilities view separates
+the list and detail into two rounded panels with a 5 pt frame gap. The title
+tooltip and Technical details and evidence give the capability description.
+Hover over Runtime unverified for the limits of these checks. The render pass
+table spans the detail panel with two equally sized columns. Project choices retain
 the existing resolver, and dependency navigation is expandable. Service cards
 show the requesting systems directly under "Requested by". Unknown facts
 and runtime-readiness limitations are preserved. Benchmarks and unrelated

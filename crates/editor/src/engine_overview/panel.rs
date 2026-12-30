@@ -228,3 +228,22 @@ pub(super) fn summary(ui: &mut egui::Ui, record: &CapabilityRecord, offered: &st
         );
     }
 }
+
+/// Independent wide-view surfaces. Content retains its existing 6 pt inset;
+/// only the 5 pt frame between their outer bounds is exposed.
+pub(super) fn split_island_rects(body: egui::Rect, top: f32) -> [egui::Rect; 2] {
+    use super::super::editor_ui as kit;
+    let inset = kit::PANE_BODY_INSET;
+    let left = egui::Rect::from_min_max(
+        egui::pos2(body.left() - inset, top - inset),
+        egui::pos2(
+            body.left() + kit::CAPABILITIES_WIDTH + inset,
+            body.bottom() + inset,
+        ),
+    );
+    let right = egui::Rect::from_min_max(
+        egui::pos2(left.right() + kit::ISLAND_GAP, left.top()),
+        egui::pos2(body.right() + inset, left.bottom()),
+    );
+    [left, right]
+}

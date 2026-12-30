@@ -260,7 +260,14 @@ impl Editor {
         if let Some(graph) = registered_pass_renderer(&self.document, &self.registry)
             .and_then(|node| node.subgraph.as_deref())
         {
+            // Stretch both columns across the detail island instead of leaving
+            // a narrow text-sized zebra table at its left edge. Wrapped labels
+            // preserve long source-owned names in compact views.
+            let column_width = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).max(1.);
             egui::Grid::new("islands-render-passes")
+                .num_columns(2)
+                .min_col_width(column_width)
+                .max_col_width(column_width)
                 .striped(true)
                 .show(ui, |ui| {
                     ui.strong("Pass");
