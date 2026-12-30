@@ -30,7 +30,7 @@ This log separates the accepted product scope from selected implementation detai
 - The game Cargo package links the required native rules. The SDK pins the data contract. No Rust DLL ABI is assumed.
 - Tools are pinned in toolchain-manifest.json: Rust 1.99.0, DXC 1.9.2609.5. Doctor does not modify the system; explicit Restore installs tools into the project directory and verifies DXC hashes.
 - History stores document snapshots, and merge normalizes nodes by ID and connections by input. A conflict leaves the base value in the preview document and both alternatives in the report.
-- Resources use AssetId, a relative path, and SHA-256. HLSL include dependencies are exported recursively; a macro in place of an include name is rejected.
+- Resources use AssetId, a relative path and SHA-256. Resolve HLSL includes recursively and reject macros in place of file names. Team keeps the required authoring dependencies. Player receives the [compiled variants and their ID table](gpu-hlsl.md#заранее-скомпилированный-player-и-кеши).
 - The 0.1 software renderer is retained as a separate module.
 
 

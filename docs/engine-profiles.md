@@ -134,7 +134,7 @@ exe is not used as Player. Team takes a verified prebuilt variant; when
 allowed changes to sound cues do not require Engine sources.
 
 `player.json` v2 pins the exact native feature set, SDK data/API identifier
-and hashes of resources, SPIR-V and `Player.exe`. Export validates the copied
+and hashes of resources, `spirv.json`, SPIR-V and `Player.exe`. Export validates the copied
 Player and performs a trial run with rendering before publishing the folder. Running
 the finished game requires no Rust/Cargo, DXC, SDK or source checkout; graphics
 mode requires a compatible GPU driver.

@@ -58,6 +58,8 @@ These are the **only four conditions** for starting game implementation. Record 
 
 **Native transition.** The last build with the old runtime was archived at [`6fee91cb`](https://github.com/ModuleEngine/ModuleEngine/commit/6fee91cbedd31c6d5246a7831f1122aed7d4c484). Ship [registered game systems](native-game.md) and retire project script execution before MAU. Recheck native integration and the changed data API under conditions 1 and 4. Preserve older working packages and their original acceptance records.
 
+**Required under condition 1.** The [Vulkan Player export](gpu-hlsl.md#заранее-скомпилированный-player-и-кеши) must work without shader source. Check the whole delivery, including nested project data and the executable. Verify the four post-effect exports against their Game frames, keep the authored project intact and reject missing or corrupt artifacts without compiling. **Open for the final integrated build.** This requirement applies before MAU even though clean-machine testing remains a release check.
+
 | Condition | What must work | Status |
 | --- | --- | --- |
 | 1. Engine integration | Accept #239 and the final `mau-entry-01` changes through the protected queue. The combined review must cover the complete diff. The Windows and Linux checks must pass on the exact stage version that lands in main. | **Previous stage complete.** [#239](https://github.com/ModuleEngine/ModuleEngine/pull/239) and [#240](https://github.com/ModuleEngine/ModuleEngine/pull/240) passed the queue. The [accepted stage](https://github.com/ModuleEngine/ModuleEngine/commit/191ae08f1f3a9e4ff22a976f0838869b03da7565) carries `mau-entry-01`. Apply the same rule to `native-only-01`. |

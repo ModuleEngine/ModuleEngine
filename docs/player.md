@@ -279,11 +279,11 @@ source maps without rewriting the document. It also refuses the former reserved
 to a native Cargo game and rebuilt; loading is not a migration or hot-compilation
 operation. Player never borrows a compiler or SDK from an author checkout.
 
-Player and Team share working-graph preparation. Before selecting native features and dependencies, export validates the authored profile and pins, then retains nodes leading to outputs, recursively processes nested graphs, and retains used HLSL sources. Scheduled game systems are retained regardless of graphical output. A connected but disabled pass is also retained: the game may enable it through a permitted setting. Unused archived HLSL does not force the distribution to look for its include files.
+Team and Player share preparation of the working graph. Export validates the authored profile and pins, follows nested graphs to outputs and keeps scheduled game systems and connected passes, including disabled passes that settings can enable. Only active source dependencies are resolved. An explicitly enabled Vulkan capability can coexist with an active software renderer without triggering shader compilation for that renderer.
 
-The Engine profile, exact locks, and explicitly selected enabled modules are not rewritten. Explicitly enabled Vulkan may therefore remain a native capability with an active software renderer; that capability alone does not trigger Vulkan compilation of the software-renderer graph. The package is checked with the actual selected native feature set before building; runtime does not repair an incomplete distribution during loading.
+Team retains authoring inputs. Player export first compiles the selected shaders. Its runtime copy carries empty `shader_sources` maps in both the graph document and the Engine blueprint. If the blueprint held source text, export derives fingerprints for the stripped blueprint and its lock after checking the original pair. The profile ID, version, bindings, module and schema pins, SDK identity and authored files stay intact. Hidden source maps are rejected. Runtime never repairs a broken lock.
 
-The destination directory must be new or empty. Export creates Player.exe, project.json, player.json with checksums, model/material/audio dependencies, and `.spirv` for the selected graphs. The installed renderer declares the sealed shader cache and texture baking it needs. Vulkan provides SPIR-V and the material mip chains stored under `.textures`. The copied package launches from its own files on another Windows machine. [Material export](content.md#surface-materials).
+Choose a new or empty directory. Export writes the native executable, `project.json`, the `player.json` inventory and the required game resources. Vulkan adds `.textures/` for material mip chains, `spirv.json` and the compiled programs in `.spirv/`. The packaged game resolves [variant IDs](gpu-hlsl.md#заранее-скомпилированный-player-и-кеши) without shader sources, include files or a compiler. See [material export](content.md#surface-materials).
 
 The exported README describes launch requirements and directs players to the
 selected game's on-screen controls. Escape and restart actions belong to that
@@ -299,7 +299,7 @@ HLSL include roots come from the selected backend. A native game build uses its
 explicit source/SDK pins; ordinary play has no compile root. Normalized paths,
 Windows case aliases and collisions between game assets and backend files are
 checked before copying. `Player.exe`, `project.json`, `player.json`, `README.txt`,
-`.spirv`, `.textures` and retired worker paths are reserved package locations.
+`spirv.json`, `.spirv`, `.textures` and retired worker paths are reserved package locations.
 
 ### How Player checks a package
 
