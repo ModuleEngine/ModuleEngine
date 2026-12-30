@@ -1,7 +1,7 @@
 //! Author project creation/relocation. Engine installation and editable game
 //! resources have separate roots; saving never creates a runtime projection.
 use crate::distribution::{Distribution, ProjectEngineBinding, project_binding_path};
-use module_engine_core::{AuthoredScene, GameProject, GraphDocument, ModuleRegistry};
+use module_engine_core::{AuthoredScene, GameProject, GraphDocument};
 use module_engine_project::{
     AssetManifest, collect_hlsl_dependencies, hash_bytes, hash_file, normalize_relative,
     resolve_relative,

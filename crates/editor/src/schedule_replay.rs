@@ -56,7 +56,7 @@ fn input_tape() -> Vec<Segment> {
     segments
 }
 
-fn host(root: &Path, document: GraphDocument, features: &[&str], _custom: bool) -> GameHost {
+fn host(root: &Path, document: GraphDocument, features: &[&str]) -> GameHost {
     let composition = module_engine_player::composition_for_features(
         root,
         &features.iter().map(|&feature| feature.into()).collect(),
@@ -155,12 +155,11 @@ fn r62_gameplay_collision_parity() {
     let g1_features = crate::game_package::selected_features(&g1_player, &root).unwrap();
     assert!(!g1_features.contains("rapier-physics"));
     let g1_features: Vec<_> = g1_features.iter().map(String::as_str).collect();
-    let mut g1 = host(&root, g1_player.clone(), &g1_features, false);
+    let mut g1 = host(&root, g1_player.clone(), &g1_features);
     let mut g1_installed = host(
         &root,
         g1_player,
         &[g1_features.as_slice(), &["rapier-physics"]].concat(),
-        false,
     );
     let mut segments = input_tape();
     segments.pop();
@@ -200,7 +199,7 @@ fn r62_gameplay_collision_parity() {
         let features = crate::game_package::selected_features(&prepared, &root).unwrap();
         assert_eq!(features.contains("rapier-physics"), physics);
         let features: Vec<_> = features.iter().map(String::as_str).collect();
-        host(&root, prepared, &features, false)
+        host(&root, prepared, &features)
     };
     let mut legacy = make_host(reference.clone(), false);
     let mut rapier = make_host(candidate.clone(), true);
@@ -352,14 +351,19 @@ fn r15_schedule_event_replay() {
         &root,
         crate::game_templates::g1_document(),
         &["g1", "ui", "vulkan", "audio", "persistence"],
-        false,
     );
     replay_g1(&mut g1, &segments[..segments.len() - 1], &mut log);
+    let source = fs::read(root.join("game-project.json")).unwrap();
+    let migrated = crate::engine_profiles::migration_candidate(
+        &source,
+        crate::engine_profiles::ProfileKind::Arpg,
+        &root,
+    )
+    .unwrap();
     let mut arpg = host(
         &root,
-        crate::game_templates::demo_document(),
+        migrated.document,
         &["arpg", "ui", "vulkan", "audio", "persistence"],
-        true,
     );
     assert_eq!(arpg.session.state().scene, "arena");
     let combat = segments.last().unwrap();

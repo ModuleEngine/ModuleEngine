@@ -46,7 +46,7 @@ class TemporalCaptureTests(unittest.TestCase):
             left,right=Path(folder)/"left",Path(folder)/"right"
             for target in (left,right):
                 target.mkdir()
-                row={key:None for key in ("tick","time","neutral_time","camera","owners","state_sha256","systems_sha256","events_sha256","custom_state","diagnostics")}
+                row={key:None for key in ("tick","time","neutral_time","camera","owners","state_sha256","systems_sha256","events_sha256","controller_state","diagnostics")}
                 row.update(kind="tick",tick=1)
                 (target/"ticks.jsonl").write_text(json.dumps({"kind":"header","capture_ticks":[60]})+"\n"+json.dumps(row)+"\n")
                 (target/"tick-060.rgba").write_bytes(b"same")
@@ -59,7 +59,7 @@ class TemporalCaptureTests(unittest.TestCase):
             left,right=Path(folder)/"left",Path(folder)/"right"
             for index,target in enumerate((left,right)):
                 target.mkdir()
-                row={key:None for key in ("tick","time","neutral_time","camera","owners","state_sha256","systems_sha256","events_sha256","custom_state","diagnostics")}
+                row={key:None for key in ("tick","time","neutral_time","camera","owners","state_sha256","systems_sha256","events_sha256","controller_state","diagnostics")}
                 row.update(kind="tick",tick=1)
                 (target/"ticks.jsonl").write_text(json.dumps({"kind":"header","capture_ticks":[60]})+"\n"+json.dumps(row)+"\n")
                 (target/"tick-060.rgba").write_bytes(b"same")

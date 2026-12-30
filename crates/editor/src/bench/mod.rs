@@ -48,7 +48,6 @@ struct GameScenario {
     template: ProjectTemplate,
     document: fn() -> GraphDocument,
     assets: &'static str,
-    compile: bool,
     start: fn(&mut GameHost) -> Result<Value, String>,
     reference_sha256: &'static str,
 }
@@ -69,7 +68,6 @@ const SCENARIOS: &[(&str, Scenario)] = &[
             template: ProjectTemplate::G1,
             document: crate::game_templates::g1_document,
             assets: "examples/crate-garden",
-            compile: false,
             start: start_crate_garden,
             reference_sha256: "71d44139df5d3c7eb42e5b1974bec80b37d4e3b496d0e9da77135d7c98ad73c8",
         }),
@@ -80,7 +78,6 @@ const SCENARIOS: &[(&str, Scenario)] = &[
             template: ProjectTemplate::TwoArenas,
             document: crate::game_templates::demo_document,
             assets: "",
-            compile: true,
             start: |_| Ok(json!({"fixture":"Two Arenas ARPG source template","input":"idle"})),
             reference_sha256: "cd71b49d91a25c174016e47b17ce09d0f00aebba26ea527d03ce1e8ee1a77439",
         }),
@@ -279,7 +276,6 @@ fn game(id: &str, scenario: &GameScenario, root: &Path, folder: &Path) -> Result
         } else {
             root.join(scenario.assets)
         };
-        let native_root = scenario.compile.then(|| root.to_owned());
         let composition = crate::host::composition_at(root)?;
         let document =
             if let Some(dir) = std::env::var_os("MODULE_ENGINE_BENCHMARK_R06_GAME_FIXTURES") {
@@ -301,7 +297,6 @@ fn game(id: &str, scenario: &GameScenario, root: &Path, folder: &Path) -> Result
             HostOptions {
                 asset_root,
                 backend_root: Some(root.into()),
-                native_root,
                 render: RenderMode::Graph,
                 services: module_engine_player::service_registry_at(storage)?,
                 services_enabled: true,

@@ -64,20 +64,24 @@ fn main() -> Result<(), String> {
     let mut host = build_package_host(&root, false, false)?;
     host.set_frame_profiling(true);
     host.set_detailed_stats(false); // Only RGBA readback; counters enabled separately in local Vulkan hook.
-    let slot = host
-        .slots
-        .get("game-controller")
-        .cloned()
-        .ok_or("Missing actual Custom slot")?;
+    let controller = host
+        .accepted_document()
+        .game
+        .as_ref()
+        .ok_or("Missing packaged game")?
+        .execution
+        .stages
+        .iter()
+        .flat_map(|stage| &stage.nodes)
+        .find(|node| node.id == "game-controller")
+        .ok_or("Missing native controller")?;
+    check(
+        controller.module == "game.interaction-feedback",
+        "Unexpected controller module",
+    )?;
+    let controller_hash = canonical_contract_hash(controller)?;
     let mut rows =
         BufWriter::new(fs::File::create(output.join("ticks.jsonl")).map_err(|e| e.to_string())?);
-    let (worker, source_hash) = {
-        let script = slot.lock().map_err(|e| e.to_string())?;
-        (
-            script.executable().to_path_buf(),
-            canonical_contract_hash(&script.source())?,
-        )
-    };
     let schedule: Option<Value> = std::env::var_os("ME_TEMPORAL_SCHEDULE").map(|p| {
         serde_json::from_slice(&fs::read(p).expect("read schedule")).expect("valid schedule")
     });
@@ -93,7 +97,7 @@ fn main() -> Result<(), String> {
         &mut rows,
         &json!({"kind":"header","schema_version":1,"aa":aa,"package":root,
         "compiled_features":module_engine_player::compiled_features(),"device":host.device,
-        "worker_executable":worker,"worker_source_json_sha256":source_hash,
+        "native_controller_sha256":controller_hash,
         "services_enabled":false,"scope":"diagnostic fixed-step synchronous GPU/readback; not a performance measurement",
         "pose_hash":"two deterministic u64 streams over local f32 position bits and primitive delimiters; all vertices, no mesh JSON",
         "capture_ticks":capture_ticks,"dt":1.0/60.0,"frames_per_tick":1}),
@@ -176,14 +180,13 @@ fn main() -> Result<(), String> {
             frame.is_valid() && frame.gpu.is_none() && frame.width == 1920 && frame.height == 1080,
             "Expected complete 1920x1080 RGBA readback",
         )?;
-        let script_state = slot
-            .lock()
-            .map_err(|e| e.to_string())?
-            .state()
-            .map_err(|e| e.to_string())?;
+        let system_states = host.session.system_states();
+        let controller_state = system_states
+            .get("game-controller")
+            .ok_or("No snapshot from the native controller")?;
         check(
-            script_state["ticks"].as_u64() == Some(tick),
-            "Actual sealed Custom did not advance",
+            controller_state["ticks"].as_u64() == Some(tick),
+            "Native controller did not advance",
         )?;
         let capture = if capture_ticks.contains(&tick) {
             let stem = format!("tick-{tick:03}");
@@ -199,9 +202,9 @@ fn main() -> Result<(), String> {
             &json!({"kind":"tick","tick":tick,"time":host.session.state().time,
             "neutral_time":neutral_time,"camera":host.camera,"owners":owners,
             "state_sha256":canonical_contract_hash(host.session.state())?,
-            "systems_sha256":canonical_contract_hash(&host.session.system_states())?,
+            "systems_sha256":canonical_contract_hash(&system_states)?,
             "events_sha256":canonical_contract_hash(&host.session.events())?,
-            "custom_state":script_state,"diagnostics":host.game_diagnostics(),
+            "controller_state":controller_state,"diagnostics":host.game_diagnostics(),
             "timings":frame.timings,"capture":capture}),
         )?;
         if tick % 30 == 0 {

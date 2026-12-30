@@ -227,8 +227,8 @@ impl PreviewBuilder {
 mod tests {
     use super::*;
     use module_engine_core::{WorldKind, demo_document};
-    use std::path::Path;
     use std::thread;
+    use std::time::Duration;
 
     #[test]
     fn preview_progress_reports_success_only_after_acceptance_and_keeps_failures() {

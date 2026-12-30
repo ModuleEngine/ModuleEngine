@@ -179,7 +179,7 @@ def compare(left, right, captured):
     ls = [v for v in lrows if v["kind"] == "tick"]
     rs = [v for v in rrows if v["kind"] == "tick"]
     fields = ("tick", "time", "neutral_time", "camera", "owners", "state_sha256",
-              "systems_sha256", "events_sha256", "custom_state", "diagnostics")
+              "systems_sha256", "events_sha256", "controller_state", "diagnostics")
     if len(ls) != len(rs) or any(a[k] != b[k] for a, b in zip(ls, rs) for k in fields):
         raise ValueError("Replay inputs/state/poses differ")
     capture_ticks = lrows[0]["capture_ticks"]
@@ -341,12 +341,11 @@ def main():
         return
     left,right=table["A"]["info"],table["B"]["info"]
     authored=lambda info:{name:sha for name,sha in info["files"].items()
-                          if name.startswith(("assets/","scripts/")) or name=="project.json"}
+                          if name.startswith("assets/") or name=="project.json"}
     if authored(left)!=authored(right) or left["features"]!=right["features"] or left["project_sha256"]!=right["project_sha256"]:
-        raise ValueError("Authored assets, packaged worker or native feature inputs differ")
+        raise ValueError("Authored assets, native controller or native feature inputs differ")
     fox.write(args.output/"input-equivalence.json",{"same_authored_files":authored(left),"features":left["features"],
-        "project_sha256":left["project_sha256"],"worker_sha256":left["worker_sha256"],
-        "worker_source_json_sha256":left["worker_source_json_sha256"]})
+        "project_sha256":left["project_sha256"],"native_controller_sha256":left["native_controller_sha256"]})
     for side,label in ORDER:
         row = table[side]
         folder = args.output/f"{side}-{label}"

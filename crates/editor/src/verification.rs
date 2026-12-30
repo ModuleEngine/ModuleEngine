@@ -2,7 +2,7 @@
 //! This command requires a real Vulkan adapter and the pinned local Rust/DXC tools.
 use module_engine_core::{
     Camera, ControlCommand, Frame, Graph, GraphDocument, ModuleRegistry, RenderCommand, Runtime,
-    WorldCommand, WorldKind, make_edge, make_node,
+    WorldCommand, WorldKind, make_edge,
 };
 use module_engine_project::{CheckpointStore, SnapshotHistory, diff_documents, merge_documents};
 use module_engine_vulkan::{

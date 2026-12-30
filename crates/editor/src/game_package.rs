@@ -1674,15 +1674,12 @@ mod tests {
             document.engine_lock
         );
 
-        let composition = crate::host::composition_at(&backend).unwrap();
-        assert!(
-            composition
-                .required_contracts(&document)
-                .unwrap()
-                .requires_sdk
-        );
         let lock = document.engine_lock.as_mut().unwrap();
-        lock.sdk.as_mut().unwrap().data_api_fingerprint = "module-engine-data-api/v3".into();
+        assert_eq!(
+            lock.sdk.as_ref(),
+            Some(&module_engine_core::SdkIdentity::current())
+        );
+        lock.sdk.as_mut().unwrap().data_api_fingerprint = "module-engine-data-api/v4".into();
         // Build an integrity-valid fixture like the previous SDK would save.
         let mut payload = serde_json::to_value(&*lock).unwrap();
         payload.as_object_mut().unwrap().remove("lock_fingerprint");

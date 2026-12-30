@@ -2987,7 +2987,6 @@ impl GameWorkbench {
                 }
             };
         let registry = &composition.systems;
-        let modules = &composition.modules;
         let library = SystemLibrary::from_document(document);
         match &library {
             SystemLibrary::Known(available) => {

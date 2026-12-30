@@ -1315,6 +1315,436 @@ impl Editor {
             .find(|node| node.id == world.id)
             .expect("the selected world is in the cloned root graph");
         node.module = module.into();
+        if let Some(distribution) = &self.distribution
+            && candidate.engine_profile.is_some()
+        {
+            let result = host::composition_at(&distribution.package_root).and_then(|composition| {
+                module_engine_project::EngineProfile::bind_world_store(
+                    &mut candidate,
+                    &composition,
+                )?;
+                module_engine_project::EngineProfile::from_document(&candidate)?.validate_with_sdk(
+                    &candidate,
+                    &composition,
+                    Some(&module_engine_core::SdkIdentity::current()),
+                )
+            });
+            if let Err(error) = result {
+                self.status = format!(
+                    "World selection rejected: Input '{}' ({}) for '{module}': {error}",
+                    world.id,
+                    module_engine_core::WORLD_STORE_CONTRACT
+                );
+                return;
+            }
+        }
+        self.document = candidate;
+        self.game_workbench.stop();
+        if self.document.game.is_some() {
+            self.playing = false;
+        }
+        self.policy_baseline = self.document.clone();
+        self.changed(true);
+        self.status =
+            "World module changed. The renderer and its internal graph are preserved.".into();
+    }
+
+    fn add_node(&mut self, module: &str) {
+        self.add_node_at(module, None);
+    }
+    fn add_node_at(&mut self, module: &str, position: Option<[f32; 2]>) {
+        if !self.can_author_engine() {
+            self.status = "Engine authoring unavailable in this profile/source package".into();
+            return;
+        }
+        if self.json_dirty {
+            return;
+        }
+        if !self.module_available_here(module) {
+            self.status = "This module is unavailable in the selected graph.".into();
+            return;
+        }
+        self.flush_history();
+        let count = self.graph().nodes.len();
+        let mut index = count + 1;
+        let id = loop {
+            let id = format!("node_{index}");
+            if !self.graph().nodes.iter().any(|n| n.id == id) {
+                break id;
+            }
+            index += 1;
+        };
+        let label = self
+            .registry
+            .descriptor(module)
+            .map(|d| d.label.clone())
+            .unwrap_or_else(|| module.into());
+        let pass_role = stock_pass_role(&self.registry, module);
+        let params = match module {
+            _ if self.registry.has_role(module, ModuleRole::ScalarValue) => {
+                serde_json::json!({"value":1.0})
+            }
+            _ if pass_role == Some(PassRole::AmbientOcclusion) => {
+                serde_json::json!({"strength":0.8,"enabled":true})
+            }
+            _ if tone_control(&self.registry, module) == Some("mode") => {
+                serde_json::json!({"exposure":1.0,"mode":"aces"})
+            }
+            _ if pass_role == Some(PassRole::SpatialAntialiasing) => {
+                serde_json::json!({"enabled":true})
+            }
+            _ if self
+                .registry
+                .has_role(module, ModuleRole::ShaderManifestPorts) =>
+            {
+                serde_json::json!({"source_id":unused_source_id(&self.document.shader_sources, &format!("hlsl_{id}")),"manifest":module_engine_vulkan::custom_compute_manifest(),"gain":1.0})
+            }
+            "interface.input" => serde_json::json!({"port":"scene","data_type":"Scene3D"}),
+            "interface.output" => serde_json::json!({"port":"frame","data_type":"Frame3D"}),
+            _ => serde_json::json!({}),
+        };
+        let mut node = make_node(
+            &id,
+            module,
+            &label,
+            [
+                120. + (count % 3) as f32 * 225.,
+                90. + (count / 3) as f32 * 155.,
+            ],
+            params,
+        );
+        let node_size = |node: &module_engine_core::Node| {
+            let (inputs, outputs) = node_ports(node, &self.registry).unwrap_or_default();
+            Vec2::new(
+                canvas::NODE_WIDTH,
+                62. + 25. * inputs.len().max(outputs.len()).max(1) as f32,
+            )
+        };
+        let occupied = self
+            .graph()
+            .nodes
+            .iter()
+            .map(|node| {
+                egui::Rect::from_min_size(node.position.into(), node_size(node)).expand(12.)
+            })
+            .collect::<Vec<_>>();
+        for index in count..count + 1024 {
+            let position = [
+                120. + (index % 3) as f32 * 225.,
+                90. + (index / 3) as f32 * 155.,
+            ];
+            let rect = egui::Rect::from_min_size(position.into(), node_size(&node));
+            if occupied.iter().all(|other| !other.intersects(rect)) {
+                node.position = position;
+                break;
+            }
+        }
+        if let Some(position) = position {
+            node.position = position;
+        }
+        if let Some(canvas) = self.graph_canvas.layout.rect {
+            let size = node_size(&node) * self.graph_canvas.zoom;
+            let position = Vec2::from(node.position) * self.graph_canvas.zoom;
+            let screen =
+                egui::Rect::from_min_size(canvas.min + self.graph_canvas.pan + position, size);
+            if !canvas.shrink(12.).contains_rect(screen) {
+                self.graph_canvas.pan = canvas.size() * 0.5 - position - size * 0.5;
+                if size.y > canvas.height() - 24. {
+                    self.graph_canvas.pan.y = 12. - position.y;
+                }
+            }
+        }
+        node.subgraph = self
+            .registry
+            .renderer_adapter(module)
+            .and_then(|adapter| adapter.default_graph())
+            .map(Box::new);
+        if self
+            .registry
+            .has_role(module, ModuleRole::ShaderManifestPorts)
+        {
+            let key = node.params["source_id"].as_str().unwrap().to_owned();
+            self.document
+                .shader_sources
+                .insert(key, module_engine_vulkan::demo_custom_compute_source());
+        }
+        self.graph_mut().nodes.push(node);
+        // Pass IDs are local to each renderer. Only the renderer wired to the
+        // viewport owns the global Project controls.
+        if self.graph_path.len() == 1
+            && registered_pass_renderer(&self.document, &self.registry).is_some_and(|renderer| {
+                self.document
+                    .root
+                    .nodes
+                    .get(self.graph_path[0])
+                    .is_some_and(|n| n.id == renderer.id)
+            })
+        {
+            properties::expose_new_gpu_pass(&mut self.document, &self.registry, &id);
+        }
+        self.graph_canvas.selected = Some(id);
+        self.policy_baseline = self.document.clone();
+        self.changed(true);
+        self.flush_history();
+        self.status = "Node added. Connect its compatible pins.".into();
+    }
+
+    fn engine_nodes(&self) -> Vec<CanvasNode> {
+        self.graph()
+            .nodes
+            .iter()
+            .map(|node| {
+                let (inputs, outputs) = node_ports(node, &self.registry).unwrap_or_default();
+                CanvasNode {
+                    id: node.id.clone(),
+                    label: node.label.clone(),
+                    subtitle: node.module.clone(),
+                    position: node.position,
+                    inputs: inputs
+                        .into_iter()
+                        .map(|p| CanvasPort {
+                            name: p.name,
+                            data_type: p.data_type,
+                        })
+                        .collect(),
+                    outputs: outputs
+                        .into_iter()
+                        .map(|p| CanvasPort {
+                            name: p.name,
+                            data_type: p.data_type,
+                        })
+                        .collect(),
+                    expandable: node.subgraph.is_some()
+                        || self
+                            .registry
+                            .has_role(&node.module, ModuleRole::ShaderManifestPorts),
+                    opaque: false,
+                }
+            })
+            .collect()
+    }
+
+    fn engine_actions(&mut self, actions: Vec<CanvasAction>) {
+        if !self.can_author_engine() {
+            self.status = "Engine authoring unavailable in this profile/source package".into();
+            return;
+        }
+        if self.json_dirty {
+            return;
+        }
+        let mut moved = false;
+        for action in actions {
+            if moved && !matches!(&action, CanvasAction::Move(..)) {
+                self.changed(false);
+                moved = false;
+            }
+            match action {
+                CanvasAction::Add(module, position) => self.add_node_at(&module, Some(position)),
+                CanvasAction::DeleteSelection { nodes, edges } => {
+                    self.delete_engine_selection(&nodes, &edges)
+                }
+                CanvasAction::Select(id) => {
+                    self.graph_canvas.selected = Some(id);
+                }
+                CanvasAction::Move(id, pos) => {
+                    if let Some(node) = self.graph_mut().nodes.iter_mut().find(|n| n.id == id)
+                        && node.position != pos
+                    {
+                        node.position = pos;
+                        moved = true;
+                    }
+                }
+                CanvasAction::Open(id) => {
+                    if let Some(index) = self.graph().nodes.iter().position(|n| n.id == id) {
+                        let node = &self.graph().nodes[index];
+                        if node.subgraph.is_some() {
+                            let gpu = has_render_pass_graph(&self.registry, &node.module);
+                            self.graph_path.push(index);
+                            self.graph_canvas.home();
+                            self.graph_canvas.zoom = if gpu { 0.48 } else { 0.9 };
+                            self.graph_canvas.selected = None;
+                        } else if self
+                            .registry
+                            .has_role(&node.module, ModuleRole::ShaderManifestPorts)
+                        {
+                            self.current_shader = node
+                                .params
+                                .get("source_id")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or_default()
+                                .to_owned();
+                            self.tab = Tab::Shader;
+                        }
+                    }
+                }
+                CanvasAction::Connect {
+                    from_node,
+                    from_port,
+                    to_node,
+                    to_port,
+                } => {
+                    if let Some(error) = graph_connection_error(
+                        self.graph(),
+                        &self.registry,
+                        &from_node,
+                        &from_port,
+                        &to_node,
+                        &to_port,
+                    ) {
+                        self.graph_canvas.message = Some(error.clone());
+                        self.status = error;
+                        continue;
+                    }
+                    self.flush_history();
+                    let before = self.graph().clone();
+                    self.graph_mut()
+                        .edges
+                        .retain(|e| e.to_node != to_node || e.to_port != to_port);
+                    self.graph_mut()
+                        .edges
+                        .push(make_edge(&from_node, &from_port, &to_node, &to_port));
+                    let diagnostics = validate_graph(&self.document, &self.registry);
+                    if diagnostics
+                        .iter()
+                        .any(|d| d.severity == Severity::Error && d.message.contains("cycle"))
+                    {
+                        *self.graph_mut() = before;
+                        self.status = "Connection rejected: it creates a dependency cycle.".into();
+                    } else {
+                        self.changed(true);
+                        self.flush_history();
+                        self.status = "Connection updated.".into();
+                    }
+                }
+                CanvasAction::DeleteEdge(index) => {
+                    if index < self.graph().edges.len() {
+                        self.flush_history();
+                        self.graph_mut().edges.remove(index);
+                        self.changed(true);
+                        self.flush_history();
+                    }
+                }
+            }
+        }
+        if moved {
+            self.changed(false);
+        }
+    }
+
+    fn tick_simulation(&mut self, dt: f64) {
+        if self.playing
+            && let Err(error) = self.require_resolved_module_tools("Play")
+        {
+            self.playing = false;
+            self.status = error;
+            return;
+        }
+        if self.document.game.is_none() {
+            // Graph previews have no simulation. Never run a second world.
+            self.playing = false;
+            return;
+        }
+        // Game may already be open before Play. Refresh its stopped copy
+        // from author data before graphics sync can accept that document.
+        if (self.playing || self.game_workbench.has_game_host())
+            && let Err(error) = self.game_context().and_then(|(root, compile, kind)| {
+                self.game_workbench
+                    .ensure(&self.document, &root, compile.as_deref(), kind)
+            })
+        {
+            self.game_preparation_error = Some((error.clone(), error.clone()));
+            self.game_workbench.suspend_game_execution();
+            self.runtime_error = Some(error);
+            self.playing = false;
+            return;
+        }
+        if let Err(error) = self.game_workbench.sync_graphics(&self.document) {
+            let displayed = format!("Graphics update rejected; previous renderer active: {error}");
+            self.game_preparation_error = Some((error, displayed.clone()));
+            self.runtime_error = Some(displayed);
+        }
+        if let Err(error) = self.game_workbench.tick(dt, self.playing) {
+            self.game_execution_error = Some(error.clone());
+            self.runtime_error = Some(error);
+            self.playing = false;
+        }
+        if self.game_workbench.take_restart_recovered()
+            && self
+                .game_execution_error
+                .as_ref()
+                .is_some_and(|error| self.runtime_error.as_ref() == Some(error))
+        {
+            self.runtime_error = None;
+            self.game_execution_error = None;
+        }
+    }
+
+    pub fn draw(&mut self, ui: &mut egui::Ui) {
+        self.draw_workspaces(ui);
+    }
+
+    pub(super) fn project_asset_root(&self) -> std::path::PathBuf {
+        std::path::Path::new(&self.path)
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."))
+            .to_path_buf()
+    }
+
+    pub(super) fn game_scene_panel(&mut self, ui: &mut egui::Ui) {
+        let (root, compile, kind) = match self.game_context() {
+            Ok(context) => context,
+            Err(error) => {
+                self.game_workbench.error = Some(error.clone());
+                ui.colored_label(Color32::LIGHT_RED, error);
+                return;
+            }
+        };
+        let was_playing = self.playing;
+        let old = self.document.game.clone();
+        if self.game_workbench.scene_ui(
+            ui,
+            &mut self.document,
+            &root,
+            compile.as_deref(),
+            kind,
+            &mut self.playing,
+        ) {
+            let validation = self.validate_candidate(&self.document, false);
+            if let Err(error) = validation {
+                self.document.game = old;
+                self.game_workbench.error = Some(format!("Scene change rejected: {error}"));
+            } else {
+                self.changed(false);
+            }
+        }
+        if !was_playing && self.playing {
+            if let Err(error) = self.require_resolved_module_tools("Play") {
+                self.playing = false;
+                self.status = error;
+                return;
+            }
+            self.cancel_active_scene_gestures();
+            // Refresh in place if cancelling an unfinished author gesture
+            // changed the source after Game's local Play button was pressed.
+            if let Err(error) =
+                self.game_workbench
+                    .ensure(&self.document, &root, compile.as_deref(), kind)
+            {
+                self.runtime_error = Some(error);
+                self.playing = false;
+            }
+        }
+    }
+    fn graph_policy(&self, candidate: &GraphDocument) -> Result<(), String> {
+        if self.playing || self.game_workbench.is_play_session() {
+            return Err("Stop Play before applying the graph draft".into());
+        }
+        if self.json_dirty || self.scene_gesture.is_some() || self.workflow.blocks_document_edits()
+        {
+            return Err("Finish the current project edit before applying the graph draft".into());
+        }
+        self.validate_candidate(candidate, self.can_author_engine())?;
         Ok(())
     }
 
@@ -5006,7 +5436,7 @@ mod tests {
 
         editor.json_draft = "invalid JSON".into();
         editor.json_dirty = true;
-        editor.tab = Tab::Custom;
+        editor.tab = Tab::Shader;
         editor.finish_tab_change(Tab::File);
         assert!(editor.tab == Tab::File);
         assert_eq!(editor.json_draft, "invalid JSON");

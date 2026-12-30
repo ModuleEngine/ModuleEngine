@@ -3452,11 +3452,6 @@ mod tests {
 }
 
 #[cfg(test)]
-mod editor_choice_regression {
-    use super::*;
-}
-
-#[cfg(test)]
 mod authored_object_regression {
     use super::*;
     #[test]
