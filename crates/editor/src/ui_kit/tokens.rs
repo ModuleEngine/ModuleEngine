@@ -51,6 +51,22 @@ pub const ICON_OBJECT: Color32 = Color32::from_rgb(0xE4, 0xAD, 0x5F);
 pub const ICON_FOLDER: Color32 = LINK;
 pub const ICON_MODULE: Color32 = SUCCESS;
 pub const ICON_COMPONENT: Color32 = Color32::from_rgb(0xB4, 0x8A, 0xE0);
+pub const FRAME_PADDING: i8 = 5;
+pub const TOP_ROW_HEIGHT: f32 = 32.;
+pub const TOP_ROW_PADDING_X: i8 = 6;
+pub const TOP_ROW_GAP: f32 = 8.;
+pub const MENU_PADDING_X: f32 = 4.;
+pub const WORKSPACE_GROUP_MAX_WIDTH: f32 = 240.;
+pub const WORKSPACE_GROUP_MIN_WIDTH: f32 = 96.;
+pub const WORKSPACE_TAB_HEIGHT: f32 = 24.;
+pub const PROJECT_TITLE_MIN_WIDTH: f32 = 64.;
+pub const PROJECT_TITLE_MAX_WIDTH: f32 = 320.;
+pub const STATUS_BAR_HEIGHT: f32 = 20.;
+pub const STATUS_BAR_PADDING_X: i8 = 10;
+pub const SEPARATOR_WIDTH: f32 = 1.;
+pub const SEPARATOR_HEIGHT: f32 = 18.;
+pub const BADGE_WARN_BG: Color32 = Color32::from_rgb(0x69, 0x48, 0x20);
+pub const BADGE_WARN_TEXT: Color32 = Color32::from_rgb(0xFA, 0xDB, 0xB3);
 
 // Shared dense chrome metrics. Keep these local to shell, Area chrome and
 // Scene overlays; ordinary forms and popup/menu rows retain their own spacing.

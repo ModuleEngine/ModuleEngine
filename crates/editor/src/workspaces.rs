@@ -438,7 +438,7 @@ impl Editor {
                             let response = super::ui_kit::workspace_tab(
                                 ui,
                                 label,
-                                egui::vec2(88., editor_ui::COMPACT_CONTROL_SIZE),
+                                egui::vec2(88., editor_ui::WORKSPACE_TAB_HEIGHT),
                                 active.is_none() && self.workspace == kind,
                             );
                             if response.clicked() {
@@ -457,7 +457,7 @@ impl Editor {
                                 name,
                                 egui::vec2(
                                     (name.chars().count() * 7 + 24).clamp(88, 180) as f32,
-                                    editor_ui::COMPACT_CONTROL_SIZE,
+                                    editor_ui::WORKSPACE_TAB_HEIGHT,
                                 ),
                                 active == Some(*id),
                             )
@@ -488,7 +488,7 @@ impl Editor {
                 "Create workspace · copy current arrangement",
                 !self.workflow.blocks_document_edits(),
                 false,
-                editor_ui::COMPACT_CONTROL_SIZE,
+                editor_ui::BUTTON_HEIGHT,
             )
             .clicked()
             {

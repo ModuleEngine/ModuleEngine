@@ -1237,41 +1237,41 @@ impl Editor {
             .resizable(false)
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(21, 27, 39))
-                    .inner_margin(egui::Margin::symmetric(8, 0)),
+                    .fill(super::editor_ui::FRAME)
+                    .inner_margin(egui::Margin::symmetric(
+                        super::editor_ui::TOP_ROW_PADDING_X,
+                        0,
+                    )),
             )
             .show(ui, |ui| self.draw_workflow_toolbar(ui));
+        let activities = self.preparation_activities();
+        let runtime_status = self
+            .runtime
+            .as_ref()
+            .map(|runtime| format!("t={:.2} · {}", self.time, runtime.backend_name()));
         egui::Panel::bottom("work-status")
             .resizable(false)
             .frame(super::editor_ui::status_frame())
             .show(ui, |ui| {
                 ui.spacing_mut().interact_size.y = 16.;
                 super::editor_ui::compact_spacing(ui);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(&self.status).size(12.0));
-                    if let Some(runtime) = &self.runtime {
-                        ui.label(format!("t={:.2} · {}", self.time, runtime.backend_name()));
-                    }
-                });
+                super::ui_kit::status_row(
+                    ui,
+                    &self.status,
+                    runtime_status.as_deref(),
+                    !activities.is_empty(),
+                    |ui| {
+                        crate::activity::draw_activity(ui, &activities);
+                    },
+                );
             });
-        let activities = self.preparation_activities();
-        if !activities.is_empty() {
-            egui::Panel::bottom("preparation-status")
-                .resizable(false)
-                .frame(super::editor_ui::status_frame())
-                .show(ui, |ui| {
-                    ui.spacing_mut().interact_size.y = 16.;
-                    super::editor_ui::compact_spacing(ui);
-                    crate::activity::draw_activity(ui, &activities);
-                });
-        }
         let available = self.available_editors();
         self.game_workbench.begin_ui_frame();
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(12, 17, 24))
-                    .inner_margin(0),
+                    .fill(super::editor_ui::FRAME)
+                    .inner_margin(super::editor_ui::FRAME_PADDING),
             )
             .show(ui, |ui| {
                 if self.workflow.blocks_document_edits() {

@@ -66,15 +66,151 @@ pub fn list_row(ui: &egui::Ui, response: &Response, selected: bool) {
 
 /// Neutral, non-interactive metadata badge. Body size remains the configured size.
 pub fn badge(ui: &mut egui::Ui, text: &str) -> Response {
+    badge_with_tone(ui, text, BadgeTone::Neutral)
+}
+
+#[derive(Clone, Copy)]
+pub enum BadgeTone {
+    Neutral,
+    Warning,
+}
+
+pub fn badge_with_tone(ui: &mut egui::Ui, text: &str, tone: BadgeTone) -> Response {
+    let (background, foreground) = match tone {
+        BadgeTone::Neutral => (SELECTION, TEXT),
+        BadgeTone::Warning => (BADGE_WARN_BG, BADGE_WARN_TEXT),
+    };
     egui::Frame::new()
-        .fill(SELECTION)
+        .fill(background)
         .corner_radius(BADGE_RADIUS)
         .inner_margin(egui::Margin::symmetric(BADGE_PADDING_X, 0))
         .show(ui, |ui| {
             ui.set_min_height(BADGE_HEIGHT);
-            ui.label(egui::RichText::new(text).color(TEXT))
+            ui.label(egui::RichText::new(text).color(foreground))
         })
         .response
+}
+
+pub fn shell_menu_style(style: &mut egui::Style) {
+    style.spacing.button_padding = Vec2::new(MENU_PADDING_X, 0.);
+    style.spacing.interact_size.y = BUTTON_HEIGHT;
+    style.spacing.item_spacing.x = TOP_ROW_GAP;
+    style.visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+    style.visuals.widgets.hovered.bg_stroke = Stroke::NONE;
+}
+
+pub fn shell_menu_group_width(ui: &egui::Ui) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let labels: f32 = ["File", "Edit", "Tools", "Windows"]
+        .iter()
+        .map(|label| {
+            ui.painter()
+                .layout_no_wrap((*label).into(), font.clone(), TEXT)
+                .size()
+                .x
+        })
+        .sum();
+    let menus = labels + 8. * MENU_PADDING_X + 3. * TOP_ROW_GAP;
+    let workspace = (ui.available_width() - menus - 2. * TOP_ROW_GAP)
+        .clamp(WORKSPACE_GROUP_MIN_WIDTH, WORKSPACE_GROUP_MAX_WIDTH);
+    (menus + workspace + 2. * TOP_ROW_GAP).min(ui.available_width())
+}
+
+pub fn project_group_min_width(ui: &egui::Ui, dirty: bool) -> f32 {
+    let badge = if dirty {
+        ui.painter()
+            .layout_no_wrap(
+                "Unsaved".into(),
+                egui::TextStyle::Body.resolve(ui.style()),
+                TEXT,
+            )
+            .size()
+            .x
+            + 2. * f32::from(BADGE_PADDING_X)
+            + TOP_ROW_GAP
+    } else {
+        0.
+    };
+    PROJECT_TITLE_MIN_WIDTH + 4. * BUTTON_HEIGHT + 8. * TOP_ROW_GAP + badge
+}
+
+pub fn project_title_width(ui: &egui::Ui, dirty: bool) -> f32 {
+    (ui.available_width() - project_group_min_width(ui, dirty) + PROJECT_TITLE_MIN_WIDTH)
+        .clamp(PROJECT_TITLE_MIN_WIDTH, PROJECT_TITLE_MAX_WIDTH)
+}
+
+pub fn chrome_separator(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(
+        Vec2::new(SEPARATOR_WIDTH, SEPARATOR_HEIGHT),
+        egui::Sense::hover(),
+    );
+    ui.painter().rect_filled(rect, 0, CONTROL_BORDER);
+}
+
+/// One collapsed status row. Explicit operation expansion may grow the details area.
+pub fn status_row(
+    ui: &mut egui::Ui,
+    status: &str,
+    runtime: Option<&str>,
+    has_activity: bool,
+    activity: impl FnOnce(&mut egui::Ui),
+) {
+    let groups = 1 + usize::from(runtime.is_some()) + usize::from(has_activity);
+    let gaps = (groups - 1) as f32 * (2. * TOP_ROW_GAP + SEPARATOR_WIDTH);
+    let width = (ui.available_width() - gaps).max(0.);
+    let runtime_width = runtime.map_or(0., |text| {
+        ui.painter()
+            .layout_no_wrap(
+                text.into(),
+                egui::TextStyle::Body.resolve(ui.style()),
+                SECONDARY,
+            )
+            .size()
+            .x
+            .min(width * 0.35)
+    });
+    let activity_width = if has_activity {
+        (width - runtime_width) * 0.6
+    } else {
+        0.
+    };
+    let status_width = (width - runtime_width - activity_width).max(0.);
+    ui.set_min_height(STATUS_BAR_HEIGHT);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = TOP_ROW_GAP;
+        ui.allocate_ui_with_layout(
+            Vec2::new(status_width, STATUS_BAR_HEIGHT),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                // Navigation remains in the headers; keep the raw status for diagnostics.
+                if !status.starts_with("Active window: ") {
+                    ui.add(egui::Label::new(egui::RichText::new(status).small()).truncate())
+                        .on_hover_text(status);
+                }
+            },
+        );
+        if has_activity {
+            chrome_separator(ui);
+            ui.allocate_ui_with_layout(
+                Vec2::new(activity_width, STATUS_BAR_HEIGHT),
+                egui::Layout::top_down(egui::Align::Min),
+                activity,
+            );
+        }
+        if let Some(runtime) = runtime {
+            chrome_separator(ui);
+            ui.allocate_ui_with_layout(
+                Vec2::new(runtime_width, STATUS_BAR_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(runtime).color(SECONDARY)).truncate(),
+                    )
+                    .on_hover_text(runtime);
+                },
+            );
+        }
+    });
 }
 
 /// Appearance only: callers keep their modal ID, width, actions and close guards.
@@ -137,6 +273,14 @@ mod tests {
             ("folder_tile_icon", FOLDER_TILE_ICON_SIZE),
             ("icon_viewbox", ICON_VIEWBOX),
             ("icon_stroke", ICON_STROKE),
+            ("frame_padding", f32::from(FRAME_PADDING)),
+            ("top_row_height", TOP_ROW_HEIGHT),
+            ("top_row_padding_x", f32::from(TOP_ROW_PADDING_X)),
+            ("top_row_gap", TOP_ROW_GAP),
+            ("tab_height", WORKSPACE_TAB_HEIGHT),
+            ("status_bar_height", STATUS_BAR_HEIGHT),
+            ("status_bar_padding_x", f32::from(STATUS_BAR_PADDING_X)),
+            ("separator_height", SEPARATOR_HEIGHT),
         ] {
             assert_eq!(
                 actual,
@@ -249,6 +393,75 @@ mod tests {
             assert_eq!(has_focus_ring, focused);
             output.drop_without_applying_deltas();
         }
+    }
+
+    #[test]
+    fn shell_status_keeps_channels_separate_in_one_collapsed_row() {
+        for width in [320., 1580.] {
+            let ctx = egui::Context::default();
+            crate::app::editor_ui::configure(&ctx);
+            let mut called = 0;
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(width, 240.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let frame = crate::app::editor_ui::status_frame().show(ui, |ui| {
+                        status_row(ui, "Saved", Some("t=0.00 · Vulkan"), true, |ui| {
+                            called += 1;
+                            ui.label("Activity");
+                        });
+                    });
+                    assert_eq!(frame.response.rect.height(), STATUS_BAR_HEIGHT);
+                },
+            );
+            assert_eq!(called, 1);
+            let labels: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some((
+                        text.galley.text(),
+                        egui::Rect::from_min_size(text.pos, text.galley.size()),
+                    )),
+                    _ => None,
+                })
+                .collect();
+            let saved = labels.iter().find(|(text, _)| *text == "Saved").unwrap().1;
+            let activity = labels
+                .iter()
+                .find(|(text, _)| *text == "Activity")
+                .unwrap()
+                .1;
+            let runtime = labels
+                .iter()
+                .find(|(text, _)| text.starts_with("t=0.00"))
+                .unwrap()
+                .1;
+            assert!(saved.right() < activity.left());
+            assert!(activity.right() < runtime.left());
+            assert!(runtime.right() <= width);
+            output.drop_without_applying_deltas();
+        }
+    }
+
+    #[test]
+    fn shell_navigation_status_is_not_presented_as_an_operation_or_mutated() {
+        let ctx = egui::Context::default();
+        crate::app::editor_ui::configure(&ctx);
+        let status = "Active window: Scene (area 7)";
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            status_row(ui, status, None, false, |_| {
+                panic!("No activity should be drawn")
+            });
+        });
+        assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().contains("Active window:"))));
+        assert_eq!(status, "Active window: Scene (area 7)");
+        output.drop_without_applying_deltas();
     }
 
     #[test]

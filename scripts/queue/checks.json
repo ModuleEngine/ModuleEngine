@@ -23,6 +23,8 @@
         "engine_overview::tests::",
         "editor_ui::tests::",
         "ui_kit::tests::",
+        "editor_workflow::workflow_tests::shell_",
+        "activity::tests::",
         "assets_ui::tests::",
         "properties::tests::",
         "hierarchy_ui::tests::",

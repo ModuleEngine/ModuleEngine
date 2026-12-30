@@ -11,8 +11,8 @@ pub fn compact_spacing(ui: &mut egui::Ui) {
 
 pub fn status_frame() -> egui::Frame {
     egui::Frame::new()
-        .fill(PANEL)
-        .inner_margin(egui::Margin::symmetric(CHROME_GAP as i8, CHROME_PAD))
+        .fill(FRAME)
+        .inner_margin(egui::Margin::symmetric(STATUS_BAR_PADDING_X, 0))
 }
 
 /// Allocate a render surface with both edges on the physical pixel grid.

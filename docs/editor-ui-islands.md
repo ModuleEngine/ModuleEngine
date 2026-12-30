@@ -207,6 +207,14 @@ Small pull requests, each keeps the editor working and ends with refreshed scree
 
 Do not change behaviour, command routing, persistence or data in these pull requests, except where step 8 moves code.
 
+### Delivery organization for this implementation
+
+The original sequence above remains the design history. For this implementation,
+steps 1–7 are delivered in the existing PR #243, with one independently reviewable
+commit per step. Step 4 contains all four panels in one commit. This changes only
+delivery organization; step 8, module-owned panels and new product decisions are
+outside this implementation.
+
 ### Step 1 implementation boundary
 
 The first implementation changes the shared native-editor palette and egui
@@ -270,6 +278,29 @@ reset, and the composition, stale-preview recovery and command guards accepted
 in #242 are preserved. Window screenshots, DPI/readability and visual
 acceptance of this first slice are still pending; background code checks do
 not close them.
+
+### Step 2 implementation boundary
+
+The shell uses one 32 pt top row when space permits. File/Edit/Tools/Windows,
+workspace selection, project identity, session actions and Save keep their
+existing command routing and guards. Narrow widths wrap groups rather than
+removing commands. Project names truncate with the complete path in the existing
+hover/context menu, and unsaved work has a separate warning badge. This is not
+a new project model or a new save workflow.
+
+The outer frame uses its 5 pt inset. The collapsed status bar is 20 pt high
+with separate message, operation and runtime channels. Navigation-only
+`Active window: …` messages are not presented as operation results; their
+stored diagnostic value is unchanged. Operation details can still expand and
+show/copy full errors, so expanded diagnostics may exceed 20 pt. Success/error
+colours reuse the shared palette.
+
+Headless egui contracts cover actual shell hit areas at 1580, 1100, 640 and
+320 pt with clean and long unsaved project names, unchanged authored bytes and
+history, status separation and retained navigation diagnostics. They join
+`overview-composition-contracts` with the existing activity tests. Their execution,
+native screenshots, DPI and readability remain separate verification. Island
+frames, panel internals and viewport clipping belong to the following steps.
 
 <a id="acceptance"></a>
 
