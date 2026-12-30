@@ -164,14 +164,31 @@ pub(super) fn manages_library(record: &CapabilityRecord) -> bool {
     )
 }
 
-pub(super) fn overview_button(label: &str, primary: bool) -> egui::Button<'_> {
-    if primary {
-        egui::Button::new(egui::RichText::new(label).color(egui::Color32::from_rgb(14, 34, 36)))
+pub(super) fn overview_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    primary: bool,
+    enabled: bool,
+) -> egui::Response {
+    const ON_ACCENT: egui::Color32 = egui::Color32::from_rgb(14, 34, 36);
+    let button = if primary {
+        egui::Button::new(egui::RichText::new(label).color(ON_ACCENT))
             .fill(super::editor_ui::ACCENT)
             .wrap()
     } else {
         egui::Button::new(label).wrap()
+    };
+    let response = ui.add_enabled(enabled, button);
+    // The theme's focus stroke has the same color as the primary fill.
+    if primary && response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect.shrink(2.),
+            4,
+            egui::Stroke::new(2., ON_ACCENT),
+            egui::StrokeKind::Inside,
+        );
     }
+    response
 }
 
 fn matches_search(record: &CapabilityRecord, query: &str) -> bool {
@@ -377,12 +394,12 @@ impl Editor {
             );
             // The provider can be displayed under an alias. Only the live
             // inventory determines whether this contribution actually requests it.
+            let sites = module_engine_editor_composition::authoring().request_sites();
             for service in inventory
                 .records
                 .iter()
                 .filter(|r| r.metadata.kind == CapabilityKind::Service)
             {
-                let sites = module_engine_editor_composition::authoring().request_sites();
                 self.overview.request_sites.extend(
                     sites
                         .iter()
@@ -928,7 +945,7 @@ impl Editor {
         primary: bool,
     ) {
         let validation = self.overview_target_valid(&target);
-        let response = ui.add_enabled(validation.is_ok(), overview_button(label, primary));
+        let response = overview_button(ui, label, primary, validation.is_ok());
         if response.clicked() {
             self.overview_navigation = Some(target);
         }
@@ -2670,6 +2687,42 @@ mod tests {
     }
 
     #[test]
+    fn primary_action_has_a_distinct_inset_only_while_focused() {
+        let ctx = egui::Context::default();
+        super::super::editor_ui::configure(&ctx);
+        let mut id = egui::Id::NULL;
+        for focused in [false, true, false] {
+            let mut inset = egui::Rect::NOTHING;
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    focused: true,
+                    ..Default::default()
+                },
+                |ui| {
+                    let action = overview_button(ui, "Apply composition", true, true);
+                    id = action.id;
+                    inset = action.rect.shrink(2.);
+                },
+            );
+            let marked = output.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Rect(shape)
+                    if shape.rect == inset
+                    && shape.stroke == egui::Stroke::new(2., egui::Color32::from_rgb(14, 34, 36))
+                    && shape.stroke_kind == egui::StrokeKind::Inside)
+            });
+            output.drop_without_applying_deltas();
+            assert_eq!(marked, focused);
+            ctx.memory_mut(|memory| {
+                if focused {
+                    memory.surrender_focus(id);
+                } else {
+                    memory.request_focus(id);
+                }
+            });
+        }
+    }
+
+    #[test]
     fn debounced_inventory_explicitly_marks_previous_authored_evidence_until_refresh() {
         let document = module_engine_core::demo_document(module_engine_core::WorldKind::Objects);
         let fixture = fixture(&document);
@@ -2691,10 +2744,11 @@ mod tests {
                 .iter()
                 .any(|(t, _)| t.starts_with("Updating authored state…"))
         );
-        assert!(
-            text.iter()
-                .any(|(t, _)| t == "Authored selection · runtime readiness is separate")
-        );
+        assert!(editor.overview.invalidated_at.is_none());
+        assert!(text.iter().any(|(t, _)| t == "Authored participation: Yes"));
+        assert!(text.iter().any(|(t, _)| {
+            t == "Play, device readiness and Player delivery are unverified here."
+        }));
         assert_eq!(editor.document, document);
     }
 

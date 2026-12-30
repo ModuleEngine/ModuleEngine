@@ -105,6 +105,9 @@ impl GameWorkbench {
         if self.graph_text_dirty {
             return Err("Gameplay Systems has edited graph JSON. Load it into the draft before navigating to a node; the text is retained.".into());
         }
+        if self.params_dirty && self.params_id.as_deref() != Some(node) {
+            return Err("Gameplay Systems has unfinished node parameters. Choose Update draft params or Reset params there before switching nodes. The text is retained.".into());
+        }
         if let Some(draft) = &self.graph_draft {
             if self.graph_base.as_ref() != Some(execution) {
                 return Err("Gameplay Systems has a draft for a different applied graph. Resolve it in Gameplay Systems before navigating; the draft is retained.".into());
@@ -154,11 +157,7 @@ impl GameWorkbench {
         });
     }
 
-    pub(super) fn systems_navigation_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        execution: &ExecutionGraph,
-    ) -> bool {
+    pub(super) fn systems_navigation_ui(&mut self, ui: &mut egui::Ui, execution: &ExecutionGraph) {
         if self.systems_from_overview.is_some() {
             if ui.button("Back to Engine Overview").clicked() {
                 self.systems_overview_request = true;
@@ -174,10 +173,13 @@ impl GameWorkbench {
             .as_ref()
             .is_some_and(|focus| &focus.execution != execution)
         {
+            // Only the pending pan is stale. The graph itself remains editable.
+            self.systems_focus = None;
+            if !self.params_dirty {
+                self.systems.select_only(None);
+            }
             ui.colored_label(Color32::LIGHT_RED, "The applied graph changed before navigation. Return to Engine Overview and choose the node again. Your draft is retained.");
-            return false;
         }
-        true
     }
 }
 
@@ -219,6 +221,85 @@ mod tests {
         assert_eq!(document, original);
         assert!(workbench.host.is_none() && workbench.preview_host.is_none());
         assert!(workbench.graph_request.is_none() && workbench.graph_apply.is_none());
+    }
+
+    #[test]
+    fn overview_keeps_unloaded_node_text_and_selection_until_explicit_resolution() {
+        let mut document = fixture();
+        let (stage, id, module) = target(&document);
+        let nodes = &mut document.game.as_mut().unwrap().execution.stages[0].nodes;
+        let mut another = nodes[0].clone();
+        another.id.push_str("-other");
+        let other = another.id.clone();
+        nodes.push(another);
+        let original = document.clone();
+        let graph = &document.game.as_ref().unwrap().execution;
+        for text in [r#"{"extra":null}"#, r#"{"partial":"#] {
+            let mut workbench = GameWorkbench::default();
+            workbench.stage_execution_draft_for_test(&document, graph.clone());
+            workbench.systems.select_only(Some(id.clone()));
+            workbench.params_id = Some(id.clone());
+            let mut node = graph.stages[0].nodes[0].clone();
+            let ctx = egui::Context::default();
+            // Start from a cleared field and type through the same text edit as the panel.
+            for events in [vec![], vec![egui::Event::Text(text.into())]] {
+                ctx.run_ui(
+                    egui::RawInput {
+                        focused: true,
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        workbench.system_params_ui(ui, &mut node).request_focus();
+                    },
+                )
+                .drop_without_applying_deltas();
+            }
+            assert!(workbench.has_graph_draft());
+            assert!(
+                workbench
+                    .focus_system_node(&document, &stage, &other, &module)
+                    .unwrap_err()
+                    .contains("Update draft params")
+            );
+            assert_eq!(workbench.systems.selected.as_ref(), Some(&id));
+            assert_eq!(workbench.params_id.as_ref(), Some(&id));
+            assert_eq!(workbench.params, text);
+            assert!(workbench.systems_focus.is_none());
+            assert_eq!(workbench.graph_draft.as_ref(), Some(graph));
+            assert_eq!(node.params, graph.stages[0].nodes[0].params);
+            assert_eq!(document, original);
+            workbench.discard_graph_draft();
+            assert!(!workbench.has_graph_draft());
+            workbench
+                .focus_system_node(&document, &stage, &other, &module)
+                .unwrap();
+            assert_eq!(workbench.systems.selected.as_ref(), Some(&other));
+        }
+    }
+
+    #[test]
+    fn changed_graph_drops_stale_pan_without_sticking_or_erasing_a_draft() {
+        let document = fixture();
+        let (stage, id, module) = target(&document);
+        let mut workbench = GameWorkbench::default();
+        workbench
+            .focus_system_node(&document, &stage, &id, &module)
+            .unwrap();
+        let mut changed = document.game.as_ref().unwrap().execution.clone();
+        changed.stages[0].name.push_str(" changed");
+        let mut draft = changed.clone();
+        draft.stages[0].nodes[0].params = json!({"keep": null});
+        workbench.stage_execution_draft_for_test(&document, draft.clone());
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            workbench.systems_navigation_ui(ui, &changed);
+        })
+        .drop_without_applying_deltas();
+        assert!(workbench.systems_focus.is_none());
+        assert!(workbench.systems.selected.is_none());
+        assert_eq!(workbench.graph_draft, Some(draft));
+        assert!(workbench.has_graph_draft());
     }
 
     #[test]

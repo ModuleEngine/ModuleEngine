@@ -399,7 +399,7 @@ impl Editor {
         } else {
             "Prepare addition"
         };
-        let response = ui.add_enabled(allowed.is_ok(), overview_button(label, primary));
+        let response = overview_button(ui, label, primary, allowed.is_ok());
         #[cfg(feature = "verification")]
         if module == "game.audio" {
             self.composition_capture
@@ -457,7 +457,7 @@ impl Editor {
             ui.small("Keeps the graph, authored values and resources. No files written.");
             "Apply composition"
         };
-        let apply = ui.add_enabled(allowed && !preparing, overview_button(button, primary));
+        let apply = overview_button(ui, button, primary, allowed && !preparing);
         #[cfg(feature = "verification")]
         if !stale && !rebuild && !preparing {
             self.composition_capture.control("apply", &apply);

@@ -105,7 +105,17 @@ The canvas displays external resources and actual descriptor ports. A connection
 
 Custom Rust participates through required world/input/events: GameWorld ReadWrite, GameInput Read, GameEvents ReadWrite. `params.source_id` selects the source; `params.components` adds component names that this source uses. After successful Apply, their saved fields appear in the ordinary inspector. These connections do not mean all Rust code is already represented as visual operations.
 
-The selected node displays params JSON and lists of compatible resources for each binding. **Update draft params** updates only the draft. The complete `ExecutionGraph` text is under **Text graph: resources / stages / bindings / params**. It exposes `initial`, all bindings, and after. **Load JSON into draft** synchronizes the text with the visual draft. Until modified text is loaded, general Apply is disabled: the editor will not apply the old graph instead of the entered text.
+The selected node displays its JSON parameters and compatible resources for each
+binding. While editing parameters, the node stays selected, even when following a
+link from Engine Overview. **Update draft params** parses the text into the local
+draft. **Reset params** restores just that field from the draft. In a narrow panel
+open **Execution settings and text draft** to reach these actions.
+
+**Text graph: resources / stages / bindings / params** exposes the complete
+`ExecutionGraph`, including `initial`, bindings and `after`. Finish the parameter
+edit before using **Load JSON into draft**. **Apply graph draft** stays disabled
+while either text field has unapplied edits. **Discard draft** clears both fields
+and all other pending graph changes.
 
 ~~~json
 {

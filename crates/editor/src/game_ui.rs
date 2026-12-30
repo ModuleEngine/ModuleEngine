@@ -378,6 +378,7 @@ pub struct GameWorkbench {
     graph_text_dirty: bool,
     params: String,
     params_id: Option<String>,
+    params_dirty: bool,
     pending: Option<(String, mpsc::Receiver<Result<CompiledScript, String>>)>,
     pending_job: Option<JobLease>,
     pending_worker_epoch: Option<(u64, u64)>,
@@ -486,6 +487,7 @@ impl GameWorkbench {
             graph_text_dirty: false,
             params: String::new(),
             params_id: None,
+            params_dirty: false,
             pending: None,
             pending_job: None,
             pending_worker_epoch: None,
@@ -1508,11 +1510,15 @@ impl GameWorkbench {
         self.compile_root = compile_root.map(Path::to_path_buf);
         self.backend_root = Some(backend_root.to_path_buf());
     }
+    fn has_unloaded_graph_text(&self) -> bool {
+        self.graph_text_dirty || self.params_dirty
+    }
+
     /// Pending execution edits stay local until explicitly applied.
     pub fn has_graph_draft(&self) -> bool {
         self.graph_request.is_some()
             || self.graph_apply.is_some()
-            || self.graph_text_dirty
+            || self.has_unloaded_graph_text()
             || self
                 .graph_draft
                 .as_ref()
@@ -1554,6 +1560,8 @@ impl GameWorkbench {
         self.graph_text_dirty = false;
         self.graph_text.clear();
         self.params_id = None;
+        self.params_dirty = false;
+        self.params.clear();
     }
     pub fn invalidate_assets(&mut self) {
         if let Some((_, content)) = &mut self.animation_models {
@@ -3377,6 +3385,36 @@ impl GameWorkbench {
         self.graph_text_dirty = false;
     }
 
+    fn system_params_ui(&mut self, ui: &mut egui::Ui, node: &mut SystemNode) -> egui::Response {
+        if self.params_id.as_deref() != Some(&node.id) {
+            self.params = serde_json::to_string(&node.params).unwrap_or_default();
+            self.params_id = Some(node.id.clone());
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(&node.id);
+            let edit = ui.text_edit_singleline(&mut self.params);
+            if edit.changed() {
+                self.params_dirty =
+                    self.params != serde_json::to_string(&node.params).unwrap_or_default();
+            }
+            if ui.button("Update draft params").clicked() {
+                match module_engine_project::parse_authored_json(&self.params) {
+                    Ok(v) => {
+                        node.params = v;
+                        self.params_dirty = false;
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+            }
+            if self.params_dirty && ui.button("Reset params").clicked() {
+                self.params = serde_json::to_string(&node.params).unwrap_or_default();
+                self.params_dirty = false;
+            }
+            edit
+        })
+        .inner
+    }
+
     pub fn systems_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -3395,14 +3433,16 @@ impl GameWorkbench {
             ui.label("This project has no gameplay graph");
             return false;
         };
-        if !self.systems_navigation_ui(ui, &game.execution) {
-            return false;
-        }
+        self.systems_navigation_ui(ui, &game.execution);
         if self.graph_base.as_ref() != Some(&game.execution) {
-            self.graph_draft = None;
-            self.cancel_graph_apply();
-            self.graph_text_dirty = false;
-            self.params_id = None;
+            if self.has_graph_draft() {
+                ui.colored_label(Color32::LIGHT_RED, "The applied graph changed. The previous draft is retained. Restore its base or discard it before editing the new graph.");
+                if ui.button("Discard draft").clicked() {
+                    self.discard_graph_draft();
+                }
+                return false;
+            }
+            self.discard_graph_draft();
         }
         if self.graph_draft.is_none() {
             self.graph_draft = Some(game.execution.clone());
@@ -3449,6 +3489,9 @@ impl GameWorkbench {
         if self.graph_text_dirty {
             ui.label("Load edited JSON into the draft before applying.");
         }
+        if self.params_dirty {
+            ui.label("Finish editing the selected node with Update draft params or Reset params before switching nodes or applying the graph.");
+        }
         let mut draft = self.graph_draft.clone().unwrap();
         let before = draft.clone();
         let update_source = sole_update_source(game, modules, &document.custom_sources);
@@ -3459,7 +3502,9 @@ impl GameWorkbench {
             ui.strong("Gameplay Systems");
             apply = ui
                 .add_enabled(
-                    !self.play_session && !self.graph_text_dirty && self.graph_apply.is_none(),
+                    !self.play_session
+                        && !self.has_unloaded_graph_text()
+                        && self.graph_apply.is_none(),
                     egui::Button::new("Apply graph draft"),
                 )
                 .clicked();
@@ -3483,7 +3528,9 @@ impl GameWorkbench {
                 .horizontal_wrapped(|ui| {
                     ui.label(format!("Selected: {stage} / {} · {}", node.id, node.module));
                     ui.add_enabled(
-                        !self.play_session && !self.graph_text_dirty && !self.preparing_graph(),
+                        !self.play_session
+                            && !self.has_unloaded_graph_text()
+                            && !self.preparing_graph(),
                         egui::Button::new("Delete selected node"),
                     )
                     .clicked()
@@ -3509,8 +3556,8 @@ impl GameWorkbench {
             let mut stage_move=None;let mut node_move=None;let mut stage_delete=None;
             for (i,stage) in draft.stages.iter_mut().enumerate(){ui.horizontal(|ui|{ui.add(egui::TextEdit::singleline(&mut stage.name).desired_width(120.));if ui.button("Earlier").clicked(){stage_move=Some((i,false));}
 if ui.button("Later").clicked(){stage_move=Some((i,true));}
-if ui.button("Delete stage").clicked(){stage_delete=Some(i);}});
-                for (j,node) in stage.nodes.iter().enumerate(){ui.horizontal(|ui|{if ui.selectable_label(self.systems.selected.as_deref()==Some(&node.id),format!("{} · {}",node.id,node.module)).clicked(){self.systems.select_only(Some(node.id.clone()));}
+if ui.add_enabled(!self.params_dirty, egui::Button::new("Delete stage")).clicked(){stage_delete=Some(i);}});
+                for (j,node) in stage.nodes.iter().enumerate(){ui.horizontal(|ui|{if ui.selectable_label(self.systems.selected.as_deref()==Some(&node.id),format!("{} · {}",node.id,node.module)).clicked() && !self.params_dirty {self.systems.select_only(Some(node.id.clone()));}
 if ui.small_button("Earlier").clicked(){node_move=Some((i,j,false));}
 if ui.small_button("Later").clicked(){node_move=Some((i,j,true));}});}
             }
@@ -3592,20 +3639,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                 .flat_map(|s| &mut s.nodes)
                 .find(|n| self.systems.selected.as_deref() == Some(&n.id))
             {
-                if self.params_id.as_deref() != Some(&node.id) {
-                    self.params = serde_json::to_string(&node.params).unwrap_or_default();
-                    self.params_id = Some(node.id.clone());
-                }
-                ui.horizontal(|ui| {
-                    ui.label(&node.id);
-                    params_changed |= ui.text_edit_singleline(&mut self.params).changed();
-                    if ui.button("Update draft params").clicked() {
-                        match module_engine_project::parse_authored_json(&self.params) {
-                            Ok(v) => node.params = v,
-                            Err(e) => self.error = Some(e),
-                        }
-                    }
-                });
+                params_changed |= self.system_params_ui(ui, node).changed();
                 for port in registry
                     .descriptor(&node.module)
                     .into_iter()
@@ -3657,7 +3691,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                 {
                     self.graph_text_dirty = true;
                 }
-                if ui.button("Load JSON into draft").clicked() {
+                if ui.add_enabled(!self.params_dirty, egui::Button::new("Load JSON into draft")).clicked() {
                     match module_engine_project::parse_authored_json(&self.graph_text).and_then(
                         |value| {
                             serde_json::from_value::<ExecutionGraph>(value)
@@ -3668,6 +3702,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                             self.error = Some(format!("JSON draft not loaded: {reason} Existing draft and edited text are retained."));
                         } else {
                             draft = value;
+                            self.params_id = None;
                             self.graph_text_dirty = false;
                         },
                         Err(e) => self.error = Some(e),
@@ -3699,7 +3734,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
             .filter(|d| library.rejection(&d.id).is_none())
             .map(|d| (d.id.clone(), d.id.clone()))
             .collect();
-        self.systems.allow_delete = !self.graph_text_dirty;
+        self.systems.allow_delete = !self.has_unloaded_graph_text();
         let canvas_actions = if wide {
             let canvas = egui::Rect::from_min_max(
                 egui::pos2(sidebar.right() + 16., region.top()),
@@ -3720,6 +3755,9 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
             self.focus_system_canvas(ui, &nodes);
             canvas::draw(ui, &mut self.systems, &nodes, &edges)
         };
+        if self.params_dirty && self.systems.selected != self.params_id {
+            self.systems.select_only(self.params_id.clone());
+        }
         for action in canvas_actions {
             match action {
                 CanvasAction::Add(module, position) => {
@@ -3834,7 +3872,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
         if let Some(e) = &self.error {
             ui.colored_label(Color32::LIGHT_RED, e);
         }
-        if !apply {
+        if !apply || self.has_unloaded_graph_text() {
             return false;
         }
         let mut candidate = document.clone();
