@@ -104,17 +104,39 @@ Result: □ independently · □ with a hint · □ unsuccessful · □ not chec
 
 Result: □ independently · □ with a hint · □ unsuccessful · □ not checked
 
+<a id="local-g1"></a>
+
+## G1 — local playthrough before MAU (V0.5.4)
+
+[MAU entry conditions](product-roadmap.md#mau-start) · [G1 export](product-roadmap.md#start)
+
+Use the changed-wall Player on the current Windows PC with Vulkan and sound. The development tools can stay installed. Use a separate, initially empty save folder outside the package. For example, from the unpacked game folder in PowerShell, run the following command twice, with a full exit between launches. Choose an unused folder name before the first launch and keep it for the second.
+
+```powershell
+$saveFolder = Join-Path (Split-Path -Parent $PWD.Path) 'G1-profile'
+.\Player.exe --state-root $saveFolder
+```
+
+1. Choose **Play**. In **First Seed**, look for an extra wall inside the upper left corner of the fence, at row 2, column 2. Record whether music is audible.
+2. Press **↑** once. Confirm **Garden complete!** and listen for the distinct victory cue.
+3. Choose **Next garden**. In **Twin Shoots**, press **←** once. Note the position and **MOVES = 1**. Close the game completely.
+4. Relaunch with the same profile. In **Choose a garden**, check the one-move record for First Seed. Use **Back** without selecting a level, then **Continue**. Verify the same position in Twin Shoots and **MOVES = 1**.
+
+Record the build, outcome of each step and any warnings. Preserve existing profiles. A headless run cannot confirm these observations. A local pass satisfies the G1 condition for MAU. The release check below stays open.
+
+Result · □ independently · □ with a hint · □ unsuccessful · □ not checked
+
 <a id="clean-g1"></a>
 
 ## G1 — player · clean Windows
 
-[G1 delivery route](product-roadmap.md#start) · [V0.5.4 status](product-roadmap.md#current-position)
+**Required before public release.** [V1.0.4](product-roadmap.md#author) verifies that the shipped game works outside the development environment. This check does not block 0.5 or MAU.
 
-**Do.** Use a fresh profile on clean Windows with the declared drivers, without a checkout, Editor or compiler. Open the changed-wall package. Check the extra wall in First Seed, win the level, listen for the victory cue and record whether music is audible. Enter Twin Shoots, move left once, close the game completely, relaunch it and choose Continue.
+**Do.** Transfer only the changed-wall release package to a second PC or an agreed clean Windows image with working Vulkan and sound, without the checkout, Editor or compiler. Use a fresh profile. Launch the packaged Player directly and repeat the [four gameplay steps](#local-g1) there, including a full exit and restart.
 
 **Success.** The changed wall is visible and the victory sound is audible. Continue restores Twin Shoots with one move and keeps the previous level complete. Record the build and any warning. Preserve existing profiles.
 
-**Boundary:** If it only ran on the development machine, mark the clean-machine check as unverified.
+**Release decision.** Record the tested package, Windows environment and outcome separately. A development PC with a new profile does not establish portability. Without a successful clean run, V1.0.4 and public release stay blocked.
 
 Result: □ independently · □ with a hint · □ unsuccessful · □ not checked
 
@@ -138,7 +160,7 @@ Result: □ independently · □ with a hint · □ unsuccessful · □ not chec
 
 **Success:** Confirmed data survives. The selected game runs on a clean declared machine with the required code and prepared data. Its measured load meets the agreed budgets.
 
-**Boundary:** G1's promised clean-machine check remains required. Record real presentation, input and comparable budgets separately. This card does not declare the former three-location G2 campaign complete.
+**Boundary:** [G1 on clean Windows](#clean-g1) is mandatory before public release at V1.0.4. Record real presentation, input and comparable budgets separately. This card does not declare the former three-location G2 campaign complete.
 
 Result: □ independently · □ with a hint · □ unsuccessful · □ not checked
 
