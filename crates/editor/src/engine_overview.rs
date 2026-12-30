@@ -7,6 +7,8 @@ use module_engine_core::{
     CapabilityInventory, CapabilityKind, CapabilityOwner, CapabilityRecord, PoseRegistry,
     WorldKind,
 };
+use module_engine_game_ui::authoring::ServiceRequestSite;
+use module_engine_host_services::AUDIO_SERVICE_MANIFEST;
 use std::sync::Arc;
 
 #[path = "configuration_pins.rs"]
@@ -23,6 +25,7 @@ enum Section {
 #[derive(Default)]
 pub(super) struct OverviewCache {
     inventory: Option<Arc<CapabilityInventory>>,
+    request_sites: Vec<(String, &'static ServiceRequestSite)>,
     basis: Option<Result<String, String>>,
     pose: Option<Arc<PoseRegistry>>,
     post_effects: Option<Result<post_effect_packages::PackageCatalog, String>>,
@@ -96,6 +99,7 @@ pub(super) enum OverviewTarget {
         instance: u64,
         revision: u64,
     },
+    SystemModule(String),
     Rust(String),
     Hlsl(String),
     Window(EditorType),
@@ -105,6 +109,7 @@ impl OverviewTarget {
         match self {
             Self::Graph { .. } => EditorType::ModuleGraph,
             Self::ExecutionNode { .. } => EditorType::GameSystems,
+            Self::SystemModule(_) => EditorType::EngineOverview,
             Self::Rust(_) => EditorType::RustCustom,
             Self::Hlsl(_) => EditorType::Hlsl,
             Self::Window(editor) => editor.clone(),
@@ -171,12 +176,19 @@ pub(super) fn overview_button(label: &str, primary: bool) -> egui::Button<'_> {
 
 fn matches_search(record: &CapabilityRecord, query: &str) -> bool {
     let query = query.trim().to_lowercase();
-    query.is_empty() || [&record.metadata.label, &record.id, &record.metadata.purpose]
-        .into_iter().any(|text| text.to_lowercase().contains(&query))
-        || record.dependencies.iter().any(|dependency| dependency.id.to_lowercase().contains(&query))
-        // The installed audio service accepts both these source-owned IDs.
-        || (matches!(record.id.as_str(), "audio.wav" | "audio.playback")
-            && ["audio.wav", "audio.playback"].iter().any(|alias| alias.contains(&query)))
+    query.is_empty()
+        || [&record.metadata.label, &record.id, &record.metadata.purpose]
+            .into_iter()
+            .any(|text| text.to_lowercase().contains(&query))
+        || record
+            .dependencies
+            .iter()
+            .any(|dependency| dependency.id.to_lowercase().contains(&query))
+        || (record.metadata.kind == CapabilityKind::Service
+            && AUDIO_SERVICE_MANIFEST.matches(&record.id)
+            && AUDIO_SERVICE_MANIFEST
+                .ids()
+                .any(|alias| alias.contains(&query)))
 }
 
 fn visible_record(record: &CapabilityRecord, pane: &OverviewPane) -> bool {
@@ -342,6 +354,7 @@ impl Editor {
     }
 
     fn refresh_overview(&mut self) {
+        self.overview.request_sites.clear();
         self.overview.basis = Some(
             module_engine_project::EngineProfile::from_document(&self.document)
                 .map(|profile| format!("{} @ {}", profile.identity.id, profile.identity.version)),
@@ -357,11 +370,30 @@ impl Editor {
             let services = module_engine_player::service_registry_at(
                 self.project_asset_root().join(".user/editor-play-state"),
             )?;
-            Ok(module_engine_player::capabilities::capability_inventory(
+            let inventory = module_engine_player::capabilities::capability_inventory(
                 &self.document,
                 &composition,
                 &services,
-            ))
+            );
+            // The provider can be displayed under an alias. Only the live
+            // inventory determines whether this contribution actually requests it.
+            for service in inventory
+                .records
+                .iter()
+                .filter(|r| r.metadata.kind == CapabilityKind::Service)
+            {
+                let sites = module_engine_editor_composition::authoring().request_sites();
+                self.overview.request_sites.extend(
+                    sites
+                        .iter()
+                        .filter(|site| {
+                            services.canonical_id(site.service)
+                                == services.canonical_id(&service.id)
+                        })
+                        .map(|site| (service.id.clone(), site)),
+                );
+            }
+            Ok::<_, String>(inventory)
         });
         let mut inventory = result.unwrap_or_else(|error| CapabilityInventory {
             records: vec![],
@@ -433,18 +465,31 @@ impl Editor {
                 }
             }
         }
-        if let Some(module) = self.composition_pending_module().map(str::to_owned) {
+        if let Some(module) = self.composition_pending_module().map(str::to_owned)
+            && (pane.section != Section::Capabilities
+                || pane.selected.as_ref().is_none_or(|key| key.id != module)
+                || (!pane.detail_open && ui.available_width() < 800.)
+                || !inventory
+                    .records
+                    .iter()
+                    .any(|r| r.id == module && visible_record(r, pane)))
+        {
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("Pending library change: {module}"));
-                if ui.button("Review pending change").clicked()
-                    && let Some(record) =
-                        inventory.records.iter().find(|record| record.id == module)
+                if let Some(record) = inventory
+                    .records
+                    .iter()
+                    .find(|r| r.id == module && manages_library(r))
                 {
-                    pane.selected = Some(CapabilityKey::from(record));
-                    pane.owner = record.metadata.owner;
-                    pane.search.clear();
-                    pane.section = Section::Capabilities;
-                    pane.detail_open = true;
+                    if ui.button("Review pending change").clicked() {
+                        pane.selected = Some(CapabilityKey::from(record));
+                        pane.owner = record.metadata.owner;
+                        pane.search.clear();
+                        pane.section = Section::Capabilities;
+                        pane.detail_open = true;
+                    }
+                } else if ui.button("Cancel composition").clicked() {
+                    self.composition_edit = Default::default();
                 }
             });
         }
@@ -480,11 +525,14 @@ impl Editor {
         }
         ui.add_space(8.);
         ui.horizontal(|ui| {
-            ui.add(
+            let search = ui.add(
                 egui::TextEdit::singleline(&mut pane.search)
                     .hint_text("Search all groups")
                     .desired_width((ui.available_width() - 146.).max(40.)),
             );
+            if search.changed() {
+                pane.detail_open = false;
+            }
             if ui
                 .add_enabled(!pane.search.is_empty(), egui::Button::new("Clear"))
                 .clicked()
@@ -501,18 +549,9 @@ impl Editor {
             .as_ref()
             .unwrap_or(&inventory)
             .clone();
-        ui.add_sized(
-            [ui.available_width(), 20.],
-            egui::Label::new(
-                egui::RichText::new(if self.overview.invalidated_at.is_some() {
-                    "Updating authored state… previous evidence shown"
-                } else {
-                    "Authored selection · runtime readiness is separate"
-                })
-                .small(),
-            )
-            .truncate(),
-        );
+        if self.overview.invalidated_at.is_some() {
+            ui.small("Updating authored state… previous evidence shown");
+        }
         if pane.selected.as_ref().is_none_or(|key| {
             !inventory
                 .records
@@ -678,19 +717,22 @@ impl Editor {
                     egui::ScrollArea::vertical()
                         .id_salt("capability-detail")
                         .show(ui, |ui| {
-                            if let Some(record) = inventory
-                                .records
-                                .iter()
-                                .find(|r| pane.selected.as_ref() == Some(&CapabilityKey::from(*r)) && visible_record(r, pane))
-                            {
+                            if let Some(record) = inventory.records.iter().find(|r| {
+                                pane.selected.as_ref() == Some(&CapabilityKey::from(*r))
+                                    && visible_record(r, pane)
+                            }) {
                                 self.overview_detail(ui, record);
                             } else {
                                 ui.label(
-                                    "Select a visible result. Hidden selections have no actions; Clear restores your previous selection.",
+                                "Select a result or choose Clear to see the previous selection.",
                                 );
                             }
                             if !inventory.diagnostics.is_empty() {
-                                egui::CollapsingHeader::new(format!("Inventory diagnostics ({})", inventory.diagnostics.len())).show(ui, |ui| {
+                                egui::CollapsingHeader::new(format!(
+                                    "Inventory diagnostics ({})",
+                                    inventory.diagnostics.len()
+                                ))
+                                .show(ui, |ui| {
                                     for diagnostic in &inventory.diagnostics {
                                         ui.colored_label(egui::Color32::YELLOW, diagnostic);
                                     }
@@ -731,55 +773,69 @@ impl Editor {
         }
         ui.heading(&record.metadata.label);
         ui.label(&record.metadata.purpose);
-        ui.small(format!(
-            "{} · {}",
-            owner_label(record.metadata.owner),
-            kind_label(record.metadata.kind)
-        ));
-        ui.add_space(8.);
-        ui.label(format!(
-            "Installed: {}",
-            if record.installed { "Yes" } else { "No" }
-        ));
-        let offered = if manages_library(record) {
+        let editable_module = manages_library(record);
+        let service = record.metadata.kind == CapabilityKind::Service;
+        let offered = if editable_module {
             "Allowed in project"
         } else {
             "Available in project"
         };
-        ui.label(format!("{offered}: {}", fact_label(&record.available)));
-        ui.label(format!(
-            "Authored participation: {}",
-            fact_label(&record.participation)
-        ));
-        ui.small("Play / device readiness: Not checked here");
-        ui.small("Player delivery: Not checked here; existing exports are unchanged");
+        ui.add_space(4.);
+        egui::Frame::new()
+            .fill(super::editor_ui::CANVAS)
+            .corner_radius(4.)
+            .inner_margin(8)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 14.;
+                    ui.label(format!(
+                        "Installed: {}",
+                        if record.installed { "Yes" } else { "No" }
+                    ));
+                    ui.label(format!("{offered}: {}", fact_label(&record.available)));
+                    ui.label(format!(
+                        "Authored participation: {}",
+                        fact_label(&record.participation)
+                    ));
+                });
+            });
+        ui.small("Play, device readiness and Player delivery are unverified here.");
+        ui.add_space(6.);
 
-        let (mut actions, notes) = self.overview_actions(record);
-        if record.metadata.kind == CapabilityKind::Renderer
-            && let Some(index) = actions
-                .iter()
-                .position(|(label, _)| label.starts_with("Open render graph:"))
-        {
-            actions.swap(0, index);
+        // For a service the actionable object is its requesting system.
+        if service {
+            self.overview_relationships(ui, record);
         }
-        if let Some(index) = actions
+        let (mut actions, notes) = self.overview_actions(record);
+        let first_route = actions
             .iter()
             .position(|(_, target)| matches!(target, OverviewTarget::ExecutionNode { .. }))
-        {
+            .or_else(|| {
+                actions.iter().position(|(_, target)| {
+                    matches!(target, OverviewTarget::Graph { node: None, .. })
+                        && record.metadata.kind == CapabilityKind::Renderer
+                })
+            })
+            .or_else(|| {
+                actions.iter().position(|(_, target)| {
+                    matches!(
+                        target,
+                        OverviewTarget::Graph { node: Some(_), .. }
+                            | OverviewTarget::Rust(_)
+                            | OverviewTarget::Hlsl(_)
+                    )
+                })
+            });
+        if let Some(index) = first_route {
             actions.swap(0, index);
         }
-        let attention = self.composition_has_attention(&record.id);
-        let exact_node = actions
-            .iter()
-            .any(|(_, target)| matches!(target, OverviewTarget::ExecutionNode { .. }));
-        let pending_here = self.composition_pending_module() == Some(record.id.as_str());
-        let navigation_primary = (!attention || (exact_node && !pending_here))
-            && (exact_node || record.metadata.kind == CapabilityKind::Renderer);
-        if manages_library(record) && !navigation_primary {
+        let pending = self.composition_pending_module() == Some(record.id.as_str());
+        let navigation_first = !pending && first_route.is_some();
+        if editable_module && !navigation_first {
             self.composition_controls(ui, record, true);
         }
         if !actions.is_empty() {
-            ui.add_space(8.);
+            ui.add_space(6.);
             let multiple_nodes = actions
                 .iter()
                 .filter(|(_, target)| matches!(target, OverviewTarget::ExecutionNode { .. }))
@@ -793,19 +849,19 @@ impl Editor {
                     ui,
                     &label,
                     target,
-                    navigation_primary && !multiple_nodes && index == 0,
+                    navigation_first && !multiple_nodes && index == 0,
                 );
             }
         }
-        if manages_library(record) && navigation_primary {
+        if editable_module && navigation_first {
             self.composition_controls(ui, record, false);
-        } else if !manages_library(record) {
-            ui.small("Installed native capability. Change its authored request or implementation; this panel does not uninstall code.");
         }
         for note in notes {
             ui.small(note);
         }
-        self.overview_relationships(ui, record);
+        if !service {
+            self.overview_relationships(ui, record);
+        }
         if record.metadata.kind == CapabilityKind::Renderer {
             self.render_settings_summary(ui, true);
             self.render_settings_feedback(ui);
@@ -814,6 +870,8 @@ impl Editor {
             .id_salt(("capability-source", &record.id, record.metadata.kind as u8))
             .show(ui, |ui| {
                 ui.monospace(&record.id);
+                ui.small(format!("{} · {}", owner_label(record.metadata.owner), kind_label(record.metadata.kind)));
+                ui.small("This view changes neither installed native code nor an existing Player export.");
                 ui.label(format!(
                     "Implementation: {}",
                     record
@@ -887,51 +945,72 @@ impl Editor {
         let consumers =
             module_engine_player::capabilities::capability_consumers(&inventory, record);
         if consumers.is_empty() {
-            ui.small(if record.participation.value == Some(false) {
-                "No authored participation. No direct consumer is declared; this alone does not prove removal is safe."
+            if record.metadata.kind == CapabilityKind::Service {
+                ui.small(match record.participation.value {
+                    Some(false) => "No current request. The service stays installed.",
+                    _ => "The requesting system could not be identified.",
+                });
             } else {
-                "No direct consumer is declared. Usage beyond this inventory is unknown."
-            });
+                ui.small("No declared direct consumer. Prepare removal checks other uses.");
+            }
             return;
         }
-        ui.add_space(8.);
-        ui.strong("Used by");
+        let single = consumers.len() == 1;
+        ui.add_space(4.);
+        ui.strong(if record.metadata.kind == CapabilityKind::Service {
+            "Requested by"
+        } else {
+            "Used by"
+        });
         for (consumer, relation) in consumers {
             ui.label(format!(
-                "{} · {} · {}",
+                "{} · {}",
                 consumer.metadata.label,
-                dependency_label(relation),
                 participation_label(consumer)
             ));
-            // ARPG's source request requires both its audio system and nonempty
-            // cues. Other contribution activation nodes are alternatives, not
-            // individually required request sites.
-            if relation == CapabilityDependencyKind::Service
-                && matches!(record.id.as_str(), "audio.wav" | "audio.playback")
-                && consumer.id == "arpg.presentation"
-            {
-                ui.small("ARPG requests playback only with an Audio events node and configured cues. Removing that node keeps the cue resources.");
-                let targets = self.execution_targets("game.audio");
-                if targets.is_empty() {
-                    ui.small("No Audio events node in the applied schedule. Inspect pending graph edits separately.");
-                }
-                let primary = targets.len() == 1;
-                for (label, target) in targets {
-                    self.overview_action(ui, &label, target, primary);
-                }
-            } else {
-                let (actions, _) = self.overview_actions(consumer);
-                for (label, target) in actions
-                    .into_iter()
-                    .filter(|(_, target)| matches!(target, OverviewTarget::ExecutionNode { .. }))
-                {
-                    self.overview_action(ui, &label, target, false);
+            // Only a unique installed hint for a real service edge can identify
+            // the request site. Activation alternatives alone are insufficient.
+            if relation == CapabilityDependencyKind::Service {
+                let mut sites = self
+                    .overview
+                    .request_sites
+                    .iter()
+                    .filter(|(id, site)| *id == record.id && site.contribution == consumer.id)
+                    .map(|(_, site)| *site);
+                if let (Some(site), None) = (sites.next(), sites.next()) {
+                    let targets = self.execution_targets(site.module);
+                    let primary = single && targets.len() == 1;
+                    if targets.is_empty() {
+                        ui.small("The requesting node is absent from the applied graph.");
+                    }
+                    for (label, target) in targets {
+                        self.overview_action(ui, &label, target, primary);
+                    }
+                    if let Some(module) = inventory
+                        .records
+                        .iter()
+                        .find(|r| r.id == site.module && manages_library(r))
+                    {
+                        self.overview_action(
+                            ui,
+                            &format!("View {}", module.metadata.label),
+                            OverviewTarget::SystemModule(module.id.clone()),
+                            false,
+                        );
+                    }
+                    ui.small(site.explanation);
+                    continue;
                 }
             }
+            ui.small(dependency_label(relation));
+            let (actions, _) = self.overview_actions(consumer);
+            for (label, target) in actions
+                .into_iter()
+                .filter(|(_, target)| matches!(target, OverviewTarget::ExecutionNode { .. }))
+            {
+                self.overview_action(ui, &label, target, false);
+            }
         }
-        ui.small(
-            "Declared direct relationships; participation does not prove playback or execution.",
-        );
     }
 
     fn execution_targets(&self, module: &str) -> Vec<(String, OverviewTarget)> {
@@ -1495,6 +1574,10 @@ impl Editor {
             self.personal_dirty = true;
             return;
         }
+        if matches!(target, OverviewTarget::SystemModule(_)) {
+            // Returning immediately after Apply must not show the cached request.
+            self.refresh_overview();
+        }
         let kind = target.editor();
         self.reveal_editor(kind.clone());
         let Some(id) = self.active_window() else {
@@ -1511,6 +1594,24 @@ impl Editor {
             .entry(id)
             .or_insert_with(|| PaneMemory::new(Default::default(), &self.document));
         match target {
+            OverviewTarget::SystemModule(module) => {
+                let Some(record) = self.overview.inventory.as_ref().and_then(|inventory| {
+                    inventory
+                        .records
+                        .iter()
+                        .find(|r| r.id == module && manages_library(r))
+                }) else {
+                    self.status =
+                        format!("The module '{module}' is missing from this project's inventory.");
+                    return;
+                };
+                memory.overview.selected = Some(CapabilityKey::from(record));
+                memory.overview.owner = record.metadata.owner;
+                memory.overview.search.clear();
+                memory.overview.section = Section::Capabilities;
+                memory.overview.detail_open = true;
+                memory.snapshot(&self.document);
+            }
             OverviewTarget::Graph { scope, node } => {
                 memory.snapshot.graph_scope = scope;
                 memory.rebind_scope(&self.document);
@@ -2216,6 +2317,96 @@ mod tests {
         assert!(matches_search(record(&inv, "audio.wav"), "audio.wav"));
         assert_eq!(editor.document, document);
         assert!(editor.overview_navigation.is_none());
+    }
+
+    #[test]
+    fn compact_service_search_edits_the_target_and_returns_to_its_library_card() {
+        use super::super::editor_workflow::workflow_tests::Fixture;
+        let (fixture, mut editor) = Fixture::new(true);
+        editor.workspace = WorkspaceKind::Engine;
+        editor.game_workbench.set_deferred_preparation(true);
+        let original = editor.document.clone();
+        let bytes = std::fs::read(&fixture.path).unwrap();
+        let inventory = inventory(&mut editor);
+        let service = record(&inventory, "audio.wav");
+        let module = record(&inventory, "game.audio");
+        let ctx = egui::Context::default();
+        super::super::editor_ui::configure(&ctx);
+        let size = [480., 720.];
+        let mut pane = OverviewPane {
+            detail_open: true,
+            ..Default::default()
+        };
+        let mut draw = |editor: &mut Editor, events| {
+            panel_frame(&ctx, size, events, |ui| {
+                editor.engine_overview_panel(ui, &mut pane)
+            })
+        };
+        click("Search all groups", |events| draw(&mut editor, events));
+        draw(
+            &mut editor,
+            vec![egui::Event::Text("audio.playback".into())],
+        );
+        click(&service.metadata.label, |events| draw(&mut editor, events));
+        let card = draw(&mut editor, vec![]);
+        assert!(
+            card.iter()
+                .any(|(label, _)| label == &format!("View {}", module.metadata.label))
+        );
+        assert!(!card.iter().any(|(label, _)| label == "Prepare removal"));
+        let target = editor.execution_targets(&module.id)[0].0.clone();
+        let point = card.iter().find(|(label, _)| label == &target).unwrap().1;
+        assert!(point.x > 0. && point.x < size[0] && point.y > 0. && point.y < size[1]);
+        click(&target, |events| draw(&mut editor, events));
+        editor.apply_overview_navigation();
+        assert_eq!(editor.document, original);
+        let graph = |editor: &mut Editor, events| {
+            panel_frame(&ctx, size, events, |ui| editor.game_systems_panel(ui))
+        };
+        click("Delete selected node", |events| graph(&mut editor, events));
+        assert!(editor.game_workbench.has_graph_draft());
+        assert_eq!(editor.document, original);
+        click("Apply graph draft", |events| graph(&mut editor, events));
+        assert!(
+            editor.game_workbench.preparing_graph(),
+            "{:?}",
+            editor.game_workbench.error
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while editor.game_workbench.preparing_graph() {
+            editor.poll_graph_apply().unwrap();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(editor.execution_targets(&module.id).is_empty());
+        click("Back to Engine Overview", |events| {
+            graph(&mut editor, events)
+        });
+        editor.apply_overview_navigation();
+        let id = editor.active_window().unwrap();
+        let mut returned = editor.engine_panes[&id].overview.clone();
+        assert!(returned.detail_open && returned.search.is_empty());
+        assert_eq!(returned.selected.as_ref().unwrap().id, module.id);
+        let mut card = |editor: &mut Editor, events| {
+            panel_frame(&ctx, size, events, |ui| {
+                editor.engine_overview_panel(ui, &mut returned)
+            })
+        };
+        click("Prepare removal", |events| card(&mut editor, events));
+        let prepared = card(&mut editor, vec![]);
+        assert!(!prepared.iter().any(|(label, _)| label == "Prepare removal"));
+        click("Apply composition", |events| card(&mut editor, events));
+        assert!(
+            !module_engine_project::EngineProfile::from_document(&editor.document)
+                .unwrap()
+                .blueprint
+                .available_modules
+                .contains(&module.id)
+        );
+        assert_eq!(std::fs::read(&fixture.path).unwrap(), bytes);
+        editor.undo();
+        editor.undo();
+        assert_eq!(editor.document, original);
     }
 
     #[test]

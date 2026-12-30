@@ -1,6 +1,6 @@
 use module_engine_core::GraphDocument;
 use module_engine_game_ui::authoring::{
-    AuthoringRegistry, ProjectTemplateContribution, TemplateResources,
+    AuthoringRegistry, ProjectTemplateContribution, ServiceRequestSite, TemplateResources,
 };
 
 pub fn install(registry: &mut AuthoringRegistry) -> Result<(), String> {
@@ -15,6 +15,12 @@ fn install_with(
     registry: &mut AuthoringRegistry,
     populate: fn(GraphDocument) -> GraphDocument,
 ) -> Result<(), String> {
+    registry.register_request_site(ServiceRequestSite {
+        contribution: module_engine_arpg::manifest::MANIFEST.contribution,
+        service: module_engine_arpg::AUDIO_REQUEST_ID,
+        module: module_engine_arpg::manifest::AUDIO.module,
+        explanation: "ARPG requests playback only with an Audio events node and configured cues. Removing the node keeps the cue resources.",
+    })?;
     registry.register_asset_free_source(env!("CARGO_PKG_NAME"), |document, source_id| {
         let Some(game) = &document.game else {
             return false;

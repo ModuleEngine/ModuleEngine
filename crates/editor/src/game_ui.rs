@@ -366,7 +366,7 @@ pub struct GameWorkbench {
     hierarchy: hierarchy_ui::HierarchyState,
     systems: CanvasState,
     systems_focus: Option<SystemNodeFocus>,
-    systems_from_overview: bool,
+    systems_from_overview: Option<String>,
     systems_overview_request: bool,
     positions: BTreeMap<String, [f32; 2]>,
     positions_root: Option<PathBuf>,
@@ -474,7 +474,7 @@ impl GameWorkbench {
                 canvas
             },
             systems_focus: None,
-            systems_from_overview: false,
+            systems_from_overview: None,
             systems_overview_request: false,
             positions: BTreeMap::new(),
             positions_root: None,
@@ -3456,7 +3456,7 @@ impl GameWorkbench {
         let mut discard = false;
         let mut params_changed = false;
         ui.horizontal_wrapped(|ui| {
-            ui.strong("Executable systems / staged graph");
+            ui.strong("Gameplay Systems");
             apply = ui
                 .add_enabled(
                     !self.play_session && !self.graph_text_dirty && self.graph_apply.is_none(),
@@ -3464,8 +3464,37 @@ impl GameWorkbench {
                 )
                 .clicked();
             discard = ui.button("Discard draft").clicked();
-            ui.label("Incomplete draft is local; saved graph and runtime keep working.");
+            if self.preparing_graph() {
+                ui.label("Preparing the graph and Scene. The previous graph is still active.");
+            } else if self.has_graph_draft() {
+                ui.label("Draft only. Apply it before changing the Engine library.");
+            }
         });
+        // Keep the current target and the action together, even when narrow
+        // areas collapse the palette and the advanced JSON controls.
+        if let Some((stage, node)) = draft.stages.iter().find_map(|stage| {
+            stage
+                .nodes
+                .iter()
+                .find(|node| self.systems.selected.as_ref() == Some(&node.id))
+                .map(|node| (&stage.name, node))
+        }) {
+            let remove = ui
+                .horizontal_wrapped(|ui| {
+                    ui.label(format!("Selected: {stage} / {} · {}", node.id, node.module));
+                    ui.add_enabled(
+                        !self.play_session && !self.graph_text_dirty && !self.preparing_graph(),
+                        egui::Button::new("Delete selected node"),
+                    )
+                    .clicked()
+                })
+                .inner;
+            if remove {
+                let ids = BTreeSet::from([node.id.clone()]);
+                remove_execution_nodes(&mut draft, &ids);
+                self.systems.select_only(None);
+            }
+        }
         if self.play_session {
             ui.label("Stop Play before applying a new execution graph.");
         }
@@ -3556,11 +3585,6 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                             }
                         }
                     });
-                if ui.button("Delete selected node").clicked()
-                    && let Some(id) = &self.systems.selected
-                {
-                    remove_execution_nodes(&mut draft, &BTreeSet::from([id.clone()]));
-                }
             });
             if let Some(node) = draft
                 .stages

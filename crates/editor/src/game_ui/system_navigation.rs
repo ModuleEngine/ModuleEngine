@@ -116,12 +116,18 @@ impl GameWorkbench {
             execution: execution.clone(),
             node: node.into(),
         });
-        self.systems_from_overview = true;
+        // A request can start on the service card. After removing a node its
+        // service edge may no longer exist, but the module can still be edited.
+        self.systems_from_overview = Some(module.into());
         Ok(())
     }
 
-    pub(crate) fn take_systems_overview_request(&mut self) -> bool {
-        std::mem::take(&mut self.systems_overview_request)
+    pub(crate) fn take_systems_overview_request(&mut self) -> Option<String> {
+        if std::mem::take(&mut self.systems_overview_request) {
+            self.systems_from_overview.clone()
+        } else {
+            None
+        }
     }
 
     pub(super) fn focus_system_canvas(&mut self, ui: &mut egui::Ui, nodes: &[CanvasNode]) {
@@ -153,11 +159,15 @@ impl GameWorkbench {
         ui: &mut egui::Ui,
         execution: &ExecutionGraph,
     ) -> bool {
-        if self.systems_from_overview {
+        if self.systems_from_overview.is_some() {
             if ui.button("Back to Engine Overview").clicked() {
                 self.systems_overview_request = true;
             }
-            ui.label("Changes stay in this draft until Apply graph draft. Save then writes the project file.");
+            if !self.has_graph_draft() {
+                ui.small(
+                    "Edits start in a draft. Apply graph draft updates the project in memory.",
+                );
+            }
         }
         if self
             .systems_focus

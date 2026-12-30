@@ -2432,10 +2432,8 @@ impl Editor {
         {
             self.reject_graph_apply(error);
         }
-        if self.game_workbench.take_systems_overview_request() {
-            self.overview_navigation = Some(engine_overview::OverviewTarget::Window(
-                EditorType::EngineOverview,
-            ));
+        if let Some(module) = self.game_workbench.take_systems_overview_request() {
+            self.overview_navigation = Some(engine_overview::OverviewTarget::SystemModule(module));
         }
     }
     pub(super) fn stop_game(&mut self) {

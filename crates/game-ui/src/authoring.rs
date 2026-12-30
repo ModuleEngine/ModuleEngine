@@ -61,14 +61,51 @@ pub struct EngineProfileContribution {
     pub source_feature: &'static str,
 }
 
+/// An installed authoring hint for one real contribution → service edge.
+/// It neither creates a service request nor determines project participation.
+pub struct ServiceRequestSite {
+    pub contribution: &'static str,
+    pub service: &'static str,
+    pub module: &'static str,
+    pub explanation: &'static str,
+}
+
 #[derive(Default)]
 pub struct AuthoringRegistry {
+    request_sites: Vec<ServiceRequestSite>,
     templates: Vec<ProjectTemplateContribution>,
     tools: BTreeMap<&'static str, ToolContribution>,
     asset_free_sources: BTreeMap<&'static str, AssetFreeSourceProof>,
 }
 
 impl AuthoringRegistry {
+    pub fn register_request_site(&mut self, site: ServiceRequestSite) -> Result<(), String> {
+        if [
+            site.contribution,
+            site.service,
+            site.module,
+            site.explanation,
+        ]
+        .iter()
+        .any(|text| text.trim().is_empty() || text.chars().any(char::is_control))
+            || self
+                .request_sites
+                .iter()
+                .any(|old| old.contribution == site.contribution && old.service == site.service)
+        {
+            return Err(format!(
+                "Invalid or duplicate request site for '{}' and '{}'",
+                site.contribution, site.service
+            ));
+        }
+        self.request_sites.push(site);
+        Ok(())
+    }
+
+    pub fn request_sites(&self) -> &[ServiceRequestSite] {
+        &self.request_sites
+    }
+
     pub fn register_asset_free_source(
         &mut self,
         owner: &'static str,

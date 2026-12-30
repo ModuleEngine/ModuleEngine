@@ -17,6 +17,9 @@ pub fn host_contribution() -> GameContribution {
         diagnostics,
     }
 }
+/// The request spelling is also used by the source-owned authoring route.
+pub const AUDIO_REQUEST_ID: &str = "audio.wav";
+
 /// Removing the authored audio node disables this service without touching
 /// archived cues. Events may still exist without requesting a playback endpoint.
 pub fn service_requests(project: &GameProject) -> Result<Vec<HostServiceRequest>, String> {
@@ -24,7 +27,7 @@ pub fn service_requests(project: &GameProject) -> Result<Vec<HostServiceRequest>
         return Ok(vec![]);
     }
     Ok(vec![HostServiceRequest {
-        id: "audio.wav".into(),
+        id: AUDIO_REQUEST_ID.into(),
         asset_references: project.audio_cues.values().cloned().collect(),
         config: serde_json::json!({
             "cues":project.audio_cues,

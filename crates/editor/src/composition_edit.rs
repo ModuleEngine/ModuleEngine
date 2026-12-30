@@ -38,11 +38,6 @@ impl Editor {
             .map(|edit| edit.module.as_str())
     }
 
-    pub(super) fn composition_has_attention(&self, module: &str) -> bool {
-        self.composition_pending_module() == Some(module)
-            || self.composition_edit.error_module.as_deref() == Some(module)
-    }
-
     fn composition_edit_allowed(&self) -> Result<(), String> {
         if !self.can_author_engine() {
             return Err(
