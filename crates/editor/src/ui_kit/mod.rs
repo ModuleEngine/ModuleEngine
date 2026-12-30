@@ -243,29 +243,38 @@ pub fn chrome_separator(ui: &mut egui::Ui) {
     ui.painter().rect_filled(rect, 0, CONTROL_BORDER);
 }
 
-/// The status lives in the toolbar. Switching between Play and Edit keeps
-/// the same footprint and never reserves a separate empty row.
-pub fn asset_availability(ui: &mut egui::Ui, reason: Option<&str>) -> Response {
-    let size = Vec2::splat(BUTTON_HEIGHT);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
-    if let Some(reason) = reason {
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "!",
-            egui::TextStyle::Button.resolve(ui.style()),
-            WARNING,
+/// Locked commands yield their own space to the reason. Measure the real
+/// row (including wrapping) so changing Play state cannot move the list.
+pub fn asset_toolbar(
+    ui: &mut egui::Ui,
+    busy: bool,
+    reason: Option<&str>,
+    commands: impl FnOnce(&mut egui::Ui),
+) -> Response {
+    let area = ui
+        .horizontal_wrapped(|ui| {
+            ui.set_min_width(ui.available_width());
+            if busy {
+                ui.disable();
+                if reason.is_some() {
+                    ui.set_invisible();
+                }
+            }
+            commands(ui);
+        })
+        .response;
+    if busy && let Some(reason) = reason {
+        let mut notice = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(area.rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), reason)
-        });
-        response
-            .on_hover_text(reason)
-            .on_disabled_hover_text(reason)
-    } else {
-        icons::paint_icon(ui.painter(), rect, icons::Icon::Folder, ICON_FOLDER);
-        response
+        notice.shrink_clip_rect(area.rect);
+        notice
+            .add(egui::Label::new(egui::RichText::new(reason).color(TEXT)).truncate())
+            .on_hover_text(reason);
     }
+    area
 }
 
 /// One collapsed status row. Explicit operation expansion may grow the details area.
@@ -682,10 +691,21 @@ mod tests {
             crate::app::editor_ui::configure(&ctx);
             let output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let start = ui.cursor().top();
-                let response = asset_availability(ui, notice);
-                assert_eq!(response.rect.size(), Vec2::splat(BUTTON_HEIGHT));
+                let response = asset_toolbar(ui, notice.is_some(), notice, |ui| {
+                    let _ = ui.button("Import…");
+                });
+                assert_eq!(response.rect.height(), BUTTON_HEIGHT);
                 assert_eq!(response.rect.top(), start);
             });
+            let text: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(text, [notice.unwrap_or("Import…")]);
             output.drop_without_applying_deltas();
         }
     }

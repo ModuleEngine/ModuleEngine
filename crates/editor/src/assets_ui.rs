@@ -284,41 +284,45 @@ impl BrowserState {
         {
             self.selected = None;
         }
-        ui.add_enabled_ui(!busy, |ui| {
-            if ui.available_height() < 238. {
-                ui.horizontal_wrapped(|ui| {
-                    crate::app::ui_kit::asset_availability(ui, self.availability_notice);
-                    let label = if self.show_trash { "Trash" } else { "Assets" };
-                    ui.menu_button(label, |ui| {
-                        self.toolbar_controls(ui, trash.len(), &mut actions, true)
+        let short = ui.available_height() < 238.;
+        crate::app::ui_kit::asset_toolbar(ui, busy, self.availability_notice, |ui| {
+            if !short {
+                self.toolbar_controls(ui, trash.len(), &mut actions, false);
+                return;
+            }
+            let label = if self.show_trash { "Trash" } else { "Assets" };
+            ui.menu_button(label, |ui| {
+                self.toolbar_controls(ui, trash.len(), &mut actions, true)
+            });
+            if !self.show_trash {
+                egui::ComboBox::from_id_salt("short-folder")
+                    .selected_text(folder_label(&self.folder))
+                    .width(130.)
+                    .show_ui(ui, |ui| {
+                        for folder in &folders {
+                            ui.selectable_value(
+                                &mut self.folder,
+                                folder.clone(),
+                                folder_label(folder),
+                            );
+                        }
                     });
-                    if !self.show_trash {
-                        egui::ComboBox::from_id_salt("short-folder")
-                            .selected_text(folder_label(&self.folder))
-                            .width(130.)
-                            .show_ui(ui, |ui| {
-                                for folder in &folders {
-                                    ui.selectable_value(
-                                        &mut self.folder,
-                                        folder.clone(),
-                                        folder_label(folder),
-                                    );
-                                }
-                            });
-                        let searching = !self.search.is_empty() || self.kind_filter.is_some();
-                        ui.menu_button(if searching { "Filtered" } else { "Search" }, |ui| {
-                            ui.set_width(330.);
-                            self.search_ui(ui);
-                            self.breadcrumb_ui(ui, self.selected_material(assets));
-                        });
-                        let toggle = if self.show_details {
-                            "Back to files"
-                        } else {
-                            "Details"
-                        };
-                        ui.toggle_value(&mut self.show_details, toggle);
-                    }
+                let searching = !self.search.is_empty() || self.kind_filter.is_some();
+                ui.menu_button(if searching { "Filtered" } else { "Search" }, |ui| {
+                    ui.set_width(330.);
+                    self.search_ui(ui);
+                    self.breadcrumb_ui(ui, self.selected_material(assets));
                 });
+                let toggle = if self.show_details {
+                    "Back to files"
+                } else {
+                    "Details"
+                };
+                ui.toggle_value(&mut self.show_details, toggle);
+            }
+        });
+        ui.add_enabled_ui(!busy, |ui| {
+            if short {
                 if self.show_trash {
                     self.trash_ui(ui, trash, &mut actions);
                 } else if self.show_details {
@@ -343,7 +347,6 @@ impl BrowserState {
                 }
                 return;
             }
-            ui.horizontal_wrapped(|ui| self.toolbar_controls(ui, trash.len(), &mut actions, false));
             ui.separator();
             if self.show_trash {
                 self.trash_ui(ui, trash, &mut actions);
@@ -511,9 +514,6 @@ impl BrowserState {
         actions: &mut Vec<BrowserAction>,
         menu: bool,
     ) {
-        if !menu {
-            crate::app::ui_kit::asset_availability(ui, self.availability_notice);
-        }
         if ui.selectable_label(!self.show_trash, "Assets").clicked() {
             if menu {
                 ui.close();
