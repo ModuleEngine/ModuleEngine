@@ -7117,6 +7117,7 @@ pub fn update(ctx: &mut ScriptContext) {
                     egui::Event::PointerMoved(egui::pos2(150., 100.)),
                     egui::Event::MouseWheel {
                         unit: egui::MouseWheelUnit::Point,
+                        phase: egui::TouchPhase::Move,
                         delta: egui::vec2(0., -10000.),
                         modifiers: Default::default(),
                     },

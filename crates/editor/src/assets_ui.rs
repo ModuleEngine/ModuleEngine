@@ -1857,6 +1857,7 @@ mod tests {
                         egui::Event::PointerMoved(egui::pos2(100., 80.)),
                         egui::Event::MouseWheel {
                             unit: egui::MouseWheelUnit::Point,
+                            phase: egui::TouchPhase::Move,
                             delta: egui::vec2(0., -10000.),
                             modifiers: Default::default(),
                         },
