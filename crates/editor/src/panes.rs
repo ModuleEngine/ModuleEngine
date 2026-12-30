@@ -3347,7 +3347,7 @@ mod tests {
                 PaneSnapshot {
                     graph_pan: [123., 456.],
                     graph_zoom: 0.61,
-                    source: "speed".into(),
+                    shader: "surface.hlsl".into(),
                     ..Default::default()
                 },
                 &document,
@@ -3365,6 +3365,8 @@ mod tests {
         let restored = first.project_panes.get_mut(&1).unwrap().snapshot(&document);
         assert_eq!(restored.graph_pan, [123., 456.]);
         assert_eq!(restored.graph_zoom, 0.61);
+        assert_eq!(restored.shader, "surface.hlsl");
+        assert!(restored.source.is_none());
         second.load_personal_layouts();
         assert_eq!(
             second.project_layout,
