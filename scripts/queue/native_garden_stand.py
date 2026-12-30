@@ -12,7 +12,8 @@ import time
 
 from first_slots import Player, owned_save, saved_win
 from mf72_player_ab import digest, git, read, require, verified_manifest, write
-from native_garden import inventory, REFERENCE
+from native_garden import inventory
+from garden_reference_control import REFERENCE, check_launch, reference_modes
 from garden_session import TITLE, WaitingWindow, grant, new_config
 from garden_checks import check_reactions, check_start, capture_history, visual_pairs
 
@@ -149,9 +150,8 @@ def pair(path):
     # cleanup deliberately protects nested Cargo directories inside packages.
     # Verify the retained export snapshot itself when it was not archived.
     sha = digest(r / "Player.exe")
-    require(sha != summary["control"] and sha == summary["reference"]["origins"]["R"]["sha256"]
-            and summary["control"] == summary["reference"]["origins"]["A"]["sha256"],
-            "Expected independent baseline and candidate builds")
+    modes = reference_modes(summary["reference"], sha, summary["control"])
+    require(modes == summary["reference_modes"], "Reference execution modes changed")
     if sha not in known:
         work = job.parents[1] / "work" / job.name
         build = work / "r" / ".work" / "player-build"
@@ -162,18 +162,10 @@ def pair(path):
         copies = list(build.glob("*/" + sha + "/Player.exe"))
         require(len(copies) == 1 and copies[0].resolve() == copies[0]
                 and digest(copies[0]) == sha, "No matching retained reference Player")
-    i = path / "instrumented/reference"
-    ticket = summary["instrumented"]
-    verified_manifest(i)
-    require(ticket["basis"] == "R*" and ticket["original_commit"] == REFERENCE
-            and inventory(i) == ticket["R"] and ticket["A"] == inventory(a)
-            and all(digest(i.parent / name) == value
-                    for name, value in ticket["instrumentation"].items())
-            and ticket["player"]["sha256"] == digest(i / "Player.exe")
-            and ticket["player"]["sha256"] not in (sha, summary["control"]),
-            "Stand-instrumented reference changed or was confused with a control")
+    # The native baseline ships the gate. Use one exact binary and a new process
+    # and profile for each side. The package is read-only throughout the series.
     return {"R": (r / "Player.exe", r), "A": (a / "Player.exe", a), "B": (b, a),
-            "I": (i / "Player.exe", i)}
+            "I": (r / "Player.exe", r)}
 
 
 def isolated(root):
@@ -338,16 +330,16 @@ def watch(child, evidence, sample_memory, folder, start, prior, config):
         evidence["exit"] = child.returncode
 
 
-def validate(folder, probe, diagnostic, profile):
+def validate(folder, probe, diagnostic, profile, label, reference_mode):
     report = read(folder / "report/native-frame-report.json")
     win = report["window_swapchain"]
     sound = report["service_diagnostics_final"]["audio.wav"]
     progress = report["simulation_progress"]
     launch = read(folder / "launch.json")
-    if launch["label"] == "R":
-        require("stand_control" not in report and report["unique_game_frames"] >= 2400,
-                "Expected the original frame-count control")
-    else:
+    require(launch["label"] == label, "Wrong trial record")
+    if label in ("R", "I"):
+        check_launch(reference_mode, launch, report)
+    if label != "R":
         check_start(report, launch, diagnostic)
     require(report["measured_requested"] == 2400 and report["unique_game_frames"] > 1
             and report["warmup_completed"] == report["warmup_requested"] == 30
@@ -424,6 +416,11 @@ def benchmark(label, binaries, root, scratch, quiet, *, probe=False, images=Fals
     idle()
     root.mkdir()
     exe, data = binaries[label]
+    reference_mode = None
+    if label in ("R", "I"):
+        require(not (probe or profile or images or memory), "Reference calibration accepts clean trials only")
+        ticket = read(data.parent / "summary.json")
+        reference_mode = reference_modes(ticket["reference"], digest(exe), ticket["control"])[label]
     state, output = root / "state", root / "report"
     shutil.copytree(quiet, state)
     env = isolated(scratch)
@@ -456,7 +453,7 @@ def benchmark(label, binaries, root, scratch, quiet, *, probe=False, images=Fals
         finally:
             write(root / "launch.json", run)
     require(child.returncode == 0, "Player failed; see " + str(root))
-    return validate(root, probe, images, profile)
+    return validate(root, probe, images, profile, label, reference_mode)
 
 
 def display_source():
@@ -575,8 +572,8 @@ def series(stage, bins, base, out, work, queue, job, head, source, summary, sess
         return record
 
     if stage == "gate":
-        # I is R* with the same bounded start/stop only. It is never R.
-        summary.update(reference="instrumented only", original_R_timing_accepted=False)
+        # I is the gated mode. R uses its ordinary frame-count limit.
+        summary.update(reference="gated I only", original_R_timing_accepted=False)
         for label in "ABI":
             case("warm-" + label, label)
         for label in "AB":
@@ -589,7 +586,7 @@ def series(stage, bins, base, out, work, queue, job, head, source, summary, sess
         require(all(t["exact"] for row in summary["visual"].values() for t in row.values()),
                 "Missing or differing diagnostic states. Inspect the recorded histories and frames.")
     else:
-        summary.update(reference="instrumented only", original_R_timing_accepted=False)
+        summary.update(reference="gated I only", original_R_timing_accepted=False)
         for label in "IAB":
             case("warm-" + label, label)
         for comparison, pair, options in (("aa", "AA", {}), ("ia", "IA", {}), ("ab", "AB", {}),
