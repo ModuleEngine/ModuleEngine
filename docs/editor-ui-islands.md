@@ -309,8 +309,9 @@ frames, panel internals and viewport clipping belong to the following steps.
 Docked and detached areas share the island background and 12 pt outer radius,
 a 30 pt header with 10 pt side padding, and 22 pt header actions. The active
 area is identified by its title tone rather than the old teal frame. Splits
-show a 5 pt gap while retaining the existing 8 pt divider hit band, stable IDs,
-ratios and layout persistence. Narrow 70/80 pt headers retain an arrow-only selector
+leave 5 pt of uninterrupted frame colour between islands, even on hover.
+The resize cursor marks the invisible 8 pt hit band. Stable IDs, ratios
+and layout persistence are unchanged. Narrow 70/80 pt headers retain an arrow-only selector
 with the same editor-type ID and a separate Area menu. Main and detached hosts
 share the frame colour and 5 pt inset. Ordinary pane bodies have 6 pt padding; Scene,
 Game, Viewport and graph canvases remain edge-to-edge below the header.

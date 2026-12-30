@@ -1379,28 +1379,6 @@ impl DockLayout {
                             DockLayout::area_menu(ui, target, options, response, actions);
                         });
                     }
-                    let line = if *axis == Axis::Horizontal {
-                        [
-                            Pos2::new(boundary, rect.top()),
-                            Pos2::new(boundary, rect.bottom()),
-                        ]
-                    } else {
-                        [
-                            Pos2::new(rect.left(), boundary),
-                            Pos2::new(rect.right(), boundary),
-                        ]
-                    };
-                    ui.painter().line_segment(
-                        line,
-                        egui::Stroke::new(
-                            if gesture.as_ref().is_some_and(|g| g.hovered()) {
-                                2.
-                            } else {
-                                1.
-                            },
-                            Color32::from_rgb(70, 100, 120),
-                        ),
-                    );
                 }
             }
         }
@@ -1970,7 +1948,7 @@ mod tests {
                     let mut step = 0;
                     let mut draw = |events: Vec<egui::Event>| {
                         let mut result = None;
-                        ctx.run_ui(
+                        let output = ctx.run_ui(
                             egui::RawInput {
                                 screen_rect: Some(Rect::from_min_size(
                                     Pos2::ZERO,
@@ -2021,10 +1999,20 @@ mod tests {
                                 response.divider_input.finish(ui);
                                 result = Some(response);
                             },
-                        )
-                        .drop_without_applying_deltas();
+                        );
+                        let result = result.unwrap();
+                        let band = result.dividers.values().next().unwrap();
+                        assert!(
+                            !output.shapes.iter().any(|s| {
+                                matches!(&s.shape, egui::Shape::LineSegment { points, .. }
+                                if band.contains(points[0]) && band.contains(points[1])
+                                    && points[0].distance(points[1]) > 100.)
+                            }),
+                            "the resize band must leave the frame uninterrupted"
+                        );
+                        output.drop_without_applying_deltas();
                         step += 1;
-                        result.unwrap()
+                        result
                     };
                     draw(vec![]);
                     let initial = draw(vec![]);
