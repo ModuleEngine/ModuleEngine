@@ -461,7 +461,7 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
     late_document.name = "Late stale actor document".into();
     command(&worker, WorkerCommand::SetPlaying(true), &mut timings)?;
     wait_counter(&marker, 0)?;
-    // The real script announces the selected call immediately before its 80 ms sleep.
+    // The native fixture announces the selected call immediately before its 80 ms sleep.
     // No Host, ScriptSlot or GPU lock is touched by the measured client path.
     let burst_started = Instant::now();
     let mut edges = vec![];
@@ -506,7 +506,7 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
         },
         &mut timings,
     )?;
-    // Freeze at the boundary of the busy call. The script samples the marker
+    // Freeze at the boundary of the busy call. The native fixture samples the marker
     // before returning, so a fast burst after a missed call cannot pass.
     command(&worker, WorkerCommand::SetPlaying(false), &mut timings)?;
     fs::write(folder.join("worker-burst-finished"), b"done").map_err(|e| e.to_string())?;
@@ -667,7 +667,7 @@ fn lifecycle(backend: &Path, compile: &Path, output: &Path) -> Result<Value, Str
         cancelled.cancelled_input_ack >= *queued.last().unwrap(),
         "Restart did not acknowledge cancelled old inputs",
     )?;
-    // Acknowledgement checks run the real script with no artificial wait.
+    // Acknowledgement checks run the native fixture with no artificial wait.
     slow_through(&folder, 0)?;
     let retry = input(&worker, pending, &mut timings)?.ok_or("Retried edge missing sequence")?;
     command(&worker, WorkerCommand::SetPlaying(true), &mut timings)?;
@@ -823,7 +823,7 @@ fn fault_latch(backend: &Path, compile: &Path, output: &Path) -> Result<Value, S
     let folder = case_folder(output, "fault-latch")?;
     let marker = folder.join("worker-started.txt");
     slow_through(&folder, u64::MAX)?;
-    let document = probe_document(240); // Host's actual native system deadline is 150 ms.
+    let document = probe_document(240); // Native failure is explicit; no per-script timeout exists.
     let mut worker = GameWorker::spawn(host(document, &folder, backend, compile)?, None);
     let mut timings = ClientTimings::default();
     configure(&worker, &mut timings)?;
@@ -837,12 +837,12 @@ fn fault_latch(backend: &Path, compile: &Path, output: &Path) -> Result<Value, S
     let failed = wait_snapshot(
         &mut worker,
         &mut timings,
-        "actual native system timeout",
+        "native fixture failure",
         |snapshot| snapshot.fault.is_some(),
     )?;
     snapshot_fault(&failed)?;
     ensure(worker.is_alive(), "native system failure killed the actor")?;
-    // The actual 240ms worker fault is already latched in this epoch. No further
+    // The native fixture fault is already latched in this epoch. No further
     // acknowledgement can arrive until an explicit restart; preserve its reason.
     let diagnostic_started = Instant::now();
     let progress_error = match wait_snapshot_policy(
@@ -878,7 +878,7 @@ fn fault_latch(backend: &Path, compile: &Path, output: &Path) -> Result<Value, S
     let attempts = counter(&marker);
     ensure(
         attempts == 1,
-        "Timeout fixture ran more than once before its failure was latched",
+        "Fault fixture ran more than once before its failure was latched",
     )?;
     command(&worker, WorkerCommand::SetPlaying(false), &mut timings)?;
     command(&worker, WorkerCommand::SetPlaying(true), &mut timings)?;
@@ -984,7 +984,7 @@ fn fault_latch(backend: &Path, compile: &Path, output: &Path) -> Result<Value, S
 }
 
 /// Run isolated native probe game data against the selected Full backend.
-/// The source project and its authored scripts/assets are never overwritten.
+/// The source project and its authored data/assets are never overwritten.
 pub fn run(source: &Path, output: &Path) -> Result<Value, String> {
     let source_hash = module_engine_project::hash_file(source)?;
     let document = crate::project::read(source)?;

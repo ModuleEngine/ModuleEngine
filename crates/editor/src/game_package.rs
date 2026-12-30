@@ -562,6 +562,7 @@ pub fn export(
     _native_root: &Path,
     destination: &Path,
 ) -> Result<PathBuf, String> {
+    module_engine_core::validate_native_only_document(document)?;
     let absolute = if destination.is_absolute() {
         destination.to_path_buf()
     } else {
@@ -1310,6 +1311,7 @@ mod tests {
         };
         let backend = backend_root();
         let document = crate::game_templates::demo_document();
+        let original = serde_json::to_vec(&document).unwrap();
         let game = document.game.as_ref().unwrap();
         let composition = crate::host::composition_at(&backend).unwrap();
         let requests: Vec<_> = composition
@@ -1359,22 +1361,23 @@ mod tests {
             .err()
             .expect("Audio must use the host's in-project asset validation");
         assert!(rejected.contains("Audio cue 'hit'"));
-        assert_eq!(fs::read(backend.join("game-project.json")).unwrap(), raw);
+        assert_eq!(serde_json::to_vec(&document).unwrap(), original);
     }
 
     #[test]
-    #[ignore = "explicitly migrates a copy of the checked-in v3 game and compiles its worker"]
     fn existing_game_project_save_load_save_keeps_exact_bytes() {
-        let source = backend_root().join("game-project.json");
-        let before = fs::read(&source).unwrap();
         let folder = fixture();
-        let path = folder.join("project.json");
-        crate::workspace_files::migrate_copy(
-            &source,
-            &path,
-            crate::engine_profiles::ProfileKind::Arpg,
+        let source = folder.join("native-source.json");
+        let document = module_engine_project::externalize_scenes(
+            &crate::game_templates::demo_document(),
+            false,
         )
         .unwrap();
+        let before = serde_json::to_vec(&document).unwrap();
+        fs::write(&source, &before).unwrap();
+        let path = folder.join("project.json");
+        let initial = module_engine_project::ProjectFileState::observe(&path, &document).unwrap();
+        crate::project::save_with_source_state(&path, &document, &initial).unwrap();
         let loaded = crate::project::read_with_source_state(&path).unwrap();
         let paths: Vec<_> = std::iter::once(path.clone())
             .chain(

@@ -60,6 +60,8 @@ pub struct PaneSnapshot {
     pub graph_pan: [f32; 2],
     pub graph_zoom: f32,
     pub graph_selected: Option<String>,
+    // Inert persisted navigation for retired personal panes. These fields do
+    // not create a source editor, compiler, execution route or runtime owner.
     pub code_pan: [f32; 2],
     pub code_zoom: f32,
     pub code_selected: Option<String>,
@@ -728,6 +730,7 @@ impl Editor {
         candidate: &GraphDocument,
         engine: bool,
     ) -> Result<(), String> {
+        module_engine_core::validate_native_only_document(candidate)?;
         if self.document.game.is_some() {
             crate::project::require_game(candidate)?;
         }

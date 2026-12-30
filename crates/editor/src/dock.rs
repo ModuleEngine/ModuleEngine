@@ -58,6 +58,9 @@ macro_rules! builtin_panels {
             fn from_saved_id(id: String) -> Option<Self> {
                 match id.as_str() {
                     $($id | $legacy => Some(Self::$variant),)+
+                    // Preserve the retired personal area as unavailable. It is
+                    // never offered by the panel registry or used to load code.
+                    "RustCustom" => Some(Self::Extension("builtin.rust-custom".into())),
                     _ if id.starts_with("builtin.")
                         || module_engine_game_ui::authoring::module_panel_name(&id).is_some() =>
                     {

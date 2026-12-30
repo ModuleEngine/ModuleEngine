@@ -150,7 +150,7 @@ pub(super) fn template_document_with_registry(
                 && let Some(existing) = &current.game
             {
                 // A Team installation explicitly freezes its execution contract.
-                // Reuse that contract with fresh project code, not old logic.
+                // Reuse that native execution contract with fresh authored scene data.
                 game.execution = existing.execution.clone();
             }
             game
@@ -2626,7 +2626,7 @@ mod tests {
     #[test]
     fn template_cannot_replace_engine_owned_data() {
         use module_engine_game_ui::authoring::{AuthoringRegistry, ProjectTemplateContribution};
-        let mut current = document();
+        let current = document();
         let (_sources, team) = distribution(&current, DistributionProfile::Team);
         let original = current.clone();
         let reference = module_engine_editor_composition::authoring()
@@ -2660,7 +2660,7 @@ mod tests {
         let root = fixture();
         let source = root.join("source");
         fs::create_dir_all(&source).unwrap();
-        let mut current = document();
+        let current = document();
         let (full_sources, full) = distribution(&current, DistributionProfile::Full);
         // Two Arenas reads its real template resources from the installed package.
         // Keep this content fixture local: other tests deliberately replace assets.

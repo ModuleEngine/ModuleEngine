@@ -77,10 +77,11 @@ pub fn new_at_with_controls(
     mut document: GraphDocument,
     root: &Path,
     backend_root: &Path,
-    native_root: Option<&Path>,
+    _native_root: Option<&Path>,
     kind: WorldKind,
     controls: PreparationControls<'_>,
 ) -> Result<GameHost, String> {
+    module_engine_core::validate_native_only_document(&document)?;
     let composition = crate::host::composition_at(backend_root)?;
     apply_legacy_world_selection(&mut document, &composition.modules, kind)?;
     // Play profiles belong to this authored project's personal data, never the
@@ -236,28 +237,22 @@ pub fn backend_root_for(asset_root: &Path, native_root: Option<&Path>) -> Result
         return asset_root.canonicalize().map_err(|e| e.to_string());
     };
     let native_root = native_root.canonicalize().map_err(|e| e.to_string())?;
-    // A Full source project can itself be named `.sdk`. Native editor sources
-    // distinguish it from the intentionally reduced Team Custom SDK.
     if native_root.join("crates/editor/src/main.rs").is_file() {
         return Ok(native_root);
     }
-    if native_root.file_name().is_some_and(|name| name == ".sdk")
-        && native_root.join("crates/engine-core/Cargo.toml").is_file()
-        && let Some(package) = native_root.parent()
+    if native_root
+        .join(crate::distribution::MANIFEST_NAME)
+        .is_file()
     {
-        let manifest: crate::distribution::PackageManifest = serde_json::from_slice(
-            &std::fs::read(package.join(crate::distribution::MANIFEST_NAME))
-                .map_err(|e| format!("Selected Team backend package unavailable: {e}"))?,
-        )
-        .map_err(|e| format!("Selected Team backend manifest: {e}"))?;
+        let manifest = crate::distribution::read_manifest(&native_root)?;
         if manifest.profile == crate::distribution::DistributionProfile::Team
             && manifest.engine_version == env!("CARGO_PKG_VERSION")
         {
-            return Ok(package.to_path_buf());
+            return Ok(native_root);
         }
     }
     Err(
-        "Selected compile root is neither a Full engine source project nor its checked Team SDK"
+        "Selected native backend is neither a Full source project nor its checked native Team package"
             .into(),
     )
 }

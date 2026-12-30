@@ -119,7 +119,7 @@ pub(crate) use requires_editor_vulkan;
 fn main() {
     let result = run();
     // The native window is already closed. Finish detached Game owners here
-    // so their persistent Custom children are destroyed before process exit.
+    // so native producers finish before process exit.
     let cleanup = game_worker::finish_after_ui();
     // All producers are stopped before joining GUI-owned GPU retirements.
     let gpu_cleanup = module_engine_player::gpu_presentation::finish_gpu_retirements()
@@ -271,7 +271,9 @@ fn run() -> Result<(), String> {
     if matches!(
         args.first().map(String::as_str),
         Some("--self-check" | "--integration-check")
-    ) && project::source_root().ends_with(".sdk")
+    ) && (requested_profile == Some(distribution::DistributionProfile::Team)
+        || distribution::read_manifest(&project::source_root())
+            .is_ok_and(|manifest| manifest.profile == distribution::DistributionProfile::Team))
     {
         return Err("Built-in source fixtures require a Full source checkout. Use --check <project.json> to verify a Team project.".into());
     }

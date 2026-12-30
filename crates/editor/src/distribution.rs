@@ -631,6 +631,7 @@ pub fn write_full_manifest(
     root: &Path,
     document: &GraphDocument,
 ) -> Result<PackageManifest, String> {
+    module_engine_core::validate_native_only_document(document)?;
     let mut files = BTreeMap::new();
     for name in ["Cargo.toml", "Cargo.lock", "engine-sdk.json"] {
         files.insert(name.into(), hash_file(&root.join(name))?);
@@ -709,6 +710,7 @@ pub fn write_team_manifest(
     root: &Path,
     document: &GraphDocument,
 ) -> Result<PackageManifest, String> {
+    module_engine_core::validate_native_only_document(document)?;
     if !document.engine.initialized {
         return Err("Team package requires initialized Engine policy".into());
     }
@@ -915,7 +917,7 @@ pub(crate) fn copy_native_fixture(root: &Path) {
         .unwrap()
         .parent()
         .unwrap();
-    // The isolated Editor also compiles Rust workers against the copied Core.
+    // The isolated Editor validates the native composition against copied sources.
     for relative in NATIVE_FILES
         .iter()
         .chain(module_engine_player::ANIMATION_EXTENSION_SOURCE_FILES)
@@ -1093,8 +1095,8 @@ mod delivery_tests {
         for required in [
             "assets/gpu/passes/fxaa.json",
             "crates/engine-content/src/animation.rs",
-            "crates/runtime-script/src/worker_stdio.rs",
-            "crates/editor/src/team_custom_consent.rs",
+            "crates/jobs/src/jobs.rs",
+            "crates/editor/src/native_build.rs",
             "crates/editor/tests/verification_cli.rs",
             "crates/project-g1/examples/first_seed_fixture.rs",
         ] {

@@ -307,7 +307,7 @@ impl OwnedChild {
         Self::new(
             command
                 .spawn()
-                .map_err(|error| String::Setup(error.to_string()))?,
+                .map_err(|error| build_error(error.to_string()))?,
         )
     }
 
@@ -316,7 +316,7 @@ impl OwnedChild {
         let job = WindowsJob::new(&child).map_err(|error| {
             let _ = child.kill();
             let _ = child.wait();
-            String::Setup(format!("Cannot own child process tree: {error}"))
+            build_error(format!("Cannot own child process tree: {error}"))
         })?;
         #[cfg(target_os = "linux")]
         {
@@ -325,7 +325,7 @@ impl OwnedChild {
             if unsafe { libc::getpgid(child.id() as libc::pid_t) } != child.id() as libc::pid_t {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(String::Setup(
+                return Err(build_error(
                     "Child was not started in its own Linux process group".into(),
                 ));
             }

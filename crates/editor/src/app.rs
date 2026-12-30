@@ -4016,10 +4016,7 @@ mod tests {
     #[test]
     fn aa_checkbox_reports_background_work_and_preserves_the_running_copy() {
         crate::requires_editor_vulkan!();
-        use std::{
-            sync::Arc,
-            time::{Duration, Instant},
-        };
+        use std::time::{Duration, Instant};
         let root = crate::project::source_root();
         let mut editor = Editor::new(native_test_document(), root.join("unused-aa-status.json"));
         editor.playing = false;
@@ -4265,7 +4262,7 @@ mod tests {
     #[test]
     fn graph_node_drag_preserves_game_and_scene_hosts() {
         crate::requires_editor_vulkan!();
-        use std::{sync::Arc, time::Instant};
+        use std::time::Instant;
         let count = std::env::var("MODULE_ENGINE_GRAPH_DRAG_FRAMES")
             .ok()
             .and_then(|value| value.parse::<usize>().ok())

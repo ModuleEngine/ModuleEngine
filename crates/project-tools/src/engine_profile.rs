@@ -153,13 +153,13 @@ impl EngineProfile {
     pub fn validate(&self) -> Result<(), String> {
         module_engine_core::validate_native_only_graph(&self.blueprint.root)?;
         module_engine_core::validate_native_only_execution(&self.blueprint.default_execution)?;
-        if let Some(bindings) = &self.bindings {
-            if bindings.world_store != WORLD_STORE_CONTRACT {
-                return Err(format!(
-                    "World input requires {WORLD_STORE_CONTRACT}, saved binding is '{}'",
-                    bindings.world_store
-                ));
-            }
+        if let Some(bindings) = &self.bindings
+            && bindings.world_store != WORLD_STORE_CONTRACT
+        {
+            return Err(format!(
+                "World input requires {WORLD_STORE_CONTRACT}, saved binding is '{}'",
+                bindings.world_store
+            ));
         }
         self.validate_blueprint_identity()?;
         self.validate_post_effect_package_reader(&self.blueprint.root)?;

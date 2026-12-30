@@ -149,6 +149,29 @@ pub fn save_with_source_state(
 /// An exported source workspace in the current directory takes precedence over
 /// the build-time workspace, allowing a copied executable to locate its sources.
 pub fn source_root() -> PathBuf {
+    // An installed native package remains the anchor even when it lacks Full
+    // sources. A Team installation must never borrow the build-time checkout.
+    if let Some(explicit) = std::env::var_os("MODULE_ENGINE_PACKAGE_ROOT") {
+        return explicit.into();
+    }
+    let mut anchors = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            anchors.push(parent.to_path_buf());
+            if let Some(parent) = parent.parent() {
+                anchors.push(parent.to_path_buf());
+            }
+        }
+    }
+    if let Ok(current) = std::env::current_dir() {
+        anchors.push(current);
+    }
+    if let Some(package) = anchors.into_iter().find(|root| {
+        root.join(crate::distribution::MANIFEST_NAME).is_file() || root.join(".sdk").is_dir()
+    }) {
+        return package;
+    }
+
     if let Ok(current) = std::env::current_dir()
         && fs::read_to_string(current.join("Cargo.toml"))
             .is_ok_and(|text| matching_workspace_version(&text, env!("CARGO_PKG_VERSION")))
@@ -220,6 +243,7 @@ pub fn export_with_package_root(
     asset_root: &Path,
     package_root: &Path,
 ) -> Result<PathBuf, String> {
+    module_engine_core::validate_native_only_document(document)?;
     let composition = crate::host::composition_at(package_root)?;
     let registry = composition.modules.clone();
     let mut packaged = document.clone();
