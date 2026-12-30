@@ -166,24 +166,40 @@ Paths are in `crates/editor/src/`. Line numbers are those of main `6fee91c`.
 | Engine overview | `engine_overview.rs:440 engine_overview_panel`, `:764 overview_detail` | Same strips and rows; replace the text blocks by Summary / Passes / Choices sections as in the screen. |
 | Render graph | `canvas.rs`, `graph_apply.rs`, `app.rs:3187` | Canvas edge to edge, grid, node text at body size, selected-node island. |
 | Dialogs | `editor_workflow.rs:2149, 2180, 2199` (`Modal::new`), `scene_sources.rs:593`, `workspaces.rs:560`, `assets_ui.rs:1057`; File > New Project menu in `editor_workflow.rs` `draw_workflow_toolbar` | One shared dialog frame (fill `frame`, radius 12, border, title strip 38, button row). New Project becomes a dialog opened from the menu. |
-| Icons | new module next to `editor_ui.rs` | Painter functions for the icon set; replace text glyphs in toolbars. |
+| Shared elements and icons | new module `ui_kit/` next to `editor_ui.rs` | Section strip, labelled row, list row, badge, dialog frame and the painter functions for the icon set; replace text glyphs in toolbars. |
+
+<a id="code-structure"></a>
+
+## Code structure rules
+
+The new design is applied to code that is hard to change panel by panel today. Measured on main `f60ad27` (rough counts, re-check before relying on them): `crates/editor/src` has about 87 thousand lines in total; about 13 thousand of them are benchmarks, verification and capture code, and about 500 `#[test]` functions sit inline. `Editor` (`app.rs:104`) and `GameWorkbench` (`game_ui.rs:336`) have about 90 fields each, and `impl Editor` is spread over about 20 files, so a change to one panel easily touches others.
+
+Rules for every panel that is reworked for this design:
+
+1. **One panel, one file** (or one small folder) with its own state struct. The state is owned by the panel, not added as new fields on `Editor`.
+2. **Data in, commands out.** The panel receives read-only data (a view of the project, selection, settings) and returns a list of commands such as "rename object" or "select folder". It never changes the project itself; `Editor` applies the commands through the existing command, history and persistence paths. Command ids, undo behaviour and enabled-state rules do not change.
+3. **Shared elements only.** A panel is built from the shared set in `ui_kit/` (section strip, labelled row, list row, badge, dialog frame, icons) and from nothing else for colour, size or shape. A look change is then made in one place. No panel hard-codes a colour or a point size.
+4. **Extract while redesigning.** Each panel is moved out in the same pull request that gives it the new look, not as a separate big rewrite. A pull request that extracts a panel must not change its behaviour beyond the design.
+5. **Benchmarks and verification leave the editor.** The roughly 13 thousand lines of benchmark, verification and capture code move to their own crate, as a separate step, because `main.rs` and `app.rs` carry many `#[cfg(feature)]` switches and `scripts/verification.json`, the verification registry and the CI routes refer to the current binaries and features. That step keeps every existing verification profile and binary name working or updates them in the same pull request.
+6. **Modules bringing their own panels** is the last step and a separate design decision. It is not part of this document's look and is not started before the steps above are done.
 
 <a id="steps"></a>
 
 ## Implementation order
 
-Small pull requests, each keeps the editor working and ends with refreshed screenshots.
+Small pull requests, each keeps the editor working and ends with refreshed screenshots. One consistent order:
 
-1. **Tokens and visuals.** Colours, widget visuals, radius, constants for metrics. No layout change yet. Screenshot: Project, Engine.
+1. **Tokens, visuals and shared elements.** Colours, widget visuals, radius, metric constants, and the `ui_kit/` module: section strip, labelled row, list row, badge, dialog frame and the icon set (including the toolbar and tree glyphs). No layout change yet. Screenshots: Project, Engine.
 2. **Shell.** Merged top row, status bar 20, frame colour and padding.
 3. **Islands.** Island frames, gaps, panel header, viewport clipping.
-4. **Icons.** The icon set and the toolbar and tree glyphs.
-5. **Panels.** Section strips and flat lists: Inspector, Hierarchy, Assets columns, then Engine.
-6. **Render graph and node inspector.**
-7. **Dialogs.** Shared frame, New Project dialog, Unsaved dialog with the named action.
-8. **Responsive and remaining defects** from [the defect list](#defects).
+4. **Panels, one pull request per panel**, each extracted per the [code structure rules](#code-structure): Hierarchy, Inspector, Assets columns, Engine overview.
+5. **Render graph and node inspector**, extracted the same way.
+6. **Dialogs.** Shared frame, New Project dialog, Unsaved dialog with the named action; each dialog in its own file.
+7. **Responsive and remaining defects** from [the defect list](#defects).
+8. **Benchmarks and verification into their own crate** (see rule 5). It does not depend on the look and may run at any point after step 1, but only as its own pull request.
+9. **Modules bring their own panels.** Last, after a separate design.
 
-Do not change behaviour, command routing, persistence or data in these pull requests.
+Do not change behaviour, command routing, persistence or data in these pull requests, except where step 8 moves code.
 
 <a id="acceptance"></a>
 
@@ -206,19 +222,19 @@ From the audit of main `f60ad27` (screens in [ui-islands/before/](ui-islands/bef
 | # | Defect | Spec relation | Fix |
 | --- | --- | --- | --- |
 | 1 | Zero panel padding, text touches island edges | Required by the old `native_density` | Design: 6 pt padding |
-| 2 | Engine tab is a wall of text with internal jargon | Silent | Design: Engine screen; shorten texts in step 5 |
-| 3 | Inspector: unlabeled Root drop-down, colour swatch, "No template"; drafts block at the top; bottom cut without scroll bar | Silent | Step 5: labelled rows, drafts line at the bottom, scroll bar |
+| 2 | Engine tab is a wall of text with internal jargon | Silent | Design: Engine screen; shorten texts in step 4 |
+| 3 | Inspector: unlabeled Root drop-down, colour swatch, "No template"; drafts block at the top; bottom cut without scroll bar | Silent | Step 4: labelled rows, drafts line at the bottom, scroll bar |
 | 4 | Status bar text glued ("…appliedt=0.00") | Silent | Step 2 |
-| 5 | Folder tile name truncated ("mod…") | Silent | Step 5: two-line names |
-| 6 | "Active window: … (area N)" in the status bar and in the unsaved dialog | Silent | Step 2 and 7: remove |
-| 7 | Window minimum 320×240 is too small for the layout; at 150% or 800×500 panels silently vanish or are cropped | Responsive route allowed; no minimum required | Step 8: raise the minimum or collapse into tabs with scrolling |
-| 8 | On Play the Assets panel jumps down about 24 pt (extra line) | Silent | Step 8: reserve the line or show it in the status bar |
-| 9 | File > New Project mixes configuration and scene choice in one flat menu with a raw id as title | Silent | Step 7: New Project dialog |
-| 10 | Render graph node text about 8 px; canvas clipped, node "ao" cut | Contradicts "no essential 10-point microcopy" | Step 6 |
-| 11 | Unsaved dialog does not name the action; "Use saved version" unclear for a new project | D01 requires the three labels | Step 7: name the action; keep labels |
-| 12 | Custom/HLSL: empty drop-down without placeholder, "Used by" wraps, dead-end empty state | Silent | Step 8 |
-| 13 | Windows menu gains a "Legacy" group after opening the Engine tab; Composition items use internal names | Silent | Step 8 |
-| 14 | Opening the dialog on the Engine/Module Blueprint tab inserts a line and shifts the layout | Silent | Step 8 |
+| 5 | Folder tile name truncated ("mod…") | Silent | Step 4: two-line names |
+| 6 | "Active window: … (area N)" in the status bar and in the unsaved dialog | Silent | Steps 2 and 6: remove |
+| 7 | Window minimum 320×240 is too small for the layout; at 150% or 800×500 panels silently vanish or are cropped | Responsive route allowed; no minimum required | Step 7: raise the minimum or collapse into tabs with scrolling |
+| 8 | On Play the Assets panel jumps down about 24 pt (extra line) | Silent | Step 7: reserve the line or show it in the status bar |
+| 9 | File > New Project mixes configuration and scene choice in one flat menu with a raw id as title | Silent | Step 6: New Project dialog |
+| 10 | Render graph node text about 8 px; canvas clipped, node "ao" cut | Contradicts "no essential 10-point microcopy" | Step 5 |
+| 11 | Unsaved dialog does not name the action; "Use saved version" unclear for a new project | D01 requires the three labels | Step 6: name the action; keep labels |
+| 12 | Custom/HLSL: empty drop-down without placeholder, "Used by" wraps, dead-end empty state | Silent | Step 7 |
+| 13 | Windows menu gains a "Legacy" group after opening the Engine tab; Composition items use internal names | Silent | Step 7 |
+| 14 | Opening the dialog on the Engine/Module Blueprint tab inserts a line and shifts the layout | Silent | Step 7 |
 
 Not audited: Windows DPI and fonts, native file pickers, a real export run, the Game view.
 
