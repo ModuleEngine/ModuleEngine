@@ -1637,10 +1637,13 @@ mod tests {
                 serde_json::from_slice(&fs::read(exported.join("project.json")).unwrap()).unwrap();
             let game = sealed.game.as_ref().unwrap();
             assert!(game.scene_assets.is_empty());
-            assert_eq!(
-                game.scenes["empty"].objects[1].components[UNKNOWN],
-                json!({"opaque":true})
-            );
+            // The authored scene keeps the unavailable component. The sealed
+            // runtime only carries active components, including their opaque fields.
+            assert_eq!(fs::read(&source).unwrap(), project_bytes);
+            assert_eq!(fs::read(first.join(scene_path)).unwrap(), scene_bytes);
+            let target = &game.scenes["empty"].objects[1];
+            assert_eq!(target.object.id, TARGET);
+            assert!(!target.components.contains_key(UNKNOWN));
             let objects = game.resolve_scene(&game.entry_scene).unwrap();
             assert_eq!(objects[0].object.id, CHILD);
             assert_eq!(objects[0].object.parent, Some(TARGET));

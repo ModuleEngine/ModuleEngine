@@ -382,7 +382,7 @@ cargo test --offline --locked -p module-engine-editor --features verification --
   resolve to the replacement. Existing checks cover ID validation and
   transactional publication.
 - The roundtrip check migrates the native Two Arenas `game-project.json` from format 3 into a disposable format 4 project. It compares the project and external scene bytes after saving again and verifies that the original input is unchanged.
-- The stable-ID checks resolve a prefab instance with ID `9007199254740993`, its parent and named references. The export check reads the hydrated project in the sealed package, including opaque fields, and compares the standalone Player's serialized state after three ticks with the native host. This covers signed zero as well as integer identity.
+- The stable-ID checks resolve a prefab instance with ID `9007199254740993`, its parent and named references. The export check verifies that the authored project and scene stay byte-identical, including an unavailable component. The sealed project contains the hydrated scene and preserves opaque fields on the active component. It excludes the unavailable component. The check also compares the standalone Player's serialized state after three ticks with the native host. This covers signed zero as well as integer identity.
 
 The native fixture uses the software renderer. The [R1.1 prototype
 measurements](ecs-storage-decision.md#r11) describe their historical snapshot.
