@@ -1800,7 +1800,19 @@ mod tests {
                                 if text.galley.text() == expected && !text.galley.elided
                                 && shape.clip_rect.expand(0.5).contains_rect(Rect::from_min_size(text.pos,text.galley.size())))
                         });
-                        assert!(readable, "Hidden asset lock reason at {width}: {expected}");
+                        if !readable {
+                            let measured =
+                                output.shapes.iter().find_map(|shape| match &shape.shape {
+                                    egui::Shape::Text(text) if text.galley.text() == expected => {
+                                        Some((
+                                            Rect::from_min_size(text.pos, text.galley.size()),
+                                            shape.clip_rect,
+                                        ))
+                                    }
+                                    _ => None,
+                                });
+                            panic!("Hidden asset lock reason at {width}: {expected} {measured:?}");
+                        }
                     }
                     output.drop_without_applying_deltas();
                 }

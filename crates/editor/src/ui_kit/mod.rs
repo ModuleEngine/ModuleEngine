@@ -243,8 +243,9 @@ pub fn chrome_separator(ui: &mut egui::Ui) {
     ui.painter().rect_filled(rect, 0, CONTROL_BORDER);
 }
 
-/// Locked commands yield their own space to the reason. Measure the real
-/// row (including wrapping) so changing Play state cannot move the list.
+/// A locked toolbar yields its rows to the explanation. At narrow widths
+/// the message can take more lines than the controls, so reserve both
+/// before laying out the file list. Never add a separate empty notice row.
 pub fn asset_toolbar(
     ui: &mut egui::Ui,
     busy: bool,
@@ -252,21 +253,30 @@ pub fn asset_toolbar(
     commands: impl FnOnce(&mut egui::Ui),
 ) -> Response {
     let width = ui.available_width();
+    let message = reason.filter(|_| busy).map(|text| {
+        ui.painter().layout(
+            text.to_owned(),
+            egui::TextStyle::Body.resolve(ui.style()),
+            TEXT,
+            (width - 2.).max(1.),
+        )
+    });
     let area = ui
         .horizontal_wrapped(|ui| {
             ui.set_min_width(ui.available_width());
             if busy {
                 ui.disable();
-                if reason.is_some() {
-                    ui.set_invisible();
-                }
+            }
+            if let Some(text) = &message {
+                ui.set_invisible();
+                ui.set_min_height(text.size().y + 2.);
             }
             commands(ui);
         })
         .response;
-    if busy && let Some(reason) = reason {
-        // A wide disabled control can overflow a very narrow panel.
-        // Wrap the explanation at the real pane edge within the same rows.
+    if let Some(text) = message {
+        // The disabled controls may be wider than the pane. Reuse the
+        // exact measured lines inside the original panel width.
         let rect = area.rect.with_max_x(area.rect.left() + width);
         let mut notice = ui.new_child(
             egui::UiBuilder::new()
@@ -274,7 +284,7 @@ pub fn asset_toolbar(
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         notice.shrink_clip_rect(rect);
-        notice.add(egui::Label::new(egui::RichText::new(reason).color(TEXT)).wrap());
+        notice.add(egui::Label::new(text));
     }
     area
 }
