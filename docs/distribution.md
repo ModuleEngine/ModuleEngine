@@ -28,9 +28,14 @@ priority and rejects `--profile full`. A stray legacy `.sdk` without a package
 marker is rejected rather than borrowing the original installation's sources.
 
 Team copies the ready editor and the selected verified native Player variants.
-Release Editor uses one codegen unit; MSVC links with `/Brepro` and `/DEBUG:NONE`.
-The `export-reproducibility` profile compares two independent Release Editor
-builds after publication in Team packages.
+Release Editor uses one codegen unit. On MSVC it links with `/Brepro` and
+`/DEBUG:NONE`. The standard Release Player uses the same linker flags to
+avoid a fresh link timestamp and debug identifier in each export. Player
+builds that request debug information through the Cargo profile keep it.
+The Windows `export-reproducibility` profile builds twice in separate target
+directories. It compares the exported Player files, including `Player.exe`
+and `player.json`, and the Editor executable in each Team package. It also
+checks that each sealed Player persists a different menu selection.
 
 ## Frozen blueprint
 
