@@ -1951,6 +1951,45 @@ mod tests {
     }
 
     #[test]
+    fn runtime_delivery_strips_inactive_blueprint_hlsl_only_in_the_player_copy() {
+        let root = backend_root();
+        let original = crate::runtime_delivery::tests::software_with_inactive_vulkan();
+        let before = serde_json::to_vec(&original).unwrap();
+        let composition = crate::host::composition_at(&root).unwrap();
+        let prepared = crate::runtime_delivery::prepare(&original, &root).unwrap();
+        let team = serde_json::to_vec(&prepared).unwrap();
+        let profile = module_engine_project::EngineProfile::from_document(&prepared).unwrap();
+        assert!(
+            profile
+                .blueprint
+                .shader_sources
+                .contains_key("inactive-shader")
+        );
+        let projected =
+            module_engine_project::EngineProfile::player_projection(&prepared, &composition)
+                .unwrap();
+        assert!(projected.shader_sources.is_empty());
+        let sealed = module_engine_project::EngineProfile::from_document(&projected).unwrap();
+        assert!(sealed.blueprint.shader_sources.is_empty());
+        assert_ne!(sealed.identity.fingerprint, profile.identity.fingerprint);
+        let authored = prepared.engine_lock.as_ref().unwrap();
+        let active = projected.engine_lock.as_ref().unwrap();
+        assert_eq!(active.component_schemas, authored.component_schemas);
+        assert_eq!(active.system_state_schemas, authored.system_state_schemas);
+        assert_eq!(active.sdk, authored.sdk);
+        assert_eq!(projected.module_versions, prepared.module_versions);
+        assert_eq!(projected.root, prepared.root);
+        crate::engine_profiles::validate(&projected, &root).unwrap();
+        assert_eq!(serde_json::to_vec(&original).unwrap(), before);
+        assert_eq!(serde_json::to_vec(&prepared).unwrap(), team);
+        let mut stale = prepared;
+        stale.engine_lock.as_mut().unwrap().lock_fingerprint.clear();
+        assert!(
+            module_engine_project::EngineProfile::player_projection(&stale, &composition).is_err()
+        );
+    }
+
+    #[test]
     fn runtime_delivery_keeps_team_asset_library_and_player_prunes_unused_assets() {
         let backend = backend_root();
         let guard = module_engine_jobs::TestArtifactGuard::new(

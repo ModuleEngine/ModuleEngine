@@ -56,6 +56,8 @@ impl<'a> Request<'a> {
                             .to_owned()
                     }),
                     variant,
+                    vertex_program: (variant == PassShader::Vertex)
+                        .then(|| pass.vertex_shader().program.into()),
                     entry: entry.into(),
                     profile: profile.into(),
                     geometry: pass.geometry(),
@@ -83,6 +85,7 @@ enum Id {
         module: String,
         source_id: Option<String>,
         variant: PassShader,
+        vertex_program: Option<String>,
         entry: String,
         profile: String,
         geometry: bool,
@@ -298,4 +301,81 @@ pub(crate) fn validate_delivery(
     super::visit_export_shaders(&plan, root, |request, _| {
         catalog.lookup(request).map(|_| ())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graph::{RenderPath, build_metadata_plan, builtin_manifest, default_graph};
+    use crate::shader_library::{LIGHT_GRID, RESIDENT_VERTEX};
+    use std::fs;
+
+    #[test]
+    fn custom_vertex_and_stock_vertex_with_the_same_entry_are_distinct() {
+        let mut graph = default_graph(RenderPath::Forward);
+        let forward = graph
+            .nodes
+            .iter_mut()
+            .find(|node| node.module == "gpu.forward")
+            .unwrap();
+        let mut raster = builtin_manifest("gpu.forward").unwrap();
+        raster.vertex_entry = None;
+        forward.module = "gpu.custom".into();
+        forward.params = serde_json::json!({"source_id": "scene", "manifest": raster});
+        let mut plan = build_metadata_plan(&graph).unwrap();
+        let pass = plan
+            .passes
+            .iter_mut()
+            .find(|pass| pass.is_custom())
+            .unwrap();
+        let stock = Request::Pass(PassShader::Vertex, pass).id();
+        let entry = pass.vertex_shader().entry.to_owned();
+        pass.manifest.vertex_entry = Some(entry);
+        let custom = Request::Pass(PassShader::Vertex, pass).id();
+        assert_ne!(stock, custom);
+        pass.source = "The identity must never depend on author text".into();
+        assert_eq!(custom, Request::Pass(PassShader::Vertex, pass).id());
+        pass.params["source_id"] = serde_json::json!("other");
+        assert_ne!(custom, Request::Pass(PassShader::Vertex, pass).id());
+    }
+
+    #[test]
+    fn missing_invalid_duplicate_or_ambiguous_bindings_do_not_fall_back_to_sources() {
+        let root = super::super::dependency_tests::eol_fixture("catalog");
+        let output = root.join(MANIFEST);
+        let request = Request::Fixed(LIGHT_GRID);
+        let key = format!("v1-{}", "a".repeat(64));
+        let mut catalog = Catalog::default();
+        catalog.bind(request, key.clone(), b"first").unwrap();
+        assert!(catalog.bind(request, key.clone(), b"second").is_err());
+        assert!(catalog.lookup(Request::Fixed(RESIDENT_VERTEX)).is_err());
+        catalog.write(&root).unwrap();
+        let doc: serde_json::Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+        assert!(Catalog::read(&root).is_ok());
+        for incorrect in [
+            serde_json::json!({"schema":2,"bindings":doc["bindings"]}),
+            serde_json::json!({"schema":1,"bindings":[]}),
+            serde_json::json!({"schema":1,"bindings":[doc["bindings"][0], doc["bindings"][0]]}),
+            serde_json::json!({"schema":1,"bindings":doc["bindings"],"other":"unexpected"}),
+        ] {
+            fs::write(&output, serde_json::to_vec(&incorrect).unwrap()).unwrap();
+            assert!(Shaders::new(&root).is_err());
+        }
+        for name in [
+            "../first",
+            "v1-../first",
+            "v1-00",
+            "v1-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        ] {
+            let mut bad = doc.clone();
+            bad["bindings"][0]["artifact"] = name.into();
+            fs::write(&output, serde_json::to_vec(&bad).unwrap()).unwrap();
+            assert!(Shaders::new(&root).is_err());
+        }
+        fs::create_dir(root.join(".spirv")).unwrap();
+        fs::remove_file(&output).unwrap();
+        assert!(Shaders::new(&root).is_err());
+        assert!(!root.join(".work").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

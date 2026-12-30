@@ -138,8 +138,9 @@ def run_sealed(exe, package, evidence, scratch, env, *, legacy_rejection=False):
     (evidence / "stdout.txt").write_bytes(result.stdout)
     (evidence / "stderr.txt").write_bytes(result.stderr)
     if legacy_rejection:
-        require(result.returncode != 0 and b"Precompiled Player shader" in result.stderr and
-                b"v1-" in result.stderr and b"re-export" in result.stderr, result.stderr.decode(errors="replace"))
+        require(result.returncode != 0 and b"re-export" in result.stderr and
+                any(marker in result.stderr for marker in (b"spirv.json", b"shader_sources", b"HLSL source files")),
+                result.stderr.decode(errors="replace"))
         require(not (evidence / "player-frame.png").exists(), "A rejected package rendered a frame")
         return {"exit_code": result.returncode, "diagnostic": result.stderr.decode(errors="replace").strip()}
     require(result.returncode == 0, result.stderr.decode(errors="replace"))
@@ -163,9 +164,12 @@ def main():
     package, editor_sha256, dxc_files, unmodified_game_frame = seal_once(editor, player_a, head, out)
     current_pattern = r"\.spirv/v1-[0-9a-f]{64}\.spv"
     sealed_before = package_hashes(package, current_pattern)
-    for relative, contents in HEADERS.items():
-        require(relative in sealed_before and (package / relative).read_bytes() == contents,
-                f"Missing or changed transitive include: {relative}")
+    require("spirv.json" in sealed_before and not (HEADERS.keys() & sealed_before.keys())
+            and not any(path.lower().endswith((".hlsl", ".hlsli")) for path in sealed_before),
+            "Sealed Player must contain compiled bindings and no HLSL includes")
+    document = read(package / "project.json")
+    require(not document["shader_sources"] and not document["engine_profile"]["blueprint"]["shader_sources"],
+            "Authored shader text escaped to the sealed project")
     old = out / "legacy-package"
     shutil.copytree(old_data, old)
     old_pattern = r"\.spirv/[0-9a-f]{16}\.spv"

@@ -151,7 +151,7 @@ fn read_checked_files(root: &Path) -> Result<CheckedFiles, String> {
         }
         if shader_source_path(relative) {
             return Err(format!(
-                "Player cannot contain HLSL source files: {relative}"
+                "Player cannot contain HLSL source files: {relative}; re-export the game"
             ));
         }
         if reserved_rust_path(relative) {
@@ -1636,6 +1636,26 @@ mod tests {
         assert_eq!(fs::read(fixture.root.join("project.json")).unwrap(), before);
         validate_package(&fixture.root).unwrap();
         assert!(!fixture.root.join(".work").exists());
+    }
+
+    #[test]
+    fn sealed_player_rejects_source_paths_and_nested_shader_payloads() {
+        for name in ["passes/A.HlSl", "assets/gpu/lighting.HLSLI"] {
+            assert!(shader_source_path(name));
+        }
+        assert!(!shader_source_path("assets/image.hlsl.png"));
+        for value in [
+            json!({"shader_sources":{"a":"text"}}),
+            json!({"engine_profile":{"blueprint":{"shader_sources":{"a":"text"}}}}),
+            json!({"extension":[{"archived":{"shader_sources":{"unknown":"text"}}}]}),
+        ] {
+            assert!(
+                validate_shader_free_project(&value)
+                    .unwrap_err()
+                    .contains("shader_sources")
+            );
+        }
+        assert!(validate_shader_free_project(&json!({"label":"HLSL","shader_sources":{}})).is_ok());
     }
 
     #[cfg(feature = "vulkan")]

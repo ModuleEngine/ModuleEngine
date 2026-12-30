@@ -54,8 +54,12 @@ def garden():
                                        for i, (name, data) in enumerate(assets.items())}}
     files.update(assets)
     files.update({"Player.exe": b"test game", "project.json": encode(doc),
-                  ".spirv/v1-" + "a" * 64 + ".spv": b"\x03\x02\x23\x07",
+                  ".spirv/v1-" + "a" * 64 + ".spv": b"\x03\x02\x23\x07" + bytes(16),
                   ".textures/" + "a" * 64 + ".bc": b"MEBC0001"})
+    key = "v1-" + "a" * 64
+    files["spirv.json"] = encode({"schema": 1, "bindings": [
+        {"id": {"kind": "fixed", "program": "test"}, "artifact": key,
+         "sha256": gate.digest(files[".spirv/" + key + ".spv"])}]})
     seal(files, "", ["audio", "g1", "persistence", "ui", "vulkan"])
     return files
 
@@ -134,6 +138,21 @@ class DeliveryTests(unittest.TestCase):
         seal(files, "", ["audio", "g1", "persistence", "ui", "vulkan"])
         with self.assertRaisesRegex(ValueError, "First Seed asset"):
             gate.check(self.zip(files), "first-seed")
+
+    def test_manifest_content_and_embedded_hlsl_are_checked_even_after_resealing(self):
+        raw = garden()
+        path = next(name for name in raw if name.endswith(".spv"))
+        index = json.loads(raw["spirv.json"])
+        index["bindings"] *= 2
+        for changes, reason in [
+            ({path: raw[path][:-1] + b"x"}, "corrupt SPIR-V"),
+            ({"spirv.json": encode(index)}, "Duplicate shader variant"),
+            ({"Player.exe": b"exe[[vk::binding(0,0)]]"}, "authoring marker"),
+        ]:
+            files = {**raw, **changes}
+            seal(files, "", ["audio", "g1", "persistence", "ui", "vulkan"])
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                gate.check(self.zip(files), "first-seed")
 
     def test_native_garden_reseals_one_executable_and_leaves_the_input_untouched(self):
         original = garden()

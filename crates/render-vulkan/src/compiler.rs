@@ -1501,7 +1501,7 @@ mod dependency_tests {
         }
     }
 
-    fn eol_fixture(label: &str) -> PathBuf {
+    pub(super) fn eol_fixture(label: &str) -> PathBuf {
         let parent = std::env::temp_dir().canonicalize().unwrap();
         let root = parent.join(format!(
             "module-hlsl-{label}-{}-{}",
