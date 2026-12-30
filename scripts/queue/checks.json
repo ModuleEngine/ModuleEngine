@@ -1,4 +1,33 @@
 {
+  "overview-composition-contracts": {
+    "group": "gpu",
+    "render": "offscreen",
+    "timeout_seconds": 5400,
+    "steps": [
+      [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "-p",
+        "module-engine-editor",
+        "--features",
+        "verification",
+        "--bin",
+        "module-engine-editor",
+        "--",
+        "composition_edit::tests::",
+        "engine_overview::tests::",
+        "game_ui::system_navigation::tests::",
+        "headless_graph_editor_keeps_incomplete_draft_out_of_saved_document",
+        "--nocapture",
+        "--test-threads=1"
+      ]
+    ]
+  },
   "inspector-edit-contracts": {
     "group": "gpu",
     "render": "offscreen",

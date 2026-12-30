@@ -43,7 +43,7 @@ impl GameWorkbench {
             return Err("The Scene is not available for graph preparation".into());
         }
         let game = candidate.game.as_mut().ok_or("No gameplay graph")?;
-        if self.graph_text_dirty || self.graph_draft.as_ref() != Some(&game.execution) {
+        if self.has_unloaded_graph_text() || self.graph_draft.as_ref() != Some(&game.execution) {
             return Err("The graph draft changed before preparation".into());
         }
         let compile = self.compile_root.clone();
@@ -85,7 +85,7 @@ impl GameWorkbench {
         if self.play_session
             || pending.scene != self.scene
             || pending.revision != revision
-            || self.graph_text_dirty
+            || self.has_unloaded_graph_text()
         {
             self.cancel_graph_apply();
             return Err("The Scene or editing context changed during preparation".into());

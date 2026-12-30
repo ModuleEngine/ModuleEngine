@@ -105,7 +105,17 @@ The canvas displays external resources and actual descriptor ports. A connection
 
 Custom Rust participates through required world/input/events: GameWorld ReadWrite, GameInput Read, GameEvents ReadWrite. `params.source_id` selects the source; `params.components` adds component names that this source uses. After successful Apply, their saved fields appear in the ordinary inspector. These connections do not mean all Rust code is already represented as visual operations.
 
-The selected node displays params JSON and lists of compatible resources for each binding. **Update draft params** updates only the draft. The complete `ExecutionGraph` text is under **Text graph: resources / stages / bindings / params**. It exposes `initial`, all bindings, and after. **Load JSON into draft** synchronizes the text with the visual draft. Until modified text is loaded, general Apply is disabled: the editor will not apply the old graph instead of the entered text.
+The selected node displays its JSON parameters and compatible resources for each
+binding. While editing parameters, the node stays selected, even when following a
+link from Engine Overview. **Update draft params** parses the text into the local
+draft. **Reset params** restores just that field from the draft. In a narrow panel
+open **Execution settings and text draft** to reach these actions.
+
+**Text graph: resources / stages / bindings / params** exposes the complete
+`ExecutionGraph`, including `initial`, bindings and `after`. Finish the parameter
+edit before using **Load JSON into draft**. **Apply graph draft** stays disabled
+while either text field has unapplied edits. **Discard draft** clears both fields
+and all other pending graph changes.
 
 ~~~json
 {
@@ -119,6 +129,18 @@ The selected node displays params JSON and lists of compatible resources for eac
 Changes initially live in a local draft: a required pin may be temporarily disconnected, a resource renamed, or several nodes restructured. **Apply graph draft** validates the full graph, source scenes, and whether an execution candidate can be created. Only a successful candidate replaces the document and runtime. An invalid candidate remains editable; the previous graph continues working. **Discard draft** restores the saved graph. Save/Export requires applying or discarding the draft before proceeding; an unfinished draft is not retained between editor launches. Opening another project and exiting treat it as unsaved work.
 
 In the interactive editor, **Apply graph draft** prepares the selected Scene in the background. The current graph and its preview stay available until preparation and a final project policy check both succeed. The editor records the accepted graph as one Undo step and keeps the authored entry scene. If preparation fails, fix the draft and apply it again. Editing the draft, changing the project or stopping preparation cancels the pending application. A late result cannot replace a newer edit.
+
+A link from [Engine Overview](engine-overview.md#composition-edit-v052) checks
+the document, stage, node and module before selecting the target. **Delete
+selected node** sits beside the selection even in a narrow area. **Back to
+Engine Overview** opens the module card. Navigating preserves a compatible
+draft. Resolve incompatible graph or text edits before following a link.
+
+The installed-module list explains exclusions from the current Engine profile.
+Excluded modules cannot be added from the list, canvas or draft JSON. Existing
+nodes and unknown payloads stay intact. A malformed profile blocks additions.
+A legacy project without a profile keeps the previous draft behavior and shows
+unknown availability. Apply still validates the complete graph.
 
 Undo/Redo, JSON application, checkpoints, and merge do not replace the document over an unfinished Gameplay Systems draft. First use **Apply graph draft** or **Discard draft**. Save checks for this draft before applying JSON so that another graph cannot destroy unsaved work.
 
