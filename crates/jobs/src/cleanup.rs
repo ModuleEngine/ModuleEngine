@@ -8,7 +8,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -117,6 +117,26 @@ struct TestArtifacts {
     _parent_scope: Option<Arc<TestArtifacts>>,
 }
 
+// Nested Cargo workspace, build-script and object names share one MSVC path
+// budget. A PID and local sequence are enough to propose a short name. Only
+// atomic directory creation grants ownership, even after PID reuse.
+fn reserve_fixture(parent: &Path, label: &str, sequence: &AtomicU64) -> std::io::Result<PathBuf> {
+    let pid = std::process::id();
+    for _ in 0..128 {
+        let id = sequence.fetch_add(1, Ordering::Relaxed);
+        let root = parent.join(format!("{label}-{pid:x}-{id:x}"));
+        match fs::create_dir(&root) {
+            Ok(()) => return Ok(root),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "Could not reserve an unused fixture directory",
+    ))
+}
+
 impl TestArtifactGuard {
     pub fn new(parent: &Path, label: &str) -> Result<Self, String> {
         if label.is_empty() || !label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
@@ -124,17 +144,7 @@ impl TestArtifactGuard {
         }
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         let parent = parent.canonicalize().map_err(|error| error.to_string())?;
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|error| error.to_string())?
-            .as_nanos();
-        let root = parent.join(format!(
-            "{label}-{}-{stamp}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        // create_dir, not create_dir_all: never adopt another run's artifacts.
-        fs::create_dir(&root).map_err(|error| error.to_string())?;
+        let root = reserve_fixture(&parent, label, &NEXT).map_err(|error| error.to_string())?;
         let inner = Arc::new(TestArtifacts {
             _parent_scope: fixture_for(&parent),
             root,
@@ -309,6 +319,22 @@ fn remove_or_defer(path: PathBuf, parent: PathBuf) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_cargo_roots_never_reuse_an_existing_directory() {
+        let parent = TestArtifactGuard::new(&std::env::temp_dir(), "nested").unwrap();
+        let existing = reserve_fixture(parent.path(), "p4", &AtomicU64::new(1)).unwrap();
+        fs::write(existing.join("original"), "intact").unwrap();
+        // An independent sequence deliberately proposes the same first path.
+        let next = reserve_fixture(parent.path(), "p4", &AtomicU64::new(1)).unwrap();
+        assert_ne!(existing, next);
+        assert!(next.file_name().unwrap().len() <= 13);
+        assert!(fs::read_dir(next).unwrap().next().is_none());
+        assert_eq!(
+            fs::read_to_string(existing.join("original")).unwrap(),
+            "intact"
+        );
+    }
 
     #[test]
     fn guard_waits_for_background_owner_and_preserves_failure_diagnostics() {

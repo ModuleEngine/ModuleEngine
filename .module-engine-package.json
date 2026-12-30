@@ -260,7 +260,7 @@
     "crates/host-services/tests/slot_ownership.rs": "93fc83b680f4e9620036618e1139659f0c46b634ab51821a120145f69a68e1e2",
     "crates/jobs/Cargo.toml": "3b197d2018c862ef5052752f40c770e52bde3a7bdab249c0f1a9caa1b6f19f1c",
     "crates/jobs/src/cargo_build.rs": "1c6d40200ab99d1999eefa208cdc2ce5558c3fdf0d55fa76edd7fe1710346738",
-    "crates/jobs/src/cleanup.rs": "d315c107db229b822068c8f8cca8e6a414f92b1df94edece58d1a6d3af944262",
+    "crates/jobs/src/cleanup.rs": "6fe9f0a17f43df4e15d2a3c244e37c21ff8e89afc81f79014c7b30c16c590353",
     "crates/jobs/src/jobs.rs": "ceb3a5bb36f80eb1a4a5b7ae1c80bb91685c13e8c9dc357abce6082243026c7e",
     "crates/jobs/src/lib.rs": "6607ab93f96f5f73e207ca83dfdef0682f7bd2d74cad4c90c5244d7383c141cc",
     "crates/native-ui/Cargo.toml": "a347556f8677302874a68faf1f773b252a894bf622553eb007af788d146ffa25",
