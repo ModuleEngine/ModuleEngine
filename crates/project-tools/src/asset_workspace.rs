@@ -1350,7 +1350,7 @@ impl AssetWorkspace {
             document,
             candidate,
             changes,
-            format!("Move asset: {old} РІвЂ вЂ™ {new}"),
+            format!("Move asset: {old} → {new}"),
             None,
         )?;
         operation.diagnostics = diagnostics;

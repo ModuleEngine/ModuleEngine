@@ -68,7 +68,7 @@ fn text(output: &egui::FullOutput) -> Vec<String> {
         })
         .collect()
 }
-fn center(output: &egui::FullOutput, label: &str, last: bool) -> Result<egui::Pos2, String> {
+fn center(output: egui::FullOutput, label: &str, last: bool) -> Result<egui::Pos2, String> {
     let candidates = output
         .shapes
         .iter()
@@ -80,6 +80,7 @@ fn center(output: &egui::FullOutput, label: &str, last: bool) -> Result<egui::Po
             _ => None,
         })
         .collect::<Vec<_>>();
+    output.drop_without_applying_deltas();
     (if last {
         candidates.last()
     } else {
@@ -143,16 +144,14 @@ pub fn choose_in_menu(
             .drop_without_applying_deltas();
     }
     let (output, _) = menu_frame(ctx, menus, settings, displayed, vec![]);
-    let combo = center(&output, selected, false)?;
-    output.drop_without_applying_deltas();
+    let combo = center(output, selected, false)?;
     for pressed in [true, false] {
         menu_frame(ctx, menus, settings, displayed, pointer(combo, pressed))
             .0
             .drop_without_applying_deltas();
     }
     let (output, _) = menu_frame(ctx, menus, settings, displayed, vec![]);
-    let button = center(&output, &chosen.label, true)?;
-    output.drop_without_applying_deltas();
+    let button = center(output, &chosen.label, true)?;
     let mut input = GameInput::default();
     for pressed in [true, false] {
         let (output, action) =
@@ -211,6 +210,31 @@ fn lock_save(_: &Path, _: &str) -> Result<fs::File, String> {
     Err("The native save-sharing diagnostic is Windows-only".into())
 }
 
+// The fallback exercises an exposed setting in games that have no UI.
+// Existing menus are authoritative. A missing or ambiguous binding in one
+// must be reported by choose_in_menu instead of substituting a new control.
+pub(crate) fn fallback_panel(
+    menus: &PlayerUiSnapshot,
+    settings: &PlayerSettingsSnapshot,
+    setting: &str,
+) -> Result<Option<module_engine_core::PlayerUiPanel>, String> {
+    if !menus.is_empty() {
+        return Ok(None);
+    }
+    let definition = settings.get(setting).ok_or("Unknown native setting")?;
+    Ok(Some(module_engine_core::PlayerUiPanel {
+        id: "native-settings".into(),
+        title: "Display settings".into(),
+        position: [12.0, 12.0],
+        width: 360.,
+        items: vec![PlayerUiItem::Choice {
+            id: "chosen-setting".into(),
+            label: definition.label.clone(),
+            setting: setting.into(),
+        }],
+    }))
+}
+
 pub fn run(
     root: &Path,
     output: &Path,
@@ -248,11 +272,10 @@ pub fn run(
         host.step(1. / 60., &GameInput::default())?;
     }
     let before = host.player_settings_snapshot()?;
-    // A diagnostic can exercise a declared setting even when the game has no
-    // menu of its own. Do not invent a setting, change an authored binding or
-    // install this panel in normal play. The action still runs through GameHost.
-    if let Some((setting, _)) = choice {
-        let definition = before.get(setting).ok_or("Unknown native setting")?;
+    let mut menus = host.player_ui_snapshot()?;
+    if let Some((setting, _)) = choice
+        && let Some(panel) = fallback_panel(&menus, &before, setting)?
+    {
         let owner = host
             .accepted_document()
             .game
@@ -261,25 +284,9 @@ pub fn run(
             .ok_or("Native diagnostic requires a scheduled owner")?
             .id
             .clone();
-        if !host.player_ui_snapshot()?.is_empty() {
-            return Err("Settings diagnostic cannot replace an installed native menu".into());
-        }
-        host.set_player_menu(
-            &owner,
-            vec![module_engine_core::PlayerUiPanel {
-                id: "native-settings".into(),
-                title: "Display settings".into(),
-                position: [12.0, 12.0],
-                width: 360.,
-                items: vec![PlayerUiItem::Choice {
-                    id: "chosen-setting".into(),
-                    label: definition.label.clone(),
-                    setting: setting.into(),
-                }],
-            }],
-        )?;
+        host.set_player_menu(&owner, vec![panel])?;
+        menus = host.player_ui_snapshot()?;
     }
-    let menus = host.player_ui_snapshot()?;
     let ctx = egui::Context::default();
     crate::configure_style(&ctx);
     ctx.all_styles_mut(|style| style.animation_time = 0.);
@@ -336,7 +343,7 @@ pub fn run(
         "labels_before":labels_before,"labels_after":labels_after,"transition_labels":transition_labels,
         "preference_service":host.player_preferences_diagnostics(),"package_files_unchanged":true,"package_hashes":package_hashes,
         "denied_save_test":deny_save,"renderer":host.device,"render_size":[960,540],
-        "scope":"Native diagnostic menu, egui choice pointer events and GameHost rendering of the sealed package. The diagnostic panel is not installed during ordinary play."});
+        "scope":"Native menu input and GameHost rendering of the sealed package. Only the diagnostic can supply a missing menu."});
     fs::write(
         output.join("settings-report.json"),
         serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?,

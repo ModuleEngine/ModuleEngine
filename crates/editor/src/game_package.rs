@@ -1397,18 +1397,16 @@ mod tests {
 
     #[test]
     fn existing_game_project_save_load_save_keeps_exact_bytes() {
+        let source = backend_root().join("game-project.json");
+        let before = fs::read(&source).unwrap();
         let folder = fixture();
-        let source = folder.join("native-source.json");
-        let document = module_engine_project::externalize_scenes(
-            &crate::game_templates::demo_document(),
-            false,
+        let path = folder.join("project.json");
+        crate::workspace_files::migrate_copy(
+            &source,
+            &path,
+            crate::engine_profiles::ProfileKind::Arpg,
         )
         .unwrap();
-        let before = serde_json::to_vec(&document).unwrap();
-        fs::write(&source, &before).unwrap();
-        let path = folder.join("project.json");
-        let initial = module_engine_project::ProjectFileState::observe(&path, &document).unwrap();
-        crate::project::save_with_source_state(&path, &document, &initial).unwrap();
         let loaded = crate::project::read_with_source_state(&path).unwrap();
         let paths: Vec<_> = std::iter::once(path.clone())
             .chain(
@@ -1438,6 +1436,16 @@ mod tests {
 
     #[test]
     fn stable_ids_survive_authored_save_and_native_system_execution() {
+        check_stable_ids(false);
+    }
+
+    #[test]
+    #[ignore = "builds and launches a real offscreen Player from Full sources"]
+    fn stable_ids_survive_native_export_and_player_restart() {
+        check_stable_ids(true);
+    }
+
+    fn check_stable_ids(export_player: bool) {
         use module_engine_core::{
             AuthoredObject, ExecutionGraph, GameProject, GameState, Prefab, SystemNode,
             SystemResource, SystemStage, Transform, WorldKind, WorldObject, demo_document,
@@ -1624,6 +1632,71 @@ mod tests {
         let saved_state = serde_json::to_vec(&state).unwrap();
         let loaded_state: GameState = serde_json::from_slice(&saved_state).unwrap();
         assert_eq!(saved_state, serde_json::to_vec(&loaded_state).unwrap());
+
+        if export_player {
+            let exported = export(
+                &loaded.document,
+                &first,
+                &backend,
+                &backend,
+                &folder.join("player"),
+            )
+            .unwrap();
+            let sealed: GraphDocument =
+                serde_json::from_slice(&fs::read(exported.join("project.json")).unwrap()).unwrap();
+            let game = sealed.game.as_ref().unwrap();
+            assert!(game.scene_assets.is_empty());
+            assert_eq!(
+                game.scenes["empty"].objects[1].components[UNKNOWN],
+                json!({"opaque":true})
+            );
+            let objects = game.resolve_scene(&game.entry_scene).unwrap();
+            assert_eq!(objects[0].object.id, CHILD);
+            assert_eq!(objects[0].object.parent, Some(TARGET));
+            assert_eq!(objects[0].references["owner"], TARGET);
+            assert_eq!(objects[1].object.id, TARGET);
+            assert_eq!(
+                serde_json::to_string(&game.prefabs["target"].components[SPIN]).unwrap(),
+                PAYLOAD,
+            );
+            let help = fs::read_to_string(exported.join("README.txt")).unwrap();
+            assert!(
+                help.contains("Gameplay and window shortcuts are defined by the selected game")
+            );
+            assert!(!help.contains("Escape closes"));
+            assert!(!help.contains("R restarts"));
+            let result = std::process::Command::new(exported.join(PLAYER_EXECUTABLE))
+                .arg("--headless-check")
+                .arg(&exported)
+                .current_dir(&exported)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            fs::write(folder.join("player-headless.json"), &result.stdout).unwrap();
+            let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+            assert_eq!(report["source_compilation"], false);
+            assert_eq!(report["headless"], true);
+            assert_eq!(report["package_hashes_verified"], true);
+            assert_eq!(report["exact_contract_lock_verified"], true);
+            let player_state: GameState = serde_json::from_value(report["state"].clone()).unwrap();
+            assert_eq!(player_state.tick, 3);
+            assert_eq!(
+                player_state.world.object(CHILD).unwrap().parent,
+                Some(TARGET)
+            );
+            assert_eq!(
+                player_state.world.references(CHILD).unwrap()["owner"],
+                TARGET
+            );
+            assert_eq!(player_state.world.object(TARGET).unwrap().id, TARGET);
+            // Compare serialized data as well as identity. Float equality
+            // cannot distinguish the exact sign of the zero above.
+            assert_eq!(serde_json::to_vec(&player_state).unwrap(), saved_state);
+        }
 
         // Each changed file differs only in the sign bit of one number. The
         // writer must publish it even though ordinary float equality matches.

@@ -626,9 +626,10 @@ With `ui`, standalone Player supports `--settings-check <absolute-output-folder>
 and optional `--choose <setting-id> <option-id> --state-root <absolute-profile>`.
 `--deny-save` is an explicit failure fixture and requires a choice/profile.
 Evidence and profile paths must be outside the sealed package. The diagnostic
-installs a native menu on an exact scheduled instance only when selecting a
-choice, drives the actual egui control, and uses the native Host preference API.
-Ordinary play does not install this diagnostic panel. Package hashes are checked
-before and after. It opens no desktop window and proves neither human usability,
-physical display timing nor audible output. Editor has no source-settings sample
-or settings-check CLI. The standalone diagnostic requires no script runtime.
+uses the game's menu when available. Each requested setting must have exactly
+one matching Choice. Only when the game has no menu can a diagnostic choice
+install a temporary panel for a scheduled instance. It drives the egui control
+and calls the native host preference API. Ordinary play never installs this
+diagnostic panel. The check verifies package hashes before and after and runs
+without a desktop window. Usability, display timing and audible output require
+separate checks. The diagnostic CLI is part of Player.

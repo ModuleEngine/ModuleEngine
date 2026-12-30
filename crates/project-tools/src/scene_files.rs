@@ -823,7 +823,7 @@ mod tests {
             transform: Transform::default(),
             color: [10, 20, 30, 255],
         });
-        a.name = module_engine_core::AuthoredName::Text("Crate / СЏС‰РёРє".into());
+        a.name = module_engine_core::AuthoredName::Text("Crate / ящик".into());
         a.components.insert(
             "future.namespace".into(),
             json!({"nullable":null,"array":[1,{"x":false}]}),
@@ -1539,8 +1539,8 @@ mod tests {
             assert!(validate_scene_path(path).is_err(), "{path}");
         }
         assert_eq!(
-            validate_scene_path("scenes/РєРѕРјРЅР°С‚Р°/Room.scene.json").unwrap(),
-            "scenes/РєРѕРјРЅР°С‚Р°/Room.scene.json"
+            validate_scene_path("scenes/комната/Room.scene.json").unwrap(),
+            "scenes/комната/Room.scene.json"
         );
     }
     #[test]

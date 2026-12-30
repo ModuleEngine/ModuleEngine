@@ -24,7 +24,7 @@
     "render": "offscreen",
     "timeout_seconds": 7200,
     "steps": [
-      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "--lib", "--no-fail-fast", "-p", "module-engine-jobs", "-p", "module-engine-core", "-p", "module-engine-arpg", "-p", "module-engine-two-arenas", "-p", "module-engine-host", "-p", "module-engine-project", "-p", "module-engine-player", "-p", "module-engine-project-puzzle", "-p", "module-engine-g1", "--features", "module-engine-jobs/cargo-build,module-engine-two-arenas/verification,module-engine-project-puzzle/verification,module-engine-player/arpg,module-engine-player/g1,module-engine-player/persistence,module-engine-player/rapier-physics", "--", "--test-threads=1"]
+      ["cargo", "test", "--offline", "--locked", "--release", "--target", "x86_64-pc-windows-msvc", "--lib", "--no-fail-fast", "-p", "module-engine-jobs", "-p", "module-engine-core", "-p", "module-engine-arpg", "-p", "module-engine-two-arenas", "-p", "module-engine-host", "-p", "module-engine-project", "-p", "module-engine-player", "-p", "module-engine-project-puzzle", "-p", "module-engine-g1", "--features", "module-engine-jobs/cargo-build,module-engine-two-arenas/verification,module-engine-project-puzzle/verification,module-engine-player/arpg,module-engine-player/g1,module-engine-player/persistence,module-engine-player/rapier-physics,module-engine-player/ui", "--", "--test-threads=1"]
     ]
   },
   "overview-composition-contracts": {

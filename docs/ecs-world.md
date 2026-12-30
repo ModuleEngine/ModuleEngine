@@ -368,23 +368,21 @@ an empty `overrides` map. Save and reopen, then Play to see the rotation.
 ## R1.2 verification
 
 Run from the Full source checkout with the pinned native dependencies restored.
-Run native checks sequentially. The old Rust-worker branch is retired; the current stable-ID check uses a native system.
+Run the native checks sequentially. The last check builds a standalone Player and runs it without a desktop window.
 
 ```sh
 cargo test --offline --locked -p module-engine-core
-cargo test --offline --locked -p module-engine-editor existing_game_project_save_load_save_keeps_exact_bytes -- --ignored --nocapture
-cargo test --offline --locked -p module-engine-editor stable_ids_survive_authored_save_and_native_system_execution -- --nocapture
+cargo test --offline --locked -p module-engine-editor --features verification --bin module-engine-editor game_package::tests::existing_game_project_save_load_save_keeps_exact_bytes -- --exact --nocapture
+cargo test --offline --locked -p module-engine-editor --features verification --bin module-engine-editor game_package::tests::stable_ids_survive_authored_save_and_native_system_execution -- --exact --nocapture
+cargo test --offline --locked -p module-engine-editor --features verification --bin module-engine-editor game_package::tests::stable_ids_survive_native_export_and_player_restart -- --exact --ignored --nocapture
 ```
 
 - Core checks structural rejection and real Bevy slot reuse. The deleted
   target's slot gets a new generation, and its old named reference cannot
   resolve to the replacement. Existing checks cover ID validation and
   transactional publication.
-- The existing `game-project.json` uses format 3. The test explicitly migrates
-  a disposable copy, saves and reloads format 4, then compares the saved project
-  and external scene bytes after the second save. It also compares the original
-  input bytes.
-- The native replacement resolves a prefab instance with ID `9007199254740993`, preserves parent/named references across independent authored writes and a state roundtrip, and verifies the effect through a registered native system. The historical R1.2 check additionally exported Player and read the same identities through a compiled Rust worker. That old IPC/export result remains bound to its recorded source; it does not certify a current export.
+- The roundtrip check migrates the native Two Arenas `game-project.json` from format 3 into a disposable format 4 project. It compares the project and external scene bytes after saving again and verifies that the original input is unchanged.
+- The stable-ID checks resolve a prefab instance with ID `9007199254740993`, its parent and named references. The export check reads the hydrated project in the sealed package, including opaque fields, and compares the standalone Player's serialized state after three ticks with the native host. This covers signed zero as well as integer identity.
 
 The native fixture uses the software renderer. The [R1.1 prototype
 measurements](ecs-storage-decision.md#r11) describe their historical snapshot.

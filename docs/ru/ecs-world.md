@@ -382,23 +382,21 @@ cargo test --offline --locked -p module-engine-editor stable_ids_survive_authore
 ## Проверка R1.2
 
 Запускайте из checkout с полными исходниками и восстановленными зависимостями
-нативной сборки. Запускайте нативные проверки последовательно. Прежняя ветвь Rust-worker выведена из эксплуатации; текущая проверка стабильных ID использует нативную систему.
+нативной сборки. Запускайте проверки последовательно. Последняя собирает отдельный Player и запускает его без окна.
 
 ```sh
 cargo test --offline --locked -p module-engine-core
-cargo test --offline --locked -p module-engine-editor existing_game_project_save_load_save_keeps_exact_bytes -- --ignored --nocapture
-cargo test --offline --locked -p module-engine-editor stable_ids_survive_authored_save_and_native_system_execution -- --nocapture
+cargo test --offline --locked -p module-engine-editor --features verification --bin module-engine-editor game_package::tests::existing_game_project_save_load_save_keeps_exact_bytes -- --exact --nocapture
+cargo test --offline --locked -p module-engine-editor --features verification --bin module-engine-editor game_package::tests::stable_ids_survive_authored_save_and_native_system_execution -- --exact --nocapture
+cargo test --offline --locked -p module-engine-editor --features verification --bin module-engine-editor game_package::tests::stable_ids_survive_native_export_and_player_restart -- --exact --ignored --nocapture
 ```
 
 - Core проверяет отклонение недопустимого пакета и реальное переиспользование
   слота Bevy. Слот удалённой цели получает новое поколение, а старая именованная
   ссылка не разрешается в замену. Существующие тесты покрывают валидацию ID
   и транзакционную публикацию.
-- Существующий `game-project.json` использует формат 3. Тест явно мигрирует
-  одноразовую копию, сохраняет и загружает формат 4, затем побайтно сравнивает
-  сохранённый проект и внешние сцены после второго сохранения. Он также
-  сравнивает исходные байты.
-- Нативная замена разрешает экземпляр префаба с ID `9007199254740993`, сохраняет родителя/именованные ссылки при независимых авторских записях и повторной сериализации состояния и проверяет результат через зарегистрированную нативную систему. Историческая проверка R1.2 дополнительно экспортировала Player и читала те же идентичности через скомпилированный Rust-воркер. Прежний результат IPC/экспорта остаётся привязанным к записанной версии и не подтверждает текущий экспорт.
+- Проверка повторного сохранения переносит нативный проект Two Arenas из `game-project.json` формата 3 в отдельную папку с форматом 4. Она сравнивает байты проекта и внешних сцен после повторного сохранения и проверяет неизменность исходного файла.
+- Проверки стабильности ID разрешают экземпляр префаба с ID `9007199254740993`, проверяют родителя и именованные ссылки. Проверка экспорта читает проект со встроенными сценами и непрозрачными полями из запечатанного пакета, затем сравнивает сериализованное состояние отдельного Player через три тика с состоянием нативного хоста. Сравнение учитывает знак нуля и точные целые числа.
 
 Нативная фикстура использует программный рендерер. [Замеры прототипа
 R1.1](ecs-storage-decision.md#r11) относятся к его историческому снимку.

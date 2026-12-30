@@ -573,6 +573,39 @@ mod tests {
     }
 
     #[test]
+    fn diagnostic_selects_the_native_menu_binding_and_refuses_ambiguous_items() {
+        let (mut menus, settings) = fixture();
+        let setting = "custom/setting:[1]";
+        let fallback =
+            |menus| crate::settings_check::fallback_panel(menus, &settings, setting).unwrap();
+        assert!(fallback(&Default::default()).is_some());
+        assert!(fallback(&menus).is_none());
+        let choose = |menus: &PlayerUiSnapshot| {
+            crate::settings_check::choose_in_menu(
+                &context(),
+                menus,
+                &settings,
+                &settings,
+                setting,
+                "option:two",
+            )
+        };
+        let input = choose(&menus).unwrap();
+        assert_eq!(
+            player_ui_actions(&input, "actor.one:[2]")["edge:choice/[0]"],
+            json!("option:two")
+        );
+        let panels = menus["actor.one:[2]"].clone();
+        menus.insert("actor.two".into(), panels);
+        assert!(choose(&menus).unwrap_err().contains("one menu binding"));
+        assert!(
+            choose(&Default::default())
+                .unwrap_err()
+                .contains("one menu binding")
+        );
+    }
+
+    #[test]
     fn author_choice_emits_scoped_action_including_retry_of_the_current_option() {
         let (menus, settings) = fixture();
         for (label, option) in [("Sharp pixels", "option:two"), ("Soft edges", "option/one")] {

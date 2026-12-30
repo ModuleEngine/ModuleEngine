@@ -121,10 +121,12 @@ class RegistryTests(Fixture):
         })
         native = verify.plan(self.data, self.steps, "native")["steps"]
         self.assertEqual([step["id"] for step in native], [
-            "native-stable-ids", "native-project-roundtrip", "native-world-ready", "native-slow-ui",
+            "native-stable-ids", "native-player-stable-ids", "native-project-roundtrip", "native-world-ready", "native-slow-ui",
             "native-fault", "native-menu", "native-physics-cpu", "cargo-products", "native-cache", "native-jobs-cpu",
         ])
-        self.assertFalse(any(step.get("ignored") for step in native))
+        self.assertEqual([s["id"] for s in native if s.get("ignored")], ["native-player-stable-ids"])
+        self.assertTrue(self.steps["native-player-stable-ids"]["exact"])
+        self.assertIn("sharedGPU", self.steps["native-player-stable-ids"]["resources"])
         self.assertEqual(len(verify.plan(self.data, self.steps, "package")["steps"]), 2)
         tools = verify.plan(self.data, self.steps, "native-tools")["steps"]
         self.assertEqual([step["id"] for step in tools], ["cargo-products", "native-cache", "native-jobs-cpu"])
@@ -381,9 +383,11 @@ class ExecutionTests(Fixture):
             with redirect_stdout(io.StringIO()):
                 results, failed = runner.run(strict)
             self.assertEqual(failed, strict)
-            self.assertEqual(results[2]["status"], "failed" if strict else "skipped")
-            self.assertEqual(results[2]["test_skips"], {"case::one": "DXC: absent"})
-            self.assertEqual(results[3]["status"], "not_run" if strict else "passed")
+            by_id = {result["id"]: result for result in results}
+            world = by_id["native-world-ready"]
+            self.assertEqual(world["status"], "failed" if strict else "skipped")
+            self.assertEqual(world["test_skips"], {"case::one": "DXC: absent"})
+            self.assertEqual(by_id["native-slow-ui"]["status"], "not_run" if strict else "passed")
 
     def test_exact_zero_is_failure_and_later_steps_not_run(self):
         runner = self.runner()
@@ -406,7 +410,7 @@ class ExecutionTests(Fixture):
             stderr = prefix.with_suffix(".stderr.log")
             stderr.write_bytes(b"")
             return {"argv": argv, "stdout": str(log), "stderr": str(stderr), "exit_code": 0}
-        with patch.dict(os.environ, {"LD_LIBRARY_PATH": "/normal/dxc/lib", "PATH": "normal tool path"}):
+        with patch.object(os, "environ", {**os.environ, "LD_LIBRARY_PATH": "/normal/dxc/lib", "PATH": "normal tool path"}):
             runner = self.runner(executor=fake)
         runner.artifact = lambda _: {"path": str(self.binary), "sha256": verify.digest(self.binary)}
         step = {"filter": "case::one", "exact": True, "ignored": True}

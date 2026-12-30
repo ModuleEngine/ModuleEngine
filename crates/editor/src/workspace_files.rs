@@ -22,7 +22,7 @@ pub struct SavedProject {
 }
 
 /// Explicitly migrate into another project. Preparation validates all contracts,
-/// resources and active Rust candidates before publication can create output.
+/// resources and active native systems before publication can create output.
 pub fn migrate_copy(
     source_path: &Path,
     destination_path: &Path,
