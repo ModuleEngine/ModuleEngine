@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 pub const ENGINE_LOCK_DOCUMENT_VERSION: u32 = 4;
 /// Shared data/API identity, not a Rust memory ABI or compiler compatibility claim.
-pub const SDK_DATA_API_FINGERPRINT: &str = "module-engine-data-api/v4";
+pub const SDK_DATA_API_FINGERPRINT: &str = "module-engine-data-api/v5";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -902,7 +902,8 @@ mod tests {
         composition.validate_lock(&document, Some(&sdk)).unwrap();
         composition.validate_lock(&document, None).unwrap();
         let mut wrong = sdk.clone();
-        wrong.data_api_fingerprint = "module-engine-data-api/v1".into();
+        wrong.data_api_fingerprint = "module-engine-data-api/v4".into();
+        assert!(wrong.validate().is_err());
         assert!(composition.validate_lock(&document, Some(&wrong)).is_err());
         document.schema_version = 3;
         assert!(

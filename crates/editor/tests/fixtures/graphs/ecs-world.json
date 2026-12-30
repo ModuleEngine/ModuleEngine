@@ -8,8 +8,8 @@
         "module": "world.ecs",
         "label": "World",
         "position": [
-          70.0,
-          120.0
+          70,
+          120
         ],
         "params": {}
       },
@@ -18,8 +18,8 @@
         "module": "scene.extract",
         "label": "Extract scene",
         "position": [
-          325.0,
-          120.0
+          325,
+          120
         ],
         "params": {}
       },
@@ -28,8 +28,8 @@
         "module": "render.software3d",
         "label": "Software 3D",
         "position": [
-          580.0,
-          120.0
+          580,
+          120
         ],
         "params": {},
         "subgraph": {
@@ -39,8 +39,8 @@
               "module": "interface.input",
               "label": "Scene input",
               "position": [
-                35.0,
-                70.0
+                35,
+                70
               ],
               "params": {
                 "data_type": "Scene3D",
@@ -52,8 +52,8 @@
               "module": "render.rasterize",
               "label": "Depth rasterizer",
               "position": [
-                270.0,
-                70.0
+                270,
+                70
               ],
               "params": {}
             },
@@ -62,8 +62,8 @@
               "module": "interface.output",
               "label": "Frame output",
               "position": [
-                505.0,
-                70.0
+                505,
+                70
               ],
               "params": {
                 "data_type": "Frame3D",
@@ -92,8 +92,8 @@
         "module": "viewport.output",
         "label": "Viewport",
         "position": [
-          840.0,
-          120.0
+          840,
+          120
         ],
         "params": {}
       },
@@ -102,8 +102,8 @@
         "module": "clock.time",
         "label": "Time",
         "position": [
-          40.0,
-          375.0
+          40,
+          375
         ],
         "params": {}
       },
@@ -112,23 +112,11 @@
         "module": "scalar.value",
         "label": "Base speed",
         "position": [
-          40.0,
-          540.0
+          40,
+          540
         ],
         "params": {
-          "value": 1.0
-        }
-      },
-      {
-        "id": "speed",
-        "module": "custom.rust",
-        "label": "Custom speed",
-        "position": [
-          315.0,
-          400.0
-        ],
-        "params": {
-          "source_id": "speed"
+          "value": 1
         }
       }
     ],
@@ -150,28 +138,7 @@
         "from_port": "frame",
         "to_node": "viewport",
         "to_port": "frame"
-      },
-      {
-        "from_node": "clock",
-        "from_port": "value",
-        "to_node": "speed",
-        "to_port": "time"
-      },
-      {
-        "from_node": "base",
-        "from_port": "value",
-        "to_node": "speed",
-        "to_port": "base"
-      },
-      {
-        "from_node": "speed",
-        "from_port": "value",
-        "to_node": "world",
-        "to_port": "speed"
       }
     ]
-  },
-  "custom_sources": {
-    "speed": "fn speed(time: f64, base: f64) -> f64 {\n    let wave = time.sin();\n    base + wave * 0.25\n}\n"
   }
 }

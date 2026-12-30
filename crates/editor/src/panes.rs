@@ -65,7 +65,7 @@ pub struct PaneSnapshot {
     pub code_selected: Option<String>,
     pub source: String,
     pub shader: String,
-    pub custom_view: CustomView,
+    pub custom_view: serde_json::Value,
     pub camera: Camera,
     pub object: Option<u64>,
     pub object_pinned: bool,
@@ -88,7 +88,7 @@ impl Default for PaneSnapshot {
             code_selected: None,
             source: "controller".into(),
             shader: String::new(),
-            custom_view: CustomView::Both,
+            custom_view: serde_json::json!("Both"),
             camera: Camera::default(),
             object: None,
             object_pinned: false,
@@ -107,21 +107,12 @@ pub struct PaneMemory {
     pub snapshot: PaneSnapshot,
     pub graph_path: Vec<usize>,
     pub graph_canvas: CanvasState,
-    pub code_canvas: CanvasState,
-    pub current_source: String,
     pub current_shader: String,
-    pub custom_view: CustomView,
-    pub program: Option<CustomProgram>,
-    pub command_program: Option<CommandProgram>,
-    pub source_error: Option<String>,
-    pub code_positions: BTreeMap<String, [f32; 2]>,
     pub camera: Camera,
     pub texture: Option<egui::TextureHandle>,
     pub gpu_texture: module_engine_player::gpu_presentation::GpuTexture,
     pub last_render: f64,
     pub stats: String,
-    pub parsed_source: Option<String>,
-    pub parsed_kind: Option<bool>,
     pub module_search: String,
 }
 impl PaneMemory {
@@ -130,10 +121,6 @@ impl PaneMemory {
         graph_canvas.pan = Vec2::from(snapshot.graph_pan);
         graph_canvas.zoom = snapshot.graph_zoom.clamp(0.25, 2.5);
         graph_canvas.selected = snapshot.graph_selected.clone();
-        let mut code_canvas = CanvasState::new("code-graph");
-        code_canvas.pan = Vec2::from(snapshot.code_pan);
-        code_canvas.zoom = snapshot.code_zoom.clamp(0.25, 2.5);
-        code_canvas.selected = snapshot.code_selected.clone();
         let mut graph = &document.root;
         let mut graph_path = vec![];
         for id in &snapshot.graph_scope {
@@ -157,22 +144,13 @@ impl PaneMemory {
             scene_view,
             graph_path,
             graph_canvas,
-            code_canvas,
-            current_source: snapshot.source.clone(),
             current_shader: snapshot.shader.clone(),
-            custom_view: snapshot.custom_view,
             camera: snapshot.camera,
             snapshot,
-            program: None,
-            command_program: None,
-            source_error: None,
-            code_positions: BTreeMap::new(),
             texture: None,
             gpu_texture: Default::default(),
             last_render: -1.,
             stats: String::new(),
-            parsed_source: None,
-            parsed_kind: None,
             module_search: String::new(),
         }
     }
@@ -197,14 +175,7 @@ impl PaneMemory {
         exchange!(
             graph_path,
             graph_canvas,
-            code_canvas,
-            current_source,
             current_shader,
-            custom_view,
-            program,
-            command_program,
-            source_error,
-            code_positions,
             camera,
             texture,
             gpu_texture,
@@ -234,12 +205,7 @@ impl PaneMemory {
         self.snapshot.graph_pan = [self.graph_canvas.pan.x, self.graph_canvas.pan.y];
         self.snapshot.graph_zoom = self.graph_canvas.zoom;
         self.snapshot.graph_selected = self.graph_canvas.selected.clone();
-        self.snapshot.code_pan = [self.code_canvas.pan.x, self.code_canvas.pan.y];
-        self.snapshot.code_zoom = self.code_canvas.zoom;
-        self.snapshot.code_selected = self.code_canvas.selected.clone();
-        self.snapshot.source = self.current_source.clone();
         self.snapshot.shader = self.current_shader.clone();
-        self.snapshot.custom_view = self.custom_view;
         self.snapshot.camera = self.camera;
         self.snapshot.overview = self.overview.clone();
         self.snapshot.scene_tool = self.scene_view.tool;
@@ -757,13 +723,6 @@ impl Editor {
             .as_ref()
             .is_some_and(|p| p.can_author_engine())
     }
-    pub(super) fn can_edit_source(&self, id: &str) -> bool {
-        self.can_author_engine()
-            || self
-                .distribution
-                .as_ref()
-                .is_some_and(|p| p.can_edit_custom_source(id, &self.document, &self.registry))
-    }
     pub(super) fn validate_candidate(
         &self,
         candidate: &GraphDocument,
@@ -1047,50 +1006,15 @@ impl Editor {
         }
         let before = memory.refresh_snapshot(&self.document).clone();
         memory.swap(self);
-        let allowed = self.can_edit_source(&self.current_source);
-        if !allowed
-            || !self
-                .document
-                .custom_sources
-                .contains_key(&self.current_source)
-        {
-            self.current_source = self
-                .document
-                .custom_sources
-                .keys()
-                .find(|id| self.can_edit_source(id))
-                .cloned()
-                .unwrap_or_default();
-            self.program = None;
-            self.command_program = None;
-            self.source_error = None;
-        }
-        if area.editor == EditorType::RustCustom
-            && (memory.parsed_source.as_ref()
-                != self.document.custom_sources.get(&self.current_source)
-                || memory.parsed_kind != Some(self.is_update_source())
-                || (self.program.is_none()
-                    && self.command_program.is_none()
-                    && self.source_error.is_none()))
-        {
-            self.parse_custom();
-            self.restore_code_positions();
-        }
         let previous_tab = match &area.editor {
             EditorType::ModuleGraph => Tab::Graph,
-            EditorType::RustCustom => Tab::Custom,
             EditorType::Hlsl => Tab::Shader,
             EditorType::ProjectFile => Tab::File,
             EditorType::History => Tab::History,
             _ => self.tab,
         };
         self.tab = previous_tab;
-        self.authoring_intent = area.editor.requires_engine()
-            || (area.editor == EditorType::RustCustom
-                && self.can_author_engine()
-                && !self.distribution.as_ref().is_some_and(|p| {
-                    p.can_edit_custom_source(&self.current_source, &self.document, &self.registry)
-                }));
+        self.authoring_intent = area.editor.requires_engine();
         let mut selected = memory.snapshot.object;
         let mut pinned = memory.snapshot.object_pinned;
         ui.scope_builder(
@@ -1148,7 +1072,6 @@ impl Editor {
                             self.engine_overview_panel(ui, &mut memory.overview)
                         }
                         EditorType::ModuleGraph => self.module_graph_area(ui),
-                        EditorType::RustCustom => self.rust_area(ui),
                         EditorType::Hlsl => self.shader_panel(ui),
                         EditorType::ProjectFile => self.file_panel(ui),
                         EditorType::History => {egui::ScrollArea::vertical().show(ui,|ui|self.history_panel(ui));},
@@ -1165,7 +1088,6 @@ impl Editor {
         if self.tab != previous_tab {
             let editor = match self.tab {
                 Tab::Graph => EditorType::ModuleGraph,
-                Tab::Custom => EditorType::RustCustom,
                 Tab::Shader => EditorType::Hlsl,
                 Tab::File => EditorType::ProjectFile,
                 Tab::History => EditorType::History,
@@ -1177,14 +1099,6 @@ impl Editor {
                 };
                 self.personal_dirty = true;
             }
-        }
-        if area.editor == EditorType::RustCustom {
-            memory.parsed_source = self
-                .document
-                .custom_sources
-                .get(&self.current_source)
-                .cloned();
-            memory.parsed_kind = Some(self.is_update_source());
         }
         self.authoring_intent = false;
         if area.editor == EditorType::Assets {
@@ -1329,7 +1243,7 @@ impl Editor {
         self.v051_capture_after_draw(ui);
     }
     pub(super) fn preparation_activities(&self) -> Vec<crate::activity::ActivitySnapshot> {
-        let mut activities = self.scripts.activity_snapshots();
+        let mut activities = Vec::new();
         activities.extend(self.preview_builder.activity_snapshot());
         activities.extend(self.game_workbench.activity_snapshots());
         activities
@@ -1438,12 +1352,12 @@ impl Editor {
             graph_pan: [self.graph_canvas.pan.x, self.graph_canvas.pan.y],
             graph_zoom: self.graph_canvas.zoom,
             graph_selected: self.graph_canvas.selected.clone(),
-            code_pan: [self.code_canvas.pan.x, self.code_canvas.pan.y],
-            code_zoom: self.code_canvas.zoom,
-            code_selected: self.code_canvas.selected.clone(),
-            source: self.current_source.clone(),
+            code_pan: [28.0, 35.0],
+            code_zoom: 0.7,
+            code_selected: None,
+            source: String::new(),
+            custom_view: serde_json::json!("Both"),
             shader: self.current_shader.clone(),
-            custom_view: self.custom_view,
             camera: self.camera,
             object: self.active_object,
             object_pinned: false,
@@ -1503,48 +1417,6 @@ impl Editor {
                 egui::ScrollArea::vertical().show(ui, |ui| self.node_inspector(ui));
             },
         );
-    }
-    fn rust_area(&mut self, ui: &mut egui::Ui) {
-        let rect = ui.available_rect_before_wrap();
-        if rect.width() < 700. {
-            let key = ui.make_persistent_id("compact-rust-inspector");
-            let mut detail = ui.ctx().data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut detail, false, "Source / graph");
-                ui.selectable_value(&mut detail, true, "Selected expression");
-            });
-            ui.ctx().data_mut(|d| d.insert_temp(key, detail));
-            if detail {
-                egui::ScrollArea::vertical().show(ui, |ui| self.code_inspector(ui));
-            } else {
-                self.custom_panel(ui);
-            }
-            return;
-        }
-        let side = (rect.width() * 0.22).clamp(150.0, 260.0);
-        let main = egui::Rect::from_min_max(
-            rect.min,
-            egui::pos2(
-                (rect.right() - side - 8.0).max(rect.left() + 100.0),
-                rect.bottom(),
-            ),
-        );
-        ui.scope_builder(
-            egui::UiBuilder::new().id_salt("rust-view").max_rect(main),
-            |ui| self.custom_panel(ui),
-        );
-        let inspector =
-            egui::Rect::from_min_max(egui::pos2(main.right() + 8.0, rect.top()), rect.max);
-        if inspector.width() > 80.0 {
-            ui.scope_builder(
-                egui::UiBuilder::new()
-                    .id_salt("code-inspector")
-                    .max_rect(inspector),
-                |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| self.code_inspector(ui));
-                },
-            );
-        }
     }
 }
 
@@ -1777,7 +1649,7 @@ mod tests {
             BTreeMap::from([(1, PaneMemory::new(PaneSnapshot::default(), &document))]);
         let base = crate::project::source_root().join(".work/test-temp");
         let fixture =
-            module_engine_script::TestArtifactGuard::new(&base, "omitted-source-pane").unwrap();
+            module_engine_jobs::TestArtifactGuard::new(&base, "omitted-source-pane").unwrap();
         let path = fixture.path().join("layout.json");
         save(&path, &layout, &mut memories, &document).unwrap();
         let (restored, _) = load(&path, WorkspaceKind::Project, &document).unwrap();
@@ -1872,18 +1744,15 @@ mod tests {
     fn capability_inventory_for_registered_panels_never_calls_tools_or_changes_authoring() {
         use module_engine_core::*;
         let mut document = module_tool_document();
-        document.root.nodes.retain(|n| {
-            !matches!(
-                n.module.as_str(),
-                "custom.rust" | "clock.time" | "scalar.value"
-            )
-        });
+        document
+            .root
+            .nodes
+            .retain(|n| !matches!(n.module.as_str(), "clock.time" | "scalar.value"));
         let ids: BTreeSet<_> = document.root.nodes.iter().map(|n| n.id.clone()).collect();
         document
             .root
             .edges
             .retain(|e| ids.contains(&e.from_node) && ids.contains(&e.to_node));
-        document.custom_sources.clear();
         host::ensure_authoring_configuration(&mut document);
         let fixture = full_source_fixture(&document);
         let mut editor = Editor::new(
@@ -2756,12 +2625,12 @@ mod tests {
             crate::distribution::DistributionProfile::Team
         );
         assert!(!capability.can_author_engine());
-        assert!(capability.compile_root().unwrap().is_dir());
+        assert!(capability.native_root().unwrap().is_dir());
         let mut sealed = BTreeMap::new();
         files(&source, &source, &mut sealed);
         let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.work/test-temp");
         let fixture =
-            module_engine_script::TestArtifactGuard::new(&parent, "actual-team-palette").unwrap();
+            module_engine_jobs::TestArtifactGuard::new(&parent, "actual-team-palette").unwrap();
         assert!(!fixture.path().starts_with(&source));
         copy(&source, fixture.path());
         let mut copied = BTreeMap::new();
@@ -3136,7 +3005,7 @@ mod tests {
         editor
             .register_module_tool(
                 "module.604",
-                "custom.rust.update",
+                "fixture.uninstalled",
                 "Inactive owner",
                 false,
                 independent_scene_tool,
@@ -3300,10 +3169,9 @@ mod tests {
         assert_eq!(editor.history.entries().len(), history + 1);
     }
 
-    fn full_source_fixture(document: &GraphDocument) -> module_engine_script::TestArtifactGuard {
+    fn full_source_fixture(document: &GraphDocument) -> module_engine_jobs::TestArtifactGuard {
         let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.work/test-temp");
-        let guard =
-            module_engine_script::TestArtifactGuard::new(&base, "pane-full-source").unwrap();
+        let guard = module_engine_jobs::TestArtifactGuard::new(&base, "pane-full-source").unwrap();
         crate::distribution::copy_native_fixture(guard.path());
         crate::distribution::write_full_manifest(guard.path(), document).unwrap();
         guard
@@ -3319,14 +3187,14 @@ mod tests {
         let distribution = first.distribution.as_ref().unwrap().clone();
         assert!(distribution.can_author_engine());
         assert_eq!(distribution.package_root, root);
-        let compile_root = distribution.compile_root().unwrap();
+        let native_root = distribution.native_root().unwrap();
         let ordinary_recent = first
             .test_personal_settings
             .path()
             .join(".user/editor-recent-projects.json");
         let recent_before = std::fs::read(&ordinary_recent).unwrap();
         let ordinary_layout = first.personal_path(WorkspaceKind::Project);
-        let isolated = module_engine_script::TestArtifactGuard::new(
+        let isolated = module_engine_jobs::TestArtifactGuard::new(
             &std::env::temp_dir().join("module-engine-diagnostic-settings"),
             "editor-isolation",
         )
@@ -3358,7 +3226,7 @@ mod tests {
         assert_eq!(actual.package_root, distribution.package_root);
         assert_eq!(actual.profile, distribution.profile);
         assert_eq!(actual.can_author_engine(), distribution.can_author_engine());
-        assert_eq!(actual.compile_root().unwrap(), compile_root);
+        assert_eq!(actual.native_root().unwrap(), native_root);
     }
 
     #[test]
@@ -3373,7 +3241,7 @@ mod tests {
         assert!(distribution.can_author_engine());
         assert_eq!(distribution.package_root, root);
         let package_root = distribution.package_root.clone();
-        let compile_root = distribution.compile_root().unwrap();
+        let native_root = distribution.native_root().unwrap();
         let production_path = distribution.personal_layout_path("project");
         assert_eq!(
             production_path,
@@ -3385,7 +3253,7 @@ mod tests {
         assert!(second_path.starts_with(second.test_personal_settings.path()));
         assert_ne!(first_path, production_path);
         assert_ne!(first_path, second_path);
-        first.project_layout = DockLayout::single(EditorType::RustCustom);
+        first.project_layout = DockLayout::single(EditorType::Hlsl);
         first.project_panes.insert(
             1,
             PaneMemory::new(
@@ -3406,10 +3274,7 @@ mod tests {
         first.project_layout = DockLayout::default_for(WorkspaceKind::Project);
         first.project_panes.clear();
         first.load_personal_layouts();
-        assert_eq!(
-            first.project_layout,
-            DockLayout::single(EditorType::RustCustom)
-        );
+        assert_eq!(first.project_layout, DockLayout::single(EditorType::Hlsl));
         let restored = first.project_panes.get_mut(&1).unwrap().snapshot(&document);
         assert_eq!(restored.graph_pan, [123., 456.]);
         assert_eq!(restored.graph_zoom, 0.61);
@@ -3424,8 +3289,8 @@ mod tests {
             package_root
         );
         assert_eq!(
-            first.distribution.as_ref().unwrap().compile_root().unwrap(),
-            compile_root
+            first.distribution.as_ref().unwrap().native_root().unwrap(),
+            native_root
         );
     }
 
@@ -3448,7 +3313,7 @@ mod tests {
         let second = personal
             .split(1, super::super::dock::Axis::Horizontal)
             .unwrap();
-        personal.choose(second, EditorType::RustCustom);
+        personal.choose(second, EditorType::Hlsl);
         save(&file, &personal, &mut BTreeMap::new(), &document).unwrap();
         let (restored, _) = load(&file, WorkspaceKind::Project, &document).unwrap();
         assert_eq!(restored, personal);
@@ -3480,7 +3345,6 @@ mod tests {
         document.root.edges.push(module_engine_core::make_edge(
             "base", "value", "world", "speed",
         ));
-        document.custom_sources.clear();
         document.game = Some(module_engine_core::GameProject::empty());
         host::ensure_authoring_configuration(&mut document);
         let path = crate::project::source_root().join(".work/ui-team-fixture.json");
@@ -3587,128 +3451,6 @@ mod tests {
 #[cfg(test)]
 mod editor_choice_regression {
     use super::*;
-
-    #[test]
-    fn rust_toolbar_and_compact_inspector_remain_reachable_without_overlapping() {
-        let document = crate::game_host::demo_document();
-        let (_sources, mut editor) = super::super::tests::isolated_editor(document);
-        editor.preview_builder = PreviewBuilder::new();
-        editor.playing = false;
-        editor.current_source = "game-controller".into();
-        editor.custom_view = CustomView::Both;
-        editor.parse_custom();
-        editor.game_workbench.set_deferred_preparation(true);
-        let before = editor.document.clone();
-        let help = "Select a command parameter: number, string, or flag. A visual edit changes Rust and starts candidate compilation.";
-        for width in [440., 560., 800.] {
-            let ctx = egui::Context::default();
-            super::super::editor_ui::configure(&ctx);
-            let mut frame = |events| {
-                let output = ctx.run_ui(
-                    egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(
-                            egui::Pos2::ZERO,
-                            Vec2::new(width, 600.),
-                        )),
-                        events,
-                        ..Default::default()
-                    },
-                    |ui| editor.rust_area(ui),
-                );
-                let text = output
-                    .shapes
-                    .iter()
-                    .filter_map(|shape| match &shape.shape {
-                        egui::Shape::Text(t) => Some((
-                            t.galley.text().to_owned(),
-                            egui::Rect::from_min_size(t.pos, t.galley.size()),
-                        )),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
-                output.drop_without_applying_deltas();
-                text
-            };
-            let text = frame(vec![]);
-            if width < 700. {
-                assert!(!text.iter().any(|(label, _)| label == help));
-                let at = text
-                    .iter()
-                    .find(|(label, _)| label == "Selected expression")
-                    .unwrap()
-                    .1
-                    .center();
-                for pressed in [true, false] {
-                    frame(vec![
-                        egui::Event::PointerMoved(at),
-                        egui::Event::PointerButton {
-                            pos: at,
-                            button: egui::PointerButton::Primary,
-                            pressed,
-                            modifiers: egui::Modifiers::NONE,
-                        },
-                    ]);
-                }
-                let text = frame(vec![]);
-                assert!(text.iter().any(|(label, _)| label == help));
-                assert!(!text.iter().any(|(label, _)| label == "Custom / Rust"));
-            } else {
-                let inspector = text.iter().find(|(label, _)| label == help).unwrap().1;
-                for label in [
-                    "Custom / Rust",
-                    "game-controller",
-                    "Text",
-                    "Graph",
-                    "Side by side",
-                ] {
-                    let control = text.iter().find(|(text, _)| text == label).unwrap().1;
-                    assert!(
-                        control.right() <= inspector.left(),
-                        "{label} overlaps at {width}"
-                    );
-                }
-            }
-        }
-        assert_eq!(editor.document, before);
-    }
-
-    #[test]
-    fn viewport_to_rust_editor_parses_shared_source_without_a_text_change() {
-        let document = module_engine_core::demo_document(WorldKind::Objects);
-        let (_sources, mut editor) = super::super::tests::isolated_editor(document);
-        editor.preview_builder = PreviewBuilder::new();
-        editor.playing = false;
-        editor.workspace = WorkspaceKind::Project;
-        editor.project_layout = DockLayout::single(EditorType::Viewport);
-        let ctx = egui::Context::default();
-        for (time, kind) in [(1.0, EditorType::Viewport), (1.1, EditorType::RustCustom)] {
-            editor.project_layout.choose(1, kind);
-            let output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        Vec2::new(1200., 800.),
-                    )),
-                    time: Some(time),
-                    ..Default::default()
-                },
-                |ui| editor.draw(ui),
-            );
-            output.drop_without_applying_deltas();
-        }
-        assert!(
-            !editor.project_panes[&1]
-                .program
-                .as_ref()
-                .unwrap()
-                .nodes()
-                .is_empty()
-        );
-        assert_eq!(
-            editor.project_panes[&1].program.as_ref().unwrap().source(),
-            editor.document.custom_sources["speed"]
-        );
-    }
 }
 
 #[cfg(test)]

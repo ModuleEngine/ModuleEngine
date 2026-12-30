@@ -1123,7 +1123,7 @@ mod tests {
         for (node_id, new_id) in [
             ("extract", "fixture.scene-source"),
             ("viewport", "fixture.present-frame"),
-            ("speed", "fixture.script-scalar"),
+            ("speed", "fixture.scalar-source"),
         ] {
             let node = document
                 .root
@@ -1149,20 +1149,23 @@ mod tests {
             "render.source",
             "fixture.scene-source",
             "fixture.present-frame",
-            "fixture.script-scalar",
+            "fixture.scalar-source",
         ] {
             assert!(active.modules.contains(id), "{id}");
         }
         assert!(active.components.contains("mesh"));
-        assert!(
-            composition
-                .capture_lock(
-                    &document,
-                    document.engine_lock.as_ref().unwrap().profile.clone(),
-                    None
-                )
-                .unwrap_err()
-                .contains("explicit SDK identity")
+        // Native scalar providers require no source compiler SDK. Reusing the
+        // saved optional native SDK identity does not create a script runtime.
+        let native_lock = composition
+            .capture_lock(
+                &document,
+                document.engine_lock.as_ref().unwrap().profile.clone(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            native_lock.engine_lock.sdk,
+            document.engine_lock.as_ref().unwrap().sdk
         );
         composition
             .validate_lock(&document, Some(&crate::SdkIdentity::current()))

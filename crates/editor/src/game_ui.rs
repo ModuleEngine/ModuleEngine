@@ -14,7 +14,7 @@ use crate::{
     activity::{ActivitySnapshot, BuildProgress},
     canvas::{self, CanvasAction, CanvasEdge, CanvasNode, CanvasPort, CanvasState},
     game_host::{self, GameHost},
-    game_worker::{CustomApplyMode, GameSnapshot, GameWorker, WorkerCommand},
+    game_worker::{GameSnapshot, GameWorker, WorkerCommand},
     player,
 };
 use eframe::egui::{self, Color32, Vec2};
@@ -70,11 +70,7 @@ impl GameWorkbench {
 use module_engine_editor_composition::arpg::{ArpgInput, ExecutionGraphExt, GameInputExt};
 #[cfg(test)]
 use module_engine_editor_composition::two_arenas::ProjectExt;
-#[cfg(any(test, feature = "verification"))]
-use module_engine_script::ProgramStoreStats;
-use module_engine_script::{CompiledProgramStore, CompiledScript, JobLease, ScriptInput};
-#[cfg(test)]
-use module_engine_script::{ScriptCompiler, ScriptKind};
+use module_engine_jobs::JobLease;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -192,13 +188,13 @@ impl Drop for HostPreparation {
     }
 }
 fn retire_in_background(value: impl Send + 'static) {
-    let _ = module_engine_script::spawn_job(move |_| drop(value));
+    let _ = module_engine_jobs::spawn_job(move |_| drop(value));
 }
 #[derive(Clone, PartialEq, Eq)]
 struct PreparationContext {
     root: PathBuf,
     backend_root: PathBuf,
-    compile_root: Option<PathBuf>,
+    native_root: Option<PathBuf>,
     kind: WorldKind,
 }
 /// Requested paths/world paired with their canonical preparation context.
@@ -258,7 +254,6 @@ struct GameFrameCache {
 
 enum WorkerRequest {
     Document(Arc<GraphDocument>),
-    Custom(String),
     Restart,
 }
 impl GameFrameCache {
@@ -335,8 +330,6 @@ pub(crate) struct PoseAlternatives {
 
 pub struct GameWorkbench {
     modules: ModuleRegistry,
-    // Code outlives Stop; mutable script instances and Game actors do not.
-    programs: Arc<CompiledProgramStore>,
     pub host: Option<GameHost>,
     // Accepted authored baseline is separate from GameHost's live graphics
     // document: sync_document intentionally does not replace GameSession.
@@ -379,12 +372,7 @@ pub struct GameWorkbench {
     params: String,
     params_id: Option<String>,
     params_dirty: bool,
-    pending: Option<(String, mpsc::Receiver<Result<CompiledScript, String>>)>,
-    pending_job: Option<JobLease>,
-    pending_worker_epoch: Option<(u64, u64)>,
-    pub rejected: Option<(String, CompiledScript)>,
-    migration: String,
-    compile_root: Option<PathBuf>,
+    native_root: Option<PathBuf>,
     backend_root: Option<PathBuf>,
     play_session: bool,
     deferred_preparation: bool,
@@ -412,8 +400,6 @@ pub struct GameWorkbench {
     preview_preparation: Option<HostPreparation>,
     game_activity: Option<BuildProgress>,
     preview_activity: Option<BuildProgress>,
-    custom_activity: Option<BuildProgress>,
-    custom_errors: BTreeMap<String, String>,
     restart_error: Option<String>,
     restart_recovered: bool,
     rejected_game: Option<(GraphDocument, PreparationContext, String)>,
@@ -443,7 +429,6 @@ impl GameWorkbench {
     pub(super) fn with_modules(modules: ModuleRegistry) -> Self {
         Self {
             modules,
-            programs: Arc::default(),
             host: None,
             game_document: None,
             preview_host: None,
@@ -488,12 +473,7 @@ impl GameWorkbench {
             params: String::new(),
             params_id: None,
             params_dirty: false,
-            pending: None,
-            pending_job: None,
-            pending_worker_epoch: None,
-            rejected: None,
-            migration: "null".into(),
-            compile_root: None,
+            native_root: None,
             backend_root: None,
             play_session: false,
             deferred_preparation: false,
@@ -518,8 +498,6 @@ impl GameWorkbench {
             preview_preparation: None,
             game_activity: None,
             preview_activity: None,
-            custom_activity: None,
-            custom_errors: BTreeMap::new(),
             restart_error: None,
             restart_recovered: false,
             rejected_game: None,
@@ -540,7 +518,6 @@ impl GameWorkbench {
 }
 impl Drop for GameWorkbench {
     fn drop(&mut self) {
-        self.cancel_pending_custom();
         for slot in [&mut self.game_preparation, &mut self.preview_preparation] {
             if let Some(job) = slot.take() {
                 job.progress
@@ -580,20 +557,8 @@ impl GameWorkbench {
     ) {
         self.gpu_bridge = bridge;
     }
-    fn cancel_pending_custom(&mut self) {
-        self.pending_job.take();
-        if let Some(pending) = self.pending.take() {
-            retire_in_background(pending);
-        }
-    }
     pub fn performance(&self) -> WorkbenchPerformance {
         self.performance
-    }
-    /// Atomic counter snapshot only; native diagnostics never hash files or
-    /// wait for Cargo on the UI thread.
-    #[cfg(any(test, feature = "verification"))]
-    pub fn program_store_stats(&self) -> ProgramStoreStats {
-        self.programs.stats()
     }
     /// Most views use the authored entry scene and can borrow the document.
     /// Clone only when Scene intentionally previews another authored scene.
@@ -668,7 +633,7 @@ impl GameWorkbench {
             self.accepted_game_context = Some(PreparationContext {
                 root: host.root.clone(),
                 backend_root: host.backend_root.clone(),
-                compile_root: self.compile_root.clone(),
+                native_root: self.native_root.clone(),
                 kind: host.session.world_kind(),
             });
         }
@@ -859,24 +824,6 @@ impl GameWorkbench {
                 WorkerRequest::Restart => {
                     let _ = self.note_restart_result(reply.result.clone());
                 }
-                WorkerRequest::Custom(id) => match &reply.result {
-                    Ok(()) => {
-                        let previous = self.custom_errors.remove(&id);
-                        if previous.is_some() && self.error == previous {
-                            self.error = None;
-                        }
-                        if let Some(progress) = &self.custom_activity {
-                            progress.succeed("New Game Rust version applied");
-                        }
-                    }
-                    Err(error) => {
-                        self.custom_errors.insert(id, error.clone());
-                        self.error = Some(error.clone());
-                        if let Some(progress) = &self.custom_activity {
-                            progress.fail(error.clone());
-                        }
-                    }
-                },
             }
         }
         // Deferred GPU preparation can recover an external include without a
@@ -910,14 +857,10 @@ impl GameWorkbench {
         }
     }
     pub fn activity_snapshots(&self) -> Vec<ActivitySnapshot> {
-        let mut activities = [
-            &self.game_activity,
-            &self.preview_activity,
-            &self.custom_activity,
-        ]
-        .into_iter()
-        .filter_map(|activity| activity.as_ref().map(BuildProgress::snapshot))
-        .collect::<Vec<_>>();
+        let mut activities = [&self.game_activity, &self.preview_activity]
+            .into_iter()
+            .filter_map(|activity| activity.as_ref().map(BuildProgress::snapshot))
+            .collect::<Vec<_>>();
         if let Some(graph) = &self.graph_apply {
             activities.push(graph.job.progress.snapshot());
         }
@@ -1181,11 +1124,11 @@ impl GameWorkbench {
         &mut self,
         document: &GraphDocument,
         root: &Path,
-        compile_root: Option<&Path>,
+        native_root: Option<&Path>,
         kind: WorldKind,
         preview: bool,
     ) -> Result<(), String> {
-        let context = self.preparation_context(root, compile_root, kind)?;
+        let context = self.preparation_context(root, native_root, kind)?;
         let failed = if preview {
             &self.rejected_preview
         } else {
@@ -1245,14 +1188,13 @@ impl GameWorkbench {
     ) -> HostPreparation {
         let kind = context.kind;
         let root = context.root.clone();
-        let compile = context.compile_root.clone();
+        let compile = context.native_root.clone();
         let backend = context.backend_root.clone();
         let worker_document = candidate.clone();
         let worker_progress = progress.clone();
-        let programs = self.programs.clone();
         let dependencies = game_host::ShaderDependencyWatch::new(&candidate, &context.backend_root);
         let presentation_target = self.gpu_bridge.as_ref().map(|bridge| bridge.target());
-        let (receiver, job) = module_engine_script::spawn_job(move |cancelled| {
+        let (receiver, job) = module_engine_jobs::spawn_job(move |cancelled| {
             crate::game_host::new_at_with_controls(
                 worker_document,
                 &root,
@@ -1262,7 +1204,6 @@ impl GameWorkbench {
                 game_host::PreparationControls {
                     progress: Some(&worker_progress),
                     cancelled,
-                    programs,
                 },
             )
             .and_then(|mut host| {
@@ -1285,11 +1226,11 @@ impl GameWorkbench {
         &mut self,
         document: &GraphDocument,
         root: &Path,
-        compile_root: Option<&Path>,
+        native_root: Option<&Path>,
         kind: WorldKind,
         preview: bool,
     ) -> Result<(), String> {
-        let context = self.preparation_context(root, compile_root, kind)?;
+        let context = self.preparation_context(root, native_root, kind)?;
         if preview {
             self.preview_context = Some(context.clone());
         } else {
@@ -1314,7 +1255,7 @@ impl GameWorkbench {
         }
         if !preview && self.worker.is_some() {
             if self.accepted_game_context.as_ref() != Some(&context) {
-                return self.request_host_preparation(&candidate, root, compile_root, kind, false);
+                return self.request_host_preparation(&candidate, root, native_root, kind, false);
             }
             if self.game_document.as_ref() == Some(candidate.as_ref()) {
                 if self
@@ -1333,7 +1274,7 @@ impl GameWorkbench {
                         != candidate.game.as_ref().map(|game| &game.execution)
             });
             if structure_changed {
-                return self.request_host_preparation(&candidate, root, compile_root, kind, false);
+                return self.request_host_preparation(&candidate, root, native_root, kind, false);
             }
             if !self.play_session {
                 let authoring = self.game_document.as_ref().is_some_and(|previous| {
@@ -1367,13 +1308,7 @@ impl GameWorkbench {
                 *accepted_context = Some(context.clone());
             }
             if accepted_context.as_ref() != Some(&context) {
-                return self.request_host_preparation(
-                    &candidate,
-                    root,
-                    compile_root,
-                    kind,
-                    preview,
-                );
+                return self.request_host_preparation(&candidate, root, native_root, kind, preview);
             }
             if baseline == Some(candidate.as_ref()) && host.session.world_kind() == kind {
                 return Ok(());
@@ -1392,7 +1327,7 @@ impl GameWorkbench {
                     return self.request_host_preparation(
                         &candidate,
                         root,
-                        compile_root,
+                        native_root,
                         kind,
                         preview,
                     );
@@ -1421,7 +1356,7 @@ impl GameWorkbench {
                         return self.request_host_preparation(
                             &candidate,
                             root,
-                            compile_root,
+                            native_root,
                             kind,
                             preview,
                         );
@@ -1439,7 +1374,7 @@ impl GameWorkbench {
                 return Ok(());
             }
         }
-        self.request_host_preparation(&candidate, root, compile_root, kind, preview)
+        self.request_host_preparation(&candidate, root, native_root, kind, preview)
     }
     fn preparation_context(
         &mut self,
@@ -1468,7 +1403,7 @@ impl GameWorkbench {
         let context = PreparationContext {
             root,
             backend_root,
-            compile_root: compile.map(Path::to_path_buf),
+            native_root: compile.map(Path::to_path_buf),
             kind,
         };
         self.resolved_context = Some((
@@ -1481,8 +1416,8 @@ impl GameWorkbench {
         Ok(context)
     }
     /// The installed Engine supplies GPU tools; author assets live beside the JSON.
-    pub fn set_engine_context(&mut self, compile_root: Option<&Path>, backend_root: &Path) {
-        if self.compile_root.as_deref() != compile_root
+    pub fn set_engine_context(&mut self, native_root: Option<&Path>, backend_root: &Path) {
+        if self.native_root.as_deref() != native_root
             || self.backend_root.as_deref() != Some(backend_root)
         {
             self.cancel_graph_apply();
@@ -1507,7 +1442,7 @@ impl GameWorkbench {
             self.rejected_preview_dependencies = None;
             self.resolved_context = None;
         }
-        self.compile_root = compile_root.map(Path::to_path_buf);
+        self.native_root = native_root.map(Path::to_path_buf);
         self.backend_root = Some(backend_root.to_path_buf());
     }
     fn has_unloaded_graph_text(&self) -> bool {
@@ -1607,26 +1542,19 @@ impl GameWorkbench {
         self.game_frame = GameFrameCache::default();
         update_render_diagnostic(&mut self.error, &mut self.render_error, Ok(()));
         self.play_session = false;
-        self.cancel_pending_custom();
-        self.pending_worker_epoch = None;
-        self.custom_errors.clear();
         self.restart_error = None;
         self.restart_recovered = false;
-        if let Some(progress) = &self.custom_activity {
-            progress.succeed("Compilation cancelled after Stop; version not applied");
-        }
-        self.rejected = None;
     }
     pub fn ensure(
         &mut self,
         document: &GraphDocument,
         root: &Path,
-        compile_root: Option<&Path>,
+        native_root: Option<&Path>,
         kind: WorldKind,
     ) -> Result<(), String> {
-        self.compile_root = compile_root.map(Path::to_path_buf);
+        self.native_root = native_root.map(Path::to_path_buf);
         if self.deferred_preparation {
-            let result = self.ensure_deferred(document, root, compile_root, kind, false);
+            let result = self.ensure_deferred(document, root, native_root, kind, false);
             if let Err(error) = &result {
                 self.last_preparation_error = Some(error.clone());
             }
@@ -1675,15 +1603,9 @@ impl GameWorkbench {
             .backend_root
             .clone()
             .map(Ok)
-            .unwrap_or_else(|| game_host::backend_root_for(root, compile_root))?;
-        let mut host = crate::game_host::new_at_with_store(
-            candidate.clone(),
-            root,
-            &backend,
-            compile_root,
-            kind,
-            self.programs.clone(),
-        )?;
+            .unwrap_or_else(|| game_host::backend_root_for(root, native_root))?;
+        let mut host =
+            crate::game_host::new_at(candidate.clone(), root, &backend, native_root, kind)?;
         Self::frame_game_start(&mut host);
         self.host = Some(host);
         self.game_document = Some(candidate);
@@ -1694,48 +1616,6 @@ impl GameWorkbench {
         if let Some(target) = host.frame_target() {
             host.camera.target = target;
         }
-    }
-    /// Compile edited source in the background; current instances keep running.
-    pub fn request_custom(&mut self, id: &str, source: &str, compile_root: &Path) {
-        if self.pending.is_some()
-            || self
-                .worker_requests
-                .values()
-                .any(|request| matches!(request, WorkerRequest::Custom(_)))
-        {
-            self.error = Some("A Custom compilation is already running".into());
-            return;
-        }
-        let runtimes = match module_engine_player::script_runtime_registry() {
-            Ok(runtimes) => runtimes,
-            Err(error) => {
-                self.error = Some(error);
-                return;
-            }
-        };
-        self.rejected = None;
-        self.pending_worker_epoch = self
-            .worker_snapshot
-            .as_ref()
-            .map(|snapshot| (snapshot.actor_id, snapshot.epoch));
-        self.custom_errors.remove(id);
-        let root = compile_root.to_path_buf();
-        let source = source.to_owned();
-        let progress = BuildProgress::new(format!("Rust Custom {id}"));
-        let worker_progress = progress.clone();
-        let programs = self.programs.clone();
-        let (receive, job) = module_engine_script::spawn_job(move |cancelled| {
-            worker_progress.stage("Validating and preparing Rust; current version keeps running");
-            runtimes.resolve()?.prepare(ScriptInput::Authored {
-                sdk: &root,
-                source: &source,
-                programs: Some(&programs),
-                cancelled,
-            })
-        });
-        self.pending = Some((id.into(), receive));
-        self.pending_job = Some(job);
-        self.custom_activity = Some(progress);
     }
     pub fn tick(&mut self, dt: f64, playing: bool) -> Result<(), String> {
         // Pause discards only input the owner has not accepted. Accepted edge
@@ -1760,96 +1640,6 @@ impl GameWorkbench {
         }
         if playing && !waiting_for_host {
             self.play_session = true;
-        }
-        if let Some((id, receiver)) = &self.pending {
-            match receiver.try_recv() {
-                Ok(result) => {
-                    let id = id.clone();
-                    self.pending_job.take();
-                    self.pending = None;
-                    match result {
-                        Ok(candidate) => {
-                            if self.worker.is_some() {
-                                let current = self
-                                    .worker_snapshot
-                                    .as_ref()
-                                    .map(|snapshot| (snapshot.actor_id, snapshot.epoch));
-                                if let (Some((actor, epoch)), Some((current_actor, _))) =
-                                    (self.pending_worker_epoch.take(), current)
-                                    && actor == current_actor
-                                {
-                                    let request =
-                                        self.next_worker_request(WorkerRequest::Custom(id.clone()));
-                                    self.queue_worker_command(WorkerCommand::ApplyCustom {
-                                        id,
-                                        candidate: Box::new(candidate),
-                                        mode: CustomApplyMode::Compatible,
-                                        request,
-                                        epoch,
-                                    });
-                                    if let Some(progress) = &self.custom_activity {
-                                        progress.stage("Waiting to apply between game ticks");
-                                    }
-                                } else {
-                                    let error = "Game was replaced after compilation started; apply Rust again".to_owned();
-                                    self.custom_errors.insert(id, error.clone());
-                                    self.error = Some(error.clone());
-                                    if let Some(progress) = &self.custom_activity {
-                                        progress.fail(error);
-                                    }
-                                }
-                            } else if let Some(host) = &mut self.host {
-                                match host.apply_candidate(&id, candidate.clone(), false) {
-                                    Ok(()) => {
-                                        self.custom_errors.remove(&id);
-                                        self.error = None;
-                                        self.rejected = None;
-                                        if let Some(progress) = &self.custom_activity {
-                                            progress.succeed("New Rust version applied");
-                                        }
-                                    }
-                                    Err(e) => {
-                                        self.custom_errors.insert(id.clone(), e.clone());
-                                        if let Some(progress) = &self.custom_activity {
-                                            progress.fail(e.clone());
-                                        }
-                                        self.error = Some(e);
-                                        self.rejected = Some((id, candidate));
-                                    }
-                                }
-                            } else {
-                                let error =
-                                    "Game is not open; open Game and apply Rust again".to_owned();
-                                if let Some(progress) = &self.custom_activity {
-                                    progress.fail(error.clone());
-                                }
-                                self.custom_errors.insert(id, error.clone());
-                                self.error = Some(error);
-                            }
-                        }
-                        Err(e) => {
-                            self.custom_errors.insert(id, e.clone());
-                            if let Some(progress) = &self.custom_activity {
-                                progress.fail(e.clone());
-                            }
-                            self.error = Some(e);
-                        }
-                    }
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.custom_errors.insert(
-                        id.clone(),
-                        "Rust compilation thread ended without a result".into(),
-                    );
-                    self.pending_job.take();
-                    self.pending = None;
-                    self.error = Some("Rust compilation thread ended without a result".into());
-                    if let Some(progress) = &self.custom_activity {
-                        progress.fail("Rust compilation thread ended without a result");
-                    }
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
         }
         if self.worker.is_some() {
             if self
@@ -2005,11 +1795,11 @@ impl GameWorkbench {
         &mut self,
         document: &GraphDocument,
         root: &Path,
-        compile_root: Option<&Path>,
+        native_root: Option<&Path>,
         kind: WorldKind,
     ) -> Result<(), String> {
         if self.deferred_preparation {
-            let result = self.ensure_deferred(document, root, compile_root, kind, true);
+            let result = self.ensure_deferred(document, root, native_root, kind, true);
             if let Err(error) = &result {
                 self.last_preparation_error = Some(error.clone());
             }
@@ -2039,16 +1829,10 @@ impl GameWorkbench {
             .backend_root
             .clone()
             .map(Ok)
-            .unwrap_or_else(|| game_host::backend_root_for(root, compile_root))?;
+            .unwrap_or_else(|| game_host::backend_root_for(root, native_root))?;
         let candidate = candidate.into_owned();
-        let mut host = crate::game_host::new_at_with_store(
-            candidate.clone(),
-            root,
-            &backend,
-            compile_root,
-            kind,
-            self.programs.clone(),
-        )?;
+        let mut host =
+            crate::game_host::new_at(candidate.clone(), root, &backend, native_root, kind)?;
         host.set_services_enabled(false);
         self.preview_document = Some(Self::initial_preview_document(&host, candidate));
         self.preview_host = Some(host);
@@ -2160,7 +1944,7 @@ impl GameWorkbench {
         ui: &mut egui::Ui,
         document: &mut GraphDocument,
         root: &Path,
-        compile_root: Option<&Path>,
+        native_root: Option<&Path>,
         kind: WorldKind,
         playing: &mut bool,
     ) -> bool {
@@ -2180,7 +1964,7 @@ impl GameWorkbench {
                 .on_hover_text("Show CPU and GPU timings for the displayed Game frame");
         });
         self.set_frame_profiling(profile_frames);
-        if let Err(error) = self.ensure(document, root, compile_root, kind) {
+        if let Err(error) = self.ensure(document, root, native_root, kind) {
             self.error = Some(error);
         }
         if let Some(error) = &self.error {
@@ -2842,270 +2626,6 @@ impl GameWorkbench {
         });
         replacement
     }
-    /// Shared controls for both the Rust editor and the Game window. Compiled
-    /// instances and rejected state belong to Game, independently of preview Scripts.
-    pub fn custom_editor_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        id: &str,
-        source: Option<&str>,
-        compile_root: Option<&Path>,
-    ) {
-        let custom_pending = self.pending.is_some()
-            || self
-                .worker_requests
-                .values()
-                .any(|request| matches!(request, WorkerRequest::Custom(_)));
-        let instances = if let Some(snapshot) = &self.worker_snapshot {
-            snapshot
-                .custom
-                .iter()
-                .filter(|instance| instance.source_id == id)
-                .count()
-        } else {
-            self.host.as_ref().map_or(0, |host| {
-                host.script_sources
-                    .values()
-                    .filter(|source| source.as_str() == id)
-                    .count()
-            })
-        };
-        let available = !custom_pending
-            && self.game_preparation.is_none()
-            && instances > 0
-            && compile_root.is_some()
-            && source.is_some();
-        if ui
-            .add_enabled(available, egui::Button::new("Apply Rust"))
-            .clicked()
-            && let (Some(source), Some(root)) = (source, compile_root)
-        {
-            self.request_custom(id, source, root);
-        }
-        if let Some((pending, _)) = &self.pending {
-            ui.horizontal(|ui| { ui.spinner(); ui.label(format!("Game Rust {pending}: compiling in the background; wait for completion before the next Apply.")); });
-        } else if self
-            .worker_requests
-            .values()
-            .any(|request| matches!(request, WorkerRequest::Custom(_)))
-        {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Game Rust: waiting to apply between game ticks…");
-            });
-        } else if self.game_preparation.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Preparing Game to apply Rust…");
-            });
-        } else if !self.has_game_host() || instances == 0 {
-            ui.label("Game Custom is not ready yet. Preparation diagnostics are shown below and in operation status.");
-        } else if compile_root.is_none() {
-            ui.colored_label(
-                Color32::LIGHT_RED,
-                "The Rust compiler is unavailable for this package.",
-            );
-        }
-        if let Some(error) = self.custom_errors.get(id) {
-            egui::CollapsingHeader::new("Game Rust diagnostics")
-                .default_open(true)
-                .show(ui, |ui| {
-                    ui.colored_label(Color32::LIGHT_RED, error);
-                });
-        }
-        if let Some(snapshot) = &self.worker_snapshot {
-            let mut current = 0;
-            let mut previous = 0;
-            for instance in snapshot
-                .custom
-                .iter()
-                .filter(|instance| instance.source_id == id)
-            {
-                if Some(instance.source.as_str()) == source {
-                    current += 1;
-                } else {
-                    previous += 1;
-                }
-                if let Some(error) = &instance.error {
-                    ui.colored_label(
-                        Color32::LIGHT_RED,
-                        format!("Game instance {}: {error}", instance.instance),
-                    );
-                }
-            }
-            if current + previous > 0 {
-                ui.label(if previous == 0 {
-                    format!("Game: current source is compiled in {current} instances.")
-                } else {
-                    format!("Game: previous compiled version — {previous} instances, current — {current}.")
-                });
-            }
-        } else if let Some(host) = &self.host {
-            let mut current = 0;
-            let mut previous = 0;
-            for (instance, source_id) in &host.script_sources {
-                if source_id != id {
-                    continue;
-                }
-                if let Some(slot) = host.slots.get(instance) {
-                    match slot.lock() {
-                        Ok(active) if Some(active.source()) == source => current += 1,
-                        Ok(_) => previous += 1,
-                        Err(_) => {
-                            ui.colored_label(
-                                Color32::LIGHT_RED,
-                                format!("Game instance {instance}: Custom slot poisoned"),
-                            );
-                        }
-                    }
-                }
-            }
-            if current + previous > 0 {
-                ui.label(if previous == 0 {
-                    format!("Game: current source is compiled in {current} instances.")
-                } else {
-                    format!("Game: previous compiled version — {previous} instances, current — {current}.")
-                });
-            }
-        }
-        let rejected = if let Some(snapshot) = &self.worker_snapshot {
-            snapshot
-                .rejected
-                .get(id)
-                .map(|candidate| (id.to_owned(), candidate.source.clone()))
-        } else {
-            self.rejected
-                .as_ref()
-                .filter(|(rejected_id, _)| rejected_id == id)
-                .map(|(id, candidate)| (id.clone(), candidate.source().to_owned()))
-        };
-        if let Some((rejected_id, candidate_source)) = rejected {
-            if let Some(candidate) = self
-                .worker_snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.rejected.get(id))
-            {
-                ui.colored_label(
-                    Color32::LIGHT_RED,
-                    format!(
-                        "Game Rust, request #{}: {}",
-                        candidate.request, candidate.error
-                    ),
-                );
-            }
-            let fresh = source == Some(candidate_source.as_str());
-            ui.collapsing("Incompatible Game candidate: saved source", |ui| {
-                ui.code(&candidate_source);
-            });
-            if !fresh {
-                ui.colored_label(Color32::LIGHT_RED, "The candidate belongs to the previous source. Apply the current Rust before resetting or migrating state.");
-            }
-            ui.add_enabled_ui(fresh && !custom_pending, |ui| {
-                if ui.button("Apply with state reset").clicked() {
-                    let _ =
-                        self.apply_rejected_custom(&rejected_id, source.unwrap_or_default(), None);
-                }
-                ui.collapsing("Explicit Game state migration (JSON)", |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.migration)
-                            .code_editor()
-                            .desired_rows(4),
-                    );
-                    if ui.button("Apply with this state").clicked() {
-                        match module_engine_project::parse_authored_json(&self.migration) {
-                            Ok(state) => {
-                                let _ = self.apply_rejected_custom(
-                                    &rejected_id,
-                                    source.unwrap_or_default(),
-                                    Some(state),
-                                );
-                            }
-                            Err(error) => {
-                                self.custom_errors.insert(rejected_id.clone(), error);
-                            }
-                        }
-                    }
-                });
-            });
-        }
-    }
-
-    pub fn apply_rejected_custom(
-        &mut self,
-        id: &str,
-        current_source: &str,
-        state: Option<Value>,
-    ) -> Result<(), String> {
-        if self.worker.is_some() {
-            if self.pending.is_some()
-                || self
-                    .worker_requests
-                    .values()
-                    .any(|request| matches!(request, WorkerRequest::Custom(_)))
-            {
-                return Err("Wait for Game Rust application to finish".into());
-            }
-            let snapshot = self
-                .worker_snapshot
-                .as_ref()
-                .ok_or("Game is not ready yet")?;
-            let candidate = snapshot
-                .rejected
-                .get(id)
-                .ok_or("No rejected Game Rust candidate")?;
-            if candidate.source != current_source {
-                return Err("Game Rust candidate is stale; apply the current source first".into());
-            }
-            let epoch = snapshot.epoch;
-            let mode = state.map_or(CustomApplyMode::Reset, CustomApplyMode::Migrate);
-            let request = self.next_worker_request(WorkerRequest::Custom(id.into()));
-            self.queue_worker_command(WorkerCommand::ApplyRejected {
-                id: id.into(),
-                source: current_source.into(),
-                mode,
-                request,
-                epoch,
-            });
-            let progress = BuildProgress::new(format!("Rust Custom {id}: applying state"));
-            progress.stage("Waiting to apply between game ticks");
-            self.custom_activity = Some(progress);
-            return Ok(());
-        }
-        let result = (|| {
-            if self.pending.is_some() {
-                return Err("Wait for Game Rust compilation to finish".into());
-            }
-            let (candidate_id, candidate) = self
-                .rejected
-                .as_ref()
-                .ok_or("No rejected Game Rust candidate")?;
-            if candidate_id != id || candidate.source() != current_source {
-                return Err("Game Rust candidate is stale; apply the current source first".into());
-            }
-            let host = self.host.as_mut().ok_or("Game is not ready yet")?;
-            if let Some(state) = state {
-                host.apply_candidate_migrated(id, candidate, state)
-            } else {
-                host.apply_candidate(id, candidate.clone(), true)
-            }
-        })();
-        let progress = BuildProgress::new(format!("Rust Custom {id}: applying state"));
-        match &result {
-            Ok(()) => {
-                self.rejected = None;
-                self.custom_errors.remove(id);
-                self.error = None;
-                progress.succeed("Game Rust and state applied");
-            }
-            Err(error) => {
-                self.custom_errors.insert(id.into(), error.clone());
-                self.error = Some(error.clone());
-                progress.fail(error.clone());
-            }
-        }
-        self.custom_activity = Some(progress);
-        result
-    }
 
     pub fn set_animation_context(&mut self, root: &Path, selection_enabled: bool) {
         if self
@@ -3494,7 +3014,6 @@ impl GameWorkbench {
         }
         let mut draft = self.graph_draft.clone().unwrap();
         let before = draft.clone();
-        let update_source = sole_update_source(game, modules, &document.custom_sources);
         let mut apply = false;
         let mut discard = false;
         let mut params_changed = false;
@@ -3613,11 +3132,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                                 let node = SystemNode {
                                     id,
                                     module: descriptor.id.clone(),
-                                    params: default_system_params(
-                                        modules,
-                                        &descriptor.id,
-                                        update_source.as_deref(),
-                                    ),
+                                    params: json!({}),
                                     bindings,
                                     after: vec![],
                                 };
@@ -3788,11 +3303,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                         let node = SystemNode {
                             id: id.clone(),
                             module: module.clone(),
-                            params: default_system_params(
-                                modules,
-                                &module,
-                                update_source.as_deref(),
-                            ),
+                            params: json!({}),
                             bindings,
                             after: vec![],
                         };
@@ -3878,9 +3389,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
         let mut candidate = document.clone();
         candidate.game.as_mut().unwrap().execution = draft;
         let game = candidate.game.as_ref().unwrap();
-        if let Err(e) = game.validate_with_registry(registry).and_then(|()| {
-            validate_update_sources(&game.execution, modules, &candidate.custom_sources)
-        }) {
+        if let Err(e) = game.validate_with_registry(registry) {
             self.error = Some(format!("Draft rejected; saved graph unchanged: {e}"));
             return false;
         }
@@ -3900,7 +3409,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
             self.graph_request = Some(Box::new(candidate));
             return false;
         }
-        let compile = self.compile_root.clone();
+        let compile = self.native_root.clone();
         let backend = match self
             .backend_root
             .clone()
@@ -3921,13 +3430,12 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
         {
             runtime_document.game.as_mut().unwrap().entry_scene = self.scene.clone();
         }
-        match crate::game_host::new_at_with_store(
+        match crate::game_host::new_at(
             runtime_document.clone(),
             root,
             &backend,
             compile.as_deref(),
             kind,
-            self.programs.clone(),
         ) {
             Ok(mut host) => {
                 let changed = candidate.game != document.game;
@@ -4588,54 +4096,6 @@ fn attach_asset(
         asset_kind(path).ok_or("Choose model or texture")?,
     )
 }
-/// Reuse a source only when the authored schedule identifies it unambiguously.
-fn sole_update_source(
-    game: &module_engine_core::GameProject,
-    modules: &ModuleRegistry,
-    sources: &std::collections::BTreeMap<String, String>,
-) -> Option<String> {
-    let ids: std::collections::BTreeSet<_> =
-        game_host::script_ids(game, modules).into_iter().collect();
-    if ids.len() == 1 {
-        ids.into_iter().next().filter(|id| sources.contains_key(id))
-    } else {
-        None
-    }
-}
-
-fn default_system_params(modules: &ModuleRegistry, module: &str, source: Option<&str>) -> Value {
-    if modules.script_mode(module) == Some(ScriptMode::Update)
-        && let Some(source) = source
-    {
-        return json!({ "source_id": source });
-    }
-    json!({})
-}
-
-/// Validate the source binding before committing even a deferred Apply.
-pub(super) fn validate_update_sources(
-    execution: &ExecutionGraph,
-    modules: &ModuleRegistry,
-    sources: &std::collections::BTreeMap<String, String>,
-) -> Result<(), String> {
-    for node in execution.stages.iter().flat_map(|stage| &stage.nodes) {
-        if modules.script_mode(&node.module) == Some(ScriptMode::Update) {
-            let id = node
-                .params
-                .get("source_id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| format!("Update system '{}': choose a source_id", node.id))?;
-            if !sources.contains_key(id) {
-                return Err(format!(
-                    "Update system '{}': source '{id}' is missing",
-                    node.id
-                ));
-            }
-        }
-    }
-    Ok(())
-}
 
 pub(crate) fn attach_resource(
     object: &mut AuthoredObject,
@@ -4869,8 +4329,6 @@ fn connect_pins(
 }
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "rust-prototype-observation")]
-    include!("rust_prototype_p0.rs");
     fn game_pane_text(output: &egui::FullOutput) -> Vec<String> {
         output
             .shapes
@@ -4895,7 +4353,6 @@ mod tests {
             .root
             .edges
             .retain(|edge| matches!(edge.from_node.as_str(), "world" | "extract" | "renderer"));
-        document.custom_sources.clear();
         document.game = Some(module_engine_editor_composition::g1::project());
         let composition = CompositionContext::new(
             ModuleRegistry::builtin(),
@@ -4916,10 +4373,8 @@ mod tests {
             module_engine_host::HostOptions {
                 asset_root: root.clone(),
                 backend_root: None,
-                compile_root: None,
                 render: module_engine_host::RenderMode::Graph,
                 services: module_engine_host_services::HostServiceRegistry::new(),
-                script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
                 services_enabled: false,
             },
             None,
@@ -5067,633 +4522,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "addressed native repeated Play measurement, not a new latency threshold"]
-    fn repeated_play_records_first_accepted_control_frame_and_ui_intervals() {
-        module_engine_script::requires_offline_sdk!();
-        crate::requires_editor_vulkan!();
-        let root = crate::project::source_root();
-        let mut document = native_test_document();
-        document.game.as_mut().unwrap().audio_cues.clear();
-        let game = document.game.as_ref().unwrap();
-        let player = game.scenes[&game.entry_scene]
-            .objects
-            .iter()
-            .find(|entity| entity.components.contains_key("player"))
-            .unwrap()
-            .object
-            .id;
-        document.custom_sources.insert(
-            "game-controller".into(),
-            format!(
-                r#"// module-engine-inputs: {{"resources":[]}}
-// module-engine-state: {{"schema":"control.latency.v1","initial":{{"handled":false}}}}
-fn update(ctx: &mut ScriptContext) {{
-    if ctx.input["interact"].as_bool() == Some(true) {{
-        ctx.state["handled"] = serde_json::json!(true);
-        ctx.set_color({player}, [230, 60, 180, 255]);
-    }}
-}}
-"#
-            ),
-        );
-        let authored = serde_json::to_vec(&document).unwrap();
-        let context = egui::Context::default();
-        let mut workbench = GameWorkbench::default();
-        Arc::get_mut(&mut workbench.programs)
-            .unwrap()
-            .enable_reuse_diagnostics();
-        workbench.set_background_game(true, Some(&context));
-        let mut samples = Vec::new();
-        for phase in 0..6 {
-            let before = workbench.program_store_stats();
-            let start = std::time::Instant::now();
-            workbench
-                .ensure(&document, &root, Some(&root), WorldKind::Ecs)
-                .unwrap();
-            let mut callback_max = Duration::ZERO;
-            let mut interval_max = Duration::ZERO;
-            let mut previous_callback = start;
-            let mut submitted = false;
-            let mut controlled_tick = None;
-            let mut callbacks = 0_u64;
-            loop {
-                let callback = std::time::Instant::now();
-                interval_max = interval_max.max(callback.duration_since(previous_callback));
-                previous_callback = callback;
-                workbench.poll_preparation(&document).unwrap();
-                if !submitted && workbench.game_snapshot().is_some() {
-                    workbench.input = ArpgInput {
-                        interact: true,
-                        ..Default::default()
-                    }
-                    .into();
-                    submitted = true;
-                }
-                workbench.tick(1. / 60., true).unwrap();
-                let mut playing = true;
-                workbench.begin_ui_frame();
-                context
-                    .run_ui(
-                        egui::RawInput {
-                            screen_rect: Some(egui::Rect::from_min_size(
-                                egui::Pos2::ZERO,
-                                Vec2::new(640., 480.),
-                            )),
-                            ..Default::default()
-                        },
-                        |ui| {
-                            workbench.scene_ui(
-                                ui,
-                                &mut document,
-                                &root,
-                                Some(&root),
-                                WorldKind::Ecs,
-                                &mut playing,
-                            );
-                        },
-                    )
-                    .drop_without_applying_deltas();
-                workbench.finish_ui_frame();
-                callback_max = callback_max.max(callback.elapsed());
-                callbacks += 1;
-                if let Some(snapshot) = workbench.game_snapshot() {
-                    assert!(snapshot.fault.is_none(), "{:?}", snapshot.fault);
-                    if controlled_tick.is_none()
-                        && snapshot.input_ack > 0
-                        && snapshot
-                            .custom
-                            .iter()
-                            .any(|instance| instance.state["handled"] == true)
-                    {
-                        controlled_tick = Some(snapshot.state.tick);
-                    }
-                    if controlled_tick.is_some_and(|tick| {
-                        snapshot
-                            .frame_tick
-                            .is_some_and(|frame_tick| frame_tick >= tick)
-                    }) && snapshot.frame.is_some()
-                    {
-                        break;
-                    }
-                }
-                assert!(
-                    start.elapsed() < Duration::from_secs(180),
-                    "measurement watchdog: no accepted control frame"
-                );
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            let after = workbench.program_store_stats();
-            let sample = json!({"phase":phase,"cold":phase==0,"play_to_control_frame_ms":start.elapsed().as_secs_f64()*1000.,
-                "max_ui_callback_ms":callback_max.as_secs_f64()*1000.,"max_callback_interval_ms":interval_max.as_secs_f64()*1000.,"callbacks":callbacks,
-                "root_built":after.root_artifacts_built-before.root_artifacts_built,"root_fresh":after.root_artifacts_fresh-before.root_artifacts_fresh,
-                "hits":after.program_hits-before.program_hits,"input_acknowledged":submitted,"controlled_tick":controlled_tick});
-            eprintln!("native-control sample: {sample}");
-            samples.push(sample);
-            workbench.stop();
-            assert_eq!(serde_json::to_vec(&document).unwrap(), authored);
-        }
-        eprintln!(
-            "native-control series: {}",
-            json!({"samples":samples,"scope":"automated egui callbacks, real background preparation/actor/IPC and offscreen completed frames; no OS input/scanout measurement"})
-        );
-    }
-
-    #[test]
-    #[ignore = "native cache acceptance: run the compiled test binary with the normal native loader environment"]
-    fn scene_and_game_reuse_code_after_stop_with_independent_initial_state_and_workers() {
-        module_engine_script::requires_offline_sdk!();
-        crate::requires_editor_vulkan!();
-        let root = crate::project::source_root();
-        let mut document = native_test_document();
-        document.custom_sources.insert(
-            "game-controller".into(),
-            r#"// module-engine-state: {"schema":"workbench.reuse.v1","initial":{"ticks":0,"pid":0}}
-pub fn update(ctx: &mut ScriptContext) {
-    ctx.state["ticks"] = serde_json::json!(ctx.state["ticks"].as_u64().unwrap() + 1);
-    ctx.state["pid"] = serde_json::json!(std::process::id());
-}
-"#
-            .into(),
-        );
-        let before = serde_json::to_vec(&document).unwrap();
-        let mut workbench = GameWorkbench::default();
-        Arc::get_mut(&mut workbench.programs)
-            .expect("new workbench owns its program store")
-            .enable_reuse_diagnostics();
-        let programs = workbench.programs.clone();
-        let changed_environment_keys = |left: &BTreeMap<_, _>, right: &BTreeMap<_, _>| {
-            left.keys()
-                .chain(right.keys())
-                .filter(|key| left.get(*key) != right.get(*key))
-                .cloned()
-                .collect::<BTreeSet<_>>()
-        };
-        eprintln!("native-reuse phase: Game");
-        let phase_started = std::time::Instant::now();
-        let original_environment = std::env::vars_os().collect::<BTreeMap<_, _>>();
-        workbench
-            .ensure(&document, &root, Some(&root), WorldKind::Ecs)
-            .unwrap();
-        let game_programs = workbench.program_store_stats();
-        eprintln!(
-            "native-reuse wall: Game {} us",
-            phase_started.elapsed().as_micros()
-        );
-        let game_environment = std::env::vars_os().collect::<BTreeMap<_, _>>();
-        let old_slot = workbench.host.as_ref().unwrap().slots["game-controller"].clone();
-        for _ in 0..4 {
-            workbench.tick(0.02, true).unwrap();
-        }
-        let old_state = old_slot.lock().unwrap().state().unwrap();
-        assert!(old_state["ticks"].as_u64().unwrap() > 0);
-        let old_pid = old_state["pid"].as_u64().unwrap();
-        assert_ne!(old_pid, 0);
-        let before_scene = std::env::vars_os().collect::<BTreeMap<_, _>>();
-        eprintln!(
-            "native-reuse phase: Scene; after Game={game_programs:?}; changed env keys during Game init={:?}, before Scene={:?}",
-            changed_environment_keys(&original_environment, &game_environment),
-            changed_environment_keys(&game_environment, &before_scene),
-        );
-        let phase_started = std::time::Instant::now();
-        workbench
-            .ensure_preview(&document, &root, Some(&root), WorldKind::Ecs)
-            .unwrap();
-        eprintln!(
-            "native-reuse wall: Scene {} us",
-            phase_started.elapsed().as_micros()
-        );
-        let scene_programs = workbench.program_store_stats();
-        let scene_environment = std::env::vars_os().collect::<BTreeMap<_, _>>();
-        let preview_slot =
-            workbench.preview_host.as_ref().unwrap().slots["game-controller"].clone();
-        assert!(!Arc::ptr_eq(&old_slot, &preview_slot));
-        let initial = json!({"ticks":0,"pid":0});
-        assert_eq!(preview_slot.lock().unwrap().state().unwrap(), initial);
-        eprintln!(
-            "native-reuse phase: Stop; after Scene={scene_programs:?}; changed env keys during Scene init={:?}",
-            changed_environment_keys(&before_scene, &scene_environment),
-        );
-        workbench.stop();
-        assert!(Arc::ptr_eq(&programs, &workbench.programs));
-        assert!(workbench.host.is_none());
-        assert!(!workbench.is_play_session());
-        let stopped_environment = std::env::vars_os().collect::<BTreeMap<_, _>>();
-        assert!(scene_environment == stopped_environment);
-        eprintln!("native-reuse phase: Game after Stop");
-        let phase_started = std::time::Instant::now();
-        workbench
-            .ensure(&document, &root, Some(&root), WorldKind::Ecs)
-            .unwrap();
-        eprintln!(
-            "native-reuse wall: Game after Stop {} us",
-            phase_started.elapsed().as_micros()
-        );
-        let new_slot = workbench.host.as_ref().unwrap().slots["game-controller"].clone();
-        assert!(!Arc::ptr_eq(&old_slot, &new_slot));
-        assert!(!Arc::ptr_eq(&preview_slot, &new_slot));
-        assert_eq!(new_slot.lock().unwrap().state().unwrap(), initial);
-        assert_eq!(workbench.host.as_ref().unwrap().session.state().time, 0.);
-        workbench.tick(0.02, true).unwrap();
-        let new_state = new_slot.lock().unwrap().state().unwrap();
-        assert!(new_state["ticks"].as_u64().unwrap() > 0);
-        assert_ne!(new_state["pid"].as_u64().unwrap(), old_pid);
-        assert_eq!(old_slot.lock().unwrap().state().unwrap(), old_state);
-        assert_eq!(preview_slot.lock().unwrap().state().unwrap(), initial);
-        assert_eq!(serde_json::to_vec(&document).unwrap(), before);
-        let stats = workbench.program_store_stats();
-        assert_eq!(game_programs.root_artifacts_built, 1);
-        // Native graphics initialization can change the inherited environment
-        // (Windows drivers may add a per-drive current-directory entry). That
-        // is a different compile context, which must not be silently ignored.
-        if original_environment == game_environment {
-            assert_eq!(scene_programs.root_artifacts_built, 1);
-            assert_eq!(scene_programs.program_hits, 1);
-        } else {
-            assert!(scene_programs.root_artifacts_built <= 2);
-        }
-        assert_eq!(
-            stats.root_artifacts_built,
-            scene_programs.root_artifacts_built,
-            "after Game={game_programs:?}; after Scene={scene_programs:?}; after Stop/Game={stats:?}; changed env keys after Game={:?}, after Scene={:?}",
-            changed_environment_keys(&original_environment, &game_environment),
-            changed_environment_keys(&game_environment, &scene_environment)
-        );
-        assert!(
-            stats.program_hits > scene_programs.program_hits,
-            "program hits: {}",
-            stats.program_hits
-        );
-        println!(
-            "Workbench native reuse: after Game={game_programs:?}; after Scene={scene_programs:?}; after Stop/Game={stats:?}; changed environment keys after Game={:?}",
-            changed_environment_keys(&original_environment, &game_environment)
-        );
-    }
-
-    #[test]
-    #[ignore = "latency acceptance: run explicitly without competing Rust/GPU setup"]
-    fn interactive_game_ui_keeps_drawing_and_applying_rust_during_slow_ticks() {
-        module_engine_script::requires_offline_sdk!();
-        crate::requires_editor_vulkan!();
-        fn diagnostic(workbench: &GameWorkbench, expected_source: &str) -> String {
-            let requests: Vec<_> = workbench
-                .worker_requests
-                .iter()
-                .map(|(id, request)| {
-                    let kind = match request {
-                        WorkerRequest::Document(_) => "document",
-                        WorkerRequest::Custom(_) => "custom",
-                        WorkerRequest::Restart => "restart",
-                    };
-                    (*id, kind)
-                })
-                .collect();
-            let snapshot = workbench.game_snapshot().map(|snapshot| {
-                (
-                    snapshot.actor_id,
-                    snapshot.epoch,
-                    snapshot.sequence,
-                    snapshot.state.tick,
-                    snapshot.playing,
-                    snapshot.fault.clone(),
-                    snapshot.preparation_error.clone(),
-                    snapshot
-                        .custom
-                        .iter()
-                        .map(|instance| {
-                            (
-                                instance.instance.clone(),
-                                instance.source_id.clone(),
-                                instance.source == expected_source,
-                                instance.source.len(),
-                                instance.state.clone(),
-                            )
-                        })
-                        .collect::<Vec<_>>(),
-                )
-            });
-            format!(
-                "pending={:?}, custom_errors={:?}, requests={requests:?}, queued_commands={}, queued_inputs={}, error={:?}, snapshot(actor,epoch,sequence,tick,playing,fault,preparation,instances)={snapshot:?}",
-                workbench.pending.as_ref().map(|(id, _)| id),
-                workbench.custom_errors,
-                workbench.worker_commands.len(),
-                workbench.worker_inputs.len(),
-                workbench.error
-            )
-        }
-        let root = crate::project::source_root();
-        let id = "game-controller";
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let marker = root.join(format!(
-            ".work/game-ui-worker-{}-{nonce}.marker",
-            std::process::id()
-        ));
-        let source = format!(
-            "// module-engine-state: {{\"schema\":\"async.ui\",\"initial\":{{\"ticks\":0,\"live\":false}}}}\nfn update(ctx: &mut ScriptContext) {{ std::fs::write({:?}, b\"tick\").unwrap(); ctx.state[\"live\"] = serde_json::json!(false); ctx.state[\"ticks\"] = serde_json::json!(ctx.state[\"ticks\"].as_u64().unwrap()+1); }}",
-            marker.to_string_lossy()
-        );
-        let mut document = native_test_document();
-        document.custom_sources.insert(id.into(), source.clone());
-        let kind = game_host::world_kind(&document).unwrap();
-        let ctx = egui::Context::default();
-        let mut workbench = GameWorkbench::default();
-        workbench.set_background_game(true, Some(&ctx));
-        // Hold the Host before its second Custom exchange, outside the real
-        // worker's unchanged 150 ms deadline. The first exchange proves IPC.
-        use std::sync::{Condvar, Mutex};
-        struct Gate(Arc<(Mutex<bool>, Condvar)>);
-        impl Gate {
-            fn release(&self) {
-                *self.0.0.lock().unwrap() = true;
-                self.0.1.notify_all();
-            }
-        }
-        impl Drop for Gate {
-            fn drop(&mut self) {
-                self.release();
-            }
-        }
-        struct HeldHostStep {
-            calls: usize,
-            gate: Arc<(Mutex<bool>, Condvar)>,
-            entered: mpsc::Sender<()>,
-        }
-        impl ExecutableSystem for HeldHostStep {
-            fn step(&mut self, _: &mut SystemContext<'_>, _: &mut Value) -> Result<(), String> {
-                self.calls += 1;
-                if self.calls == 2 {
-                    self.entered.send(()).map_err(|error| error.to_string())?;
-                    let (released, _) = self
-                        .gate
-                        .1
-                        .wait_timeout_while(
-                            self.gate.0.lock().unwrap(),
-                            Duration::from_secs(180),
-                            |released| !*released,
-                        )
-                        .unwrap();
-                    if !*released {
-                        return Err("UI fixture Host gate was not released".into());
-                    }
-                }
-                Ok(())
-            }
-        }
-        let gate = Gate(Arc::new((Mutex::new(false), Condvar::new())));
-        let (entered, held) = mpsc::channel();
-        let step_gate = gate.0.clone();
-        let mut composition = crate::host::composition_at(&root).unwrap();
-        composition
-            .modules
-            .register_module(ModuleDescriptor {
-                id: "fixture.ui_hold".into(),
-                label: "Held Host step".into(),
-                description: "Test-only Host gate outside Custom exchange".into(),
-                inputs: vec![],
-                outputs: vec![],
-                properties: vec![],
-                roles: vec![],
-            })
-            .unwrap();
-        composition
-            .systems
-            .register(
-                SystemDescriptor {
-                    id: "fixture.ui_hold".into(),
-                    state_schema: "fixture.ui_hold/1".into(),
-                    ports: vec![],
-                    components: vec![],
-                    requires: vec![],
-                },
-                move |_| {
-                    Ok(Box::new(HeldHostStep {
-                        calls: 0,
-                        gate: step_gate.clone(),
-                        entered: entered.clone(),
-                    }))
-                },
-            )
-            .unwrap();
-        document.game.as_mut().unwrap().execution.stages[0]
-            .nodes
-            .insert(
-                0,
-                SystemNode {
-                    id: "ui-hold".into(),
-                    module: "fixture.ui_hold".into(),
-                    params: json!({}),
-                    bindings: BTreeMap::new(),
-                    after: vec![],
-                },
-            );
-        // Both catalogs were explicitly extended above. Retain the installed
-        // animation/runtime composition and its exact module versions.
-        let previous_profile =
-            module_engine_project::EngineProfile::from_document(&document).unwrap();
-        let mut blueprint = previous_profile.blueprint.clone();
-        blueprint.available_modules.insert("fixture.ui_hold".into());
-        blueprint.default_execution = document.game.as_ref().unwrap().execution.clone();
-        let mut fixture_profile =
-            module_engine_project::EngineProfile::new("fixture.ui-hold", "1", blueprint).unwrap();
-        if previous_profile.has_world_store_binding() {
-            fixture_profile = fixture_profile.with_world_store_reader().unwrap();
-        }
-        let sdk = module_engine_script::read_sdk_identity(&root).unwrap();
-        document.engine_profile = Some(fixture_profile.document_value().unwrap());
-        composition
-            .capture_lock(
-                &document,
-                fixture_profile.identity.clone(),
-                Some(sdk.clone()),
-            )
-            .unwrap()
-            .apply_to(&mut document);
-        fixture_profile
-            .validate_with_sdk(&document, &composition, Some(&sdk))
-            .unwrap();
-        composition.validate_lock(&document, Some(&sdk)).unwrap();
-        let profile = module_engine_script::TestArtifactGuard::new(
-            &root.join(".work/test-temp"),
-            "ui-held-profile",
-        )
-        .unwrap();
-        let host = GameHost::build(
-            document.clone(),
-            composition,
-            module_engine_host::HostOptions {
-                asset_root: root.clone(),
-                backend_root: Some(root.clone()),
-                compile_root: Some(root.clone()),
-                render: module_engine_host::RenderMode::Graph,
-                services: module_engine_player::service_registry_at(profile.path().to_path_buf())
-                    .unwrap(),
-                script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
-                services_enabled: false,
-            },
-            None,
-        )
-        .unwrap();
-        workbench.game_document = Some(document.clone());
-        workbench.compile_root = Some(root.clone());
-        workbench.install_worker(host);
-        let deadline = std::time::Instant::now() + Duration::from_secs(90);
-        while workbench.game_snapshot().is_none() {
-            workbench.poll_preparation(&document).unwrap();
-            assert!(
-                std::time::Instant::now() < deadline,
-                "real async Game did not prepare: {}",
-                diagnostic(&workbench, &source)
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(
-            workbench.host.is_none(),
-            "interactive UI must not retain the live host"
-        );
-        let actor = workbench.game_snapshot().unwrap().actor_id;
-        let identity = workbench.game_snapshot().unwrap().custom[0].identity;
-        let frame = |workbench: &mut GameWorkbench,
-                     document: &mut GraphDocument,
-                     playing: bool,
-                     phase: &str| {
-            workbench
-                .poll_preparation(document)
-                .unwrap_or_else(|error| {
-                    panic!(
-                        "{phase}: preparation {error}; {}",
-                        diagnostic(workbench, &document.custom_sources[id])
-                    )
-                });
-            // This used to synchronously catch up 15 ticks (~1.2 seconds).
-            workbench.tick(0.25, playing).unwrap_or_else(|error| {
-                panic!(
-                    "{phase}: tick {error}; {}",
-                    diagnostic(workbench, &document.custom_sources[id])
-                )
-            });
-            let mut playing = playing;
-            workbench.begin_ui_frame();
-            let output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        Vec2::new(640., 480.),
-                    )),
-                    ..Default::default()
-                },
-                |ui| {
-                    workbench.scene_ui(ui, document, &root, Some(&root), kind, &mut playing);
-                },
-            );
-            assert!(!output.shapes.is_empty(), "{phase}: UI produced no drawing");
-            output.drop_without_applying_deltas();
-            workbench.finish_ui_frame();
-        };
-        frame(&mut workbench, &mut document, false, "warmup");
-        workbench.tick(0., true).unwrap();
-        let marker_deadline = std::time::Instant::now() + Duration::from_secs(15);
-        while !marker.exists() {
-            workbench.poll_preparation(&document).unwrap();
-            assert!(
-                std::time::Instant::now() < marker_deadline,
-                "slow Custom never entered its real worker: {}",
-                diagnostic(&workbench, &source)
-            );
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        held.recv_timeout(Duration::from_secs(15)).unwrap();
-        let started = std::time::Instant::now();
-        for _ in 0..8 {
-            frame(&mut workbench, &mut document, true, "slow-tick UI latency");
-        }
-        assert!(
-            started.elapsed() < Duration::from_millis(600),
-            "UI waited for slow tick/catch-up: {:?}",
-            started.elapsed()
-        );
-        let edited = format!(
-            "{}\n// compatible live edit\n",
-            source.replace("json!(false)", "json!(true)")
-        );
-        document.custom_sources.insert(id.into(), edited.clone());
-        workbench.request_custom(id, &edited, &root);
-        assert!(workbench.pending.is_some());
-        let compile_deadline = std::time::Instant::now() + Duration::from_secs(90);
-        while workbench.pending.is_some() {
-            frame(
-                &mut workbench,
-                &mut document,
-                true,
-                "compile while Host held",
-            );
-            assert!(
-                std::time::Instant::now() < compile_deadline,
-                "real compilation did not finish while Host held"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(
-            workbench
-                .worker_requests
-                .values()
-                .any(|request| matches!(request, WorkerRequest::Custom(_))),
-            "compiled candidate must await publication by its Host"
-        );
-        assert!(
-            workbench
-                .game_snapshot()
-                .unwrap()
-                .custom
-                .iter()
-                .all(|instance| instance.source != edited)
-        );
-        assert!(workbench.custom_errors.is_empty());
-        gate.release();
-        let apply_deadline = std::time::Instant::now() + Duration::from_secs(90);
-        while !workbench
-            .game_snapshot()
-            .unwrap()
-            .custom
-            .iter()
-            .any(|instance| instance.source == edited && instance.state["live"] == true)
-        {
-            frame(&mut workbench, &mut document, true, "compile/apply");
-            assert!(
-                std::time::Instant::now() < apply_deadline,
-                "compiled Game candidate did not reach its actor: {}",
-                diagnostic(&workbench, &edited)
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        let snapshot = workbench.game_snapshot().unwrap();
-        assert_eq!(snapshot.actor_id, actor);
-        assert_eq!(snapshot.custom[0].identity, identity);
-        assert!(snapshot.state.tick > 0);
-        assert!(snapshot.custom[0].state["ticks"].as_u64().unwrap() > 0);
-        assert!(workbench.custom_errors.is_empty());
-        assert!(workbench.pending.is_none());
-        assert!(
-            !workbench
-                .worker_requests
-                .values()
-                .any(|request| matches!(request, WorkerRequest::Custom(_)))
-        );
-        let stopped = std::time::Instant::now();
-        workbench.stop();
-        assert!(
-            stopped.elapsed() < Duration::from_millis(200),
-            "Stop waited for worker destruction"
-        );
-        assert!(!workbench.has_game_host());
-        assert!(workbench.game_snapshot().is_none());
-        assert!(workbench.worker_commands.is_empty());
-        assert!(workbench.worker_requests.is_empty());
-        std::thread::sleep(Duration::from_millis(100));
-        let _ = std::fs::remove_file(marker);
-    }
-    #[test]
     fn pending_worker_document_coalesces_to_one_latest_candidate() {
         let document = native_test_document();
         let mut workbench = GameWorkbench::default();
@@ -5720,7 +4548,6 @@ pub fn update(ctx: &mut ScriptContext) {
     }
     #[test]
     fn interactive_undo_reverts_failed_gpu_target_and_paused_restart_bypasses_input_backlog() {
-        module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         let root = crate::project::source_root();
         let document = native_test_document();
@@ -5849,7 +4676,6 @@ pub fn update(ctx: &mut ScriptContext) {
     }
     #[test]
     fn rejected_full_host_retries_disk_header_repair_without_inline_edit() {
-        module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         let (mut workbench, mut document, root, context) = preparation_fixture();
         let relative = format!(".work/full-host-retry-{}.hlsli", std::process::id());
@@ -6279,7 +5105,7 @@ pub fn update(ctx: &mut ScriptContext) {
         );
         let (send, progress) = fake_host_job(&mut workbench, &document, context.clone());
         let mut changed_context = context;
-        changed_context.compile_root = None;
+        changed_context.native_root = None;
         workbench.game_context = Some(changed_context);
         assert!(send.send(Err("old SDK failure".into())).is_ok());
         workbench.poll_preparation(&document).unwrap();
@@ -6300,10 +5126,6 @@ pub fn update(ctx: &mut ScriptContext) {
             "Play waits for the initial source copy"
         );
         assert!(workbench.has_pending_preparation());
-        let (_custom_send, custom_receiver) = mpsc::channel();
-        let custom_progress = BuildProgress::new("Pending Rust");
-        workbench.custom_activity = Some(custom_progress.clone());
-        workbench.pending = Some(("controller".into(), custom_receiver));
         workbench.stop();
         let _ = send.send(Err("late canceled request".into()));
         workbench.poll_preparation(&document).unwrap();
@@ -6314,14 +5136,9 @@ pub fn update(ctx: &mut ScriptContext) {
             progress.snapshot().state,
             crate::activity::ActivityState::Succeeded
         );
-        assert_eq!(
-            custom_progress.snapshot().state,
-            crate::activity::ActivityState::Succeeded
-        );
     }
     #[test]
     fn deferred_gpu_change_preserves_paused_play_and_bad_hlsl_keeps_last_good() {
-        module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
@@ -6348,7 +5165,7 @@ pub fn update(ctx: &mut ScriptContext) {
             .unwrap();
         let retained_state = host.session.state().clone();
         let retained_camera = host.camera;
-        let slot = host.slots["game-controller"].clone();
+        let retained_host = host.instance_id();
         let host_address = host as *const GameHost;
         workbench.set_deferred_preparation(true);
         workbench.play_session = true; // A paused Play copy still owns its live state.
@@ -6387,10 +5204,7 @@ pub fn update(ctx: &mut ScriptContext) {
         assert_eq!(host.session.state(), &retained_state);
         assert_eq!(host.camera.target, retained_camera.target);
         assert_eq!(host.camera.yaw, retained_camera.yaw);
-        assert!(std::sync::Arc::ptr_eq(
-            &slot,
-            &host.slots["game-controller"]
-        ));
+        assert_eq!(retained_host, host.instance_id());
         assert!(host.accepted_document().execution_eq(&document));
         let before = host.render(160, 90).unwrap().rgba;
         let accepted = document.clone();
@@ -6441,10 +5255,7 @@ pub fn update(ctx: &mut ScriptContext) {
         assert_eq!(host.session.state(), &retained_state);
         assert!(host.accepted_document().execution_eq(&accepted));
         assert_eq!(host.render(160, 90).unwrap().rgba, before);
-        assert!(std::sync::Arc::ptr_eq(
-            &slot,
-            &host.slots["game-controller"]
-        ));
+        assert_eq!(retained_host, host.instance_id());
         assert!(workbench.activity_snapshots().iter().any(|activity| {
             activity.state == crate::activity::ActivityState::Failed
                 && activity
@@ -6619,61 +5430,6 @@ pub fn update(ctx: &mut ScriptContext) {
         );
     }
     use super::*;
-
-    #[test]
-    fn new_update_binding_uses_only_one_existing_authored_source() {
-        let modules = crate::host::registry().unwrap();
-        let mut game = module_engine_core::GameProject::empty();
-        let mut sources = std::collections::BTreeMap::from([
-            ("project-tick".into(), "first".into()),
-            ("other-tick".into(), "second".into()),
-        ]);
-        assert_eq!(sole_update_source(&game, &modules, &sources), None);
-        let node = |id: &str, source: &str| SystemNode {
-            id: id.into(),
-            module: "custom.rust.update".into(),
-            params: json!({"source_id":source}),
-            bindings: Default::default(),
-            after: vec![],
-        };
-        game.execution.stages = vec![SystemStage {
-            name: "Update".into(),
-            nodes: vec![
-                node("first", "project-tick"),
-                node("second", "project-tick"),
-            ],
-        }];
-        let chosen = sole_update_source(&game, &modules, &sources);
-        assert_eq!(chosen.as_deref(), Some("project-tick"));
-        assert_eq!(
-            default_system_params(&modules, "custom.rust.update", chosen.as_deref()),
-            json!({"source_id":"project-tick"})
-        );
-        assert_eq!(
-            default_system_params(&modules, "world.ecs", chosen.as_deref()),
-            json!({})
-        );
-        game.execution.stages[0]
-            .nodes
-            .push(node("third", "other-tick"));
-        assert_eq!(sole_update_source(&game, &modules, &sources), None);
-        game.execution.stages[0].nodes.pop();
-        assert!(validate_update_sources(&game.execution, &modules, &sources).is_ok());
-        let params = &mut game.execution.stages[0].nodes[0].params;
-        *params = json!({});
-        assert_eq!(
-            validate_update_sources(&game.execution, &modules, &sources).unwrap_err(),
-            "Update system 'first': choose a source_id"
-        );
-        game.execution.stages[0].nodes[0].params = json!({"source_id":"project-tick"});
-        sources.remove("project-tick");
-        assert!(validate_update_sources(&game.execution, &modules, &sources).is_err());
-        assert_eq!(sole_update_source(&game, &modules, &sources), None);
-        assert_eq!(
-            default_system_params(&modules, "custom.rust.update", None),
-            json!({})
-        );
-    }
 
     fn source_schema() -> ComponentSchema {
         let id = "example.stats";
@@ -7466,7 +6222,7 @@ pub fn update(ctx: &mut ScriptContext) {
             )
             .unwrap();
         let composition = CompositionContext::new(ModuleRegistry::builtin(), systems).unwrap();
-        let artifacts = module_engine_script::TestArtifactGuard::new(
+        let artifacts = module_engine_jobs::TestArtifactGuard::new(
             &crate::project::source_root().join(".work/test-temp"),
             "inspector-partial-prefab",
         )
@@ -7725,7 +6481,7 @@ pub fn update(ctx: &mut ScriptContext) {
         });
         before.components.get_mut("foo").unwrap()["value"] = json!(5.);
         validate_inspector_fixture(&document, &composition, &profile);
-        let artifacts = module_engine_script::TestArtifactGuard::new(
+        let artifacts = module_engine_jobs::TestArtifactGuard::new(
             &crate::project::source_root().join(".work/test-temp"),
             "inspector-exact-members",
         )
@@ -7802,7 +6558,7 @@ pub fn update(ctx: &mut ScriptContext) {
                 .components
                 .get_mut("foo")
                 .unwrap()["bar"]["value"] = json!(11.);
-            let artifacts = module_engine_script::TestArtifactGuard::new(
+            let artifacts = module_engine_jobs::TestArtifactGuard::new(
                 &crate::project::source_root().join(".work/test-temp"),
                 "inspector-owner-inheritance",
             )
@@ -7931,7 +6687,7 @@ pub fn update(ctx: &mut ScriptContext) {
 
     #[test]
     fn inspector_generated_noop_apply_preserves_authored_json_after_save() {
-        let artifacts = module_engine_script::TestArtifactGuard::new(
+        let artifacts = module_engine_jobs::TestArtifactGuard::new(
             &crate::project::source_root().join(".work/test-temp"),
             "inspector-generated-noop",
         )
@@ -8007,7 +6763,7 @@ pub fn update(ctx: &mut ScriptContext) {
 
     #[test]
     fn inspector_generated_noop_apply_keeps_future_prefab_inheritance_after_save() {
-        let artifacts = module_engine_script::TestArtifactGuard::new(
+        let artifacts = module_engine_jobs::TestArtifactGuard::new(
             &crate::project::source_root().join(".work/test-temp"),
             "inspector-generated-inheritance",
         )
@@ -8083,7 +6839,7 @@ pub fn update(ctx: &mut ScriptContext) {
 
     #[test]
     fn inspector_generated_apply_positive_controls_keep_intentional_local_values() {
-        let artifacts = module_engine_script::TestArtifactGuard::new(
+        let artifacts = module_engine_jobs::TestArtifactGuard::new(
             &crate::project::source_root().join(".work/test-temp"),
             "inspector-generated-controls",
         )
@@ -8386,7 +7142,7 @@ pub fn update(ctx: &mut ScriptContext) {
                 Ok(())
             }
         }
-        let artifacts = module_engine_script::TestArtifactGuard::new(
+        let artifacts = module_engine_jobs::TestArtifactGuard::new(
             &crate::project::source_root().join(".work/test-temp"),
             "inspector-prefix-owners",
         )
@@ -8788,183 +7544,6 @@ pub fn update(ctx: &mut ScriptContext) {
     }
 
     #[test]
-    fn game_rust_editor_shows_its_own_errors_and_applies_reset_and_migration_to_game_slots() {
-        module_engine_script::requires_offline_sdk!();
-        crate::requires_editor_vulkan!();
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .canonicalize()
-            .unwrap();
-        let id = "game-controller";
-        let first = "// module-engine-state: {\"schema\":\"ui.a\",\"initial\":{\"ticks\":0}}\nfn update(ctx: &mut ScriptContext) { ctx.state[\"ticks\"] = serde_json::json!(ctx.state[\"ticks\"].as_u64().unwrap() + 1); }";
-        let second = first.replace("ui.a", "ui.b");
-        let third = first.replace("ui.a", "ui.c");
-        let mut document = native_test_document();
-        document.custom_sources.insert(id.into(), first.into());
-        let mut workbench = GameWorkbench::default();
-        workbench
-            .ensure(&document, &root, Some(&root), WorldKind::Ecs)
-            .unwrap();
-        workbench.tick(1. / 60., true).unwrap();
-        let old_state = workbench.host.as_ref().unwrap().slots[id]
-            .lock()
-            .unwrap()
-            .state()
-            .unwrap();
-        let compiler = ScriptCompiler::new(root.clone(), root.join(".work/game-ui-custom-state"));
-        let candidate = compiler.compile_kind(&second, ScriptKind::Update).unwrap();
-        let (send, receiver) = mpsc::channel();
-        send.send(Ok(candidate)).unwrap();
-        workbench.pending = Some((id.into(), receiver));
-        workbench.tick(0., false).unwrap();
-        assert!(workbench.rejected.is_some());
-        assert_eq!(
-            workbench.host.as_ref().unwrap().slots[id]
-                .lock()
-                .unwrap()
-                .state()
-                .unwrap(),
-            old_state
-        );
-        assert!(
-            workbench
-                .apply_rejected_custom(id, &third, None)
-                .unwrap_err()
-                .contains("stale")
-        );
-        let ctx = egui::Context::default();
-        ctx.all_styles_mut(|style| style.animation_time = 0.);
-        let frame = |workbench: &mut GameWorkbench, source: &str, events| {
-            ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        Vec2::new(1100., 900.),
-                    )),
-                    events,
-                    ..Default::default()
-                },
-                |ui| workbench.custom_editor_ui(ui, id, Some(source), Some(&root)),
-            )
-        };
-        let output = frame(&mut workbench, &second, vec![]);
-        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().contains("previous compiled version"))));
-        let point = output
-            .shapes
-            .iter()
-            .find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.text() == "Apply with state reset" => {
-                    Some(text.pos + text.galley.size() * 0.5)
-                }
-                _ => None,
-            })
-            .expect("Game reset is available in the shared Rust UI");
-        output.drop_without_applying_deltas();
-        for pressed in [true, false] {
-            frame(
-                &mut workbench,
-                &second,
-                vec![
-                    egui::Event::PointerMoved(point),
-                    egui::Event::PointerButton {
-                        pos: point,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: Default::default(),
-                    },
-                ],
-            )
-            .drop_without_applying_deltas();
-        }
-        assert!(workbench.rejected.is_none());
-        assert_eq!(
-            workbench.host.as_ref().unwrap().slots[id]
-                .lock()
-                .unwrap()
-                .source(),
-            second
-        );
-        assert_eq!(
-            workbench.host.as_ref().unwrap().slots[id]
-                .lock()
-                .unwrap()
-                .state()
-                .unwrap(),
-            json!({"ticks":0})
-        );
-        workbench.rejected = Some((
-            id.into(),
-            compiler.compile_kind(&third, ScriptKind::Update).unwrap(),
-        ));
-        assert!(
-            workbench
-                .apply_rejected_custom(id, &third, Some(json!({"ticks":"wrong"})))
-                .is_err()
-        );
-        assert_eq!(
-            workbench.host.as_ref().unwrap().slots[id]
-                .lock()
-                .unwrap()
-                .source(),
-            second
-        );
-        workbench
-            .apply_rejected_custom(id, &third, Some(json!({"ticks":37})))
-            .unwrap();
-        assert_eq!(
-            workbench.host.as_ref().unwrap().slots[id]
-                .lock()
-                .unwrap()
-                .state()
-                .unwrap(),
-            json!({"ticks":37})
-        );
-        let (send, receiver) = mpsc::channel();
-        send.send(Err("Game compiler diagnostic from its own backend".into()))
-            .unwrap();
-        workbench.pending = Some((id.into(), receiver));
-        workbench.tick(0., false).unwrap();
-        let output = frame(&mut workbench, &third, vec![]);
-        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "Game compiler diagnostic from its own backend")));
-        output.drop_without_applying_deltas();
-        let (_send, receiver) = mpsc::channel();
-        workbench.pending = Some((id.into(), receiver));
-        let previous_error = workbench.error.clone();
-        let output = frame(&mut workbench, &third, vec![]);
-        let apply = output
-            .shapes
-            .iter()
-            .find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.text() == "Apply Rust" => {
-                    Some(text.pos + text.galley.size() * 0.5)
-                }
-                _ => None,
-            })
-            .unwrap();
-        output.drop_without_applying_deltas();
-        for pressed in [true, false] {
-            frame(
-                &mut workbench,
-                &third,
-                vec![
-                    egui::Event::PointerMoved(apply),
-                    egui::Event::PointerButton {
-                        pos: apply,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: Default::default(),
-                    },
-                ],
-            )
-            .drop_without_applying_deltas();
-        }
-        assert!(workbench.pending.is_some());
-        assert_eq!(
-            workbench.error, previous_error,
-            "disabled Apply must not submit or overwrite the pending operation"
-        );
-    }
-    #[test]
     fn scene_copy_template_creation_and_instance_fields_survive_save_and_template_edits() {
         let mut game = GameProject::demo();
         let copied = create_scene(&mut game, "arena", "another", true).unwrap();
@@ -9132,7 +7711,6 @@ pub fn update(ctx: &mut ScriptContext) {
     }
     #[test]
     fn removing_disconnected_ecs_does_not_replace_playing_object_host() {
-        module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
@@ -9159,10 +7737,8 @@ pub fn update(ctx: &mut ScriptContext) {
             module_engine_host::HostOptions {
                 asset_root: root.clone(),
                 backend_root: Some(root.clone()),
-                compile_root: None,
                 render: module_engine_host::RenderMode::Graph,
                 services: module_engine_host_services::HostServiceRegistry::new(),
-                script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
                 services_enabled: false,
             },
             None,
@@ -9185,101 +7761,6 @@ pub fn update(ctx: &mut ScriptContext) {
         assert_eq!(host.session.world_kind(), WorldKind::Objects);
         assert_eq!(host.session.state(), &before);
         assert_eq!(host.accepted_document(), &document);
-    }
-    #[test]
-    fn owned_custom_failure_and_cancel_keep_last_good_instance_running() {
-        module_engine_script::requires_offline_sdk!();
-        crate::requires_editor_vulkan!();
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .canonicalize()
-            .unwrap();
-        let artifacts = module_engine_script::TestArtifactGuard::new(
-            &root.join(".work/test-temp"),
-            "game-ui-owned-compile",
-        )
-        .unwrap();
-        let id = "game-controller";
-        let source = "// module-engine-state: {\"schema\":\"owned.ui/1\",\"initial\":{\"ticks\":0}}\nfn update(ctx: &mut ScriptContext) { ctx.state[\"ticks\"] = serde_json::json!(ctx.state[\"ticks\"].as_u64().unwrap() + 1); }";
-        let mut document = native_test_document();
-        document.custom_sources.insert(id.into(), source.into());
-        let composition = crate::host::composition_at(&root).unwrap();
-        let world_node = composition
-            .modules
-            .render_route(&document)
-            .unwrap()
-            .world
-            .id
-            .clone();
-        let host = GameHost::build(
-            document,
-            composition,
-            module_engine_host::HostOptions {
-                asset_root: root.clone(),
-                backend_root: None,
-                compile_root: Some(root.clone()),
-                render: module_engine_host::RenderMode::Headless { world_node },
-                services: module_engine_host_services::HostServiceRegistry::new(),
-                script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
-                services_enabled: false,
-            },
-            None,
-        )
-        .unwrap();
-        let mut workbench = GameWorkbench::default();
-        assert!(workbench.host.replace(host).is_none());
-        workbench.tick(1. / 60., true).unwrap();
-        let original = workbench.host.as_ref().unwrap().slots[id].clone();
-        let before = original.lock().unwrap().state().unwrap();
-        workbench.request_custom(
-            id,
-            "// module-engine-state: not json\nfn update(ctx: &mut ScriptContext) {}",
-            &root,
-        );
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while workbench.pending.is_some() {
-            workbench.tick(0., false).unwrap();
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        assert!(workbench.custom_errors.contains_key(id));
-        assert_eq!(original.lock().unwrap().source(), source);
-        assert_eq!(original.lock().unwrap().state().unwrap(), before);
-
-        let compiler = ScriptCompiler::new(root, artifacts.path().join("compile"));
-        let source = source.to_owned();
-        let (entered, started) = mpsc::channel();
-        let (release, released) = mpsc::channel();
-        let (observed, result) = mpsc::channel();
-        let (receiver, lease) = module_engine_script::spawn_job(move |cancelled| {
-            entered.send(()).unwrap();
-            released.recv().unwrap();
-            let result = compiler
-                .compile_kind_cancellable(&source, ScriptKind::Update, cancelled)
-                .map_err(|error| error.to_string());
-            observed.send(result.as_ref().unwrap_err().clone()).unwrap();
-            result
-        });
-        workbench.pending = Some((id.into(), receiver));
-        workbench.pending_job = Some(lease);
-        started.recv_timeout(Duration::from_secs(10)).unwrap();
-        // Cancellation is the same path used by Stop/Drop. The gated producer
-        // proves it returns without joining while the installed version lives.
-        workbench.cancel_pending_custom();
-        assert!(workbench.pending.is_none());
-        release.send(()).unwrap();
-        assert!(
-            result
-                .recv_timeout(Duration::from_secs(10))
-                .unwrap()
-                .contains("cancelled")
-        );
-        assert_eq!(original.lock().unwrap().state().unwrap(), before);
-        workbench.tick(1. / 60., true).unwrap();
-        assert_eq!(
-            original.lock().unwrap().state().unwrap()["ticks"],
-            before["ticks"].as_u64().unwrap() + 1
-        );
     }
     #[test]
     fn headless_graph_editor_keeps_incomplete_draft_out_of_saved_document() {

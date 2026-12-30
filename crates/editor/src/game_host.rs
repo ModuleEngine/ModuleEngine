@@ -3,37 +3,36 @@ pub use crate::game_templates::demo_document;
 #[cfg(any(test, feature = "verification"))]
 pub use crate::game_templates::puzzle_document;
 use module_engine_core::*;
-pub use module_engine_host::{GameHost, script_ids};
+pub use module_engine_host::GameHost;
 use module_engine_host::{HostOptions, RenderMode};
-use module_engine_script::CompiledProgramStore;
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, atomic::AtomicBool},
+    sync::atomic::AtomicBool,
 };
 
 pub fn new(
     document: GraphDocument,
     root: &Path,
-    compile_root: Option<&Path>,
+    native_root: Option<&Path>,
     kind: WorldKind,
 ) -> Result<GameHost, String> {
-    let backend = backend_root_for(root, compile_root)?;
-    new_at(document, root, &backend, compile_root, kind)
+    let backend = backend_root_for(root, native_root)?;
+    new_at(document, root, &backend, native_root, kind)
 }
 pub fn new_at(
     document: GraphDocument,
     root: &Path,
     backend_root: &Path,
-    compile_root: Option<&Path>,
+    native_root: Option<&Path>,
     kind: WorldKind,
 ) -> Result<GameHost, String> {
-    new_at_with_progress(document, root, backend_root, compile_root, kind, None)
+    new_at_with_progress(document, root, backend_root, native_root, kind, None)
 }
 pub fn new_at_with_progress(
     document: GraphDocument,
     root: &Path,
     backend_root: &Path,
-    compile_root: Option<&Path>,
+    native_root: Option<&Path>,
     kind: WorldKind,
     progress: Option<&crate::activity::BuildProgress>,
 ) -> Result<GameHost, String> {
@@ -41,7 +40,7 @@ pub fn new_at_with_progress(
         document,
         root,
         backend_root,
-        compile_root,
+        native_root,
         kind,
         progress,
         &AtomicBool::new(false),
@@ -51,7 +50,7 @@ pub fn new_at_with_progress_cancellable(
     document: GraphDocument,
     root: &Path,
     backend_root: &Path,
-    compile_root: Option<&Path>,
+    native_root: Option<&Path>,
     kind: WorldKind,
     progress: Option<&crate::activity::BuildProgress>,
     cancelled: &AtomicBool,
@@ -60,34 +59,11 @@ pub fn new_at_with_progress_cancellable(
         document,
         root,
         backend_root,
-        compile_root,
+        native_root,
         kind,
         PreparationControls {
             progress,
             cancelled,
-            programs: Arc::default(),
-        },
-    )
-}
-
-pub fn new_at_with_store(
-    document: GraphDocument,
-    root: &Path,
-    backend_root: &Path,
-    compile_root: Option<&Path>,
-    kind: WorldKind,
-    programs: Arc<CompiledProgramStore>,
-) -> Result<GameHost, String> {
-    new_at_with_controls(
-        document,
-        root,
-        backend_root,
-        compile_root,
-        kind,
-        PreparationControls {
-            progress: None,
-            cancelled: &AtomicBool::new(false),
-            programs,
         },
     )
 }
@@ -95,14 +71,13 @@ pub fn new_at_with_store(
 pub struct PreparationControls<'a> {
     pub progress: Option<&'a crate::activity::BuildProgress>,
     pub cancelled: &'a AtomicBool,
-    pub programs: Arc<CompiledProgramStore>,
 }
 
 pub fn new_at_with_controls(
     mut document: GraphDocument,
     root: &Path,
     backend_root: &Path,
-    compile_root: Option<&Path>,
+    native_root: Option<&Path>,
     kind: WorldKind,
     controls: PreparationControls<'_>,
 ) -> Result<GameHost, String> {
@@ -111,21 +86,18 @@ pub fn new_at_with_controls(
     // Play profiles belong to this authored project's personal data, never the
     // shipping Player's per-user profile or its installed Engine/SDK directory.
     let services = module_engine_player::service_registry_at(root.join(".user/editor-play-state"))?;
-    GameHost::build_cancellable_with_store(
+    GameHost::build_cancellable(
         document,
         composition,
         HostOptions {
             asset_root: root.into(),
             backend_root: Some(backend_root.into()),
-            compile_root: compile_root.map(Path::to_path_buf),
             render: RenderMode::Graph,
             services,
-            script_runtimes: module_engine_player::script_runtime_registry()?,
             services_enabled: true,
         },
         controls.progress,
         controls.cancelled,
-        Some(controls.programs),
     )
 }
 
@@ -259,19 +231,19 @@ impl ShaderDependencyWatch {
 /// Resolve only the package selected and checked by distribution policy. A
 /// relocated authored project supplies assets; it never has to contain DXC or
 /// installed backend files. Precompiled Player packages own both roots.
-pub fn backend_root_for(asset_root: &Path, compile_root: Option<&Path>) -> Result<PathBuf, String> {
-    let Some(compile_root) = compile_root else {
+pub fn backend_root_for(asset_root: &Path, native_root: Option<&Path>) -> Result<PathBuf, String> {
+    let Some(native_root) = native_root else {
         return asset_root.canonicalize().map_err(|e| e.to_string());
     };
-    let compile_root = compile_root.canonicalize().map_err(|e| e.to_string())?;
+    let native_root = native_root.canonicalize().map_err(|e| e.to_string())?;
     // A Full source project can itself be named `.sdk`. Native editor sources
     // distinguish it from the intentionally reduced Team Custom SDK.
-    if compile_root.join("crates/editor/src/main.rs").is_file() {
-        return Ok(compile_root);
+    if native_root.join("crates/editor/src/main.rs").is_file() {
+        return Ok(native_root);
     }
-    if compile_root.file_name().is_some_and(|name| name == ".sdk")
-        && compile_root.join("crates/engine-core/Cargo.toml").is_file()
-        && let Some(package) = compile_root.parent()
+    if native_root.file_name().is_some_and(|name| name == ".sdk")
+        && native_root.join("crates/engine-core/Cargo.toml").is_file()
+        && let Some(package) = native_root.parent()
     {
         let manifest: crate::distribution::PackageManifest = serde_json::from_slice(
             &std::fs::read(package.join(crate::distribution::MANIFEST_NAME))

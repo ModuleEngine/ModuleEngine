@@ -220,9 +220,9 @@
   },
   "engine_lock": {
     "profile": {
-      "fingerprint": "d4f48a958179670cd78451c70cd1a5eac2528338eccbe77d3968dfd9d2e29f32",
       "id": "module-engine.arpg",
-      "version": "1"
+      "version": "1",
+      "fingerprint": "d4f48a958179670cd78451c70cd1a5eac2528338eccbe77d3968dfd9d2e29f32"
     },
     "lock_fingerprint": "d6d58d28f38abb6c6c8b03f97e4d0a03cf21819749e3e6a4cbb3891d0618fab2",
     "component_schemas": {

@@ -10,12 +10,10 @@ pub(crate) mod tests {
     pub(crate) fn document() -> GraphDocument {
         let mut document =
             crate::host::gpu_document(WorldKind::Ecs, module_engine_vulkan::RenderPath::Forward);
-        document.root.nodes.retain(|node| {
-            !matches!(
-                node.module.as_str(),
-                "custom.rust" | "custom.rust.update" | "clock.time" | "scalar.value"
-            )
-        });
+        document
+            .root
+            .nodes
+            .retain(|node| !matches!(node.module.as_str(), "clock.time" | "scalar.value"));
         let ids = document
             .root
             .nodes
@@ -26,7 +24,6 @@ pub(crate) mod tests {
             .root
             .edges
             .retain(|edge| ids.contains(&edge.from_node) && ids.contains(&edge.to_node));
-        document.custom_sources.clear();
         let object = AuthoredObject::new(WorldObject {
             id: 1,
             parent: None,

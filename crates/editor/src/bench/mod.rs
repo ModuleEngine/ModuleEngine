@@ -279,7 +279,7 @@ fn game(id: &str, scenario: &GameScenario, root: &Path, folder: &Path) -> Result
         } else {
             root.join(scenario.assets)
         };
-        let compile_root = scenario.compile.then(|| root.to_owned());
+        let native_root = scenario.compile.then(|| root.to_owned());
         let composition = crate::host::composition_at(root)?;
         let document =
             if let Some(dir) = std::env::var_os("MODULE_ENGINE_BENCHMARK_R06_GAME_FIXTURES") {
@@ -301,10 +301,9 @@ fn game(id: &str, scenario: &GameScenario, root: &Path, folder: &Path) -> Result
             HostOptions {
                 asset_root,
                 backend_root: Some(root.into()),
-                compile_root,
+                native_root,
                 render: RenderMode::Graph,
                 services: module_engine_player::service_registry_at(storage)?,
-                script_runtimes: module_engine_player::script_runtime_registry()?,
                 services_enabled: true,
             },
             None,

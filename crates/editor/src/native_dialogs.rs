@@ -226,7 +226,7 @@ mod tests {
         use super::*;
         #[test]
         fn directory_hint_resolves_the_same_unicode_directory_and_missing_hints_are_optional() {
-            let fixture = module_engine_script::TestArtifactGuard::new(
+            let fixture = module_engine_jobs::TestArtifactGuard::new(
                 &std::env::temp_dir(),
                 "r64-dialog-hints",
             )
@@ -286,7 +286,7 @@ mod tests {
                 );
                 return;
             }
-            let fixture = module_engine_script::TestArtifactGuard::new(
+            let fixture = module_engine_jobs::TestArtifactGuard::new(
                 &std::env::temp_dir(),
                 "r64-missing-pickers",
             )
@@ -317,11 +317,9 @@ mod tests {
     #[test]
     #[ignore = "Requires a desktop and an operator to accept and cancel native selections"]
     fn native_dialogs_choose_and_cancel() {
-        let fixture = module_engine_script::TestArtifactGuard::new(
-            &std::env::temp_dir(),
-            "r64-native-dialogs",
-        )
-        .unwrap();
+        let fixture =
+            module_engine_jobs::TestArtifactGuard::new(&std::env::temp_dir(), "r64-native-dialogs")
+                .unwrap();
         let root = fixture.path();
         let project = root.join("project.json");
         let copy = root.join("copy.json");

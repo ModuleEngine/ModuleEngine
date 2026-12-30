@@ -268,7 +268,7 @@ mod tests {
         for value in ["", "relative/personal", "."] {
             assert!(parse_diagnostic_personal_root(Some(OsStr::new(value))).is_err());
         }
-        let guard = module_engine_script::TestArtifactGuard::new(
+        let guard = module_engine_jobs::TestArtifactGuard::new(
             &std::env::temp_dir().join("module-engine-diagnostic-settings"),
             "personal-root",
         )

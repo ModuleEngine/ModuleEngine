@@ -43,12 +43,10 @@ fn source_game_document(
 ) -> GraphDocument {
     let mut document = starter_engine();
     // The starter's scalar demonstration is not part of a selected game.
-    document.root.nodes.retain(|node| {
-        !matches!(
-            node.module.as_str(),
-            "custom.rust" | "clock.time" | "scalar.value"
-        )
-    });
+    document
+        .root
+        .nodes
+        .retain(|node| !matches!(node.module.as_str(), "clock.time" | "scalar.value"));
     let ids = document
         .root
         .nodes
@@ -59,7 +57,6 @@ fn source_game_document(
         .root
         .edges
         .retain(|edge| ids.contains(&edge.from_node) && ids.contains(&edge.to_node));
-    document.custom_sources.clear();
     document.name = name.into();
     document = (module_engine_editor_composition::authoring()
         .template(template)

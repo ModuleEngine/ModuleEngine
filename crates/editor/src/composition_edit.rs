@@ -652,12 +652,10 @@ mod tests {
             module_engine_host::HostOptions {
                 asset_root: fixture.root.clone(),
                 backend_root: Some(backend.clone()),
-                compile_root: None,
                 render: module_engine_host::RenderMode::Headless { world_node },
                 // Headless execution is separate from the enabled-registry
                 // before/after request control above; it opens no endpoint.
                 services: module_engine_host_services::HostServiceRegistry::new(),
-                script_runtimes: module_engine_player::script_runtime_registry().unwrap(),
                 services_enabled: true,
             },
             None,

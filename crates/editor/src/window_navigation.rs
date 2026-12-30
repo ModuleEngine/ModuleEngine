@@ -209,7 +209,7 @@ mod tests {
 
     #[test]
     fn existing_windows_reuse_the_last_active_matching_area() {
-        let mut layout = DockLayout::single(EditorType::RustCustom);
+        let mut layout = DockLayout::single(EditorType::Hlsl);
         let second = layout.split(1, Axis::Horizontal).unwrap();
         let third = layout.split(second, Axis::Vertical).unwrap();
         layout.choose(third, EditorType::Viewport);
@@ -220,7 +220,7 @@ mod tests {
         let opened = navigation
             .open(
                 &mut layout,
-                EditorType::RustCustom,
+                EditorType::Hlsl,
                 &EditorDescriptor::builtins(true),
             )
             .unwrap();
@@ -234,7 +234,7 @@ mod tests {
             navigation
                 .open(
                     &mut layout,
-                    EditorType::RustCustom,
+                    EditorType::Hlsl,
                     &EditorDescriptor::builtins(true)
                 )
                 .unwrap()

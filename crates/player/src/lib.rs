@@ -16,6 +16,8 @@ pub mod presentations;
 #[cfg(feature = "ui")]
 pub mod script_ui;
 #[cfg(feature = "ui")]
+pub mod settings_check;
+#[cfg(feature = "ui")]
 pub mod ui;
 
 pub use composition::{

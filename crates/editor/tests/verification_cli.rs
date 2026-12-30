@@ -5,7 +5,7 @@ use std::process::Command;
 fn self_check_matches_editor_features() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let fixture =
-        module_engine_script::TestArtifactGuard::new(&root.join(".work/test-temp"), "editor-cli")
+        module_engine_jobs::TestArtifactGuard::new(&root.join(".work/test-temp"), "editor-cli")
             .unwrap();
     let report = fixture.path().join("self-check");
     let output = Command::new(env!("CARGO_BIN_EXE_module-engine-editor"))
@@ -61,11 +61,9 @@ fn self_check_matches_editor_features() {
 #[test]
 fn graph_only_project_is_rejected_before_render_or_export() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let fixture = module_engine_script::TestArtifactGuard::new(
-        &root.join(".work/test-temp"),
-        "graph-only-cli",
-    )
-    .unwrap();
+    let fixture =
+        module_engine_jobs::TestArtifactGuard::new(&root.join(".work/test-temp"), "graph-only-cli")
+            .unwrap();
     let source = fixture.path().join("candidate.json");
     let destination = fixture.path().join("output");
     let mut value: serde_json::Value =

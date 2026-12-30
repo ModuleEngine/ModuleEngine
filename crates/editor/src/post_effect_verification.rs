@@ -21,7 +21,7 @@ pub fn baseline(source: &Path, output: &Path) -> Result<(), String> {
     let source = source.canonicalize().map_err(|error| error.to_string())?;
     let starter = project::read(&source)?;
     let distribution = distribution::detect(&source, &starter, None)?;
-    let compiler = distribution.compile_root()?;
+    let compiler = distribution.native_root()?;
     let backend = &distribution.package_root;
     fs::create_dir(output).map_err(|error| error.to_string())?;
     let output = output.canonicalize().map_err(|error| error.to_string())?;

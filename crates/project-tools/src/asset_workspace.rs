@@ -1350,7 +1350,7 @@ impl AssetWorkspace {
             document,
             candidate,
             changes,
-            format!("Move asset: {old} в†’ {new}"),
+            format!("Move asset: {old} РІвЂ вЂ™ {new}"),
             None,
         )?;
         operation.diagnostics = diagnostics;
@@ -2953,6 +2953,14 @@ mod tests {
             let asset = id(&doc, "assets/textures/a.png");
             let mut field =
                 property_asset_field(scope.clone(), json!("assets/textures/a.png"), false);
+            // This native fixture requires a genuinely connected clock provider;
+            // availability cannot be inferred from an unused scalar input.
+            doc.root
+                .edges
+                .retain(|edge| !(edge.to_node == "world" && edge.to_port == "speed"));
+            doc.root.edges.push(module_engine_core::make_edge(
+                "clock", "value", "world", "speed",
+            ));
             field.requires_modules = vec!["clock.time".into()];
             field.requires_components = vec!["legacy.gate".into()];
             let mut gate = property_asset_field(

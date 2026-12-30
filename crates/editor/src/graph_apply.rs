@@ -46,7 +46,7 @@ impl GameWorkbench {
         if self.has_unloaded_graph_text() || self.graph_draft.as_ref() != Some(&game.execution) {
             return Err("The graph draft changed before preparation".into());
         }
-        let compile = self.compile_root.clone();
+        let compile = self.native_root.clone();
         let context = self.preparation_context(root, compile.as_deref(), kind)?;
         self.normalize_selection(game);
         game.entry_scene.clone_from(&self.scene);

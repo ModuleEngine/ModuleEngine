@@ -25,9 +25,11 @@ use module_engine_jobs::JobLease;
 use player_settings::PlayerSettingsState;
 use retained_presentation::RetainedPresentation;
 use serde_json::{Value, json};
+#[cfg(test)]
+use std::path::Path;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -766,7 +768,6 @@ impl GameHost {
             }
         }
         self.presentation_revision = next_presentation_revision();
-        self.reset_presentation_history();
         Ok(())
     }
 

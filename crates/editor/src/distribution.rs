@@ -1,5 +1,5 @@
 //! Explicit delivery profiles and source capability checks, independent of tools.
-use module_engine_core::{Graph, GraphDocument, ModuleRegistry, ScriptMode};
+use module_engine_core::{Graph, GraphDocument, ModuleRegistry};
 use module_engine_project::{
     collect_hlsl_source_dependencies, hash_bytes, hash_file, normalize_relative, resolve_relative,
 };
@@ -54,8 +54,6 @@ pub struct ProjectEngineBinding {
     pub profile: DistributionProfile,
     #[serde(default)]
     pub blueprint_hash: Option<String>,
-    #[serde(default)]
-    pub gameplay_source_ids: BTreeSet<String>,
 }
 impl ProjectEngineBinding {
     pub fn from_distribution(distribution: &Distribution) -> Result<Self, String> {
@@ -77,7 +75,6 @@ impl ProjectEngineBinding {
             profile: distribution.profile,
             blueprint_hash: (distribution.profile == DistributionProfile::Team)
                 .then(|| distribution.frozen_hash.clone()),
-            gameplay_source_ids: distribution.gameplay_source_ids.clone(),
         })
     }
 }
@@ -206,11 +203,7 @@ pub struct PackageManifest {
     #[serde(default)]
     pub module_sources: BTreeMap<String, Vec<String>>,
     #[serde(default)]
-    pub gameplay_source_ids: BTreeSet<String>,
-    #[serde(default)]
     pub blueprint_hash: Option<String>,
-    #[serde(default)]
-    pub sdk_files: BTreeMap<String, String>,
     #[serde(default)]
     pub backend_files: BTreeMap<String, String>,
 }
@@ -222,23 +215,11 @@ pub struct Distribution {
     pub diagnostics: Vec<String>,
     manifest: Option<PackageManifest>,
     frozen_hash: String,
-    gameplay_source_ids: BTreeSet<String>,
-    custom_consent: Option<crate::team_custom_consent::Consent>,
 }
 pub fn detect(
     project_path: &Path,
     document: &GraphDocument,
     requested: Option<DistributionProfile>,
-) -> Result<Distribution, String> {
-    let state = crate::team_custom_consent::state_directory();
-    detect_with_consent_directory(project_path, document, requested, state.as_deref())
-}
-
-pub(crate) fn detect_with_consent_directory(
-    project_path: &Path,
-    document: &GraphDocument,
-    requested: Option<DistributionProfile>,
-    consent_directory: Option<&Path>,
 ) -> Result<Distribution, String> {
     let current = std::env::current_dir().map_err(|e| e.to_string())?;
     let absolute = if project_path.is_absolute() {
@@ -331,17 +312,6 @@ pub(crate) fn detect_with_consent_directory(
             .push("Complete source manifest is missing; Engine authoring is unavailable".into());
     }
     let modules = crate::host::registry_at(&package_root)?;
-    let gameplay_source_ids = manifest
-        .as_ref()
-        .filter(|m| m.profile == DistributionProfile::Team)
-        .map(|m| m.gameplay_source_ids.clone())
-        .or_else(|| {
-            binding
-                .as_ref()
-                .filter(|b| b.profile == DistributionProfile::Team)
-                .map(|b| b.gameplay_source_ids.clone())
-        })
-        .unwrap_or_else(|| gameplay_sources(document, &modules));
     let frozen_hash = manifest
         .as_ref()
         .filter(|m| m.profile == DistributionProfile::Team)
@@ -352,23 +322,10 @@ pub(crate) fn detect_with_consent_directory(
                 .filter(|b| b.profile == DistributionProfile::Team)
                 .and_then(|b| b.blueprint_hash.clone())
         })
-        .unwrap_or(blueprint_hash(document, &gameplay_source_ids, &modules)?);
+        .unwrap_or(blueprint_hash(document, &modules)?);
     if profile == DistributionProfile::Team {
         diagnostics.push("Team profile permanently disables Engine authoring".into());
     }
-    let custom_consent = if profile == DistributionProfile::Team
-        && (!document.custom_sources.is_empty() || !gameplay_source_ids.is_empty())
-    {
-        let sdk_files = manifest.as_ref().map(|manifest| &manifest.sdk_files);
-        let scope = serde_json::to_vec(&(&frozen_hash, sdk_files)).map_err(|e| e.to_string())?;
-        Some(crate::team_custom_consent::Consent::load(
-            &absolute,
-            &scope,
-            consent_directory,
-        ))
-    } else {
-        None
-    };
     let distribution = Distribution {
         profile,
         package_root,
@@ -376,36 +333,11 @@ pub(crate) fn detect_with_consent_directory(
         diagnostics,
         manifest,
         frozen_hash,
-        gameplay_source_ids,
-        custom_consent,
     };
     distribution.validate_document(document)?;
     Ok(distribution)
 }
 impl Distribution {
-    pub(crate) fn custom_consent(&self) -> Option<&crate::team_custom_consent::Consent> {
-        self.custom_consent.as_ref()
-    }
-
-    pub(crate) fn record_custom_consent(
-        &mut self,
-        choice: crate::team_custom_consent::Choice,
-    ) -> Result<(), String> {
-        self.custom_consent
-            .as_mut()
-            .ok_or("The selected project needs no Team Custom Rust permission")?
-            .record(choice)
-    }
-
-    pub(crate) fn check_custom_consent(&self) -> Result<(), String> {
-        if self.custom_consent().is_some_and(|consent| {
-            consent.choice() != Some(crate::team_custom_consent::Choice::Allow)
-        }) {
-            return Err("Custom Rust compilation needs permission for this Team project. In Editor use File → Review Custom Rust permission, or pass --allow-team-custom-rust <project.json> as a separate CLI command.".into());
-        }
-        Ok(())
-    }
-
     pub fn can_author_engine(&self) -> bool {
         self.profile == DistributionProfile::Full && self.source_status.available
     }
@@ -445,31 +377,16 @@ impl Distribution {
         }
         Ok(())
     }
-    pub fn can_edit_custom_source(
-        &self,
-        id: &str,
-        document: &GraphDocument,
-        modules: &ModuleRegistry,
-    ) -> bool {
-        let allowed = if self.profile == DistributionProfile::Team {
-            self.gameplay_source_ids.contains(id)
-        } else {
-            gameplay_sources(document, modules).contains(id)
-        };
-        allowed && document.custom_sources.contains_key(id)
-    }
     pub fn validate_document(&self, document: &GraphDocument) -> Result<(), String> {
+        module_engine_core::validate_native_only_document(document)?;
         if self.profile == DistributionProfile::Team && !document.engine.initialized {
             return Err("Team requires initialized Engine policy".into());
         }
         if self.profile == DistributionProfile::Team
-            && blueprint_hash(
-                document,
-                &self.gameplay_source_ids,
-                &crate::host::registry_at(&self.package_root)?,
-            )? != self.frozen_hash
+            && blueprint_hash(document, &crate::host::registry_at(&self.package_root)?)?
+                != self.frozen_hash
         {
-            return Err("Team project changed its frozen engine blueprint, exposure configuration or Engine Rust source".into());
+            return Err("Team project changed its frozen engine blueprint, exposure configuration or native Engine contract".into());
         }
         if self.profile == DistributionProfile::Team
             && let Some(manifest) = &self.manifest
@@ -505,16 +422,6 @@ impl Distribution {
     ) -> Result<(), String> {
         let modules = crate::host::registry_at(&self.package_root)?;
         module_engine_core::validate_project_edit(candidate, baseline, &modules)?;
-        let allowed = if self.profile == DistributionProfile::Team {
-            self.gameplay_source_ids.clone()
-        } else {
-            gameplay_sources(baseline, &modules)
-        };
-        for (id, text) in &baseline.custom_sources {
-            if !allowed.contains(id) && candidate.custom_sources.get(id) != Some(text) {
-                return Err(format!("Rust source '{id}' belongs to Engine"));
-            }
-        }
         self.validate_document(candidate)?;
         if self.profile == DistributionProfile::Team {
             self.validate_team_animation_edits(baseline, candidate)?;
@@ -575,26 +482,19 @@ impl Distribution {
         Ok(())
     }
 
-    pub fn compile_root(&self) -> Result<PathBuf, String> {
+    pub fn native_root(&self) -> Result<PathBuf, String> {
         if self.profile == DistributionProfile::Team {
-            let m = self.manifest.as_ref().ok_or(
-                "Team Custom SDK package metadata is missing; original source fallback is disabled",
-            )?;
-            if !m.sdk_files.contains_key(".sdk/Cargo.toml")
-                || !m.sdk_files.contains_key(".sdk/Cargo.lock")
-                || !m
-                    .sdk_files
-                    .contains_key(".sdk/crates/engine-core/src/lib.rs")
-            {
-                return Err("Team Custom SDK is incomplete".into());
-            }
-            self.check_custom_consent()?;
-            verify_sdk(&self.package_root, m)?;
-            Ok(self.package_root.join(".sdk"))
-        } else if self.source_status.available {
+            let manifest = self
+                .manifest
+                .as_ref()
+                .ok_or("Team package metadata is missing; source fallback is disabled")?;
+            check_manifest_version(manifest)?;
+            return Ok(self.package_root.clone());
+        }
+        if self.source_status.available {
             Ok(self.package_root.clone())
         } else {
-            Err("Matching Custom SDK or complete source package is required; original workspace fallback is disabled".into())
+            Err("Complete matching Full sources are required; source fallback is disabled".into())
         }
     }
     pub fn personal_layout_path(&self, workspace: &str) -> PathBuf {
@@ -612,92 +512,30 @@ impl Distribution {
             .join(format!("{workspace}.json"))
     }
 }
-pub fn gameplay_sources(document: &GraphDocument, modules: &ModuleRegistry) -> BTreeSet<String> {
-    let mut active = BTreeSet::new();
-    let mut pending = document
-        .root
-        .nodes
-        .iter()
-        .filter(|n| n.module == "viewport.output")
-        .map(|n| n.id.clone())
-        .collect::<Vec<_>>();
-    while let Some(id) = pending.pop() {
-        if active.insert(id.clone()) {
-            pending.extend(
-                document
-                    .root
-                    .edges
-                    .iter()
-                    .filter(|e| e.to_node == id)
-                    .map(|e| e.from_node.clone()),
-            );
-        }
-    }
-    let mut sources: BTreeSet<String> = document
-        .root
-        .nodes
-        .iter()
-        .filter(|n| {
-            modules.script_mode(&n.module) == Some(ScriptMode::Update) && active.contains(&n.id)
-        })
-        .filter_map(|n| {
-            n.params
-                .get("source_id")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        })
-        .collect();
-    if let Some(game) = &document.game {
-        sources.extend(crate::game_host::script_ids(game, modules));
-    }
-    sources
-}
 pub fn blueprint_hash(
     document: &GraphDocument,
-    gameplay: &BTreeSet<String>,
-    modules: &ModuleRegistry,
+    _modules: &ModuleRegistry,
 ) -> Result<String, String> {
-    let mut value = serde_json::to_value(document).map_err(|e| e.to_string())?;
-    fn scrub(graph: &mut serde_json::Value, gameplay: &BTreeSet<String>, modules: &ModuleRegistry) {
+    module_engine_core::validate_native_only_document(document)?;
+    let mut root = serde_json::to_value(&document.root).map_err(|e| e.to_string())?;
+    fn scrub(graph: &mut serde_json::Value) {
         if let Some(nodes) = graph
             .get_mut("nodes")
             .and_then(serde_json::Value::as_array_mut)
         {
             for node in nodes {
-                let game = node
-                    .get("module")
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(|id| modules.script_mode(id))
-                    == Some(ScriptMode::Update)
-                    && node
-                        .pointer("/params/source_id")
-                        .and_then(serde_json::Value::as_str)
-                        .is_some_and(|id| gameplay.contains(id));
                 if let Some(object) = node.as_object_mut() {
                     object.remove("position");
                     object.remove("label");
                 }
-                if game
-                    && let Some(params) = node
-                        .get_mut("params")
-                        .and_then(serde_json::Value::as_object_mut)
-                {
-                    params.remove("code_layout");
-                    params.remove("code_layout_keys");
-                }
                 if let Some(inner) = node.get_mut("subgraph") {
-                    scrub(inner, gameplay, modules);
+                    scrub(inner);
                 }
             }
         }
     }
-    scrub(&mut value["root"], gameplay, modules);
-    let fixed_sources = document
-        .custom_sources
-        .iter()
-        .filter(|(id, _)| !gameplay.contains(*id))
-        .collect::<BTreeMap<_, _>>();
-    let projected = serde_json::json!({"schema_version":document.schema_version,"root":value["root"],"engine":value.get("engine"),"shader_sources":document.shader_sources,"module_versions":document.module_versions,"engine_rust_sources":fixed_sources,"custom_source_ids":document.custom_sources.keys().collect::<Vec<_>>(),"game_execution":document.game.as_ref().map(|g|&g.execution),"engine_profile":document.engine_profile,"engine_lock":document.engine_lock});
+    scrub(&mut root);
+    let projected = serde_json::json!({"schema_version":document.schema_version,"root":root,"engine":document.engine,"shader_sources":document.shader_sources,"module_versions":document.module_versions,"game_execution":document.game.as_ref().map(|g|&g.execution),"engine_profile":document.engine_profile,"engine_lock":document.engine_lock});
     Ok(hash_bytes(
         &serde_json::to_vec(&projected).map_err(|e| e.to_string())?,
     ))
@@ -848,19 +686,13 @@ pub fn write_full_manifest(
         ids.insert(descriptor.id.clone());
     }
     let module_sources = ids.into_iter().map(|id| (id, sources.clone())).collect();
-    let mut sdk_files = BTreeMap::new();
-    if root.join(".sdk").is_dir() {
-        inventory_tree(root, &root.join(".sdk"), &mut sdk_files)?;
-    }
     let manifest = PackageManifest {
         schema_version: 1,
         engine_version: env!("CARGO_PKG_VERSION").into(),
         profile: DistributionProfile::Full,
         files,
         module_sources,
-        gameplay_source_ids: gameplay_sources(document, &modules),
         blueprint_hash: None,
-        sdk_files,
         backend_files,
     };
     let status = inspect_full_sources(root, &manifest, document);
@@ -880,8 +712,6 @@ pub fn write_team_manifest(
     if !document.engine.initialized {
         return Err("Team package requires initialized Engine policy".into());
     }
-    let mut sdk_files = BTreeMap::new();
-    inventory_tree(root, &root.join(".sdk"), &mut sdk_files)?;
     let mut backend_files = BTreeMap::new();
     let modules = crate::host::composition_at(root)?.modules;
     let mut directories = BTreeSet::from(["assets/gpu", "players"]);
@@ -907,29 +737,15 @@ pub fn write_team_manifest(
         }
         backend_files.insert(name.into(), hash_file(&root.join(name))?);
     }
-    let gameplay_source_ids = gameplay_sources(document, &modules);
     let manifest = PackageManifest {
         schema_version: 1,
         engine_version: env!("CARGO_PKG_VERSION").into(),
         profile: DistributionProfile::Team,
         files: BTreeMap::new(),
         module_sources: BTreeMap::new(),
-        blueprint_hash: Some(blueprint_hash(document, &gameplay_source_ids, &modules)?),
-        gameplay_source_ids,
-        sdk_files,
+        blueprint_hash: Some(blueprint_hash(document, &modules)?),
         backend_files,
     };
-    for required in [
-        ".sdk/Cargo.toml",
-        ".sdk/Cargo.lock",
-        ".sdk/crates/engine-core/Cargo.toml",
-        ".sdk/crates/engine-core/src/lib.rs",
-    ] {
-        if !manifest.sdk_files.contains_key(required) {
-            return Err(format!("Team SDK missing {required}"));
-        }
-    }
-    verify_sdk(root, &manifest)?;
     verify_team_backend(root, &manifest, document)?;
     save_manifest(root, &manifest)?;
     Ok(manifest)
@@ -1007,51 +823,8 @@ fn inventory_tree(
     Ok(())
 }
 
-/// Environment helper for legacy callers. A Team marker/SDK at the executable
-/// or requested package always wins; this never borrows native compiled sources.
-pub fn package_compile_root() -> Result<PathBuf, String> {
-    let mut candidates = vec![];
-    if let Some(root) = std::env::var_os("MODULE_ENGINE_PACKAGE_ROOT") {
-        candidates.push(PathBuf::from(root));
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(parent) = exe.parent()
-    {
-        candidates.push(parent.to_path_buf());
-        if let Some(parent) = parent.parent() {
-            candidates.push(parent.to_path_buf());
-        }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd);
-    }
-    for root in candidates {
-        if root.join(".sdk").is_dir() && !root.join(MANIFEST_NAME).is_file() {
-            return Err(
-                "SDK package marker is missing; original source fallback is disabled".into(),
-            );
-        }
-        if root.join(MANIFEST_NAME).is_file() {
-            let m = read_manifest(&root)?;
-            if m.profile == DistributionProfile::Team {
-                check_manifest_version(&m)?;
-                verify_sdk(&root, &m)?;
-                return Ok(root.join(".sdk"));
-            }
-        }
-    }
-    Err("No Team SDK selected".into())
-}
-
 include!(concat!(env!("OUT_DIR"), "/native-delivery.rs"));
 
-pub(crate) fn sdk_core_sources() -> impl Iterator<Item = &'static str> {
-    NATIVE_FILES
-        .iter()
-        .copied()
-        .filter(|path| path.starts_with("crates/engine-core/") && path.ends_with(".rs"))
-        .chain(SDK_CORE_EXTRA.iter().copied())
-}
 fn native_source_path(path: &str) -> bool {
     matches!(
         path,
@@ -1085,38 +858,6 @@ fn check_manifest_version(m: &PackageManifest) -> Result<(), String> {
             m.engine_version,
             env!("CARGO_PKG_VERSION")
         ));
-    }
-    Ok(())
-}
-fn verify_sdk(root: &Path, m: &PackageManifest) -> Result<(), String> {
-    // The accepted pre-role 0.4.0 Core entry point has no crate-root role module.
-    // Its sealed entry still passes the same byte check as other SDK files.
-    const PRE_ROLE_LIB: &str = "2a0621d9350d70c02ee131d79fc05ab11671f01ffdc830eac7724b81247d6bb2";
-    let pre_role_sdk = m
-        .sdk_files
-        .get(".sdk/crates/engine-core/src/lib.rs")
-        .is_some_and(|digest| digest.eq_ignore_ascii_case(PRE_ROLE_LIB));
-    for file in NATIVE_FILES
-        .iter()
-        .filter(|p| p.starts_with("crates/engine-core/"))
-    {
-        if pre_role_sdk && *file == module_engine_script::SDK_CORE_ROLE_SOURCE {
-            continue;
-        }
-        if !m.sdk_files.contains_key(&format!(".sdk/{file}")) {
-            return Err(format!("Team SDK inventory missing {file}"));
-        }
-    }
-    for file in [".sdk/Cargo.toml", ".sdk/Cargo.lock", ".sdk/engine-sdk.json"] {
-        if !m.sdk_files.contains_key(file) {
-            return Err(format!("Team SDK inventory missing {file}"));
-        }
-    }
-    verify_pins(root, &m.sdk_files)?;
-    if !fs::read_to_string(root.join(".sdk/Cargo.toml")).is_ok_and(|text| {
-        crate::project::matching_workspace_version(&text, env!("CARGO_PKG_VERSION"))
-    }) {
-        return Err("Team SDK version does not match executable".into());
     }
     Ok(())
 }
@@ -1240,7 +981,6 @@ mod delivery_tests {
             package_root: PathBuf::from(r"\\?\E:\ModuleEngine"),
             profile: DistributionProfile::Team,
             blueprint_hash: Some("a".repeat(64)),
-            gameplay_source_ids: BTreeSet::from(["game-controller".into(), "user-update".into()]),
         };
         let original = serde_json::to_vec(&binding).unwrap();
         let expected = std::env::temp_dir().join("same installed engine");
@@ -1340,7 +1080,7 @@ mod delivery_tests {
         )
         .unwrap();
         assert!(full.can_author_engine(), "{:?}", full.source_status);
-        assert_eq!(full.compile_root().unwrap(), root);
+        assert_eq!(full.native_root().unwrap(), root);
         let mapped_sources = m.files.keys().filter(|path| {
             path.starts_with("crates/") && (path.ends_with(".rs") || path.ends_with("Cargo.toml"))
         });
@@ -1483,32 +1223,20 @@ mod delivery_tests {
     fn team_blueprint_allows_gameplay_and_cosmetics_but_locks_architecture() {
         let doc = crate::host::settings_demo_document(WorldKind::Objects);
         let modules = crate::host::registry().unwrap();
-        let game = gameplay_sources(&doc, &modules);
-        assert!(game.contains("controller"));
-        assert!(!game.contains("speed"));
         let dist = Distribution {
             profile: DistributionProfile::Team,
             package_root: fixture(),
             source_status: SourceStatus::default(),
             diagnostics: vec![],
             manifest: None,
-            frozen_hash: blueprint_hash(&doc, &game, &modules).unwrap(),
-            gameplay_source_ids: game,
-            custom_consent: None,
+            frozen_hash: blueprint_hash(&doc, &modules).unwrap(),
         };
         // No marker must produce a diagnostic rather than panic/native fallback.
-        assert!(dist.compile_root().unwrap_err().contains("metadata"));
+        assert!(dist.native_root().unwrap_err().contains("metadata"));
         let mut edit = doc.clone();
-        edit.custom_sources
-            .get_mut("controller")
-            .unwrap()
-            .push_str("\n// gameplay edit");
         edit.root.nodes[0].position = [999., 999.];
         dist.validate_project_document(&edit, &doc).unwrap();
-        edit.custom_sources
-            .get_mut("speed")
-            .unwrap()
-            .push_str("\n// engine edit");
+        edit.root.nodes[0].params = serde_json::json!({"unexpected":true});
         assert!(dist.validate_document(&edit).is_err());
         let mut edit = doc.clone();
         edit.root.nodes[0].module = "world.ecs".into();
@@ -1532,15 +1260,6 @@ mod delivery_tests {
             Default::default()
         );
         cleanup(&dist.package_root);
-    }
-    #[test]
-    fn damaged_sdk_marker_cannot_use_original_full_sources() {
-        let root = fixture();
-        fs::create_dir_all(root.join(".sdk")).unwrap();
-        let doc = crate::host::settings_demo_document(WorldKind::Objects);
-        let result = detect(&root.join("project.json"), &doc, None);
-        assert!(result.unwrap_err().contains("marker"));
-        cleanup(&root);
     }
     #[test]
     fn external_project_binding_uses_checked_package_and_never_grants_missing_sources() {
@@ -1567,7 +1286,7 @@ mod delivery_tests {
         let damaged = detect(&path, &doc, None).unwrap();
         assert!(!damaged.can_author_engine());
         assert!(
-            damaged.compile_root().is_err(),
+            damaged.native_root().is_err(),
             "Binding cannot borrow the current directory's Full source"
         );
         fs::remove_file(package.join(MANIFEST_NAME)).unwrap();
@@ -1587,7 +1306,6 @@ mod delivery_tests {
         let project = fixture();
         let doc = crate::host::settings_demo_document(WorldKind::Objects);
         let modules = crate::host::registry().unwrap();
-        let gameplay = gameplay_sources(&doc, &modules);
         let mut backend_files = BTreeMap::new();
         let mandatory = team_backend_requirements(&doc, &package).unwrap();
         for relative in mandatory.into_iter().chain(
@@ -1609,9 +1327,7 @@ mod delivery_tests {
                 profile: DistributionProfile::Team,
                 files: BTreeMap::new(),
                 module_sources: BTreeMap::new(),
-                gameplay_source_ids: gameplay.clone(),
-                blueprint_hash: Some(blueprint_hash(&doc, &gameplay, &modules).unwrap()),
-                sdk_files: BTreeMap::new(),
+                blueprint_hash: Some(blueprint_hash(&doc, &modules).unwrap()),
                 backend_files,
             },
         )
@@ -1628,7 +1344,7 @@ mod delivery_tests {
         assert!(detect(&path, &doc, Some(DistributionProfile::Full)).is_err());
         let mut illegal = doc.clone();
         illegal.root.nodes[0].module = "world.ecs".into();
-        binding.blueprint_hash = Some(blueprint_hash(&illegal, &gameplay, &modules).unwrap());
+        binding.blueprint_hash = Some(blueprint_hash(&illegal, &modules).unwrap());
         fs::write(&sidecar, serde_json::to_vec(&binding).unwrap()).unwrap();
         assert!(
             detect(&path, &illegal, None)

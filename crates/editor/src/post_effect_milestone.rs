@@ -14,7 +14,7 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     let legacy = project::read(source)?;
     let distribution = distribution::detect(source, &legacy, None)?;
     let backend = &distribution.package_root;
-    let compiler = distribution.compile_root()?;
+    let compiler = distribution.native_root()?;
     let fixtures = backend.join("examples/modular-post-effect/passes");
     fs::create_dir(output).map_err(|error| error.to_string())?;
     let output = output.canonicalize().map_err(|error| error.to_string())?;

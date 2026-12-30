@@ -17,7 +17,7 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<(), String> {
     let legacy = project::read(source)?;
     let package = distribution::detect(source, &legacy, None)?;
     let backend = &package.package_root;
-    let compiler = package.compile_root()?;
+    let compiler = package.native_root()?;
     fs::create_dir(output).map_err(|e| e.to_string())?;
     let output = output.canonicalize().map_err(|e| e.to_string())?;
     let working = output.join("working");

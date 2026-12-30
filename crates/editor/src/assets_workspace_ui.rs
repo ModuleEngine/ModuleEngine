@@ -1689,7 +1689,7 @@ mod tests {
         assert!(workspace.verify_restore_resources(&document).is_err());
         document.game.as_mut().unwrap().audio_cues.clear();
         document
-            .custom_sources
+            .shader_sources
             .insert("example".into(), "let s = \"assets/missing.png\";".into());
         assert!(
             workspace.verify_restore_resources(&document).is_ok(),

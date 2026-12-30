@@ -100,7 +100,6 @@ pub(super) enum OverviewTarget {
         revision: u64,
     },
     SystemModule(String),
-    Rust(String),
     Hlsl(String),
     Window(EditorType),
 }
@@ -110,7 +109,6 @@ impl OverviewTarget {
             Self::Graph { .. } => EditorType::ModuleGraph,
             Self::ExecutionNode { .. } => EditorType::GameSystems,
             Self::SystemModule(_) => EditorType::EngineOverview,
-            Self::Rust(_) => EditorType::RustCustom,
             Self::Hlsl(_) => EditorType::Hlsl,
             Self::Window(editor) => editor.clone(),
         }
@@ -837,9 +835,7 @@ impl Editor {
                 actions.iter().position(|(_, target)| {
                     matches!(
                         target,
-                        OverviewTarget::Graph { node: Some(_), .. }
-                            | OverviewTarget::Rust(_)
-                            | OverviewTarget::Hlsl(_)
+                        OverviewTarget::Graph { node: Some(_), .. } | OverviewTarget::Hlsl(_)
                     )
                 })
             });
@@ -1394,7 +1390,7 @@ impl Editor {
                             .push("This graph-only project has no game execution schedule.".into());
                     }
                 }
-                Route::RustSource | Route::HlslSource => {
+                Route::HlslSource => {
                     let mut sources = std::collections::BTreeSet::new();
                     for (scope, id) in &instances {
                         if let Some(source) = graph_at(&self.document.root, scope)
@@ -1424,11 +1420,8 @@ impl Editor {
                         notes.push("No source instance is assigned to this capability in the current project.".into());
                     }
                     for source in sources {
-                        let (label, target) = if *route == Route::RustSource {
-                            (format!("Edit Rust: {source}"), OverviewTarget::Rust(source))
-                        } else {
-                            (format!("Edit HLSL: {source}"), OverviewTarget::Hlsl(source))
-                        };
+                        let (label, target) =
+                            (format!("Edit HLSL: {source}"), OverviewTarget::Hlsl(source));
                         add(label, target);
                     }
                 }
@@ -1543,13 +1536,6 @@ impl Editor {
                     return Err("The node no longer exists in that graph scope".into());
                 }
             }
-            OverviewTarget::Rust(source) => {
-                if !self.document.custom_sources.contains_key(source)
-                    || !self.can_edit_source(source)
-                {
-                    return Err("This Rust source is missing or read-only".into());
-                }
-            }
             OverviewTarget::Hlsl(source) => {
                 if !self.document.shader_sources.contains_key(source) {
                     return Err("This HLSL source is missing".into());
@@ -1647,18 +1633,6 @@ impl Editor {
                         egui::vec2(32. - node.position[0] * 0.65, 48. - node.position[1] * 0.65)
                     })
                     .unwrap_or(egui::vec2(28., 35.));
-                memory.snapshot(&self.document);
-            }
-            OverviewTarget::Rust(source) => {
-                if memory.current_source != source {
-                    memory.current_source = source;
-                    memory.program = None;
-                    memory.command_program = None;
-                    memory.source_error = None;
-                    memory.code_canvas.select_only(None);
-                    memory.code_canvas.pending = None;
-                    memory.code_positions.clear();
-                }
                 memory.snapshot(&self.document);
             }
             OverviewTarget::Hlsl(source) => {
@@ -1822,7 +1796,7 @@ mod tests {
     };
     use super::*;
     use module_engine_core::{WorldKind, demo_document, make_node};
-    use module_engine_script::TestArtifactGuard;
+    use module_engine_jobs::TestArtifactGuard;
 
     #[test]
     fn read_only_usage_map_is_visible_in_team_without_engine_access_or_document_changes() {
@@ -1946,7 +1920,6 @@ mod tests {
         document.game = Some(module_engine_core::GameProject::empty());
         document.root.nodes.truncate(4);
         document.root.edges.truncate(3);
-        document.custom_sources.clear();
         let fixture = fixture(&document);
         crate::engine_profiles::finish_template(
             &mut document,
@@ -2262,7 +2235,7 @@ mod tests {
             fs::read_to_string(root.join("assets/gpu/passes/b/1.0.0/effect.hlsl")).unwrap()
         );
         let distribution = editor.distribution.as_ref().unwrap();
-        let compiler = distribution.compile_root().unwrap();
+        let compiler = distribution.native_root().unwrap();
         let mut host = crate::game_host::new_at(
             editor.document.clone(),
             root,
@@ -2889,42 +2862,6 @@ mod tests {
         assert_eq!(editor.engine_layout, layout);
         assert_eq!(editor.document, document);
 
-        editor.reveal_editor(EditorType::RustCustom);
-        let rust_id = editor.active_window().unwrap();
-        let memory = editor
-            .engine_panes
-            .entry(rust_id)
-            .or_insert_with(|| PaneMemory::new(Default::default(), &editor.document));
-        memory.current_source = "previous-source".into();
-        memory.code_canvas.selected = Some("previous-node".into());
-        memory.code_canvas.pending = Some(("previous-node".into(), "output".into()));
-        memory
-            .code_positions
-            .insert("previous-node".into(), [7., 8.]);
-        editor.overview_navigation = Some(OverviewTarget::Rust("speed".into()));
-        editor.apply_overview_navigation();
-        assert_eq!(editor.engine_panes[&rust_id].code_canvas.selected, None);
-        assert_eq!(editor.engine_panes[&rust_id].code_canvas.pending, None);
-        assert!(editor.engine_panes[&rust_id].code_positions.is_empty());
-        editor
-            .engine_panes
-            .get_mut(&rust_id)
-            .unwrap()
-            .code_canvas
-            .selected = Some("keep-current-selection".into());
-        editor.overview_navigation = Some(OverviewTarget::Rust("speed".into()));
-        editor.apply_overview_navigation();
-        assert_eq!(
-            editor.engine_panes[&rust_id]
-                .code_canvas
-                .selected
-                .as_deref(),
-            Some("keep-current-selection")
-        );
-        assert_eq!(
-            editor.engine_panes[&editor.active_window().unwrap()].current_source,
-            "speed"
-        );
         assert!(
             editor
                 .overview_target_valid(&OverviewTarget::Hlsl("missing".into()))
@@ -2987,7 +2924,7 @@ mod tests {
         let g1 = crate::game_templates::g1_document();
         crate::distribution::write_full_manifest(fixture.path(), &g1).unwrap();
         std::fs::write(&path, serde_json::to_vec(&g1).unwrap()).unwrap();
-        editor.overview_navigation = Some(OverviewTarget::Rust("speed".into()));
+        editor.overview_navigation = Some(OverviewTarget::Hlsl("old-source".into()));
         assert!(editor.load(), "{}", editor.status);
         assert!(editor.overview_navigation.is_none());
         let inv = inventory(&mut editor);
@@ -3083,7 +3020,7 @@ mod tests {
     }
 
     #[test]
-    fn actual_dock_frame_keeps_graph_and_rust_navigation_after_later_pane_swaps() {
+    fn actual_dock_frame_keeps_graph_navigation_after_later_pane_swaps() {
         let mut document = crate::host::gpu_document(
             WorldKind::Objects,
             module_engine_vulkan::RenderPath::Forward,
@@ -3098,8 +3035,8 @@ mod tests {
         other.id = "alternate".into();
         document.root.nodes.push(other);
         document
-            .custom_sources
-            .insert("other".into(), "fn other() -> f64 { 1.0 }".into());
+            .shader_sources
+            .insert("other".into(), "// unused HLSL".into());
         let fixture = fixture(&document);
         let mut editor = Editor::new(document.clone(), fixture.path().join("project.json"));
         editor.playing = false;
@@ -3172,35 +3109,6 @@ mod tests {
             editor.engine_panes[&later].snapshot.graph_scope,
             vec!["renderer"]
         );
-        // The same real dock path must replace a reused source pane's old source.
-        editor.engine_layout.choose(later, EditorType::RustCustom);
-        editor.engine_panes.get_mut(&later).unwrap().current_source = "other".into();
-        editor.engine_panes.get_mut(&1).unwrap().overview.selected = Some(CapabilityKey {
-            id: "custom.rust".into(),
-            kind: CapabilityKind::SourceContract,
-        });
-        let text = frame(&mut editor, vec![]);
-        let pos = text
-            .iter()
-            .find(|(t, _)| t == "Edit Rust: speed")
-            .unwrap()
-            .1;
-        for pressed in [true, false] {
-            frame(
-                &mut editor,
-                vec![
-                    egui::Event::PointerMoved(pos),
-                    egui::Event::PointerButton {
-                        pos,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: Default::default(),
-                    },
-                ],
-            );
-        }
-        frame(&mut editor, vec![]);
-        assert_eq!(editor.engine_panes[&later].current_source, "speed");
         assert_eq!(editor.engine_layout.panes().len(), 2);
         assert_eq!(editor.document, document);
         assert!(!editor.dirty);

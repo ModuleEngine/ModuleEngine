@@ -110,7 +110,9 @@ impl ExecutableSystem for Move {
             ctx.events
                 .push(GameEvent::new("fixture.committed", json!({"keep":null})));
         }
-        if ctx.input.pressed("reject") {
+        if ctx.input.pressed("reject")
+            || ctx.input.values.get("fixture.reject") == Some(&json!(true))
+        {
             return Err("injected tick rejection".into());
         }
         if ctx.input.pressed("bad_material") {
@@ -1860,10 +1862,9 @@ fn native_teleport_reset_commits_once_and_rejection_preserves_history() {
     let current = host.presentation_current.clone();
     let generation = host.presentation_generation;
     let rendered = draws.lock().unwrap().snapshots.len();
-    assert!(
-        host.step_budget(1. / 60., &input(&["teleport", "reject"]), 1)
-            .is_err()
-    );
+    let mut rejected = input(&["teleport"]);
+    rejected.values.insert("fixture.reject".into(), json!(true));
+    assert!(host.step_budget(1. / 60., &rejected, 1).is_err());
     assert_eq!(serde_json::to_value(host.session.state()).unwrap(), state);
     assert_eq!(host.presentation_generation, generation);
     assert!(host.presentation_previous == previous);
@@ -2032,7 +2033,8 @@ fn native_menu_tick_rollback_and_reserved_event_preserve_confirmed_preferences()
         Some("off")
     );
     let key = script_ui_action_key("move", "edges");
-    let mut choice = input(&["reject"]);
+    let mut choice = GameInput::default();
+    choice.values.insert("fixture.reject".into(), json!(true));
     choice.actions.insert(key.clone());
     choice.action_values.insert(key.clone(), json!("on"));
     let tick = host.session.state().tick;
@@ -2045,7 +2047,7 @@ fn native_menu_tick_rollback_and_reserved_event_preserve_confirmed_preferences()
             .as_deref(),
         Some("off")
     );
-    choice.actions.remove("reject");
+    choice.values.remove("fixture.reject");
     assert_eq!(host.step_budget(0., &choice, 1).unwrap(), 1);
     assert_eq!(
         host.player_settings_snapshot().unwrap()["edge-mode"]

@@ -115,14 +115,14 @@
         "version": "1"
       }
     },
-    "lock_fingerprint": "96d2f448ef46303a4a1f047e6262674ba1bb853ec7cae2d1626da6429aadd760",
+    "lock_fingerprint": "c75164912b228676f0e3149e146659e02976353e2b1f812a8e097370cafd25b2",
     "profile": {
       "fingerprint": "1f00c5437e24fcddc66e3b9dbe30d9a0182335f81b058fec6a292686dfba0705",
       "id": "module-engine.neutral",
       "version": "1"
     },
     "sdk": {
-      "data_api_fingerprint": "module-engine-data-api/v4",
+      "data_api_fingerprint": "module-engine-data-api/v5",
       "version": "0.4.0"
     },
     "system_state_schemas": {}

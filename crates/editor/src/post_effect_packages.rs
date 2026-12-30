@@ -349,7 +349,7 @@ impl Editor {
             .distribution
             .as_ref()
             .ok_or("No checked Engine sources")?
-            .compile_root()?;
+            .native_root()?;
         VulkanRenderer::new_at(backend)
             .and_then(|mut renderer| renderer.prepare(graph, &candidate.shader_sources))
             .map_err(|error| error.to_string())?;

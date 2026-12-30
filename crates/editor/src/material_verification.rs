@@ -36,7 +36,7 @@ pub fn run(source: &Path, fixtures: &Path, output: &Path) -> Result<Value, Strin
     let original_hash = hash_file(&source)?;
     let original = project::read(&source)?;
     let distribution = distribution::detect(&source, &original, None)?;
-    let compiler = distribution.compile_root()?;
+    let compiler = distribution.native_root()?;
     let backend = &distribution.package_root;
     let fixtures = fixtures.canonicalize().map_err(|e| e.to_string())?;
     let source_hashes = verify_originals(&fixtures)?;
@@ -261,7 +261,7 @@ pub fn run_applied(source: &Path, baseline: &Path, output: &Path) -> Result<Valu
     let source_hash = hash_file(&source)?;
     let document = project::read(&source)?;
     let distribution = distribution::detect(&source, &document, None)?;
-    let compiler = distribution.compile_root()?;
+    let compiler = distribution.native_root()?;
     let backend = distribution.package_root.clone();
     let manifest = AssetManifest::from_value(&document.asset_manifest)?;
     let path = "assets/Helmet surface.material";

@@ -66,24 +66,13 @@ impl Editor {
         let compile = self
             .distribution
             .as_ref()
-            .and_then(|package| package.compile_root().ok());
+            .and_then(|package| package.native_root().ok());
         self.game_workbench
             .set_engine_context(compile.as_deref(), &backend);
         (root, compile)
     }
 
     pub(super) fn game_context(&mut self) -> Result<(PathBuf, Option<PathBuf>, WorldKind), String> {
-        if let Some(distribution) = self.distribution.as_ref()
-            && let Err(error) = distribution.check_custom_consent()
-            && self
-                .document
-                .game
-                .as_ref()
-                .is_some_and(|game| !crate::game_host::script_ids(game, &self.registry).is_empty())
-        {
-            // A missing compiler would select Player's precompiled-script path.
-            return Err(error);
-        }
         let (root, compile) = self.configure_game_roots();
         let kind = crate::game_host::selected_world_kind(&self.document, &self.registry)?;
         Ok((root, compile, kind))
@@ -606,7 +595,6 @@ mod tests {
     #[cfg(feature = "history-probe")]
     #[test]
     fn first_history_scene_preview_cost_and_cancel() {
-        module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         for visible in [false, true] {
             let mut editor = editor();
@@ -807,7 +795,6 @@ mod tests {
     }
     #[test]
     fn cancelling_a_transform_restores_the_document_when_preview_loses_its_model() {
-        module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         let mut editor = editor();
         let (root, compile, kind) = editor.game_context().unwrap();
@@ -1216,7 +1203,6 @@ mod tests {
     }
     #[test]
     fn retained_preview_survives_transform_updates_and_game_camera_is_independent() {
-        module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         let mut editor = editor();
         let (root, compile, kind) = editor.game_context().unwrap();
@@ -1319,7 +1305,6 @@ mod tests {
     }
     #[test]
     fn game_opened_before_play_uses_latest_author_scene_and_pause_retains_live_copy() {
-        module_engine_script::requires_offline_sdk!();
         crate::requires_editor_vulkan!();
         let mut editor = editor();
         let (root, compile, kind) = editor.game_context().unwrap();
@@ -1337,7 +1322,7 @@ mod tests {
             .content
             .load_model("assets/models/demo_crystal.glb")
             .unwrap();
-        let slot = host.slots.values().next().unwrap().clone();
+        let retained_host = host.instance_id();
         host.camera.yaw = 1.2;
         host.camera.pitch = 0.8;
         host.camera.distance = 17.;
@@ -1392,10 +1377,7 @@ mod tests {
                 .load_model("assets/models/demo_crystal.glb")
                 .unwrap()
         ));
-        assert!(std::sync::Arc::ptr_eq(
-            &slot,
-            host.slots.values().next().unwrap()
-        ));
+        assert_eq!(retained_host, host.instance_id());
         assert!(!editor.game_workbench.is_play_session());
         assert_eq!(
             editor.game_workbench.preview_host.as_ref().unwrap().camera,
