@@ -7,6 +7,8 @@ mod graph_apply;
 mod hierarchy_ui;
 #[path = "inspector_drafts.rs"]
 mod inspector_drafts;
+#[path = "game_ui/system_navigation.rs"]
+mod system_navigation;
 use crate::player::update_render_diagnostic;
 use crate::{
     activity::{ActivitySnapshot, BuildProgress},
@@ -18,6 +20,7 @@ use crate::{
 use eframe::egui::{self, Color32, Vec2};
 pub use hierarchy_ui::{HierarchyAction, SceneMenuAction};
 use module_engine_core::*;
+use system_navigation::{SystemLibrary, SystemNodeFocus};
 #[cfg(feature = "verification")]
 impl GameWorkbench {
     pub(super) fn diagnostic_pending(&mut self, document: &GraphDocument, kind: &str) {
@@ -362,6 +365,9 @@ pub struct GameWorkbench {
     template_name: String,
     hierarchy: hierarchy_ui::HierarchyState,
     systems: CanvasState,
+    systems_focus: Option<SystemNodeFocus>,
+    systems_from_overview: bool,
+    systems_overview_request: bool,
     positions: BTreeMap<String, [f32; 2]>,
     positions_root: Option<PathBuf>,
     graph_request: Option<Box<GraphDocument>>,
@@ -467,6 +473,9 @@ impl GameWorkbench {
                 canvas.zoom = 0.64;
                 canvas
             },
+            systems_focus: None,
+            systems_from_overview: false,
+            systems_overview_request: false,
             positions: BTreeMap::new(),
             positions_root: None,
             graph_request: None,
@@ -1406,13 +1415,7 @@ impl GameWorkbench {
                         return Ok(());
                     }
                 } else {
-                    let structure_changed = !previous
-                        .root
-                        .execution_eq_with_registry(&candidate.root, &self.modules)
-                        || previous.shader_sources != candidate.shader_sources
-                        || previous.game.as_ref().map(|game| &game.execution)
-                            != candidate.game.as_ref().map(|game| &game.execution);
-                    if structure_changed {
+                    if Self::author_structure_changed(previous, &candidate, &self.modules) {
                         return self.request_host_preparation(
                             &candidate,
                             root,
@@ -2043,6 +2046,58 @@ impl GameWorkbench {
         self.preview_host = Some(host);
         Ok(())
     }
+    fn author_structure_changed(
+        previous: &GraphDocument,
+        next: &GraphDocument,
+        modules: &ModuleRegistry,
+    ) -> bool {
+        !previous
+            .root
+            .execution_eq_with_registry(&next.root, modules)
+            || previous.shader_sources != next.shader_sources
+            || previous.game.as_ref().map(|game| &game.execution)
+                != next.game.as_ref().map(|game| &game.execution)
+    }
+
+    /// Use the live Scene, including a hidden one. A missing Scene needs no rebuild.
+    pub(crate) fn preview_needs_rebuild(&self, document: &GraphDocument) -> bool {
+        self.preview_host.as_ref().is_some_and(|host| {
+            Self::author_structure_changed(host.accepted_document(), document, &self.modules)
+        })
+    }
+
+    pub(crate) fn preparing_scene(&self) -> bool {
+        self.preview_preparation.is_some()
+    }
+
+    pub(crate) fn preparing_graph(&self) -> bool {
+        self.graph_apply.is_some() || self.graph_request.is_some()
+    }
+
+    /// Explicit retry from Engine Overview. Prepare the accepted authored document,
+    /// never the pending library change. Polling still checks the Scene and context.
+    pub(crate) fn rebuild_author_preview(
+        &mut self,
+        document: &GraphDocument,
+        root: &Path,
+        compile: Option<&Path>,
+        kind: WorldKind,
+    ) -> Result<(), String> {
+        if self.play_session || self.has_graph_draft() || self.preparing_scene() {
+            return Err("Finish the graph edit and stop Play before rebuilding the preview".into());
+        }
+        if !self.deferred_preparation {
+            return self.ensure_preview(document, root, compile, kind);
+        }
+        self.normalize_selection(document.game.as_ref().ok_or("No authored game project")?);
+        let context = self.preparation_context(root, compile, kind)?;
+        self.preview_context = Some(context);
+        self.rejected_preview = None;
+        self.rejected_preview_dependencies = None;
+        let preview = self.preview_candidate(document);
+        self.request_host_preparation(&preview, root, compile, kind, true)
+    }
+
     pub fn accept_author_candidate(&mut self, document: &GraphDocument) -> Result<(), String> {
         if self.play_session {
             return Err("Stop Play before changing authored scenes".into());
@@ -3340,6 +3395,9 @@ impl GameWorkbench {
             ui.label("This project has no gameplay graph");
             return false;
         };
+        if !self.systems_navigation_ui(ui, &game.execution) {
+            return false;
+        }
         if self.graph_base.as_ref() != Some(&game.execution) {
             self.graph_draft = None;
             self.cancel_graph_apply();
@@ -3370,6 +3428,24 @@ impl GameWorkbench {
             };
         let registry = &composition.systems;
         let modules = &composition.modules;
+        let library = SystemLibrary::from_document(document);
+        match &library {
+            SystemLibrary::Known(available) => {
+                let excluded = registry
+                    .descriptors()
+                    .filter(|d| !available.contains(&d.id))
+                    .count();
+                if excluded > 0 {
+                    ui.label(format!("{excluded} installed modules are excluded from this project's Engine library. The node list explains each restriction."));
+                }
+            }
+            SystemLibrary::Legacy => {
+                ui.label("Engine library availability is unknown: this legacy project has no selected profile. Installed nodes can be drafted; Apply still validates the graph.");
+            }
+            SystemLibrary::Invalid(error) => {
+                ui.colored_label(Color32::LIGHT_RED, format!("Engine library availability cannot be checked: {error}. Adding nodes is disabled; existing data is retained."));
+            }
+        }
         if self.graph_text_dirty {
             ui.label("Load edited JSON into the draft before applying.");
         }
@@ -3426,7 +3502,19 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                     .selected_text("+ Installed module in last stage")
                     .show_ui(ui, |ui| {
                         for descriptor in registry.descriptors() {
-                            if ui.button(&descriptor.id).clicked() {
+                            let reason = library.rejection(&descriptor.id);
+                            let label = if reason.is_some() {
+                                format!("{} · unavailable", descriptor.id)
+                            } else {
+                                descriptor.id.clone()
+                            };
+                            let add = ui
+                                .add_enabled(reason.is_none(), egui::Button::new(label))
+                                .clicked();
+                            if let Some(reason) = reason {
+                                ui.label(reason);
+                            }
+                            if add {
                                 let id = unique_name(
                                     "system",
                                     draft
@@ -3501,7 +3589,8 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                 {
                     ui.horizontal(|ui| {
                         ui.label(format!("{} ({})", port.name, port.data_type));
-                        let binding = node.bindings.entry(port.name.clone()).or_default();
+                        let mut binding =
+                            node.bindings.get(&port.name).cloned().unwrap_or_default();
                         egui::ComboBox::from_id_salt(format!("binding-{}-{}", node.id, port.name))
                             .selected_text(binding.as_str())
                             .show_ui(ui, |ui| {
@@ -3511,12 +3600,21 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                                     .filter(|r| r.data_type == port.data_type)
                                 {
                                     ui.selectable_value(
-                                        binding,
+                                        &mut binding,
                                         resource.name.clone(),
                                         &resource.name,
                                     );
                                 }
                             });
+                        if node
+                            .bindings
+                            .get(&port.name)
+                            .map(String::as_str)
+                            .unwrap_or("")
+                            != binding
+                        {
+                            node.bindings.insert(port.name.clone(), binding);
+                        }
                     });
                 }
             }
@@ -3542,10 +3640,12 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                                 .map_err(|error| error.to_string())
                         },
                     ) {
-                        Ok(value) => {
+                        Ok(value) => if let Err(reason) = library.additions(&draft, &value) {
+                            self.error = Some(format!("JSON draft not loaded: {reason} Existing draft and edited text are retained."));
+                        } else {
                             draft = value;
                             self.graph_text_dirty = false;
-                        }
+                        },
                         Err(e) => self.error = Some(e),
                     }
                 }
@@ -3572,6 +3672,7 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
         let mut moved = false;
         self.systems.palette = registry
             .descriptors()
+            .filter(|d| library.rejection(&d.id).is_none())
             .map(|d| (d.id.clone(), d.id.clone()))
             .collect();
         self.systems.allow_delete = !self.graph_text_dirty;
@@ -3586,16 +3687,22 @@ if ui.button("+ Resource").clicked(){let name=unique_name("resource",draft.resou
                     .max_rect(canvas),
                 |ui| {
                     ui.set_clip_rect(canvas);
+                    self.focus_system_canvas(ui, &nodes);
                     canvas::draw(ui, &mut self.systems, &nodes, &edges)
                 },
             )
             .inner
         } else {
+            self.focus_system_canvas(ui, &nodes);
             canvas::draw(ui, &mut self.systems, &nodes, &edges)
         };
         for action in canvas_actions {
             match action {
                 CanvasAction::Add(module, position) => {
+                    if let Some(reason) = library.rejection(&module) {
+                        self.error = Some(reason);
+                        continue;
+                    }
                     if let Some(descriptor) = registry.descriptor(&module) {
                         let id = unique_name(
                             "system",
@@ -9120,8 +9227,16 @@ pub fn update(ctx: &mut ScriptContext) {
         let mut workbench = GameWorkbench::default();
         let mut draft = document.game.as_ref().unwrap().execution.clone();
         draft.stages[0].nodes[0].bindings.clear();
-        workbench.graph_draft = Some(draft);
+        workbench.graph_draft = Some(draft.clone());
         workbench.graph_base = Some(document.game.as_ref().unwrap().execution.clone());
+        workbench
+            .focus_system_node(
+                &document,
+                &draft.stages[0].name,
+                &draft.stages[0].nodes[0].id,
+                &draft.stages[0].nodes[0].module,
+            )
+            .unwrap();
         let context = egui::Context::default();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut output = context.run_ui(
@@ -9144,6 +9259,7 @@ pub fn update(ctx: &mut ScriptContext) {
         assert!(!output.shapes.is_empty());
         output.textures_delta.clear();
         assert_eq!(document.game, saved);
+        assert_eq!(workbench.graph_draft.as_ref(), Some(&draft));
         assert!(
             workbench.graph_draft.as_ref().unwrap().stages[0].nodes[0]
                 .bindings

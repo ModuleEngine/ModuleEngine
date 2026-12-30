@@ -1,6 +1,7 @@
 //! Checked changes to the existing Engine module library, separate from requests.
-use super::{Editor, EditorType, GraphDocument, egui};
-use module_engine_core::{CapabilityDependencyKind, CapabilityKind, CapabilityRecord};
+use super::engine_overview::{manages_library, overview_button};
+use super::{Editor, GraphDocument, egui};
+use module_engine_core::{CapabilityDependencyKind, CapabilityRecord};
 use module_engine_project::EngineProfile;
 
 #[derive(Default)]
@@ -8,6 +9,15 @@ pub(super) struct CompositionEdit {
     prepared: Option<PreparedComposition>,
     error: Option<String>,
     error_module: Option<String>,
+    applied: Option<(String, bool)>,
+}
+
+impl CompositionEdit {
+    pub(super) fn clear_feedback(&mut self) {
+        self.error = None;
+        self.error_module = None;
+        self.applied = None;
+    }
 }
 
 struct PreparedComposition {
@@ -21,6 +31,18 @@ struct PreparedComposition {
 }
 
 impl Editor {
+    pub(super) fn composition_pending_module(&self) -> Option<&str> {
+        self.composition_edit
+            .prepared
+            .as_ref()
+            .map(|edit| edit.module.as_str())
+    }
+
+    pub(super) fn composition_has_attention(&self, module: &str) -> bool {
+        self.composition_pending_module() == Some(module)
+            || self.composition_edit.error_module.as_deref() == Some(module)
+    }
+
     fn composition_edit_allowed(&self) -> Result<(), String> {
         if !self.can_author_engine() {
             return Err(
@@ -30,11 +52,19 @@ impl Editor {
         if self.playing || self.game_workbench.is_play_session() {
             return Err("Stop Play before changing the Engine library".into());
         }
+        if self.game_workbench.preparing_graph() {
+            return Err("Applying graph draft. Wait until the graph and Scene are ready.".into());
+        }
+        if self.game_workbench.has_graph_draft() {
+            return Err(
+                "Gameplay Systems has a draft. Choose Apply graph draft or discard it there first."
+                    .into(),
+            );
+        }
         if self.workflow.blocks_document_edits()
             || self.json_dirty
             || self.node_drafts.has_pending()
             || self.has_module_tool_drafts()
-            || self.game_workbench.has_graph_draft()
             || self.game_workbench.has_inspector_drafts()
             || self.scene_gesture.is_some()
         {
@@ -50,8 +80,7 @@ impl Editor {
         module: &str,
         include: bool,
     ) -> Result<(), String> {
-        self.composition_edit.prepared = None;
-        self.composition_edit.error = None;
+        self.composition_edit = Default::default();
         self.composition_edit.error_module = Some(module.into());
         self.composition_edit_allowed()?;
         self.distribution
@@ -235,7 +264,14 @@ impl Editor {
         Ok(())
     }
 
-    pub(super) fn apply_composition(&mut self) -> Result<(), String> {
+    fn prepared_is_current(&self, prepared: &PreparedComposition) -> bool {
+        prepared.instance == self.module_document_instance
+            && prepared.revision == self.document_revision
+            && prepared.path == self.path
+            && prepared.before == self.document
+    }
+
+    fn checked_composition(&self) -> Result<&PreparedComposition, String> {
         self.composition_edit_allowed()?;
         self.distribution
             .as_ref()
@@ -246,17 +282,37 @@ impl Editor {
             .prepared
             .as_ref()
             .ok_or("Prepare a composition change first")?;
-        if prepared.instance != self.module_document_instance
-            || prepared.revision != self.document_revision
-            || prepared.path != self.path
-            || prepared.before != self.document
-        {
+        if !self.prepared_is_current(prepared) {
             return Err(
                 "Prepared composition is stale. Prepare again for the current document.".into(),
             );
         }
+        if self.game_workbench.preparing_scene() {
+            return Err("Wait for Scene preparation to finish.".into());
+        }
+        Ok(prepared)
+    }
+
+    fn rebuild_composition_preview(&mut self) -> Result<(), String> {
+        self.checked_composition()?;
+        if !self.game_workbench.preview_needs_rebuild(&self.document) {
+            return Ok(());
+        }
+        let (root, compile, kind) = self.game_context()?;
+        self.game_workbench
+            .rebuild_author_preview(&self.document, &root, compile.as_deref(), kind)
+    }
+
+    pub(super) fn apply_composition(&mut self) -> Result<(), String> {
+        let prepared = self.checked_composition()?;
+        if self.game_workbench.preview_needs_rebuild(&self.document) {
+            return Err(
+                "The Scene uses an older structure. Choose Rebuild preview here first.".into(),
+            );
+        }
         let candidate = prepared.candidate.clone();
         let before = prepared.before.clone();
+        let applied = (prepared.module.clone(), prepared.include);
         // Includes profile/lock and source rights revalidation at publication.
         self.validate_candidate(&candidate, true)?;
         let backend = &self
@@ -270,8 +326,11 @@ impl Editor {
         self.history.record("Change Engine library", &self.document);
         self.prune_asset_history();
         self.history_dirty = false;
-        self.composition_edit = Default::default();
-        self.status = "Engine library changed as one Undo step. Save Project to store it; installed native code is unchanged.".into();
+        self.composition_edit = CompositionEdit {
+            applied: Some(applied),
+            ..Default::default()
+        };
+        self.status = "Engine library changed. Save Project to store it or Undo to revert.".into();
         Ok(())
     }
 
@@ -286,90 +345,149 @@ impl Editor {
             "can_author_engine":self.can_author_engine()})
     }
 
-    pub(super) fn composition_controls(&mut self, ui: &mut egui::Ui, record: &CapabilityRecord) {
-        ui.separator();
-        ui.strong("Engine library");
-        if matches!(
-            record.metadata.kind,
-            CapabilityKind::Service
-                | CapabilityKind::Library
-                | CapabilityKind::HostContribution
-                | CapabilityKind::EditorTool
-        ) {
-            ui.small("Native installation capability. This does not uninstall native code. To change the offered event capability, select its executable system in Capabilities (for example ARPG sound events).");
-            if record.metadata.kind == CapabilityKind::Service
-                && ui
-                    .button("Edit service request in Gameplay Systems")
-                    .clicked()
-            {
-                self.overview_navigation = Some(super::engine_overview::OverviewTarget::Window(
-                    EditorType::GameSystems,
-                ));
-            }
+    pub(super) fn composition_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        record: &CapabilityRecord,
+        primary: bool,
+    ) {
+        if !manages_library(record) {
             return;
         }
-        let profile = EngineProfile::from_document(&self.document);
-        let included = profile
-            .as_ref()
-            .is_ok_and(|p| p.blueprint.available_modules.contains(&record.id));
-        ui.small("Changes the current project's offered module contracts, not the installed Editor or the Play copy. Inactivation keeps authored values and exact inactive pins.");
-        let allowed = self
-            .composition_edit_allowed()
-            .and_then(|_| profile.as_ref().map(|_| ()).map_err(Clone::clone));
+        ui.separator();
+        ui.strong("Engine library");
+        let module = record.id.as_str();
+        if let Some(pending) = self.composition_pending_module()
+            && pending != module
+        {
+            ui.small(format!(
+                "Review or cancel the pending change to '{pending}' first."
+            ));
+            return;
+        }
+        let allowed = self.composition_edit_allowed();
+        if let Err(reason) = &allowed {
+            ui.small(reason);
+        }
+        if self.composition_edit.prepared.is_some() {
+            self.pending_composition_controls(ui, module, primary, allowed.is_ok());
+            return;
+        }
+        if let Some((changed, included)) = &self.composition_edit.applied
+            && changed == module
+        {
+            ui.strong(if *included {
+                "Added to this project."
+            } else {
+                "Removed from this project."
+            });
+            if self.dirty {
+                ui.small("Save Project to write the change. Undo restores the previous library.");
+            }
+        }
+        let profile = match EngineProfile::from_document(&self.document) {
+            Ok(profile) => profile,
+            Err(error) => {
+                ui.colored_label(egui::Color32::LIGHT_RED, error);
+                return;
+            }
+        };
+        let included = profile.blueprint.available_modules.contains(module);
+        if self.composition_edit.error_module.as_deref() == Some(module)
+            && let Some(error) = &self.composition_edit.error
+        {
+            ui.strong("No change applied.");
+            ui.colored_label(egui::Color32::LIGHT_RED, error);
+        }
         let label = if included {
             "Prepare removal"
         } else {
             "Prepare addition"
         };
-        let response = ui.add_enabled(allowed.is_ok(), egui::Button::new(label));
+        let response = ui.add_enabled(allowed.is_ok(), overview_button(label, primary));
         #[cfg(feature = "verification")]
-        if record.id == "game.audio" {
+        if module == "game.audio" {
             self.composition_capture
                 .control(if included { "remove" } else { "add" }, &response);
         }
         if response.clicked()
-            && let Err(error) = self.prepare_composition(&record.id, !included)
+            && let Err(error) = self.prepare_composition(module, !included)
         {
             self.composition_edit.error = Some(error);
         }
-        if let Err(reason) = allowed {
-            response.on_disabled_hover_text(&reason);
-            ui.small(reason);
-        }
-        if self.composition_edit.error_module.as_deref() == Some(record.id.as_str())
-            && let Some(error) = &self.composition_edit.error
-        {
-            ui.colored_label(egui::Color32::LIGHT_RED, error);
-        }
-        if let Some(prepared) = self
-            .composition_edit
-            .prepared
-            .as_ref()
-            .filter(|prepared| prepared.module == record.id)
-        {
-            ui.label(format!(
-                "Prepared: {} '{}' in this project's Engine library. No files written.",
-                if prepared.include {
-                    "include"
-                } else {
-                    "remove"
-                },
-                prepared.module
-            ));
-            ui.small("The graph, authored cue resources and unrelated values are retained. Apply requires the same document revision and checked Full rights.");
-            let apply = ui.button("Apply composition");
-            #[cfg(feature = "verification")]
-            self.composition_capture.control("apply", &apply);
-            if apply.clicked()
-                && let Err(error) = self.apply_composition()
+    }
+
+    fn pending_composition_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        module: &str,
+        primary: bool,
+        allowed: bool,
+    ) {
+        let Some(prepared) = &self.composition_edit.prepared else {
+            return;
+        };
+        let include = prepared.include;
+        let stale = !self.prepared_is_current(prepared);
+        let preparing = self.game_workbench.preparing_scene();
+        let rebuild = self.game_workbench.preview_needs_rebuild(&self.document);
+        let button = if stale {
+            ui.label("Project changed. Check the change again before applying it.");
+            "Prepare again"
+        } else if preparing {
+            ui.label("Preparing Scene. The library has not changed.");
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(50));
+            "Preparing preview…"
+        } else if rebuild {
+            ui.label(
+                "The preview uses an older structure. Rebuild it from the current project first.",
+            );
+            ui.small("The library and project file stay unchanged. A failed rebuild keeps the previous preview.");
+            if let Some(reason) = self
+                .composition_edit
+                .error
+                .as_deref()
+                .or(self.game_workbench.error.as_deref())
             {
-                self.composition_edit.error = Some(error);
+                ui.colored_label(egui::Color32::LIGHT_RED, reason);
             }
-            let cancel = ui.button("Cancel composition");
-            #[cfg(feature = "verification")]
-            self.composition_capture.control("cancel", &cancel);
-            if cancel.clicked() {
-                self.composition_edit = Default::default();
+            "Rebuild preview"
+        } else {
+            ui.label(if include {
+                "Allow this module in this project?"
+            } else {
+                "Remove this module from this project's library?"
+            });
+            ui.small("Keeps the graph, authored values and resources. No files written.");
+            "Apply composition"
+        };
+        let apply = ui.add_enabled(allowed && !preparing, overview_button(button, primary));
+        #[cfg(feature = "verification")]
+        if !stale && !rebuild && !preparing {
+            self.composition_capture.control("apply", &apply);
+        }
+        let cancel = ui.button("Cancel composition");
+        #[cfg(feature = "verification")]
+        self.composition_capture.control("cancel", &cancel);
+        if cancel.clicked() {
+            self.composition_edit = Default::default();
+            self.status = "Cancelled. The Engine library is unchanged.".into();
+        } else if apply.clicked() {
+            self.composition_edit.error = None;
+            let result = if stale {
+                self.prepare_composition(module, include)
+            } else if rebuild {
+                self.rebuild_composition_preview()
+            } else {
+                self.apply_composition()
+            };
+            if let Err(error) = result {
+                if !rebuild {
+                    self.composition_edit.prepared = None;
+                }
+                self.composition_edit.error_module = Some(module.into());
+                self.composition_edit.error = Some(error);
             }
         }
     }
@@ -948,7 +1066,7 @@ mod tests {
                 events,
                 ..Default::default()
             },
-            |ui| editor.composition_controls(ui, record),
+            |ui| editor.composition_controls(ui, record, true),
         );
         let text = output
             .shapes
@@ -963,6 +1081,216 @@ mod tests {
             .collect();
         output.drop_without_applying_deltas();
         text
+    }
+
+    fn preview_fixture() -> (Fixture, Editor, CapabilityRecord) {
+        let (fixture, mut editor) = Fixture::new(true);
+        let (assets, compile, kind) = editor.game_context().unwrap();
+        editor.game_workbench.set_deferred_preparation(false);
+        editor
+            .game_workbench
+            .ensure_preview(&editor.document, &assets, compile.as_deref(), kind)
+            .unwrap();
+        editor.game_workbench.set_deferred_preparation(true);
+        let backend = &editor.distribution.as_ref().unwrap().package_root;
+        let composition = crate::host::composition_at(backend).unwrap();
+        let services =
+            module_engine_player::service_registry_at(assets.join(".user/usage-control")).unwrap();
+        let record = module_engine_player::capabilities::capability_inventory(
+            &editor.document,
+            &composition,
+            &services,
+        )
+        .records
+        .into_iter()
+        .find(|r| r.id == "game.audio")
+        .unwrap();
+        (fixture, editor, record)
+    }
+
+    fn wait_for_scene(editor: &mut Editor) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while editor.game_workbench.preparing_scene() || editor.game_workbench.preparing_graph() {
+            editor.poll_graph_apply().unwrap();
+            editor
+                .game_workbench
+                .poll_preparation(&editor.document)
+                .unwrap();
+            assert!(std::time::Instant::now() < deadline, "Scene did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn click_composition(editor: &mut Editor, audio: &CapabilityRecord, label: &str) {
+        let context = egui::Context::default();
+        let controls = composition_frame(editor, &context, audio, vec![]);
+        let pos = controls
+            .iter()
+            .find(|(text, _)| text == label)
+            .unwrap_or_else(|| panic!("Missing {label} in {controls:?}"))
+            .1;
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        composition_frame(
+            editor,
+            &context,
+            audio,
+            vec![egui::Event::PointerMoved(pos), button(true), button(false)],
+        );
+    }
+
+    #[test]
+    fn composition_deferred_graph_and_live_scene_support_cancel_apply_save_and_two_undos() {
+        use super::super::editor_workflow::workflow_tests::save_fixture;
+        let (fixture, mut editor, audio) = preview_fixture();
+        let original = editor.document.clone();
+        let bytes = std::fs::read(&fixture.path).unwrap();
+        click_composition(&mut editor, &audio, "Prepare removal");
+        assert!(
+            editor
+                .composition_edit
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("audio.wav")
+        );
+        let mut draft = original.game.as_ref().unwrap().execution.clone();
+        let ids = draft
+            .stages
+            .iter()
+            .flat_map(|s| &s.nodes)
+            .filter(|node| node.module == "game.audio")
+            .map(|node| node.id.clone())
+            .collect();
+        crate::game_ui::remove_execution_nodes(&mut draft, &ids);
+        editor
+            .game_workbench
+            .stage_execution_draft_for_test(&original, draft.clone());
+        click_graph_apply(&mut editor);
+        assert!(
+            editor.game_workbench.preparing_graph(),
+            "{:?}",
+            editor.game_workbench.error
+        );
+        assert_eq!(editor.document, original);
+        assert!(
+            editor
+                .composition_edit_allowed()
+                .unwrap_err()
+                .contains("Applying graph")
+        );
+        wait_for_scene(&mut editor);
+        assert!(editor.composition_edit.error.is_none());
+        assert_eq!(editor.document.game.as_ref().unwrap().execution, draft);
+        assert!(
+            !editor
+                .game_workbench
+                .preview_needs_rebuild(&editor.document)
+        );
+        let released = editor.document.clone();
+        let history = editor.history.current_id();
+        click_composition(&mut editor, &audio, "Prepare removal");
+        click_composition(&mut editor, &audio, "Cancel composition");
+        assert!(editor.composition_pending_module().is_none());
+        assert_eq!(editor.document, released);
+        assert_eq!(editor.history.current_id(), history);
+        click_composition(&mut editor, &audio, "Prepare removal");
+        click_composition(&mut editor, &audio, "Apply composition");
+        assert!(editor.composition_pending_module().is_none());
+        assert!(
+            !EngineProfile::from_document(&editor.document)
+                .unwrap()
+                .blueprint
+                .available_modules
+                .contains("game.audio")
+        );
+        assert_eq!(editor.document.game, released.game);
+        assert_eq!(std::fs::read(&fixture.path).unwrap(), bytes);
+        assert!(save_fixture(&mut editor), "{}", editor.status);
+        assert_eq!(
+            crate::project::open(&fixture.path).unwrap(),
+            editor.document
+        );
+        editor.undo();
+        assert_eq!(editor.document, released);
+        editor.undo();
+        assert_eq!(editor.document, original);
+    }
+
+    #[test]
+    fn composition_stale_scene_rebuilds_without_publishing_or_losing_the_prepared_choice() {
+        let (fixture, mut editor, audio) = preview_fixture();
+        let bytes = std::fs::read(&fixture.path).unwrap();
+        // Deliberately reproduce an older Scene attached to a newer authored graph.
+        let graph = &mut editor.document.game.as_mut().unwrap().execution;
+        let ids = graph
+            .stages
+            .iter()
+            .flat_map(|s| &s.nodes)
+            .filter(|node| node.module == "game.audio")
+            .map(|node| node.id.clone())
+            .collect();
+        crate::game_ui::remove_execution_nodes(graph, &ids);
+        editor.changed(false);
+        editor.flush_history();
+        let before = editor.document.clone();
+        let history = editor.history.current_id();
+        let live = editor.game_workbench.preview_host.as_mut().unwrap();
+        let old = live.shared_document();
+        assert_eq!(
+            live.refresh_author_preview(&before).unwrap_err(),
+            "Engine or execution structure changed; rebuild the preview explicitly"
+        );
+        click_composition(&mut editor, &audio, "Prepare removal");
+        assert!(
+            editor
+                .apply_composition()
+                .unwrap_err()
+                .contains("Rebuild preview")
+        );
+        let pending = composition_frame(&mut editor, &egui::Context::default(), &audio, vec![]);
+        assert!(
+            !pending.iter().any(|(label, _)| matches!(
+                label.as_str(),
+                "Apply composition" | "Prepare removal"
+            ))
+        );
+        editor.playing = true;
+        assert!(editor.rebuild_composition_preview().is_err());
+        editor.playing = false;
+        assert!(!editor.game_workbench.preparing_scene());
+        assert_eq!(
+            editor
+                .game_workbench
+                .preview_host
+                .as_ref()
+                .unwrap()
+                .accepted_document(),
+            old.as_ref()
+        );
+        click_composition(&mut editor, &audio, "Rebuild preview");
+        assert!(editor.game_workbench.preparing_scene());
+        assert!(editor.apply_composition().is_err());
+        wait_for_scene(&mut editor);
+        assert_eq!(editor.composition_pending_module(), Some("game.audio"));
+        assert_eq!(editor.document, before);
+        assert_eq!(editor.history.current_id(), history);
+        assert!(!editor.game_workbench.preview_needs_rebuild(&before));
+        click_composition(&mut editor, &audio, "Apply composition");
+        assert!(
+            !EngineProfile::from_document(&editor.document)
+                .unwrap()
+                .blueprint
+                .available_modules
+                .contains("game.audio")
+        );
+        assert_eq!(std::fs::read(&fixture.path).unwrap(), bytes);
+        editor.undo();
+        assert_eq!(editor.document, before);
     }
 
     #[test]
