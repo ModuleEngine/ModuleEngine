@@ -251,6 +251,7 @@ pub fn asset_toolbar(
     reason: Option<&str>,
     commands: impl FnOnce(&mut egui::Ui),
 ) -> Response {
+    let width = ui.available_width();
     let area = ui
         .horizontal_wrapped(|ui| {
             ui.set_min_width(ui.available_width());
@@ -264,15 +265,16 @@ pub fn asset_toolbar(
         })
         .response;
     if busy && let Some(reason) = reason {
+        // A wide disabled control can overflow a very narrow panel.
+        // Wrap the explanation at the real pane edge within the same rows.
+        let rect = area.rect.with_max_x(area.rect.left() + width);
         let mut notice = ui.new_child(
             egui::UiBuilder::new()
-                .max_rect(area.rect)
+                .max_rect(rect)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        notice.shrink_clip_rect(area.rect);
-        notice
-            .add(egui::Label::new(egui::RichText::new(reason).color(TEXT)).truncate())
-            .on_hover_text(reason);
+        notice.shrink_clip_rect(rect);
+        notice.add(egui::Label::new(egui::RichText::new(reason).color(TEXT)).wrap());
     }
     area
 }
@@ -685,7 +687,7 @@ mod tests {
         for notice in [
             None,
             Some("Stop Play to change assets."),
-            Some("Apply or discard Project File changes before working with assets."),
+            Some("Apply or discard Project File edits."),
         ] {
             let ctx = egui::Context::default();
             crate::app::editor_ui::configure(&ctx);

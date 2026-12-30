@@ -1759,20 +1759,25 @@ mod tests {
 
     #[test]
     fn assets_availability_reason_keeps_the_command_and_list_origins_without_a_blank_row() {
-        for (width, height) in [(300., 200.), (1200., 700.)] {
+        for (width, height) in [(70., 200.), (120., 200.), (300., 200.), (1200., 700.)] {
             let ctx = egui::Context::default();
             crate::app::editor_ui::configure(&ctx);
             let mut browser = BrowserState::default();
             let original = browser.navigation();
             let folders = vec!["assets/audio".into()];
             let mut origins = vec![];
-            for (mode, reason) in [None, Some("Stop Play to change assets."), None]
-                .into_iter()
-                .enumerate()
+            for (mode, reason) in [
+                None,
+                Some("Stop Play to change assets."),
+                Some("Apply or discard Project File edits."),
+                None,
+            ]
+            .into_iter()
+            .enumerate()
             {
                 browser.availability_notice = reason;
                 for frame in 0..3 {
-                    ctx.run_ui(
+                    let output = ctx.run_ui(
                         egui::RawInput {
                             time: Some((mode * 3 + frame) as f64 * 0.1),
                             screen_rect: Some(Rect::from_min_size(
@@ -1788,10 +1793,20 @@ mod tests {
                                     .is_empty()
                             );
                         },
-                    )
-                    .drop_without_applying_deltas();
+                    );
+                    if let Some(expected) = reason {
+                        let readable = output.shapes.iter().any(|shape| {
+                            matches!(&shape.shape, egui::Shape::Text(text)
+                                if text.galley.text() == expected && !text.galley.elided
+                                && shape.clip_rect.expand(0.5).contains_rect(Rect::from_min_size(text.pos,text.galley.size())))
+                        });
+                        assert!(readable, "Hidden asset lock reason at {width}: {expected}");
+                    }
+                    output.drop_without_applying_deltas();
                 }
-                origins.push(browser.hit_targets["folder-content:assets/audio"].top());
+                if width >= 300. {
+                    origins.push(browser.hit_targets["folder-content:assets/audio"].top());
+                }
             }
             assert!(origins.iter().all(|top| (*top - origins[0]).abs() < 0.1));
             assert!(browser.navigation() == original);

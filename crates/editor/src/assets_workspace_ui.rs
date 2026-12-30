@@ -829,7 +829,7 @@ impl super::Editor {
         browser.availability_notice = if self.playing || self.game_workbench.is_play_session() {
             Some("Stop Play to change assets.")
         } else if self.json_dirty {
-            Some("Apply or discard Project File changes before working with assets.")
+            Some("Apply or discard Project File edits.")
         } else {
             None
         };
