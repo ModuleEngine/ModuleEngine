@@ -96,7 +96,7 @@ Save As makes an independent **copy of authored game data**, not an Engine insta
 | Installed Engine package | Renderer backend, DXC, engine shader includes, and GPU cache. |
 | Separate native Cargo project | Build the game executable against exact SDK pins; no source compilation inside Editor. |
 
-Native game code accesses resources through the game project’s explicit asset-root contract. Save As copies authored resources and updates the project binding; it does not change a script working directory or hot-apply source. Existing projects containing executable native system pins are rejected before publication, migration or export, preserving the original files.
+Native game code accesses resources through the game project’s explicit asset-root contract. Save As copies authored resources and updates the project binding; it does not change a script working directory or hot-apply source. The editor rejects obsolete Custom Rust sources and retired module IDs before publishing, migrating or exporting a project. It preserves the original files. Valid native system pins retain their normal compatibility checks.
 
 DXC, backend, and GPU cache need not be copied again on every Save As: the editor obtains them from the installed compatible Engine. Authored resource dependencies are transferred with the game. In Team, the project's local `assets/` do not replace the installed backend's frozen shader includes; Engine restrictions continue to be checked.
 

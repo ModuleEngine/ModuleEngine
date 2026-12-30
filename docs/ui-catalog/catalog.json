@@ -3526,8 +3526,8 @@
           "ru": "Сохранить доступность стабильных ID и отсутствующих ссылок; не подменять и не включать зависимость молча."
         },
         "compact": {
-          "en": "Overflow tabs/secondary commands; retain project identity and a primary-area switcher below 800 logical points, clamped to work area.",
-          "ru": "Переполнение вкладок/вторичных команд; сохранить проект и переключатель основной области ниже 800 логических точек с ограничением экраном."
+          "en": "The original design places secondary commands and tabs in overflow. Below 480 points wide or 240 high, it keeps the project identity and an active-area switcher within the available work area.",
+          "ru": "В исходном макете второстепенные команды и вкладки переносятся в меню. При ширине менее 480 или высоте менее 240 логических точек в доступной области экрана остаются название проекта и переключатель активной области."
         }
       },
       "keyboard": {
@@ -3558,31 +3558,32 @@
         "ru": "Дополнительное нативное окно"
       },
       "sources": [
-        "docs/editor-clarity-plan.md",
-        "docs/editor-ui-spec.md",
-        "crates/editor/src/panes.rs::PaneSnapshot"
+        "crates/editor/src/native_windows.rs::detach_editor_area",
+        "crates/editor/src/native_windows.rs::draw_detached_areas",
+        "crates/editor/src/dock.rs::close_host",
+        "docs/editor-ui-spec.md"
       ],
       "purpose": {
         "en": "Move an editor area to another OS window while sharing one document/history.",
         "ru": "Вынести область в другое окно ОС с общим документом/историей."
       },
       "entry": {
-        "en": "Proposed border/header → Move to New Window; Return to Main Window restores a valid main-layout slot.",
-        "ru": "Предложенные граница/заголовок → Move to New Window; Return to Main Window возвращает в допустимое место."
+        "en": "Choose Area → Move to new window or drag the free part of the header away. To dock it again, drag the header to the edge of a target area in any editor window.",
+        "ru": "Выберите Area → Move to new window или потяните за свободную часть заголовка, чтобы отделить область. Чтобы вернуть её, перетащите заголовок к краю нужной области в любом окне редактора."
       },
       "rights": {
-        "en": "Same project and rights as the main window; this is a queued capability, not an implemented egui floating panel.",
-        "ru": "Тот же проект/права; это отложенная функция, не реализованная плавающая панель egui."
+        "en": "All windows share the project and its access rights. Each native window manages its own arrangement of areas.",
+        "ru": "Проект и права доступа общие для всех окон. У каждого нативного окна своя раскладка областей."
       },
-      "status": "proposed_surface",
+      "status": "current_surface",
       "requirements": [
         {
-          "en": "Proposed baseline moves rather than duplicates; preserve stable area/view identity, camera/navigation and a return slot.",
-          "ru": "База предлагает перенос, не дублирование; сохранить ID области/вида, камеру/навигацию и место возврата."
+          "en": "Moving an area keeps its ID, camera and navigation state. Every window uses the same Area menu and layout controls. Splitting an area and switching its view keep it in the same window.",
+          "ru": "При переносе области сохраняются её ID, камера и навигация. Во всех окнах действуют одинаковые меню Area и управление раскладкой. При разделении области и смене вида она остаётся в том же окне."
         },
         {
-          "en": "Secondary close returns the area; never closes the project. If its saved slot is invalid, use a safe new main area.",
-          "ru": "Закрытие возвращает область, не проект; если место исчезло, создать безопасную область в главном окне."
+          "en": "Close area removes only the selected area. The system × closes all areas in that secondary window. The rest of the project stays open. Closing the first area keeps the window ID while other areas remain. Docking preserves area IDs and views. Closed areas stay closed after saving and reopening the layout. Hover over the disabled Close command for the last main area to see why it is unavailable.",
+          "ru": "Close area закрывает выбранную область. Системная кнопка × закрывает все области этого дополнительного окна. Остальные окна и проект остаются открытыми. После закрытия первой области окно сохраняет ID, пока в нём есть другие области. При стыковке сохраняются ID и виды областей. Сохранённая раскладка открывается без закрытых областей. Чтобы узнать, почему нельзя закрыть последнюю область в главном окне, наведите указатель на недоступную команду Close."
         },
         {
           "en": "Shared changes/Undo are immediate; repaint/resource/focus lifetime is per native window, including monitor/DPI recovery.",
@@ -3590,15 +3591,17 @@
         }
       ],
       "actions": [
-        "Return to Main Window",
-        "Close secondary window"
+        "Split horizontally",
+        "Split vertically",
+        "Close area · keep neighboring area",
+        "Move to new window"
       ],
       "layout": {
         "template": "external",
         "rows": [
-          "Native OS window|Same project / rights|Moved area, not a clone",
-          "Module Blueprint|Independent pan / zoom|Shared authored document",
-          "Close|Return area to main|No project loss"
+          "Native OS window|Same project and rights|Moved area",
+          "Area|Split, move or close one leaf|Shared document",
+          "OS close|Close all leaves in this window|Other windows remain open"
         ]
       },
       "states": {
@@ -3619,16 +3622,16 @@
           "ru": "Отметить локальные правки отдельно от сохранённого/применённого; записывать через существующую проверенную транзакцию."
         },
         "error": {
-          "en": "Return/monitor restoration failure retains the area and unsaved document; show recovery in an available window.",
-          "ru": "Ошибка возврата/монитора сохраняет область/документ; восстановление доступно в оставшемся окне."
+          "en": "A failed docking operation or monitor change keeps the area and the unsaved document. Offer recovery in a visible window.",
+          "ru": "При ошибке стыковки или смене монитора сохраняются область и несохранённый документ. Предложите восстановление в видимом окне."
         },
         "restricted": {
           "en": "Show the exact Full/Team/source/Play restriction; no workspace tab grants permission.",
           "ru": "Показать конкретное ограничение Full/Team/исходников/Play; вкладка раскладки не выдаёт права."
         },
         "missing": {
-          "en": "Original split slot no longer exists or monitor is disconnected: rehome inside the visible work area without resetting content.",
-          "ru": "Исходное место/монитор исчезли: вернуть в видимую область без сброса содержимого."
+          "en": "Move an offscreen window onto an available monitor and retain its contents.",
+          "ru": "Если окно оказалось за пределами экрана, перенести его на доступный монитор с сохранением содержимого."
         },
         "compact": {
           "en": "Stack secondary sections or use explicit overflow; preserve scope, primary action, error and navigation without shrinking text.",
@@ -3653,7 +3656,11 @@
           "ru": "Проверить права, узкую раскладку, фокус, сохранность при Cancel/ошибке и настоящий результат команды."
         }
       ],
-      "coverage": {}
+      "coverage": {},
+      "verification": {
+        "en": "The [area-host verification](archive/release-042-area-hosts-verification.md) describes the tested window operations and their limits.",
+        "ru": "[Проверка хостов](archive/release-042-area-hosts-verification.md) описывает проверенные операции с окнами и границы проверки."
+      }
     },
     {
       "id": "N01",
@@ -6526,7 +6533,7 @@
         "ru": "Меню границы областей"
       },
       "sources": [
-        "docs/editor-clarity-plan.md",
+        "crates/editor/src/dock.rs::area_menu",
         "docs/editor-ui-spec.md"
       ],
       "purpose": {
@@ -6534,22 +6541,22 @@
         "ru": "Предоставить команды контекста без изменения документа от открытия меню."
       },
       "entry": {
-        "en": "Area border RMB / header menu",
-        "ru": "ПКМ границы областей / меню заголовка"
+        "en": "Open Area from the pane header. The main window and detached windows share the same menu.",
+        "ru": "Откройте меню Area в заголовке области. В основном и отдельных окнах действует одно меню."
       },
       "rights": {
         "en": "Actual source/Team, selected scope and command guards remain authoritative.",
         "ru": "Действуют исходники/Team, выбранная область и проверки команд."
       },
-      "status": "proposed_surface",
+      "status": "current_surface",
       "requirements": [
         {
           "en": "Define split by visible divider and resulting placement, then map it to the current Axis implementation; no ambiguous H/V letters.",
           "ru": "Определять split видимой границей/размещением и сопоставлять нынешнему Axis; без непонятных H/V."
         },
         {
-          "en": "Join previews surviving content and discards no document/tool draft; last main area leaves a safe fallback.",
-          "ru": "Join показывает сохраняемое содержимое, не удаляет документ/черновик; последняя область оставляет замену."
+          "en": "Close removes the selected area. The menu shows which neighbors remain. The final main area cannot be closed.",
+          "ru": "Close удаляет выбранную область. Меню показывает, какие соседи останутся. Последнюю область главного окна закрыть нельзя."
         },
         {
           "en": "Divider hit region wins over graph RMB; Escape cancels preview/capture, menus also have a keyboard/header route.",
@@ -6557,20 +6564,18 @@
         }
       ],
       "actions": [
-        "Split Vertically — Left/Right",
-        "Split Horizontally — Top/Bottom",
-        "Join — keep selected neighbor",
-        "Move to New Window",
-        "Return to Main Window"
+        "Split horizontally",
+        "Split vertically",
+        "Close area · keep neighboring area",
+        "Move to new window"
       ],
       "layout": {
         "template": "border_menu",
         "rows": [
-          "Split Vertically — Left/Right|Preview vertical divider",
-          "Split Horizontally — Top/Bottom|Preview horizontal divider",
-          "Join — keep selected neighbor|Highlight survivor before commit",
-          "Move to New Window|Proposed S02, no duplication",
-          "Return to Main Window|Only in a moved area"
+          "Split horizontally|Split in this window",
+          "Split vertically|Split in this window",
+          "Close area · keep neighboring area|Keep the other leaves",
+          "Move to new window|Move the selected area"
         ]
       },
       "states": {

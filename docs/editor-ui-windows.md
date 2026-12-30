@@ -1183,7 +1183,7 @@ Widget kind describes presentation, not a new serialization type. Example values
 | Error / rejected | Show the rejected candidate and actionable error; retain authored data, draft and last-good runtime as the applicable contract requires. |
 | Restricted / read-only | Show the exact Full/Team/source/Play restriction; no workspace tab grants permission. |
 | Missing / stale dependency | Keep stable IDs and missing references inspectable; never silently replace or activate a dependency. |
-| Narrow / short area | Overflow tabs/secondary commands; retain project identity and a primary-area switcher below 800 logical points, clamped to work area. |
+| Narrow / short area | The original design places secondary commands and tabs in overflow. Below 480 points wide or 240 high, it keeps the project identity and an active-area switcher within the available work area. |
 
 **Keyboard / focus:** Keyboard focus stays inside the active context; Escape cancels only its uncommitted gesture or popup.
 
@@ -1201,25 +1201,27 @@ Widget kind describes presentation, not a new serialization type. Example values
 
 ## S02 — Secondary native editor window
 
-**Proposed surface; not implemented.**
+**Current surface; proposed layout.**
+
+The [area-host verification](archive/release-042-area-hosts-verification.md) describes the tested window operations and their limits.
 
 **Purpose:** Move an editor area to another OS window while sharing one document/history.
 
-**Entry:** Proposed border/header → Move to New Window; Return to Main Window restores a valid main-layout slot.
+**Entry:** Choose Area → Move to new window or drag the free part of the header away. To dock it again, drag the header to the edge of a target area in any editor window.
 
-**Access and scope:** Same project and rights as the main window; this is a queued capability, not an implemented egui floating panel.
+**Access and scope:** All windows share the project and its access rights. Each native window manages its own arrangement of areas.
 
-**Sources:** [docs/editor-clarity-plan.md](editor-clarity-plan.md), [docs/editor-ui-spec.md](editor-ui-spec.md), [crates/editor/src/panes.rs::PaneSnapshot](../crates/editor/src/panes.rs)
+**Sources:** [crates/editor/src/native_windows.rs::detach_editor_area](../crates/editor/src/native_windows.rs), [crates/editor/src/native_windows.rs::draw_detached_areas](../crates/editor/src/native_windows.rs), [crates/editor/src/dock.rs::close_host](../crates/editor/src/dock.rs), [docs/editor-ui-spec.md](editor-ui-spec.md)
 
 ### Requirements
 
-- Proposed baseline moves rather than duplicates; preserve stable area/view identity, camera/navigation and a return slot.
+- Moving an area keeps its ID, camera and navigation state. Every window uses the same Area menu and layout controls. Splitting an area and switching its view keep it in the same window.
 
-- Secondary close returns the area; never closes the project. If its saved slot is invalid, use a safe new main area.
+- Close area removes only the selected area. The system × closes all areas in that secondary window. The rest of the project stays open. Closing the first area keeps the window ID while other areas remain. Docking preserves area IDs and views. Closed areas stay closed after saving and reopening the layout. Hover over the disabled Close command for the last main area to see why it is unavailable.
 
 - Shared changes/Undo are immediate; repaint/resource/focus lifetime is per native window, including monitor/DPI recovery.
 
-**Actions / controls:** `Return to Main Window`, `Close secondary window`
+**Actions / controls:** `Split horizontally`, `Split vertically`, `Close area · keep neighboring area`, `Move to new window`
 
 ### States
 
@@ -1229,9 +1231,9 @@ Widget kind describes presentation, not a new serialization type. Example values
 | Empty / no selection | Explain the missing selection or empty collection; offer only a supported creation or navigation route. |
 | Busy / preparing | Show the real pending operation and last-good revision; prevent conflicting edits without blocking navigation. |
 | Draft / modified | Mark local edits separately from saved/applied data; commit only through the existing validated transaction. |
-| Error / rejected | Return/monitor restoration failure retains the area and unsaved document; show recovery in an available window. |
+| Error / rejected | A failed docking operation or monitor change keeps the area and the unsaved document. Offer recovery in a visible window. |
 | Restricted / read-only | Show the exact Full/Team/source/Play restriction; no workspace tab grants permission. |
-| Missing / stale dependency | Original split slot no longer exists or monitor is disconnected: rehome inside the visible work area without resetting content. |
+| Missing / stale dependency | Move an offscreen window onto an available monitor and retain its contents. |
 | Narrow / short area | Stack secondary sections or use explicit overflow; preserve scope, primary action, error and navigation without shrinking text. |
 
 **Keyboard / focus:** Keyboard focus stays inside the active context; Escape cancels only its uncommitted gesture or popup.

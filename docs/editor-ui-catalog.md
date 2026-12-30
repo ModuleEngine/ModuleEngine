@@ -20,10 +20,10 @@ Exact JSON, null, unknown payloads, stable IDs, authored/Play separation, Full/T
 
 ## Consolidated proposed choices
 
-These are concrete choices for design review, not a claim that the user accepted a new implementation:
+These options are under design review. Implementation approval is still pending.
 
 - D08: + clones the current layout after naming; available presets are alternatives. D09/D10 affect custom layouts; D12 explicitly resets the selected arrangement.
-- S02: move an area, do not duplicate it; Close returns it to the main window, not closing the project.
+- S02. Drag an area to a target edge to dock it. The OS close button closes all areas in that window only.
 - P09: Show address exposes selectable read-only project-relative text; Copy absolute path is separate, with no manual path navigation.
 - P17–P19 remain legacy routes with stable IDs; preset replacement goes through D11.
 - Icons use shared project-owned vector geometry; overlays start with fixed sensible anchors/overflow.
@@ -64,7 +64,7 @@ Primary SVGs: 1280×900 sheet logical units; state sheets 1280×1024. The outer 
 | V05 | Module node inspector | Current surface; proposed layout | [→](editor-ui-views.md#v05) | [SVG](media/editor-ui-catalog/v05.svg) / [SVG](media/editor-ui-catalog/v05-states.svg) |
 | V10 | Architecture map | Proposed surface; not implemented | [→](editor-ui-views.md#v10) | [SVG](media/editor-ui-catalog/v10.svg) / [SVG](media/editor-ui-catalog/v10-states.svg) |
 | S01 | Main editor shell and workspaces | Current surface; proposed layout | [→](editor-ui-windows.md#s01) | [SVG](media/editor-ui-catalog/s01.svg) / [SVG](media/editor-ui-catalog/s01-states.svg) |
-| S02 | Secondary native editor window | Proposed surface; not implemented | [→](editor-ui-windows.md#s02) | [SVG](media/editor-ui-catalog/s02.svg) / [SVG](media/editor-ui-catalog/s02-states.svg) |
+| S02 | Secondary native editor window | Current surface; proposed layout | [→](editor-ui-windows.md#s02) | [SVG](media/editor-ui-catalog/s02.svg) / [SVG](media/editor-ui-catalog/s02-states.svg) |
 | N01 | Open project file | Current surface; proposed layout | [→](editor-ui-dialogs.md#n01) | [SVG](media/editor-ui-catalog/n01.svg) / [SVG](media/editor-ui-catalog/n01-states.svg) |
 | N02 | Save Project As | Current surface; proposed layout | [→](editor-ui-dialogs.md#n02) | [SVG](media/editor-ui-catalog/n02.svg) / [SVG](media/editor-ui-catalog/n02-states.svg) |
 | N03 | New project destination | Current surface; proposed layout | [→](editor-ui-dialogs.md#n03) | [SVG](media/editor-ui-catalog/n03.svg) / [SVG](media/editor-ui-catalog/n03-states.svg) |
@@ -90,7 +90,7 @@ Primary SVGs: 1280×900 sheet logical units; state sheets 1280×1024. The outer 
 | M03 | Tools menu | Current surface; proposed layout | [→](editor-ui-menus.md#m03) | [SVG](media/editor-ui-catalog/m03.svg) / [SVG](media/editor-ui-catalog/m03-states.svg) |
 | M04 | Windows menu | Current surface; proposed layout | [→](editor-ui-menus.md#m04) | [SVG](media/editor-ui-catalog/m04.svg) / [SVG](media/editor-ui-catalog/m04-states.svg) |
 | M05 | Workspace context menu | Proposed surface; not implemented | [→](editor-ui-menus.md#m05) | [SVG](media/editor-ui-catalog/m05.svg) / [SVG](media/editor-ui-catalog/m05-states.svg) |
-| M06 | Area-border menu | Proposed surface; not implemented | [→](editor-ui-menus.md#m06) | [SVG](media/editor-ui-catalog/m06.svg) / [SVG](media/editor-ui-catalog/m06-states.svg) |
+| M06 | Area-border menu | Current surface; proposed layout | [→](editor-ui-menus.md#m06) | [SVG](media/editor-ui-catalog/m06.svg) / [SVG](media/editor-ui-catalog/m06-states.svg) |
 | M07 | Graph Add Node search | Current surface; proposed layout | [→](editor-ui-menus.md#m07) | [SVG](media/editor-ui-catalog/m07.svg) / [SVG](media/editor-ui-catalog/m07-states.svg) |
 | M08 | Node actions menu | Proposed surface; not implemented | [→](editor-ui-menus.md#m08) | [SVG](media/editor-ui-catalog/m08.svg) / [SVG](media/editor-ui-catalog/m08-states.svg) |
 | M09 | Asset context menu | Current surface; proposed layout | [→](editor-ui-menus.md#m09) | [SVG](media/editor-ui-catalog/m09.svg) / [SVG](media/editor-ui-catalog/m09-states.svg) |

@@ -39,6 +39,23 @@ class NativeCatalogueTests(unittest.TestCase):
             actual = (generate.MEDIA / artifact["file"]).read_bytes()
             self.assertEqual(hashlib.sha256(actual).hexdigest(), artifact["sha256"])
 
+    def test_window_and_area_routes_match_the_live_menu(self):
+        dock = (generate.ROOT / "crates/editor/src/dock.rs").read_text(encoding="utf-8")
+        active = {row["id"]: row for row in generate.DATA["entries"]}
+        coverage = json.loads((generate.DOCS / "editor-ui-coverage.json").read_text(encoding="utf-8"))
+        checked = {row["id"]: row for row in coverage["entries"]}
+        for key in ("M06", "S02"):
+            entry = active[key]
+            self.assertEqual(entry["status"], "current_surface")
+            self.assertEqual(entry["actions"], checked[key]["command_routes"])
+            self.assertIn("Move to new window", entry["actions"])
+            for caption in entry["actions"]:
+                self.assertIn(json.dumps(caption, ensure_ascii=False), dock)
+        for language in ("en", "ru"):
+            _, page = generate.requirements_page("windows", language)
+            self.assertIn("archive/release-042-area-hosts-verification.md", page)
+            self.assertNotIn("Return to Main Window", page)
+
     def test_coverage_and_source_paths_match_active_inventory(self):
         coverage = json.loads((generate.DOCS / "editor-ui-coverage.json").read_text(encoding="utf-8"))
         self.assertEqual({entry["id"] for entry in coverage["entries"]},

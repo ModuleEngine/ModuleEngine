@@ -1063,9 +1063,10 @@
         "ru": "Дополнительное нативное окно"
       },
       "sources": [
-        "docs/editor-clarity-plan.md",
-        "docs/editor-ui-spec.md",
-        "crates/editor/src/panes.rs::PaneSnapshot"
+        "crates/editor/src/native_windows.rs::detach_editor_area",
+        "crates/editor/src/native_windows.rs::draw_detached_areas",
+        "crates/editor/src/dock.rs::close_host",
+        "docs/editor-ui-spec.md"
       ],
       "coverage": {},
       "tasks": [
@@ -1077,16 +1078,18 @@
         "editor-ui-rollout.md"
       ],
       "entrypoint": {
-        "en": "Proposed border/header → Move to New Window; Return to Main Window restores a valid main-layout slot.",
-        "ru": "Предложенные граница/заголовок → Move to New Window; Return to Main Window возвращает в допустимое место."
+        "en": "Choose Area → Move to new window or drag the free part of the header away. To dock it again, drag the header to the edge of a target area in any editor window.",
+        "ru": "Выберите Area → Move to new window или потяните за свободную часть заголовка, чтобы отделить область. Чтобы вернуть её, перетащите заголовок к краю нужной области в любом окне редактора."
       },
       "editing_rights": {
-        "en": "Same project and rights as the main window; this is a queued capability, not an implemented egui floating panel.",
-        "ru": "Тот же проект/права; это отложенная функция, не реализованная плавающая панель egui."
+        "en": "All windows share the project and its access rights. Each native window manages its own arrangement of areas.",
+        "ru": "Проект и права доступа общие для всех окон. У каждого нативного окна своя раскладка областей."
       },
       "command_routes": [
-        "Return to Main Window",
-        "Close secondary window"
+        "Split horizontally",
+        "Split vertically",
+        "Close area · keep neighboring area",
+        "Move to new window"
       ],
       "presentation_owner": "Native editor",
       "semantic_owner_rule": "Resolve Engine/Gameplay/Project ownership from the selected source descriptor; a workspace name grants no permissions."
@@ -2021,7 +2024,7 @@
         "ru": "Меню границы областей"
       },
       "sources": [
-        "docs/editor-clarity-plan.md",
+        "crates/editor/src/dock.rs::area_menu",
         "docs/editor-ui-spec.md"
       ],
       "coverage": {},
@@ -2034,19 +2037,18 @@
         "editor-ui-rollout.md"
       ],
       "entrypoint": {
-        "en": "Area border RMB / header menu",
-        "ru": "ПКМ границы областей / меню заголовка"
+        "en": "Open Area from the pane header. The main window and detached windows share the same menu.",
+        "ru": "Откройте меню Area в заголовке области. В основном и отдельных окнах действует одно меню."
       },
       "editing_rights": {
         "en": "Actual source/Team, selected scope and command guards remain authoritative.",
         "ru": "Действуют исходники/Team, выбранная область и проверки команд."
       },
       "command_routes": [
-        "Split Vertically — Left/Right",
-        "Split Horizontally — Top/Bottom",
-        "Join — keep selected neighbor",
-        "Move to New Window",
-        "Return to Main Window"
+        "Split horizontally",
+        "Split vertically",
+        "Close area · keep neighboring area",
+        "Move to new window"
       ],
       "presentation_owner": "Native editor",
       "semantic_owner_rule": "Resolve Engine/Gameplay/Project ownership from the selected source descriptor; a workspace name grants no permissions."

@@ -373,8 +373,8 @@ class SVG:
             return
         if template=='external':
             self.rect(x,y,w,h,C['raised'],C['boundary'],4)
-            self.text(x+12,y+24,'Separate OS window (proposed) · same document/history',14,w=w-24)
-            self.toolbar(x+12,y+40,w-24,['Return to Main Window'])
+            self.text(x+12,y+24,'Separate OS window · same document and history',14,w=w-24)
+            self.toolbar(x+12,y+40,w-24,['Area'])
             self.graph(x+12,y+88,w-24,h-104,['World|Root context','Extract scene|Scene3D','Renderer|Selected module','Viewport|Frame3D'],'root_graph')
             return
         if template in ('assets','trash'):
@@ -712,6 +712,7 @@ def requirements_page(group,lang):
         id=e['id']; anchor=id.lower()
         out += [f'<a id="{anchor}"></a>',f'## {id} — {e["label"][lang]}',
                 f'**{STATUS[e["status"]][lang=="ru"]}.**',
+                *([e['verification'][lang]] if 'verification' in e else []),
                 ('**Назначение:** ' if lang=='ru' else '**Purpose:** ')+e['purpose'][lang],
                 ('**Вход:** ' if lang=='ru' else '**Entry:** ')+e['entry'][lang],
                 ('**Доступ и область:** ' if lang=='ru' else '**Access and scope:** ')+e['rights'][lang],
@@ -774,10 +775,10 @@ def catalogue_page(lang):
          ('Exact JSON, null, неизвестные данные, stable IDs, author/Play, Full/Team, pins и запреты отсутствующих модулей сохраняются. Ошибка публикации может оставить разрешённые контрактом recovery-файлы: нужно указать их пути, а не обещать отсутствие любых следов записи. Сохранено не равно применено. Поле read-only/Unknown не заменяется выдуманным default.' if ru else
           'Exact JSON, null, unknown payloads, stable IDs, authored/Play separation, Full/Team, pins and absent-module restrictions survive. Publication errors may leave contract-permitted recovery files: identify their paths instead of promising no filesystem traces. Saved is not applied. Read-only/Unknown is not replaced with a fabricated default.'),
          '## '+('Уточнённые предлагаемые решения' if ru else 'Consolidated proposed choices'),
-         ('Это конкретные варианты для оценки дизайна, не утверждение согласования новой реализации пользователем:' if ru else
-          'These are concrete choices for design review, not a claim that the user accepted a new implementation:'),
-         ('- D08: + копирует текущую раскладку после ввода имени; доступные пресеты — альтернативы. D09/D10 работают с личными раскладками; D12 явно сбрасывает выбранную.\n- S02: перенос области, не дублирование; Close возвращает её в главное окно, не закрывает проект.\n- P09: Show address открывает выделяемый read-only путь относительно проекта; Copy absolute path отдельно, без ручного перехода по вводу.\n- P17–P19 остаются legacy-маршрутом со стабильными ID; смена пресета идёт через D11.\n- Иконки — общая собственная векторная геометрия; overlays сначала имеют фиксированные разумные места/переполнение.' if ru else
-          '- D08: + clones the current layout after naming; available presets are alternatives. D09/D10 affect custom layouts; D12 explicitly resets the selected arrangement.\n- S02: move an area, do not duplicate it; Close returns it to the main window, not closing the project.\n- P09: Show address exposes selectable read-only project-relative text; Copy absolute path is separate, with no manual path navigation.\n- P17–P19 remain legacy routes with stable IDs; preset replacement goes through D11.\n- Icons use shared project-owned vector geometry; overlays start with fixed sensible anchors/overflow.'),
+         ('Эти варианты проходят оценку дизайна. Решение о реализации ещё не принято.' if ru else
+          'These options are under design review. Implementation approval is still pending.'),
+         ('- D08: + копирует текущую раскладку после ввода имени; доступные пресеты — альтернативы. D09/D10 работают с личными раскладками; D12 явно сбрасывает выбранную.\n- S02. Область возвращают перетаскиванием к краю другой области. Системная кнопка × закрывает все области только в этом окне.\n- P09: Show address открывает выделяемый read-only путь относительно проекта; Copy absolute path отдельно, без ручного перехода по вводу.\n- P17–P19 остаются legacy-маршрутом со стабильными ID; смена пресета идёт через D11.\n- Иконки — общая собственная векторная геометрия; overlays сначала имеют фиксированные разумные места/переполнение.' if ru else
+          '- D08: + clones the current layout after naming; available presets are alternatives. D09/D10 affect custom layouts; D12 explicitly resets the selected arrangement.\n- S02. Drag an area to a target edge to dock it. The OS close button closes all areas in that window only.\n- P09: Show address exposes selectable read-only project-relative text; Copy absolute path is separate, with no manual path navigation.\n- P17–P19 remain legacy routes with stable IDs; preset replacement goes through D11.\n- Icons use shared project-owned vector geometry; overlays start with fixed sensible anchors/overflow.'),
          '## '+('Размеры макетов' if ru else 'Mockup geometry'),
          ('Основные SVG: 1280×900 логических единиц листа; листы состояний 1280×1024. Внешняя подпись — аннотация документа, не часть продукта. Общая панель 32 + проектная 36 + статус 24; заголовок области 32. Строки UI/меню 28, toolbar-иконка 20 в зоне 32, Scene 20 в зоне 36. Стандартная app-форма 560, расширенная 720; поля растут/переносятся, body прокручивается, footer остаётся доступен. Общий menu-контейнер до 336, строки не обрезают двухстрочную подпись. Для нативных picker размеры схемы не предписывают ОС реальную геометрию. Адаптация к узкому экрану описана в каждой записи и общей спецификации.' if ru else
           'Primary SVGs: 1280×900 sheet logical units; state sheets 1280×1024. The outer caption is a documentation annotation, not product UI. Topbar 32 + projectbar 36 + status 24; area header 32. UI/menu rows 28, toolbar glyph 20 in target 32, Scene glyph 20 in target 36. Standard app form width 560, wide form 720; fields wrap/grow, body scrolls and footer remains reachable. Menu container up to 336; rows never clip wrapped labels. Native picker schematic dimensions do not prescribe actual OS geometry. Narrow-screen behavior is specified per entry and in the shared spec.'),

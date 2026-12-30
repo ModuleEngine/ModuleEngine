@@ -20,10 +20,10 @@ Exact JSON, null, неизвестные данные, stable IDs, author/Play, 
 
 ## Уточнённые предлагаемые решения
 
-Это конкретные варианты для оценки дизайна, не утверждение согласования новой реализации пользователем:
+Эти варианты проходят оценку дизайна. Решение о реализации ещё не принято.
 
 - D08: + копирует текущую раскладку после ввода имени; доступные пресеты — альтернативы. D09/D10 работают с личными раскладками; D12 явно сбрасывает выбранную.
-- S02: перенос области, не дублирование; Close возвращает её в главное окно, не закрывает проект.
+- S02. Область возвращают перетаскиванием к краю другой области. Системная кнопка × закрывает все области только в этом окне.
 - P09: Show address открывает выделяемый read-only путь относительно проекта; Copy absolute path отдельно, без ручного перехода по вводу.
 - P17–P19 остаются legacy-маршрутом со стабильными ID; смена пресета идёт через D11.
 - Иконки — общая собственная векторная геометрия; overlays сначала имеют фиксированные разумные места/переполнение.
@@ -64,7 +64,7 @@ Exact JSON, null, неизвестные данные, stable IDs, author/Play, 
 | V05 | Инспектор ноды модуля | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-views.md#v05) | [SVG](../media/editor-ui-catalog/v05.svg) / [SVG](../media/editor-ui-catalog/v05-states.svg) |
 | V10 | Карта архитектуры | Предложенный интерфейс; не реализован | [→](editor-ui-views.md#v10) | [SVG](../media/editor-ui-catalog/v10.svg) / [SVG](../media/editor-ui-catalog/v10-states.svg) |
 | S01 | Каркас редактора и раскладки | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-windows.md#s01) | [SVG](../media/editor-ui-catalog/s01.svg) / [SVG](../media/editor-ui-catalog/s01-states.svg) |
-| S02 | Дополнительное нативное окно | Предложенный интерфейс; не реализован | [→](editor-ui-windows.md#s02) | [SVG](../media/editor-ui-catalog/s02.svg) / [SVG](../media/editor-ui-catalog/s02-states.svg) |
+| S02 | Дополнительное нативное окно | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-windows.md#s02) | [SVG](../media/editor-ui-catalog/s02.svg) / [SVG](../media/editor-ui-catalog/s02-states.svg) |
 | N01 | Открытие проекта | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-dialogs.md#n01) | [SVG](../media/editor-ui-catalog/n01.svg) / [SVG](../media/editor-ui-catalog/n01-states.svg) |
 | N02 | Сохранение проекта как | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-dialogs.md#n02) | [SVG](../media/editor-ui-catalog/n02.svg) / [SVG](../media/editor-ui-catalog/n02-states.svg) |
 | N03 | Папка нового проекта | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-dialogs.md#n03) | [SVG](../media/editor-ui-catalog/n03.svg) / [SVG](../media/editor-ui-catalog/n03-states.svg) |
@@ -90,7 +90,7 @@ Exact JSON, null, неизвестные данные, stable IDs, author/Play, 
 | M03 | Меню Tools | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-menus.md#m03) | [SVG](../media/editor-ui-catalog/m03.svg) / [SVG](../media/editor-ui-catalog/m03-states.svg) |
 | M04 | Меню Windows | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-menus.md#m04) | [SVG](../media/editor-ui-catalog/m04.svg) / [SVG](../media/editor-ui-catalog/m04-states.svg) |
 | M05 | Меню рабочей раскладки | Предложенный интерфейс; не реализован | [→](editor-ui-menus.md#m05) | [SVG](../media/editor-ui-catalog/m05.svg) / [SVG](../media/editor-ui-catalog/m05-states.svg) |
-| M06 | Меню границы областей | Предложенный интерфейс; не реализован | [→](editor-ui-menus.md#m06) | [SVG](../media/editor-ui-catalog/m06.svg) / [SVG](../media/editor-ui-catalog/m06-states.svg) |
+| M06 | Меню границы областей | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-menus.md#m06) | [SVG](../media/editor-ui-catalog/m06.svg) / [SVG](../media/editor-ui-catalog/m06-states.svg) |
 | M07 | Поиск добавляемой ноды | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-menus.md#m07) | [SVG](../media/editor-ui-catalog/m07.svg) / [SVG](../media/editor-ui-catalog/m07-states.svg) |
 | M08 | Действия ноды | Предложенный интерфейс; не реализован | [→](editor-ui-menus.md#m08) | [SVG](../media/editor-ui-catalog/m08.svg) / [SVG](../media/editor-ui-catalog/m08-states.svg) |
 | M09 | Контекстное меню ресурса | Существующий интерфейс; предлагаемая вёрстка | [→](editor-ui-menus.md#m09) | [SVG](../media/editor-ui-catalog/m09.svg) / [SVG](../media/editor-ui-catalog/m09-states.svg) |

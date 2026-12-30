@@ -3,7 +3,7 @@
 <desc id="desc">Static ModuleEngine editor design proposal. Not a running editor screenshot. See the bilingual catalogue for requirements and actual implementation boundaries.</desc>
 <rect x="0" y="0" width="1280" height="900" rx="0" fill="#111823" stroke="none" stroke-width="1"/>
 <text x="16" y="30" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="600" fill="#E6EDF5" data-max-width="1248">S02 / Secondary native editor window</text>
-<text x="16" y="54" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#B6C4D5" data-max-width="1248">DESIGN PROPOSAL · Illustrative data · Proposed surface; not implemented</text>
+<text x="16" y="54" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#B6C4D5" data-max-width="1248">DESIGN PROPOSAL · Illustrative data · Current surface; proposed layout</text>
 <rect x="16" y="72" width="1248" height="792" rx="4" fill="#192230" stroke="#91A1B8" stroke-width="1"/>
 <rect x="16" y="72" width="1248" height="32" rx="0" fill="#202D3E" stroke="none" stroke-width="1"/>
 <text x="28" y="93" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="88">File</text>
@@ -34,9 +34,9 @@
 <rect x="16" y="840" width="1248" height="24" rx="0" fill="#202D3E" stroke="none" stroke-width="1"/>
 <text x="28" y="857" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#B6C4D5" data-max-width="1220">Ready area · Proposed interface, not a running editor capture</text>
 <rect x="28" y="184" width="1224" height="640" rx="4" fill="#202D3E" stroke="#91A1B8" stroke-width="1"/>
-<text x="40" y="208" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="1200">Separate OS window (proposed) · same document/history</text>
-<rect x="40" y="226" width="205" height="28" rx="4" fill="#28394D" stroke="#91A1B8" stroke-width="1"/>
-<text x="52" y="245.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="181">Return to Main Window</text>
+<text x="40" y="208" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="1200">Separate OS window · same document and history</text>
+<rect x="40" y="226" width="88" height="28" rx="4" fill="#28394D" stroke="#91A1B8" stroke-width="1"/>
+<text x="52" y="245.0" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="64">Area</text>
 <rect x="40" y="272" width="1200" height="536" rx="4" fill="#111823" stroke="#334155" stroke-width="1"/>
 <circle cx="52" cy="284" r=".7" fill="#334155"/>
 <circle cx="52" cy="308" r=".7" fill="#334155"/>
