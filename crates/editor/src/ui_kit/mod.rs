@@ -213,6 +213,42 @@ pub fn status_row(
     });
 }
 
+/// Shared outer surface for main and detached island hosts.
+pub fn island_host_frame() -> egui::Frame {
+    egui::Frame::new().fill(FRAME).inner_margin(FRAME_PADDING)
+}
+
+/// Cover only the four exterior corners after pane content, including GPU images.
+/// No texture readback, image-coordinate change or render-service ownership.
+pub fn island_corner_masks(painter: &egui::Painter, rect: egui::Rect) {
+    let radius = f32::from(ISLAND_RADIUS)
+        .min(rect.width() * 0.5)
+        .min(rect.height() * 0.5);
+    if radius <= 0. {
+        return;
+    }
+    for (corner, direction) in [
+        (rect.left_top(), Vec2::new(1., 1.)),
+        (rect.right_top(), Vec2::new(-1., 1.)),
+        (rect.right_bottom(), Vec2::new(-1., -1.)),
+        (rect.left_bottom(), Vec2::new(1., -1.)),
+    ] {
+        // Triangular fan is valid for this concave exterior region; a convex
+        // polygon would incorrectly cover pixels inside the quarter circle.
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(corner, FRAME);
+        for index in 0..=24 {
+            let angle = std::f32::consts::FRAC_PI_2 * index as f32 / 24.;
+            let local = Vec2::new(radius * (1. - angle.sin()), radius * (1. - angle.cos()));
+            mesh.colored_vertex(corner + local * direction, FRAME);
+            if index > 0 {
+                mesh.add_triangle(0, index, index + 1);
+            }
+        }
+        painter.add(egui::Shape::mesh(mesh));
+    }
+}
+
 /// Appearance only: callers keep their modal ID, width, actions and close guards.
 pub fn dialog_frame() -> egui::Frame {
     egui::Frame::new()
@@ -274,6 +310,11 @@ mod tests {
             ("icon_viewbox", ICON_VIEWBOX),
             ("icon_stroke", ICON_STROKE),
             ("frame_padding", f32::from(FRAME_PADDING)),
+            ("island_gap", ISLAND_GAP),
+            ("pane_body_inset", PANE_BODY_INSET),
+            ("pane_header_height", AREA_HEADER_HEIGHT),
+            ("pane_header_padding_x", PANE_HEADER_PADDING_X),
+            ("button_height_in_header", PANE_HEADER_ACTION_SIZE),
             ("top_row_height", TOP_ROW_HEIGHT),
             ("top_row_padding_x", f32::from(TOP_ROW_PADDING_X)),
             ("top_row_gap", TOP_ROW_GAP),
@@ -393,6 +434,43 @@ mod tests {
             assert_eq!(has_focus_ring, focused);
             output.drop_without_applying_deltas();
         }
+    }
+
+    #[test]
+    fn islands_corner_masks_cover_only_bounded_exterior_arcs() {
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(20., 30.), Vec2::new(400., 300.));
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            island_corner_masks(ui.painter(), rect);
+        });
+        let meshes: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| {
+                if let egui::Shape::Mesh(mesh) = &shape.shape {
+                    Some(mesh)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(meshes.len(), 4);
+        for mesh in meshes {
+            assert_eq!(mesh.vertices.len(), 26);
+            assert_eq!(mesh.indices.len(), 24 * 3);
+            assert!(
+                mesh.vertices
+                    .iter()
+                    .all(|v| rect.contains(v.pos) && v.color == FRAME)
+            );
+            assert!(
+                mesh.vertices
+                    .iter()
+                    .all(|v| !rect.shrink(f32::from(ISLAND_RADIUS) + 0.1).contains(v.pos))
+            );
+            assert!(mesh.is_valid());
+        }
+        output.drop_without_applying_deltas();
     }
 
     #[test]

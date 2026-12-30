@@ -1161,6 +1161,8 @@ impl Editor {
                 );
             },
         );
+        // Mask after all pane drawing so direct GPU images cannot square off the island.
+        super::ui_kit::island_corner_masks(ui.painter(), area.area_rect);
         self.finish_tab_change(previous_tab);
         if self.tab != previous_tab {
             let editor = match self.tab {
@@ -1268,11 +1270,7 @@ impl Editor {
         let available = self.available_editors();
         self.game_workbench.begin_ui_frame();
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(super::editor_ui::FRAME)
-                    .inner_margin(super::editor_ui::FRAME_PADDING),
-            )
+            .frame(super::ui_kit::island_host_frame())
             .show(ui, |ui| {
                 if self.workflow.blocks_document_edits() {
                     ui.disable();

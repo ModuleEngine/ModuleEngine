@@ -29,6 +29,7 @@
         "properties::tests::",
         "hierarchy_ui::tests::",
         "workspaces::tests::",
+        "dock::tests::",
         "unsaved_project_guard_cancel_preserves_work_and_no_save_quit_keeps_document",
         "game_ui::system_navigation::tests::",
         "headless_graph_editor_keeps_incomplete_draft_out_of_saved_document",

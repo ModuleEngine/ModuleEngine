@@ -439,7 +439,7 @@ impl Editor {
                 self.workflow_shortcuts(ctx);
                 let command_ctx = ctx.clone();
                 egui::CentralPanel::default()
-                    .frame(egui::Frame::new().fill(editor_ui::CANVAS).inner_margin(0))
+                    .frame(super::ui_kit::island_host_frame())
                     .show(ctx, |ui| {
                         if self.area_drag.is_some() {
                             ui.disable();

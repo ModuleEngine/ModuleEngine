@@ -52,6 +52,11 @@ pub const ICON_FOLDER: Color32 = LINK;
 pub const ICON_MODULE: Color32 = SUCCESS;
 pub const ICON_COMPONENT: Color32 = Color32::from_rgb(0xB4, 0x8A, 0xE0);
 pub const FRAME_PADDING: i8 = 5;
+pub const ISLAND_RADIUS: u8 = 12;
+pub const ISLAND_GAP: f32 = 5.;
+pub const PANE_BODY_INSET: f32 = 6.;
+pub const PANE_HEADER_PADDING_X: f32 = 10.;
+pub const PANE_HEADER_ACTION_SIZE: f32 = 22.;
 pub const TOP_ROW_HEIGHT: f32 = 32.;
 pub const TOP_ROW_PADDING_X: i8 = 6;
 pub const TOP_ROW_GAP: f32 = 8.;
@@ -70,7 +75,7 @@ pub const BADGE_WARN_TEXT: Color32 = Color32::from_rgb(0xFA, 0xDB, 0xB3);
 
 // Shared dense chrome metrics. Keep these local to shell, Area chrome and
 // Scene overlays; ordinary forms and popup/menu rows retain their own spacing.
-// Shell/area geometry remains unchanged until the Shell and Islands steps.
+// Non-island overlays retain their established local geometry.
 pub const CHROME_GAP: f32 = 2.;
 pub const CHROME_PAD: i8 = 1;
 pub const COMPACT_CONTROL_SIZE: f32 = 28.;
