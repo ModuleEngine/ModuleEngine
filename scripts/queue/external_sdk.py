@@ -119,12 +119,12 @@ def reject(exe, root, env, output, name, mutate, diagnostic):
             (root / "content" / name).write_bytes(data)
 
 
-# This fixture has no Custom scripts. These are known generator fragments,
-# not protocol literals used by the precompiled worker loader.
+# Reject both current build-only probes and retired generator fragments.
 AUTHORING_MARKERS = (
     b".work/game-export-scripts",
     b".work/game-scripts",
     b"module_engine_export_flags",
+    b"me_probe_flags",
     b"write_packet(&response, &packet)?;",
     b"// This guard reads no package files",
 )

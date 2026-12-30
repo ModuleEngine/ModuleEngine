@@ -19,8 +19,7 @@ pub(crate) struct NativePlayerTools {
     pub rustup_toolchain: Option<String>,
 }
 impl NativePlayerTools {
-    pub fn new(project_root: PathBuf, _work_dir: PathBuf) -> Self {
-        let tool_root = compiler_tool_root(&project_root);
+    pub fn new(tool_root: &Path) -> Self {
         let explicit_cargo = env::var_os("CARGO").map(PathBuf::from);
         let explicit_rustc = env::var_os("RUSTC").map(PathBuf::from);
         let portable_bin = tool_root.join(".tools/cargo/bin");
@@ -30,14 +29,11 @@ impl NativePlayerTools {
             || (explicit_rustc.is_none() && executable("rustc").is_file());
         let pinned = portable_manifest_rustup(cfg!(windows), uses_portable);
         Self {
-            cargo_home: resolve_cargo_home(
-                &tool_root,
-                env::var_os("CARGO_HOME").map(PathBuf::from),
-            ),
-            cargo_binary: resolve_tool_program(&tool_root, "cargo", explicit_cargo),
-            rustc_binary: resolve_tool_program(&tool_root, "rustc", explicit_rustc),
+            cargo_home: resolve_cargo_home(tool_root, env::var_os("CARGO_HOME").map(PathBuf::from)),
+            cargo_binary: resolve_tool_program(tool_root, "cargo", explicit_cargo),
+            rustc_binary: resolve_tool_program(tool_root, "rustc", explicit_rustc),
             rustup_home: pinned.then(|| tool_root.join(".tools/rustup")),
-            rustup_toolchain: pinned.then(|| project_toolchain(&tool_root)),
+            rustup_toolchain: pinned.then(|| project_toolchain(tool_root)),
         }
     }
     pub fn configure_player_paths(
@@ -46,20 +42,23 @@ impl NativePlayerTools {
         mut probe: Command,
         target: &Path,
     ) -> Result<(), String> {
-        let backend = build.get_current_dir().ok_or_else(|| {
-            build_error("Expected the Player backend as Cargo working directory".into())
-        })?;
-        let scratch = NativeBuildScratch::new(target)?;
-        let selected = prepare_flag_probe(&mut probe, &scratch.directory)?;
-        let result = run_probe(probe, &scratch.directory, Duration::from_secs(180))?;
+        let backend = build
+            .get_current_dir()
+            .ok_or("Expected the Player backend as Cargo working directory")?;
+        // MSVC link.exe also sees the Cargo build-script suffix. Reuse the
+        // exclusive scratch directory as the whole probe workspace, with
+        // short local names even when the export target is deeply nested.
+        let scratch = module_engine_jobs::TestArtifactGuard::new(target, "pf")?;
+        let selected = prepare_flag_probe(&mut probe, scratch.path())?;
+        let result = run_probe(probe, scratch.path(), Duration::from_secs(180))?;
         if !result.success {
-            return Err(build_error(format!(
+            return Err(format!(
                 "Player target flags could not be resolved: {}{}",
                 result.stderr, result.stdout
-            )));
+            ));
         }
         let configured = fs::read_to_string(selected)
-            .map_err(|error| build_error(format!("Read Player Cargo flags: {error}")))?;
+            .map_err(|error| format!("Read Player Cargo flags: {error}"))?;
         let mut flags = Vec::new();
         if !configured.is_empty() {
             flags.push(OsString::from(configured));
@@ -91,9 +90,7 @@ impl NativePlayerTools {
                     .iter()
                     .any(|flag| flag.as_encoded_bytes().contains(&0x1f))
                 {
-                    return Err(build_error(
-                        "Player source path contains the Cargo flag separator".into(),
-                    ));
+                    return Err("Player source path contains the Cargo flag separator".into());
                 }
             }
         }
@@ -101,19 +98,17 @@ impl NativePlayerTools {
         Ok(())
     }
 }
-pub(crate) fn prepare_flag_probe(command: &mut Command, target: &Path) -> Result<PathBuf, String> {
-    let probe = target.join("flag-probe");
+fn prepare_flag_probe(command: &mut Command, probe: &Path) -> Result<PathBuf, String> {
     let manifest = probe.join("Cargo.toml");
-    let probe_target = cargo_target_argument(&probe.join("target"));
-    let setup = |error: io::Error| build_error(format!("Prepare Cargo flag selection: {error}"));
-    fs::create_dir(&probe).map_err(setup)?;
+    let probe_target = cargo_target_argument(&probe.join("t"));
+    let setup = |error: io::Error| format!("Prepare Cargo flag selection: {error}");
     fs::write(
         &manifest,
-        "[package]\nname = \"module_engine_export_flags\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[lib]\npath = \"lib.rs\"\n",
+        "[package]\nname = \"me_probe_flags\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[lib]\npath = \"lib.rs\"\n",
     ).map_err(setup)?;
     fs::write(
         probe.join("Cargo.lock"),
-        "version = 4\n[[package]]\nname = \"module_engine_export_flags\"\nversion = \"0.0.0\"\n",
+        "version = 4\n[[package]]\nname = \"me_probe_flags\"\nversion = \"0.0.0\"\n",
     )
     .map_err(setup)?;
     fs::write(probe.join("lib.rs"), "").map_err(setup)?;
@@ -220,25 +215,6 @@ fn project_toolchain(root: &Path) -> String {
         })
         .unwrap_or_else(|| "1.99.0-x86_64-pc-windows-msvc".into())
 }
-fn compiler_tool_root(root: &Path) -> PathBuf {
-    root.to_path_buf()
-}
-fn build_error(text: String) -> String {
-    text
-}
-struct NativeBuildScratch {
-    directory: PathBuf,
-    _owner: module_engine_jobs::TestArtifactGuard,
-}
-impl NativeBuildScratch {
-    fn new(target: &Path) -> Result<Self, String> {
-        let owner = module_engine_jobs::TestArtifactGuard::new(target, "native-player-flags")?;
-        Ok(Self {
-            directory: owner.path().to_path_buf(),
-            _owner: owner,
-        })
-    }
-}
 struct ProbeResult {
     success: bool,
     stdout: String,
@@ -300,15 +276,10 @@ impl OwnedChild {
         #[cfg(target_os = "linux")]
         {
             use std::os::unix::process::CommandExt;
-            // Set before exec, rather than racing Cargo/rustc or a worker's
-            // first child after spawn. Descendants inherit this private group.
+            // Set before exec so Cargo and its children inherit this private group.
             command.process_group(0);
         }
-        Self::new(
-            command
-                .spawn()
-                .map_err(|error| build_error(error.to_string()))?,
-        )
+        Self::new(command.spawn().map_err(|error| error.to_string())?)
     }
 
     fn new(mut child: std::process::Child) -> Result<Self, String> {
@@ -316,7 +287,7 @@ impl OwnedChild {
         let job = WindowsJob::new(&child).map_err(|error| {
             let _ = child.kill();
             let _ = child.wait();
-            build_error(format!("Cannot own child process tree: {error}"))
+            format!("Cannot own child process tree: {error}")
         })?;
         #[cfg(target_os = "linux")]
         {
@@ -325,9 +296,7 @@ impl OwnedChild {
             if unsafe { libc::getpgid(child.id() as libc::pid_t) } != child.id() as libc::pid_t {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(build_error(
-                    "Child was not started in its own Linux process group".into(),
-                ));
+                return Err("Child was not started in its own Linux process group".into());
             }
         }
         Ok(Self {

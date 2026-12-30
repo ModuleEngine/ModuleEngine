@@ -206,7 +206,7 @@ fn build_native_player_variant(
         ));
     }
     let build_root = native_cache_root(backend, "player-build");
-    let compiler = NativePlayerTools::new(backend.into(), build_root.clone());
+    let compiler = NativePlayerTools::new(backend);
     let target = native_cache_root(backend, "player-native-target");
     build_native_player_snapshot(&compiler, backend, &target, &features, &build_root, &key)
 }
@@ -2011,7 +2011,7 @@ mod tests {
     fn native_player_target_modes_use_actual_artifacts() {
         const CASE: &str = "MODULE_ENGINE_P4_TARGET_CASE";
         const NAME: &str = "game_package::tests::native_player_target_modes_use_actual_artifacts";
-        let compiler = NativePlayerTools::new(backend_root(), std::env::temp_dir());
+        let compiler = NativePlayerTools::new(&backend_root());
         let rustc = compiler
             .rustc_binary
             .as_deref()
@@ -2216,7 +2216,7 @@ mod tests {
     #[test]
     #[ignore = "native Cargo snapshot acceptance: run explicitly with restored tools and no competing builds"]
     fn concurrent_native_player_variants_keep_immutable_snapshots() {
-        let compiler = NativePlayerTools::new(backend_root(), std::env::temp_dir());
+        let compiler = NativePlayerTools::new(&backend_root());
         let guard =
             module_engine_jobs::TestArtifactGuard::new(&std::env::temp_dir(), "p4-snapshots")
                 .unwrap();
