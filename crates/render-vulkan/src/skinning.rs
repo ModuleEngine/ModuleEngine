@@ -31,7 +31,7 @@ impl Pipeline {
             vk::ShaderStageFlags::COMPUTE,
             4,
         )?;
-        let shader = layout.compute(&renderer.resource_root, crate::shader_library::SKINNING)?;
+        let shader = layout.compute(&renderer.shaders, crate::shader_library::SKINNING)?;
         let shadows = super::shadows::SkinnedPipeline::new(renderer)?;
         Ok(Self {
             layout,

@@ -288,12 +288,24 @@ impl Delivery<'_> {
             .join("effect.hlsl");
         let expected_source =
             fs::read_to_string(&shader_path).map_err(|error| error.to_string())?;
-        if sealed.shader_sources.len() != 1
-            || sealed.shader_sources.get(source_id) != Some(&expected_source)
+        if document.shader_sources.get(source_id) != Some(&expected_source)
+            || !sealed.shader_sources.is_empty()
         {
             return Err(format!(
-                "{selected}: the fixture must ship only the selected HLSL"
+                "{selected}: keep HLSL only in the authored project"
             ));
+        }
+        let catalog: serde_json::Value = serde_json::from_slice(
+            &fs::read(package.join("spirv.json")).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
+        if !catalog["bindings"].as_array().is_some_and(|items| {
+            items.iter().any(|binding| {
+                binding["id"]["source_id"] == source_id
+                    && binding["id"]["variant"] == "compatibility"
+            })
+        }) {
+            return Err(format!("{selected}: missing compiled post-effect variant"));
         }
 
         let evidence = self.output.join(evidence_dir);

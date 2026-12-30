@@ -82,6 +82,34 @@ pub fn reserved_rust_path(relative: &str) -> bool {
         || matches!(leaf, "cargo.toml" | "cargo.lock" | "worker.exe")
 }
 
+pub fn shader_source_path(relative: &str) -> bool {
+    let name = relative.to_ascii_lowercase();
+    name.ends_with(".hlsl") || name.ends_with(".hlsli")
+}
+
+/// Check the decoded wire tree, including extension payloads that a typed
+/// reader could ignore. Reject additional source maps instead of deleting
+/// somebody else's JSON when producing the game.
+pub fn validate_shader_free_project(value: &serde_json::Value) -> Result<(), String> {
+    match value {
+        serde_json::Value::Object(object) => {
+            for (key, child) in object {
+                if key == "shader_sources" && !child.as_object().is_some_and(|map| map.is_empty()) {
+                    return Err("Player project contains HLSL in shader_sources; re-export the project with compiled shaders".into());
+                }
+                validate_shader_free_project(child)?;
+            }
+        }
+        serde_json::Value::Array(array) => {
+            for child in array {
+                validate_shader_free_project(child)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn read_checked_files(root: &Path) -> Result<CheckedFiles, String> {
     let descriptor =
         fs::read(resolve_relative(root, "player.json")?).map_err(|error| error.to_string())?;
@@ -121,6 +149,11 @@ fn read_checked_files(root: &Path) -> Result<CheckedFiles, String> {
                 "Player paths must be normalized and distinct on Windows: {relative}"
             ));
         }
+        if shader_source_path(relative) {
+            return Err(format!(
+                "Player cannot contain HLSL source files: {relative}"
+            ));
+        }
         if reserved_rust_path(relative) {
             return Err(format!(
                 "Retired Custom Rust workers and Rust sources are not supported in Player: {relative}"
@@ -135,15 +168,33 @@ fn read_checked_files(root: &Path) -> Result<CheckedFiles, String> {
                 "Player file needs a lowercase SHA-256 hash: {relative}"
             ));
         }
-        let path = resolve_relative(root, relative)?;
+        let shader_artifact = relative == "spirv.json" || relative.starts_with(".spirv/");
+        let path = resolve_relative(root, relative).map_err(|error| {
+            if shader_artifact {
+                format!("Missing Player shader {relative}: {error}; re-export the game")
+            } else {
+                error
+            }
+        })?;
         let actual = if relative == &project {
             let bytes = fs::read(path).map_err(|error| error.to_string())?;
             let digest = hash_bytes(&bytes);
             project_bytes = Some(bytes);
             digest
         } else {
-            hash_file(&path)?
+            hash_file(&path).map_err(|error| {
+                if shader_artifact {
+                    format!("Cannot read Player shader {relative}: {error}; re-export the game")
+                } else {
+                    error
+                }
+            })?
         };
+        if actual != *hash && shader_artifact {
+            return Err(format!(
+                "Player file changed or corrupt: {relative}; re-export the game"
+            ));
+        }
         if actual != *hash {
             return Err(format!("Player file changed or corrupt: {relative}"));
         }
@@ -220,6 +271,10 @@ fn validate_package_contents_with(
     }
     // Parse exactly the bytes covered by the project entry, even if the
     // pathname has been replaced since the file was opened.
+    validate_shader_free_project(
+        &serde_json::from_slice(&checked.project_bytes)
+            .map_err(|error| format!("Player project: {error}"))?,
+    )?;
     let document: GraphDocument = serde_json::from_slice(&checked.project_bytes)
         .map_err(|error| format!("Player project: {error}"))?;
     if document.schema_version != SCHEMA_VERSION {
@@ -243,6 +298,18 @@ fn validate_package_contents_with(
     // Every normalized file was streamed against this inventory above.
     // Check the asset IDs, declarations and dependencies against that same read.
     assets.check_inventory(&manifest.files)?;
+    // Pure headless fixtures may have no shader artifacts at all. If a
+    // catalog or cache is present its entries must agree with the inventory.
+    if root.join("spirv.json").exists() || root.join(".spirv").exists() {
+        let route = composition.modules.render_route(&document)?;
+        let adapter = composition
+            .modules
+            .renderer_adapter(&route.renderer.module)
+            .ok_or("Missing renderer delivery adapter")?;
+        adapter
+            .validate_delivery(route.renderer, root, &manifest.files)
+            .map_err(|error| error.to_string())?;
+    }
     Ok(document)
 }
 

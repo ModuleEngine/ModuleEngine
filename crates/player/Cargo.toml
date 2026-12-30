@@ -36,7 +36,7 @@ module-engine-arpg = { path = "../gameplay-arpg", optional = true }
 module-engine-project-puzzle = { path = "../project-puzzle", optional = true }
 module-engine-g1 = { path = "../project-g1", optional = true }
 # END native packages: game dependencies
-module-engine-vulkan = { path = "../render-vulkan", optional = true }
+module-engine-vulkan = { path = "../render-vulkan", default-features = false, optional = true }
 module-engine-physics-aabb = { path = "../physics-aabb", optional = true }
 module-engine-physics-rapier = { path = "../physics-rapier", optional = true }
 eframe = { workspace = true, optional = true }

@@ -288,6 +288,40 @@ impl EngineProfile {
         Ok(())
     }
 
+    /// Project only the immutable Player copy. Validate the original profile and
+    /// lock before clearing either map, including inactive blueprint sources.
+    pub fn player_projection(
+        document: &GraphDocument,
+        composition: &CompositionContext,
+    ) -> Result<GraphDocument, String> {
+        let mut profile = Self::from_document(document)?;
+        profile.validate_document(document, composition)?;
+        let mut runtime = document.clone();
+        runtime.shader_sources.clear();
+        if !profile.blueprint.shader_sources.is_empty() {
+            let previous = profile.identity.clone();
+            profile.blueprint.shader_sources.clear();
+            let payload = match &profile.bindings {
+                Some(bindings) => serde_json::json!([profile.blueprint, bindings]),
+                None => serde_json::json!(profile.blueprint),
+            };
+            profile.identity =
+                ProfileIdentity::from_payload(&previous.id, &previous.version, &payload)?;
+            let lock = document
+                .engine_lock
+                .as_ref()
+                .ok_or("Player requires an exact engine lock")?;
+            runtime.engine_lock = Some(lock.for_player_profile(
+                &previous,
+                profile.identity.clone(),
+                &document.module_versions,
+            )?);
+            runtime.engine_profile = Some(profile.document_value()?);
+        }
+        profile.validate_document(&runtime, composition)?;
+        Ok(runtime)
+    }
+
     pub fn document_value(&self) -> Result<Value, String> {
         self.validate()?;
         serde_json::to_value(self).map_err(|error| format!("Engine profile JSON: {error}"))

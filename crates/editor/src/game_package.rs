@@ -712,6 +712,14 @@ fn export_into_staging(
     // Validate the complete plan before creating an export directory. Assets
     // belong to the selected project; immutable GPU sources belong to backend.
     let files = prepare_files(document, game, &asset_root, &backend_root)?;
+    let mut runtime =
+        module_engine_project::EngineProfile::player_projection(document, &composition)?;
+    if let Some(game) = &mut runtime.game {
+        game.scene_assets.clear();
+    }
+    let runtime_value = serde_json::to_value(&runtime).map_err(|error| error.to_string())?;
+    module_engine_player::package::validate_shader_free_project(&runtime_value)?;
+    let runtime_bytes = serde_json::to_vec_pretty(&runtime).map_err(|error| error.to_string())?;
     let destination = if destination.is_absolute() {
         destination.to_path_buf()
     } else {
@@ -780,19 +788,7 @@ fn export_into_staging(
         }
         fs::copy(&source, destination.join(name)).map_err(|e| e.to_string())?;
     }
-    fs::write(
-        destination.join("project.json"),
-        serde_json::to_vec_pretty(&{
-            // Player consumes a sealed hydrated projection, not editable sources.
-            let mut runtime = document.clone();
-            if let Some(game) = &mut runtime.game {
-                game.scene_assets.clear();
-            }
-            runtime
-        })
-        .map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    fs::write(destination.join("project.json"), runtime_bytes).map_err(|e| e.to_string())?;
     fs::write(destination.join("README.txt"),format!("ModuleEngine standalone Player\nLaunch ./{PLAYER_EXECUTABLE}. Rust, Cargo, DXC and engine sources are not required.\nNative platform: {}. Packages are not cross-platform binaries.\nSelected native features: {}\nGameplay and window shortcuts are defined by the selected game. Follow its on-screen controls; use the window Close button to exit.\nAn installed compatible GPU driver is required for GPU rendering; Linux GUI also requires a working Wayland or X11 session and the system runtime libraries used by this native build.\nLicenses: ModuleEngine is MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE); bundled third-party notices are in THIRD-PARTY-LICENSES.txt.\n",native_platform(),features.iter().cloned().collect::<Vec<_>>().join(", "))).map_err(|e|e.to_string())?;
     let mut files = BTreeSet::new();
     collect_files(&destination, &destination, &mut files)?;
@@ -929,6 +925,7 @@ fn reserved_player_path(relative: &str) -> bool {
             | "third-party-licenses.txt"
             | ".module-engine-package.json"
             | ".spirv"
+            | "spirv.json"
             | module_engine_core::PACKAGE_TEXTURE_DIR
             | ".sdk"
             | ".work"
@@ -999,37 +996,43 @@ fn prepare_files(
     }
     manifest.verify(asset_root)?;
     assets.extend(manifest.assets.values().map(|e| e.path.clone()));
-    let backend = crate::runtime_delivery::shader_dependencies(document, backend_root)?;
+    // Includes belong to the authoring backend. Validate their closure, but
+    // never add them to the Player asset plan, regardless of extension.
+    let includes = crate::runtime_delivery::shader_dependencies(document, backend_root)?
+        .into_iter()
+        .map(|path| path.to_lowercase())
+        .collect::<BTreeSet<_>>();
     let mut files = BTreeMap::<String, PreparedFile>::new();
-    for (root, paths) in [(asset_root, assets), (backend_root, backend)] {
-        for path in paths {
-            let relative = module_engine_project::normalize_relative(&path)?;
-            if reserved_player_path(&relative) {
+    for path in assets {
+        let relative = module_engine_project::normalize_relative(&path)?;
+        let folded = relative.to_lowercase();
+        if reserved_player_path(&relative)
+            || module_engine_player::package::shader_source_path(&relative)
+            || includes.contains(&folded)
+        {
+            return Err(format!(
+                "Player generated/control paths and shader sources cannot be exported as assets: {relative}"
+            ));
+        }
+        let source = resolve_relative(asset_root, &relative)?;
+        let hash = hash_file(&source)?;
+        if let Some(previous) = files.get(&folded) {
+            if previous.relative != relative || previous.hash != hash {
                 return Err(format!(
-                    "Player generated/control paths cannot be exported as assets: {relative}"
+                    "Player asset paths or bytes collide: {} and {relative}",
+                    previous.relative
                 ));
             }
-            let source = resolve_relative(root, &relative)?;
-            let hash = hash_file(&source)?;
-            let folded = relative.to_lowercase();
-            if let Some(previous) = files.get(&folded) {
-                if previous.relative != relative || previous.hash != hash {
-                    return Err(format!(
-                        "Player asset/backend paths or bytes collide: {} and {relative}",
-                        previous.relative
-                    ));
-                }
-                continue;
-            }
-            files.insert(
-                folded,
-                PreparedFile {
-                    relative,
-                    source,
-                    hash,
-                },
-            );
+            continue;
         }
+        files.insert(
+            folded,
+            PreparedFile {
+                relative,
+                source,
+                hash,
+            },
+        );
     }
     for path in files.keys() {
         let mut ancestors = path.split('/').collect::<Vec<_>>();
@@ -2504,7 +2507,7 @@ mod tests {
             );
         }
         assert!(plan.keys().all(|p| !p.contains("asset://")));
-        assert!(plan["assets/gpu/forward.hlsl"].source.starts_with(&backend));
+        assert!(!plan.contains_key("assets/gpu/forward.hlsl"));
         doc.game
             .as_mut()
             .unwrap()
@@ -2857,6 +2860,7 @@ mod tests {
             "LICENSE-MIT",
             "third-party-licenses.TXT",
             ".spirv/cache.spv",
+            "SPIRV.json",
             "scripts/game-controller/worker.exe",
             "assets/source.RS",
             "assets/Cargo.toml",
@@ -2934,7 +2938,7 @@ mod tests {
             fs::read_to_string(&plan["assets/data/only-here.txt"].source).unwrap(),
             "owned by selected project"
         );
-        assert!(plan["assets/gpu/forward.hlsl"].source.starts_with(&backend));
+        assert!(!plan.contains_key("assets/gpu/forward.hlsl"));
         assert!(
             !resources.join("assets/gpu").exists(),
             "GPU source must not be taken from the resource root"

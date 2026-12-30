@@ -6,7 +6,9 @@ license.workspace = true
 publish = false
 
 [features]
-bench = ["dep:meshopt", "dep:bytemuck"]
+default = ["shader-authoring"]
+shader-authoring = []
+bench = ["shader-authoring", "dep:meshopt", "dep:bytemuck"]
 editor-spike = ["window-surface"]
 window-surface = ["dep:ash-window", "dep:raw-window-handle"]
 

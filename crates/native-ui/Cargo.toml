@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 module-engine-core = { path = "../engine-core" }
-module-engine-vulkan = { path = "../render-vulkan", features = ["window-surface"] }
+module-engine-vulkan = { path = "../render-vulkan", default-features = false, features = ["window-surface"] }
 ash = "0.38"
 egui = { workspace = true, features = ["bytemuck"] }
 egui-ash-renderer = { version = "=0.13.0", path = "../vendor/egui-ash-renderer" }

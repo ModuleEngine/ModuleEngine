@@ -18,12 +18,7 @@ pub(super) struct Pipeline {
 
 impl Pipeline {
     pub(super) fn new(renderer: &VulkanRenderer) -> Result<Self, VulkanError> {
-        let shader = crate::compile_hlsl_at(
-            &renderer.resource_root,
-            LIGHT_GRID.source,
-            LIGHT_GRID.entry,
-            LIGHT_GRID.profile,
-        )?;
+        let shader = renderer.shaders.fixed(LIGHT_GRID)?;
         crate::compiler::verify_light_grid(&shader.words)?;
         let mut layout = Layout::new(
             &renderer.device,

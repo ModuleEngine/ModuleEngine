@@ -133,6 +133,17 @@ pub trait RendererAdapter: Send + Sync {
         ))
     }
 
+    /// Check the selected renderer against the already hashed Player inventory.
+    /// This must not create a device or invoke authoring tools.
+    fn validate_delivery(
+        &self,
+        _node: &Node,
+        _root: &std::path::Path,
+        _files: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(), RendererError> {
+        Ok(())
+    }
+
     fn configuration_key(&self, node: &Node, document: &GraphDocument) -> Value {
         json!({"node":renderer_node_configuration(node),"shader_sources":document.shader_sources})
     }
