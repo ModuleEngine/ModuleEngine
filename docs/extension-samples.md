@@ -18,7 +18,7 @@ The script builds the default Full Editor with fixture commands enabled, seals a
 ## HLSL post effect
 
 1. Open `.\full\ModuleEngine.exe .\milestone\demo\project.json`. Press **Play** to see the blue cube with package A. Stop. Copy `full/examples/modular-post-effect/passes/b/1.0.0/` (both `pass.json` and `effect.hlsl`) to `milestone/demo/assets/gpu/passes/b/1.0.0/`.
-2. Switch to **Engine** and open **Windows → Composition → Engine Overview → Alternatives**. Click **Refresh** and **Open pass mf-effect**. Under **Post effect package** choose **b 1.0.0**. Full prepares the shader with DXC. Play. The cube turns pink as B cycles the color channels. The pass keeps its links and `gain` of 0.72.
+2. Switch to **Engine** and open **Windows → Engine → Engine Overview → Alternatives**. Click **Refresh** and **Open pass mf-effect**. Under **Post effect package** choose **b 1.0.0**. Full prepares the shader with DXC. Play. The cube turns pink as B cycles the color channels. The pass keeps its links and `gain` of 0.72.
 3. Stop, **Save**, close and reopen the same project. Check **b 1.0.0** remains selected. Use **File → Export → Windows Player…** to export to a new folder and run its `Player.exe`. The compiled shader gives the same color. Export the Team copy described below while B is selected.
 4. Disable B in Full by selecting **a 1.0.0** on the same pass. Save and reopen. The blue cube returns with the same `gain`. Export again to update Player.
 

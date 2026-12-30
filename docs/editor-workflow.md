@@ -190,7 +190,7 @@ Import reserves a separate new directory for one file set. If copying, dependenc
 ## Windows and Personal Layout
 
 The fresh **Engine** layout starts with **Engine Overview**. Existing saved
-layouts are retained. Open **Windows → Composition → Engine Overview** to inspect the current
+layouts are retained. Open **Windows → Engine → Engine Overview** to inspect the current
 project/configuration, source-owned capability groups and editing rights, then
 navigate to a real graph/tool. See the [overview contract](engine-overview.md).
 From the Vulkan renderer's detail, **Open render graph** goes directly inside
@@ -287,7 +287,7 @@ After the fix, 120 input frames were checked for each graph, including 113 actua
 
 ## Building a GPU Graph and Restoring Deleted Passes
 
-In **Engine**, double-click the Vulkan renderer. Add passes through RMB on empty graph space or through **Windows → Composition → Module Library**. The library supports search by module name and ID; the **Adding to:** line shows the graph and window number that will receive the node. The library follows the last active Module Graph in the current workspace. To choose another graph window, click inside it. Engine and Project contexts are preserved separately; architectural changes require Full with sources.
+In **Engine**, double-click the Vulkan renderer. Add passes through RMB on empty graph space or through **Windows → Engine → Module Library**. The library supports search by module name and ID; the **Adding to:** line shows the graph and window number that will receive the node. The library follows the last active Module Graph in the current workspace. To choose another graph window, click inside it. Engine and Project contexts are preserved separately; architectural changes require Full with sources.
 
 To restore antialiasing, add **FXAA** and connect `tonemap.color → FXAA.color → encode.color`. The last connection replaces the old direct tonemapper-to-encoding connection. To restore **Screen-space AO**, connect HDR color, normals, and depth to its inputs, then its `color` output to the tonemapper. In Forward, color comes from Geometry; in Deferred, from lighting, while normals and depth come from Geometry.
 

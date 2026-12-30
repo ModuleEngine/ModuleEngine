@@ -14,7 +14,7 @@ Complete EN/RU meaning comes from one bilingual catalogue. All pictures are desi
 
 **Purpose:** Understand this project’s technical composition and reach its real configuration.
 
-**Entry:** Engine preset; Windows → Engine Overview; opening reuses a matching area.
+**Entry:** Engine preset; Windows → Engine → Engine Overview; opening reuses a matching area.
 
 **Access and scope:** Current tool requires Engine authoring/source availability; a retained unavailable area shows a reason, not unlocked Team access.
 
@@ -71,7 +71,7 @@ Complete EN/RU meaning comes from one bilingual catalogue. All pictures are desi
 
 **Purpose:** Inspect and edit the current root module process without confusing it with GPU passes or the gameplay schedule.
 
-**Entry:** Windows → Module Blueprint; Overview opens the actual selected root scope.
+**Entry:** Windows → Engine → Module Blueprint; Overview opens the actual selected root scope.
 
 **Access and scope:** Full with matching complete sources; existing source and candidate validation remain authoritative.
 
@@ -124,7 +124,7 @@ Complete EN/RU meaning comes from one bilingual catalogue. All pictures are desi
 
 **Purpose:** Find a compatible node for a clearly identified graph destination.
 
-**Entry:** Windows → Module Library; Add Node and RMB use the same scope-aware catalogue.
+**Entry:** Windows → Engine → Module Library; Add Node and RMB use the same scope-aware catalogue.
 
 **Access and scope:** Real graph scope, installed descriptors and Full/Team/source rules; no global bypass list.
 
@@ -173,7 +173,7 @@ Complete EN/RU meaning comes from one bilingual catalogue. All pictures are desi
 
 **Purpose:** Define exactly which parameters and ready variants a game project may change.
 
-**Entry:** Overview configuration route or Windows → Engine Exposure.
+**Entry:** Overview configuration route or Windows → Engine → Engine Exposure.
 
 **Access and scope:** Full and complete matching sources only; Project cannot add architecture or widen its own exposure.
 
@@ -573,7 +573,7 @@ Widget kind describes presentation, not a new serialization type. Example values
 
 **Purpose:** Author the game’s staged execution graph, resources and dependencies.
 
-**Entry:** Windows → Gameplay Systems; Overview opens a real system node when available.
+**Entry:** Windows → Engine → Gameplay Systems; Overview opens a real system node when available.
 
 **Access and scope:** Current Engine-authoring gate and frozen Team schedule apply even to gameplay-owned systems; Stop Play before schedule Apply.
 
