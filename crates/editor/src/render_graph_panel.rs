@@ -1,0 +1,121 @@
+//! Render graph shell; graph gestures return the existing CanvasAction values.
+use super::{Editor, editor_ui, ui_kit::tokens};
+use crate::canvas::{self, CanvasEdge};
+use eframe::egui;
+impl Editor {
+    pub(super) fn graph_panel(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            if !self.graph_path.is_empty()
+                && editor_ui::icon_button_sized(
+                    ui,
+                    editor_ui::Icon::Back,
+                    "Parent graph",
+                    true,
+                    false,
+                    editor_ui::BUTTON_HEIGHT,
+                )
+                .clicked()
+            {
+                self.graph_path.pop();
+                self.graph_canvas.home();
+                self.graph_canvas.zoom = 0.82;
+                self.graph_canvas.selected = None;
+            }
+            super::ui_kit::badge(ui, &self.document.name);
+            let mut scope = &self.document.root;
+            for index in &self.graph_path {
+                if let Some(node) = scope.nodes.get(*index) {
+                    super::ui_kit::badge(ui, &node.label);
+                    if let Some(child) = &node.subgraph {
+                        scope = child;
+                    }
+                }
+            }
+            ui.label(format!("{:.0}%", self.graph_canvas.zoom * 100.));
+            if ui.button("Frame all").clicked() {
+                let nodes = self.engine_nodes();
+                canvas::frame_all(&mut self.graph_canvas, &nodes);
+            }
+        });
+        if let Some(message) = &self.graph_canvas.message {
+            ui.colored_label(tokens::WARNING, message);
+        }
+        let nodes = self.engine_nodes();
+        let edges = self
+            .graph()
+            .edges
+            .iter()
+            .map(|e| CanvasEdge {
+                from_node: e.from_node.clone(),
+                from_port: e.from_port.clone(),
+                to_node: e.to_node.clone(),
+                to_port: e.to_port.clone(),
+            })
+            .collect::<Vec<_>>();
+        let search = std::mem::take(&mut self.module_search);
+        self.graph_canvas.palette = self
+            .module_choices(&self.graph_path)
+            .into_iter()
+            .map(|d| (d.id, d.label))
+            .collect();
+        self.module_search = search;
+        self.graph_canvas.allow_delete =
+            self.can_author_engine() && !self.json_dirty && !self.node_drafts.has_pending();
+        self.graph_canvas.delete_reason = self.node_drafts.has_pending().then(|| {
+            "Apply or discard module parameter drafts before deleting nodes or wires.".into()
+        });
+        let actions = canvas::draw(ui, &mut self.graph_canvas, &nodes, &edges);
+        self.engine_actions(actions);
+    }
+    pub(super) fn module_graph_area(&mut self, ui: &mut egui::Ui) {
+        let rect = ui.available_rect_before_wrap();
+        if rect.width() < tokens::GRAPH_SPLIT_MIN_WIDTH {
+            let key = ui.make_persistent_id("compact-node-inspector");
+            let mut detail = ui.ctx().data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut detail, false, "Graph");
+                ui.selectable_value(&mut detail, true, "Selected node");
+            });
+            ui.ctx().data_mut(|d| d.insert_temp(key, detail));
+            if detail {
+                egui::ScrollArea::vertical().show(ui, |ui| self.node_inspector(ui));
+            } else {
+                self.graph_panel(ui);
+            }
+            return;
+        }
+        let side = (rect.width() * tokens::NODE_INSPECTOR_FRACTION).clamp(
+            tokens::NODE_INSPECTOR_MIN_WIDTH,
+            tokens::NODE_INSPECTOR_MAX_WIDTH,
+        );
+        let graph = egui::Rect::from_min_max(
+            rect.min,
+            egui::pos2(
+                rect.right() - side - super::editor_ui::ISLAND_GAP,
+                rect.bottom(),
+            ),
+        );
+        let inspector = egui::Rect::from_min_max(
+            egui::pos2(graph.right() + super::editor_ui::ISLAND_GAP, rect.top()),
+            rect.max,
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .id_salt("module-canvas")
+                .max_rect(graph),
+            |ui| {
+                ui.set_clip_rect(graph.intersect(ui.clip_rect()));
+                self.graph_panel(ui);
+            },
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .id_salt("module-inspector")
+                .max_rect(inspector),
+            |ui| {
+                ui.set_clip_rect(inspector.intersect(ui.clip_rect()));
+                egui::ScrollArea::vertical().show(ui, |ui| self.node_inspector(ui));
+            },
+        );
+    }
+}

@@ -359,6 +359,33 @@ regressions and render-setting contracts join the headless route. New cases
 inspect actual Assets headers and Inspector labels/footer with unchanged data.
 Execution and native visual acceptance are not implied by these code changes.
 
+### Step 5 implementation boundary
+
+`render_graph_panel.rs` contains the graph shell and responsive graph/detail
+composition; `node_inspector.rs` contains the selected-node view. Their existing
+`CanvasState`/`CanvasAction` and document-owned `NodeDrafts` remain the state and
+command boundaries. Breadcrumb badges and zoom refer to the current graph.
+Frame all fits every node in that graph without clearing the selection. F fits
+the selected nodes, or the entire graph when nothing is selected.
+The detail column has flat Selected
+node/Ports strips and retains the same parameter candidate/validation/Undo path.
+
+Canvas colours, 4 pt node corners, 24 pt headers and the batched 20 pt dotted
+grid use shared tokens. Labels use the configured body at graph zoom 1, with
+measured single-line bounds instead of overflowing node/port columns. Existing
+saved/default zoom and node positions are preserved: deliberate zoom still
+scales text, so this does not claim that a saved 50% view renders 14 pt text.
+Type-coloured pins and every pan/zoom/connect/delete gesture remain unchanged.
+The headless canvas suite and existing node-draft/Inspector deletion regressions
+are selected; actual rendering, visual acceptance and their execution are pending.
+
+The selected graph node retains the approved blue outline and adds a neutral
+`text` separator against the selected fill and both coloured header fills.
+Actual sRGB contrast is 3.039:1 against the blue line, 8.190:1 against selection,
+4.992:1 against the pass header and 5.310:1 against the I/O header. The shape
+regression reads the drawn colours. This extends the scoped accessibility
+correction above without replacing the palette or the selected blue line.
+
 <a id="acceptance"></a>
 
 ## Acceptance

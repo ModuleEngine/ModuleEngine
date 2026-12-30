@@ -1462,46 +1462,6 @@ impl Editor {
             }
         }
     }
-    fn module_graph_area(&mut self, ui: &mut egui::Ui) {
-        let rect = ui.available_rect_before_wrap();
-        if rect.width() < 700. {
-            let key = ui.make_persistent_id("compact-node-inspector");
-            let mut detail = ui.ctx().data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut detail, false, "Graph");
-                ui.selectable_value(&mut detail, true, "Selected node");
-            });
-            ui.ctx().data_mut(|d| d.insert_temp(key, detail));
-            if detail {
-                egui::ScrollArea::vertical().show(ui, |ui| self.node_inspector(ui));
-            } else {
-                self.graph_panel(ui);
-            }
-            return;
-        }
-        let side = (rect.width() * 0.28).clamp(240., 360.);
-        let graph = egui::Rect::from_min_max(
-            rect.min,
-            egui::pos2(rect.right() - side - 16., rect.bottom()),
-        );
-        let inspector =
-            egui::Rect::from_min_max(egui::pos2(graph.right() + 16., rect.top()), rect.max);
-        ui.scope_builder(
-            egui::UiBuilder::new()
-                .id_salt("module-canvas")
-                .max_rect(graph),
-            |ui| self.graph_panel(ui),
-        );
-        ui.scope_builder(
-            egui::UiBuilder::new()
-                .id_salt("module-inspector")
-                .max_rect(inspector),
-            |ui| {
-                ui.set_clip_rect(inspector);
-                egui::ScrollArea::vertical().show(ui, |ui| self.node_inspector(ui));
-            },
-        );
-    }
     fn rust_area(&mut self, ui: &mut egui::Ui) {
         let rect = ui.available_rect_before_wrap();
         if rect.width() < 700. {

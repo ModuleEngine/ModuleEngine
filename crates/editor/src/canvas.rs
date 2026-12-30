@@ -1,10 +1,11 @@
 //! Shared visual canvas for module graphs and parsed Rust expression graphs.
 
+use crate::app::ui_kit::tokens;
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const NODE_WIDTH: f32 = 220.0;
-const HEADER: f32 = 28.0;
+const HEADER: f32 = tokens::GRAPH_NODE_HEADER;
 const ROW: f32 = 24.0;
 
 #[derive(Clone)]
@@ -155,6 +156,23 @@ fn compact(text: &str, len: usize) -> String {
     }
 }
 
+fn node_text(
+    painter: &egui::Painter,
+    pos: Pos2,
+    align: egui::Align2,
+    text: String,
+    font: FontId,
+    color: Color32,
+    max_width: f32,
+) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text, font, color);
+    job.wrap.max_width = max_width.max(0.);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = painter.layout_job(job);
+    painter.galley(align.anchor_size(pos, galley.size()).min, galley, color);
+}
+
 fn curve(a: Pos2, b: Pos2) -> Vec<Pos2> {
     let bend = ((b.x - a.x).abs() * 0.48).clamp(40.0, 140.0);
     let c = a + Vec2::new(bend, 0.0);
@@ -181,25 +199,39 @@ fn distance_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     p.distance(a + line * t)
 }
 
-fn frame_nodes(state: &mut CanvasState, nodes: &[CanvasNode], canvas: Rect) {
-    let selected = nodes
-        .iter()
-        .filter(|n| state.selected_nodes.is_empty() || state.selected_nodes.contains(&n.id))
-        .collect::<Vec<_>>();
-    if selected.is_empty() {
-        return;
-    }
-    let bounds = selected.iter().fold(Rect::NOTHING, |rect, node| {
+enum FrameScope {
+    All,
+    SelectionOrAll,
+}
+
+fn frame_nodes(state: &mut CanvasState, nodes: &[CanvasNode], canvas: Rect, scope: FrameScope) {
+    let selected_only =
+        matches!(scope, FrameScope::SelectionOrAll) && !state.selected_nodes.is_empty();
+    let mut bounds = Rect::NOTHING;
+    for node in nodes {
+        if selected_only && !state.selected_nodes.contains(&node.id) {
+            continue;
+        }
         let size = Vec2::new(
             NODE_WIDTH,
             HEADER + ROW * node.inputs.len().max(node.outputs.len()).max(1) as f32 + 28.,
         );
-        rect.union(Rect::from_min_size(Pos2::from(node.position), size))
-    });
+        bounds = bounds.union(Rect::from_min_size(Pos2::from(node.position), size));
+    }
+    if !bounds.is_positive() {
+        return;
+    }
     state.zoom = ((canvas.width() - 64.) / bounds.width())
         .min((canvas.height() - 64.) / bounds.height())
         .clamp(0.25, 2.5);
     state.pan = canvas.size() * 0.5 - bounds.center().to_vec2() * state.zoom;
+}
+
+/// Fit the whole graph while preserving the current selection and document.
+pub fn frame_all(state: &mut CanvasState, nodes: &[CanvasNode]) {
+    if let Some(canvas) = state.layout.rect {
+        frame_nodes(state, nodes, canvas, FrameScope::All);
+    }
 }
 
 /// Draw one canvas and return edits. Applying edits belongs to the model, so UI
@@ -212,10 +244,11 @@ pub fn draw(
 ) -> Vec<CanvasAction> {
     state.node_drag_active = false;
     let mut actions = Vec::new();
+    let body_size = egui::TextStyle::Body.resolve(ui.style()).size;
     let size = ui.available_size().max(Vec2::new(100.0, 100.0));
     let (canvas, background) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let painter = ui.painter_at(canvas);
-    painter.rect_filled(canvas, 8.0, Color32::from_rgb(16, 21, 31));
+    painter.rect_filled(canvas, 0, tokens::CANVAS);
 
     let pointer = ui.input(|i| i.pointer.hover_pos());
     let pointer_owned = ui.is_enabled()
@@ -347,7 +380,7 @@ pub fn draw(
         state.selected_nodes.insert(id.clone());
     }
     if keyboard && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F)) {
-        frame_nodes(state, nodes, canvas);
+        frame_nodes(state, nodes, canvas, FrameScope::SelectionOrAll);
     }
     if keyboard && ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F10)) {
         keyboard_menu = true;
@@ -371,7 +404,7 @@ pub fn draw(
         state.selected_edges.clear();
         state.pending = None;
     }
-    let grid = 24.0 * state.zoom;
+    let grid = tokens::GRAPH_GRID_STEP * state.zoom;
     let first_x = canvas.left() + state.pan.x.rem_euclid(grid);
     let first_y = canvas.top() + state.pan.y.rem_euclid(grid);
     // Batch the tiny grid marks. Thousands of separate circle shapes used to
@@ -383,7 +416,7 @@ pub fn draw(
         while y < canvas.bottom() {
             grid_mesh.add_colored_rect(
                 Rect::from_center_size(Pos2::new(x, y), Vec2::splat(1.6)),
-                Color32::from_rgb(35, 42, 57),
+                tokens::GRAPH_GRID,
             );
             y += grid;
         }
@@ -476,7 +509,7 @@ pub fn draw(
     let additive = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl || i.modifiers.command);
     let mut clicked_edge = false;
     for (index, edge) in edges.iter().enumerate() {
-        if let (Some((a, kind)), Some((b, _))) = (
+        if let (Some((a, _kind)), Some((b, _))) = (
             state
                 .layout
                 .outputs
@@ -504,9 +537,9 @@ pub fn draw(
                         2.
                     },
                     if state.selected_edges.contains(&index) {
-                        Color32::WHITE
+                        tokens::ACCENT
                     } else {
-                        type_color(kind)
+                        tokens::GRAPH_WIRE
                     },
                 ),
             ));
@@ -535,47 +568,59 @@ pub fn draw(
         if !canvas.intersects(rect) {
             continue;
         }
-        let accent = if node.opaque {
-            Color32::from_rgb(236, 171, 95)
-        } else {
-            node.outputs
-                .first()
-                .map(|p| type_color(&p.data_type))
-                .unwrap_or(Color32::from_rgb(118, 137, 167))
-        };
         painter.rect_filled(
             rect,
-            7.0,
+            tokens::GRAPH_NODE_RADIUS,
             if state.selected_nodes.contains(&node.id) {
-                Color32::from_rgb(38, 49, 69)
+                tokens::SELECTION
             } else {
-                Color32::from_rgb(27, 34, 48)
+                tokens::RAISED
             },
         );
+        let header = state.layout.headers[&node.id];
+        let header_color = if matches!(
+            node.subtitle.as_str(),
+            "interface.input" | "interface.output"
+        ) {
+            tokens::GRAPH_NODE_IO
+        } else {
+            tokens::GRAPH_NODE_PASS
+        };
+        painter.rect_filled(header, tokens::GRAPH_NODE_RADIUS, header_color);
+        if node.opaque {
+            painter.circle_filled(
+                header.right_center() - Vec2::new(8., 0.),
+                2.5,
+                tokens::WARNING,
+            );
+        }
         painter.rect_stroke(
             rect,
-            7.0,
+            tokens::GRAPH_NODE_RADIUS,
             Stroke::new(
                 if state.selected_nodes.contains(&node.id) {
                     1.7
                 } else {
-                    1.0
+                    1.
                 },
                 if state.selected_nodes.contains(&node.id) {
-                    accent
+                    tokens::ACCENT
                 } else {
-                    Color32::from_rgb(61, 73, 96)
+                    tokens::CONTROL_BORDER
                 },
             ),
             egui::StrokeKind::Inside,
         );
-        painter.line_segment(
-            [
-                rect.left_top() + Vec2::new(8.0, 2.0),
-                rect.right_top() - Vec2::new(8.0, -2.0),
-            ],
-            Stroke::new(2.0, accent),
-        );
+        if state.selected_nodes.contains(&node.id) {
+            // Keep the approved blue line, separating it from coloured headers
+            // and selected fill with a meaningful neutral marker (>= 3:1).
+            painter.rect_stroke(
+                rect.shrink(1.7),
+                tokens::GRAPH_NODE_RADIUS.saturating_sub(2),
+                Stroke::new(1.2, tokens::TEXT),
+                egui::StrokeKind::Inside,
+            );
+        }
         let body = ui.interact(
             rect,
             ui.make_persistent_id((state.id, &node.id, "body")),
@@ -628,19 +673,23 @@ pub fn draw(
         } else {
             "Drag the header. The selected node's parameters are on the right."
         });
-        painter.text(
-            header.left_top() + Vec2::new(11.0, 10.0) * state.zoom,
+        node_text(
+            &painter,
+            header.left_top() + Vec2::new(10.0, 3.0) * state.zoom,
             egui::Align2::LEFT_TOP,
             compact(&node.label, 24),
-            FontId::proportional(13.0 * state.zoom),
-            Color32::from_rgb(232, 237, 247),
+            FontId::proportional(body_size * state.zoom),
+            tokens::TEXT,
+            (NODE_WIDTH - 20.) * state.zoom,
         );
-        painter.text(
+        node_text(
+            &painter,
             rect.left_bottom() + Vec2::new(10.0, -13.0) * state.zoom,
             egui::Align2::LEFT_CENTER,
             compact(&node.subtitle, 29),
-            FontId::monospace(9.5 * state.zoom),
-            Color32::from_rgb(127, 143, 167),
+            FontId::monospace(body_size * state.zoom),
+            tokens::SECONDARY,
+            (NODE_WIDTH - 20.) * state.zoom,
         );
 
         for port in &node.inputs {
@@ -656,12 +705,14 @@ pub fn draw(
                 .and_then(|from| state.layout.outputs.get(from))
                 .is_some_and(|(_, out_kind)| out_kind == &kind);
             painter.circle_filled(p, if ready { 5.7 } else { 4.5 }, type_color(&kind));
-            painter.text(
+            node_text(
+                &painter,
                 p + Vec2::new(12.0, 0.0) * state.zoom,
                 egui::Align2::LEFT_CENTER,
                 compact(&port.name, 12),
-                FontId::monospace(10.0 * state.zoom),
-                Color32::from_rgb(179, 190, 207),
+                FontId::monospace(body_size * state.zoom),
+                tokens::TEXT,
+                (NODE_WIDTH * 0.5 - 24.) * state.zoom,
             );
             if hot_pin.as_ref() == Some(&(true, (node.id.clone(), port.name.clone())))
                 && ui.input(|i| {
@@ -681,12 +732,14 @@ pub fn draw(
                 Sense::click_and_drag(),
             );
             painter.circle_filled(p, 4.5, type_color(&kind));
-            painter.text(
+            node_text(
+                &painter,
                 p - Vec2::new(12.0, 0.0) * state.zoom,
                 egui::Align2::RIGHT_CENTER,
                 compact(&port.name, 12),
-                FontId::monospace(10.0 * state.zoom),
-                Color32::from_rgb(179, 190, 207),
+                FontId::monospace(body_size * state.zoom),
+                tokens::TEXT,
+                (NODE_WIDTH * 0.5 - 24.) * state.zoom,
             );
             if hot_pin.as_ref() == Some(&(false, (node.id.clone(), port.name.clone()))) {
                 clicked_output = true;
@@ -854,8 +907,8 @@ pub fn draw(
         canvas.left_bottom() + Vec2::new(14.0, -14.0),
         egui::Align2::LEFT_BOTTOM,
         "MMB/RMB drag: pan · wheel: zoom · RMB / Shift+F10: actions · F: frame · Alt+click wire: remove",
-        FontId::proportional(10.5),
-        Color32::from_rgb(111, 126, 149),
+        FontId::proportional(tokens::SMALL_TEXT_SIZE),
+        tokens::SECONDARY,
     );
     state.last_primary = state.selected.clone();
     actions
@@ -864,6 +917,160 @@ pub fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_all_includes_unselected_nodes_without_changing_selection_or_f() {
+        let nodes = nodes();
+        let canvas = Rect::from_min_size(Pos2::new(17., 23.), Vec2::new(640., 360.));
+        let mut state = CanvasState::new("frame-all");
+        state.layout.rect = Some(canvas);
+        state.select_only(Some("a".into()));
+        let selection = state.selected_nodes.clone();
+
+        frame_nodes(&mut state, &nodes, canvas, FrameScope::SelectionOrAll);
+        let focused_zoom = state.zoom;
+        frame_all(&mut state, &nodes);
+        assert!(state.zoom < focused_zoom);
+        for node in &nodes {
+            let top_left = canvas.min + state.pan + Vec2::from(node.position) * state.zoom;
+            let rect = Rect::from_min_size(
+                top_left,
+                Vec2::new(NODE_WIDTH, HEADER + ROW + 28.) * state.zoom,
+            );
+            assert!(canvas.contains_rect(rect));
+        }
+        assert_eq!(state.selected.as_deref(), Some("a"));
+        assert_eq!(state.selected_nodes, selection);
+
+        let whole = (state.zoom, state.pan);
+        frame_nodes(&mut state, &nodes, canvas, FrameScope::SelectionOrAll);
+        assert_eq!(state.zoom, focused_zoom);
+        state.select_only(None);
+        frame_nodes(&mut state, &nodes, canvas, FrameScope::SelectionOrAll);
+        assert_eq!((state.zoom, state.pan), whole);
+    }
+
+    #[test]
+    fn islands_selected_node_keeps_blue_line_with_contrasting_neutral_separator() {
+        fn contrast(a: Color32, b: Color32) -> f32 {
+            let luminance = |color: Color32| {
+                [color.r(), color.g(), color.b()]
+                    .into_iter()
+                    .zip([0.2126, 0.7152, 0.0722])
+                    .map(|(channel, weight)| {
+                        let value = f32::from(channel) / 255.;
+                        (if value <= 0.04045 {
+                            value / 12.92
+                        } else {
+                            ((value + 0.055) / 1.055).powf(2.4)
+                        }) * weight
+                    })
+                    .sum::<f32>()
+            };
+            let a = luminance(a);
+            let b = luminance(b);
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        }
+        let ctx = egui::Context::default();
+        crate::app::editor_ui::configure(&ctx);
+        let mut state = CanvasState::new("selected-graph-contrast");
+        state.select_only(Some("a".into()));
+        state.selected_nodes.insert("b".into());
+        let mut nodes = nodes();
+        nodes[0].subtitle = "interface.input".into();
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000., 700.))),
+                ..Default::default()
+            },
+            |ui| {
+                assert!(draw(ui, &mut state, &nodes, &[]).is_empty());
+            },
+        );
+        let rects: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| {
+                if let egui::Shape::Rect(rect) = &shape.shape {
+                    Some(rect)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let halo = rects
+            .iter()
+            .find(|rect| rect.stroke.color == tokens::TEXT && rect.stroke.width == 1.2)
+            .unwrap()
+            .stroke
+            .color;
+        let blue = rects
+            .iter()
+            .find(|rect| rect.stroke.color == tokens::ACCENT)
+            .unwrap()
+            .stroke
+            .color;
+        assert!(contrast(halo, blue) >= 3.);
+        for background in [
+            tokens::SELECTION,
+            tokens::GRAPH_NODE_IO,
+            tokens::GRAPH_NODE_PASS,
+        ] {
+            let actual = rects
+                .iter()
+                .find(|rect| rect.fill == background)
+                .unwrap()
+                .fill;
+            assert!(contrast(halo, actual) >= 3.);
+        }
+        let canvas = rects
+            .iter()
+            .find(|rect| rect.fill == tokens::CANVAS)
+            .unwrap()
+            .fill;
+        assert!(contrast(blue, canvas) >= 3.);
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn islands_canvas_uses_body_text_and_bounded_labels_without_moving_nodes() {
+        let ctx = egui::Context::default();
+        crate::app::editor_ui::configure(&ctx);
+        let mut state = CanvasState::new("islands-node-text");
+        let nodes = nodes();
+        let positions: Vec<_> = nodes.iter().map(|node| node.position).collect();
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000., 700.))),
+                ..Default::default()
+            },
+            |ui| {
+                assert!(draw(ui, &mut state, &nodes, &[]).is_empty());
+            },
+        );
+        let title = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Input" => Some(text),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            title.galley.job.sections[0].format.font_id.size,
+            tokens::DEFAULT_BODY_SIZE
+        );
+        assert!(
+            state.layout.headers["a"]
+                .contains_rect(Rect::from_min_size(title.pos, title.galley.size()))
+        );
+        assert_eq!(
+            positions,
+            nodes.iter().map(|node| node.position).collect::<Vec<_>>()
+        );
+        assert_eq!(state.zoom, 1.);
+        output.drop_without_applying_deltas();
+    }
 
     #[test]
     fn zoomed_out_grid_is_batched_in_one_mesh_instead_of_thousands_of_shapes() {

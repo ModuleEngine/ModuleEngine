@@ -55,6 +55,8 @@ mod merge_workflow;
 mod native_windows;
 #[path = "node_drafts.rs"]
 mod node_drafts;
+#[path = "node_inspector.rs"]
+mod node_inspector;
 #[path = "panels.rs"]
 mod panels;
 #[path = "panes.rs"]
@@ -66,6 +68,8 @@ pub(crate) mod performance;
 pub(crate) mod post_effect_packages;
 #[path = "properties.rs"]
 pub(crate) mod properties;
+#[path = "render_graph_panel.rs"]
+mod render_graph_panel;
 #[path = "render_settings_ui.rs"]
 mod render_settings_ui;
 #[path = "scene_sources.rs"]
@@ -2760,58 +2764,6 @@ impl Editor {
         );
     }
 
-    fn graph_panel(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            if !self.graph_path.is_empty()
-                && editor_ui::icon_button(ui, editor_ui::Icon::Back, "Parent graph", true, false)
-                    .clicked()
-            {
-                self.graph_path.pop();
-                self.graph_canvas.home();
-                self.graph_canvas.zoom = 0.82;
-                self.graph_canvas.selected = None;
-            }
-            ui.label(
-                RichText::new(if self.graph_path.is_empty() {
-                    &self.document.name
-                } else {
-                    "Internal module graph"
-                })
-                .size(17.0)
-                .strong(),
-            );
-        });
-        if let Some(message) = &self.graph_canvas.message {
-            ui.colored_label(Color32::from_rgb(234, 177, 96), message);
-        }
-        let nodes = self.engine_nodes();
-        let edges = self
-            .graph()
-            .edges
-            .iter()
-            .map(|e| CanvasEdge {
-                from_node: e.from_node.clone(),
-                from_port: e.from_port.clone(),
-                to_node: e.to_node.clone(),
-                to_port: e.to_port.clone(),
-            })
-            .collect::<Vec<_>>();
-        let search = std::mem::take(&mut self.module_search);
-        self.graph_canvas.palette = self
-            .module_choices(&self.graph_path)
-            .into_iter()
-            .map(|d| (d.id, d.label))
-            .collect();
-        self.module_search = search;
-        self.graph_canvas.allow_delete =
-            self.can_author_engine() && !self.json_dirty && !self.node_drafts.has_pending();
-        self.graph_canvas.delete_reason = self.node_drafts.has_pending().then(|| {
-            "Apply or discard module parameter drafts before deleting nodes or wires.".into()
-        });
-        let actions = canvas::draw(ui, &mut self.graph_canvas, &nodes, &edges);
-        self.engine_actions(actions);
-    }
-
     fn refresh_json_draft(&mut self) {
         if !self.json_dirty && self.json_revision != self.document_revision {
             self.json_draft = serde_json::to_string_pretty(&self.document).unwrap_or_default();
@@ -3184,127 +3136,6 @@ impl Editor {
             node_ids.len(),
             cleanup.total_changes()
         );
-    }
-
-    fn node_inspector(&mut self, ui: &mut egui::Ui) {
-        if self.json_dirty {
-            ui.label("Apply or discard the JSON draft to edit nodes.");
-            return;
-        }
-        let selected = self.graph_canvas.selected.clone();
-        let Some(node) = selected
-            .as_ref()
-            .and_then(|id| self.graph().nodes.iter().find(|n| &n.id == id))
-            .cloned()
-        else {
-            ui.label(
-                RichText::new("Select a node to configure it. Double-click to expand the module.")
-                    .size(12.0)
-                    .color(Color32::from_rgb(148, 161, 182)),
-            );
-            return;
-        };
-        ui.label(RichText::new(&node.label).strong());
-        ui.label(RichText::new(&node.module).monospace().size(12.0));
-        if let Some(descriptor) = self.registry.descriptor(&node.module) {
-            ui.label(RichText::new(&descriptor.description).size(12.0));
-        }
-        let Some(key) = self.node_draft_key(&node.id) else {
-            return;
-        };
-        let (mut text, pending, conflict) = self.node_drafts.view(&key, &node.module, &node.params);
-        let author = self.can_author_engine();
-        ui.add_enabled_ui(author && !pending, |ui| {
-            if is_render_pass(&self.registry, &node.module) {
-                self.gpu_pass_controls(ui, &node);
-            }
-            if self
-                .registry
-                .has_role(&node.module, ModuleRole::ScalarValue)
-            {
-                let mut value = node
-                    .params
-                    .get("value")
-                    .and_then(serde_json::Value::as_f64)
-                    .unwrap_or(1.0);
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut value)
-                            .speed(0.02)
-                            .prefix("value = "),
-                    )
-                    .changed()
-                    && let Some(target) =
-                        self.graph_mut().nodes.iter_mut().find(|n| n.id == node.id)
-                {
-                    target.params["value"] = serde_json::json!(value);
-                    self.changed(false);
-                }
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            if node.subgraph.is_some() && ui.button("Open graph").clicked() {
-                self.engine_actions(vec![CanvasAction::Open(node.id.clone())]);
-            }
-            if self.registry.script_mode(&node.module).is_some() && ui.button("Edit Rust").clicked()
-            {
-                self.engine_actions(vec![CanvasAction::Open(node.id.clone())]);
-            }
-            if ui
-                .add_enabled(
-                    author && !self.node_drafts.has_pending(),
-                    egui::Button::new("Delete"),
-                )
-                .clicked()
-            {
-                self.delete_engine_node(&node.id);
-            }
-        });
-        egui::CollapsingHeader::new("Module parameters (JSON)").show(ui, |ui| {
-            if conflict {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    "Parameters changed outside this draft. Discard to load current values.",
-                );
-            } else if pending {
-                ui.label(
-                    "Unapplied parameters — retained across views. Apply or Discard before saving.",
-                );
-            }
-            let response = ui.add_enabled(
-                author,
-                egui::TextEdit::multiline(&mut text)
-                    .id_salt(("node-parameters", &key))
-                    .font(egui::TextStyle::Monospace)
-                    .desired_rows(4)
-                    .desired_width(f32::INFINITY),
-            );
-            if response.changed() {
-                self.node_drafts
-                    .update(key.clone(), &node.module, &node.params, text);
-            }
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(author && !conflict, egui::Button::new("Apply parameters"))
-                    .clicked()
-                {
-                    match self.apply_node_parameters(&key) {
-                        Ok(true) => self.status = "Module parameters applied.".into(),
-                        Ok(false) => self.status = "Module parameters are unchanged.".into(),
-                        Err(error) => self.status = error,
-                    }
-                }
-                if ui
-                    .add_enabled(
-                        self.node_drafts.has_pending(),
-                        egui::Button::new("Discard parameters"),
-                    )
-                    .clicked()
-                {
-                    self.node_drafts.discard(&key);
-                }
-            });
-        });
     }
 
     fn resolve_node_drafts_before(&mut self, operation: &str) -> bool {
