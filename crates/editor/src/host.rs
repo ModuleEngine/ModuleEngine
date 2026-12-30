@@ -273,7 +273,7 @@ pub(crate) fn ensure_authoring_configuration_with_registry(
     }
 }
 
-#[cfg(any(test, feature = "verification"))]
+#[cfg(test)]
 pub fn settings_demo_document(kind: WorldKind) -> GraphDocument {
     let mut document = gpu_document(kind, RenderPath::Deferred);
     ensure_authoring_configuration(&mut document);

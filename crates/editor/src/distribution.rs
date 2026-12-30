@@ -922,7 +922,6 @@ pub(crate) fn copy_native_fixture(root: &Path) {
         .iter()
         .chain(module_engine_player::ANIMATION_EXTENSION_SOURCE_FILES)
         .copied()
-        .chain(SDK_CORE_EXTRA.iter().copied())
     {
         let p = root.join(relative);
         fs::create_dir_all(p.parent().unwrap()).unwrap();

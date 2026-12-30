@@ -44,8 +44,6 @@ mod puzzle_verification;
 #[cfg(feature = "verification")]
 mod render_settings_verification;
 mod runtime_delivery;
-#[cfg(any(test, feature = "verification"))]
-mod scalar;
 #[cfg(feature = "verification")]
 mod scene_assets_verification;
 mod scene_tools;

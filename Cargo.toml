@@ -47,10 +47,6 @@ shared = [
     "assets/gpu/tonemap.hlsl",
     "engine-sdk.json",
 ]
-sdk-extra = [
-    "crates/engine-core/src/render_scene_update.rs",
-    "crates/engine-core/src/skin_pose.rs",
-]
 
 [workspace.metadata.moduleengine-native.packages]
 module-engine-animation-composition = [
@@ -111,10 +107,12 @@ module-engine-core = [
     "src/presentation.rs",
     "src/registry.rs",
     "src/render.rs",
+    "src/render_scene_update.rs",
     "src/runtime.rs",
     "src/scenes.rs",
     "src/player_settings.rs",
     "src/settings.rs",
+    "src/skin_pose.rs",
     "src/system_access.rs",
     "src/systems.rs",
     "src/tick_data.rs",
@@ -184,7 +182,6 @@ module-engine-editor = [
     "src/render_settings_ui.rs",
     "src/render_settings_verification.rs",
     "src/runtime_delivery.rs",
-    "src/scalar.rs",
     "src/scene_assets_verification.rs",
     "src/scene_sources.rs",
     "src/scene_tools.rs",

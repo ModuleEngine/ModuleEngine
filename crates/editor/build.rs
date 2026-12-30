@@ -130,15 +130,6 @@ fn main() {
             declare(&mut native, Some(vendor), path);
         }
     }
-    let mut extra = BTreeSet::new();
-    for path in paths(&declarations["sdk-extra"]) {
-        assert!(
-            path.starts_with("crates/engine-core/src/") && !native.contains(path),
-            "SDK extra must be an additional Core source: {path}"
-        );
-        declare(&mut extra, None, path);
-    }
-
     let rust_array = |name: &str, paths: &BTreeSet<String>| {
         let mut source = format!("const {name}: &[&str] = &[\n");
         for path in paths {
@@ -147,7 +138,7 @@ fn main() {
         source.push_str("];\n");
         source
     };
-    let generated = rust_array("NATIVE_FILES", &native) + &rust_array("SDK_CORE_EXTRA", &extra);
+    let generated = rust_array("NATIVE_FILES", &native);
     fs::write(
         PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"))
             .join("native-delivery.rs"),

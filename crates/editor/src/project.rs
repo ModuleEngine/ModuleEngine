@@ -155,12 +155,12 @@ pub fn source_root() -> PathBuf {
         return explicit.into();
     }
     let mut anchors = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(parent) = exe.parent()
+    {
+        anchors.push(parent.to_path_buf());
+        if let Some(parent) = parent.parent() {
             anchors.push(parent.to_path_buf());
-            if let Some(parent) = parent.parent() {
-                anchors.push(parent.to_path_buf());
-            }
         }
     }
     if let Ok(current) = std::env::current_dir() {
