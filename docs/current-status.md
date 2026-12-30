@@ -20,7 +20,7 @@ The editor publishes a metadata backup only after flushing and verifying its con
 Picker imports stage outside the catalog and publish resources and project
 metadata together. Asset scans refuse incomplete generations.
 
-The [product roadmap](product-roadmap.md#map) owns current priorities, status and user acceptance. This page describes implemented technical boundaries. The Cargo version remains 0.4.0. MF-8.1 documentation, the MF-8.2 audit and two accepted cleanups are delivered. Runtime/PreviewBuilder, scalar and register_module_tool extraction remain separate work. The G1/V0.5.4, V0.7.1 and V0.5.0 cards in the roadmap define independent verification. Technical evidence on this page does not replace user acceptance.
+The [product roadmap](product-roadmap.md#map) owns current priorities, status and user acceptance. This page describes implemented technical boundaries. The Cargo version remains 0.4.0. MF-8.1 documentation, the MF-8.2 audit and two accepted cleanups are delivered. Runtime/PreviewBuilder, scalar and register_module_tool extraction remain separate work. The roadmap separates the [local G1 playthrough](product-roadmap-checks.md#local-g1) before MAU (V0.5.4) from the [clean Windows check](product-roadmap-checks.md#clean-g1) before public release (V1.0.4). The V0.7.1 and V0.5.0 cards keep their own checks. Technical evidence on this page does not replace user acceptance.
 
 The Release Player provides an uncapped preset benchmark with Immediate window presentation and real-time fixed-step simulation. See the [Player command and measurement boundaries](../crates/player/README.md).
 

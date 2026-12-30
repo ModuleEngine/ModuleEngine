@@ -6,7 +6,7 @@
 
 ## Agreement and status
 
-The 26 October 2026 interview established the two original implementation goals. Their delivered contracts are documented in [Crate Garden](g1-game.md) and [game services](../crates/host-services/README.md). Clean-Windows user acceptance is tracked as V0.5.4 in the [roadmap](product-roadmap.md#map). The requirements below remain the record of the agreed game.
+The 26 October 2026 interview established the two original implementation goals. Their delivered contracts are documented in [Crate Garden](g1-game.md) and [game services](../crates/host-services/README.md). The [local playthrough](product-roadmap-checks.md#local-g1) is due before MAU in V0.5.4. [Clean Windows delivery](product-roadmap-checks.md#clean-g1) is required before public release in V1.0.4. The requirements below remain the record of the agreed game.
 
 G1 is a Windows-first, English-language classic crate-pushing puzzle with ten manually authored levels of increasing difficulty. Several crates must reach their goals; no buttons, doors, combat or additional puzzle mechanics are required. Levels unlock in order and completed levels can be replayed. Successful moves count toward a best result, with no hard move limit. Unlimited attempt-local Undo restores positions and count; Restart resets the level. Autosave retains progress, records, settings and the current attempt including its Undo history. Continue restores that attempt.
 
