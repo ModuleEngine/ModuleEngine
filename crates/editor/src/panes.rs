@@ -53,6 +53,14 @@ impl ModulePanelRegistration {
         format!("editor.panel.{name}")
     }
 }
+// Preserve a key that already existed in a personal layout, including
+// an explicit null. Missing keys stay absent on save, even for new panes.
+fn saved_navigation<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(input).map(Some)
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PaneSnapshot {
@@ -60,14 +68,34 @@ pub struct PaneSnapshot {
     pub graph_pan: [f32; 2],
     pub graph_zoom: f32,
     pub graph_selected: Option<String>,
-    // Inert persisted navigation for retired personal panes. These fields do
-    // not create a source editor, compiler, execution route or runtime owner.
-    pub code_pan: [f32; 2],
-    pub code_zoom: f32,
-    pub code_selected: Option<String>,
-    pub source: String,
     pub shader: String,
-    pub custom_view: serde_json::Value,
+    // Read only to preserve unrelated personal layouts on save. These
+    // retired navigation keys never select a program or activate a pane.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "saved_navigation"
+    )]
+    pub code_pan: Option<[f32; 2]>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "saved_navigation"
+    )]
+    pub code_zoom: Option<f32>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "saved_navigation"
+    )]
+    pub code_selected: Option<Option<String>>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "saved_navigation"
+    )]
+    pub source: Option<String>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "saved_navigation"
+    )]
+    pub custom_view: Option<serde_json::Value>,
     pub camera: Camera,
     pub object: Option<u64>,
     pub object_pinned: bool,
@@ -85,12 +113,12 @@ impl Default for PaneSnapshot {
             graph_pan: [28.0, 35.0],
             graph_zoom: 0.5,
             graph_selected: None,
-            code_pan: [28.0, 35.0],
-            code_zoom: 0.7,
-            code_selected: None,
-            source: "controller".into(),
             shader: String::new(),
-            custom_view: serde_json::json!("Both"),
+            code_pan: None,
+            code_zoom: None,
+            code_selected: None,
+            source: None,
+            custom_view: None,
             camera: Camera::default(),
             object: None,
             object_pinned: false,
@@ -255,12 +283,12 @@ pub(super) fn validate_pane_snapshot(pane: &PaneSnapshot) -> Result<(), String> 
     if !pane
         .graph_pan
         .iter()
-        .chain(&pane.code_pan)
+        .chain(pane.code_pan.iter().flatten())
+        .chain(&pane.code_zoom)
         .chain(&pane.camera.target)
         .all(|v| v.is_finite())
         || ![
             pane.graph_zoom,
-            pane.code_zoom,
             pane.camera.yaw,
             pane.camera.pitch,
             pane.camera.distance,
@@ -1326,6 +1354,7 @@ impl Editor {
 }
 
 impl Editor {
+    #[cfg(any(test, feature = "verification"))]
     pub(super) fn seed_capture_pane(&mut self) {
         let layout = if self.workspace == WorkspaceKind::Engine {
             &self.engine_layout
@@ -1355,21 +1384,10 @@ impl Editor {
             graph_pan: [self.graph_canvas.pan.x, self.graph_canvas.pan.y],
             graph_zoom: self.graph_canvas.zoom,
             graph_selected: self.graph_canvas.selected.clone(),
-            code_pan: [28.0, 35.0],
-            code_zoom: 0.7,
-            code_selected: None,
-            source: String::new(),
-            custom_view: serde_json::json!("Both"),
             shader: self.current_shader.clone(),
             camera: self.camera,
             object: self.active_object,
-            object_pinned: false,
-            overview: Default::default(),
-            scene_tool: Default::default(),
-            scene_space: Default::default(),
-            scene_snap: Default::default(),
-            scene_camera_speed: crate::scene_tools::DEFAULT_CAMERA_SPEED,
-            assets: None,
+            ..PaneSnapshot::default()
         };
         let memory = PaneMemory::new(snapshot, &self.document);
         match self.workspace {
@@ -1453,6 +1471,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn new_panes_omit_retired_navigation_and_old_values_survive_round_trip() {
+        let fresh = serde_json::to_value(PaneSnapshot::default()).unwrap();
+        for name in [
+            "code_pan",
+            "code_zoom",
+            "code_selected",
+            "source",
+            "custom_view",
+        ] {
+            assert!(fresh.get(name).is_none(), "{name}");
+        }
+        let old = serde_json::json!({
+            "code_selected":null, "custom_view":{"unknown":null},
+            "code_zoom":0.75, "source":"local", "shader":"outline"
+        });
+        let pane: PaneSnapshot = serde_json::from_value(old.clone()).unwrap();
+        validate_pane_snapshot(&pane).unwrap();
+        let saved = serde_json::to_value(pane).unwrap();
+        for (name, value) in old.as_object().unwrap() {
+            assert_eq!(saved.get(name), Some(value), "{name}");
+        }
+        assert!(saved.get("code_pan").is_none());
+        assert!(
+            serde_json::from_value::<PaneSnapshot>(serde_json::json!({"source":null})).is_err()
+        );
+        assert!(
+            validate_pane_snapshot(&PaneSnapshot {
+                code_zoom: Some(f32::INFINITY),
+                ..Default::default()
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
     fn editor_restores_the_archived_project_layout() {
         use super::super::dock::{Area, Axis};
 
@@ -1510,6 +1563,22 @@ mod tests {
         assert!(!editor.personal_dirty, "{}", editor.status);
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let original: serde_json::Value = serde_json::from_slice(legacy).unwrap();
+        for (id, pane) in original["panes"].as_object().unwrap() {
+            for key in [
+                "code_pan",
+                "code_zoom",
+                "code_selected",
+                "source",
+                "custom_view",
+            ] {
+                assert_eq!(
+                    saved["panes"][id].get(key),
+                    pane.get(key),
+                    "pane {id}: {key}"
+                );
+            }
+        }
         assert_eq!(
             saved["layout"]["root"]["Split"]["first"]["Split"]["first"]["Pane"]["editor"],
             "builtin.game"

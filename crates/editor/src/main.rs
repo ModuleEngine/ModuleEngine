@@ -937,7 +937,7 @@ fn run() -> Result<(), String> {
                     d.insert_temp(eframe::egui::Id::new("diagnostic-geometry"), geometry)
                 });
             }
-            let mut editor = app::Editor::new_native_with_diagnostic_personal_root(
+            let editor = app::Editor::new_native_with_diagnostic_personal_root(
                 document,
                 path,
                 distribution,
@@ -946,6 +946,8 @@ fn run() -> Result<(), String> {
                     module_engine_player::gpu_presentation::GpuPresentationBridge::window(bridge),
                 )),
             );
+            #[cfg(feature = "verification")]
+            let mut editor = editor;
             #[cfg(feature = "verification")]
             if let Ok(view) = std::env::var("MODULE_ENGINE_CAPTURE_VIEW") {
                 editor.show_verification_view(&view)?;

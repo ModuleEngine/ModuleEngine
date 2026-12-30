@@ -31,6 +31,8 @@ In Two Arenas the instance `game-controller` selects `game.interaction-feedback`
 
 ## Earlier projects
 
+New personal pane settings omit the retired code editor navigation fields. Existing layouts retain those entries, including explicit nulls, when saved. A retired panel remains unavailable. Its saved location cannot activate code or add a module to a project.
+
 The [archived baseline](https://github.com/ModuleEngine/ModuleEngine/tree/6fee91cbedd31c6d5246a7831f1122aed7d4c484) includes Custom Rust. Use that revision with an isolated copy if you need to inspect earlier behavior. The native engine rejects the old graph and execution module IDs and nonempty source maps, including inactive nodes, dormant version pins, available modules and embedded Engine blueprints. There is no compiler fallback, consent switch or automatic translation of arbitrary programs. Empty source maps carry no behavior. Unrelated user fields retain their own meaning.
 
 Recreate only the rules a current game actually needs. Preserve the original files. A historical measurement belongs to its recorded binaries and inputs. Use the [verification guide](verification.md) for current checks.
