@@ -243,17 +243,28 @@ pub fn chrome_separator(ui: &mut egui::Ui) {
     ui.painter().rect_filled(rect, 0, CONTROL_BORDER);
 }
 
-/// Stable notice slot so Play/edit availability never shifts a panel's content.
-pub fn reserved_notice(ui: &mut egui::Ui, text: Option<&str>) -> Response {
-    let size = Vec2::new(ui.available_width(), LIST_ROW_HEIGHT);
-    match text {
-        Some(text) => ui
-            .add_sized(
-                size,
-                egui::Label::new(egui::RichText::new(text).small().color(SECONDARY)).truncate(),
-            )
-            .on_hover_text(text),
-        None => ui.allocate_exact_size(size, egui::Sense::hover()).1,
+/// The status lives in the toolbar. Switching between Play and Edit keeps
+/// the same footprint and never reserves a separate empty row.
+pub fn asset_availability(ui: &mut egui::Ui, reason: Option<&str>) -> Response {
+    let size = Vec2::splat(BUTTON_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    if let Some(reason) = reason {
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "!",
+            egui::TextStyle::Button.resolve(ui.style()),
+            WARNING,
+        );
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), reason)
+        });
+        response
+            .on_hover_text(reason)
+            .on_disabled_hover_text(reason)
+    } else {
+        icons::paint_icon(ui.painter(), rect, icons::Icon::Folder, ICON_FOLDER);
+        response
     }
 }
 
@@ -654,8 +665,8 @@ mod tests {
             crate::app::editor_ui::configure(&ctx);
             let output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let start = ui.cursor().top();
-                let response = reserved_notice(ui, notice);
-                assert_eq!(response.rect.height(), LIST_ROW_HEIGHT);
+                let response = asset_availability(ui, notice);
+                assert_eq!(response.rect.size(), Vec2::splat(BUTTON_HEIGHT));
                 assert_eq!(response.rect.top(), start);
             });
             output.drop_without_applying_deltas();

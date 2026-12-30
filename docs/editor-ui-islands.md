@@ -346,8 +346,11 @@ the axes if they cannot fit side by side. Hover shows the full field name.
 Assets retains `BrowserState` and `BrowserAction`, source-owned scans and the
 existing file transaction boundary. Wide views use 190/220 pt Folders/Details
 columns, flat Folders/Contents/Details strips and single vertical dividers.
-Narrow navigation and material-detail routes remain available. Folder tile names
-retain two-line wrapping and the explicit 30 pt glyph. File thumbnails fit the
+Narrow navigation and material-detail routes remain available. The folder
+icon in the toolbar becomes an availability warning during Play or a pending
+file edit. Hover for the reason. This keeps the content in place without a
+blank notice row. Lists scroll within the remaining height. Folder tile names
+prefer word and hyphen boundaries in two lines with a 30 pt glyph. File thumbnails fit the
 name and size to the measured width of the preview. The tooltip keeps the full
 path. Inspector and render errors and inventory warnings use the shared palette.
 

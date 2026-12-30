@@ -190,6 +190,8 @@ pub struct BrowserNavigation {
 pub struct BrowserState {
     /// Canonical host-supplied location, used only for copying an absolute path.
     pub project_root: Option<std::path::PathBuf>,
+    /// Ephemeral host reason, not part of saved browser navigation.
+    pub availability_notice: Option<&'static str>,
     pub folder: String,
     pub search: String,
     pub kind_filter: Option<AssetKind>,
@@ -209,6 +211,7 @@ impl Default for BrowserState {
     fn default() -> Self {
         Self {
             project_root: None,
+            availability_notice: None,
             folder: "assets".into(),
             search: String::new(),
             kind_filter: None,
@@ -284,6 +287,7 @@ impl BrowserState {
         ui.add_enabled_ui(!busy, |ui| {
             if ui.available_height() < 238. {
                 ui.horizontal_wrapped(|ui| {
+                    crate::app::ui_kit::asset_availability(ui, self.availability_notice);
                     let label = if self.show_trash { "Trash" } else { "Assets" };
                     ui.menu_button(label, |ui| {
                         self.toolbar_controls(ui, trash.len(), &mut actions, true)
@@ -319,6 +323,10 @@ impl BrowserState {
                     self.trash_ui(ui, trash, &mut actions);
                 } else if self.show_details {
                     egui::ScrollArea::vertical()
+                        .scroll_bar_visibility(
+                            egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                        )
+                        .min_scrolled_height(0.)
                         .id_salt("short-asset-details")
                         .show(ui, |ui| {
                             self.details_ui(ui, assets, &mut actions, &mut material_details)
@@ -344,9 +352,13 @@ impl BrowserState {
                 self.breadcrumb_ui(ui, self.selected_material(assets));
                 let wide = ui.available_width() >= 840.0;
                 let medium = ui.available_width() >= 480.0;
-                let height = ui.available_height().max(80.0);
+                let height = ui.available_height().max(0.0);
                 if !wide && self.show_details && self.selected_material(assets) {
                     egui::ScrollArea::vertical()
+                        .scroll_bar_visibility(
+                            egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                        )
+                        .min_scrolled_height(0.)
                         .id_salt("asset-material-details")
                         .max_height(height)
                         .show(ui, |ui| {
@@ -366,11 +378,12 @@ impl BrowserState {
                                 ui.set_width(folder_width);
                                 crate::app::ui_kit::section_strip(ui, "Folders");
                                 egui::ScrollArea::vertical()
-                                    .id_salt("asset-folders")
-                                    .max_height(
-                                        (height - crate::app::editor_ui::SECTION_STRIP_HEIGHT)
-                                            .max(20.),
+                                    .scroll_bar_visibility(
+                                        egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
                                     )
+                                    .min_scrolled_height(0.)
+                                    .id_salt("asset-folders")
+                                    .max_height(ui.available_height().max(0.))
                                     .show(ui, |ui| self.folder_tree(ui, &folders, &mut actions));
                             },
                         );
@@ -404,8 +417,10 @@ impl BrowserState {
                                         .default_open(true)
                                         .show(ui, |ui| {
                                             egui::ScrollArea::vertical()
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            .min_scrolled_height(0.)
                                                 .id_salt("asset-details-medium")
-                                                .max_height(ui.available_height().max(60.0))
+                                                .max_height(ui.available_height().max(0.))
                                                 .show(ui, |ui| {
                                                     self.details_ui(
                                                         ui,
@@ -427,8 +442,12 @@ impl BrowserState {
                                     ui.set_width(inspector_width);
                                     crate::app::ui_kit::section_strip(ui, "Details");
                                     egui::ScrollArea::vertical()
+                                        .scroll_bar_visibility(
+                                            egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                                        )
+                                        .min_scrolled_height(0.)
                                         .id_salt("asset-details")
-                                        .max_height(ui.available_height().max(20.))
+                                        .max_height(ui.available_height().max(0.))
                                         .show(ui, |ui| {
                                             self.details_ui(
                                                 ui,
@@ -469,8 +488,12 @@ impl BrowserState {
                     if self.show_details && !self.selected_material(assets) {
                         ui.separator();
                         egui::ScrollArea::vertical()
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                            )
+                            .min_scrolled_height(0.)
                             .id_salt("asset-details-compact")
-                            .max_height((height * 0.4).max(60.0))
+                            .max_height((height * 0.4).min(ui.available_height()).max(0.))
                             .show(ui, |ui| {
                                 self.details_ui(ui, assets, &mut actions, &mut material_details)
                             });
@@ -488,6 +511,9 @@ impl BrowserState {
         actions: &mut Vec<BrowserAction>,
         menu: bool,
     ) {
+        if !menu {
+            crate::app::ui_kit::asset_availability(ui, self.availability_notice);
+        }
         if ui.selectable_label(!self.show_trash, "Assets").clicked() {
             if menu {
                 ui.close();
@@ -731,8 +757,10 @@ impl BrowserState {
         }
         let list_height = (height - (ui.cursor().top() - start))
             .min(ui.available_height())
-            .max(20.);
+            .max(0.);
         egui::ScrollArea::vertical()
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            .min_scrolled_height(0.)
             .id_salt("asset-files")
             .auto_shrink([false, false])
             .max_height(list_height)
@@ -822,7 +850,9 @@ impl BrowserState {
             );
             job.wrap.max_width = FOLDER_TILE_SIZE - 8.;
             job.wrap.max_rows = 2;
-            job.wrap.break_anywhere = true;
+            // Prefer word/hyphen boundaries; never split "contracts" when
+            // "engine-" is already a complete first line candidate.
+            job.wrap.break_anywhere = false;
             let galley = ui.painter().layout_job(job);
             ui.painter().galley(
                 rect.left_top() + Vec2::new(4., 58.),
@@ -1238,6 +1268,8 @@ impl BrowserState {
     ) {
         ui.weak("Restore returns the file and its ID. Current project references are preserved; Undo reverses deletion together with its references.");
         egui::ScrollArea::vertical()
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            .min_scrolled_height(0.)
             .id_salt("asset-trash")
             .show(ui, |ui| {
                 if trash.is_empty() {
@@ -1463,6 +1495,8 @@ impl BrowserState {
 
 fn usage_list(ui: &mut egui::Ui, usages: &[String], height: f32) {
     egui::ScrollArea::vertical()
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+        .min_scrolled_height(0.)
         .id_salt("asset-usage-list")
         .max_height(height)
         .show(ui, |ui| {
@@ -1739,6 +1773,127 @@ mod tests {
             }
             assert!(actions.is_empty());
             output.drop_without_applying_deltas();
+        }
+    }
+
+    #[test]
+    fn assets_availability_reason_keeps_the_command_and_list_origins_without_a_blank_row() {
+        for (width, height) in [(300., 200.), (1200., 700.)] {
+            let ctx = egui::Context::default();
+            crate::app::editor_ui::configure(&ctx);
+            let mut browser = BrowserState::default();
+            let original = browser.navigation();
+            let folders = vec!["assets/audio".into()];
+            let mut origins = vec![];
+            for (mode, reason) in [None, Some("Stop Play to change assets."), None]
+                .into_iter()
+                .enumerate()
+            {
+                browser.availability_notice = reason;
+                for frame in 0..3 {
+                    ctx.run_ui(
+                        egui::RawInput {
+                            time: Some((mode * 3 + frame) as f64 * 0.1),
+                            screen_rect: Some(Rect::from_min_size(
+                                Pos2::ZERO,
+                                Vec2::new(width, height),
+                            )),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            assert!(
+                                browser
+                                    .ui(ui, &[], &folders, &[], reason.is_some(), |_, _| None)
+                                    .is_empty()
+                            );
+                        },
+                    )
+                    .drop_without_applying_deltas();
+                }
+                origins.push(browser.hit_targets["folder-content:assets/audio"].top());
+            }
+            assert!(origins.iter().all(|top| (*top - origins[0]).abs() < 0.1));
+            assert!(browser.navigation() == original);
+        }
+    }
+
+    #[test]
+    fn assets_folder_captions_prefer_hyphens_and_wheel_reaches_the_last_row() {
+        let ctx = egui::Context::default();
+        crate::app::editor_ui::configure(&ctx);
+        let mut browser = BrowserState::default();
+        let mut actions = vec![];
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            browser.child_folder(ui, "assets/engine-contracts", false, &mut actions);
+        });
+        let caption = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "engine-contracts" => Some(text),
+                _ => None,
+            })
+            .unwrap();
+        let lines = caption
+            .galley
+            .rows
+            .iter()
+            .map(|placed| placed.row.glyphs.iter().map(|g| g.chr).collect::<String>())
+            .collect::<Vec<_>>();
+        assert_eq!(lines, vec!["engine-", "contracts"]);
+        output.drop_without_applying_deltas();
+        for width in [250., 650.] {
+            let ctx = egui::Context::default();
+            crate::app::editor_ui::configure(&ctx);
+            let mut browser = BrowserState {
+                grid: false,
+                ..Default::default()
+            };
+            let folders = (0..30).map(|n| format!("assets/folder-{n:02}")).collect();
+            let mut visible = false;
+            for step in 0..8 {
+                let events = if step == 2 {
+                    vec![
+                        egui::Event::PointerMoved(egui::pos2(100., 80.)),
+                        egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Point,
+                            delta: egui::vec2(0., -10000.),
+                            modifiers: Default::default(),
+                        },
+                    ]
+                } else {
+                    vec![]
+                };
+                let output = ctx.run_ui(
+                    egui::RawInput {
+                        time: Some(step as f64 * 0.2),
+                        events,
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 160.))),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        browser.file_list(
+                            ui,
+                            &[],
+                            &folders,
+                            160.,
+                            FileListLayout::Column,
+                            &mut actions,
+                        )
+                    },
+                );
+                if step >= 3 {
+                    visible |= output.shapes.iter().any(|shape| {
+                        matches!(&shape.shape, egui::Shape::Text(text)
+                            if text.galley.text() == "folder-29"
+                            && shape.clip_rect.contains_rect(text.visual_bounding_rect()))
+                    });
+                }
+                output.drop_without_applying_deltas();
+            }
+            assert!(visible, "last folder must be reachable at {width}");
+            assert_eq!(browser.folder, "assets");
+            assert!(actions.is_empty());
         }
     }
 
