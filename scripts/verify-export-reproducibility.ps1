@@ -11,7 +11,9 @@ $tag = [guid]::NewGuid().ToString('N').Substring(0, 8)
 $output = [IO.Path]::Combine($root, "outputs/verification/export-reproducibility-$tag")
 $work = [IO.Path]::Combine($root, ".work/x/$tag")
 $sourceTar = "$work/source.tar"
-$playerFeatures = 'arpg,persistence,ui,vulkan'
+# Two Arenas keeps its physics provider when the sample removes audio and saves menu choices.
+$playerFeatures = 'arpg,persistence,rapier-physics,ui,vulkan'
+$playerKey = $playerFeatures.Replace(',', '-')
 $editorName = 'ModuleEngine.exe'
 $oldTarget = $env:CARGO_TARGET_DIR
 $oldTemp = $env:TEMP
@@ -110,7 +112,7 @@ try {
         $playerSha = Get-Sha256 "$player/Player.exe"
         if (($manifest.native_features -join ',') -cne $playerFeatures -or
             $manifest.files['Player.exe'] -cne $playerSha -or
-            $playerSha -cne (Get-Sha256 "$backend/players/arpg-persistence-ui-vulkan/Player.exe")) {
+            $playerSha -cne (Get-Sha256 "$backend/players/$playerKey/Player.exe")) {
             throw "Player export did not use the checked native build: $player"
         }
         if (@(Get-ChildItem -LiteralPath $player -File -Recurse | Where-Object {
