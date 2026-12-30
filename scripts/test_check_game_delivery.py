@@ -176,15 +176,17 @@ class DeliveryTests(unittest.TestCase):
         self.assertNotEqual(gate.variant_key(key), gate.variant_key(dict(key, vertex_program="stock")))
 
     def test_project_note_with_embedded_shader_is_rejected_after_resealing(self):
-        raw = garden()
-        doc = json.loads(raw["project.json"])
-        doc["properties"] = {"inactive": {"global": {"owner": {"notes": {
-            "body": "float4 main(float2 uv : TEXCOORD0) : SV_Target { return float4(uv, 0, 1); }"
-        }}}}}
-        raw["project.json"] = encode(doc).replace(b"SV_Target", br"SV_\u0054arget")
-        seal(raw, "", ["audio", "g1", "persistence", "ui", "vulkan"])
-        with self.assertRaisesRegex(ValueError, "shader source"):
-            gate.check(self.zip(raw), "first-seed")
+        for source in (
+            "float4 main(float2 uv : TEXCOORD0) : SV_Target { return float4(uv, 0, 1); }",
+            "[ NuMtHrEaDs(1, 1, 1)] void run() {}",
+        ):
+            raw = garden()
+            doc = json.loads(raw["project.json"])
+            doc["properties"] = {"inactive": {"global": {"owner": {"notes": {"body": source}}}}}
+            raw["project.json"] = encode(doc).replace(b"SV_Target", br"SV_\u0054arget")
+            seal(raw, "", ["audio", "g1", "persistence", "ui", "vulkan"])
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, "shader source"):
+                gate.check(self.zip(raw), "first-seed")
 
     def test_native_garden_reseals_one_executable_and_leaves_the_input_untouched(self):
         original = garden()

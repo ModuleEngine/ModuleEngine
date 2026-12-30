@@ -98,10 +98,11 @@ fn embedded_shader(text: &str) -> bool {
         tail.trim_start()
             .get(..3)
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case("sv_"))
-    }) || text
-        .split('[')
-        .skip(1)
-        .any(|tail| tail.trim_start().starts_with("numthreads"))
+    }) || text.split('[').skip(1).any(|tail| {
+        tail.trim_start()
+            .get(.."numthreads".len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("numthreads"))
+    })
 }
 
 /// Check the decoded wire tree, including extension payloads that a typed
@@ -1221,6 +1222,9 @@ mod tests {
     #[test]
     fn native_artifacts_must_be_covered_by_manifest_hashes() {
         let mut fixture = Fixture::new();
+        // A shader directory also selects renderer validation. Provide a
+        // software render route so this test isolates file inventory checks.
+        fixture.add_render_graph();
         for folder in [".spirv", "assets"] {
             fs::create_dir(fixture.root.join(folder)).unwrap();
             let relative = format!("{folder}/unsealed.bin");
@@ -1678,6 +1682,7 @@ mod tests {
         for text in [
             "float4 main(float2 uv : TEXCOORD0) : SV_Target { return float4(uv,0,1); }",
             "[numthreads(1, 1, 1)] void run() {}",
+            "[ NuMtHrEaDs(1, 1, 1)] void run() {}",
         ] {
             let nested =
                 json!({"properties":{"inactive":{"global":{"owner":{"notes":{"body":text}}}}}});
