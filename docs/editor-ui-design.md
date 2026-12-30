@@ -2,6 +2,8 @@
 
 [English](editor-ui-design.md) | [Русский](ru/editor-ui-design.md) | [Documentation](README.md)
 
+> **Visual numbers and colours superseded.** The look, density, colours and sizes in this document are replaced by [Islands Dark design](editor-ui-islands.md) (see [what is superseded](editor-ui-islands.md#superseded)). Behavioural rules here stay valid.
+
 <a id="status"></a>
 
 ## Status and authority
