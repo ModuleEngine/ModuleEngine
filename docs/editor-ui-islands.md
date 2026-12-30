@@ -321,6 +321,44 @@ Contracts inspect actual dock rectangles, rounded backgrounds, preserved
 serialized layout, mask bounds and the existing divider/header interactions.
 They do not establish native pixel quality, antialiasing or input at every DPI.
 
+### Step 4 implementation boundary
+
+This single commit covers Hierarchy, Inspector, Assets and Engine overview.
+Hierarchy owns search/collapse state in `HierarchyState`, receives a read-only
+game view and returns selection/action intentions; the existing host applies
+selection and validated authoring commands. Rows use shared 26 pt metrics,
+2 pt side margins, neutral zebra/selection and configured body text.
+
+`game_ui/inspector_panel.rs` owns the Inspector's existing drafts, raw text,
+template drafts and prepared-source cache in `InspectorPanelState`. Drawing
+still returns the same game candidate and acknowledgements for Editor validation;
+rejection preserves the drafts. Object/Transform/Components/Model and material
+sections are flat. Parent, Color and Template controls have labels. Component
+and Advanced sections preserve their existing collapse IDs. The draft summary
+is below a height-bounded scrolling form. No Custom Rust dependency is added.
+
+Assets retains `BrowserState` and `BrowserAction`, source-owned scans and the
+existing file transaction boundary. Wide views use 190/220 pt Folders/Details
+columns, flat Folders/Contents/Details strips and single vertical dividers.
+Narrow navigation and material-detail routes remain available. Folder tile names
+retain two-line wrapping and the explicit 30 pt glyph. File thumbnails fit the
+name and size to the measured width of the preview. The tooltip keeps the full
+path. Inspector and render errors and inventory warnings use the shared palette.
+
+Engine view state and read-only record painting live in
+`engine_overview/panel.rs`; discovery, validation, navigation and composition
+controllers stay on their existing paths. Summary uses flat labelled facts,
+the source-owned render pass graph has a striped table, Project choices retain
+the existing resolver, and dependency navigation is expandable. Service cards
+show the requesting systems directly under "Requested by". Unknown facts
+and runtime-readiness limitations are preserved. Benchmarks and unrelated
+runtime code are not extracted.
+
+The existing four panel contract groups, Inspector no-op/inheritance/draft
+regressions and render-setting contracts join the headless route. New cases
+inspect actual Assets headers and Inspector labels/footer with unchanged data.
+Execution and native visual acceptance are not implied by these code changes.
+
 <a id="acceptance"></a>
 
 ## Acceptance

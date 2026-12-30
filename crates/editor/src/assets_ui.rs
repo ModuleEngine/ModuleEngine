@@ -3,7 +3,8 @@
 //! Every operation is returned as a command; rendering this window never touches the
 //! filesystem or authored scene. In particular, cancellation cannot bypass the host's
 //! save guard, and a drag payload does not initialize a renderer.
-use eframe::egui::{self, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use crate::app::ui_kit::tokens;
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::{BTreeMap, BTreeSet};
 
 use module_engine_project::ASSET_TYPES;
@@ -325,20 +326,21 @@ impl BrowserState {
                         });
                 } else if medium {
                     ui.horizontal_top(|ui| {
-                        let folder_width = if wide { 200.0 } else { 160.0 };
+                        let folder_width = if wide { crate::app::editor_ui::ASSETS_FOLDERS_WIDTH } else { 160.0 };
                         ui.allocate_ui_with_layout(
                             Vec2::new(folder_width, height),
                             egui::Layout::top_down(egui::Align::Min),
                             |ui| {
                                 ui.set_width(folder_width);
+                                crate::app::ui_kit::section_strip(ui, "Folders");
                                 egui::ScrollArea::vertical()
                                     .id_salt("asset-folders")
-                                    .max_height(height)
+                                    .max_height((height - crate::app::editor_ui::SECTION_STRIP_HEIGHT).max(20.))
                                     .show(ui, |ui| self.folder_tree(ui, &folders, &mut actions));
                             },
                         );
-                        ui.separator();
-                        let inspector_width = if wide { 240.0 } else { 0.0 };
+                        crate::app::ui_kit::column_separator(ui, height);
+                        let inspector_width = if wide { crate::app::editor_ui::ASSETS_DETAILS_WIDTH } else { 0.0 };
                         let width = (ui.available_width() - inspector_width - 12.0).max(80.0);
                         ui.allocate_ui_with_layout(
                             Vec2::new(width, height),
@@ -349,11 +351,8 @@ impl BrowserState {
                                     ui,
                                     assets,
                                     &folders,
-                                    if wide || !self.show_details {
-                                        height
-                                    } else {
-                                        height * 0.58
-                                    },
+                                    if wide || !self.show_details { height } else { height * 0.58 },
+                                    true,
                                     &mut actions,
                                 );
                                 if !wide && self.show_details && !self.selected_material(assets) {
@@ -377,15 +376,16 @@ impl BrowserState {
                             },
                         );
                         if wide {
-                            ui.separator();
+                            crate::app::ui_kit::column_separator(ui, height);
                             ui.allocate_ui_with_layout(
                                 Vec2::new(inspector_width, height),
                                 egui::Layout::top_down(egui::Align::Min),
                                 |ui| {
                                     ui.set_width(inspector_width);
+                                    crate::app::ui_kit::section_strip(ui, "Details");
                                     egui::ScrollArea::vertical()
                                         .id_salt("asset-details")
-                                        .max_height(height)
+                                        .max_height(ui.available_height().max(20.))
                                         .show(ui, |ui| {
                                             self.details_ui(ui, assets, &mut actions, &mut material_details)
                                         });
@@ -415,6 +415,7 @@ impl BrowserState {
                         } else {
                             height
                         },
+                        false,
                         &mut actions,
                     );
                     if self.show_details && !self.selected_material(assets) {
@@ -546,7 +547,7 @@ impl BrowserState {
                         ui.painter().rect_stroke(
                             response.rect,
                             2.0,
-                            Stroke::new(1.0, Color32::LIGHT_BLUE),
+                            Stroke::new(1.0, tokens::FOCUS),
                             egui::StrokeKind::Inside,
                         );
                         response.clone().on_hover_text(format!(
@@ -573,6 +574,7 @@ impl BrowserState {
         assets: &[AssetTile],
         folders: &BTreeSet<String>,
         height: f32,
+        show_heading: bool,
         actions: &mut Vec<BrowserAction>,
     ) {
         let visible: Vec<_> = assets.iter().filter(|asset| self.matches(asset)).collect();
@@ -581,12 +583,33 @@ impl BrowserState {
             .filter(|folder| !folder.is_empty() && parent(folder) == self.folder)
             .cloned()
             .collect();
-        ui.label(format!("Files: {}", visible.len()));
+        let start = ui.cursor().top();
+        let count = format!("Files: {}", visible.len());
+        if show_heading {
+            let strip = crate::app::ui_kit::section_strip(ui, "Contents");
+            if strip.rect.width() >= 180. {
+                ui.painter().with_clip_rect(strip.rect).text(
+                    strip.rect.right_center() - egui::vec2(8., 0.),
+                    egui::Align2::RIGHT_CENTER,
+                    count,
+                    egui::TextStyle::Small.resolve(ui.style()),
+                    tokens::SECONDARY,
+                );
+            } else {
+                strip.on_hover_text(count);
+            }
+        } else {
+            ui.label(count);
+        }
+        let list_height = (height - (ui.cursor().top() - start))
+            .min(ui.available_height())
+            .max(20.);
         egui::ScrollArea::vertical()
             .id_salt("asset-files")
             .auto_shrink([false, false])
-            .max_height((height - 24.0).max(60.0))
+            .max_height(list_height)
             .show(ui, |ui| {
+                let top = ui.cursor().top();
                 if self.search.trim().is_empty() {
                     if self.grid {
                         ui.horizontal_wrapped(|ui| {
@@ -601,9 +624,12 @@ impl BrowserState {
                     }
                 }
                 if self.grid {
+                    // Short grids keep both captions and shrink only the thumbnail.
+                    let tile_height =
+                        (list_height - (ui.cursor().top() - top) - 2.).clamp(90., 123.);
                     ui.horizontal_wrapped(|ui| {
                         for asset in &visible {
-                            self.tile(ui, asset, actions);
+                            self.tile(ui, asset, tile_height, actions);
                         }
                     });
                 } else {
@@ -643,7 +669,7 @@ impl BrowserState {
             );
             let mut job = egui::text::LayoutJob::simple_singleline(
                 name.into(),
-                FontId::proportional(14.),
+                egui::TextStyle::Body.resolve(ui.style()),
                 editor_ui::TEXT,
             );
             job.wrap.max_width = 88.;
@@ -712,10 +738,16 @@ impl BrowserState {
                         key == "Scene" && value.to_lowercase().contains(&search)
                     })))
     }
-    fn tile(&mut self, ui: &mut egui::Ui, asset: &AssetTile, actions: &mut Vec<BrowserAction>) {
+    fn tile(
+        &mut self,
+        ui: &mut egui::Ui,
+        asset: &AssetTile,
+        height: f32,
+        actions: &mut Vec<BrowserAction>,
+    ) {
         let width = ui.available_width().clamp(64.0, 105.0);
         let (rect, response) =
-            ui.allocate_exact_size(Vec2::new(width, 123.0), Sense::click_and_drag());
+            ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
         let selected = self.selected.as_ref() == Some(&asset.id);
         let fill = if selected {
             ui.visuals().selection.bg_fill
@@ -735,23 +767,33 @@ impl BrowserState {
         }
         let picture = Rect::from_min_max(
             rect.min + Vec2::new(7.0, 5.0),
-            Pos2::new(rect.right() - 7.0, rect.top() + 76.0),
+            Pos2::new(rect.right() - 7.0, rect.bottom() - 47.0),
         );
         draw_preview(ui, picture, asset);
-        ui.painter().text(
-            Pos2::new(rect.left() + 7.0, rect.top() + 84.0),
-            egui::Align2::LEFT_TOP,
-            abbreviated(asset.name(), 14),
-            FontId::proportional(12.0),
-            ui.visuals().text_color(),
-        );
-        ui.painter().text(
-            Pos2::new(rect.left() + 7.0, rect.top() + 103.0),
-            egui::Align2::LEFT_TOP,
-            asset_size(asset),
-            FontId::proportional(11.0),
-            ui.visuals().weak_text_color(),
-        );
+        // Keep captions inside the picture edges even for narrow tiles and wide glyphs.
+        for (label, top, style, color) in [
+            (
+                asset.name().to_owned(),
+                height - 39.,
+                egui::TextStyle::Body,
+                tokens::TEXT,
+            ),
+            (
+                asset_size(asset),
+                height - 20.,
+                egui::TextStyle::Small,
+                tokens::SECONDARY,
+            ),
+        ] {
+            let mut job =
+                egui::text::LayoutJob::simple_singleline(label, style.resolve(ui.style()), color);
+            job.wrap.max_width = picture.width();
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let galley = ui.painter().layout_job(job);
+            ui.painter()
+                .galley(Pos2::new(picture.left(), rect.top() + top), galley, color);
+        }
         if ui.is_enabled() && ui.is_rect_visible(rect) {
             self.request_preview(asset, actions);
         }
@@ -1275,8 +1317,7 @@ fn usage_list(ui: &mut egui::Ui, usages: &[String], height: f32) {
         });
 }
 fn draw_preview(ui: &egui::Ui, rect: Rect, asset: &AssetTile) {
-    ui.painter()
-        .rect_filled(rect, 3.0, Color32::from_rgb(29, 34, 40));
+    ui.painter().rect_filled(rect, 3.0, tokens::CANVAS);
     if let Some(texture) = asset.preview {
         let size = ui
             .ctx()
@@ -1300,8 +1341,8 @@ fn draw_preview(ui: &egui::Ui, rect: Rect, asset: &AssetTile) {
             rect.center(),
             egui::Align2::CENTER_CENTER,
             asset_icon(asset.kind),
-            FontId::proportional((rect.height() * 0.23).clamp(14.0, 32.0)),
-            Color32::from_rgb(161, 184, 205),
+            egui::TextStyle::Body.resolve(ui.style()),
+            tokens::SECONDARY,
         );
     }
 }
@@ -1361,18 +1402,6 @@ fn valid_leaf(name: &str) -> Result<(), &'static str> {
         return Err("The name contains invalid characters.");
     }
     Ok(())
-}
-fn abbreviated(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
-        text.into()
-    } else {
-        format!(
-            "{}…",
-            text.chars()
-                .take(limit.saturating_sub(1))
-                .collect::<String>()
-        )
-    }
 }
 fn asset_size(asset: &AssetTile) -> String {
     if asset.kind == AssetKind::Scene && asset.size == 0 {
@@ -1489,6 +1518,64 @@ mod tests {
             },
         ]
     }
+    #[test]
+    fn asset_caption_uses_measured_tile_width_without_changing_the_name() {
+        for (width, name, truncated) in [
+            (64., "WWWWWWWWWWWWWW.glb", true),
+            (105., "WWWWWWWWWWWWWW.glb", true),
+            (105., "iiiiiiiiiiiiii.glb", false),
+        ] {
+            let ctx = egui::Context::default();
+            crate::app::editor_ui::configure(&ctx);
+            let mut browser = BrowserState::default();
+            let file = tile("model", &format!("models/{name}"), AssetKind::Model);
+            let mut actions = vec![];
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_max_width(width);
+                browser.tile(ui, &file, 123., &mut actions);
+            });
+            let tile = browser.hit_targets["asset:model"];
+            let caption = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == name => {
+                    Some((text.pos.x, text.galley.size().x, text.galley.elided))
+                }
+                _ => None,
+            });
+            output.drop_without_applying_deltas();
+            let (x, measured, elided) = caption.expect("visible asset name");
+            assert_eq!(elided, truncated, "{name} in {width} pt");
+            assert!(measured > 0. && x >= tile.left() && x + measured <= tile.right() - 6.);
+            assert!(matches!(actions.as_slice(), [BrowserAction::Preview {id}] if id == "model"));
+        }
+    }
+
+    #[test]
+    fn islands_asset_columns_have_flat_headers_and_keep_navigation_and_commands() {
+        let ctx = egui::Context::default();
+        crate::app::editor_ui::configure(&ctx);
+        let mut state = BrowserState::default();
+        let before = state.navigation();
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200., 700.))),
+                ..Default::default()
+            },
+            |ui| {
+                assert!(
+                    state
+                        .ui(ui, &[], &["assets".into()], &[], false, |_, _| None)
+                        .is_empty()
+                );
+            },
+        );
+        for title in ["Folders", "Contents", "Details"] {
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.text() == title)));
+        }
+        assert!(state.navigation() == before);
+        output.drop_without_applying_deltas();
+    }
+
     #[test]
     fn search_is_recursive_but_plain_navigation_lists_direct_children() {
         let mut state = BrowserState::default();
@@ -1806,7 +1893,10 @@ mod tests {
         let model_rect = state.hit_targets["asset:model"];
         let image_rect = state.hit_targets["asset:image"];
         for (name, rect) in [("Crate.glb", model_rect), ("Albedo.png", image_rect)] {
-            assert!(screen.contains_rect(rect));
+            assert!(
+                screen.contains_rect(rect),
+                "{name}: {rect:?} outside {screen:?}"
+            );
             assert!(
                 output.shapes.iter().any(|shape| {
                     if let egui::Shape::Text(text) = &shape.shape {

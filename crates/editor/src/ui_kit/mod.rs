@@ -29,6 +29,76 @@ pub fn section_strip(ui: &mut egui::Ui, title: &str) -> Response {
     response
 }
 
+/// Flat section preserving the caller's existing collapsing-state ID.
+pub fn collapsible_section<R>(
+    ui: &mut egui::Ui,
+    title: &str,
+    default_open: bool,
+    body: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    let id = ui.make_persistent_id(egui::IdSalt::new(title));
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+        ui.ctx(),
+        id,
+        default_open,
+    );
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), SECTION_STRIP_HEIGHT),
+        egui::Sense::click(),
+    );
+    ui.painter().rect_filled(rect, 0, RAISED);
+    icons::paint_icon(
+        ui.painter(),
+        egui::Rect::from_center_size(rect.left_center() + Vec2::new(14., 0.), Vec2::splat(12.)),
+        if state.is_open() {
+            icons::Icon::ChevronDown
+        } else {
+            icons::Icon::ChevronRight
+        },
+        SECONDARY,
+    );
+    let galley = egui::WidgetText::from(egui::RichText::new(title).strong()).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        (rect.width() - 32.).max(0.),
+        egui::TextStyle::Body,
+    );
+    ui.painter().with_clip_rect(rect).galley(
+        rect.left_center() + Vec2::new(28., -galley.size().y * 0.5),
+        galley,
+        TEXT,
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::CollapsingHeader,
+            ui.is_enabled(),
+            state.is_open(),
+            title,
+        )
+    });
+    if response.clicked() {
+        state.toggle(ui);
+    }
+    paint_keyboard_focus(ui, &response, false);
+    state
+        .show_body_unindented(ui, |ui| {
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(
+                    SECTION_BODY_PADDING_X,
+                    SECTION_BODY_PADDING_Y,
+                ))
+                .show(ui, body)
+                .inner
+        })
+        .map(|response| response.inner)
+}
+
+pub fn column_separator(ui: &mut egui::Ui, height: f32) {
+    let (rect, _) =
+        ui.allocate_exact_size(Vec2::new(SEPARATOR_WIDTH, height), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 0, CONTROL_BORDER);
+}
+
 /// Preserve the existing form's label width and single horizontal control route.
 pub fn labelled_row<R>(
     ui: &mut egui::Ui,
@@ -315,6 +385,15 @@ mod tests {
             ("pane_header_height", AREA_HEADER_HEIGHT),
             ("pane_header_padding_x", PANE_HEADER_PADDING_X),
             ("button_height_in_header", PANE_HEADER_ACTION_SIZE),
+            ("row_height", LIST_ROW_HEIGHT),
+            ("row_side_margin", LIST_ROW_SIDE_MARGIN),
+            ("form_label_width", FORM_LABEL_WIDTH),
+            ("field_height", FIELD_HEIGHT),
+            ("section_body_padding_x", f32::from(SECTION_BODY_PADDING_X)),
+            ("section_body_padding_y", f32::from(SECTION_BODY_PADDING_Y)),
+            ("assets_folders_width", ASSETS_FOLDERS_WIDTH),
+            ("assets_details_width", ASSETS_DETAILS_WIDTH),
+            ("capabilities_width", CAPABILITIES_WIDTH),
             ("top_row_height", TOP_ROW_HEIGHT),
             ("top_row_padding_x", f32::from(TOP_ROW_PADDING_X)),
             ("top_row_gap", TOP_ROW_GAP),

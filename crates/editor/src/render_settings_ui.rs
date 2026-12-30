@@ -169,7 +169,7 @@ impl Editor {
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(error.lines().next().unwrap_or(&error))
-                        .color(Color32::from_rgb(255, 159, 159)),
+                        .color(super::editor_ui::ERROR),
                 )
                 .wrap(),
             );
@@ -223,6 +223,48 @@ impl Editor {
             });
     }
 
+    /// Islands read-only presentation of the same source-owned graph/settings.
+    pub(super) fn render_settings_islands_summary(&self, ui: &mut egui::Ui) {
+        super::ui_kit::section_strip(ui, "Render passes");
+        if let Some(graph) = registered_pass_renderer(&self.document, &self.registry)
+            .and_then(|node| node.subgraph.as_deref())
+        {
+            egui::Grid::new("islands-render-passes")
+                .striped(true)
+                .show(ui, |ui| {
+                    ui.strong("Pass");
+                    ui.strong("Node");
+                    ui.end_row();
+                    for node in &graph.nodes {
+                        if !matches!(node.module.as_str(), "interface.input" | "interface.output") {
+                            let label = self
+                                .registry
+                                .descriptor(&node.module)
+                                .map_or(node.label.as_str(), |descriptor| {
+                                    descriptor.label.as_str()
+                                });
+                            ui.label(label);
+                            ui.monospace(&node.id);
+                            ui.end_row();
+                        }
+                    }
+                });
+        } else {
+            ui.label("No source-owned render pass graph is selected.");
+        }
+        super::ui_kit::section_strip(ui, "Project choices");
+        let reference_time = if self.document.game.is_some() {
+            0.
+        } else {
+            self.time
+        };
+        for line in renderer_lines(&self.document, &self.registry, reference_time) {
+            ui.add(egui::Label::new(line).wrap());
+        }
+        ui.small("Authored settings only. Graph presence does not establish live readiness.");
+        ui.small("Game conditions use live Game time and permitted runtime overrides.");
+    }
+
     pub(super) fn render_settings_feedback(&self, ui: &mut egui::Ui) {
         let activities = if self.document.game.is_some() {
             self.game_workbench.activity_snapshots()
@@ -241,7 +283,7 @@ impl Editor {
             .iter()
             .find(|activity| activity.state == crate::activity::ActivityState::Failed)
         {
-            ui.colored_label(Color32::from_rgb(255, 159, 159), "Preparation failed; the candidate was not applied. The previous working version is retained when available.");
+            ui.colored_label(super::editor_ui::ERROR, "Preparation failed; the candidate was not applied. The previous working version is retained when available.");
             if let Some(error) = &failed.error {
                 ui.add(egui::Label::new(error).wrap().selectable(true));
             }

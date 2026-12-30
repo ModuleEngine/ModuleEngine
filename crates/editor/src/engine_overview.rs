@@ -13,14 +13,10 @@ use std::sync::Arc;
 
 #[path = "configuration_pins.rs"]
 mod configuration_pins;
-
-#[derive(Clone, Copy, Default, PartialEq)]
-enum Section {
-    #[default]
-    Capabilities,
-    Alternatives,
-    Pins,
-}
+#[path = "engine_overview/panel.rs"]
+mod panel;
+pub(super) use panel::OverviewPane;
+use panel::{CapabilityKey, Section};
 
 #[derive(Default)]
 pub(super) struct OverviewCache {
@@ -38,51 +34,6 @@ impl OverviewCache {
     }
     fn needs_refresh(&self, now: f64) -> bool {
         self.inventory.is_none() || self.invalidated_at.is_some_and(|at| now - at >= 0.15)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-struct CapabilityKey {
-    id: String,
-    kind: CapabilityKind,
-}
-impl From<&CapabilityRecord> for CapabilityKey {
-    fn from(record: &CapabilityRecord) -> Self {
-        Self {
-            id: record.id.clone(),
-            kind: record.metadata.kind,
-        }
-    }
-}
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub(super) struct OverviewPane {
-    selected: Option<CapabilityKey>,
-    search: String,
-    owner: CapabilityOwner,
-    detail_open: bool,
-    #[serde(skip)]
-    section: Section,
-}
-impl PartialEq for OverviewPane {
-    fn eq(&self, other: &Self) -> bool {
-        // The active section belongs to the current UI session.
-        self.selected == other.selected
-            && self.search == other.search
-            && self.owner == other.owner
-            && self.detail_open == other.detail_open
-    }
-}
-
-impl Default for OverviewPane {
-    fn default() -> Self {
-        Self {
-            selected: None,
-            search: String::new(),
-            owner: CapabilityOwner::Engine,
-            detail_open: false,
-            section: Section::default(),
-        }
     }
 }
 
@@ -439,7 +390,7 @@ impl Editor {
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 egui::RichText::new("Working configuration")
-                    .size(20.)
+                    .size(super::editor_ui::HEADING_TEXT_SIZE)
                     .strong(),
             );
             ui.label(if self.can_author_engine() {
@@ -622,7 +573,11 @@ impl Editor {
         let body = ui.available_rect_before_wrap();
         let nav = if wide { 184. } else { 0. };
         let gap = 12.;
-        let list_width = if compact { body.width() } else { 248. };
+        let list_width = if compact {
+            body.width()
+        } else {
+            super::editor_ui::CAPABILITIES_WIDTH
+        };
         let mut x = body.left();
         if wide {
             let rect = egui::Rect::from_min_size(body.min, egui::vec2(nav, body.height()));
@@ -680,30 +635,7 @@ impl Editor {
                                 ui.label("No matching capabilities. Clear search to return to the selected group.");
                             }
                             for record in records {
-                                let key = CapabilityKey::from(record);
-                                let selected = pane.selected.as_ref() == Some(&key);
-                                ui.push_id((&record.id, kind_label(record.metadata.kind)), |ui| {
-                                    let response = super::editor_ui::two_line_row(
-                                        ui,
-                                        &record.metadata.label,
-                                        &format!(
-                                            "{} · {}",
-                                            if searching { owner_label(record.metadata.owner) } else { kind_label(record.metadata.kind) },
-                                            participation_label(record)
-                                        ),
-                                        selected,
-                                        if matches!(record.metadata.kind, CapabilityKind::RenderPass | CapabilityKind::ComponentData) {
-                                            super::editor_ui::Icon::Component
-                                        } else {
-                                            super::editor_ui::Icon::Module
-                                        },
-                                    );
-                                    if response.on_hover_text(&record.metadata.purpose).clicked() {
-                                        pane.selected = Some(key);
-                                        pane.owner = record.metadata.owner;
-                                        pane.detail_open = true;
-                                    }
-                                });
+                                pane.record_row(ui, record, searching);
                             }
                         });
                 },
@@ -744,7 +676,7 @@ impl Editor {
                                 ))
                                 .show(ui, |ui| {
                                     for diagnostic in &inventory.diagnostics {
-                                        ui.colored_label(egui::Color32::YELLOW, diagnostic);
+                                        ui.colored_label(super::editor_ui::WARNING, diagnostic);
                                     }
                                 });
                             }
@@ -781,7 +713,13 @@ impl Editor {
                 "can_author_engine":self.can_author_engine(),"active_window":self.active_window(),
             })).unwrap()).unwrap();
         }
-        ui.heading(&record.metadata.label);
+        ui.horizontal_wrapped(|ui| {
+            ui.heading(&record.metadata.label);
+            ui.monospace(&record.id);
+            if let Some(version) = &record.version {
+                ui.monospace(version);
+            }
+        });
         ui.label(&record.metadata.purpose);
         let editable_module = manages_library(record);
         let service = record.metadata.kind == CapabilityKind::Service;
@@ -790,31 +728,13 @@ impl Editor {
         } else {
             "Available in project"
         };
-        ui.add_space(4.);
-        egui::Frame::new()
-            .fill(super::editor_ui::CANVAS)
-            .corner_radius(4.)
-            .inner_margin(8)
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 14.;
-                    ui.label(format!(
-                        "Installed: {}",
-                        if record.installed { "Yes" } else { "No" }
-                    ));
-                    ui.label(format!("{offered}: {}", fact_label(&record.available)));
-                    ui.label(format!(
-                        "Authored participation: {}",
-                        fact_label(&record.participation)
-                    ));
-                });
-            });
+        panel::summary(ui, record, offered);
         ui.small("Play, device readiness and Player delivery are unverified here.");
         ui.add_space(6.);
 
         // For a service the actionable object is its requesting system.
         if service {
-            self.overview_relationships(ui, record);
+            self.overview_relationships_body(ui, record);
         }
         let (mut actions, notes) = self.overview_actions(record);
         let first_route = actions
@@ -873,7 +793,7 @@ impl Editor {
             self.overview_relationships(ui, record);
         }
         if record.metadata.kind == CapabilityKind::Renderer {
-            self.render_settings_summary(ui, true);
+            self.render_settings_islands_summary(ui);
             self.render_settings_feedback(ui);
         }
         egui::CollapsingHeader::new("Technical details and evidence")
@@ -949,6 +869,12 @@ impl Editor {
     }
 
     fn overview_relationships(&mut self, ui: &mut egui::Ui, record: &CapabilityRecord) {
+        super::ui_kit::collapsible_section(ui, "What depends on this", false, |ui| {
+            self.overview_relationships_body(ui, record);
+        });
+    }
+
+    fn overview_relationships_body(&mut self, ui: &mut egui::Ui, record: &CapabilityRecord) {
         let Some(inventory) = self.overview.inventory.clone() else {
             return;
         };
@@ -1933,6 +1859,19 @@ mod tests {
         }
     }
 
+    fn assert_visible_fact(text: &[(String, egui::Pos2)], label: &str, value: &str) {
+        let row = text
+            .iter()
+            .find(|(text, _)| text == label)
+            .unwrap_or_else(|| panic!("Missing fact {label}"));
+        assert!(
+            text.iter().any(|(text, pos)| text == value
+                && pos.x > row.1.x
+                && (pos.y - row.1.y).abs() < 2.),
+            "Missing value {value} next to {label}"
+        );
+    }
+
     #[test]
     fn alternatives_world_selection_survives_save_and_reopen_in_a_compact_pane() {
         let mut document = demo_document(WorldKind::Objects);
@@ -2738,7 +2677,7 @@ mod tests {
                 .any(|(t, _)| t.starts_with("Updating authored state…"))
         );
         assert!(editor.overview.invalidated_at.is_none());
-        assert!(text.iter().any(|(t, _)| t == "Authored participation: Yes"));
+        assert_visible_fact(&text, "Authored participation", "Yes");
         assert!(text.iter().any(|(t, _)| {
             t == "Play, device readiness and Player delivery are unverified here."
         }));
@@ -2763,15 +2702,9 @@ mod tests {
             text.iter()
                 .any(|(text, _)| text.contains("Full · checked sources"))
         );
-        assert!(text.iter().any(|(text, _)| text == "Installed: Yes"));
-        assert!(
-            text.iter()
-                .any(|(text, _)| text == "Allowed in project: Yes")
-        );
-        assert!(
-            text.iter()
-                .any(|(text, _)| text == "Authored participation: Yes")
-        );
+        assert_visible_fact(&text, "Installed", "Yes");
+        assert_visible_fact(&text, "Allowed in project", "Yes");
+        assert_visible_fact(&text, "Authored participation", "Yes");
         assert!(
             !text
                 .iter()

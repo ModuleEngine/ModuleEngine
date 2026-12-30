@@ -25,6 +25,8 @@
         "ui_kit::tests::",
         "editor_workflow::workflow_tests::shell_",
         "activity::tests::",
+        "game_ui::tests::inspector_",
+        "render_settings_ui::tests::",
         "assets_ui::tests::",
         "properties::tests::",
         "hierarchy_ui::tests::",
