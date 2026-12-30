@@ -188,6 +188,15 @@ pub fn shell_menu_style(style: &mut egui::Style) {
 
 pub fn shell_menu_group_width(ui: &egui::Ui) -> f32 {
     let font = egui::TextStyle::Button.resolve(ui.style());
+    if ui.available_width() < COMPACT_HOST_WIDTH {
+        let menu = ui
+            .painter()
+            .layout_no_wrap("Menu".into(), font, TEXT)
+            .size()
+            .x
+            + 2. * MENU_PADDING_X;
+        return (menu + WORKSPACE_GROUP_MAX_WIDTH + 2. * TOP_ROW_GAP).min(ui.available_width());
+    }
     let labels: f32 = ["File", "Edit", "Tools", "Windows"]
         .iter()
         .map(|label| {
@@ -232,6 +241,20 @@ pub fn chrome_separator(ui: &mut egui::Ui) {
         egui::Sense::hover(),
     );
     ui.painter().rect_filled(rect, 0, CONTROL_BORDER);
+}
+
+/// Stable notice slot so Play/edit availability never shifts a panel's content.
+pub fn reserved_notice(ui: &mut egui::Ui, text: Option<&str>) -> Response {
+    let size = Vec2::new(ui.available_width(), LIST_ROW_HEIGHT);
+    match text {
+        Some(text) => ui
+            .add_sized(
+                size,
+                egui::Label::new(egui::RichText::new(text).small().color(SECONDARY)).truncate(),
+            )
+            .on_hover_text(text),
+        None => ui.allocate_exact_size(size, egui::Sense::hover()).1,
+    }
 }
 
 /// One collapsed status row. Explicit operation expansion may grow the details area.
@@ -618,6 +641,25 @@ mod tests {
             assert!(mesh.is_valid());
         }
         output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn reserved_notice_keeps_asset_content_origin_stable_in_play_and_edit_modes() {
+        for notice in [
+            None,
+            Some("Stop Play to change assets."),
+            Some("Apply or discard Project File changes before working with assets."),
+        ] {
+            let ctx = egui::Context::default();
+            crate::app::editor_ui::configure(&ctx);
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let start = ui.cursor().top();
+                let response = reserved_notice(ui, notice);
+                assert_eq!(response.rect.height(), LIST_ROW_HEIGHT);
+                assert_eq!(response.rect.top(), start);
+            });
+            output.drop_without_applying_deltas();
+        }
     }
 
     #[test]

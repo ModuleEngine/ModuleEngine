@@ -383,50 +383,93 @@ impl Editor {
     }
 
     pub(super) fn engine_overview_panel(&mut self, ui: &mut egui::Ui, pane: &mut OverviewPane) {
+        let height = ui.available_height();
+        if height < 316. {
+            // Include messages and wrapped controls in the scrollable region. They
+            // must not collapse the list or the detail pane to a zero-height rect.
+            egui::ScrollArea::vertical()
+                .id_salt("overview-short")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_height(height.max(154.));
+                    ui.spacing_mut().item_spacing.y = 4.;
+                    self.overview_body(ui, pane, true);
+                });
+        } else {
+            self.overview_body(ui, pane, false);
+        }
+    }
+
+    fn overview_sections(&mut self, ui: &mut egui::Ui, pane: &mut OverviewPane) {
+        ui.selectable_value(&mut pane.section, Section::Capabilities, "Capabilities");
+        ui.selectable_value(&mut pane.section, Section::Alternatives, "Alternatives");
+        ui.selectable_value(&mut pane.section, Section::Pins, "Saved pins");
+        if pane.section == Section::Alternatives && ui.button("Refresh").clicked() {
+            self.overview.post_effects = None;
+            self.refresh_overview();
+        }
+    }
+
+    fn overview_body(&mut self, ui: &mut egui::Ui, pane: &mut OverviewPane, short: bool) {
         if self.overview.needs_refresh(self.last_tick) {
             self.refresh_overview();
         }
         let inventory = self.overview.inventory.as_ref().unwrap().clone();
+        let compact_chrome = ui.available_width() < super::editor_ui::COMPACT_HOST_WIDTH
+            || ui.available_height() < super::editor_ui::COMPACT_HOST_HEIGHT;
+        let split = !compact_chrome && ui.available_width() >= 1120.;
+        let authority = if self.can_author_engine() {
+            "Full · checked sources"
+        } else {
+            "Project · Engine locked"
+        };
         ui.horizontal_wrapped(|ui| {
-            ui.label(
-                egui::RichText::new("Working configuration")
-                    .size(super::editor_ui::HEADING_TEXT_SIZE)
-                    .strong(),
-            );
-            ui.label(if self.can_author_engine() {
-                "Full · checked sources"
+            if split || short {
+                self.overview_sections(ui, pane);
             } else {
-                "Project only · Engine locked"
-            });
-        });
-        ui.add(
-            egui::Label::new(format!(
-                "{} · {}",
-                self.document.name,
-                if self.dirty {
+                ui.strong("Capabilities");
+            }
+            if !short {
+                super::ui_kit::badge(ui, authority);
+            }
+            if self.overview.basis.as_ref().is_some_and(Result::is_err) {
+                ui.colored_label(super::editor_ui::WARNING, "Basis unknown");
+            }
+            let label = if split {
+                "Working configuration"
+            } else {
+                "Configuration details"
+            };
+            ui.menu_button(label, |ui| {
+                if short {
+                    ui.strong(authority);
+                }
+                ui.label(&self.document.name);
+                ui.label(if self.dirty {
                     "Unsaved changes"
                 } else {
                     "No unsaved changes"
+                });
+                if self.overview.invalidated_at.is_some() {
+                    ui.label("Configuration basis update pending");
                 }
-            ))
-            .truncate(),
-        )
-        .on_hover_text(&self.path);
-        if self.overview.invalidated_at.is_some() {
-            ui.small("Configuration basis update pending");
-        } else if let Some(basis) = &self.overview.basis {
-            match basis {
-                Ok(basis) => {
-                    ui.small(format!("Configuration basis: {basis}"));
+                if let Some(basis) = &self.overview.basis {
+                    match basis {
+                        Ok(basis) => {
+                            ui.label(format!("Configuration basis: {basis}"));
+                        }
+                        Err(error) => {
+                            ui.colored_label(
+                                super::editor_ui::WARNING,
+                                format!("Configuration basis unknown: {error}"),
+                            );
+                        }
+                    }
                 }
-                Err(error) => {
-                    ui.colored_label(
-                        super::editor_ui::SECONDARY,
-                        format!("Configuration basis unknown: {error}"),
-                    );
-                }
-            }
-        }
+            })
+            .response
+            .on_hover_text(&self.path);
+        });
         if let Some(module) = self.composition_pending_module().map(str::to_owned)
             && (pane.section != Section::Capabilities
                 || pane.selected.as_ref().is_none_or(|key| key.id != module)
@@ -455,16 +498,10 @@ impl Editor {
                 }
             });
         }
-        ui.add_space(8.);
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut pane.section, Section::Capabilities, "Capabilities");
-            ui.selectable_value(&mut pane.section, Section::Alternatives, "Alternatives");
-            ui.selectable_value(&mut pane.section, Section::Pins, "Saved pins");
-            if pane.section == Section::Alternatives && ui.button("Refresh").clicked() {
-                self.overview.post_effects = None;
-                self.refresh_overview();
-            }
-        });
+        if !short && !split {
+            ui.add_space(8.);
+            ui.horizontal_wrapped(|ui| self.overview_sections(ui, pane));
+        }
         if pane.section == Section::Pins {
             egui::ScrollArea::vertical()
                 .id_salt("configuration_pins")
@@ -485,11 +522,18 @@ impl Editor {
                 });
             return;
         }
-        ui.add_space(8.);
+        if !short && !split {
+            ui.add_space(8.);
+        }
+        let top = ui.available_rect_before_wrap().top();
         ui.horizontal(|ui| {
+            if split {
+                ui.set_max_width(super::editor_ui::CAPABILITIES_WIDTH);
+            }
             let search = ui.add(
                 egui::TextEdit::singleline(&mut pane.search)
                     .hint_text("Search all groups")
+                    .min_size(egui::vec2(0., super::editor_ui::FIELD_HEIGHT))
                     .desired_width((ui.available_width() - 146.).max(40.)),
             );
             if search.changed() {
@@ -545,72 +589,114 @@ impl Editor {
         ];
         let width = ui.available_width();
         let searching = !pane.search.trim().is_empty();
-        let wide = width >= 1120. && !searching;
-        let compact = width < 800.;
-        if searching {
-            ui.small("Results from all groups · Clear restores the selected group");
-        } else if !wide {
-            ui.horizontal_wrapped(|ui| {
-                for (owner, label) in groups {
-                    let count = inventory
-                        .records
-                        .iter()
-                        .filter(|r| r.metadata.owner == owner)
-                        .count();
-                    if owner == CapabilityOwner::Unknown && count == 0 {
-                        continue;
-                    }
-                    if ui
-                        .selectable_value(&mut pane.owner, owner, format!("{label} ({count})"))
-                        .clicked()
-                    {
-                        pane.selected = None;
-                        pane.detail_open = false;
-                    }
+        let compact = width < super::editor_ui::COMPACT_HOST_WIDTH;
+        let choose_group = |ui: &mut egui::Ui, pane: &mut OverviewPane| {
+            for (owner, label) in groups {
+                let count = inventory
+                    .records
+                    .iter()
+                    .filter(|r| r.metadata.owner == owner)
+                    .count();
+                if owner == CapabilityOwner::Unknown && count == 0 {
+                    continue;
+                }
+                let caption = if split {
+                    let name = match owner {
+                        CapabilityOwner::Engine => "Technical",
+                        CapabilityOwner::Gameplay => "Gameplay",
+                        CapabilityOwner::Project => "Project",
+                        CapabilityOwner::Unknown => "Unknown",
+                    };
+                    format!("{name} {count}")
+                } else {
+                    format!("{label} ({count})")
+                };
+                if ui
+                    .selectable_value(&mut pane.owner, owner, caption)
+                    .on_hover_text(label)
+                    .clicked()
+                {
+                    pane.selected = None;
+                    pane.detail_open = false;
+                }
+            }
+        };
+        if split {
+            ui.scope(|ui| {
+                ui.set_max_width(super::editor_ui::CAPABILITIES_WIDTH);
+                if searching {
+                    ui.small("Results from all groups · Clear restores the selected group");
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.;
+                        choose_group(ui, pane);
+                    });
                 }
             });
+        } else if !(short && compact) {
+            if searching {
+                ui.small("Results from all groups · Clear restores the selected group");
+            } else {
+                ui.horizontal_wrapped(|ui| choose_group(ui, pane));
+            }
         }
-        let body = ui.available_rect_before_wrap();
-        let nav = if wide { 184. } else { 0. };
-        let gap = 12.;
+        if compact {
+            ui.horizontal_wrapped(|ui| {
+                if short {
+                    if searching {
+                        ui.small("All groups");
+                    } else {
+                        let name = groups
+                            .iter()
+                            .find(|(id, _)| *id == pane.owner)
+                            .map_or("All groups", |(_, label)| *label);
+                        egui::ComboBox::from_id_salt("capability-group")
+                            .selected_text(name)
+                            .width(166.)
+                            .show_ui(ui, |ui| choose_group(ui, pane));
+                    }
+                }
+                let list = if short && pane.detail_open {
+                    "Back to systems"
+                } else {
+                    "Systems"
+                };
+                ui.selectable_value(&mut pane.detail_open, false, list);
+                ui.add_enabled_ui(pane.selected.is_some(), |ui| {
+                    ui.selectable_value(&mut pane.detail_open, true, "Selected capability");
+                });
+            });
+        }
+        let mut body = ui.available_rect_before_wrap();
+        if short {
+            body.set_height(body.height().max(106.));
+            ui.advance_cursor_after_rect(body);
+        }
+        let gap = 2. * super::editor_ui::PANE_BODY_INSET + super::editor_ui::ISLAND_GAP;
         let list_width = if compact {
             body.width()
         } else {
             super::editor_ui::CAPABILITIES_WIDTH
         };
         let mut x = body.left();
-        if wide {
-            let rect = egui::Rect::from_min_size(body.min, egui::vec2(nav, body.height()));
-            ui.scope_builder(
-                egui::UiBuilder::new()
-                    .id_salt("overview-groups")
-                    .max_rect(rect),
-                |ui| {
-                    ui.set_clip_rect(rect.intersect(ui.clip_rect()));
-                    for (owner, label) in groups {
-                        let count = inventory
-                            .records
-                            .iter()
-                            .filter(|r| r.metadata.owner == owner)
-                            .count();
-                        if owner == CapabilityOwner::Unknown && count == 0 {
-                            continue;
-                        }
-                        if ui
-                            .add_sized(
-                                [nav, 40.],
-                                egui::Button::new(format!("{label} ({count})"))
-                                    .selected(pane.owner == owner),
-                            )
-                            .clicked()
-                        {
-                            pane.owner = owner;
-                            pane.selected = None;
-                        }
-                    }
-                },
+        // Navigation belongs to the left column. Keep actions and settings
+        // aligned with the search box, including when a group label wraps.
+        let detail_top = if split { top } else { body.top() };
+        if split {
+            let divider = egui::Rect::from_min_max(
+                egui::pos2(
+                    x + list_width + super::editor_ui::PANE_BODY_INSET,
+                    detail_top,
+                ),
+                egui::pos2(
+                    x + list_width
+                        + super::editor_ui::PANE_BODY_INSET
+                        + super::editor_ui::ISLAND_GAP,
+                    body.bottom(),
+                ),
             );
-            x += nav + gap;
+            ui.painter()
+                .rect_filled(divider, 0, super::editor_ui::FRAME);
         }
         if !compact || !pane.detail_open {
             let rect = egui::Rect::from_min_size(
@@ -623,6 +709,11 @@ impl Editor {
                     .max_rect(rect),
                 |ui| {
                     ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+                    if split {
+                        let heading = groups.iter().find(|(owner,_)| *owner == pane.owner)
+                            .map_or("All groups", |(_,label)| *label);
+                        super::ui_kit::section_strip(ui, if searching { "Search results" } else { heading });
+                    }
                     egui::ScrollArea::vertical()
                         .id_salt("capabilities")
                         .show(ui, |ui| {
@@ -634,8 +725,18 @@ impl Editor {
                             if records.is_empty() {
                                 ui.label("No matching capabilities. Clear search to return to the selected group.");
                             }
-                            for record in records {
-                                pane.record_row(ui, record, searching);
+                            if split && !searching {
+                                ui.spacing_mut().item_spacing.y = 0.;
+                            }
+                            for (index,record) in records.into_iter().enumerate() {
+                                let style = if searching {
+                                    panel::RowStyle::Search
+                                } else if split {
+                                    panel::RowStyle::Group { alternate: index % 2 == 1 }
+                                } else {
+                                    panel::RowStyle::Stacked
+                                };
+                                pane.record_row(ui, record, style);
                             }
                         });
                 },
@@ -644,7 +745,7 @@ impl Editor {
         }
         if !compact || pane.detail_open {
             let rect = egui::Rect::from_min_max(
-                egui::pos2(if compact { body.left() } else { x }, body.top()),
+                egui::pos2(if compact { body.left() } else { x }, detail_top),
                 body.max,
             );
             ui.scope_builder(
@@ -653,7 +754,7 @@ impl Editor {
                     .max_rect(rect),
                 |ui| {
                     ui.set_clip_rect(rect.intersect(ui.clip_rect()));
-                    if compact && ui.button("Back to systems").clicked() {
+                    if compact && !short && ui.button("Back to systems").clicked() {
                         pane.detail_open = false;
                     }
                     egui::ScrollArea::vertical()
@@ -663,6 +764,9 @@ impl Editor {
                                 pane.selected.as_ref() == Some(&CapabilityKey::from(*r))
                                     && visible_record(r, pane)
                             }) {
+                                if split {
+                                    ui.spacing_mut().item_spacing.y = 4.;
+                                }
                                 self.overview_detail(ui, record);
                             } else {
                                 ui.label(
@@ -774,13 +878,22 @@ impl Editor {
             if multiple_nodes {
                 ui.strong("Choose the exact node to inspect");
             }
-            for (index, (label, target)) in actions.into_iter().enumerate() {
-                self.overview_action(
-                    ui,
-                    &label,
-                    target,
-                    navigation_first && !multiple_nodes && index == 0,
-                );
+            let draw = |ui: &mut egui::Ui| {
+                for (index, (label, target)) in actions.into_iter().enumerate() {
+                    self.overview_action(
+                        ui,
+                        &label,
+                        target,
+                        navigation_first && !multiple_nodes && index == 0,
+                    );
+                }
+            };
+            if record.metadata.kind == CapabilityKind::Renderer
+                && ui.available_width() >= super::editor_ui::COMPACT_HOST_WIDTH
+            {
+                ui.horizontal_wrapped(draw);
+            } else {
+                draw(ui);
             }
         }
         if editable_module && navigation_first {
@@ -1873,6 +1986,64 @@ mod tests {
     }
 
     #[test]
+    fn short_overview_opens_the_first_visible_system_and_returns_to_the_list() {
+        let document = crate::host::gpu_document(
+            WorldKind::Objects,
+            module_engine_vulkan::RenderPath::Forward,
+        );
+        let guard = fixture(&document);
+        let mut editor = Editor::new(document.clone(), guard.path().join("project.json"));
+        let ctx = egui::Context::default();
+        super::super::editor_ui::configure(&ctx);
+        let mut pane = OverviewPane::default();
+        let mut draw = |events| {
+            panel_frame(&ctx, [510., 150.], events, |ui| {
+                editor.engine_overview_panel(ui, &mut pane)
+            })
+        };
+        draw(vec![]);
+        let visible = |text: &[(String, egui::Pos2)], label: &str| {
+            assert!(
+                text.iter().any(|(s, p)| s == label
+                    && (0.0..510.).contains(&p.x)
+                    && (0.0..150.).contains(&p.y)),
+                "Missing {label}: {text:?}"
+            );
+        };
+        visible(&draw(vec![]), "Vulkan renderer");
+        click("Vulkan renderer", &mut draw);
+        visible(&draw(vec![]), "Back to systems");
+        click("Back to systems", &mut draw);
+        visible(&draw(vec![]), "Vulkan renderer");
+        assert!(!pane.detail_open);
+        assert_eq!(editor.document, document);
+    }
+
+    #[test]
+    fn compact_overview_keeps_the_selected_capability_accessible_without_editing() {
+        let document = crate::game_templates::demo_document();
+        let guard = fixture(&document);
+        let mut editor = Editor::new(document.clone(), guard.path().join("project.json"));
+        let ctx = egui::Context::default();
+        super::super::editor_ui::configure(&ctx);
+        let mut pane = OverviewPane::default();
+        let mut draw = |events| {
+            panel_frame(&ctx, [733., 467.], events, |ui| {
+                editor.engine_overview_panel(ui, &mut pane)
+            })
+        };
+        draw(vec![]);
+        click("Selected capability", &mut draw);
+        let text = draw(vec![]);
+        assert!(
+            text.iter()
+                .any(|(label, pos)| label == "Summary" && pos.y < 467.)
+        );
+        assert!(text.iter().any(|(label, _)| label == "Installed"));
+        assert_eq!(editor.document, document);
+    }
+
+    #[test]
     fn alternatives_world_selection_survives_save_and_reopen_in_a_compact_pane() {
         let mut document = demo_document(WorldKind::Objects);
         document.game = Some(module_engine_core::GameProject::empty());
@@ -2681,6 +2852,73 @@ mod tests {
         assert!(text.iter().any(|(t, _)| {
             t == "Play, device readiness and Player delivery are unverified here."
         }));
+        assert_eq!(editor.document, document);
+    }
+
+    #[test]
+    fn wide_overview_keeps_navigation_and_project_choices_visible_together() {
+        let document = crate::host::gpu_document(
+            WorldKind::Objects,
+            module_engine_vulkan::RenderPath::Forward,
+        );
+        let fixture = fixture(&document);
+        let mut editor = Editor::new(document.clone(), fixture.path().join("project.json"));
+        editor.workspace = WorkspaceKind::Engine;
+        let ctx = egui::Context::default();
+        let mut pane = OverviewPane::default();
+        crate::app::editor_ui::configure(&ctx);
+        let mut draw = |events| {
+            let frame = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1550., 832.),
+                    )),
+                    focused: true,
+                    events,
+                    ..Default::default()
+                },
+                |ui| editor.engine_overview_panel(ui, &mut pane),
+            );
+            let visible = frame
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text)
+                        if !text.galley.elided
+                            && shape.clip_rect.contains_rect(text.visual_bounding_rect()) =>
+                    {
+                        Some((
+                            text.galley.text().to_owned(),
+                            text.pos + text.galley.size() * 0.5,
+                        ))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            frame.drop_without_applying_deltas();
+            visible
+        };
+        draw(vec![]);
+        let text = draw(vec![]);
+        let find = |label: &str| {
+            text.iter()
+                .find(|(value, _)| value == label)
+                .unwrap_or_else(|| panic!("Missing {label}"))
+                .1
+        };
+        let group = find("Technical systems");
+        let summary = find("Summary");
+        let choices = find("Project choices");
+        assert!(group.x < summary.x && group.x < choices.x);
+        assert!(summary.y < choices.y && choices.y < 832.);
+        click("Working configuration", &mut draw);
+        draw(vec![]);
+        assert!(
+            draw(vec![])
+                .iter()
+                .any(|(text, _)| text.starts_with("Configuration basis"))
+        );
         assert_eq!(editor.document, document);
     }
 

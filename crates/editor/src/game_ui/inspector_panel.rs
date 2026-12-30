@@ -303,20 +303,22 @@ impl GameWorkbench {
                             });
                         }
                     });
-                    crate::app::ui_kit::labelled_row(ui, "Parent", crate::app::editor_ui::FORM_LABEL_WIDTH, |ui| {
+                    crate::app::ui_kit::labelled_control(ui, "Parent", crate::app::editor_ui::FORM_LABEL_WIDTH, |ui| {
                     egui::ComboBox::from_id_salt("object-parent").selected_text(object.object.parent.map_or("Root".into(),|parent|parent.to_string())).show_ui(ui,|ui|{
                         ui.selectable_value(&mut object.object.parent,None,"Root");for parent in parents{ui.selectable_value(&mut object.object.parent,Some(parent),parent.to_string());}
+                    }).response
                     });
-                    });
-                    crate::app::ui_kit::labelled_row(ui, "Color", crate::app::editor_ui::FORM_LABEL_WIDTH, |ui| {
+                    crate::app::ui_kit::labelled_control(ui, "Color", crate::app::editor_ui::FORM_LABEL_WIDTH, |ui| {
                     let mut color=entity.object.color;
-                    if ui.color_edit_button_srgba_unmultiplied(&mut color).changed(){object.object.color=color;if let Some(base)=prefab{if color==base.color{object.overrides.remove("color");}else{object.overrides.insert("color".into(),json!(color));}}}
+                    let response=ui.color_edit_button_srgba_unmultiplied(&mut color);
+                    if response.changed(){object.object.color=color;if let Some(base)=prefab{if color==base.color{object.overrides.remove("color");}else{object.overrides.insert("color".into(),json!(color));}}}
+                    response
                     });
                     let before=object.prefab.clone();
-                    crate::app::ui_kit::labelled_row(ui, "Template", crate::app::editor_ui::FORM_LABEL_WIDTH, |ui| {
+                    crate::app::ui_kit::labelled_control(ui, "Template", crate::app::editor_ui::FORM_LABEL_WIDTH, |ui| {
                     egui::ComboBox::from_id_salt("object-prefab").selected_text(object.prefab.as_deref().unwrap_or("No template")).show_ui(ui,|ui|{
                         ui.selectable_value(&mut object.prefab,None,"No template");for name in templates.keys(){ui.selectable_value(&mut object.prefab,Some(name.clone()),name);}
-                    });
+                    }).response
                     });
                     if object.prefab!=before{link_template(object,entity,templates);}
                     crate::app::editor_ui::section(ui,"Components");

@@ -6,7 +6,7 @@
 
 ## Status and precedence
 
-**Accepted by the owner on 30 December 2026 as a mock-up; step 1 is being implemented.** This document is the single source of truth for the visual design of the native editor: colour, shape, density and chrome. Where it disagrees with [the technical baseline](editor-ui-spec.md), [the design research](editor-ui-design.md) or [editor-ui-tokens.json](editor-ui-tokens.json), this document wins. The older documents keep their behavioural rules (commands, dialogs, states, accessibility, ownership of controls); only their numbers and colours are superseded, see [what is superseded](#superseded).
+**The mock-up was approved on 30 December 2026. Steps 1–7 are implemented.** This document is the single source of truth for the visual design of the native editor: colour, shape, density and chrome. Where it disagrees with [the technical baseline](editor-ui-spec.md), [the design research](editor-ui-design.md) or [editor-ui-tokens.json](editor-ui-tokens.json), this document wins. The older documents keep their behavioural rules (commands, dialogs, states, accessibility, ownership of controls); only their numbers and colours are superseded, see [what is superseded](#superseded).
 
 Reference material in the repository:
 
@@ -215,6 +215,8 @@ commit per step. Step 4 contains all four panels in one commit. This changes onl
 delivery organization; step 8, module-owned panels and new product decisions are
 outside this implementation.
 
+Each section below describes the Editor at the end of that step. See [Acceptance](#acceptance) for the final criteria.
+
 ### Step 1 implementation boundary
 
 The first implementation changes the shared native-editor palette and egui
@@ -412,6 +414,77 @@ omitted from the dialog without changing stored diagnostics. Full errors remain
 readable/selectable. Headless cases cover form fields/cancellation, existing
 Unicode picker routing and named publication/replacement rejection. No native
 picker, keyboard/OS accessibility or screenshot acceptance is claimed.
+
+### Step 7 implementation and verification boundary
+
+Below 800 pt host width or 400 pt host height, a scrolling tab strip exposes
+every saved area and gives the selected area the remaining space. Returning to
+a larger host restores the exact existing split tree, ratios and IDs. This
+applies to main and detached hosts; only visible leaves remain drop targets.
+Each host remembers its local display separately from global activation; idle
+or disabled hosts never activate themselves merely to draw a fallback.
+The 320×240 OS minimum is retained rather than imposing a new product minimum.
+At compact widths the shell uses Menu with the same four command groups;
+Engine/Additional views are presentation names for the unchanged group IDs.
+
+In a wide Engine overview (at least 1120 pt wide and 400 pt high), search,
+owner filters and the group strip share the 360 pt list column. Group rows
+use 26 pt with an authored participation badge. A search across owners
+retains the second line. The right column starts alongside search to keep
+the actions and Project choices in view. Working configuration opens the
+project and basis details. Pending changes and unknown basis stay visible.
+Project choices shows the authored FXAA and SSAO states at the reference
+time. An absent pass differs from a disabled or unresolved pass. How settings
+are resolved holds the full explanation. Preparation errors, pending work
+and unsaved edits remain visible. Prepare removal keeps the same checks and
+uses a warning outline. The unsaved dialog omits the routine renderer startup
+confirmation and retains save errors.
+
+The Assets grid uses the remaining list height after the header for the
+folder layout. A row of 96 pt tiles fits at 98 pt of list height. In a
+shorter view folder widths follow the measured caption and icon inset.
+
+In short views the Engine summary gives fact names room before wrapping.
+The group selector and navigation share a row. Extra messages scroll with
+the controls. Assets moves its commands and search to menus, shows file rows
+without changing the stored grid preference and opens details in place.
+A new short graph can shift once to expose the first port row without
+changing zoom. Overlapping graph help moves to a tooltip. A disabled Scene hides its
+floating controls so they cannot paint or accept shortcuts over a dialog.
+
+The compact Engine view has explicit Systems/Selected capability controls and
+moves redundant configuration metadata into Configuration details. Unknown basis
+state remains marked. Assets reserves one availability row in both Play and Edit,
+so that message does not move the browser. HLSL has an empty-selection placeholder,
+an existing graph-navigation action and an unbroken Used by caption. Blocked
+detached views retain their geometry behind a non-allocating notice rather than
+replacing their contents. Inspector's Parent/Color/Template labels are now
+associated with actual controls; the regression checks their AccessKit relations.
+
+Four explicit `verification`-only views support acceptance of the real editor:
+
+| View | Effect and safety boundary |
+| --- | --- |
+| `new-project-dialog` | Opens the real form on an idle input; does not dispatch Create, a picker or publication. |
+| `unsaved-dialog` | Requires an idle unchanged input, creates only a local JSON-text draft and enters the existing Quit guard. Native use requires a configured capture destination. Capture success or timeout grants the existing diagnostic `allow_close`; no Save or guard choice is dispatched. CPU/offscreen tests own their own lifetime. |
+| `inspector-selected` | Opens the allowed Inspector and selects an existing resolved authored object visible under the current Hierarchy search/collapse state. A missing scene/object refuses the view. Ordinary `scene` selection is unchanged. |
+| `render-selected` | In an isolated Full capture, opens a single graph area at 100% graph zoom and selects the existing SSAO pass. Refuses a missing pass. The earlier `render` view still shows the unselected graph at 48%. |
+
+Contracts cover real compact tab clicks and restoration, all four compact menu
+groups, selected capability access, a stable availability-row origin, form and
+guard file/history preservation, and hidden/deleted-object rejection. These are
+registered in the same queue route. Earlier menu/picker/Inspector contracts are
+adapted to the explicit new presentation rather than bypassed.
+
+The verification record identifies the source digest and the results of
+formatting, Full inventory, documentation links, Rust checks and independent
+review. Compare native
+screens at 100% and 150% with all six references and check physical input,
+clipping and antialiasing separately. Screenshots and queue runs cover only
+their recorded source snapshots. The `islands-editor-01` stage uses fast PR
+checks and a full Windows and Linux matrix in the final merge group.
+Body text remains 14 pt. Steps 8–9 and changes to the default font size or
+product behaviour require separate decisions. The step 5 zoom limit remains.
 
 <a id="acceptance"></a>
 

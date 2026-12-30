@@ -125,6 +125,12 @@ pub struct PaneMemory {
     pub module_search: String,
 }
 impl PaneMemory {
+    pub(super) fn restored(snapshot: PaneSnapshot, document: &GraphDocument) -> Self {
+        let mut memory = Self::new(snapshot, document);
+        memory.graph_canvas.preserve_camera();
+        memory.code_canvas.preserve_camera();
+        memory
+    }
     pub fn new(snapshot: PaneSnapshot, document: &GraphDocument) -> Self {
         let mut graph_canvas = CanvasState::new("module-graph");
         graph_canvas.pan = Vec2::from(snapshot.graph_pan);
@@ -338,7 +344,7 @@ pub fn load(
         .panes
         .into_iter()
         .filter(|(id, _)| active.contains_key(id))
-        .map(|(id, s)| (id, PaneMemory::new(s, document)))
+        .map(|(id, s)| (id, PaneMemory::restored(s, document)))
         .collect();
     Ok((saved.layout, panes))
 }

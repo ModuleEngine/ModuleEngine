@@ -128,6 +128,27 @@ struct HierarchyOutput {
 }
 
 impl HierarchyState {
+    #[cfg(feature = "verification")]
+    pub(super) fn verification_visible_ids(
+        &self,
+        game: &GameProject,
+        scene_id: &str,
+    ) -> BTreeSet<u64> {
+        let Some(scene) = game.scenes.get(scene_id) else {
+            return BTreeSet::new();
+        };
+        let collapsed = self
+            .collapsed
+            .iter()
+            .filter(|(scene, _)| scene == scene_id)
+            .map(|(_, id)| *id)
+            .collect();
+        visible_rows(scene, &self.search, &collapsed)
+            .into_iter()
+            .map(|(index, _)| scene.objects[index].object.id)
+            .collect()
+    }
+
     fn draw(
         &mut self,
         ui: &mut egui::Ui,
@@ -380,6 +401,65 @@ impl HierarchyState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "verification")]
+    #[test]
+    fn verification_inspector_ignores_hidden_and_deleted_authored_objects() {
+        let mut document = crate::game_host::demo_document();
+        let game = document.game.as_mut().unwrap();
+        let scene_id = game.entry_scene.clone();
+        let scene = game.scenes.get_mut(&scene_id).unwrap();
+        scene.objects = [(1, None), (2, Some(1)), (3, None)]
+            .into_iter()
+            .map(|(id, parent)| {
+                AuthoredObject::new(WorldObject {
+                    id,
+                    parent,
+                    transform: Transform::default(),
+                    color: [255; 4],
+                })
+            })
+            .collect();
+        let mut workbench = GameWorkbench::default();
+        workbench.scene = scene_id.clone();
+        workbench.selected = Some(2);
+        workbench.hierarchy.collapsed.insert((scene_id.clone(), 1));
+        let before = document.clone();
+        assert_eq!(
+            workbench
+                .verification_select_inspector_object(&document)
+                .unwrap(),
+            1
+        );
+        assert_eq!(document, before);
+        let scene = document
+            .game
+            .as_mut()
+            .unwrap()
+            .scenes
+            .get_mut(&scene_id)
+            .unwrap();
+        scene.objects.retain(|object| object.object.id != 1);
+        scene.objects[0].object.parent = None;
+        assert_eq!(
+            workbench
+                .verification_select_inspector_object(&document)
+                .unwrap(),
+            2
+        );
+        workbench.hierarchy.search = "missing-object".into();
+        assert!(
+            workbench
+                .verification_select_inspector_object(&document)
+                .is_err()
+        );
+        assert!(
+            !document.game.as_ref().unwrap().scenes[&scene_id]
+                .objects
+                .iter()
+                .any(|object| object.object.id == 1)
+        );
+    }
+
     #[test]
     fn filter_retains_ancestors_and_temporarily_reveals_collapsed_matches() {
         let mut scene = AuthoredScene::default();

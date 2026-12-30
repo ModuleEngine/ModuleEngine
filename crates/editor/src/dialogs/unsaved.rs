@@ -16,6 +16,19 @@ fn labels(action: &Action) -> (&'static str, &'static str) {
     }
 }
 
+/// Keep rejection and recovery messages visible. Startup and window focus
+/// confirmations belong to the shell, not to the pending save decision.
+fn guard_status(status: &str) -> Option<&str> {
+    if status.is_empty()
+        || status.starts_with("Active window: ")
+        || status == "Renderer configuration applied"
+    {
+        None
+    } else {
+        Some(status)
+    }
+}
+
 impl Editor {
     pub(super) fn draw_unsaved_project_dialog(&mut self, ctx: &egui::Context) {
         let Some(action) = self.workflow.guard.as_ref() else {
@@ -40,7 +53,7 @@ impl Editor {
                         if self.game_workbench.has_graph_draft() {
                             ui.label("There is a Gameplay Systems draft. Click Cancel, apply or discard the draft in the editor, then try saving again.");
                         }
-                        if !self.status.is_empty() && !self.status.starts_with("Active window: ") { ui.label(&self.status); }
+                        if let Some(message) = guard_status(&self.status) { ui.label(message); }
                     });
                 });
                 ui_kit::dialog_buttons(ui, |ui| {
@@ -62,6 +75,18 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn guard_excludes_routine_startup_but_preserves_save_errors() {
+        assert_eq!(guard_status("Renderer configuration applied"), None);
+        assert_eq!(guard_status("Active window: Scene (area 4)"), None);
+        for line in [
+            "Save failed; files restored: blocked",
+            "Renderer configuration applied with warnings",
+        ] {
+            assert_eq!(guard_status(line), Some(line));
+        }
+    }
+
     #[test]
     fn unsaved_titles_name_the_action_and_preserve_non_export_choice_labels() {
         assert_eq!(

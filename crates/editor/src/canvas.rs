@@ -81,6 +81,7 @@ pub struct CanvasState {
     menu_search: String,
     menu_anchor: Option<(Pos2, Option<String>)>,
     pan_gesture: Option<(egui::PointerButton, Pos2, Pos2, bool)>,
+    allow_initial_placement: bool,
     id: &'static str,
 }
 
@@ -104,6 +105,7 @@ impl CanvasState {
             menu_search: String::new(),
             menu_anchor: None,
             pan_gesture: None,
+            allow_initial_placement: true,
             id,
         }
     }
@@ -116,7 +118,12 @@ impl CanvasState {
         }
         self.last_primary = self.selected.clone();
     }
+    /// A restored view is explicit even when its numbers match the defaults.
+    pub(crate) fn preserve_camera(&mut self) {
+        self.allow_initial_placement = false;
+    }
     pub fn home(&mut self) {
+        self.allow_initial_placement = true;
         self.node_drag_active = false;
         self.pan = Vec2::new(28.0, 35.0);
         self.zoom = 1.0;
@@ -224,6 +231,7 @@ fn frame_nodes(state: &mut CanvasState, nodes: &[CanvasNode], canvas: Rect, scop
     state.zoom = ((canvas.width() - 64.) / bounds.width())
         .min((canvas.height() - 64.) / bounds.height())
         .clamp(0.25, 2.5);
+    state.allow_initial_placement = false;
     state.pan = canvas.size() * 0.5 - bounds.center().to_vec2() * state.zoom;
 }
 
@@ -245,9 +253,37 @@ pub fn draw(
     state.node_drag_active = false;
     let mut actions = Vec::new();
     let body_size = egui::TextStyle::Body.resolve(ui.style()).size;
-    let size = ui.available_size().max(Vec2::new(100.0, 100.0));
+    let available = ui.available_size();
+    let size = available.max(Vec2::new(100.0, 100.0));
     let (canvas, background) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let painter = ui.painter_at(canvas);
+    // The dock can lay out a tall first pass, then insert compact tabs. The
+    // minimum interactive area can also extend below the visible panel.
+    // Keep the home camera eligible until a real adjustment or user action.
+    if state.allow_initial_placement {
+        if state.pan != Vec2::new(28., 35.)
+            || state.selected.is_some()
+            || !state.selected_nodes.is_empty()
+            || !state.selected_edges.is_empty()
+            || state.pending.is_some()
+        {
+            state.allow_initial_placement = false;
+        } else {
+            let visible = canvas.intersect(painter.clip_rect());
+            let height = available.y.min(visible.bottom() - canvas.top());
+            if state.pan_gesture.is_none()
+                && visible.is_positive()
+                && height > 0.
+                && height < 160.
+                && let Some(first) = nodes.iter().map(|node| node.position[1]).reduce(f32::min)
+                && state.pan.y + (first + HEADER + 17.) * state.zoom + 8. > height
+            {
+                // Include the port's hit radius without changing zoom or node coordinates.
+                state.pan.y = 6. - first * state.zoom;
+                state.allow_initial_placement = false;
+            }
+        }
+    }
     painter.rect_filled(canvas, 0, tokens::CANVAS);
 
     let pointer = ui.input(|i| i.pointer.hover_pos());
@@ -294,6 +330,7 @@ pub fn draw(
     {
         let dragged = dragged || start.distance(current) >= 6.;
         if dragged {
+            state.allow_initial_placement = false;
             state.pan += current - last;
         }
         if ui.input(|i| i.pointer.button_released(button)) {
@@ -338,6 +375,7 @@ pub fn draw(
         if factor.is_finite() && factor > 0. && factor != 1. {
             let zoom = (state.zoom * factor).clamp(0.25, 2.5);
             let anchor = pointer.unwrap() - canvas.min;
+            state.allow_initial_placement = false;
             state.pan = anchor - (anchor - state.pan) * (zoom / state.zoom);
             state.zoom = zoom;
         }
@@ -903,13 +941,31 @@ pub fn draw(
             state.menu_anchor = None;
         }
     }
-    painter.text(
-        canvas.left_bottom() + Vec2::new(14.0, -14.0),
-        egui::Align2::LEFT_BOTTOM,
-        "MMB/RMB drag: pan · wheel: zoom · RMB / Shift+F10: actions · F: frame · Alt+click wire: remove",
+    let help = "MMB/RMB drag: pan · wheel: zoom · RMB / Shift+F10: actions · F: frame · Alt+click wire: remove";
+    let text = painter.layout_no_wrap(
+        help.into(),
         FontId::proportional(tokens::SMALL_TEXT_SIZE),
         tokens::SECONDARY,
     );
+    let origin = canvas.left_bottom() + Vec2::new(14., -14. - text.size().y);
+    let line = Rect::from_min_size(origin, text.size());
+    if painter.clip_rect().contains_rect(line) && !rects.values().any(|r| r.intersects(line)) {
+        painter.galley(origin, text, tokens::SECONDARY);
+    } else {
+        let badge = Rect::from_min_size(canvas.min + Vec2::splat(4.), Vec2::splat(20.));
+        if painter.clip_rect().contains_rect(badge) && !rects.values().any(|r| r.intersects(badge))
+        {
+            painter.text(
+                badge.center(),
+                egui::Align2::CENTER_CENTER,
+                "?",
+                FontId::proportional(tokens::SMALL_TEXT_SIZE),
+                tokens::SECONDARY,
+            );
+            ui.interact(badge, background.id.with("graph-help"), Sense::hover())
+                .on_hover_text(help);
+        }
+    }
     state.last_primary = state.selected.clone();
     actions
 }
@@ -917,6 +973,97 @@ pub fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_canvas_shows_initial_titles_and_respects_subsequent_pan() {
+        let mut nodes = nodes();
+        for node in &mut nodes {
+            node.position[1] = 90.;
+        }
+        let mut state = CanvasState::new("initial-hidden");
+        state.zoom = 0.48;
+        let ctx = egui::Context::default();
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(500., 100.));
+        let render = |state: &mut CanvasState| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(area),
+                    ..Default::default()
+                },
+                |ui| {
+                    assert!(draw(ui, state, &nodes, &[]).is_empty());
+                },
+            )
+            .drop_without_applying_deltas();
+        };
+        render(&mut state);
+        for node in &nodes {
+            let center = state.pan
+                + (Vec2::from(node.position) + Vec2::new(NODE_WIDTH, HEADER) * 0.5) * state.zoom;
+            assert!(area.contains(Pos2::ZERO + center), "{center:?}");
+            assert!(center.y + (HEADER * 0.5 + ROW) * state.zoom <= area.height());
+            assert_eq!(state.zoom, 0.48);
+        }
+        state.pan = Vec2::new(12., 162.);
+        render(&mut state);
+        assert_eq!(state.pan, Vec2::new(12., 162.));
+        assert!(state.selected.is_none());
+    }
+
+    #[test]
+    fn short_host_after_a_tall_first_pass_keeps_ports_visible_until_camera_input() {
+        let ctx = egui::Context::default();
+        let mut ns = nodes();
+        for node in &mut ns {
+            node.position[1] = 90.;
+        }
+        let frame = |state: &mut CanvasState, height| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(520., height))),
+                    ..Default::default()
+                },
+                |ui| {
+                    assert!(draw(ui, state, &ns, &[]).is_empty());
+                },
+            )
+            .drop_without_applying_deltas();
+        };
+        let mut state = CanvasState::new("dock-settling");
+        state.zoom = 0.48;
+        frame(&mut state, 310.);
+        assert_eq!(state.pan, Vec2::new(28., 35.));
+        frame(&mut state, 96.);
+        let first = state.layout.outputs.values().next().unwrap().0;
+        assert!(first.y - 8. >= 0. && first.y + 8. <= 96., "{first:?}");
+        let placed = state.pan;
+        frame(&mut state, 310.);
+        frame(&mut state, 96.);
+        assert_eq!(state.pan, placed);
+        assert_eq!(state.zoom, 0.48);
+        let mut restored = CanvasState::new("restored-at-default");
+        restored.zoom = 0.48;
+        restored.preserve_camera();
+        frame(&mut restored, 310.);
+        frame(&mut restored, 96.);
+        assert_eq!(restored.pan, Vec2::new(28., 35.));
+        assert_eq!(restored.zoom, 0.48);
+        restored.home();
+        restored.zoom = 0.48;
+        frame(&mut restored, 96.);
+        assert_eq!(restored.pan, placed);
+        let mut manual = CanvasState::new("explicit-pan");
+        manual.zoom = 0.48;
+        manual.pan = Vec2::new(12., 174.);
+        frame(&mut manual, 310.);
+        frame(&mut manual, 96.);
+        assert_eq!(manual.pan, Vec2::new(12., 174.));
+        let mut target = CanvasState::new("selected-camera");
+        target.zoom = 0.48;
+        target.select_only(Some(ns[0].id.clone()));
+        frame(&mut target, 96.);
+        assert_eq!(target.pan, Vec2::new(28., 35.));
+    }
 
     #[test]
     fn frame_all_includes_unselected_nodes_without_changing_selection_or_f() {

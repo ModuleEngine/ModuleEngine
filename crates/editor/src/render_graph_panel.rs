@@ -3,6 +3,47 @@ use super::{Editor, editor_ui, ui_kit::tokens};
 use crate::canvas::{self, CanvasEdge};
 use eframe::egui;
 impl Editor {
+    /// Exercise the real inspector at unit zoom, separately from the existing
+    /// overview capture. Only the isolated verification profile may replace its layout.
+    #[cfg(feature = "verification")]
+    pub(super) fn prepare_selected_pass_capture(&mut self) -> Result<(), String> {
+        use super::{DockLayout, EditorType, registered_pass_renderer};
+        if !self.can_author_engine() || crate::ui_capture::capture_geometry()?.is_none() {
+            return Err("Selected pass capture requires an isolated Full editor capture".into());
+        }
+        let renderer = registered_pass_renderer(&self.document, &self.registry)
+            .ok_or("No registered pass renderer")?;
+        let index = self
+            .document
+            .root
+            .nodes
+            .iter()
+            .position(|n| n.id == renderer.id)
+            .ok_or("No root renderer")?;
+        let node = renderer
+            .subgraph
+            .as_ref()
+            .and_then(|g| g.nodes.iter().find(|n| n.module == "gpu.ssao"))
+            .ok_or("Selected pass capture requires an existing SSAO node")?;
+        let selected = node.id.clone();
+        let [x, y] = node.position;
+        self.engine_layout = DockLayout::single(EditorType::ModuleGraph);
+        self.reveal_editor(EditorType::ModuleGraph);
+        if !self
+            .engine_layout
+            .panes()
+            .into_iter()
+            .any(|(id, ty)| Some(id) == self.active_window() && ty == EditorType::ModuleGraph)
+        {
+            return Err("Cannot focus the render graph".into());
+        }
+        self.graph_path = vec![index];
+        self.graph_canvas.home();
+        self.graph_canvas.pan = egui::vec2(108. - x, 38. - y);
+        self.graph_canvas.select_only(Some(selected));
+        Ok(())
+    }
+
     pub(super) fn graph_panel(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             if !self.graph_path.is_empty()

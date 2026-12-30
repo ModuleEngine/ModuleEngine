@@ -70,6 +70,8 @@ pub const SECTION_BODY_PADDING_Y: i8 = 8;
 pub const ASSETS_FOLDERS_WIDTH: f32 = 190.;
 pub const ASSETS_DETAILS_WIDTH: f32 = 220.;
 pub const CAPABILITIES_WIDTH: f32 = 360.;
+pub const COMPACT_HOST_WIDTH: f32 = 800.;
+pub const COMPACT_HOST_HEIGHT: f32 = 400.;
 pub const GRAPH_SPLIT_MIN_WIDTH: f32 = 700.;
 pub const NODE_INSPECTOR_FRACTION: f32 = 0.28;
 pub const NODE_INSPECTOR_MIN_WIDTH: f32 = 240.;
@@ -94,6 +96,8 @@ pub const STATUS_BAR_HEIGHT: f32 = 20.;
 pub const STATUS_BAR_PADDING_X: i8 = 10;
 pub const SEPARATOR_WIDTH: f32 = 1.;
 pub const SEPARATOR_HEIGHT: f32 = 18.;
+pub const BADGE_OK_BG: Color32 = Color32::from_rgb(0x2A, 0x6E, 0x47);
+pub const BADGE_OK_TEXT: Color32 = Color32::from_rgb(0xCD, 0xE5, 0xD1);
 pub const BADGE_WARN_BG: Color32 = Color32::from_rgb(0x69, 0x48, 0x20);
 pub const BADGE_WARN_TEXT: Color32 = Color32::from_rgb(0xFA, 0xDB, 0xB3);
 

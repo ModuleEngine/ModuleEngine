@@ -242,6 +242,7 @@ pub struct DockResponse {
     pub changed: bool,
     pub split_buttons: BTreeMap<(u64, &'static str), Rect>,
     pub choices: BTreeMap<u64, Rect>,
+    pub compact_tabs: BTreeMap<u64, Rect>,
     pub options: BTreeMap<(u64, &'static str), Rect>,
     pub dividers: BTreeMap<u64, Rect>,
     pub divider_input: DividerInput,
@@ -1143,7 +1144,7 @@ impl DockLayout {
         if panes.is_empty() {
             return response;
         }
-        let options = DrawOptions {
+        let mut options = DrawOptions {
             available,
             active_pane,
             closable: host.is_some() || panes.len() > 1,
@@ -1160,12 +1161,14 @@ impl DockLayout {
         ) {
             match area {
                 Area::Pane { id, editor } => {
-                    if let Some(pointer) = ui.input(|i| {
-                        i.pointer
-                            .any_pressed()
-                            .then(|| i.pointer.interact_pos())
-                            .flatten()
-                    }) && rect.contains(pointer)
+                    if ui.is_enabled()
+                        && let Some(pointer) = ui.input(|i| {
+                            i.pointer
+                                .any_pressed()
+                                .then(|| i.pointer.interact_pos())
+                                .flatten()
+                        })
+                        && rect.contains(pointer)
                         && ui.ctx().layer_id_at(pointer) == Some(ui.layer_id())
                     {
                         response.activated_pane = Some(*id);
@@ -1410,10 +1413,67 @@ impl DockLayout {
         } else {
             &mut self.root
         };
-        if rect.width() < 480. || rect.height() < 240. {
-            let id = active_pane
-                .filter(|id| options.docked.iter().any(|(p, _)| p == id))
+        if rect.width() < super::editor_ui::COMPACT_HOST_WIDTH
+            || rect.height() < super::editor_ui::COMPACT_HOST_HEIGHT
+        {
+            let display_key = ui.make_persistent_id(("compact-host-display", host));
+            let remembered = ui.ctx().data(|data| data.get_temp::<u64>(display_key));
+            let local = |id: &u64| options.docked.iter().any(|(pane, _)| pane == id);
+            let mut id = active_pane
+                .filter(local)
+                .or_else(|| remembered.filter(local))
                 .unwrap_or_else(|| tree.first_pane_id());
+            let mut user_activation = None;
+            let tab_rect =
+                Rect::from_min_size(rect.min, Vec2::new(rect.width(), AREA_HEADER_HEIGHT));
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .id_salt(("compact-host-tabs", host))
+                    .max_rect(tab_rect),
+                |ui| {
+                    ui.set_clip_rect(tab_rect.intersect(ui.clip_rect()));
+                    ui.spacing_mut().interact_size.y = super::editor_ui::WORKSPACE_TAB_HEIGHT;
+                    egui::ScrollArea::horizontal()
+                        .id_salt("compact-areas")
+                        .max_height(AREA_HEADER_HEIGHT)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                for (index, (pane, kind)) in options.docked.iter().enumerate() {
+                                    let name = options
+                                        .available
+                                        .iter()
+                                        .find(|entry| entry.editor == *kind)
+                                        .map_or(kind.label(), |entry| entry.label.as_str());
+                                    let repeated = options
+                                        .docked
+                                        .iter()
+                                        .filter(|(_, other)| *other == *kind)
+                                        .count()
+                                        > 1;
+                                    let label = if repeated {
+                                        format!("{name} ({})", index + 1)
+                                    } else {
+                                        name.to_owned()
+                                    };
+                                    let tab = ui.selectable_label(*pane == id, label);
+                                    tab.clone().on_hover_text(
+                                        "Show this area. The saved split arrangement is preserved.",
+                                    );
+                                    super::editor_ui::paint_keyboard_focus(ui, &tab, false);
+
+                                    if tab.gained_focus() {
+                                        tab.scroll_to_me(Some(egui::Align::Center));
+                                    }
+                                    if tab.clicked() {
+                                        id = *pane;
+                                        user_activation = Some(*pane);
+                                    }
+                                    response.compact_tabs.insert(*pane, tab.rect);
+                                }
+                            });
+                        });
+                },
+            );
             let editor = options
                 .docked
                 .iter()
@@ -1421,9 +1481,21 @@ impl DockLayout {
                 .unwrap()
                 .1
                 .clone();
+            ui.ctx().data_mut(|data| data.insert_temp(display_key, id));
+            if let Some(id) = user_activation {
+                response.activated_pane = Some(id);
+            }
+            options.active_pane = Some(id);
+            let body = Rect::from_min_max(
+                Pos2::new(
+                    rect.left(),
+                    (tab_rect.bottom() + ISLAND_GAP).min(rect.bottom()),
+                ),
+                rect.max,
+            );
             draw(
                 &mut Area::Pane { id, editor },
-                rect,
+                body,
                 ui,
                 &options,
                 &mut response,
@@ -1469,6 +1541,168 @@ impl DockLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn islands_compact_tabs_keep_every_area_reachable_and_restore_the_split_tree() {
+        fn draw(
+            ctx: &egui::Context,
+            layout: &mut DockLayout,
+            size: Vec2,
+            active: u64,
+            events: Vec<egui::Event>,
+        ) -> DockResponse {
+            let mut result = None;
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    focused: true,
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    result = Some(layout.draw(ui, &EditorDescriptor::builtins(true), Some(active)));
+                },
+            );
+            output.drop_without_applying_deltas();
+            result.unwrap()
+        }
+        let ctx = egui::Context::default();
+        crate::app::editor_ui::configure(&ctx);
+        let mut layout = DockLayout::single(EditorType::Scene);
+        let mut ids = vec![1];
+        for kind in [
+            EditorType::Hierarchy,
+            EditorType::Inspector,
+            EditorType::Assets,
+            EditorType::ProjectSettings,
+        ] {
+            let id = layout.split(1, Axis::Horizontal).unwrap();
+            layout.choose(id, kind);
+            ids.push(id);
+        }
+        let bytes = serde_json::to_vec(&layout).unwrap();
+        let mut active = 1;
+        for &target in &ids {
+            draw(&ctx, &mut layout, Vec2::new(733., 467.), active, vec![]);
+            let result = draw(&ctx, &mut layout, Vec2::new(733., 467.), active, vec![]);
+            assert_eq!(result.compact_tabs.len(), ids.len());
+            let pos = result.compact_tabs[&target].center();
+            let press = |pressed| {
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ]
+            };
+            draw(
+                &ctx,
+                &mut layout,
+                Vec2::new(733., 467.),
+                active,
+                press(true),
+            );
+            let result = draw(
+                &ctx,
+                &mut layout,
+                Vec2::new(733., 467.),
+                active,
+                press(false),
+            );
+            active = result.activated_pane.unwrap_or(active);
+            assert_eq!(active, target);
+            assert_eq!(result.panes.len(), 1);
+            assert_eq!(result.panes[0].id, target);
+            assert!(result.panes[0].rect.height() > 200.);
+            assert_eq!(serde_json::to_vec(&layout).unwrap(), bytes);
+        }
+        let result = draw(&ctx, &mut layout, Vec2::new(1580., 940.), active, vec![]);
+        assert!(result.compact_tabs.is_empty());
+        assert_eq!(result.panes.len(), ids.len());
+        assert_eq!(serde_json::to_vec(&layout).unwrap(), bytes);
+    }
+
+    #[test]
+    fn islands_compact_hosts_do_not_steal_global_focus_while_idle_or_disabled() {
+        fn draw(
+            ctx: &egui::Context,
+            layout: &mut DockLayout,
+            host: Option<u64>,
+            active: u64,
+            disabled: bool,
+            events: Vec<egui::Event>,
+        ) -> DockResponse {
+            let mut result = None;
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(733., 467.))),
+                    focused: true,
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    if disabled {
+                        ui.disable();
+                    }
+                    result = Some(layout.draw_host(
+                        ui,
+                        &EditorDescriptor::builtins(true),
+                        Some(active),
+                        host,
+                    ));
+                },
+            );
+            output.drop_without_applying_deltas();
+            result.unwrap()
+        }
+        let ctx = egui::Context::default();
+        crate::app::editor_ui::configure(&ctx);
+        let mut layout = DockLayout::single(EditorType::Scene);
+        let host = layout.split(1, Axis::Horizontal).unwrap();
+        layout.detach(host).unwrap();
+        let other = layout.split(host, Axis::Horizontal).unwrap();
+        layout.choose(other, EditorType::Inspector);
+        let before = serde_json::to_vec(&layout).unwrap();
+        for _ in 0..3 {
+            let main = draw(&ctx, &mut layout, None, other, false, vec![]);
+            assert_eq!(main.panes[0].id, 1);
+            assert!(main.activated_pane.is_none() && !main.changed);
+            let floating = draw(&ctx, &mut layout, Some(host), other, false, vec![]);
+            assert_eq!(floating.panes[0].id, other);
+            assert!(floating.activated_pane.is_none() && !floating.changed);
+        }
+        let floating = draw(&ctx, &mut layout, Some(host), 1, false, vec![]);
+        assert_eq!(
+            floating.panes[0].id, other,
+            "Remember local display without changing global focus"
+        );
+        assert!(floating.activated_pane.is_none());
+        let point = floating.panes[0].rect.center();
+        for pressed in [true, false] {
+            let blocked = draw(
+                &ctx,
+                &mut layout,
+                Some(host),
+                1,
+                true,
+                vec![
+                    egui::Event::PointerMoved(point),
+                    egui::Event::PointerButton {
+                        pos: point,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
+            assert_eq!(blocked.panes[0].id, other);
+            assert!(blocked.activated_pane.is_none() && !blocked.changed);
+        }
+        assert_eq!(serde_json::to_vec(&layout).unwrap(), before);
+    }
+
     #[test]
     fn islands_narrow_header_separates_selector_menu_and_restores_chosen_editor() {
         fn draw(
@@ -2040,9 +2274,29 @@ mod tests {
         assert_eq!(layout.root, main);
         assert_eq!(layout.detached.len(), 1);
         assert_eq!(layout.detached[0].panes().len(), 2);
-        let drawn = frame_host(&ctx, &mut layout, 0.4, vec![], Some(1));
+        let split_layout = layout.clone();
+        let compact = frame_host(&ctx, &mut layout, 0.4, vec![], Some(1));
+        assert_eq!(compact.panes.len(), 1);
+        assert_eq!(compact.compact_tabs.len(), 2);
+        assert!(
+            layout.detached[0]
+                .panes()
+                .iter()
+                .all(|(id, _)| compact.compact_tabs.contains_key(id))
+        );
+        assert!(compact.dividers.is_empty());
+        let drawn = frame_host_at_size(
+            &ctx,
+            &mut layout,
+            0.5,
+            vec![],
+            Some(1),
+            Vec2::new(900., 600.),
+        );
+        assert!(drawn.compact_tabs.is_empty());
         assert_eq!(drawn.panes.len(), 2);
         assert_eq!(drawn.dividers.len(), 1);
+        assert_eq!(layout, split_layout);
     }
     #[test]
     fn area_icon_menu_is_right_aligned_and_its_press_cannot_move_the_pane() {
@@ -2085,17 +2339,25 @@ mod tests {
         events: Vec<egui::Event>,
         host: Option<u64>,
     ) -> DockResponse {
+        let size = if host.is_some() {
+            Vec2::new(760., 510.)
+        } else {
+            Vec2::new(900., 600.)
+        };
+        frame_host_at_size(ctx, layout, time, events, host, size)
+    }
+    fn frame_host_at_size(
+        ctx: &egui::Context,
+        layout: &mut DockLayout,
+        time: f64,
+        events: Vec<egui::Event>,
+        host: Option<u64>,
+        size: Vec2,
+    ) -> DockResponse {
         let mut result = None;
         let output = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(
-                    Pos2::ZERO,
-                    if host.is_some() {
-                        Vec2::new(760., 510.)
-                    } else {
-                        Vec2::new(900., 600.)
-                    },
-                )),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
                 time: Some(time),
                 events,
                 ..Default::default()

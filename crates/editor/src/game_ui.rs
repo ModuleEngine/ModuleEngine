@@ -1430,6 +1430,45 @@ impl GameWorkbench {
                 .zip(self.graph_base.as_ref())
                 .is_some_and(|(draft, base)| draft != base)
     }
+    #[cfg(feature = "verification")]
+    pub(crate) fn verification_select_inspector_object(
+        &mut self,
+        document: &GraphDocument,
+    ) -> Result<u64, String> {
+        let game = document
+            .game
+            .as_ref()
+            .ok_or("No authored game for Inspector verification")?;
+        if !game.scenes.contains_key(&self.scene) && !game.scenes.contains_key(&game.entry_scene) {
+            return Err("Entry scene is absent from the authored project".into());
+        }
+        self.normalize_selection(game);
+        let visible = self.hierarchy.verification_visible_ids(game, &self.scene);
+        let resolved = game.resolve_scene(&self.scene)?;
+        let eligible =
+            |id: u64| visible.contains(&id) && resolved.iter().any(|entity| entity.object.id == id);
+        let selected = self
+            .selected
+            .filter(|id| eligible(*id))
+            .or_else(|| {
+                resolved
+                    .iter()
+                    .find(|entity| {
+                        eligible(entity.object.id) && entity.components.contains_key("player")
+                    })
+                    .map(|entity| entity.object.id)
+            })
+            .or_else(|| {
+                resolved
+                    .iter()
+                    .find(|entity| eligible(entity.object.id))
+                    .map(|entity| entity.object.id)
+            })
+            .ok_or("No visible authored object for Inspector verification")?;
+        self.select(Some(selected));
+        Ok(selected)
+    }
+
     #[cfg(test)]
     pub(crate) fn inspector_inputs_for_test(
         &mut self,
@@ -6887,6 +6926,7 @@ pub fn update(ctx: &mut ScriptContext) {
         workbench.select(Some(1));
         let ctx = egui::Context::default();
         crate::app::configure_style(&ctx);
+        ctx.enable_accesskit();
         let mut labels = Vec::new();
         for _ in 0..2 {
             let output = ctx.run_ui(
@@ -6913,6 +6953,29 @@ pub fn update(ctx: &mut ScriptContext) {
                     _ => None,
                 })
                 .collect::<Vec<_>>();
+            let update = output.platform_output.accesskit_update.as_ref().unwrap();
+            for (label, role) in [
+                ("Parent", egui::accesskit::Role::ComboBox),
+                ("Color", egui::accesskit::Role::ColorWell),
+                ("Template", egui::accesskit::Role::ComboBox),
+            ] {
+                let label_id = update
+                    .nodes
+                    .iter()
+                    .find(|(_, node)| {
+                        node.role() == egui::accesskit::Role::Label && node.value() == Some(label)
+                    })
+                    .unwrap()
+                    .0;
+                assert!(
+                    update
+                        .nodes
+                        .iter()
+                        .any(|(_, node)| node.role() == role
+                            && node.labelled_by().contains(&label_id)),
+                    "Missing accessible {label} relation"
+                );
+            }
             output.drop_without_applying_deltas();
         }
         for label in [

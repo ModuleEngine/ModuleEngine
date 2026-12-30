@@ -150,7 +150,7 @@ impl Editor {
                 panes: saved
                     .panes
                     .into_iter()
-                    .map(|(id, s)| (id, PaneMemory::new(s, &self.document)))
+                    .map(|(id, s)| (id, PaneMemory::restored(s, &self.document)))
                     .collect(),
                 navigation: Default::default(),
                 library_graph: None,

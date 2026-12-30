@@ -128,6 +128,11 @@ impl Capture {
         self.game_timings
     }
 
+    #[cfg(not(test))]
+    pub fn is_configured(&self) -> bool {
+        self.destination.is_some()
+    }
+
     pub fn requires_game_timings(&self) -> bool {
         self.game_timings
     }

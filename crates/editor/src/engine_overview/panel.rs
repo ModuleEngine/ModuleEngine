@@ -57,39 +57,142 @@ impl Default for OverviewPane {
     }
 }
 
+// A search result keeps its owner on a second line. When browsing a single
+// group, a compact row leaves the right hand side for the authored state.
+fn grouped_row(
+    ui: &mut egui::Ui,
+    record: &CapabilityRecord,
+    icon: super::super::editor_ui::Icon,
+    selected: bool,
+    alternate: bool,
+) -> egui::Response {
+    use super::super::{editor_ui as kit, ui_kit};
+    use egui::{TextStyle, Vec2, vec2};
+    let title = &record.metadata.label;
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), kit::LIST_ROW_HEIGHT),
+        egui::Sense::click(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::SelectableLabel,
+            ui.is_enabled(),
+            selected,
+            format!(
+                "{} · {} · {}",
+                title,
+                kind_label(record.metadata.kind),
+                participation_label(record)
+            ),
+        )
+    });
+    if alternate && !selected && !response.hovered() {
+        ui.painter()
+            .rect_filled(rect, kit::CONTROL_RADIUS, kit::RAISED);
+    }
+    ui_kit::list_row(ui, &response, selected);
+    let painter = ui.painter().with_clip_rect(rect);
+    let center = rect.center().y;
+    kit::paint_icon(
+        &painter,
+        egui::Rect::from_center_size(
+            egui::pos2(rect.left() + 15., center),
+            Vec2::splat(kit::ICON_SIZE),
+        ),
+        icon,
+        icon.type_color().unwrap_or(kit::SECONDARY),
+    );
+    // This describes authored participation only, never hardware readiness.
+    let (status, bg, fg) = match record.participation.value {
+        Some(true) => ("In use", kit::BADGE_OK_BG, kit::BADGE_OK_TEXT),
+        Some(false) => ("Not selected", kit::SELECTION, kit::TEXT),
+        None => ("Unknown", kit::BADGE_WARN_BG, kit::BADGE_WARN_TEXT),
+    };
+    let badge = painter.layout_no_wrap(status.into(), TextStyle::Small.resolve(ui.style()), fg);
+    let size = vec2(
+        badge.size().x + 2. * f32::from(kit::BADGE_PADDING_X),
+        badge.size().y.max(kit::BADGE_HEIGHT),
+    );
+    let badge_rect =
+        egui::Rect::from_center_size(egui::pos2(rect.right() - size.x * 0.5 - 4., center), size);
+    painter.rect_filled(badge_rect, kit::BADGE_RADIUS, bg);
+    painter.galley(badge_rect.center() - badge.size() * 0.5, badge, fg);
+    let left = rect.left() + 28.;
+    let right = badge_rect.left() - kit::BLOCK_GAP;
+    let label = egui::WidgetText::from(title.as_str()).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        (right - left).max(1.),
+        TextStyle::Body,
+    );
+    let kind = painter.layout_no_wrap(
+        kind_label(record.metadata.kind).into(),
+        TextStyle::Monospace.resolve(ui.style()),
+        kit::SECONDARY,
+    );
+    if left + label.size().x + kit::BLOCK_GAP + kind.size().x <= right {
+        painter.galley(
+            egui::pos2(right - kind.size().x, center - kind.size().y * 0.5),
+            kind,
+            kit::SECONDARY,
+        );
+    }
+    painter.galley(
+        egui::pos2(left, center - label.size().y * 0.5),
+        label,
+        kit::TEXT,
+    );
+    response
+}
+
+pub(super) enum RowStyle {
+    Group { alternate: bool },
+    Search,
+    Stacked,
+}
+
 impl OverviewPane {
     pub(super) fn record_row(
         &mut self,
         ui: &mut egui::Ui,
         record: &CapabilityRecord,
-        searching: bool,
+        style: RowStyle,
     ) {
         let key = CapabilityKey::from(record);
         let selected = self.selected.as_ref() == Some(&key);
         ui.push_id((&record.id, kind_label(record.metadata.kind)), |ui| {
-            let response = super::super::editor_ui::two_line_row(
-                ui,
-                &record.metadata.label,
-                &format!(
-                    "{} · {}",
-                    if searching {
-                        owner_label(record.metadata.owner)
-                    } else {
-                        kind_label(record.metadata.kind)
-                    },
-                    participation_label(record)
-                ),
-                selected,
-                if matches!(
-                    record.metadata.kind,
-                    CapabilityKind::RenderPass | CapabilityKind::ComponentData
-                ) {
-                    super::super::editor_ui::Icon::Component
-                } else {
-                    super::super::editor_ui::Icon::Module
-                },
-            );
-            if response.on_hover_text(&record.metadata.purpose).clicked() {
+            let icon = if matches!(
+                record.metadata.kind,
+                CapabilityKind::RenderPass | CapabilityKind::ComponentData
+            ) {
+                super::super::editor_ui::Icon::Component
+            } else {
+                super::super::editor_ui::Icon::Module
+            };
+            let category = if matches!(style, RowStyle::Search) {
+                owner_label(record.metadata.owner)
+            } else {
+                kind_label(record.metadata.kind)
+            };
+            let response = if let RowStyle::Group { alternate } = style {
+                grouped_row(ui, record, icon, selected, alternate)
+            } else {
+                super::super::editor_ui::two_line_row(
+                    ui,
+                    &record.metadata.label,
+                    &format!("{} · {}", category, participation_label(record)),
+                    selected,
+                    icon,
+                )
+            };
+            if response
+                .on_hover_ui(|ui| {
+                    ui.strong(&record.metadata.label);
+                    ui.label(format!("{} · {}", category, participation_label(record)));
+                    ui.label(&record.metadata.purpose);
+                })
+                .clicked()
+            {
                 self.selected = Some(key);
                 self.owner = record.metadata.owner;
                 self.detail_open = true;

@@ -33,6 +33,8 @@
         "unsaved_dialog::tests::",
         "named_project_uses_normal_publication_and_rejects_replacement",
         "new_project_form_cancel_keeps_authoring_history_and_never_opens_picker",
+        "verification_new_project_form_only_keeps_document_history_and_picker_idle",
+        "verification_unsaved_guard_is_a_local_draft_without_publication_or_picker",
         "new_save_as_recent_repeated_dialogs_use_current_unicode_project_path",
         "deleting_aa_in_inspector_repairs_settings_connections_and_undo_redo_together",
         "assets_ui::tests::",

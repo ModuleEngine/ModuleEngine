@@ -14,22 +14,41 @@ fn targets_pass(command: &RenderCommand, id: &str) -> bool {
         | RenderCommand::SetParameter { pass, .. } if pass == id)
 }
 
-/// These are authored settings, never a claim about an accepted live renderer.
+#[derive(Default)]
+struct RendererReadout {
+    details: Vec<String>,
+    passes: Vec<(String, &'static str)>,
+    problem: Option<String>,
+}
+
 fn renderer_lines(document: &GraphDocument, registry: &ModuleRegistry, time: f64) -> Vec<String> {
+    renderer_readout(document, registry, time).details
+}
+
+/// The same evaluation feeds the short readout and the full explanation.
+/// These are authored settings, never a claim about an accepted live renderer.
+fn renderer_readout(
+    document: &GraphDocument,
+    registry: &ModuleRegistry,
+    time: f64,
+) -> RendererReadout {
+    let mut result = RendererReadout::default();
+    let lines = &mut result.details;
     let Some(renderer) = registered_renderer(document, registry) else {
-        return vec!["No unique renderer is connected to the root viewport.".into()];
+        lines.push("No unique renderer is connected to the root viewport.".into());
+        return result;
     };
-    let mut lines = vec![format!(
+    lines.push(format!(
         "Connected renderer: {} ({})",
         renderer.label, renderer.id
-    )];
+    ));
     let Some(graph) = renderer
         .subgraph
         .as_deref()
         .filter(|_| has_render_pass_graph(registry, &renderer.module))
     else {
         lines.push("This renderer has no editable pass graph to inspect.".into());
-        return lines;
+        return result;
     };
     // GameHost resolves Project commands regardless of the legacy Runtime's
     // initialized guard. Full authoring can preserve an uninitialized policy.
@@ -51,7 +70,9 @@ fn renderer_lines(document: &GraphDocument, registry: &ModuleRegistry, time: f64
             .iter()
             .filter(|node| stock_pass_role(registry, &node.module) == Some(role))
             .collect::<Vec<_>>();
+        let multiple = passes.len() > 1;
         if passes.is_empty() {
+            result.passes.push((name.into(), "Absent"));
             lines.push(format!(
                 "{name}: built-in pass absent from this renderer graph."
             ));
@@ -67,6 +88,11 @@ fn renderer_lines(document: &GraphDocument, registry: &ModuleRegistry, time: f64
                 pass.id,
                 if base { "enabled" } else { "disabled" }
             ));
+            let label = if multiple {
+                format!("{name} · {}", pass.id)
+            } else {
+                name.to_owned()
+            };
             if let Ok(commands) = &commands {
                 let effective = commands
                     .iter()
@@ -78,10 +104,15 @@ fn renderer_lines(document: &GraphDocument, registry: &ModuleRegistry, time: f64
                         }
                         _ => enabled,
                     });
+                result
+                    .passes
+                    .push((label, if effective { "Enabled" } else { "Disabled" }));
                 lines.push(format!(
                     "Authored enable after Project conditions at reference time {time:.2} s: {}.",
                     if effective { "enabled" } else { "disabled" }
                 ));
+            } else {
+                result.passes.push((label, "Unresolved"));
             }
             for (id, group) in &document.engine.exposure.variants {
                 if !group.options.values().any(|option| {
@@ -117,11 +148,11 @@ fn renderer_lines(document: &GraphDocument, registry: &ModuleRegistry, time: f64
         }
     }
     if let Err(error) = commands {
-        lines.push(format!(
-            "Authored Project settings cannot be resolved: {error}"
-        ));
+        let problem = format!("Authored Project settings cannot be resolved: {error}");
+        lines.push(problem.clone());
+        result.problem = Some(problem);
     }
-    lines
+    result
 }
 
 impl Editor {
@@ -258,11 +289,38 @@ impl Editor {
         } else {
             self.time
         };
-        for line in renderer_lines(&self.document, &self.registry, reference_time) {
-            ui.add(egui::Label::new(line).wrap());
+        let readout = renderer_readout(&self.document, &self.registry, reference_time);
+        if readout.passes.is_empty() {
+            for line in readout.details {
+                ui.add(egui::Label::new(line).wrap());
+            }
+            return;
         }
-        ui.small("Authored settings only. Graph presence does not establish live readiness.");
-        ui.small("Game conditions use live Game time and permitted runtime overrides.");
+        ui.small(format!(
+            "Project at {reference_time:.2} s · live settings may differ"
+        ));
+        for (name, state) in readout.passes {
+            ui.horizontal_wrapped(|ui| {
+                super::ui_kit::badge(ui, state);
+                ui.add(egui::Label::new(name).wrap());
+            });
+        }
+        if let Some(error) = readout.problem {
+            ui.colored_label(super::editor_ui::ERROR, error);
+        }
+        super::ui_kit::collapsible_section(ui, "How settings are resolved", false, |ui| {
+            for line in readout.details {
+                ui.add(egui::Label::new(line).wrap());
+            }
+            ui.small("Authored settings only. Graph presence does not establish live readiness.");
+            ui.small("Game conditions use live Game time and permitted runtime overrides.");
+            ui.label(if self.document.game.is_some() {
+                "Open Game or Scene to see the result. Graphics changes refresh automatically, including in paused Play. Execution graph changes require Stop."
+            } else {
+                "Open the preview to see the result. Renderer changes prepare in the background."
+            });
+            ui.small("Saving and successful graphics preparation are separate states.");
+        });
     }
 
     pub(super) fn render_settings_feedback(&self, ui: &mut egui::Ui) {
@@ -292,19 +350,10 @@ impl Editor {
             );
         } else if pending {
             ui.label("Preparation is in progress; the new authored choice is not yet confirmed in the image.");
-        } else {
-            ui.label("No preparation is currently running. Inspect the rendered result to confirm the authored choice.");
         }
-        ui.label(if self.document.game.is_some() {
-            "Open Game or Scene to see the result. Graphics changes refresh automatically, including in paused Play. Execution graph changes require Stop."
-        } else {
-            "Open the preview to see the result. Renderer changes prepare in the background."
-        });
-        ui.label(if self.has_unsaved_work() {
-            "Unsaved author edits. Save Project (Ctrl+S) before exporting this choice."
-        } else {
-            "The project is saved. Saving and successful graphics preparation are separate states."
-        });
+        if self.has_unsaved_work() {
+            ui.label("Unsaved author edits. Save Project (Ctrl+S) before exporting this choice.");
+        }
     }
 }
 
@@ -361,6 +410,15 @@ mod tests {
         let before = document.clone();
         let early = renderer_lines(&document, &host::registry().unwrap(), 0.).join("\n");
         let later = renderer_lines(&document, &host::registry().unwrap(), 3.).join("\n");
+        for (time, state) in [(0., "Disabled"), (3., "Enabled")] {
+            let overview = renderer_readout(&document, &host::registry().unwrap(), time);
+            assert!(
+                overview
+                    .passes
+                    .iter()
+                    .any(|(name, shown)| name.contains("FXAA") && *shown == state)
+            );
+        }
         assert!(early.contains("base setting enabled"));
         assert!(early.contains("reference time 0.00 s: disabled"));
         assert!(later.contains("reference time 3.00 s: enabled"));
@@ -437,6 +495,9 @@ mod tests {
         assert!(absent.contains("Anti-aliasing (FXAA): built-in pass absent"));
         assert!(absent.contains("Ambient occlusion (SSAO): built-in pass absent"));
         assert!(!absent.contains("pass present"));
+        let overview = renderer_readout(&document, &host::registry().unwrap(), 0.);
+        assert_eq!(overview.passes.len(), 2);
+        assert!(overview.passes.iter().all(|(_, state)| *state == "Absent"));
     }
 
     #[test]
@@ -458,6 +519,22 @@ mod tests {
             |ui| editor.render_settings_summary(ui, true),
         );
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().contains("base setting"))));
+        output.drop_without_applying_deltas();
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(480., 1000.),
+                )),
+                ..Default::default()
+            },
+            |ui| editor.render_settings_islands_summary(ui),
+        );
+        let drawn = |label: &str| {
+            output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(text) if text.galley.text().contains(label)))
+        };
+        assert!(drawn("How settings are resolved") && drawn("FXAA"));
+        assert!(!drawn("base setting") && !drawn("selected fallback"));
         output.drop_without_applying_deltas();
         assert_eq!(editor.document, before);
         assert_eq!(editor.history.entries().len(), history);

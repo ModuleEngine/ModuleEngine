@@ -311,6 +311,20 @@ impl Editor {
             return Ok(());
         }
         match view {
+            "new-project-dialog" => self.show_new_project_verification_form()?,
+            "unsaved-dialog" => {
+                let ctx = egui::Context::default();
+                self.show_unsaved_verification_guard(&ctx)?;
+            }
+            "inspector-selected" => {
+                if self.has_unsaved_work() || self.workflow.blocks_document_edits() {
+                    return Err("Inspector verification requires an idle unchanged input".into());
+                }
+                self.game_workbench
+                    .verification_select_inspector_object(&self.document)?;
+                self.workspace = WorkspaceKind::Project;
+                self.reveal_editor(EditorType::Inspector);
+            }
             "detached-scene" => {
                 self.workspace = WorkspaceKind::Project;
                 self.reveal_editor(EditorType::Scene);
@@ -329,6 +343,7 @@ impl Editor {
             }
             "overview" => self.reveal_editor(EditorType::EngineOverview),
             "render" => self.reveal_editor(EditorType::ModuleGraph),
+            "render-selected" => self.prepare_selected_pass_capture()?,
             "shader" => self.reveal_editor(EditorType::Hlsl),
             "history" => self.reveal_editor(EditorType::History),
             "engine" => {

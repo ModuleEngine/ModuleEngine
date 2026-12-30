@@ -824,11 +824,16 @@ impl super::Editor {
             }
             ui.separator();
         }
-        if self.playing || self.game_workbench.is_play_session() {
-            ui.weak("Stop Play to change assets.");
-        } else if self.json_dirty {
-            ui.weak("Apply or discard Project File changes before working with assets.");
-        }
+        super::ui_kit::reserved_notice(
+            ui,
+            if self.playing || self.game_workbench.is_play_session() {
+                Some("Stop Play to change assets.")
+            } else if self.json_dirty {
+                Some("Apply or discard Project File changes before working with assets.")
+            } else {
+                None
+            },
+        );
         let key = (self.workspace_key(), pane_id);
         let browser = self.assets.browsers.entry(key.clone()).or_default();
         browser.project_root = Some(canonical.clone());

@@ -399,7 +399,17 @@ impl Editor {
         } else {
             "Prepare addition"
         };
-        let response = overview_button(ui, label, primary, allowed.is_ok());
+        let response = if included {
+            let warning = super::editor_ui::WARNING;
+            let button = egui::Button::new(egui::RichText::new(label).color(warning))
+                .stroke(egui::Stroke::new(1., warning))
+                .wrap();
+            let response = ui.add_enabled(allowed.is_ok(), button);
+            super::editor_ui::paint_keyboard_focus(ui, &response, false);
+            response
+        } else {
+            overview_button(ui, label, primary, allowed.is_ok())
+        };
         #[cfg(feature = "verification")]
         if module == "game.audio" {
             self.composition_capture

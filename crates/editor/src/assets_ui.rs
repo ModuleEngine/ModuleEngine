@@ -132,6 +132,16 @@ pub enum BrowserAction {
     },
 }
 
+const FOLDER_TILE_SIZE: f32 = 96.;
+const MIN_FILE_TILE_HEIGHT: f32 = 90.;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FileListLayout {
+    Column,
+    Stacked,
+    Short,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum DeleteMode {
     #[default]
@@ -272,42 +282,60 @@ impl BrowserState {
             self.selected = None;
         }
         ui.add_enabled_ui(!busy, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if ui.selectable_label(!self.show_trash, "Assets").clicked() {
-                    self.show_trash = false;
-                }
-                if ui
-                    .selectable_label(self.show_trash, format!("Trash ({})", trash.len()))
-                    .clicked()
-                {
-                    self.show_trash = true;
-                }
-                ui.separator();
-                let source_folder=self.folder=="scenes" || self.folder.starts_with("scenes/");
-                let import = ui.add_enabled(!source_folder,egui::Button::new("Import…")).on_disabled_hover_text("Import models/textures into assets/. Create scene files through File → Scene.");
-                self.hit_targets.insert("import".into(), import.rect);
-                if import.clicked() {
-                    actions.push(BrowserAction::Import {
-                        folder: writable_folder(&self.folder),
+            if ui.available_height() < 238. {
+                ui.horizontal_wrapped(|ui| {
+                    let label = if self.show_trash { "Trash" } else { "Assets" };
+                    ui.menu_button(label, |ui| {
+                        self.toolbar_controls(ui, trash.len(), &mut actions, true)
                     });
+                    if !self.show_trash {
+                        egui::ComboBox::from_id_salt("short-folder")
+                            .selected_text(folder_label(&self.folder))
+                            .width(130.)
+                            .show_ui(ui, |ui| {
+                                for folder in &folders {
+                                    ui.selectable_value(
+                                        &mut self.folder,
+                                        folder.clone(),
+                                        folder_label(folder),
+                                    );
+                                }
+                            });
+                        let searching = !self.search.is_empty() || self.kind_filter.is_some();
+                        ui.menu_button(if searching { "Filtered" } else { "Search" }, |ui| {
+                            ui.set_width(330.);
+                            self.search_ui(ui);
+                            self.breadcrumb_ui(ui, self.selected_material(assets));
+                        });
+                        let toggle = if self.show_details {
+                            "Back to files"
+                        } else {
+                            "Details"
+                        };
+                        ui.toggle_value(&mut self.show_details, toggle);
+                    }
+                });
+                if self.show_trash {
+                    self.trash_ui(ui, trash, &mut actions);
+                } else if self.show_details {
+                    egui::ScrollArea::vertical()
+                        .id_salt("short-asset-details")
+                        .show(ui, |ui| {
+                            self.details_ui(ui, assets, &mut actions, &mut material_details)
+                        });
+                } else {
+                    self.file_list(
+                        ui,
+                        assets,
+                        &folders,
+                        ui.available_height(),
+                        FileListLayout::Short,
+                        &mut actions,
+                    );
                 }
-                if ui.button("Refresh").clicked() {
-                    self.preview_requests.clear();
-                    actions.push(BrowserAction::Refresh);
-                }
-                if ui
-                    .add_enabled(!self.show_trash && !source_folder, egui::Button::new("New folder…"))
-                    .on_disabled_hover_text("Move a scene to create a source-scene folder.")
-                    .clicked()
-                {
-                    self.dialog = Some(BrowserDialog::NewFolder {
-                        name: String::new(),
-                    });
-                }
-                if ui.add_enabled(!self.show_trash && !source_folder, egui::Button::new("New material…")).clicked() {
-                    self.dialog = Some(BrowserDialog::NewMaterial { name: String::new() });
-                }
-            });
+                return;
+            }
+            ui.horizontal_wrapped(|ui| self.toolbar_controls(ui, trash.len(), &mut actions, false));
             ui.separator();
             if self.show_trash {
                 self.trash_ui(ui, trash, &mut actions);
@@ -326,7 +354,11 @@ impl BrowserState {
                         });
                 } else if medium {
                     ui.horizontal_top(|ui| {
-                        let folder_width = if wide { crate::app::editor_ui::ASSETS_FOLDERS_WIDTH } else { 160.0 };
+                        let folder_width = if wide {
+                            crate::app::editor_ui::ASSETS_FOLDERS_WIDTH
+                        } else {
+                            160.0
+                        };
                         ui.allocate_ui_with_layout(
                             Vec2::new(folder_width, height),
                             egui::Layout::top_down(egui::Align::Min),
@@ -335,12 +367,19 @@ impl BrowserState {
                                 crate::app::ui_kit::section_strip(ui, "Folders");
                                 egui::ScrollArea::vertical()
                                     .id_salt("asset-folders")
-                                    .max_height((height - crate::app::editor_ui::SECTION_STRIP_HEIGHT).max(20.))
+                                    .max_height(
+                                        (height - crate::app::editor_ui::SECTION_STRIP_HEIGHT)
+                                            .max(20.),
+                                    )
                                     .show(ui, |ui| self.folder_tree(ui, &folders, &mut actions));
                             },
                         );
                         crate::app::ui_kit::column_separator(ui, height);
-                        let inspector_width = if wide { crate::app::editor_ui::ASSETS_DETAILS_WIDTH } else { 0.0 };
+                        let inspector_width = if wide {
+                            crate::app::editor_ui::ASSETS_DETAILS_WIDTH
+                        } else {
+                            0.0
+                        };
                         let width = (ui.available_width() - inspector_width - 12.0).max(80.0);
                         ui.allocate_ui_with_layout(
                             Vec2::new(width, height),
@@ -351,8 +390,12 @@ impl BrowserState {
                                     ui,
                                     assets,
                                     &folders,
-                                    if wide || !self.show_details { height } else { height * 0.58 },
-                                    true,
+                                    if wide || !self.show_details {
+                                        height
+                                    } else {
+                                        height * 0.58
+                                    },
+                                    FileListLayout::Column,
                                     &mut actions,
                                 );
                                 if !wide && self.show_details && !self.selected_material(assets) {
@@ -387,7 +430,12 @@ impl BrowserState {
                                         .id_salt("asset-details")
                                         .max_height(ui.available_height().max(20.))
                                         .show(ui, |ui| {
-                                            self.details_ui(ui, assets, &mut actions, &mut material_details)
+                                            self.details_ui(
+                                                ui,
+                                                assets,
+                                                &mut actions,
+                                                &mut material_details,
+                                            )
                                         });
                                 },
                             );
@@ -415,7 +463,7 @@ impl BrowserState {
                         } else {
                             height
                         },
-                        false,
+                        FileListLayout::Stacked,
                         &mut actions,
                     );
                     if self.show_details && !self.selected_material(assets) {
@@ -423,7 +471,9 @@ impl BrowserState {
                         egui::ScrollArea::vertical()
                             .id_salt("asset-details-compact")
                             .max_height((height * 0.4).max(60.0))
-                            .show(ui, |ui| self.details_ui(ui, assets, &mut actions, &mut material_details));
+                            .show(ui, |ui| {
+                                self.details_ui(ui, assets, &mut actions, &mut material_details)
+                            });
                     }
                 }
             }
@@ -431,6 +481,84 @@ impl BrowserState {
         self.dialog_ui(ui.ctx(), ui.id(), assets, &folders, busy, &mut actions);
         actions
     }
+    fn toolbar_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        trash_count: usize,
+        actions: &mut Vec<BrowserAction>,
+        menu: bool,
+    ) {
+        if ui.selectable_label(!self.show_trash, "Assets").clicked() {
+            if menu {
+                ui.close();
+            }
+            self.show_trash = false;
+        }
+        if ui
+            .selectable_label(self.show_trash, format!("Trash ({})", trash_count))
+            .clicked()
+        {
+            if menu {
+                ui.close();
+            }
+            self.show_trash = true;
+        }
+        if !menu {
+            ui.separator();
+        }
+        let source_folder = self.folder == "scenes" || self.folder.starts_with("scenes/");
+        let import = ui
+            .add_enabled(!source_folder, egui::Button::new("Import…"))
+            .on_disabled_hover_text(
+                "Import models/textures into assets/. Create scene files through File → Scene.",
+            );
+        self.hit_targets.insert("import".into(), import.rect);
+        if import.clicked() {
+            if menu {
+                ui.close();
+            }
+            actions.push(BrowserAction::Import {
+                folder: writable_folder(&self.folder),
+            });
+        }
+        if ui.button("Refresh").clicked() {
+            self.preview_requests.clear();
+            if menu {
+                ui.close();
+            }
+            actions.push(BrowserAction::Refresh);
+        }
+        if ui
+            .add_enabled(
+                !self.show_trash && !source_folder,
+                egui::Button::new("New folder…"),
+            )
+            .on_disabled_hover_text("Move a scene to create a source-scene folder.")
+            .clicked()
+        {
+            if menu {
+                ui.close();
+            }
+            self.dialog = Some(BrowserDialog::NewFolder {
+                name: String::new(),
+            });
+        }
+        if ui
+            .add_enabled(
+                !self.show_trash && !source_folder,
+                egui::Button::new("New material…"),
+            )
+            .clicked()
+        {
+            if menu {
+                ui.close();
+            }
+            self.dialog = Some(BrowserDialog::NewMaterial {
+                name: String::new(),
+            });
+        }
+    }
+
     fn search_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             let width = (ui.available_width() - 280.0).max(80.0);
@@ -574,7 +702,7 @@ impl BrowserState {
         assets: &[AssetTile],
         folders: &BTreeSet<String>,
         height: f32,
-        show_heading: bool,
+        layout: FileListLayout,
         actions: &mut Vec<BrowserAction>,
     ) {
         let visible: Vec<_> = assets.iter().filter(|asset| self.matches(asset)).collect();
@@ -585,7 +713,7 @@ impl BrowserState {
             .collect();
         let start = ui.cursor().top();
         let count = format!("Files: {}", visible.len());
-        if show_heading {
+        if layout == FileListLayout::Column {
             let strip = crate::app::ui_kit::section_strip(ui, "Contents");
             if strip.rect.width() >= 180. {
                 ui.painter().with_clip_rect(strip.rect).text(
@@ -598,7 +726,7 @@ impl BrowserState {
             } else {
                 strip.on_hover_text(count);
             }
-        } else {
+        } else if layout == FileListLayout::Stacked {
             ui.label(count);
         }
         let list_height = (height - (ui.cursor().top() - start))
@@ -612,21 +740,40 @@ impl BrowserState {
                 let top = ui.cursor().top();
                 if self.search.trim().is_empty() {
                     if self.grid {
+                        // Count complete rows below the strip. Keep one row of file
+                        // previews and both captions visible when files are present.
+                        let gap = ui.spacing().item_spacing;
+                        let columns = ((ui.available_width() + gap.x) / (FOLDER_TILE_SIZE + gap.x))
+                            .floor()
+                            .max(1.) as usize;
+                        let rows = children.len().div_ceil(columns);
+                        let folders_height =
+                            rows as f32 * FOLDER_TILE_SIZE + rows.saturating_sub(1) as f32 * gap.y;
+                        let files_height = if visible.is_empty() {
+                            0.
+                        } else {
+                            gap.y + MIN_FILE_TILE_HEIGHT
+                        };
+                        let compact = layout == FileListLayout::Short
+                            || list_height < folders_height + files_height + 2.
+                            || ui.available_width() < FOLDER_TILE_SIZE;
                         ui.horizontal_wrapped(|ui| {
                             for folder in &children {
-                                self.child_folder(ui, folder, height < 240., actions);
+                                self.child_folder(ui, folder, compact, actions);
                             }
                         });
                     } else {
                         for folder in &children {
-                            self.child_folder(ui, folder, height < 240., actions);
+                            self.child_folder(ui, folder, true, actions);
                         }
                     }
                 }
-                if self.grid {
+                // The short host needs room for operations and at least one
+                // complete file row. Keep the user's normal grid preference.
+                if self.grid && layout != FileListLayout::Short {
                     // Short grids keep both captions and shrink only the thumbnail.
-                    let tile_height =
-                        (list_height - (ui.cursor().top() - top) - 2.).clamp(90., 123.);
+                    let tile_height = (list_height - (ui.cursor().top() - top) - 2.)
+                        .clamp(MIN_FILE_TILE_HEIGHT, 123.);
                     ui.horizontal_wrapped(|ui| {
                         for asset in &visible {
                             self.tile(ui, asset, tile_height, actions);
@@ -656,7 +803,8 @@ impl BrowserState {
         use crate::app::editor_ui::{self, Icon};
         let name = folder.rsplit('/').next().unwrap_or(folder);
         let response = if self.grid && !compact {
-            let (rect, response) = ui.allocate_exact_size(Vec2::splat(96.), Sense::click());
+            let (rect, response) =
+                ui.allocate_exact_size(Vec2::splat(FOLDER_TILE_SIZE), Sense::click());
             if response.hovered() {
                 ui.painter().rect_filled(rect, 4, editor_ui::RAISED);
             }
@@ -672,7 +820,7 @@ impl BrowserState {
                 egui::TextStyle::Body.resolve(ui.style()),
                 editor_ui::TEXT,
             );
-            job.wrap.max_width = 88.;
+            job.wrap.max_width = FOLDER_TILE_SIZE - 8.;
             job.wrap.max_rows = 2;
             job.wrap.break_anywhere = true;
             let galley = ui.painter().layout_job(job);
@@ -690,7 +838,15 @@ impl BrowserState {
             });
             response
         } else if self.grid {
-            let width = (name.chars().count() as f32 * 8. + 40.).clamp(72., 180.);
+            let label = ui.painter().layout_no_wrap(
+                name.into(),
+                egui::TextStyle::Body.resolve(ui.style()),
+                editor_ui::TEXT,
+            );
+            // type_label reserves 36 pt before text and 8 pt on the right.
+            let width = (label.size().x.ceil() + 46.)
+                .clamp(72., 180.)
+                .min(ui.max_rect().width());
             ui.allocate_ui_with_layout(
                 Vec2::new(width, 28.),
                 egui::Layout::top_down(egui::Align::Min),
@@ -703,7 +859,9 @@ impl BrowserState {
         } else {
             editor_ui::type_label(ui, Icon::Folder, name, false)
         }
-        .on_hover_text("Open folder; drag a file here to move it");
+        .on_hover_text(format!(
+            "{folder}\nOpen folder; drag a file here to move it"
+        ));
         self.hit_targets
             .insert(format!("folder-content:{folder}"), response.rect);
         if response.clicked() {
@@ -1550,6 +1708,41 @@ mod tests {
     }
 
     #[test]
+    fn real_folder_names_fit_in_the_column_and_short_grid() {
+        for (height, layout) in [(150., FileListLayout::Column), (78., FileListLayout::Short)] {
+            let ctx = egui::Context::default();
+            crate::app::editor_ui::configure(&ctx);
+            let folders = BTreeSet::from([
+                "assets/audio".into(),
+                "assets/engine-contracts".into(),
+                "assets/models".into(),
+            ]);
+            let mut state = BrowserState::default();
+            let mut actions = Vec::new();
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(650., height))),
+                    ..Default::default()
+                },
+                |ui| state.file_list(ui, &[], &folders, height, layout, &mut actions),
+            );
+            for name in ["audio", "engine-contracts", "models"] {
+                let tile = state.hit_targets[&format!("folder-content:assets/{name}")];
+                assert!(
+                    output.shapes.iter().any(|shape| matches!(&shape.shape,
+                        egui::Shape::Text(text) if text.galley.text()==name && !text.galley.elided
+                            && shape.clip_rect.contains_rect(text.visual_bounding_rect())
+                            && tile.contains_rect(text.visual_bounding_rect())
+                    )),
+                    "Clipped {name} in {tile:?}"
+                );
+            }
+            assert!(actions.is_empty());
+            output.drop_without_applying_deltas();
+        }
+    }
+
+    #[test]
     fn islands_asset_columns_have_flat_headers_and_keep_navigation_and_commands() {
         let ctx = egui::Context::default();
         crate::app::editor_ui::configure(&ctx);
@@ -1751,6 +1944,42 @@ mod tests {
                 | BrowserAction::Delete { .. }
         )));
     }
+    #[test]
+    fn short_assets_keep_the_first_file_selectable_without_changing_grid_preference() {
+        let ctx = egui::Context::default();
+        crate::app::editor_ui::configure(&ctx);
+        let assets = [tile("a", "assets/Crate.glb", AssetKind::Model)];
+        let folders = [
+            "assets/models".into(),
+            "assets/textures".into(),
+            "assets/audio".into(),
+        ];
+        let mut browser = BrowserState::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(510., 119.));
+        let draw = |browser: &mut BrowserState, events, busy| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = browser.ui(ui, &assets, &folders, &[], busy, |_, _| None);
+                },
+            )
+            .drop_without_applying_deltas();
+        };
+        draw(&mut browser, vec![], false);
+        let file = browser.hit_targets["asset:a"];
+        assert!(screen.contains_rect(file), "{file:?}");
+        draw(&mut browser, click(file.center()), true);
+        assert!(browser.selected.is_none());
+        draw(&mut browser, vec![], false);
+        draw(&mut browser, click(file.center()), false);
+        assert_eq!(browser.selected.as_deref(), Some("a"));
+        assert!(browser.grid);
+    }
+
     #[test]
     fn compact_browser_keeps_a_visible_asset_and_selected_details() {
         let ctx = egui::Context::default();
