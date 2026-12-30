@@ -125,21 +125,43 @@ impl Editor {
             }
             return;
         }
-        let side = (rect.width() * tokens::NODE_INSPECTOR_FRACTION).clamp(
-            tokens::NODE_INSPECTOR_MIN_WIDTH,
-            tokens::NODE_INSPECTOR_MAX_WIDTH,
-        );
-        let graph = egui::Rect::from_min_max(
-            rect.min,
-            egui::pos2(
-                rect.right() - side - super::editor_ui::ISLAND_GAP,
-                rect.bottom(),
-            ),
-        );
-        let inspector = egui::Rect::from_min_max(
-            egui::pos2(graph.right() + super::editor_ui::ISLAND_GAP, rect.top()),
-            rect.max,
-        );
+        let mut graph = rect;
+        let render = self.is_gpu_graph_scope(&self.graph_path);
+        let selected = self.graph_canvas.selected.as_ref().and_then(|id| {
+            self.graph()
+                .nodes
+                .iter()
+                .find(|n| &n.id == id)
+                .map(|n| n.position)
+        });
+        let was_full = self
+            .graph_canvas
+            .layout
+            .rect
+            .is_some_and(|old| (old.width() - rect.width()).abs() < 1.);
+        // Keep the canvas stable during a drag that began with no selection.
+        let show_inspector = !render
+            || self.json_dirty
+            || (selected.is_some() && !(was_full && self.graph_canvas.node_drag_active));
+        if show_inspector {
+            let side = (rect.width() * tokens::NODE_INSPECTOR_FRACTION).clamp(
+                tokens::NODE_INSPECTOR_MIN_WIDTH,
+                tokens::NODE_INSPECTOR_MAX_WIDTH,
+            );
+            graph.max.x -= side + editor_ui::ISLAND_GAP;
+            if render
+                && was_full
+                && let Some([x, _]) = selected
+            {
+                // Only move a newly covered node. Normal zoom and pan remain manual.
+                let state = &mut self.graph_canvas;
+                let left = state.pan.x + x * state.zoom;
+                let right = left + canvas::NODE_WIDTH * state.zoom;
+                if left < rect.width() && right > graph.width() - 10. {
+                    state.pan.x -= (right - graph.width() + 10.).min((left - 10.).max(0.));
+                }
+            }
+        }
         ui.scope_builder(
             egui::UiBuilder::new()
                 .id_salt("module-canvas")
@@ -148,6 +170,13 @@ impl Editor {
                 ui.set_clip_rect(graph.intersect(ui.clip_rect()));
                 self.graph_panel(ui);
             },
+        );
+        if !show_inspector {
+            return;
+        }
+        let inspector = egui::Rect::from_min_max(
+            egui::pos2(graph.right() + editor_ui::ISLAND_GAP, rect.top()),
+            rect.max,
         );
         ui.scope_builder(
             egui::UiBuilder::new()

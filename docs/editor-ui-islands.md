@@ -375,9 +375,13 @@ node/Ports strips and retains the same parameter candidate/validation/Undo path.
 
 Canvas colours, 4 pt node corners, 24 pt headers and the batched 20 pt dotted
 grid use shared tokens. Labels use the configured body at graph zoom 1, with
-measured single-line bounds instead of overflowing node/port columns. Existing
-saved/default zoom and node positions are preserved: deliberate zoom still
-scales text, so this does not claim that a saved 50% view renders 14 pt text.
+measured single-line bounds for titles and ports. Opening a render graph from
+Overview or by entering the renderer starts at 100%. Restoring a layout keeps
+the saved zoom and pan. Zooming out and Frame all scale the labels too.
+In a wide render graph the canvas fills the body until a node is selected.
+Opening the inspector can pan the view just enough to reveal a node on the
+right. A drag in progress finishes before the inspector opens. Neither action
+moves a node in the document.
 Type-coloured pins and every pan/zoom/connect/delete gesture remain unchanged.
 The headless canvas suite and existing node-draft/Inspector deletion regressions
 are selected; actual rendering, visual acceptance and their execution are pending.
@@ -472,7 +476,7 @@ Four explicit `verification`-only views support acceptance of the real editor:
 | `new-project-dialog` | Opens the real form on an idle input; does not dispatch Create, a picker or publication. |
 | `unsaved-dialog` | Requires an idle unchanged input, creates only a local JSON-text draft and enters the existing Quit guard. Native use requires a configured capture destination. Capture success or timeout grants the existing diagnostic `allow_close`; no Save or guard choice is dispatched. CPU/offscreen tests own their own lifetime. |
 | `inspector-selected` | Opens the allowed Inspector and selects an existing resolved authored object visible under the current Hierarchy search/collapse state. A missing scene/object refuses the view. Ordinary `scene` selection is unchanged. |
-| `render-selected` | In an isolated Full capture, opens a single graph area at 100% graph zoom and selects the existing SSAO pass. Refuses a missing pass. The earlier `render` view still shows the unselected graph at 48%. |
+| `render-selected` | In an isolated Full capture, opens a single graph area at 100% graph zoom and selects the existing SSAO pass. Refuses a missing pass. The `render` view opens the unselected graph at the same scale. |
 
 Contracts cover real compact tab clicks and restoration, all four compact menu
 groups, selected capability access, a stable availability-row origin, form and

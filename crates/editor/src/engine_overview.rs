@@ -1666,7 +1666,17 @@ impl Editor {
                 memory.rebind_scope(&self.document);
                 memory.graph_canvas.select_only(node.clone());
                 memory.graph_canvas.pending = None;
-                memory.graph_canvas.zoom = 0.65;
+                let zoom = if memory.graph_path.first().is_some_and(|index| {
+                    super::has_render_pass_graph(
+                        &self.registry,
+                        &self.document.root.nodes[*index].module,
+                    )
+                }) {
+                    1.
+                } else {
+                    0.65
+                };
+                memory.graph_canvas.zoom = zoom;
                 memory.graph_canvas.pan = node
                     .as_ref()
                     .and_then(|id| {
@@ -1676,7 +1686,7 @@ impl Editor {
                             .find(|n| n.id == *id)
                     })
                     .map(|node| {
-                        egui::vec2(32. - node.position[0] * 0.65, 48. - node.position[1] * 0.65)
+                        egui::vec2(32. - node.position[0] * zoom, 48. - node.position[1] * zoom)
                     })
                     .unwrap_or(egui::vec2(28., 35.));
                 memory.snapshot(&self.document);
@@ -2263,6 +2273,7 @@ mod tests {
         let id = editor.active_window().unwrap();
         let mut memory = editor.engine_panes.remove(&id).unwrap();
         assert_eq!(memory.graph_canvas.selected.as_deref(), Some(EFFECT));
+        assert_eq!(memory.graph_canvas.zoom, 1.);
         memory.swap(&mut editor);
         let graph = editor.graph().clone();
         let ctx_pass = egui::Context::default();
@@ -2923,6 +2934,64 @@ mod tests {
     }
 
     #[test]
+    fn render_graph_starts_at_body_size_and_gives_unused_inspector_space_back() {
+        let document = crate::host::gpu_document(
+            WorldKind::Objects,
+            module_engine_vulkan::RenderPath::Forward,
+        );
+        let fixture = fixture(&document);
+        let mut editor = Editor::new(document.clone(), fixture.path().join("project.json"));
+        editor.workspace = WorkspaceKind::Engine;
+        editor.authoring_intent = true;
+        editor.engine_actions(vec![crate::canvas::CanvasAction::Open("renderer".into())]);
+        let ctx = egui::Context::default();
+        super::super::editor_ui::configure(&ctx);
+        let draw = |editor: &mut Editor, events| {
+            panel_frame(&ctx, [1000., 520.], events, |ui| {
+                editor.module_graph_area(ui)
+            })
+        };
+        let labels = draw(&mut editor, vec![]);
+        assert!(labels.iter().any(|(label, _)| label == "100%"));
+        assert_eq!(editor.graph_canvas.layout.rect.unwrap().width(), 1000.);
+        let header = editor.graph_canvas.layout.headers["ao"];
+        let pos = header.center();
+        assert!(editor.graph_canvas.layout.rect.unwrap().contains(pos));
+        for pressed in [true, false] {
+            draw(
+                &mut editor,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
+        }
+        let labels = draw(&mut editor, vec![]);
+        assert!(labels.iter().any(|(label, _)| label == "Selected node"));
+        let area = editor.graph_canvas.layout.rect.unwrap();
+        assert!(area.width() < 1000.);
+        assert!(
+            area.shrink(6.)
+                .contains_rect(editor.graph_canvas.layout.headers["ao"])
+        );
+        assert_eq!(editor.graph_canvas.zoom, 1.);
+        editor.graph_canvas.select_only(None);
+        editor.graph_canvas.zoom = 0.48;
+        let pan = editor.graph_canvas.pan;
+        draw(&mut editor, vec![]);
+        assert_eq!(editor.graph_canvas.layout.rect.unwrap().width(), 1000.);
+        assert_eq!(editor.graph_canvas.zoom, 0.48);
+        assert_eq!(editor.graph_canvas.pan, pan);
+        assert_eq!(editor.document, document);
+        assert!(!editor.dirty);
+    }
+
+    #[test]
     fn renderer_is_explained_and_real_egui_click_opens_and_reuses_its_inner_graph() {
         let document = crate::host::gpu_document(
             WorldKind::Objects,
@@ -2993,6 +3062,7 @@ mod tests {
             editor.engine_panes[&target].snapshot.graph_scope,
             vec!["renderer"]
         );
+        assert_eq!(editor.engine_panes[&target].graph_canvas.zoom, 1.);
         let areas = editor.engine_layout.clone();
         editor.overview_navigation = Some(OverviewTarget::Graph {
             scope: vec!["renderer".into()],

@@ -416,7 +416,7 @@ impl Editor {
                         .position(|node| node.id == renderer.id)
                 {
                     self.graph_path = vec![index];
-                    self.graph_canvas.zoom = 0.48;
+                    self.graph_canvas.zoom = 1.;
                 }
             }
             "shader" => {
@@ -2004,7 +2004,7 @@ impl Editor {
                             let gpu = has_render_pass_graph(&self.registry, &node.module);
                             self.graph_path.push(index);
                             self.graph_canvas.home();
-                            self.graph_canvas.zoom = if gpu { 0.48 } else { 0.9 };
+                            self.graph_canvas.zoom = if gpu { 1. } else { 0.9 };
                             self.graph_canvas.selected = None;
                         } else if self.registry.script_mode(&node.module).is_some()
                             && let Some(source) = node
