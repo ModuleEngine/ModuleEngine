@@ -543,7 +543,7 @@ impl Editor {
         };
         let mut confirm = false;
         let mut cancel = false;
-        let response=egui::Modal::new(egui::Id::new("workspace-dialog")).show(ctx,|ui|{
+        let response=egui::Modal::new(egui::Id::new("workspace-dialog")).frame(crate::app::ui_kit::dialog_frame()).show(ctx,|ui|{
             ui.set_max_width(440.);
             match &mut dialog {
                 WorkspaceDialog::Create(name)=>{ui.heading("Create workspace");ui.label("Copy the current arrangement. The project and editing rights stay the same.");ui.text_edit_singleline(name);}

@@ -590,7 +590,7 @@ impl Editor {
         };
         let mut submit = false;
         let mut cancel = false;
-        egui::Modal::new(egui::Id::new("authored-scene-file-dialog")).show(ctx,|ui| {
+        egui::Modal::new(egui::Id::new("authored-scene-file-dialog")).frame(crate::app::ui_kit::dialog_frame()).show(ctx,|ui| {
             ui.set_width((ctx.content_rect().width()-48.).clamp(120.,480.));
             ui.heading(title);ui.add_space(12.);
             egui::ScrollArea::vertical().max_height((ctx.content_rect().height()-180.).max(48.)).show(ui,|ui| {

@@ -2182,7 +2182,7 @@ mod tests {
         use super::super::editor_workflow::Command;
         for command in [
             Command::Open,
-            Command::NewTemplate(crate::workspace_files::ProjectTemplate::G1),
+            Command::NewEmpty,
             Command::Quit,
             Command::Check,
             Command::ExportPlayer,

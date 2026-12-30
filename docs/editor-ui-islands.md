@@ -386,6 +386,33 @@ Actual sRGB contrast is 3.039:1 against the blue line, 8.190:1 against selection
 regression reads the drawn colours. This extends the scoped accessibility
 correction above without replacing the palette or the selected blue line.
 
+### Step 6 implementation boundary
+
+New Project, Unsaved and Operation result presentation each have their own
+`dialogs/` file. New dialogs use a 380 pt surface, 38 pt heading, 14 pt body
+padding and a right-aligned wrapping footer with one primary action. The existing
+padded `dialog_frame` remains unchanged for other callers and its earlier tests;
+Scene, workspace and asset dialogs now share that existing surface.
+
+File > New Project and the existing New commands first run the existing
+unsaved-work guard, then show Name, Template (source configuration) and First
+scene. Each real control is associated with its visible label through
+`labelled_by`; the AccessKit regression checks label relations, current values
+and initial Name focus. Installed contributions provide the friendly choices; Team still cannot
+select a different source profile. Create opens the existing native new/empty
+folder picker. A thin named wrapper sets only the new document name before the
+same validated resource-copy/publication transaction; old callers retain their
+defaults. Cancel does not publish or replace the current document. No new
+template system, writer, project format or automatic profile selection is added.
+
+Unsaved titles name the pending operation; exporting uses Save and export.
+The existing Save and continue, Use saved version, Don't save and Cancel meanings,
+draft blockers and resolution paths remain available. Navigation-only status is
+omitted from the dialog without changing stored diagnostics. Full errors remain
+readable/selectable. Headless cases cover form fields/cancellation, existing
+Unicode picker routing and named publication/replacement rejection. No native
+picker, keyboard/OS accessibility or screenshot acceptance is claimed.
+
 <a id="acceptance"></a>
 
 ## Acceptance

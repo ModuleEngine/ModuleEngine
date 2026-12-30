@@ -24,6 +24,12 @@ pub(crate) mod material_verification;
 #[cfg(feature = "verification")]
 #[path = "material_draft_capture.rs"]
 mod material_draft_capture;
+#[path = "dialogs/new_project.rs"]
+mod new_project_dialog;
+#[path = "dialogs/report.rs"]
+mod report_dialog;
+#[path = "dialogs/unsaved.rs"]
+mod unsaved_dialog;
 
 #[cfg(feature = "verification")]
 #[path = "v050_capture.rs"]
@@ -32,7 +38,6 @@ mod v050_capture;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     NewEmpty,
-    NewTemplate(workspace_files::ProjectTemplate),
     UpdateEngineContracts,
     Open,
     Save,
@@ -136,6 +141,8 @@ pub struct Workflow {
     allow_close: bool,
     new_uses_saved: bool,
     new_engine_choice: crate::engine_profiles::EngineChoice,
+    new_project_dialog: Option<new_project_dialog::NewProjectDialog>,
+    new_project_name: Option<String>,
     report: String,
     show_report: bool,
     review_custom_permission: bool,
@@ -194,6 +201,8 @@ impl Workflow {
             allow_close: false,
             new_uses_saved: false,
             new_engine_choice: Default::default(),
+            new_project_dialog: None,
+            new_project_name: None,
             report: String::new(),
             show_report: false,
             review_custom_permission: false,
@@ -240,6 +249,7 @@ impl Workflow {
     }
     pub fn blocks_document_edits(&self) -> bool {
         self.job.is_some()
+            || self.new_project_dialog.is_some()
             || self.guard.is_some()
             || self.show_report
             || self.review_custom_permission
@@ -498,7 +508,13 @@ impl Editor {
                     self.report_error(self.status.clone());
                 }
             }
-            Action::New(empty) => self.start_dialog(DialogPurpose::New(empty), ctx),
+            Action::New(template) => {
+                self.workflow.new_project_name = None;
+                self.workflow.new_project_dialog = Some(new_project_dialog::NewProjectDialog::new(
+                    template,
+                    self.workflow.new_engine_choice,
+                ));
+            }
             Action::Quit => {
                 self.workflow.allow_close = true;
                 ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
@@ -572,6 +588,7 @@ impl Editor {
     ) {
         let Some(path) = path else {
             self.workflow.new_uses_saved = false;
+            self.workflow.new_project_name = None;
             self.status =
                 "Operation canceled; the current project and its edits remain open".into();
             return;
@@ -638,6 +655,7 @@ impl Editor {
                 };
                 self.workflow.new_uses_saved = false;
                 let engine_choice = self.workflow.new_engine_choice;
+                let project_name = self.workflow.new_project_name.take();
                 self.spawn_job("Preparing project and copying assets…", ctx, move || {
                     let saved = match purpose {
                         DialogPurpose::SaveAs => {
@@ -652,14 +670,28 @@ impl Editor {
                                 workspace_files::save_as(&source, &path, &document, &distribution)?
                             }
                         }
-                        DialogPurpose::New(template) => workspace_files::new_project_with_choice(
-                            &source,
-                            &path,
-                            &document,
-                            &distribution,
-                            template,
-                            engine_choice,
-                        )?,
+                        DialogPurpose::New(template) => {
+                            if let Some(name) = project_name {
+                                workspace_files::new_project_named_with_choice(
+                                    &source,
+                                    &path,
+                                    &document,
+                                    &distribution,
+                                    template,
+                                    engine_choice,
+                                    &name,
+                                )?
+                            } else {
+                                workspace_files::new_project_with_choice(
+                                    &source,
+                                    &path,
+                                    &document,
+                                    &distribution,
+                                    template,
+                                    engine_choice,
+                                )?
+                            }
+                        }
                         _ => unreachable!(),
                     };
                     Ok(Outcome::Saved(Box::new(saved)))
@@ -1393,9 +1425,6 @@ impl Editor {
             Command::ExportSource | Command::ExportTeam | Command::UpdateEngineContracts => {
                 self.can_author_engine()
             }
-            Command::NewTemplate(template) => {
-                template.installed() && (self.document.game.is_some() || self.can_author_engine())
-            }
             Command::NewEmpty => self.document.game.is_some() || self.can_author_engine(),
             Command::ExportPlayer => self.document.game.is_some(),
             Command::Undo => self.history_dirty || self.history.can_undo(),
@@ -1441,7 +1470,6 @@ impl Editor {
             Command::NewEmpty => {
                 self.request_action(Action::New(workspace_files::ProjectTemplate::Empty), ctx)
             }
-            Command::NewTemplate(template) => self.request_action(Action::New(template), ctx),
             Command::UpdateEngineContracts => {
                 let backend = self
                     .distribution
@@ -1548,58 +1576,10 @@ impl Editor {
                         .style(super::ui_kit::shell_menu_style)
                         .ui(ui, |ui| {
                             let menu = ui.menu_button("File", |ui| {
-                                ui.menu_button("New Project", |ui| {
-                                    use crate::engine_profiles::{EngineChoice, ProfileKind};
-                                    let selected =
-                                        module_engine_project::EngineProfile::from_document(
-                                            &self.document,
-                                        )
-                                        .ok()
-                                        .map(|p| p.identity.id)
-                                        .unwrap_or_else(|| "unresolved".into());
-                                    ui.label(format!("Configuration for New: {selected}"));
-                                    ui.add_enabled_ui(
-                                        !self.workflow.blocks_document_edits(),
-                                        |ui| {
-                                            ui.radio_value(
-                                                &mut self.workflow.new_engine_choice,
-                                                EngineChoice::InheritCurrent,
-                                                "Use current configuration",
-                                            );
-                                            ui.add_enabled_ui(self.can_author_engine(), |ui| {
-                                                for kind in ProfileKind::installed() {
-                                                    ui.radio_value(
-                                                        &mut self.workflow.new_engine_choice,
-                                                        EngineChoice::Selected(kind),
-                                                        format!(
-                                                            "Use {} configuration",
-                                                            kind.label()
-                                                        ),
-                                                    );
-                                                }
-                                            });
-                                        },
-                                    );
-                                    ui.separator();
-                                    if self.menu_item(
-                                        ui,
-                                        Command::NewEmpty,
-                                        "Empty scene",
-                                        "Ctrl+N",
-                                    ) {
-                                        commands.push(Command::NewEmpty);
-                                    }
-                                    for template in
-                                        module_engine_editor_composition::authoring().templates()
-                                    {
-                                        let command = Command::NewTemplate(
-                                            workspace_files::ProjectTemplate(template.id),
-                                        );
-                                        if self.menu_item(ui, command, template.menu_label, "") {
-                                            commands.push(command);
-                                        }
-                                    }
-                                });
+                                if self.menu_item(ui, Command::NewEmpty, "New Project…", "Ctrl+N")
+                                {
+                                    commands.push(Command::NewEmpty);
+                                }
                                 if self.menu_item(ui, Command::Open, "Open Project…", "Ctrl+O") {
                                     commands.push(Command::Open);
                                 }
@@ -2261,48 +2241,44 @@ impl Editor {
         if !self.workflow.blocks_document_edits() {
             self.draw_scene_source_dialog(ctx);
         }
-        if self.workflow.guard.is_some() {
-            let response = egui::Modal::new(egui::Id::new("unsaved-project")).frame(super::ui_kit::dialog_frame()).show(ctx,|ui| {
-                ui.set_width((ctx.content_rect().width()-32.).clamp(160.,560.)); ui.heading("Unsaved changes");
-                ui.label("Save the current project before continuing?");
-                self.module_tool_draft_resolutions_ui(ui);
-                if self.game_workbench.has_graph_draft() { ui.label("There is a Gameplay Systems draft. Click Cancel, apply or discard the draft in the editor, then try saving again."); }
-                if !self.status.is_empty() { ui.label(&self.status); }
-                ui.horizontal_wrapped(|ui| {
-                    if ui.add_enabled(!self.blocking_guard_tools() && !self.game_workbench.has_inspector_drafts() && !self.game_workbench.has_graph_draft(), egui::Button::new("Save and continue")).clicked() { Some(0) }
-                    else if !matches!(self.workflow.guard, Some(Action::Asset(_) | Action::Scene(_))) && ui.add_enabled(!self.blocking_guard_tools() && !self.game_workbench.has_inspector_drafts(), egui::Button::new(if matches!(self.workflow.guard, Some(Action::Check | Action::Export(_))) { "Use saved version" } else { "Don't save" })).clicked() { Some(1) }
-                    else if ui.button("Cancel").clicked() { Some(2) } else { None }
-                }).inner
-            });
-            if let Some(choice) = response.inner {
-                self.resolve_guard(choice, ctx);
-            } else if response.should_close() {
-                self.cancel_guard();
+        self.draw_new_project_dialog(ctx);
+        self.draw_unsaved_project_dialog(ctx);
+        self.draw_operation_report(ctx);
+    }
+
+    fn draw_new_project_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.workflow.new_project_dialog.take() else {
+            return;
+        };
+        let mut templates = vec![(workspace_files::ProjectTemplate::Empty, "Empty scene")];
+        templates.extend(
+            module_engine_editor_composition::authoring()
+                .templates()
+                .map(|template| {
+                    (
+                        workspace_files::ProjectTemplate(template.id),
+                        template.menu_label,
+                    )
+                }),
+        );
+        match dialog.show(ctx, self.can_author_engine(), &templates) {
+            Some(new_project_dialog::Outcome::Cancel) => {
+                self.workflow.new_uses_saved = false;
+                self.workflow.new_project_name = None;
             }
-        }
-        if self.workflow.show_report {
-            let response = egui::Modal::new(egui::Id::new("operation-report"))
-                .frame(super::ui_kit::dialog_frame())
-                .show(ctx, |ui| {
-                    ui.set_width((ctx.content_rect().width() - 32.).clamp(160., 720.));
-                    ui.heading("Operation result");
-                    egui::ScrollArea::vertical()
-                        .max_height((ctx.content_rect().height() - 160.).clamp(48., 440.))
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::Label::new(&self.workflow.report)
-                                    .wrap()
-                                    .selectable(true),
-                            );
-                        });
-                    self.module_tool_draft_resolutions_ui(ui);
-                    ui.button("Close").clicked()
-                });
-            if response.inner || response.should_close() {
-                self.workflow.show_report = false;
+            Some(new_project_dialog::Outcome::Create {
+                name,
+                template,
+                engine,
+            }) => {
+                self.workflow.new_engine_choice = engine;
+                self.workflow.new_project_name = Some(name);
+                self.start_dialog(DialogPurpose::New(template), ctx);
             }
+            None => self.workflow.new_project_dialog = Some(dialog),
         }
     }
+
     fn resolve_guard(&mut self, choice: u8, ctx: &egui::Context) {
         if self.workflow.guard.is_none() {
             return;
@@ -4959,6 +4935,73 @@ pub(crate) mod workflow_tests {
         assert!(editor.workflow.job.is_none() && editor.workflow.show_report);
     }
 
+    fn choose_new_project_form(editor: &mut Editor, ctx: &egui::Context, label: &str) {
+        let mut target = None;
+        for _ in 0..2 {
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    focused: true,
+                    ..Default::default()
+                },
+                |_| {
+                    editor.draw_workflow_modals(ctx);
+                },
+            );
+            target = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            });
+            output.drop_without_applying_deltas();
+        }
+        let pos = target.unwrap_or_else(|| panic!("Missing form action {label}"));
+        let output = ctx.run_ui(
+            egui::RawInput {
+                focused: true,
+                events: vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Default::default(),
+                    },
+                    Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: Default::default(),
+                    },
+                ],
+                ..Default::default()
+            },
+            |_| {
+                editor.draw_workflow_modals(ctx);
+            },
+        );
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn new_project_form_cancel_keeps_authoring_history_and_never_opens_picker() {
+        let (fixture, mut editor) = Fixture::new(true);
+        let ctx = egui::Context::default();
+        editor_ui::configure(&ctx);
+        let document = editor.document.clone();
+        let history = editor.history.current_id();
+        let bytes = fs::read(&fixture.path).unwrap();
+        editor.dispatch_command(Command::NewEmpty, &ctx);
+        assert!(editor.workflow.new_project_dialog.is_some());
+        assert!(editor.workflow.blocks_document_edits());
+        choose_new_project_form(&mut editor, &ctx, "Cancel");
+        assert!(editor.workflow.new_project_dialog.is_none());
+        assert!(editor.workflow.picker_requests.is_empty());
+        assert_eq!(editor.document, document);
+        assert_eq!(editor.history.current_id(), history);
+        assert_eq!(fs::read(&fixture.path).unwrap(), bytes);
+    }
+
     #[test]
     fn new_save_as_recent_repeated_dialogs_use_current_unicode_project_path() {
         let (fixture, mut editor) = Fixture::new(true);
@@ -4968,6 +5011,7 @@ pub(crate) mod workflow_tests {
         let new_folder = fixture.root.join("Новая-😀");
         editor.workflow.picker_result = Some(Ok(Some(new_folder.clone())));
         editor.dispatch_command(Command::NewEmpty, &ctx);
+        choose_new_project_form(&mut editor, &ctx, "Create");
         drain_file_job(&mut editor, &ctx);
         assert!(!editor.workflow.show_report, "{}", editor.workflow.report);
         let new_path = new_folder.join("project.json").canonicalize().unwrap();
@@ -5014,6 +5058,9 @@ pub(crate) mod workflow_tests {
             let before = file_command_state(&editor);
             editor.workflow.picker_result = Some(Ok(None));
             editor.dispatch_command(command, &ctx);
+            if command == Command::NewEmpty {
+                choose_new_project_form(&mut editor, &ctx, "Create");
+            }
             drain_file_job(&mut editor, &ctx);
             assert!(!editor.workflow.show_report, "{}", editor.workflow.report);
             assert_file_command_state(&editor, &before, "post-Recent cancelled picker");

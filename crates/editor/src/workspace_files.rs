@@ -378,7 +378,53 @@ pub fn new_project_with_choice(
     template: ProjectTemplate,
     choice: crate::engine_profiles::EngineChoice,
 ) -> Result<SavedProject, String> {
+    new_project_impl(
+        source_path,
+        destination_folder,
+        current,
+        distribution,
+        template,
+        choice,
+        None,
+    )
+}
+
+pub fn new_project_named_with_choice(
+    source_path: &Path,
+    destination_folder: &Path,
+    current: &GraphDocument,
+    distribution: &Distribution,
+    template: ProjectTemplate,
+    choice: crate::engine_profiles::EngineChoice,
+    name: &str,
+) -> Result<SavedProject, String> {
+    new_project_impl(
+        source_path,
+        destination_folder,
+        current,
+        distribution,
+        template,
+        choice,
+        Some(name),
+    )
+}
+
+fn new_project_impl(
+    source_path: &Path,
+    destination_folder: &Path,
+    current: &GraphDocument,
+    distribution: &Distribution,
+    template: ProjectTemplate,
+    choice: crate::engine_profiles::EngineChoice,
+    name: Option<&str>,
+) -> Result<SavedProject, String> {
     let mut document = template_document_with_choice(current, template, distribution, choice)?;
+    if let Some(name) = name {
+        if name.trim().is_empty() {
+            return Err("Enter a project name.".into());
+        }
+        document.name = name.trim().to_owned();
+    }
     let source = absolute_path(source_path)?;
     let source_root = source
         .parent()
@@ -2752,6 +2798,60 @@ mod tests {
             "{error}"
         );
         assert_eq!(current, original);
+    }
+
+    #[test]
+    fn named_project_uses_normal_publication_and_rejects_replacement() {
+        let root = fixture();
+        let source = root.join("source");
+        fs::create_dir_all(&source).unwrap();
+        let current = document();
+        let original = current.clone();
+        let (_sources, full) = distribution(&current, DistributionProfile::Full);
+        let destination = root.join("named");
+        let saved = new_project_named_with_choice(
+            &source.join("project.json"),
+            &destination,
+            &current,
+            &full,
+            ProjectTemplate::Empty,
+            crate::engine_profiles::EngineChoice::InheritCurrent,
+            "  My Garden  ",
+        )
+        .unwrap();
+        assert_eq!(saved.document.name, "My Garden");
+        let bytes = fs::read(&saved.path).unwrap();
+        let opened = crate::project::open(&saved.path).unwrap();
+        assert_eq!(opened.name, "My Garden");
+        assert!(
+            new_project_named_with_choice(
+                &source.join("project.json"),
+                &destination,
+                &current,
+                &full,
+                ProjectTemplate::Empty,
+                crate::engine_profiles::EngineChoice::InheritCurrent,
+                "Other"
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read(&saved.path).unwrap(), bytes);
+        let invalid = root.join("invalid");
+        assert!(
+            new_project_named_with_choice(
+                &source.join("project.json"),
+                &invalid,
+                &current,
+                &full,
+                ProjectTemplate::Empty,
+                crate::engine_profiles::EngineChoice::InheritCurrent,
+                " "
+            )
+            .is_err()
+        );
+        assert!(!invalid.exists());
+        assert_eq!(current, original);
+        cleanup(&root);
     }
 
     #[test]

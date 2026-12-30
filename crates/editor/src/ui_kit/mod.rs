@@ -116,6 +116,23 @@ pub fn labelled_row<R>(
     .inner
 }
 
+/// Label-control association for forms; preserves the widget's native metadata/value.
+pub fn labelled_control(
+    ui: &mut egui::Ui,
+    label: &str,
+    label_width: f32,
+    control: impl FnOnce(&mut egui::Ui) -> Response,
+) -> Response {
+    ui.horizontal(|ui| {
+        let label = ui.add_sized(
+            Vec2::new(label_width, COMPACT_CONTROL_SIZE),
+            egui::Label::new(egui::RichText::new(label).color(SECONDARY)).wrap(),
+        );
+        control(ui).labelled_by(label.id)
+    })
+    .inner
+}
+
 /// Shared row appearance over the caller's original rect, stable ID and hit area.
 pub fn list_row(ui: &egui::Ui, response: &Response, selected: bool) {
     if selected || response.hovered() {
@@ -332,6 +349,57 @@ pub fn dialog_frame() -> egui::Frame {
             spread: 0,
             color: Color32::from_black_alpha(DIALOG_SHADOW_ALPHA),
         })
+}
+
+/// Full dialog anatomy; the original padded frame remains for legacy callers.
+pub fn dialog_chrome_frame() -> egui::Frame {
+    dialog_frame().inner_margin(0)
+}
+
+pub fn dialog_heading(ui: &mut egui::Ui, title: &str) {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(DIALOG_BODY_PADDING, 0))
+        .show(ui, |ui| {
+            ui.add_sized(
+                Vec2::new(ui.available_width(), DIALOG_TITLE_HEIGHT),
+                egui::Label::new(egui::RichText::new(title).strong()).truncate(),
+            )
+            .on_hover_text(title);
+        });
+}
+
+pub fn dialog_body<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new()
+        .inner_margin(DIALOG_BODY_PADDING)
+        .show(ui, body)
+        .inner
+}
+
+pub fn dialog_buttons<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new()
+        .inner_margin(egui::Margin {
+            left: DIALOG_BODY_PADDING,
+            right: DIALOG_BODY_PADDING,
+            top: DIALOG_BUTTON_PADDING_TOP,
+            bottom: DIALOG_BUTTON_PADDING_BOTTOM,
+        })
+        .show(ui, |ui| {
+            ui.with_layout(
+                egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
+                body,
+            )
+            .inner
+        })
+        .inner
+}
+
+pub fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> Response {
+    let response = ui.add_enabled(
+        enabled,
+        egui::Button::new(egui::RichText::new(label).color(ON_ACCENT)).fill(ACCENT),
+    );
+    paint_keyboard_focus(ui, &response, true);
+    response
 }
 
 /// Keep the caller's tab rect and command handling; no selected underline.

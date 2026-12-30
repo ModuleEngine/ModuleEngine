@@ -1117,7 +1117,7 @@ impl BrowserState {
         };
         let mut close = false;
         let mut command = None;
-        let response = egui::Modal::new(pane_id.with("asset-command-dialog")).show(ctx, |ui| {
+        let response = egui::Modal::new(pane_id.with("asset-command-dialog")).frame(crate::app::ui_kit::dialog_frame()).show(ctx, |ui| {
             ui.set_width(390.0_f32.min(ctx.content_rect().width() - 40.0).max(160.0));
             ui.add_enabled_ui(!busy, |ui| {
                 match &mut dialog {
