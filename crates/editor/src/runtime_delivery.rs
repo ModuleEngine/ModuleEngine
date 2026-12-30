@@ -338,14 +338,25 @@ pub(crate) mod tests {
             "runtime-closure-metadata",
         )
         .unwrap();
+        // The Team document still retains the original blueprint, including
+        // inactive shaders. Packaging it verbatim must fail even for software.
         write_metadata(guard.path(), &prepared, &["ui"]);
+        assert!(
+            module_engine_player::package::validate_package_metadata(guard.path())
+                .unwrap_err()
+                .contains("shader_sources")
+        );
+        let composition = crate::host::composition_at(&backend()).unwrap();
+        let player = EngineProfile::player_projection(&prepared, &composition).unwrap();
+        write_metadata(guard.path(), &player, &["ui"]);
         assert_eq!(
             module_engine_player::package::validate_package_metadata(guard.path()).unwrap(),
-            prepared
+            player
         );
         // The loader remains strict. It must not silently project or ignore an
         // unknown node when a package was produced with inconsistent features.
-        write_metadata(guard.path(), &document, &["ui"]);
+        let unsupported = EngineProfile::player_projection(&document, &composition).unwrap();
+        write_metadata(guard.path(), &unsupported, &["ui"]);
         let error =
             module_engine_player::package::validate_package_metadata(guard.path()).unwrap_err();
         assert!(

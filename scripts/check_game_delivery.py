@@ -109,6 +109,9 @@ def checked_json(raw):
                 walk(item)
         elif isinstance(value, str):
             require(not any(m in value for m in MARKERS), "Known authoring marker in decoded text")
+            if all(c in value for c in "{}()"):
+                require(not re.search(r":\s*sv_|\[\s*numthreads", value, re.IGNORECASE),
+                        "Embedded shader source in decoded text")
 
     result = json.loads(raw, object_pairs_hook=object_pairs)
     require(isinstance(result, dict), "Expected a JSON object")
@@ -120,18 +123,40 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def variant_key(identity):
+    """Use the manifest's typed identities, including serde's missing Option = None."""
+    error = "Invalid shader variant ID"
+    require(isinstance(identity, dict), error)
+    keys = set(identity)
+    common = {"kind", "entry", "profile"}
+    if identity.get("kind") == "fixed":
+        require(keys == common | {"program"} and all(isinstance(v, str) for v in identity.values()), error)
+    else:
+        flags = {"geometry", "surface", "deferred_surface", "clustered", "shadows", "environment"}
+        optional = {"source_id", "vertex_program"}
+        required = common | {"module", "variant", "lighting"} | flags
+        require(identity.get("kind") == "pass" and required <= keys <= required | optional, error)
+        require(all(type(identity[k]) is bool for k in flags)
+                and all(isinstance(identity[k], str) for k in common | {"module"})
+                and all(identity.get(k) is None or isinstance(identity[k], str) for k in optional)
+                and identity["variant"] in ("compatibility", "indexed", "culled", "vertex")
+                and identity["lighting"] in ("ggx", "lambert"), error)
+        identity = {**dict.fromkeys(optional), **identity}
+    return json.dumps(identity, sort_keys=True)
+
+
 def check_shaders(files):
     require("spirv.json" in files, "Missing compiled shader manifest")
     catalog = checked_json(files["spirv.json"])
-    require(set(catalog) == {"schema", "bindings"} and catalog["schema"] == 1
+    require(set(catalog) == {"schema", "bindings"}
+            and type(catalog["schema"]) is int and catalog["schema"] == 1
             and isinstance(catalog["bindings"], list) and catalog["bindings"], "Invalid compiled shader manifest")
     names, ids = set(), set()
     for item in catalog["bindings"]:
         require(isinstance(item, dict) and set(item) == {"id", "artifact", "sha256"}
-                and isinstance(item["id"], dict) and item["id"].get("kind") in ("pass", "fixed")
                 and isinstance(item["artifact"], str) and re.fullmatch(r"v1-[0-9a-f]{64}", item["artifact"]),
                 "Invalid shader binding")
-        key = json.dumps(item["id"], sort_keys=True)
+        key = variant_key(item["id"])
         require(key not in ids, "Duplicate shader variant")
         ids.add(key)
         name = ".spirv/" + item["artifact"] + ".spv"

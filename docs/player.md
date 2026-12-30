@@ -337,7 +337,7 @@ python scripts/check_game_delivery.py counter Motion-comparison-Windows.zip
 
 Each profile describes a specific fixture. Each top-level game in a comparison archive must pass. The checker verifies the expected file set, hashes from `player.json`, required resources, no retired Rust sources and empty shader source maps in the project and Engine blueprint. It inspects decoded JSON and glTF, rejects authoring archives, and searches for known authoring and Two Arenas markers in files including the executable. Test bounds are 512 entries, 128 MiB per file and 256 MiB total.
 
-The report identifies the executable separately. The counter executable sits outside its content manifest. Compare its hash with the trusted build receipt. A positive stock Forward shader signature reports Engine code embedded in the Vulkan build. Author-written shaders have a different ownership boundary. A negative signature cannot rule out arbitrary source text. This check complements the package loader and execution tests.
+The report identifies the executable separately. The counter executable sits outside its content manifest. Compare its hash with the trusted build receipt. The checker rejects a stock Forward shader signature in the executable. It verifies typed shader IDs, variant uniqueness and SPIR-V hashes. Both export and load reject non-empty shader maps and recognizable HLSL entry points in decoded project string values. These checks cannot rule out arbitrary or encoded source text. This check complements the package loader and execution tests.
 
 Native reference deliveries contain no author-written Rust source or script
 worker metadata. The checker rejects those retired package forms; a historical

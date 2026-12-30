@@ -87,6 +87,23 @@ pub fn shader_source_path(relative: &str) -> bool {
     name.ends_with(".hlsl") || name.ends_with(".hlsli")
 }
 
+/// Opaque project fields can also hold a literal shader, outside the source
+/// maps. Recognize HLSL entry-point syntax without treating a mention of a
+/// shader, a filename or a system semantic on its own as a source program.
+fn embedded_shader(text: &str) -> bool {
+    if !text.contains('{') || !text.contains('}') || !text.contains('(') || !text.contains(')') {
+        return false;
+    }
+    text.split(':').skip(1).any(|tail| {
+        tail.trim_start()
+            .get(..3)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("sv_"))
+    }) || text
+        .split('[')
+        .skip(1)
+        .any(|tail| tail.trim_start().starts_with("numthreads"))
+}
+
 /// Check the decoded wire tree, including extension payloads that a typed
 /// reader could ignore. Reject additional source maps instead of deleting
 /// somebody else's JSON when producing the game.
@@ -104,6 +121,9 @@ pub fn validate_shader_free_project(value: &serde_json::Value) -> Result<(), Str
             for child in array {
                 validate_shader_free_project(child)?;
             }
+        }
+        serde_json::Value::String(text) if embedded_shader(text) => {
+            return Err("Player project contains embedded shader source in a text field; re-export without HLSL".into());
         }
         _ => {}
     }
@@ -1655,7 +1675,22 @@ mod tests {
                     .contains("shader_sources")
             );
         }
-        assert!(validate_shader_free_project(&json!({"label":"HLSL","shader_sources":{}})).is_ok());
+        for text in [
+            "float4 main(float2 uv : TEXCOORD0) : SV_Target { return float4(uv,0,1); }",
+            "[numthreads(1, 1, 1)] void run() {}",
+        ] {
+            let nested =
+                json!({"properties":{"inactive":{"global":{"owner":{"notes":{"body":text}}}}}});
+            assert!(
+                validate_shader_free_project(&nested)
+                    .unwrap_err()
+                    .contains("embedded shader source")
+            );
+        }
+        assert!(
+            validate_shader_free_project(&json!({"label":"HLSL (SV_Target)","shader_sources":{}}))
+                .is_ok()
+        );
     }
 
     #[cfg(feature = "vulkan")]

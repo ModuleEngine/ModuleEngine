@@ -58,7 +58,7 @@ def garden():
                   ".textures/" + "a" * 64 + ".bc": b"MEBC0001"})
     key = "v1-" + "a" * 64
     files["spirv.json"] = encode({"schema": 1, "bindings": [
-        {"id": {"kind": "fixed", "program": "test"}, "artifact": key,
+        {"id": {"kind": "fixed", "program": "test", "entry": "main", "profile": "ps_6_0"}, "artifact": key,
          "sha256": gate.digest(files[".spirv/" + key + ".spv"])}]})
     seal(files, "", ["audio", "g1", "persistence", "ui", "vulkan"])
     return files
@@ -153,6 +153,38 @@ class DeliveryTests(unittest.TestCase):
             seal(files, "", ["audio", "g1", "persistence", "ui", "vulkan"])
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
                 gate.check(self.zip(files), "first-seed")
+
+    def test_shader_ids_follow_the_same_schema_and_optional_field_identity_as_the_loader(self):
+        raw = garden()
+        index = json.loads(raw["spirv.json"])
+        [entry] = index["bindings"]
+        key = dict(kind="pass", module="gpu.forward", variant="compatibility", entry="main",
+                   profile="ps_6_0", geometry=True, lighting="ggx", surface=False,
+                   deferred_surface=False, clustered=False, shadows=False, environment=False)
+        integer = {**entry, "id": {**key, "surface": 0}}
+        missing = {**entry, "id": {"kind": "fixed"}}
+        extra = {**entry, "id": {**entry["id"], "unknown": 1}}
+        absent = {**entry, "id": key}
+        explicit = {**entry, "id": dict(key, vertex_program=None, source_id=None)}
+        for schema, entries, message in [(True, [entry], "manifest"), (1, [integer], "variant ID"),
+                                          (1, [missing], "variant ID"), (1, [extra], "variant ID"),
+                                          (1, [absent, explicit], "Duplicate shader variant")]:
+            files = {**raw, "spirv.json": encode({"schema": schema, "bindings": entries})}
+            seal(files, "", ["audio", "g1", "persistence", "ui", "vulkan"])
+            with self.subTest(entries=entries), self.assertRaisesRegex(ValueError, message):
+                gate.check(self.zip(files), "first-seed")
+        self.assertNotEqual(gate.variant_key(key), gate.variant_key(dict(key, vertex_program="stock")))
+
+    def test_project_note_with_embedded_shader_is_rejected_after_resealing(self):
+        raw = garden()
+        doc = json.loads(raw["project.json"])
+        doc["properties"] = {"inactive": {"global": {"owner": {"notes": {
+            "body": "float4 main(float2 uv : TEXCOORD0) : SV_Target { return float4(uv, 0, 1); }"
+        }}}}}
+        raw["project.json"] = encode(doc).replace(b"SV_Target", br"SV_\u0054arget")
+        seal(raw, "", ["audio", "g1", "persistence", "ui", "vulkan"])
+        with self.assertRaisesRegex(ValueError, "shader source"):
+            gate.check(self.zip(raw), "first-seed")
 
     def test_native_garden_reseals_one_executable_and_leaves_the_input_untouched(self):
         original = garden()
