@@ -3005,10 +3005,25 @@ mod tests {
         );
         editor.distribution.as_mut().unwrap().profile =
             crate::distribution::DistributionProfile::Full;
+        // An unknown owner fails at registration. An installed but inactive
+        // alternative must register successfully and fail only at Apply.
+        assert!(
+            editor
+                .register_module_tool(
+                    "module.604",
+                    "fixture.uninstalled",
+                    "Unknown owner",
+                    false,
+                    independent_scene_tool,
+                )
+                .unwrap_err()
+                .contains("installed owning module")
+        );
+        assert!(!editor.active_module_owners().unwrap().contains("world.ecs"));
         editor
             .register_module_tool(
                 "module.604",
-                "fixture.uninstalled",
+                "world.ecs",
                 "Inactive owner",
                 false,
                 independent_scene_tool,

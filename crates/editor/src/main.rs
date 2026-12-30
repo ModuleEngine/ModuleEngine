@@ -1188,6 +1188,8 @@ mod tests {
                 lock.sdk.as_ref(),
                 Some(&module_engine_core::SdkIdentity::current())
             );
+            lock.validate_integrity(&document.module_versions).unwrap();
+            module_engine_core::validate_native_only_document(&document).unwrap();
             locks.push(lock.lock_fingerprint.clone());
             assert_eq!(
                 Runtime::from_document(&document, &ModuleRegistry::builtin())
@@ -1199,8 +1201,8 @@ mod tests {
         assert_eq!(
             locks,
             [
-                "f2886704dd09f1ec13a298db4a71e4622106ef859c3f0f241b79082375f87f46",
-                "b395721d68cab28e3f34b57607ff38233ddb1165d6a0ea55ecd65ef4400dcca3",
+                "5736ca3c88ad1d6ea194997a63b22de0c7d34b9eee2dd85ec9a972d57f28c9a4",
+                "942f67398276d5c1e60a4f92b654418e1d3a38fbbbbc90cad0f560a4bf59543d",
             ]
         );
     }
