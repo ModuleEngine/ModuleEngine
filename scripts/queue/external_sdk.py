@@ -79,10 +79,10 @@ def reject_changed_sdk(project, env, log):
     sdk.verify_consumer(project)
 
 
-def test_consumer(project, target_args, env, log, expected=CONSUMER_TESTS):
+def test_consumer(project, target_args, env, log):
     build_consumer(project, "test", target_args, env, log)
     lines = set(log.read_text(encoding="utf-8").splitlines())
-    missing = sorted(name for name in expected if f"test tests::{name} ... ok" not in lines)
+    missing = sorted(name for name in CONSUMER_TESTS if f"test tests::{name} ... ok" not in lines)
     if missing:
         raise ValueError(f"Missing passing consumer tests in {log.name}: {missing}")
 
@@ -566,7 +566,7 @@ def ci_check():
 
 
 def ci_upgrade(previous):
-    """Rebuild a real consumer across the ModuleData change, retaining its source and lock."""
+    """Rebuild a real consumer across two native SDKs, retaining its source and lock."""
     import tempfile
 
     output = ROOT / "outputs/verification/sdk-upgrade"
@@ -576,11 +576,10 @@ def ci_upgrade(previous):
     env["CARGO_TARGET_DIR"] = str(ROOT / "target")
     products = ROOT / "target/release"
     project_id = "sample.counter.upgrade"
-    # This assertion first appeared in the newer template. Do not require
-    # test code that the previous consumer did not ship.
-    previous_tests = CONSUMER_TESTS - {"native_counter_excludes_stock_example_and_custom_systems"}
-    if sdk.full_source(previous) != "2e3193a3b39853c4e45f24142a11726c7569d21f":
-        raise ValueError("Expected the pinned SDK before ModuleData")
+    # Both pins use the native-only template, so all eight consumer checks
+    # (including exclusion of retired modules) apply to all three runs.
+    if sdk.full_source(previous) != "30efe2af6bc34fb1905bd2ee9c3426b224c94d5e":
+        raise ValueError("Expected the pinned native SDK before module-pin validation")
     with tempfile.TemporaryDirectory(prefix="me-upgrade-", dir=env.get("RUNNER_TEMP")) as directory:
         scratch = Path(directory).resolve()
         if scratch.is_relative_to(ROOT):
@@ -592,7 +591,7 @@ def ci_upgrade(previous):
         sdk.export_template(previous, template)
         old = sdk.export(previous, first / "sdk")
         new = sdk.export(ROOT, updated / "sdk")
-        key = "crates/engine-core/src/game.rs"
+        key = "crates/engine-core/src/graph.rs"
         if old == new or sdk.digest(first / "sdk" / key) == sdk.digest(updated / "sdk" / key):
             raise ValueError("Expected two SDKs with different Core implementations")
         game = first / "game"
@@ -613,7 +612,7 @@ def ci_upgrade(previous):
                 if actual != pin or sdk.verify_consumer(game) != pin:
                     raise ValueError("Explicit SDK update failed")
                 build_consumer(game, "build", [], env, output / f"{label}-build.log")
-            test_consumer(game, [], env, output / f"{label}-tests.log", expected=previous_tests)
+            test_consumer(game, [], env, output / f"{label}-tests.log")
             if locked != sdk.inventory(game, "sdk.lock.json"):
                 raise ValueError("Upgrade changed code, template files or Cargo.lock")
             delivery = scratch / label
@@ -642,7 +641,7 @@ def ci_upgrade(previous):
         if (game / "sdk.lock.json").read_bytes() != binding:
             raise ValueError("Rollback failed to restore the original SDK pin")
         sdk.write(output / "upgrade.json", results)
-        print("One unchanged external project, seven tests and 120 ticks before, after and after rollback",
+        print("One unchanged external project, eight tests and 120 ticks before, after and after rollback",
               flush=True)
 
 

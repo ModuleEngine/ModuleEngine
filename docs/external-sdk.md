@@ -308,15 +308,17 @@ even after package and lock hashes are refreshed.
 
 <a id="sdk-upgrade-check"></a>
 
-**SDK upgrade check.** The Linux [Player job](ci.md) uses the external
-counter template and SDK from [the revision before the ModuleData change](https://github.com/ModuleEngine/ModuleEngine/commit/2e3193a3b39853c4e45f24142a11726c7569d21f).
-After the first build the check keeps the original project, tools and
-`Cargo.lock`. It changes SDK sources, checks rejection with the old pin, updates
-the pin explicitly and rebuilds offline with locked dependencies. It then
-repeats the switch back. Each version must pass the seven original consumer
-tests, seal a game and run it for 120 ticks with the active source and SDK
-directories moved aside. This checks one source-compatible consumer. Code
-that depended on the former concrete map type can require changes.
+**SDK upgrade check.** The Linux [Player job](ci.md) takes the counter project
+and tools from the [first native reference for this check](https://github.com/ModuleEngine/ModuleEngine/commit/30efe2af6bc34fb1905bd2ee9c3426b224c94d5e).
+Both SDKs implement the v5 data contract. Their Core graph validators differ in
+how they check module pins. After the initial build the consumer's sources,
+tools and `Cargo.lock` stay fixed. On each switch the stale SDK pin must fail.
+The check explicitly updates the pin and rebuilds offline, then repeats the
+procedure to return to the original SDK. Before the switch, after it and after
+rollback, the project must pass all eight consumer tests, seal the game and
+run 120 ticks with its source and SDK directories moved aside. This covers one
+source-compatible native project. Projects using the retired scripting API
+are outside that contract.
 
 For native debugging, use the external project's ordinary dev build with its
 locked dependencies. On Windows retain the MSVC executable and matching PDB and

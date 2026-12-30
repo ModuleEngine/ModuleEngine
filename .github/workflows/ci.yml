@@ -211,11 +211,11 @@ jobs:
       - name: Build and replay the standalone SDK consumer outside the workspace
         env: *build_env
         run: python -B scripts/queue/external_sdk.py --ci-check
-      - name: Get the pinned source of the previous SDK
+      - name: Get the pinned native SDK before module-pin validation
         if: runner.os == 'Linux'
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: 2e3193a3b39853c4e45f24142a11726c7569d21f
+          ref: 30efe2af6bc34fb1905bd2ee9c3426b224c94d5e
           path: work/previous-sdk
           persist-credentials: false
       - name: Upgrade and roll back the previous external consumer
