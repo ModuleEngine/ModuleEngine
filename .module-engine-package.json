@@ -515,7 +515,7 @@
     "scripts/test_v051_usage.py": "c09deb2ceab755b904ab9c3e1a3c30fc4b3ddf9ab66ae99f7243af1319acde34",
     "scripts/verification.json": "2ee9f9a569229b3f36dc6b5d765fb298013ce4106605fee3e58c4bd4f48933c6",
     "crates/editor/src/ui_kit/icons.rs": "3456062ec3ef8c2d8b6a300fcbad560965a8ff3be26a9ec1b530fc9e3f172ebb",
-    "crates/editor/src/ui_kit/mod.rs": "8076bd05b0f164caebc8aff10ed513377deddd30017dd73925031ceb798ab1c1",
+    "crates/editor/src/ui_kit/mod.rs": "95ef3124d114e11f23b684fca7cb1fa1a0069420b9126525fd62eee1efaec9de",
     "crates/editor/src/ui_kit/tokens.rs": "ef956c704c35def599bbca77e0a74a0c0ef2c24d6e8dad0fa2c6cc87ee47cf02",
     "crates/editor/src/engine_overview/panel.rs": "6fa704bfa8b33fb2930a43e55881e2369f94f14ba47655f1dd441e2cffa71c9b",
     "crates/editor/src/game_ui/inspector_panel.rs": "bb1f6d660a6dc1c77dbc09e42dc33daf06b97cf55950f869ba437ac47ae25fdf",
@@ -523,7 +523,7 @@
     "crates/editor/src/render_graph_panel.rs": "8f2ab7d520669485748ccf40c0b48bb76ce28a2a324d6f36d95057cef2741b8c",
     "crates/editor/src/dialogs/new_project.rs": "2357fce1b50551fadd75453ae781ab6865da4547b8c408b6415d1489dbbcf6fa",
     "crates/editor/src/dialogs/report.rs": "4b49cf0c5e67e996a58f301969db4d2f68336bfbd5d25c46705d584e321d64bf",
-    "crates/editor/src/dialogs/unsaved.rs": "8c454c99fb645c749d1dc7f6702e5ae3184eda2f09ec470500dc02a1dbd69de1"
+    "crates/editor/src/dialogs/unsaved.rs": "d28a7356496dd30363c5b35497e8af5598ce26e569fe32ba5c2ba3993c43309f"
   },
   "module_sources": {
     "clock.time": [
@@ -17602,8 +17602,8 @@
     "scripts/graphics_acceptance.py": "d3116651b8b45d626b2a8fa18518c1987aafcc36b05c53b949bba862162ce2ac",
     "scripts/test_graphics_acceptance.py": "127eb9389648cfc7174fb413e137940ef21f564cc1e9fc239c87d5c6ab9ba8b3",
     "docs/editor-ui-islands-tokens.json": "0e6a332e353f708190da97c3af324ff25c53d57cd0f04d81565d646a0e6686d4",
-    "docs/editor-ui-islands.md": "271aca778855d30ed18905daa122986491a9952c5b18fbfa16d2f7494f6ab757",
-    "docs/ru/editor-ui-islands.md": "df498244dc32930d175b724eef68ae7c0c2b11ebf873d98c8892e2d0e7624b46",
+    "docs/editor-ui-islands.md": "d177348788aa95b76a2f7e9ae679059fdc0c7fc3ef450d066d026c66e15ea2d8",
+    "docs/ru/editor-ui-islands.md": "36abf04b885d6f026b12bae6ba411c3e919cc4cb23e4127f510f3ff7b84b9e52",
     "docs/ui-islands/before/01-start.png": "a92aa09112b38f00263f368ee6f06e3ef680e56e389dca3c7776b1c479010c7d",
     "docs/ui-islands/before/06-engine-tab.png": "49dc6d5477ca1c4b28942ef1841781429bc31116563ab989cd6ad53fcf7506ba",
     "docs/ui-islands/before/10-object-selected.png": "1a0e17eec88c987f5a7b165328e0dff2cb9286a1e8fae010626c3ec0cf2aaf3d",

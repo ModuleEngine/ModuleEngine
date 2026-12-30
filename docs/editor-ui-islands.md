@@ -421,7 +421,10 @@ same validated resource-copy/publication transaction; old callers retain their
 defaults. Cancel does not publish or replace the current document. No new
 template system, writer, project format or automatic profile selection is added.
 
-Unsaved titles name the pending operation; exporting uses Save and export.
+The heading is a distinct 38 pt strip with a left-aligned accessible label.
+Unsaved names the pending action and the project it affects. The explanation
+distinguishes checking the saved copy from exporting a particular package.
+The export action uses Save and export.
 The existing Save and continue, Use saved version, Don't save and Cancel meanings,
 draft blockers and resolution paths remain available. Navigation-only status is
 omitted from the dialog without changing stored diagnostics. Full errors remain

@@ -391,15 +391,32 @@ pub fn dialog_chrome_frame() -> egui::Frame {
 }
 
 pub fn dialog_heading(ui: &mut egui::Ui, title: &str) {
-    egui::Frame::new()
-        .inner_margin(egui::Margin::symmetric(DIALOG_BODY_PADDING, 0))
-        .show(ui, |ui| {
-            ui.add_sized(
-                Vec2::new(ui.available_width(), DIALOG_TITLE_HEIGHT),
-                egui::Label::new(egui::RichText::new(title).strong()).truncate(),
-            )
-            .on_hover_text(title);
-        });
+    let (rect, _) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), DIALOG_TITLE_HEIGHT),
+        egui::Sense::hover(),
+    );
+    ui.painter().rect_filled(
+        rect,
+        egui::CornerRadius {
+            nw: DIALOG_RADIUS,
+            ne: DIALOG_RADIUS,
+            sw: 0,
+            se: 0,
+        },
+        RAISED,
+    );
+    ui.painter()
+        .hline(rect.x_range(), rect.bottom(), Stroke::new(1., SELECTION));
+    let content = rect.shrink2(Vec2::new(f32::from(DIALOG_BODY_PADDING), 0.));
+    let mut heading = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(content)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    heading.set_clip_rect(rect.intersect(ui.clip_rect()));
+    heading
+        .add(egui::Label::new(egui::RichText::new(title).strong()).truncate())
+        .on_hover_text(title);
 }
 
 pub fn dialog_body<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -792,6 +809,39 @@ mod tests {
                     "{icon:?}: {rect:?}"
                 );
             }
+            output.drop_without_applying_deltas();
+        }
+    }
+    #[test]
+    fn heading_has_its_own_strip_and_keeps_long_title_inside_narrow_dialog() {
+        for width in [160., DIALOG_WIDTH] {
+            let ctx = egui::Context::default();
+            crate::app::editor_ui::configure(&ctx);
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_width(width);
+                dialog_heading(ui, "Save before opening a project?");
+            });
+            let strip = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if rect.fill == RAISED => Some(rect),
+                    _ => None,
+                })
+                .expect("distinct title strip");
+            assert_eq!(strip.rect.height(), DIALOG_TITLE_HEIGHT);
+            assert_eq!(strip.corner_radius.nw, DIALOG_RADIUS);
+            assert_eq!(strip.corner_radius.sw, 0);
+            let text = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some(text),
+                    _ => None,
+                })
+                .expect("title");
+            assert!((text.pos.x - strip.rect.left() - f32::from(DIALOG_BODY_PADDING)).abs() < 0.1);
+            assert!(text.pos.x + text.galley.size().x <= strip.rect.right());
             output.drop_without_applying_deltas();
         }
     }

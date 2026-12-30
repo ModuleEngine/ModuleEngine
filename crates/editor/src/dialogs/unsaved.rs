@@ -16,6 +16,38 @@ fn labels(action: &Action) -> (&'static str, &'static str) {
     }
 }
 
+/// Describe the pending intent without changing its guard or promising success.
+fn guard_message(action: &Action, project: &str) -> String {
+    match action {
+        Action::Export(kind) => {
+            let target = match kind {
+                ExportKind::Player => "Player",
+                ExportKind::Team => "Team package",
+                ExportKind::Source => "source package",
+            };
+            format!(
+                "\"{project}\" has unsaved changes. Exporting the {target} uses the saved project."
+            )
+        }
+        Action::Check => {
+            format!("\"{project}\" has unsaved changes. Checking uses the saved project.")
+        }
+        Action::Open | Action::OpenPath(_) => {
+            format!("Save changes to \"{project}\" before opening another project?")
+        }
+        Action::New(_) => format!("Save changes to \"{project}\" before creating another project?"),
+        Action::Quit => {
+            format!("\"{project}\" has unsaved changes. Save them before closing the editor?")
+        }
+        Action::Asset(_) => {
+            format!("Save changes to \"{project}\" before applying the asset operation?")
+        }
+        Action::Scene(_) => {
+            format!("Save changes to \"{project}\" before applying the scene operation?")
+        }
+    }
+}
+
 /// Keep rejection and recovery messages visible. Startup and window focus
 /// confirmations belong to the shell, not to the pending save decision.
 fn guard_status(status: &str) -> Option<&str> {
@@ -35,6 +67,7 @@ impl Editor {
             return;
         };
         let (title, primary) = labels(action);
+        let message = guard_message(action, &self.document.name);
         let secondary = if matches!(action, Action::Check | Action::Export(_)) {
             "Use saved version"
         } else {
@@ -48,7 +81,7 @@ impl Editor {
                 ui_kit::dialog_heading(ui, title);
                 ui_kit::dialog_body(ui, |ui| {
                     egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 180.).max(48.)).show(ui, |ui| {
-                        ui.label("Save the current project before continuing?");
+                        ui.label(&message);
                         self.module_tool_draft_resolutions_ui(ui);
                         if self.game_workbench.has_graph_draft() {
                             ui.label("There is a Gameplay Systems draft. Click Cancel, apply or discard the draft in the editor, then try saving again.");
@@ -75,6 +108,35 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn guard_message_identifies_the_document_and_pending_intent() {
+        for (action, intent) in [
+            (Action::Quit, "closing the editor"),
+            (Action::Open, "opening another project"),
+            (
+                Action::New(workspace_files::ProjectTemplate::Empty),
+                "creating another project",
+            ),
+            (Action::Check, "Checking uses the saved project"),
+            (
+                Action::Export(ExportKind::Player),
+                "Exporting the Player uses the saved project",
+            ),
+            (
+                Action::Export(ExportKind::Team),
+                "Exporting the Team package uses the saved project",
+            ),
+            (
+                Action::Export(ExportKind::Source),
+                "Exporting the source package uses the saved project",
+            ),
+        ] {
+            let message = guard_message(&action, "Crate Garden");
+            assert!(message.contains("Crate Garden"));
+            assert!(message.contains(intent), "{message}");
+        }
+    }
+
     #[test]
     fn guard_excludes_routine_startup_but_preserves_save_errors() {
         assert_eq!(guard_status("Renderer configuration applied"), None);
