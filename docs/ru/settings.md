@@ -39,7 +39,16 @@ Game тоже запрашивает полный физический разм�
 
 ## Настройка в меню игры и локальные предпочтения игрока
 
-Игровая система Custom Rust привязывает элемент управления к **ID настройки** — открытой Engine группе вариантов, например `antialiasing`. Она читает `ctx.setting(id).options` для ID и подписей вариантов, `selected` для действующего варианта, а `source`, `persistence` и `rejection` — для состояния. Разрешённый вариант запрашивается через `ctx.request_setting(id, option_id)`. Автор владеет заголовком меню, положением, подписями и порядком; ID прохода рендеринга и копия списка вариантов не нужны. [Пример Custom Rust](custom-rust.md#script-settings-menu) использует `ctx.script_ui` и ввод `ctx.ui_action`, ограниченный экземпляром. Team может править разрешённый игровой исходник, не получая прав изменения топологии.
+Нативное приложение связывает элемент меню с **ID настройки** — открытой Engine
+группой вариантов, например `antialiasing`. `GameHost::player_settings_snapshot`
+даёт ID/подписи вариантов, действующее `selected`, `source`, `persistence` и
+`rejection`. Приложение устанавливает проверенные описания через `set_player_menu`
+для точного нативного экземпляра в расписании и может явно вызвать
+`request_player_settings`. Обычный ввод Choice ограничен принятой привязкой
+владельца/пункта и публикуется только после принятия нативного тика. Автор задаёт
+заголовок, положение, подписи и порядок, не копируя ID проходов и рецепты вариантов.
+См. [нативные игры](native-game.md) и [владение Host](shared-game-host.md#player-settings).
+Team редактирует допустимые значения Project; правка нативного Rust требует исходной сборки.
 
 Resolver открывает только пригодные для привязки варианты постоянных параметров/включения. Каждый вариант должен определять одинаковый полный набор целей и отличаться от остальных вариантов. Рецепты с операциями над ресурсами, пересекающиеся цели разных групп, повторяющиеся команды одной цели внутри варианта, неполные наборы целей и одинаковые команды вариантов делают группу недоступной для такой привязки. Удалённая/непригодная настройка скрывает свой Choice. Если действующие controls пригодной группы не определяют ровно один вариант, она имеет `selected: None` и показывает **Runtime controlled**, а не произвольно выбранный вариант.
 
@@ -55,15 +64,12 @@ Resolver открывает только пригодные для привяз�
 
 Отклонённый запрос сохраняет прежний принятый выбор, сохранённые предпочтения и рабочее состояние и сообщает **Refused**. Допустимый принятый выбор при ошибке записи остаётся активным в текущей сессии и сообщает **Not saved / works until exit** с причиной хранения; это отличается от отказа. Повторный выбор текущего варианта может повторить сохранение. Принятый выбор и показанный кадр различаются: **Applying** виден, пока их снимки настроек отличаются. Изменение предпочтений игрока не переписывает авторские файлы Project и запечатанные файлы пакета. Транзакция Host, владение хранением и точные правила SDK описаны в [shared-game-host.md](shared-game-host.md#player-settings).
 
-В старой демонстрации контроллер читал `game.motion.speed` объекта 1 через типизированный `PropertyStore`. Код ниже показывает это обращение. Текущий корневой `project.json` содержит нейтральную сцену без этого контроллера.
+`PropertyStore` остаётся типизированным хранилищем авторских значений. Нативный
+код приложения может вызвать `resolved_properties(document, registry, live_ids)`
+для получения только активных значений/defaults реальных участников. Системы
+сохраняемой сцены читают зарегистрированные компоненты через `SystemContext`;
+Контекст исполнения исходных скриптов не устанавливается.
 
-~~~rust
-if let Some(speed) = ctx.component_property(1, "game.motion", "game.motion.speed")
-    .and_then(|value| value.as_f64())
-{
-    ctx.set_position(1, [(ctx.time * speed).sin() as f32, 0.4, 0.0]);
-}
-~~~
 
 Другие объекты не получают поле из-за одного установленного descriptor. Attach добавляет участие; Detach архивирует значения. Отключение feature-модуля убирает вклад из активных views/runtime, сохраняя данные для восстановления. Archive входит в Full save/export и local history, исключается из новой Team поставки.
 
@@ -71,7 +77,10 @@ if let Some(speed) = ctx.component_property(1, "game.motion", "game.motion.speed
 
 PropertySchema содержит namespaced id, label, scope, value_type, default, requires_modules/components. Scope: Global, Module, Object, Component {component}. Типы: конечный Number с включительным min/max, Boolean, Enum и Text с лимитом UTF-8 bytes. Видимость зависит от actual active modules/component participation.
 
-Global/Module поля редактируются в Project Settings; Object/Component фильтруются по выбранному объекту. resolved_properties подставляет defaults; archive не передаётся в ScriptContext. ctx.parameter/property/component_property и ctx.properties.global/modules читают активные resolved values.
+Поля Global/Module редактируются в Project Settings, а Object/Component
+фильтруются по выбранному объекту. `resolved_properties` передаёт нативным
+потребителям активные значения и defaults. Неактивный архив сохраняется в
+авторском хранилище и не входит в этот разрешённый набор.
 
 Engine Exposure связывает exposed numeric scalar с pass ID/name/range. VariantGroup содержит ready варианты разрешённых RenderCommand. Состав/порядок вариантов задаёт Engine; Project выбирает варианты/условия. Текущая renderer parameter граница числовая; Boolean/Enum choices pipeline представлены ready variants.
 

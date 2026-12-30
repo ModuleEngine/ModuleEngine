@@ -20,10 +20,11 @@ chosen goals. ARPG's existing example-driven tests include the example's
 core-only content file under `cfg(test)`; production ARPG has no dependency on
 the example package.
 
-The example's `document(base)` additionally supplies its crystal model reference,
-Custom controller source and counter state, schedule instance and project name.
-The caller supplies the configured engine/renderer document; these project
-choices do not live in the editor host or require an example-to-Vulkan dependency.
+The example's `document(base)` supplies its crystal model, native
+`game.interaction-feedback` schedule instance and project name. Its parameters
+select the actual player object, interaction color and sound cue. Counter state
+lives in the native executor's `system_states()["game-controller"]`. The caller
+supplies the engine/renderer document; no game-specific behavior belongs to Host.
 
 | System | Responsibility | Object components/resources |
 | --- | --- | --- |
@@ -174,6 +175,8 @@ from checks passed before this package extraction.
 60 FPS at 1920×1080 with up to 20 active enemies is the agreed acceptance target
 on the user's current PC and fixed content. These simulation tests alone do not
 prove the full exported Player meets that target; Player frame timings include
-rendering, content loading, Custom and audio and must be reported separately.
+rendering, content loading, native systems and audio and must be reported separately.
 Character skeletal animation, dynamic physics, asynchronous streaming and game
 save files are deferred.
+
+`ArpgEvent::Custom` is only an opaque named event variant; it does not activate a source compiler or worker.

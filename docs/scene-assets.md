@@ -82,9 +82,13 @@ Checkpoints and document merging do not move historical files automatically. Bef
 
 ## What updates automatically
 
-Stable IDs survive file moves. Known old paths are updated in scenes, prefabs, overrides, and archived data. Relative glTF/GLB URIs and literal HLSL includes are recalculated. Custom source code, source identifiers, and module names are not rewritten as paths.
+Stable IDs survive file moves. Known old paths are updated in scenes, prefabs, overrides, and archived data. Relative glTF/GLB URIs and literal HLSL includes are recalculated. Native source code, source identifiers, and module names are not rewritten as paths.
 
-For Rust Custom, use `ctx.asset_path("ID")`, then pass the resulting path to a file or content API. Arbitrarily constructed Rust paths cannot reliably be corrected automatically. A literal old path or computed file access without the ID API blocks move/delete and identifies the problematic Custom. Macro includes and unknown glTF extensions also require explicit resolution rather than a silent move.
+Native game code uses the asset IDs and paths explicitly declared by its
+package. Editor file operations update registered authored references, not Rust
+source or a compiled executable. Review dynamically constructed paths in the
+native project and rebuild when its code changes. Unknown glTF extensions and
+nonliteral HLSL includes still require explicit resolution before a safe move.
 
 The full contract, snapshot storage, extension API, and checks are described in [asset-workspace-api.md](asset-workspace-api.md). The installed Engine and game folder continue to have separate path bases; see [editor-workflow.md](editor-workflow.md).
 

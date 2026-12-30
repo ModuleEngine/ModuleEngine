@@ -39,7 +39,13 @@ Controls are described in [Player](player.md); the combat contract is in [gamepl
 
 On October 14, 2026, 136 workspace unit tests, formatting checks, Clippy for all targets, and rustdoc generation with `-D warnings` passed. New checks cover sector boundaries, targets without health, identical Object/ECS results, direction while moving the cursor during swing and windup, lethal hits, effect expiry, and preservation of authored colors/materials.
 
-The final exported Player was checked without Rust/Cargo in PATH and with DXC deliberately absent: it uses ready-made workers and SPIR-V. Object/ECS comparison, Custom rejection/rollback, death/Restart, and completion of both arenas passed. As before, automated completion uses a separate copy with increased health; the shipped game is unchanged by it.
+Native acceptance checks the exported application without Rust/Cargo or DXC
+on its launch path, using linked native systems and sealed SPIR-V. Compare
+Object/ECS state/events/images, native tick rollback, death/Restart and both
+arenas with the current source-bound verification. Automated completion still
+uses a separate high-health fixture and does not change the shipped game or
+prove its difficulty. Historical Custom-worker results describe their original
+snapshot and cannot accept the native replacement.
 
 A separate measurement of the actual Player window on RTX 4080 SUPER used 1920×1080, 20 living enemies, 30 warmup frames, and 120 measured frames. Mean frame period was 11.13 ms (89.83 FPS), p95 was 13.47 ms; there were no errors, and the 60 FPS target was met. The measurement used the ordinary scene, without user input or window focus. It is not a separate stress test of many simultaneously drawn attacks. Original 0.4 figures are retained separately in [release-v04](archive/release-v04.md).
 

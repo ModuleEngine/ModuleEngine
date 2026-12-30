@@ -9,8 +9,7 @@ scene/component values are Project authoring.
 
 After graph validation, Core adds one system per saved node to a single-threaded
 `bevy_ecs::Schedule` and explicitly orders consecutive nodes across stages. Each
-scheduled call runs the node's registered instance, including native ARPG and
-compiled Rust Custom. All nodes work on the same staged tick, so later nodes see
+scheduled call runs the node's registered instance, including installed native ARPG and game-owned systems. All nodes work on the same staged tick, so later nodes see
 the world, resources and events written earlier in that tick. The schedule uses
 the factories available in the selected composition. A Crate Garden composition
 can run without registering ARPG.
@@ -26,8 +25,7 @@ these callbacks replace the contribution's portable begin-tick and final-state
 codecs. A distinct Rust type identifies each adapter.
 
 The stock ARPG schedule decodes `ArpgFrame` once before its native nodes and
-encodes it once after them, including when the built-in Rapier and Custom Rust
-systems run between them. The [fixed-tick contract](shared-game-host.md#native-module-data)
+encodes it once after them, including when an installed native Rapier system runs between them. The [fixed-tick contract](shared-game-host.md#native-module-data)
 describes the opt-in and validation rules for retaining the native value.
 Systems that access portable module data receive a published value. The next
 native node reloads and validates any edits, and a final portable edit still
@@ -53,7 +51,7 @@ types consumed by this system. Their fields/defaults come from separately
 registered component schemas, and a schema owner need not be a scheduled system.
 Inactive data are absent from runtime entities without deleting authored values.
 A node's `params.components` can explicitly declare additional component
-types consumed by Custom Rust. Each saved `SystemNode` has a stable
+types consumed by the native system. Each saved `SystemNode` has a stable
 instance ID, module ID, parameters, pin-to-resource bindings and explicit `after`
 constraints. Before building the schedule, Core checks `after` against the saved
 stage and node order without reordering the graph. Each referenced node must
@@ -64,22 +62,7 @@ already appear earlier. Validation rejects:
 - Reading a resource before an earlier node has produced it, unless external.
 - A required predecessor appearing later or missing entirely.
 
-External resources are host-owned initial values. Current gameplay declares
-`GameWorld`, `GameInput`, `GameEvents` and produced `Positions`. `GameWorld` is a
-typed capability exposed as `SystemContext.game`; it is not copied into a large
-JSON blob for every node. `world(port)`/`world_mut(port)` check a declared service
-binding and return the portable world; `resource(port)` explicitly rejects a
-GameWorld service rather than returning its null envelope. Input and events also
-have typed context access through `input_resource`, `events_resource` and
-`events_resource_mut`. Their JSON resource envelopes are refreshed before each
-module: the input is the current host input, and events contain earlier modules'
-events. Within a module the typed events access is canonical; its JSON envelope
-is an entry-time snapshot. Custom
-resource types use `ResourceStore` JSON envelopes and exact type-name comparison.
-They do not yet provide a general language-independent binary ABI or schema
-checker for arbitrary custom JSON payloads. Native source is trusted and can use
-the public context directly even without a pin; metadata declares scheduling and
-editor contracts, not a security boundary.
+External resources are host-owned initial values. Gameplay declares `GameWorld`, `GameInput`, `GameEvents` and produced `Positions`. `GameWorld` is a typed capability exposed as `SystemContext.game`, not a large per-node JSON copy. `world(port)`/`world_mut(port)` check the declared service binding; `resource(port)` refuses a GameWorld service rather than returning a null envelope. Typed `input_resource`, `events_resource` and `events_resource_mut` expose current input and earlier nodes' events. JSON envelopes refresh at node entry and remain an entry-time snapshot within the node. Extension resource types use `ResourceStore` JSON envelopes and exact type names; there is no general binary ABI or arbitrary-payload schema checker. Native source is trusted compiled code. Normal composition, schema and SDK pin checks still apply before project launch; scheduling/editing metadata is not a sandbox.
 
 The native movement/collision `Positions` resource now publishes each ID as
 `{"position":[x,y,z],"lifetime":token}`. Collision also reads the previous
@@ -97,7 +80,7 @@ are reserved for serialization, UI, IPC and validation; see
 
 ```rust
 use module_engine_core::{ExecutableSystem, SystemContext, SystemDescriptor,
-    SystemRegistry};
+    SystemRegistry, SystemPort, ResourceAccess};
 use serde_json::Value;
 
 struct ClockCounter;
@@ -105,9 +88,7 @@ impl ExecutableSystem for ClockCounter {
     fn step(&mut self, ctx: &mut SystemContext<'_>, state: &mut Value)
         -> Result<(), String> {
         *state = Value::from(state.as_u64().unwrap_or(0) + 1);
-        ctx.events.push(module_engine_core::GameEvent::Custom {
-            name: "counter".into(), payload: state.clone(),
-        });
+        ctx.events_resource_mut("events")?.push(module_engine_core::GameEvent::new("counter", state.clone()));
         Ok(())
     }
 }
@@ -116,23 +97,17 @@ fn install_counter() -> Result<SystemRegistry, String> {
     let mut registry = SystemRegistry::builtin();
     registry.register(SystemDescriptor {
         id: "example.counter".into(), state_schema: "counter/1".into(),
-        components: vec![], ports: vec![], requires: vec![],
+        components: vec![],
+        ports: vec![SystemPort { name:"events".into(), data_type:"GameEvents".into(), access:ResourceAccess::ReadWrite }],
+        requires: vec![],
     }, |_| Ok(Box::new(ClockCounter)))?;
     Ok(registry)
 }
 ```
 
-Add its `SystemNode` to the saved execution graph, then construct
-`GameSession::new_with_registry(project, world_kind, registry)`. Native source
-modules currently require rebuilding the application, as in the earlier stage.
-The host may register a compiled Rust Custom adapter through this same boundary.
+Add its `SystemNode` to the saved execution graph, bind its `events` port to a declared external `GameEvents` resource, then construct `GameSession::new_with_registry(project, world_kind, registry)`. Native source modules require rebuilding the application. See [native game code](native-game.md) for the independent Cargo project and SDK boundary.
 
-The installed `custom.rust.update` adapter declares `world: GameWorld` ReadWrite,
-`input: GameInput` Read and `events: GameEvents` ReadWrite. Its saved node must bind
-all three services to matching declared resources, just like a native gameplay
-module; the canvas shows these ports and validates their connections. The node's
-`params.source_id` selects code from `custom_sources`, and optional
-`params.components` declares extra component names that this code consumes.
+The retired `custom.rust.update` adapter is not installed. Native systems declare the world/input/events ports they actually use and bind them to matching saved resources. There is no `source_id` lookup, per-node compiler, worker process or code cache. Old Custom node IDs and nonempty source maps are refused before host construction; authored data is not converted by deletion.
 
 <a id="physics-provider"></a>
 
@@ -225,7 +200,7 @@ choose targets independently and publishes intentions in actor order.
 
 Modules obtain parallel execution through `jobs@1`. They may neither
 create a private task pool nor activate their own Rayon. Work outside the
-tick, such as waiting for a Custom process or retiring a GPU resource,
+tick, such as file publication or retiring a GPU resource,
 may run in the background with no access to the live world. Rapier's
 `parallel` feature is disabled. The simulation schedule remains sequential.
 
@@ -256,14 +231,12 @@ state and defaults to the existing `validate` hook. In `GameSession`, the host
 validates the candidate and applies a portable command packet to the selected
 compatibility World provider, if present. The ECS journal is applied after all
 commit hooks succeed.
-Thus a provider rejection happens before script state or renderer overrides are
-published. The plain `SystemExecutor::step` uses a no-op host transaction.
+Thus a provider rejection happens before external system outputs are published. The plain `SystemExecutor::step` uses a no-op host transaction.
 
 A failure at any step, validation or publication invokes `rollback_tick` on
 entered systems in reverse order, rolls back the host transaction, then restores
 owned values. A rejected scheduled node prevents later nodes from entering the
-tick. The compiled Rust adapter uses these hooks to retain the previous
-script state and renderer overrides. A custom host target must implement
+tick. A native system stages its own external outputs through these hooks. A custom host target must implement
 `TickTransaction::rollback` for changes outside the executor's owned data. Native
 module effects such as file writes, OS calls and hidden mutable fields require
 their own rollback; they are not made reversible by the JSON snapshot. A rollback
@@ -304,7 +277,7 @@ Once installed, a replacement follows ordinary tick rollback semantics. If its
 first tick or host publication fails, it remains installed with pre-initialization
 portable state and retries initialization on the next tick; the retired old
 implementation is not restored or stopped again. This executable boundary is
-independent of the compiler-specific Custom source editor. Session transitions
+independent of any source editor. Session transitions
 and restarts still construct their systems from the session's installed registry;
 preparing one live instance does not rewrite that registry.
 
@@ -340,28 +313,8 @@ from `WorldObject` records.
 
 ## R1.5 verification
 
-On Windows x64 with Rust 1.99.0, replay the recorded input and check late-tick
-rollback through `GameHost` with:
+R1.5 is a historical replay baseline bound to merge `99884e6794737a3e40f3128fe14d3a919388dc23`, Windows x64 and Rust 1.99.0. Its original driver was `scripts/verify-r15.ps1`; reports lived under `outputs/r15/`, with `input.json` and `events.ndjson` in `outputs/r15/baseline/` or a directory passed through `-Baseline`. It compared the input and complete ordered event stream by SHA-256, with one row for every accepted tick including empty-event ticks. Without the original input file, the driver reconstructed witness moves and ARPG controls and checked that hash. These source-bound records remain available as historical evidence.
 
-```powershell
-./scripts/verify-r15.ps1
-```
+The historical Crate Garden run used an ARPG-free composition and completed `level01`–`level10` in 689 moves and 700 ticks. The ARPG `arena` run migrated `game-project.json` in memory and included the then-active Custom worker: 180 ticks produced 12 attacks, 35 hits, 15 deaths and 62 sound events. This describes headless fixed-step simulation at that snapshot, not native presentation, physical audio, persistence effects, `boss` or cross-platform determinism.
 
-The Windows Full checkout needs cached Cargo dependencies and the native Rust
-toolchain for the checked-in ARPG Custom worker. The script runs the same input
-twice, verifies the input and complete event stream against SHA-256 values
-recorded on merge `99884e6794737a3e40f3128fe14d3a919388dc23`, and writes evidence
-under `outputs/r15/`. With the original `input.json` and `events.ndjson` in
-`outputs/r15/baseline/` (or a directory passed via `-Baseline`), it replays that
-file and locates the first differing scene and tick. Otherwise it reconstructs
-the recorded input from the witness moves and ARPG controls and verifies its hash.
-Every accepted tick has one log row, including ticks with no events. Each event
-has its type and complete data in emission order.
-
-Crate Garden uses an ARPG-free composition and completes `level01` through
-`level10` with 689 moves in 700 ticks. The ARPG replay runs the Small monsters
-encounter (`arena`) from an in-memory migration of `game-project.json`, including
-its real Custom worker. In 180 ticks it emits 12 attacks, 35 hits, 15 deaths and
-62 sound events. The runs cover fixed-step simulation in the headless host.
-Native presentation, audio and persistence effects, the boss scene and
-cross-platform determinism are outside this replay's coverage.
+The current stock controller is the native `game.interaction-feedback` system, with the same saved instance ID and explicit world/input/events ports. Native replay and rollback checks replace the worker dependency; original input and event witnesses must remain comparable rather than being rewritten to make a run pass. Use the current [verification registry](verification.md) for the native candidate. A past replay or a successful format conversion does not establish acceptance of the new executable.

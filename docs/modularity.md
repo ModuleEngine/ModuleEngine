@@ -22,6 +22,8 @@ ModuleEngine lets a project choose implementations through shared contracts. A c
 | Components and tools | A values, B schemas and tools | Edit authored component values through installed schemas. New typed schemas and game-owned UI are native contributions. [Component registry](../crates/engine-core/src/component_schema.rs), [editor composition](../crates/editor-composition/src/lib.rs) |
 | Shader compilation and asset import | D for general replacements | Authoring uses DXC and a finite set of import formats. DXC can be located on the machine. There is no general drop-in compiler or importer registry. [Shader compilation](../crates/render-vulkan/src/compiler.rs), [asset formats](../crates/project-tools/src/asset_workspace.rs) |
 
+Game logic is implemented by statically registered native systems in a standalone Cargo project. The old Custom Rust nodes, node compiler, worker processes and code cache are retired; old authored inputs are refused without deleting their data. See [native game code](native-game.md). HLSL folder packages and installed scalar/world/render providers retain their separate contracts.
+
 ## Software3D in the renderer slot
 
 The built-in registry installs `render.software3d`. The viewport route selects its factory through the composition and GameHost. Software3D consumes scene snapshots and produces CPU RGBA8 frames immediately for Scene and Game. Its internal graph uses the fixed input → rasterizer → output route. The adapter advertises no pass presets, material preview, portable render controls or shader precompilation. Retained scene input and polling for native presentation tickets return an unsupported-operation error.

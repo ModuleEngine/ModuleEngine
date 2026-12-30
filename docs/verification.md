@@ -31,13 +31,7 @@ resource-dependent steps are excluded. Missing or unavailable selected tests
 fail the check. The [stage matrix](ci.md#stage-boundary) keeps the full
 workspace, feature, package and platform checks.
 
-The opt-in Rust P0 checks are queue-only: `rust-p0-sdk`, `rust-p0-journal` and
-`rust-p0-control` explicitly run their new ignored Editor tests in Release with
-`rust-prototype-observation`. `rust-p0-team`, `rust-p0-stale` and `rust-p0-cancel`
-run existing negative controls on that same executable. The reviewed `rust-p0-*`
-queue route supplies isolated output, source provenance and process role; do not
-run these profiles directly against author data. A missing capability, empty test
-selection, changed binary or failed journal blocks timing. See the [P0 contract](rust-prototype-p0.md).
+On Windows `native-editor-contracts` checks Editor publication, delivery permissions, native application tests and the R1.5 replay. `native-game-contracts` covers the runtime libraries. `native-integration-check` checks the workspace and the separate Native Garden project. [Native gameplay controls](rust-prototypes.md) require a real input and a deliberately invalid replay. Match the test names, executable and snapshot before interpreting a pass.
 
 [Editor diagnostics](editor-diagnostics.md) is a separate bounded route using a supplied
 normal executable, generated fixtures and validated native captures; it does not build an Editor.
@@ -74,11 +68,7 @@ The Windows wrapper for new profiles also does not replace `CARGO_HOME`: if the 
 offline registry is in `.work/cargo-home`, before running set
 `$env:CARGO_HOME = (Resolve-Path .work/cargo-home).Path`. Use the actual
 installed cache; Cargo diagnoses missing packages, rather than fixing them
-through downloading or cleanup. Tests that compile Custom SDK workers or read
-their offline dependency sources check the selected Cargo cache once per test
-process. If dependencies are missing, each affected test reports its reason and
-the `cargo fetch --locked` preparation command. CI requires those dependencies
-and fails if an SDK test reports a cache skip.
+through downloading or cleanup. For an offline build, fetch the dependencies of each independent workspace on a connected machine first. Keep each lockfile with its workspace.
 
 ```powershell
 $python = 'C:\path\to\python.exe'
@@ -108,19 +98,17 @@ arguments retain the previous heavy legacy suite**.
 
 | Profile | Scope | What it does not confirm |
 | --- | --- | --- |
-| `quick` | `cargo fmt --all -- --check`, all lib tests of `module-engine-core` and `module-engine-project`. | Not the workspace, Editor, Vulkan runtime, secondary Custom builds, or ignored acceptance. Cold compilation can still be slow. |
+| `quick` | `cargo fmt --all -- --check`, all lib tests of `module-engine-core` and `module-engine-project`. | Not the workspace, Editor, Vulkan runtime, or ignored acceptance. Cold compilation can still be slow. |
 | `contracts` | Quick plus [system access](module-execution.md) with `system-access-checks` in Core, ARPG, Rapier, Puzzle and the legacy external system test, Cargo product selection, Inspector and workflow preservation, diagnostic personal-path isolation, G1/ARPG [collision replay](physics-rapier.md#verify), [AABB and Rapier slot coverage](physics-rapier.md#axis-aligned-box-physics), Kira mixing and editor transform/picker contracts. | Headless. Use the explicit loopback and picker checks for device and desktop evidence. |
 | `perf-cpu` | Sequential native Release R1.4, R1.9 and G1 timing probes with machine-readable metrics. | Use the paired comparison for a regression verdict. Desktop, GPU, audio and storage IO have separate checks. |
 | `perf-cpu-module-boundary` | Paired Release executor timings for JSON and typed module data at 8, 64 and 512 neutral counter nodes. | Baseline measurement with an equivalence check. Reports the median and range of per-batch tick timings. |
-| `perf-cpu-custom` | The `perf-cpu` probes plus 300 timed Host ticks through a real Custom Rust worker, after warmup. Mean and p95 block paired regression acceptance. | Uses a native SDK and a headless Host with services disabled. Use `scripts/perf_cpu.py --profile perf-cpu-custom` for a comparison against a baseline with the same probe. |
-| `script-runtime` | Runtime registration and compatibility, relocated Custom Rust, presentation and preferences rollback, sealed Team policy, an archived project round trip and Editor Stop/Play reuse and Apply Rust. | Requires the native SDK and offscreen Vulkan for the relevant fixtures. The two menu instances use separate workers, including a scheduled module with a different ID. |
 | `module-parity` | G1 and ARPG collision replay and offscreen Host/Vulkan parity on Windows and Linux. Windows also checks the pinned R1.5 event stream and reference Game and exported Player frames. | The replay hash and Windows golden frames are platform-specific. Use the separate routes for desktop interaction and performance. |
 | `clippy` | Strict Clippy on all workspace targets and features, followed by the default Release Editor binary. Both passes use `-D warnings` and the pinned native toolchain. | No formatting, tests, or runtime checks; not engine or delivery acceptance. |
 | `feature-subsets` | Six single-game Editor/Player builds, three Editor profiles, eight headless Player service combinations, and Player with glTF. Checks normal/build dependency graphs, hashes native executables and reads the installed Editor catalogs. Creates and rechecks an empty project with `authoring-min`. | Builds, catalog checks and neutral CLI authoring. No runtime, GPU or audio-device acceptance. |
 | `render` | glTF import, CPU graph and cache checks, native DXC, offscreen Vulkan, and Editor FXAA authoring. On Windows it also captures the post-effect and character fixtures and checks package replacement and standalone export. | The sample's native Editor interaction uses [the separate window route](local-queue.md). Production delivery and performance require their own acceptance. |
-| `native` | Five explicit ignored tests: Stop/reuse, slow-UI/hot-apply, native linker, cache context, and Windows executable spellings. | Not desktop benchmark, screen latency, Full export, or strict 60 FPS. A Windows-only test is marked `skipped` on Linux, not passed. |
-| `native-tools` | Three native linker/cache/executable-spelling checks from `native`, without GameUI or GPU. | Not full `native`; a Windows-only test is marked `skipped` on Linux. Used by Windows CI. |
-| `export-reproducibility` | Builds two independent Release Editors and exports the same active Custom scene from two isolated source and target roots. | Windows only. Archives both Player manifests and raw workers, both Team Editor binaries, and the actual standalone Player menu evidence. |
+| `native` | Ten steps covering native project identities and round trips, readiness, slow and faulted GameHost, menu, physics rollback and build tools. | Offscreen. No desktop input, full delivery or timing acceptance. Inspect capability skips. |
+| `native-tools` | Cargo product selection, native build cache isolation and ownership of native jobs. | These three steps omit gameplay and GPU checks. |
+| `export-reproducibility` | Two independent Release builds export the same native settings project from separate source and target directories. | Windows only. Compares Player and Team files and exercises a different installed menu choice with persistence. |
 | `package` | Two ignored `game_package` checks: native target modes and concurrent immutable snapshots. They build minimal Cargo fixtures and execute their products. | **Not a real Full/Team/Player game export, relocation, or full delivery acceptance.** These CLI checks remain a targeted/legacy route. |
 
 Linux CI also runs `native-window-acquire-recovery` under Xvfb with Mesa and Khronos validation. It interrupts recording after swapchain acquisition, retries after a fence reset without submission, and checks shutdown following an error. Windows can run the same test explicitly on a Vulkan desktop.
@@ -227,7 +215,7 @@ select that installation and grant Full authoring before the scenario runs.
 Workflow projects and their Engine installation use sibling directories, so Save As
 copies only the project. Cleanup belongs to the test that created the directory.
 
-These file-command fixtures do not compile a game or Custom worker. Native and
+These file-command fixtures do not compile a game. Native and
 package checks continue to use their actual source/toolchain contexts. Checkout
 package metadata is not refreshed by the fixtures; an old or incomplete inventory
 still fails the production source check. This prevents unrelated checkout metadata
@@ -319,7 +307,7 @@ are slower; the limit for the two large matrices is 300 seconds, without changin
 | Only neutral Core or Project data/history | `quick` | Targeted regression for the changed contract. |
 | Inspector, schemas/defaults, prefab, authored JSON | `contracts` | A separate scenario for new UI behavior; four previous regressions do not check every window. |
 | Save As, Assets, and file Undo/Redo history | `contracts` | A targeted scenario for the new failure; bounded matrices do not replace other export/authoring contracts. |
-| Custom compiler, toolchain, store, lifecycle/slow ticks | `contracts`, then `native` | Measurements without competing native/GPU/build operations; desktop/cold-start are checked separately when those requirements change. |
+| Native systems, game state, host lifecycle or failure | `contracts`, then `native` | Compare fresh and reopened gameplay with `native-game-routes`. Measure cold start and window input separately when affected. |
 | Cargo product selection or Player packaging | `contracts`, then `package` | For changed export/delivery, separate Full/Team/Player acceptance of the real game. |
 
 This is an initial set, not permission to skip checking new behavior. For a
@@ -334,11 +322,9 @@ or a successful small test change without a new reason is unnecessary.
 The registry gives each `#[ignore]` test a purpose and either a profile or
 manual execution instructions. [Verification registry](../scripts/verification.json).
 
-- [Rust prototype controls](rust-prototypes.md) use the Windows queue route `rust-prototype-routes`. It runs the ignored Player integration test on isolated profiles, then validates both replays. No default profile runs the probe.
+- [Native gameplay controls](rust-prototypes.md) use the Windows queue route `native-game-routes`. It runs the ignored Player integration test on isolated profiles, then validates both replays. No default profile runs the probe.
 - `runtime_delivery::tests::emit_stage4_software_inactive_vulkan_fixture` — only
   fixture preparation; requires a new absolute `MODULE_ENGINE_STAGE4_FIXTURE_PATH`.
-- `compat_tests::audit_slow_custom_catchup_wall_time` — historical diagnostics;
-  not a gate for new behavior or performance.
 - `app::panes::tests::g1_team_registered_palette_pointer_apply_history_save_preserves_frozen_execution`
   requires an actual exported Team delivery in `MODULE_ENGINE_TEST_TEAM_ROOT`.
 - The native Kira loopback test in `module-engine-host-services` requires the
@@ -352,9 +338,7 @@ manual execution instructions. [Verification registry](../scripts/verification.j
   queue route. The exact Release test covers 10, 1,000 and 10,000 prior moves,
   with separate simulation and first snapshot timings. It has no renderer or
   disk service. Keep its samples separate from the paired `perf-cpu` results.
-- The two [R1.2 integration cases](ecs-world.md#r12-verification) run sequentially
-  from the Full checkout. They compile Rust workers for the migrated game
-  round trip and the standalone Player export.
+- Use [native project checks](ecs-world.md#r12-verification) to validate stable IDs and game round trips. Test actual Player export separately.
 - The manual R7.1 Vulkan integration test checks GameHost playback and static
   import with pinned external Khronos GLBs and a new evidence directory.
   [R7.1 playback procedure](content.md#gltf-animation).
@@ -363,9 +347,7 @@ These six G1 checks retain their separately recorded execution and scope in the
 [G1 delivery](archive/g1-delivery-20261027.md) and [continuation](archive/g1-verification-20261101.md).
 See the individual profile or manual instructions in the registry for current execution.
 
-- The [two R6.1 checks](physics-rapier.md#verify) compile Custom workers and
-  measure the complete Rapier step. Run both separately without competing
-  builds, with the S2 budget scored in Release.
+- [Rapier acceptance](physics-rapier.md#verify) covers native queries and rollback. Run the S2 timing test separately in Release on an uncontended machine.
 
 The registry does not provide an arbitrary `--step` that could silently enable the emitter.
 For each new ignored test, record its purpose and select a profile or an explicit exclusion.
@@ -598,8 +580,6 @@ Full/Team/Player delivery acceptance were not repeated in this rollout. Linux
 `native`/`package` were not run by the new launcher. Open cold-start/60 FPS and
 hardware Linux goals are not completed by these checks.
 
-## Custom worker latency diagnostics
+## Native host fault checks
 
-The lifecycle verification distinguishes the 150 ms Custom exchange deadline from its outer snapshot wait. For the retained-input retry checks only, a latched fault in the expected or a newer epoch returns the original fault and acknowledgement context immediately: further simulation cannot acknowledge the input. A fault from an older epoch does not reject a pending explicit restart. A satisfied predicate still wins, including checks that intentionally expect a fault. This test diagnostic does not alter the worker deadline or establish the cause of an unexpected timeout.
-
-The existing 240 ms fault-latch fixture also checks the immediate diagnostic against a real latched fault: the original error and acknowledgement context survive, and the outer wait is not consumed. The same fixture retains expected-fault and explicit-restart checks. This does not investigate or correct the initial 150 ms timeout.
+The slow-system fixture delays a real native step and verifies responsive UI polling and input edges. The failure fixture injects a rejected step. A fault stays latched until an explicit restart. Check the original error and the epoch so a late result from an earlier session cannot satisfy the restart. These checks establish host behavior. They do not measure game or presentation latency.

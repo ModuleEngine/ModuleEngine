@@ -24,8 +24,7 @@ game actions must use `draw_controls_for`.
 It receives Core `GameUiStatus` alongside the same immutable game state and
 presentation arguments, and returns Core `GameUiResponse`. The status contains
 `can_close_application`, current `services` diagnostics and current host `errors`.
-It is application context, separate from authored data, gameplay state and the
-Custom wire protocol. Service diagnostics expose current recovery/error state;
+It is application context, separate from authored data, gameplay state and native system implementation. Service diagnostics expose current recovery/error state;
 historical Activity failures do not become permanently latched game UI errors.
 
 `GameUiResponse.input` carries ordinary `GameInput`; `close_application` is a
@@ -103,7 +102,7 @@ export and starting Play require Apply or Discard first. Open/New/Close cannot
 bypass them through Don't save. The guard and operation report offer per-tool
 `Discard module draft`, including when its owner is inactive or its pane closed;
 no unavailable source callback runs to discard it. Cancel returns to the current
-project. Other module, JSON, Rust and execution drafts are not cleared. These
+project. Other module, JSON and execution drafts are not cleared. These
 guards prevent a first gameplay tick and its effects; they do not remove existing
 stopped-preview preparation reads. They do not persist a draft across a crash.
 

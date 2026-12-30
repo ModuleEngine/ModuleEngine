@@ -316,9 +316,9 @@ Complete EN/RU meaning comes from one bilingual catalogue. All pictures are desi
 
 - RMB release after a pan never opens the search; insertion uses the pointer’s original scope/position.
 
-- Root/GPU descriptors differ; Gameplay Systems uses its system palette and Rust only supported visual operations.
+- Root/GPU descriptors differ; Gameplay Systems uses its installed native system palette.
 
-- Enter confirms an enabled result, Escape closes; no decorative unavailable nodes and no arbitrary Rust AST creation.
+- Enter confirms an enabled result, Escape closes; no decorative unavailable nodes or source-code editing.
 
 **Actions / controls:** `Search nodes`, `Scope`, `Compatible categories`, `Create selected`
 

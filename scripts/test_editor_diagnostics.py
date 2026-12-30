@@ -240,7 +240,7 @@ class LauncherTests(unittest.TestCase):
                 code, report = self.launch(*extra)
                 self.assertEqual(code, 2)
                 self.assertIsNone(report)
-        for extra in (("--view", "unknown"), ("--scenario", "unknown"), ("--menu", "missing")):
+        for extra in (("--view", "unknown"), ("--view", "custom"), ("--scenario", "unknown"), ("--menu", "missing")):
             with self.subTest(extra=extra), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
                 diagnostics.main(["--editor", str(self.editor), *extra], root=self.root)
             self.assertEqual(raised.exception.code, 2)

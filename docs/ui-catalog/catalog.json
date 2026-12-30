@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "date": "2026-11-14",
+  "date": "2026-12-30",
   "status": "design_proposal",
   "state_names": {
     "ready": {
@@ -569,8 +569,8 @@
         "ru": "Tools → Project Settings или Windows → Project Settings."
       },
       "rights": {
-        "en": "Only Engine-exposed controls and participating owner schemas; same rules apply to scripts.",
-        "ru": "Только разрешённые Engine элементы и схемы участвующих владельцев; скрипты подчиняются тем же правилам."
+        "en": "Only Engine-exposed controls and participating native owner schemas.",
+        "ru": "Только разрешённые Engine элементы и схемы участвующих нативных владельцев."
       },
       "status": "current_surface",
       "requirements": [
@@ -1278,8 +1278,8 @@
         "ru": "Windows → Game; общий Play и локальные элементы управляют одной сессией."
       },
       "rights": {
-        "en": "Existing GameHost preparation, source/compiled logic capabilities and bounded worker/input contracts.",
-        "ru": "Существующие подготовка GameHost, права исходников/скомпилированной логики, ограниченные worker/input-контракты."
+        "en": "Native GameHost preparation, installed game systems and bounded actor/input contracts.",
+        "ru": "Подготовка нативного GameHost, установленные игровые системы и ограниченные контракты actor/input."
       },
       "status": "current_surface",
       "requirements": [
@@ -1329,8 +1329,8 @@
           "ru": "Play временный, не несохранённый авторский документ; запуск ограничивают существующие проверки черновиков."
         },
         "error": {
-          "en": "Worker/input/Custom error pauses or rejects according to its contract; show state tick/pixel revision and recovery route.",
-          "ru": "Ошибка worker/input/Custom останавливает/отклоняет по контракту; показать такт/ревизию кадра и восстановление."
+          "en": "Native actor/input error pauses or rejects according to its contract; show state tick/pixel revision and recovery route.",
+          "ru": "Ошибка нативного actor/input останавливает/отклоняет по контракту; показать такт/ревизию кадра и восстановление."
         },
         "restricted": {
           "en": "Show the exact Full/Team/source/Play restriction; no workspace tab grants permission.",
@@ -1508,120 +1508,6 @@
       ],
       "coverage": {
         "editor_type": "GameSystems"
-      }
-    },
-    {
-      "id": "P12",
-      "group": "panes",
-      "label": {
-        "en": "Custom / Rust — side by side",
-        "ru": "Custom / Rust — рядом"
-      },
-      "sources": [
-        "crates/editor/src/panes.rs::rust_area",
-        "crates/editor/src/app.rs::custom_panel",
-        "crates/editor/src/game_ui.rs::custom_editor_ui",
-        "docs/custom-rust.md"
-      ],
-      "purpose": {
-        "en": "Edit a named Rust source and its supported visual representation while observing candidate status.",
-        "ru": "Редактировать именованный Rust и поддержанное визуальное представление со статусом кандидата."
-      },
-      "entry": {
-        "en": "Windows → Custom / Rust; source picker and Text/Graph/Side by side select local views (V07/V08).",
-        "ru": "Windows → Custom / Rust; выбор исходника и Text/Graph/Side by side меняют вид (V07/V08)."
-      },
-      "rights": {
-        "en": "Use can_edit_source and the real game/non-game slot policies; not all Rust editing is inferred to require Full.",
-        "ru": "Использовать can_edit_source и настоящие правила game/non-game слотов; не объявлять весь Rust доступным только Full."
-      },
-      "status": "current_surface",
-      "requirements": [
-        {
-          "en": "Text, supported graph and side inspector share the same source; show the exact slot and game/root context.",
-          "ru": "Текст, поддержанный граф и боковой inspector разделяют исходник; видны слот и game/root-контекст."
-        },
-        {
-          "en": "Unsupported Rust stays editable as preserved text fragments; no claim of full Rust visual coverage.",
-          "ru": "Неподдержанный Rust сохраняется текстовыми фрагментами; полной визуальной поддержки языка нет."
-        },
-        {
-          "en": "Compiler error retains working code/state. Compatible hot reload keeps state; reset/migration requires explicit V09 action.",
-          "ru": "Ошибка сохраняет рабочий код/состояние. Совместимое обновление сохраняет состояние; reset/migration явны в V09."
-        }
-      ],
-      "actions": [
-        "Choose source",
-        "Text",
-        "Graph",
-        "Side by side",
-        "Apply Rust",
-        "Open state recovery"
-      ],
-      "layout": {
-        "template": "rust_both",
-        "rows": [
-          "Source|game-controller|Game slot",
-          "Rust text|fn update(ctx: &mut Context) {|    // game-specific code\n}",
-          "Visual graph|Supported commands|Text fragment preserved",
-          "Candidate|Working revision 12|No pending compilation"
-        ],
-        "code": "fn update(ctx: &mut ScriptContext) {\n    let x = ctx.time.sin() as f32;\n    ctx.set_position(1, [x, 0.4, 0.0]);\n    ctx.set_render_parameter(\"tonemap\", \"exposure\", 1.4);\n}"
-      },
-      "states": {
-        "ready": {
-          "en": "Selected data and actual command availability are visible.",
-          "ru": "Видны выбранные данные и настоящая доступность команд."
-        },
-        "empty": {
-          "en": "No editable source for this context: explain the slot/permission and show only an already supported navigation route.",
-          "ru": "В контексте нет редактируемого исходника: объяснить слот/права, дать только поддержанный переход."
-        },
-        "busy": {
-          "en": "Candidate compiling off the UI thread; show slot/revision and retain previous working code/state.",
-          "ru": "Кандидат компилируется вне UI; показать слот/ревизию, сохранить рабочий код/состояние."
-        },
-        "draft": {
-          "en": "Mark local edits separately from saved/applied data; commit only through the existing validated transaction.",
-          "ru": "Отметить локальные правки отдельно от сохранённого/применённого; записывать через существующую проверенную транзакцию."
-        },
-        "error": {
-          "en": "Compiler/ABI/state rejection names the candidate and keeps its text; the current source must match before reset/migrate.",
-          "ru": "Ошибка компилятора/ABI/состояния называет кандидата и сохраняет текст; перед reset/migrate исходник должен совпадать."
-        },
-        "restricted": {
-          "en": "Show the exact Full/Team/source/Play restriction; no workspace tab grants permission.",
-          "ru": "Показать конкретное ограничение Full/Team/исходников/Play; вкладка раскладки не выдаёт права."
-        },
-        "missing": {
-          "en": "Keep stable IDs and missing references inspectable; never silently replace or activate a dependency.",
-          "ru": "Сохранить доступность стабильных ID и отсутствующих ссылок; не подменять и не включать зависимость молча."
-        },
-        "compact": {
-          "en": "Stack secondary sections or use explicit overflow; preserve scope, primary action, error and navigation without shrinking text.",
-          "ru": "Сложить второстепенное вертикально или убрать в явное меню; сохранить область, основное действие, ошибку и навигацию без уменьшения текста."
-        }
-      },
-      "keyboard": {
-        "en": "Keyboard focus stays inside the active context; Escape cancels only its uncommitted gesture or popup.",
-        "ru": "Фокус остаётся в активном контексте; Escape отменяет только его незавершённый жест или popup."
-      },
-      "persistence": {
-        "en": "Preserve exact authored data, stable IDs and personal view state; use existing validated history/persistence paths.",
-        "ru": "Сохранить точные авторские данные, стабильные ID и личный вид; использовать существующие проверенные историю/сохранение."
-      },
-      "acceptance": [
-        {
-          "en": "Reach the surface through its stated entry; verify normal and every applicable state without changing another scope.",
-          "ru": "Открыть указанным путём; проверить обычное и все применимые состояния без изменения другой области."
-        },
-        {
-          "en": "Check permissions, narrow layout, keyboard focus, Cancel/error preservation and the actual command result.",
-          "ru": "Проверить права, узкую раскладку, фокус, сохранность при Cancel/ошибке и настоящий результат команды."
-        }
-      ],
-      "coverage": {
-        "editor_type": "RustCustom"
       }
     },
     {
@@ -2060,8 +1946,8 @@
           "ru": "Нет ошибок графа — результат проверки, не сертификация всех подсистем/производительности."
         },
         "busy": {
-          "en": "Render/Custom preparation is indeterminate unless real progress exists; keep operation ownership and last-good state visible.",
-          "ru": "Подготовка рендера/Custom без процентов, если нет измерений; видны владелец операции и рабочая версия."
+          "en": "Renderer/native GameHost preparation is indeterminate unless real progress exists; keep operation ownership and last-good state visible.",
+          "ru": "Подготовка рендера/нативного GameHost без процентов, если нет измерений; видны владелец операции и рабочая версия."
         },
         "draft": {
           "en": "NA: this view does not own an authored draft; show project dirty state only in the shell.",
@@ -3448,520 +3334,6 @@
       "coverage": {}
     },
     {
-      "id": "V06",
-      "group": "views",
-      "label": {
-        "en": "Rust visual-node inspector",
-        "ru": "Инспектор визуальной ноды Rust"
-      },
-      "sources": [
-        "crates/editor/src/app.rs::code_inspector",
-        "crates/editor/src/panels.rs::command_inspector"
-      ],
-      "purpose": {
-        "en": "Explain and edit supported scalar/command nodes while preserving unsupported text fragments.",
-        "ru": "Объяснять/менять поддержанные scalar/command-ноды с сохранением текстовых фрагментов."
-      },
-      "entry": {
-        "en": "Select a node in the Rust visual graph; the source/slot stays visible.",
-        "ru": "Выбрать ноду графа Rust; исходник/слот видим."
-      },
-      "rights": {
-        "en": "Actual supported parser node and current source policy, never arbitrary full-language AST editing.",
-        "ru": "Настоящая поддержанная нода парсера и правила исходника, не произвольный AST всего языка."
-      },
-      "status": "current_surface",
-      "requirements": [
-        {
-          "en": "Show selected operation and editable typed values only where supported.",
-          "ru": "Показать операцию и редактируемые типизированные значения только при поддержке."
-        },
-        {
-          "en": "Opaque Rust fragments open as text; visual edits update the same source through its existing candidate path.",
-          "ru": "Непрозрачный Rust открывается текстом; визуальная правка меняет тот же исходник через кандидата."
-        },
-        {
-          "en": "Different Custom instances never share mutable runtime state merely because compiled code is reused.",
-          "ru": "Экземпляры Custom не разделяют изменяемое состояние из-за общего скомпилированного кода."
-        }
-      ],
-      "actions": [
-        "Edit supported value",
-        "Open fragment as text"
-      ],
-      "layout": {
-        "template": "code_node",
-        "rows": [
-          "Source / slot|game-controller|Current candidate",
-          "Operation|Supported command|Typed parameters",
-          "Unsupported fragment|Editable Rust text|Preserved verbatim"
-        ],
-        "widgets": [
-          {
-            "label": "Source / slot",
-            "value": "game-controller",
-            "kind": "readonly",
-            "rule": {
-              "en": "Selected source/slot cannot be changed by editing a node label.",
-              "ru": "Выбранный исходник/слот не меняется подписью ноды."
-            },
-            "meta": ""
-          },
-          {
-            "label": "Selected operation",
-            "value": "Supported number parameter",
-            "kind": "readonly",
-            "rule": {
-              "en": "Only an actually supported scalar/command node has a visual editor.",
-              "ru": "Визуально правится только действительно поддержанная scalar/command-нода."
-            },
-            "meta": ""
-          },
-          {
-            "label": "Number value",
-            "value": "1.0",
-            "kind": "number",
-            "rule": {
-              "en": "Typed supported parameter updates the same Rust source.",
-              "ru": "Поддержанный типизированный параметр меняет тот же Rust."
-            },
-            "meta": ""
-          },
-          {
-            "label": "Text fragment",
-            "value": "Open preserved Rust as text",
-            "kind": "readonly",
-            "rule": {
-              "en": "Unsupported syntax remains text rather than fake editable fields.",
-              "ru": "Неподдержанный синтаксис остаётся текстом, не фиктивными полями."
-            },
-            "meta": ""
-          }
-        ]
-      },
-      "states": {
-        "ready": {
-          "en": "Selected data and actual command availability are visible.",
-          "ru": "Видны выбранные данные и настоящая доступность команд."
-        },
-        "empty": {
-          "en": "Explain the missing selection or empty collection; offer only a supported creation or navigation route.",
-          "ru": "Объяснить отсутствие выбора или пустой список; предлагать только поддержанное создание или переход."
-        },
-        "busy": {
-          "en": "Show the real pending operation and last-good revision; prevent conflicting edits without blocking navigation.",
-          "ru": "Показать настоящую операцию и последнюю рабочую ревизию; блокировать конфликтующие правки, не навигацию."
-        },
-        "draft": {
-          "en": "Mark local edits separately from saved/applied data; commit only through the existing validated transaction.",
-          "ru": "Отметить локальные правки отдельно от сохранённого/применённого; записывать через существующую проверенную транзакцию."
-        },
-        "error": {
-          "en": "Parser/compilation failure keeps editable source and previous runtime; unsupported structure is not discarded.",
-          "ru": "Ошибка парсера/компилятора сохраняет исходник/runtime; неподдержанная структура не выбрасывается."
-        },
-        "restricted": {
-          "en": "A node not visually supported is text-only with an explanation, not a dead editable numeric field.",
-          "ru": "Визуально неподдержанная нода текстовая с объяснением, не неработающее числовое поле."
-        },
-        "missing": {
-          "en": "Keep stable IDs and missing references inspectable; never silently replace or activate a dependency.",
-          "ru": "Сохранить доступность стабильных ID и отсутствующих ссылок; не подменять и не включать зависимость молча."
-        },
-        "compact": {
-          "en": "Stack secondary sections or use explicit overflow; preserve scope, primary action, error and navigation without shrinking text.",
-          "ru": "Сложить второстепенное вертикально или убрать в явное меню; сохранить область, основное действие, ошибку и навигацию без уменьшения текста."
-        }
-      },
-      "keyboard": {
-        "en": "Keyboard focus stays inside the active context; Escape cancels only its uncommitted gesture or popup.",
-        "ru": "Фокус остаётся в активном контексте; Escape отменяет только его незавершённый жест или popup."
-      },
-      "persistence": {
-        "en": "Preserve exact authored data, stable IDs and personal view state; use existing validated history/persistence paths.",
-        "ru": "Сохранить точные авторские данные, стабильные ID и личный вид; использовать существующие проверенные историю/сохранение."
-      },
-      "acceptance": [
-        {
-          "en": "Reach the surface through its stated entry; verify normal and every applicable state without changing another scope.",
-          "ru": "Открыть указанным путём; проверить обычное и все применимые состояния без изменения другой области."
-        },
-        {
-          "en": "Check permissions, narrow layout, keyboard focus, Cancel/error preservation and the actual command result.",
-          "ru": "Проверить права, узкую раскладку, фокус, сохранность при Cancel/ошибке и настоящий результат команды."
-        }
-      ],
-      "coverage": {}
-    },
-    {
-      "id": "V07",
-      "group": "views",
-      "label": {
-        "en": "Rust / Text mode",
-        "ru": "Rust / текстовый режим"
-      },
-      "sources": [
-        "crates/editor/src/app.rs::code_text",
-        "docs/custom-rust.md"
-      ],
-      "purpose": {
-        "en": "Give ordinary Rust text a full-width editing view without losing its visual-mode context.",
-        "ru": "Дать Rust-тексту полную ширину без потери контекста визуального режима."
-      },
-      "entry": {
-        "en": "Custom / Rust → Text; P12 and V08 are other views of the same source.",
-        "ru": "Custom / Rust → Text; P12/V08 — виды того же исходника."
-      },
-      "rights": {
-        "en": "The selected source’s actual editing and state-application policy.",
-        "ru": "Настоящие правила выбранного исходника и применения состояния."
-      },
-      "status": "current_surface",
-      "requirements": [
-        {
-          "en": "Keep source selector, Text/Graph/Side by side and compile/working status visible.",
-          "ru": "Видны выбор исходника, Text/Graph/Side by side и статус компиляции/рабочей версии."
-        },
-        {
-          "en": "Use line-based diagnostics and text-owned Undo/Redo; file Save remains global and guarded.",
-          "ru": "Ошибки по строкам и текстовый Undo/Redo; Save общий с проверками."
-        },
-        {
-          "en": "Switching mode never discards text or regenerates unsupported code.",
-          "ru": "Смена вида не теряет текст и не пересоздаёт неподдержанный код."
-        }
-      ],
-      "actions": [
-        "Graph",
-        "Side by side",
-        "Apply Rust"
-      ],
-      "layout": {
-        "template": "rust_text",
-        "rows": [
-          "Rust source|fn update(ctx: &mut Context) {|    // ordinary Rust remains editable\n}",
-          "Diagnostics|Candidate status and line errors|Working version retained"
-        ],
-        "code": "fn update(ctx: &mut ScriptContext) {\n    let x = ctx.time.sin() as f32;\n    ctx.set_position(1, [x, 0.4, 0.0]);\n    ctx.set_render_parameter(\"tonemap\", \"exposure\", 1.4);\n}"
-      },
-      "states": {
-        "ready": {
-          "en": "Selected data and actual command availability are visible.",
-          "ru": "Видны выбранные данные и настоящая доступность команд."
-        },
-        "empty": {
-          "en": "Empty Rust text is a real source draft to validate, not a request to remove its Custom module.",
-          "ru": "Пустой Rust — настоящий черновик для проверки, не команда удалить модуль Custom."
-        },
-        "busy": {
-          "en": "Show the real pending operation and last-good revision; prevent conflicting edits without blocking navigation.",
-          "ru": "Показать настоящую операцию и последнюю рабочую ревизию; блокировать конфликтующие правки, не навигацию."
-        },
-        "draft": {
-          "en": "Mark local edits separately from saved/applied data; commit only through the existing validated transaction.",
-          "ru": "Отметить локальные правки отдельно от сохранённого/применённого; записывать через существующую проверенную транзакцию."
-        },
-        "error": {
-          "en": "Show the rejected candidate and actionable error; retain authored data, draft and last-good runtime as the applicable contract requires.",
-          "ru": "Показать отклонённый кандидат и понятную ошибку; сохранить авторские данные, черновик и рабочий runtime согласно затронутому контракту."
-        },
-        "restricted": {
-          "en": "Show the exact Full/Team/source/Play restriction; no workspace tab grants permission.",
-          "ru": "Показать конкретное ограничение Full/Team/исходников/Play; вкладка раскладки не выдаёт права."
-        },
-        "missing": {
-          "en": "Keep stable IDs and missing references inspectable; never silently replace or activate a dependency.",
-          "ru": "Сохранить доступность стабильных ID и отсутствующих ссылок; не подменять и не включать зависимость молча."
-        },
-        "compact": {
-          "en": "Stack secondary sections or use explicit overflow; preserve scope, primary action, error and navigation without shrinking text.",
-          "ru": "Сложить второстепенное вертикально или убрать в явное меню; сохранить область, основное действие, ошибку и навигацию без уменьшения текста."
-        }
-      },
-      "keyboard": {
-        "en": "Keyboard focus stays inside the active context; Escape cancels only its uncommitted gesture or popup.",
-        "ru": "Фокус остаётся в активном контексте; Escape отменяет только его незавершённый жест или popup."
-      },
-      "persistence": {
-        "en": "Preserve exact authored data, stable IDs and personal view state; use existing validated history/persistence paths.",
-        "ru": "Сохранить точные авторские данные, стабильные ID и личный вид; использовать существующие проверенные историю/сохранение."
-      },
-      "acceptance": [
-        {
-          "en": "Reach the surface through its stated entry; verify normal and every applicable state without changing another scope.",
-          "ru": "Открыть указанным путём; проверить обычное и все применимые состояния без изменения другой области."
-        },
-        {
-          "en": "Check permissions, narrow layout, keyboard focus, Cancel/error preservation and the actual command result.",
-          "ru": "Проверить права, узкую раскладку, фокус, сохранность при Cancel/ошибке и настоящий результат команды."
-        }
-      ],
-      "coverage": {}
-    },
-    {
-      "id": "V08",
-      "group": "views",
-      "label": {
-        "en": "Rust / Graph mode",
-        "ru": "Rust / графовый режим"
-      },
-      "sources": [
-        "crates/editor/src/app.rs::code_graph",
-        "docs/custom-rust.md"
-      ],
-      "purpose": {
-        "en": "Use the supported visual Rust subset with explicit preserved text fragments.",
-        "ru": "Работать с поддержанным визуальным подмножеством Rust и явными текстовыми фрагментами."
-      },
-      "entry": {
-        "en": "Custom / Rust → Graph; selecting a visual node opens V06.",
-        "ru": "Custom / Rust → Graph; выбор ноды открывает V06."
-      },
-      "rights": {
-        "en": "Real parser coverage and source/slot availability; graphs are not a replacement game scheduler.",
-        "ru": "Настоящее покрытие парсера и доступность исходника/слота; граф не заменяет игровое расписание."
-      },
-      "status": "current_surface",
-      "requirements": [
-        {
-          "en": "Label scalar/command context and incomplete visual coverage.",
-          "ru": "Подписать scalar/command-контекст и неполное визуальное покрытие."
-        },
-        {
-          "en": "Use the proposed pan/zoom/context gestures from the graph-input baseline only where this Rust graph supports the command; preserve unsupported source fragments and do not invent editable connections.",
-          "ru": "Применять предлагаемые жесты pan/zoom/контекстного меню из стандарта ввода графов только там, где Rust-граф поддерживает команду; сохранять неподдержанные фрагменты исходника и не придумывать редактируемые связи."
-        },
-        {
-          "en": "Graph layout/selection is personal view state, not a new source candidate.",
-          "ru": "Положение/выбор графа — личный вид, не новый кандидат исходника."
-        }
-      ],
-      "actions": [
-        "Text",
-        "Side by side",
-        "Inspect node",
-        "Open text fragment"
-      ],
-      "layout": {
-        "template": "rust_graph",
-        "rows": [
-          "Read input|Supported command",
-          "Change value|Supported operation",
-          "Text fragment|Unsupported Rust kept",
-          "Output|Existing source semantics"
-        ]
-      },
-      "states": {
-        "ready": {
-          "en": "Selected data and actual command availability are visible.",
-          "ru": "Видны выбранные данные и настоящая доступность команд."
-        },
-        "empty": {
-          "en": "No supported visual nodes: show the preserved source fragment and Text route, not a blank lost program.",
-          "ru": "Нет визуально поддержанных нод: показать сохранённый фрагмент/путь Text, не пустую потерянную программу."
-        },
-        "busy": {
-          "en": "Show the real pending operation and last-good revision; prevent conflicting edits without blocking navigation.",
-          "ru": "Показать настоящую операцию и последнюю рабочую ревизию; блокировать конфликтующие правки, не навигацию."
-        },
-        "draft": {
-          "en": "Mark local edits separately from saved/applied data; commit only through the existing validated transaction.",
-          "ru": "Отметить локальные правки отдельно от сохранённого/применённого; записывать через существующую проверенную транзакцию."
-        },
-        "error": {
-          "en": "Show the rejected candidate and actionable error; retain authored data, draft and last-good runtime as the applicable contract requires.",
-          "ru": "Показать отклонённый кандидат и понятную ошибку; сохранить авторские данные, черновик и рабочий runtime согласно затронутому контракту."
-        },
-        "restricted": {
-          "en": "Show the exact Full/Team/source/Play restriction; no workspace tab grants permission.",
-          "ru": "Показать конкретное ограничение Full/Team/исходников/Play; вкладка раскладки не выдаёт права."
-        },
-        "missing": {
-          "en": "Keep stable IDs and missing references inspectable; never silently replace or activate a dependency.",
-          "ru": "Сохранить доступность стабильных ID и отсутствующих ссылок; не подменять и не включать зависимость молча."
-        },
-        "compact": {
-          "en": "Stack secondary sections or use explicit overflow; preserve scope, primary action, error and navigation without shrinking text.",
-          "ru": "Сложить второстепенное вертикально или убрать в явное меню; сохранить область, основное действие, ошибку и навигацию без уменьшения текста."
-        }
-      },
-      "keyboard": {
-        "en": "Keyboard focus stays inside the active context; Escape cancels only its uncommitted gesture or popup.",
-        "ru": "Фокус остаётся в активном контексте; Escape отменяет только его незавершённый жест или popup."
-      },
-      "persistence": {
-        "en": "Preserve exact authored data, stable IDs and personal view state; use existing validated history/persistence paths.",
-        "ru": "Сохранить точные авторские данные, стабильные ID и личный вид; использовать существующие проверенные историю/сохранение."
-      },
-      "acceptance": [
-        {
-          "en": "Reach the surface through its stated entry; verify normal and every applicable state without changing another scope.",
-          "ru": "Открыть указанным путём; проверить обычное и все применимые состояния без изменения другой области."
-        },
-        {
-          "en": "Check permissions, narrow layout, keyboard focus, Cancel/error preservation and the actual command result.",
-          "ru": "Проверить права, узкую раскладку, фокус, сохранность при Cancel/ошибке и настоящий результат команды."
-        }
-      ],
-      "coverage": {}
-    },
-    {
-      "id": "V09",
-      "group": "views",
-      "label": {
-        "en": "Custom state recovery",
-        "ru": "Восстановление состояния Custom"
-      },
-      "sources": [
-        "crates/editor/src/app.rs::custom_panel",
-        "crates/editor/src/game_ui.rs::custom_editor_ui",
-        "docs/custom-state.md"
-      ],
-      "purpose": {
-        "en": "Explicitly resolve incompatible hot-reload state without replacing the working instance accidentally.",
-        "ru": "Явно разрешать несовместимое состояние hot reload, не подменяя рабочий экземпляр случайно."
-      },
-      "entry": {
-        "en": "Rejected Custom candidate → Apply with state reset or Explicit state migration (JSON); embedded in Rust. Game instances use the separate Explicit Game state migration (JSON) worker route.",
-        "ru": "Отклонённый Custom → Apply with state reset либо Explicit state migration (JSON); встроено в Rust. Экземпляры Game используют отдельный путь worker Explicit Game state migration (JSON)."
-      },
-      "rights": {
-        "en": "Candidate must match current source/slot; actual game/non-game reset and migration support are separate.",
-        "ru": "Кандидат совпадает с текущим исходником/слотом; поддержка reset/migration Game и root различается."
-      },
-      "status": "current_surface",
-      "requirements": [
-        {
-          "en": "Show working/candidate revision and the incompatibility before reset or migration.",
-          "ru": "До reset/migration показать рабочую/кандидатную ревизии и несовместимость."
-        },
-        {
-          "en": "Both current non-game Scripts slots and Game instances expose reset and explicit JSON migration. Bind the actions/text to the selected host/slot and candidate; do not share Game worker state with preview Scripts.",
-          "ru": "Нынешние неигровые слоты Scripts и экземпляры Game поддерживают сброс и явную миграцию JSON. Привязать действия/текст к выбранному host/слоту и кандидату; не смешивать состояние worker Game с preview Scripts."
-        },
-        {
-          "en": "Invalid migration or stale candidate preserves old state/code and editable migration text.",
-          "ru": "Неверная миграция/устаревший кандидат сохраняет код/состояние и текст миграции."
-        }
-      ],
-      "actions": [
-        "Keep working version",
-        "Apply with state reset",
-        "Apply with migrated state"
-      ],
-      "layout": {
-        "template": "state_recovery",
-        "rows": [
-          "Working|revision 12|State preserved",
-          "Rejected candidate|revision 13|State shape incompatible",
-          "Explicit migration JSON|{ \"timer\": 0.0 }|Editable, validate before Apply",
-          "Non-game Scripts slot|Reset and explicit JSON migration|Separate from the Game worker route"
-        ],
-        "widgets": [
-          {
-            "label": "Selected slot",
-            "value": "preview-update · non-game Scripts",
-            "kind": "readonly",
-            "rule": {
-              "en": "Host and instance identity determine the target; Game worker instances are a separate route with independent state.",
-              "ru": "Host и идентичность экземпляра определяют цель; экземпляры worker Game используют отдельный путь с независимым состоянием."
-            }
-          },
-          {
-            "label": "Working",
-            "value": "revision 12 · previous state retained",
-            "kind": "readonly",
-            "rule": {
-              "en": "Read the active slot snapshot; keep it running until the new candidate is explicitly accepted.",
-              "ru": "Прочитать снимок активного слота; сохранить его работу до явного принятия нового кандидата."
-            }
-          },
-          {
-            "label": "Rejected candidate",
-            "value": "revision 13 · state shape incompatible",
-            "kind": "readonly",
-            "meta": "Candidate must match the current source",
-            "rule": {
-              "en": "Keep the rejected source and incompatibility visible; a stale candidate cannot replace the current open source.",
-              "ru": "Сохранить видимость отклонённого исходника и несовместимости; устаревший кандидат не заменяет текущий открытый исходник."
-            }
-          },
-          {
-            "label": "Explicit migration JSON",
-            "value": "{ \"timer\": 0.0 }",
-            "kind": "code",
-            "meta": "Editable JSON · validate before Apply with this state",
-            "rule": {
-              "en": "Edit migration JSON for this slot; validate syntax and candidate state shape before replacement. Failure preserves the working code/state and this draft.",
-              "ru": "Редактировать JSON миграции этого слота; проверить синтаксис и структуру состояния кандидата до замены. Ошибка сохраняет рабочие код/состояние и этот черновик."
-            }
-          },
-          {
-            "label": "Game route",
-            "value": "Separate Game instance · reset or explicit JSON migration",
-            "kind": "readonly",
-            "rule": {
-              "en": "Game requests use custom_editor_ui and the Game worker’s request/session checks; non-game requests use Scripts.",
-              "ru": "Запросы Game идут через custom_editor_ui и проверки запроса/сессии worker Game; неигровые — через Scripts."
-            }
-          }
-        ]
-      },
-      "states": {
-        "ready": {
-          "en": "Selected data and actual command availability are visible.",
-          "ru": "Видны выбранные данные и настоящая доступность команд."
-        },
-        "empty": {
-          "en": "No rejected state candidate: hide recovery actions; ordinary compatible Apply remains the route.",
-          "ru": "Нет отклонённого состояния: скрыть восстановление; путь — обычный совместимый Apply."
-        },
-        "busy": {
-          "en": "Show the real pending operation and last-good revision; prevent conflicting edits without blocking navigation.",
-          "ru": "Показать настоящую операцию и последнюю рабочую ревизию; блокировать конфликтующие правки, не навигацию."
-        },
-        "draft": {
-          "en": "Mark local edits separately from saved/applied data; commit only through the existing validated transaction.",
-          "ru": "Отметить локальные правки отдельно от сохранённого/применённого; записывать через существующую проверенную транзакцию."
-        },
-        "error": {
-          "en": "Migration JSON/ABI/state validation failed: keep the previous running slot and entered migration.",
-          "ru": "Ошибка JSON/ABI/состояния: сохранить прежний слот и введённую миграцию."
-        },
-        "restricted": {
-          "en": "Show the exact Full/Team/source/Play restriction; no workspace tab grants permission.",
-          "ru": "Показать конкретное ограничение Full/Team/исходников/Play; вкладка раскладки не выдаёт права."
-        },
-        "missing": {
-          "en": "Candidate belongs to an older source: require applying current source first; disable reset/migrate for the stale candidate.",
-          "ru": "Кандидат от старого исходника: сначала применить текущий; reset/migrate старого недоступны."
-        },
-        "compact": {
-          "en": "Stack secondary sections or use explicit overflow; preserve scope, primary action, error and navigation without shrinking text.",
-          "ru": "Сложить второстепенное вертикально или убрать в явное меню; сохранить область, основное действие, ошибку и навигацию без уменьшения текста."
-        }
-      },
-      "keyboard": {
-        "en": "Keyboard focus stays inside the active context; Escape cancels only its uncommitted gesture or popup.",
-        "ru": "Фокус остаётся в активном контексте; Escape отменяет только его незавершённый жест или popup."
-      },
-      "persistence": {
-        "en": "Preserve exact authored data, stable IDs and personal view state; use existing validated history/persistence paths.",
-        "ru": "Сохранить точные авторские данные, стабильные ID и личный вид; использовать существующие проверенные историю/сохранение."
-      },
-      "acceptance": [
-        {
-          "en": "Reach the surface through its stated entry; verify normal and every applicable state without changing another scope.",
-          "ru": "Открыть указанным путём; проверить обычное и все применимые состояния без изменения другой области."
-        },
-        {
-          "en": "Check permissions, narrow layout, keyboard focus, Cancel/error preservation and the actual command result.",
-          "ru": "Проверить права, узкую раскладку, фокус, сохранность при Cancel/ошибке и настоящий результат команды."
-        }
-      ],
-      "coverage": {}
-    },
-    {
       "id": "V10",
       "group": "views",
       "label": {
@@ -4652,7 +4024,7 @@
         "template": "native_picker",
         "rows": [
           "Package|Windows Player|Selected game",
-          "Contents|Player + selected assets + precompiled logic",
+          "Contents|Native Player + selected assets",
           "Destination|New or empty folder"
         ]
       },
@@ -4744,8 +4116,8 @@
           "ru": "Team не является Full с правкой исходников; раскладки не открывают архитектуру/расписание."
         },
         {
-          "en": "Do not claim all Team packages are compiler-free; game Custom capabilities follow the actual package/SDK contract.",
-          "ru": "Не объявлять любой Team без компиляторов; возможности игрового Custom зависят от пакета/SDK."
+          "en": "Team uses installed native game systems and prebuilt Player variants. It has no Custom compiler SDK or Rust source editor; native SDK development remains a separate Cargo project.",
+          "ru": "Team использует установленные нативные игровые системы и готовые варианты Player. В нём нет SDK компилятора Custom или редактора Rust; разработка с нативным SDK идёт отдельным Cargo-проектом."
         },
         {
           "en": "Cancel, Unicode/long paths and failed publication preserve the previous project and do not change process working directory.",
@@ -6039,8 +5411,8 @@
           "ru": "Обрезать краевые пробелы, 1–64 Unicode scalar values, уникальность после Unicode lowercase; имя не путь."
         },
         {
-          "en": "Allocate new stable workspace/area identities; copy view arrangement, not Game/Custom runtime state or native windows.",
-          "ru": "Новые стабильные ID раскладки/областей; копировать вид, не Game/Custom runtime и нативные окна."
+          "en": "Allocate new stable workspace/area identities; copy view arrangement, not native game runtime state or native windows.",
+          "ru": "Новые стабильные ID раскладки/областей; копировать вид, не состояние нативной игры и нативные окна."
         }
       ],
       "actions": [
@@ -6979,7 +6351,7 @@
           "Resources >|Assets",
           "Gameplay >|Gameplay Systems / source tools",
           "Engine >|Overview / Blueprint / Library / Exposure",
-          "Code and files >|Rust / HLSL / Project File",
+          "Code and files >|HLSL / Project File",
           "Diagnostics / legacy >|Diagnostics / old root views",
           "Module tools >|Only available real registrations",
           "Layout >|Save / Load Saved / Reset"
@@ -7285,12 +6657,12 @@
           "ru": "Отпускание после движения не открывает поиск; добавление использует исходную область/позицию."
         },
         {
-          "en": "Root/GPU descriptors differ; Gameplay Systems uses its system palette and Rust only supported visual operations.",
-          "ru": "Root/GPU различаются; Gameplay Systems использует палитру систем, Rust — только поддержанные операции."
+          "en": "Root/GPU descriptors differ; Gameplay Systems uses its installed native system palette.",
+          "ru": "Root/GPU различаются; Gameplay Systems использует палитру установленных нативных систем."
         },
         {
-          "en": "Enter confirms an enabled result, Escape closes; no decorative unavailable nodes and no arbitrary Rust AST creation.",
-          "ru": "Enter подтверждает доступное, Escape закрывает; без декоративных недоступных нод/произвольного AST Rust."
+          "en": "Enter confirms an enabled result, Escape closes; no decorative unavailable nodes or source-code editing.",
+          "ru": "Enter подтверждает доступное, Escape закрывает; без декоративных недоступных нод или редактирования исходного кода."
         }
       ],
       "actions": [
@@ -8532,113 +7904,6 @@
       "coverage": {}
     },
     {
-      "id": "V12",
-      "group": "views",
-      "label": {
-        "en": "Rust / scalar graph example",
-        "ru": "Rust / пример scalar-графа"
-      },
-      "sources": [
-        "crates/editor/src/app.rs::code_graph",
-        "crates/editor/src/scalar.rs",
-        "docs/custom-rust.md"
-      ],
-      "purpose": {
-        "en": "Distinguish supported scalar expressions from game-command graphs and execution schedules.",
-        "ru": "Отделить поддержанные scalar-выражения от графов игровых команд/расписаний."
-      },
-      "entry": {
-        "en": "Custom / Rust → compatible scalar source → Graph or Side by side.",
-        "ru": "Custom / Rust → совместимый scalar-исходник → Graph или Side by side."
-      },
-      "rights": {
-        "en": "Real parser subset and slot contract only; this is not arbitrary Rust structural editing.",
-        "ru": "Только настоящее подмножество парсера/контракт слота, не структурная правка всего Rust."
-      },
-      "status": "current_surface",
-      "requirements": [
-        {
-          "en": "Show typed numeric/time/operator flow and its corresponding preserved source.",
-          "ru": "Показать поток число/время/оператор и соответствующий сохранённый исходник."
-        },
-        {
-          "en": "Unrecognized constructs remain text fragments; graph navigation does not create a code candidate.",
-          "ru": "Нераспознанное остаётся фрагментами; навигация не создаёт кандидата кода."
-        },
-        {
-          "en": "Compile/apply follows the selected scalar/update source lifecycle, not Game command/state assumptions.",
-          "ru": "Compile/Apply следует жизненному циклу scalar/update, не предположениям игровых команд."
-        }
-      ],
-      "actions": [
-        "Open text",
-        "Inspect expression",
-        "Apply Rust"
-      ],
-      "layout": {
-        "template": "rust_graph",
-        "rows": [
-          "Time|time",
-          "Constant|1.5",
-          "Multiply|a × b",
-          "Return|Scalar result"
-        ]
-      },
-      "states": {
-        "ready": {
-          "en": "Selected data and actual command availability are visible.",
-          "ru": "Видны выбранные данные и настоящая доступность команд."
-        },
-        "empty": {
-          "en": "Source is not visually representable: retain text and explain coverage instead of rendering game-command nodes.",
-          "ru": "Исходник не представим визуально: сохранить текст/объяснить покрытие, не подменять игровыми нодами."
-        },
-        "busy": {
-          "en": "Show the real pending operation and last-good revision; prevent conflicting edits without blocking navigation.",
-          "ru": "Показать настоящую операцию и последнюю рабочую ревизию; блокировать конфликтующие правки, не навигацию."
-        },
-        "draft": {
-          "en": "Mark local edits separately from saved/applied data; commit only through the existing validated transaction.",
-          "ru": "Отметить локальные правки отдельно от сохранённого/применённого; записывать через существующую проверенную транзакцию."
-        },
-        "error": {
-          "en": "Show the rejected candidate and actionable error; retain authored data, draft and last-good runtime as the applicable contract requires.",
-          "ru": "Показать отклонённый кандидат и понятную ошибку; сохранить авторские данные, черновик и рабочий runtime согласно затронутому контракту."
-        },
-        "restricted": {
-          "en": "Show the exact Full/Team/source/Play restriction; no workspace tab grants permission.",
-          "ru": "Показать конкретное ограничение Full/Team/исходников/Play; вкладка раскладки не выдаёт права."
-        },
-        "missing": {
-          "en": "Keep stable IDs and missing references inspectable; never silently replace or activate a dependency.",
-          "ru": "Сохранить доступность стабильных ID и отсутствующих ссылок; не подменять и не включать зависимость молча."
-        },
-        "compact": {
-          "en": "Stack secondary sections or use explicit overflow; preserve scope, primary action, error and navigation without shrinking text.",
-          "ru": "Сложить второстепенное вертикально или убрать в явное меню; сохранить область, основное действие, ошибку и навигацию без уменьшения текста."
-        }
-      },
-      "keyboard": {
-        "en": "Keyboard focus stays inside the active context; Escape cancels only its uncommitted gesture or popup.",
-        "ru": "Фокус остаётся в активном контексте; Escape отменяет только его незавершённый жест или popup."
-      },
-      "persistence": {
-        "en": "Preserve exact authored data, stable IDs and personal view state; use existing validated history/persistence paths.",
-        "ru": "Сохранить точные авторские данные, стабильные ID и личный вид; использовать существующие проверенные историю/сохранение."
-      },
-      "acceptance": [
-        {
-          "en": "Reach the surface through its stated entry; verify normal and every applicable state without changing another scope.",
-          "ru": "Открыть указанным путём; проверить обычное и все применимые состояния без изменения другой области."
-        },
-        {
-          "en": "Check permissions, narrow layout, keyboard focus, Cancel/error preservation and the actual command result.",
-          "ru": "Проверить права, узкую раскладку, фокус, сохранность при Cancel/ошибке и настоящий результат команды."
-        }
-      ],
-      "coverage": {}
-    },
-    {
       "id": "V13",
       "group": "views",
       "label": {
@@ -8664,8 +7929,8 @@
       "status": "current_surface",
       "requirements": [
         {
-          "en": "Scope is GameProject.execution, not the whole GraphDocument or arbitrary Rust/HLSL.",
-          "ru": "Область — GameProject.execution, не весь GraphDocument и не Rust/HLSL."
+          "en": "Scope is GameProject.execution, not the whole GraphDocument or native/HLSL source code.",
+          "ru": "Область — GameProject.execution, не весь GraphDocument и не нативные/HLSL-исходники."
         },
         {
           "en": "Show syntax and semantic binding/dependency errors; Apply validates the shared draft, Discard restores authored schedule.",
@@ -8998,6 +8263,92 @@
       "coverage": {
         "scene_dialog": "RenameObject"
       }
+    }
+  ],
+  "retired_surfaces": [
+    {
+      "id": "P12",
+      "group": "windows",
+      "label": {
+        "en": "Custom / Rust — side by side",
+        "ru": "Custom / Rust — рядом"
+      },
+      "date": "2026-12-30",
+      "reason": {
+        "en": "The Custom Rust editor/runtime route was removed. This ID is historical and has no active controls.",
+        "ru": "Маршрут редактора/runtime Custom Rust удалён. ID исторический, активных элементов управления нет."
+      },
+      "replacement": "docs/native-game.md"
+    },
+    {
+      "id": "V06",
+      "group": "views",
+      "label": {
+        "en": "Rust visual-node inspector",
+        "ru": "Инспектор визуальной ноды Rust"
+      },
+      "date": "2026-12-30",
+      "reason": {
+        "en": "The Custom Rust editor/runtime route was removed. This ID is historical and has no active controls.",
+        "ru": "Маршрут редактора/runtime Custom Rust удалён. ID исторический, активных элементов управления нет."
+      },
+      "replacement": "docs/native-game.md"
+    },
+    {
+      "id": "V07",
+      "group": "views",
+      "label": {
+        "en": "Rust / Text mode",
+        "ru": "Rust / текстовый режим"
+      },
+      "date": "2026-12-30",
+      "reason": {
+        "en": "The Custom Rust editor/runtime route was removed. This ID is historical and has no active controls.",
+        "ru": "Маршрут редактора/runtime Custom Rust удалён. ID исторический, активных элементов управления нет."
+      },
+      "replacement": "docs/native-game.md"
+    },
+    {
+      "id": "V08",
+      "group": "views",
+      "label": {
+        "en": "Rust / Graph mode",
+        "ru": "Rust / графовый режим"
+      },
+      "date": "2026-12-30",
+      "reason": {
+        "en": "The Custom Rust editor/runtime route was removed. This ID is historical and has no active controls.",
+        "ru": "Маршрут редактора/runtime Custom Rust удалён. ID исторический, активных элементов управления нет."
+      },
+      "replacement": "docs/native-game.md"
+    },
+    {
+      "id": "V09",
+      "group": "views",
+      "label": {
+        "en": "Custom state recovery",
+        "ru": "Восстановление состояния Custom"
+      },
+      "date": "2026-12-30",
+      "reason": {
+        "en": "The Custom Rust editor/runtime route was removed. This ID is historical and has no active controls.",
+        "ru": "Маршрут редактора/runtime Custom Rust удалён. ID исторический, активных элементов управления нет."
+      },
+      "replacement": "docs/native-game.md"
+    },
+    {
+      "id": "V12",
+      "group": "views",
+      "label": {
+        "en": "Rust / scalar graph example",
+        "ru": "Rust / пример scalar-графа"
+      },
+      "date": "2026-12-30",
+      "reason": {
+        "en": "The Custom Rust editor/runtime route was removed. This ID is historical and has no active controls.",
+        "ru": "Маршрут редактора/runtime Custom Rust удалён. ID исторический, активных элементов управления нет."
+      },
+      "replacement": "docs/native-game.md"
     }
   ]
 }

@@ -53,18 +53,21 @@ Windows permissions as its daemon.
 | render | gpu | Offscreen profile with required capabilities, including retained Host and Vulkan checks. |
 | software3d-parity | gpu | Runs the existing Software3D self-check and retains both world documents, frames and report for exact comparison. |
 | module-parity | gpu | [Module parity](verification.md#module-parity) with required offscreen capabilities. Retains the R1.5 input and event logs and Game/Player frame artifacts. |
-| v053-player-preflight | gpu | Runs the seven V0.5.3 Editor cases and three existing library/preflight regressions without windows, GPU rendering or a benchmark. |
+| native-game-contracts | gpu | Headless native systems, state, services, application packages, host and Player library tests. Check run and ignored counts per library. |
+| native-editor-contracts | gpu | Serial Editor contracts, native game tests, verification CLI and R1.5 replay in a private snapshot. Verify that test profiles do not change tracked inputs. |
+| native-integration-check | gpu | Strict workspace Clippy with all features plus the locked Native Garden workspace check. |
+| native-game-routes | gpu | Reopen Two Arenas and compare 60 ticks. Exercise G1 Undo, restore, refused save and damaged profile. Require the [journal controls](rust-prototypes.md). |
+| v053-player-preflight | gpu | Five V0.5.3 Editor cases and three asset library and path conflict checks. |
 | v053-player-assets | gpu | Runs the addressable Editor asset-closure regressions, including the ordinary unchanged controller after removal of only its audio request. |
 | overview-composition-contracts | gpu | Runs serial Editor tests for Engine Overview, navigation to Gameplay Systems, draft protection, preview recovery, library changes and Undo. Uses in-memory UI frames and offscreen rendering. These tests do not assess a native window or audible playback. |
 | template-source-contracts | gpu | Runs the Editor workspace file tests without a window. Covers template creation, the first Assets scan, protected shaders, copies, conflicts and Full/Team boundaries. |
-| v053-delivery-prepare | gpu | Creates a checked Full installation and runs `--new two-arenas`. Checks the first index, active and silent Team exports, refusal to elevate or compile without consent and three Player projections. Only this route writes `v053/prepared.json`. Its packages stay under the job's private `work` folder. No window, live service execution, sound or owner acceptance. |
-| v053-player-package | gpu | Runs nine V0.5.3 tests, builds isolated checked Full and Team, exports real audio/no-audio/changed-source Players, verifies seals, unchanged source bytes and archives, records native Full/Team discovery windows, then executes uncapped Immediate Players with recorded interact input. Checks real service diagnostics and unchanged cue bytes; Team rejects Engine elevation and export without Custom consent. No consent is granted, positive Team Player export and manual UX/performance acceptance are outside this route. |
+| v053-delivery-prepare | gpu | Creates Two Arenas in an isolated Full installation. Verifies active and silent Player and Team exports, obsolete input refusal, variant availability, permissions and file selection without windows. |
+| v053-player-package | gpu | Six V0.5.3 tests, native Player and Team exports, refusal of old input. Requires the desktop for replay, audio service checks and settings. |
 | v052-composition | gpu | Runs the Full/Team usage matrix and Full Engine Overview controls with a real audio request and a separate prepared input without that request. Uses native window captures and in-app pointer and Undo events. Team must reject opening Engine Overview and retain the read-only map. No system input or audio device test. |
 | module-alternatives | gpu | [Engine Overview](engine-overview.md#alternatives) tests with pointer events on the ordinary panels, Save/reopen, and offscreen Vulkan. |
 | mf21-editor-no-physics | gpu | Checks the dependency tree and builds Release Editor with ARPG, Puzzle and G1 and without Rapier. The retained executable creates a Two Arenas project with planar collision. |
 | mf22-host-services | gpu | Runs host-service and legacy audio contracts, exports the settings sample to a Release Player without Kira and restores a preference across two isolated Player processes. |
-| mf24-gameplay-manifests | gpu | Runs the complete game package tests and the Custom/Rapier and scored CCD acceptance after moving integration checks to Two Arenas. |
-| mf23-delivery-parity | gpu | Historical MF23 comparison against `4a9bb4f2`. It checks the original native inventory, transaction layout and Team scripts. Later exports with a changed inventory, a persistent publication lock or the reduced Team support set fall outside that baseline. For current repeated exports see `scripts/verify-export-reproducibility.ps1`. |
+| mf24-gameplay-manifests | gpu | Runs the complete game package tests and the native Rapier and scored CCD acceptance after moving integration checks to Two Arenas. |
 | r5-materials | gpu | Offscreen run of the original Khronos helmets, BC7/BC5, and the saved Editor material in the exported Player. |
 | r56-material-details | gpu | Windows Editor checks the single-click route to Assets Details in wide and compact panes, changes Roughness through the control, and checks both draft isolation and Apply. Reopens the saved Khronos project and matches its Game capture against a standalone exported Player. |
 | stabilize-merge-revision | gpu | Native History/Merge pointer events check stale edits, Open, Save As, failed Open/Prepare, conflict resolution and keyboard Undo. Uses isolated empty projects, production transition callbacks and native PNG captures; OS pickers are not automated. |
@@ -88,7 +91,7 @@ Windows permissions as its daemon.
 | mf-hot-path | gpu | MF-3b.1 offscreen S2 probe with 20 animated actors, calibrated JSON access timings and raw per-tick/per-frame samples. |
 | mf-arpg-frame-ab | gpu | Interleaved animated S2 idle and combat at 60 Hz, matched replays, fixed-tick comparisons and separate calibrated ArpgFrame timings. |
 | mf-arpg-frame-s2 | gpu | Standard five-round windowed S2 comparison. Both temporary builds mute the test audio master. |
-| mf-arpg-frame-contracts | gpu | Core and ARPG contracts plus a headless Custom Rust/Rapier bridge with a portable control and late rollback/retry. |
+| mf-arpg-frame-contracts | gpu | Core and ARPG contracts plus a headless native Rapier bridge with a portable control and late rollback/retry. |
 | world-selection | gpu | Registry world selection in the Host and Editor, including saved Objects and ECS examples and Scene/Play with a registered provider. |
 | native-garden-focus | gpu | Confirm operator selection of a single passive waiting window before the build. The window closes after stable foreground ownership or a bounded timeout. No Player, input or capture. |
 | native-garden-package | gpu | Export identical G1 data for R, A and a separate R* copy. Only the Full locator may differ in the baseline copy. Match each Player to its own backend build and reject reuse of the candidate binary. Build [Native Garden](../examples/native-game/README.md) in Release, check the inputs, relocated game and rejection of a damaged copy. Preserve binaries, packages, inventories and logs. No windows. |
@@ -102,8 +105,6 @@ Windows permissions as its daemon.
 | player-replay-contracts | gpu | Check the [fixed-tick Player recording](player.md#recorded-input), receipt comparison and idle benchmark isolation. A window run is a separate measurement. |
 | perf-cpu | gpu | Single native Release CPU timing profile with a verification report and raw metrics. |
 | perf-cpu-module-boundary | gpu | [Neutral module-boundary measurement](verification.md#perf-cpu-module-boundary) with stand information and the verification report. |
-| script-runtime | gpu | Real Custom worker and Editor compatibility, presentation/rollback, and sealed Team authoring policy. |
-| mf25-script-cpu | gpu | Paired `perf-cpu-custom` comparison against the MF-2.5 measurement commit before runtime selection moved to the registry. |
 | perf-cpu-aa | gpu | Standard profile followed by an A/A control using one set of test executables. |
 | mf-3b-package-cpu | gpu | Paired perf-cpu comparison of accepted revisions after PRs #89 and #92. |
 | mf-3b-package-window | gpu | Standard paired S2/S3 benchmark of the same revisions on the Windows desktop, with test-only audio mute. |
@@ -113,7 +114,7 @@ Windows permissions as its daemon.
 | mf17-jobs-replay | gpu | Offscreen idle and combat S2 replays against main with matched assets and hashes of the serialized world, system state and event trace. |
 | stabilize-motion-collisions | gpu | Native Release scheduled Movement/Rapier/Collisions gravity and rollback, and continuous fallback wall crossing/sliding regressions. No window or audio output. |
 | mf-physics-probe | gpu | MF-3b.3 Release CCD probe with body and collider read counts, checkpoint copies, calibrated timings and per-tick results. |
-| mf-rapier-acceptance | gpu | Ordinary Release physics tests, actual Custom Rust query and rollback acceptance, and the one-millisecond CCD gate. |
+| mf-rapier-acceptance | gpu | Ordinary Release physics tests, actual native query and rollback acceptance, and the one-millisecond CCD gate. |
 | mf-authored-pose-probe | gpu | Offscreen S2 with a saved glTF clip and speed, pose controls, and separate read, pose and skinning timings. |
 | mf-animation-ab | gpu | One-off paired MF-0.3 replay of verified Release binaries. The job records GPU clocks and aggregate background load and keeps both raw series. |
 | mf-animation-window | gpu | Operator verifies animation selection, settings, project reopen and the standalone Player window using the staged bundle for HEAD. |
@@ -126,7 +127,6 @@ Windows permissions as its daemon.
 | native-dialogs-wslg | gpu | The Linux picker sequence on the WSLg desktop with a desktop operator. |
 | mf66-bench-ab | gpu | Five interleaved Release pairs of S1–S5 from the MF‑6.6 base and candidate, measured frame profiling, uncapped S1/S2 via the preset path in both test binaries, VSync off and verified Vulkan Immediate, identical test-instance audio mute, and offscreen R5.2/R5.3/R5.5 controls. Uses the pinned [Sponza inventory](../examples/bench/sponza/manifest.json). |
 | mf72-player-ab | gpu | Paired stock Release Player on the three accepted 50-Fox S2 loads from queue #504. Checks the moving skin and opaque shadows with Vulkan synchronization validation. Retains the stock baseline core-validation log separately, then builds both sealed packages. The baseline exposes the existing Vulkan preparation timer in the profiled frame report. Records the timing-only source overlay, actual Immediate, real-time fixed steps, each input, executable and raw frame series. The parity check can load the pinned Khronos Windows validation archive from `fixtures/mf72` in the test process. The scored Player runs use the normal loader. |
-| stock-controller-inputs-ab | gpu | Builds both stock Release Player packages from the two generated Two Arenas controllers on the same pinned 50-Fox S2 fixtures as MF‑7.2. Verifies sealed sources, state and events across 390 ticks with interact, and captured pixels. Measures four alternating pairs per load with profiling off and four separate profiled pairs. Saves exact source archives, packages, logs and raw new-present intervals. |
 | bench-once | gpu | S1–S5 diagnostic pass with benchmark artifacts. Three-run repeatability and acceptance require their own benchmark evidence. |
 | queue-probe | gpu | Short diagnostic for ordering and Windows session evidence. It launches no renderer. |
 
@@ -359,7 +359,7 @@ or malformed output is `invalid`.
 On this Windows stand submit builds only under `E:\ModuleEngine-queue`.
 The runner sets process-local `TEMP`, `TMP` and `TMPDIR` below
 `work/<id>` and keeps the default Cargo target in the pinned snapshot.
-Custom routes use `MODULE_ENGINE_QUEUE_WORK` for private build trees.
+Use `MODULE_ENGINE_QUEUE_WORK` for private build trees.
 Keep explicit temporal replay work and target paths under the queue's
 `work` directory on E. Numeric subdirectories belong to their respective
 jobs. Use fresh motion targets and a dedicated named directory for capture
@@ -388,13 +388,7 @@ caches are disposable. The final report records actual free-space change
 during retirement, which can include concurrent disk activity.
 
 Only the current job's recognized Cargo trees under its snapshot and
-numeric work directory qualify. For a target containing Custom workers,
-the queue checks the Cargo layout and each SDK v3 namespace against its
-full key, ownership marker and recorded path. In a snapshot target the
-worker root may contain just Cargo compiler metadata and a nonempty
-`sdk-v3` directory. In that case all output files in each keyed directory
-must also match the recorded paths and hashes, except the receipt, marker
-and known empty lock files. A mismatch preserves the tree for review.
+numeric work directory qualify. Retired compiler trees, nested legacy caches and targets with unrecognized entries are preserved.
 Results, named replay roots, shared caches
 and packaged deliveries need separate review. Use `submit.ps1 -KeepBuild`
 when another step needs the original layout or an investigation must keep
@@ -417,7 +411,7 @@ changed retention files. The `queue-storage` check exercises nested discovery
 and low-space refusal without filling the drive.
 
 Retirement records a reason for each unselected root: package/input/evidence,
-foreign or named root, unknown Cargo layout, or unverified Custom ownership.
+foreign or named root, unknown Cargo layout, or a retired build namespace.
 Deferred, unsuccessful and preparation jobs keep an explicit preservation reason.
 These reasons do not grant deletion permission. `check-storage.ps1` additionally
 reads every retained ZIP member, verifies its SHA-256 and mapping, the retained

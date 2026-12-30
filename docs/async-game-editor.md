@@ -2,7 +2,7 @@
 
 [English](async-game-editor.md) | [Русский](ru/async-game-editor.md) | [Documentation](README.md)
 
-This experiment asks whether a game can advance on its own while a tools window observes and controls it. It reuses the [P2 scenario](rust-prototypes.md) and the native Editor shell. The normal project, Play, Custom, export and Player paths stay unchanged.
+This page preserves the historical 160×90 CPU-image experiment using the [P2 scenario](rust-prototypes.md) and native Editor shell. It investigated an independent game observed by a tools client. It is not the normal native rendering path, a current Custom runtime contract or full-scene acceptance. Current native ownership and source-build rules are in [native game code](native-game.md). The original commands, workload and limits below apply only to their recorded source snapshot.
 
 ## Running the experiment
 

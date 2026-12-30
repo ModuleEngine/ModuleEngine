@@ -4,90 +4,116 @@
 
 [English](distribution.md) | [Русский](ru/distribution.md) | [Documentation](README.md)
 
-The Full source package is intended for the engine author; Team is for the game author with a selected architecture. Both deliveries contain the editor. Player is a separate runtime export without editor windows, SDK or compilers; its format and launch are described in [player.md](player.md). Source availability is separate from compiler availability.
+Full is the engine author's verified source workspace. Team is the game author's
+editor delivery with a selected frozen native architecture. Player is a separate
+runtime export without editor windows, source SDK or compilers; see [Player](player.md).
+Source availability and compiler availability are separate facts.
 
-.module-engine-package.json contains schema_version:1, engine_version:0.4.0, profile, files, module_sources, sdk_files, backend_files and, for Team, gameplay_source_ids/blueprint_hash. files is a relative path → SHA-256 baseline of native sources. Connected nodes and engine.enabled_modules are checked.
+`.module-engine-package.json` schema 1 records `engine_version`, `profile`, native
+source `files`, `module_sources`, `backend_files` and the Team `blueprint_hash`.
+File entries are relative paths with SHA-256 baselines. Connected nodes and
+explicitly enabled modules determine the required source inventory. There are no
+`gameplay_source_ids` or script `sdk_files` permissions in the native contract.
 
-Engine is available only to Full with a complete Cargo/native Rust/HLSL inventory and matching workspace.package.version. Two Cargo/lib files do not constitute a source package. Changed sources are marked modified and remain available. Missing DXC/Rust is diagnosed separately; docs/examples/tools do not determine SourceStatus.available. --seal-source-project <folder> deliberately updates the baseline; export does this itself.
+Engine editing requires Full with the complete Cargo/native Rust/HLSL inventory
+and matching `workspace.package.version`. Two Cargo/lib files are insufficient.
+Modified sources remain available and are reported modified. Missing Rust or DXC
+is diagnosed independently of source completeness. Documentation/examples/tools
+do not determine `SourceStatus.available`. `--seal-source-project <folder>`
+deliberately records a new baseline; export records its own delivery baseline.
 
-The compile-time original workspace does not grant author access. A marker near the executable/project or in the current directory is selected. The Team marker takes priority and rejects --profile full. An .sdk without a marker is rejected without borrowing sources from the original installation.
+The compiled-in original workspace never grants author rights. A marker near the
+executable/project or in the current directory selects the delivery. Team takes
+priority and rejects `--profile full`. A stray legacy `.sdk` without a package
+marker is rejected rather than borrowing the original installation's sources.
 
-Team copies the ready Editor executable. The Release Editor package uses one codegen unit. On MSVC it links with `/Brepro` and `/DEBUG:NONE`. The `export-reproducibility` profile builds two separate Release Editors from the same sources and compares their complete bytes after publication in Team packages.
+Team copies the ready editor and the selected verified native Player variants.
+Release Editor uses one codegen unit; MSVC links with `/Brepro` and `/DEBUG:NONE`.
+The `export-reproducibility` profile compares two independent Release Editor
+builds after publication in Team packages.
 
 ## Frozen blueprint
 
-The hash pins the Engine graph, bindings/source IDs, exposure/ranges/variants, shaders, module pins, game-system execution graph and Engine Rust. Allowed Rust consists of connected custom.rust.update sources, including game systems; legacy scalar speed belongs to Engine. The source key set and bindings are immutable. Positions/labels of ordinary Graph nodes and gameplay code_layout/code_layout_keys are excluded from the hash. ExecutionGraph has no coordinates: its stages, nodes, parameters, after and bindings are frozen for Team. Authored scenes and active templates remain editable game data.
+The hash pins the Engine graph, bindings, exposure/ranges/variants, HLSL sources,
+module pins and the complete native game execution graph. Positions/labels of
+ordinary graph nodes and gameplay `code_layout`/`code_layout_keys` are excluded.
+ExecutionGraph has no coordinates: stages, node IDs, modules, parameters, `after`
+and bindings remain frozen in Team. Scenes and active templates remain editable.
+Project settings/properties are editable within their schemas; native Rust changes
+require a separate source build and do not gain permission through Project data.
 
-Project settings, properties and gameplay text are editable within the schema. Core checks ranges, participation and commands; UI/CLI check the blueprint on load/apply/save. A local detach preserves the archive for undo/attach, but runtime cannot see it. Team and Player use a shared runtime projection: they recursively remove unconnected working nodes, preserve required interface mappings of nested graphs and all scheduled game systems. Connected disabled passes remain available for allowed switching. Unused working Rust/HLSL sources are excluded before searching for include files; Team preserves the declared game-asset library, while Player selects resources for its game.
+Core checks ranges, participation and commands. UI/CLI check the blueprint on
+load/apply/save. Local detach archives data for Undo/attach, while runtime sees
+only active values. Team and Player share working-graph projection: remove
+unconnected nodes recursively, preserve nested interface mappings, and keep every
+scheduled native system. Connected disabled passes remain available for allowed
+switching. Unused HLSL is excluded before resolving includes. Team retains the
+declared authoring asset library; Player follows its selected resource closure.
 
-The source document is validated before projection. The published Engine profile, its archived blueprint, enabled modules, module versions and exact locks are preserved without republication. The Team stamp pins the resulting working graph. New Project → Inherit Current inherits that graph and its source maps: archived profile nodes do not return to the new working project. Changing Engine composition remains unavailable to Team.
+Validate the source before projection. Preserve the published Engine profile,
+archived blueprint, enabled modules and exact module/schema/SDK locks. The Team
+stamp pins the resulting working graph; New Project → Inherit Current inherits
+it and its shader maps without resurrecting archived nodes. Team cannot change
+Engine composition.
 
-Backend pins strictly check the executable, tool manifest, DXC/DLL/licenses, assets/gpu and recursive literal HLSL includes, including headers outside assets. Ordinary game assets are not frozen by this map: their AssetManifest defines paths/hashes.
-
-This is a working editing policy, not a security sandbox or a cryptographically signed delivery. A user with file access can modify the program; Custom Rust has ordinary OS privileges.
+Backend pins cover the editor, selected Player variants, tool manifests,
+DXC/DLL/licenses, GPU assets and recursive literal HLSL includes. Ordinary game
+assets follow their own AssetManifest paths/hashes. This is an editing policy,
+not a security sandbox or authenticated publisher signature. Trusted native code
+runs with the application's normal OS rights.
 
 <a id="team-custom-rust-permission"></a>
 
-## Team Custom Rust permission
+## Native code and Team permissions
 
-The first time a Team project with Custom Rust opens, the editor offers
-**Open without compiling** and **Allow compilation**. Compiling can run
-Cargo build scripts and procedural macros with the current user's permissions.
-A refusal leaves the project open for editing, with Custom compilation blocked.
-Use **File → Review Custom Rust permission…** to grant permission later.
-
-The editor remembers both choices in the current user's state directory
-(`LOCALAPPDATA` on Windows, `XDG_STATE_HOME` or `~/.local/state` on Linux).
-The canonical project JSON path, frozen blueprint and installed SDK inventory
-identify the permission. A different path after Save As or a changed SDK
-requires its own choice. Edits to the permitted Rust sources within a trusted
-project use the same permission.
-
-For command-line use, explicitly run `--allow-team-custom-rust <project.json>`
-before requesting a check, render, Play or export that compiles the project.
-The permission command records the choice. SDK and blueprint checks still apply
-when the project runs.
+Team neither compiles project Rust nor asks for a Custom compilation consent.
+The former permission command/menu and source-backed runtime are removed.
+Legacy executable nodes and nonempty source maps are refused without modifying
+the project. Use a separately built [native game](native-game.md) with exact pins.
+This does not bypass the frozen Team blueprint or grant source access.
 
 <a id="экспорт-и-sdk"></a>
 
-## Export and SDK
+<a id="export-and-sdk"></a>
 
-Full export is the entire workspace with a new manifest. Team contains:
+## Export and native SDK
 
-~~~text
-ModuleEngine.exe
-project.json
-.module-engine-package.json
-toolchain-manifest.json
-run.ps1
-scripts/bootstrap.ps1
-scripts/env.ps1
-scripts/python-runtime.ps1
-scripts/python_runtime.py
-scripts/linux-toolchain.json
-scripts/linux_prerequisites.py
-assets/gpu/...
-tools/dxc/... DLL + licenses
-.sdk/Cargo.toml
-.sdk/Cargo.lock
-.sdk/crates/engine-core/...
-~~~
+Full export contains the native workspace and a new source manifest. Team contains
+`ModuleEngine.exe`, `project.json`, the package marker, `toolchain-manifest.json`,
+`run.ps1`, selected `players/` variants, GPU/backend files and bundled DXC with
+licenses. It copies only these six support files from Full's `scripts/` tree:
+`bootstrap.ps1`, `env.ps1`, `python-runtime.ps1`, `python_runtime.py`,
+`linux-toolchain.json` and `linux_prerequisites.py`. Delivered copies are verified
+against Full's inventory and pinned in `backend_files`. If any support pin exists,
+Team opening verifies the complete support set. Existing packages without these
+pins retain their previous support checks. Keep the inventory with the package.
+CI, queue jobs, benchmarks and engine development prototypes stay in Full.
 
-A Team export takes only the six support files listed above from the Full `scripts/` tree. They cover Windows bootstrap, its Python check and environment, Linux prerequisites and toolchain metadata. Export checks the selected files against the Full inventory and pins the delivered copies in `backend_files`. Team opening verifies the complete set when any support pin is present. Existing packages with no support pins retain their previous checks. Keep the recorded inventory with the package. CI, queue jobs, benchmarks and engine development prototypes stay in Full. Game-authored assets and Player workers follow their own export rules.
+Team has no Custom `.sdk`, source compiler, worker cache or per-call child runtime.
+It exports using matching installed native Player variants. The separate
+[external native SDK](external-sdk.md) is an explicit development product with
+its own committed source inventory, Cargo project and locks; it is not copied
+into an ordinary Player game.
 
-.sdk contains the Core contract for compiled Custom, without native editor/Vulkan authoring packages. The SDK lock is normalized from the full Cargo.lock and checked as a subset with the same name/version/source. The compiler takes tools/cache from the package root and sources from .sdk. An incomplete SDK produces an error without falling back to the original source workspace. An explicit Team profile on Full also requires its own SDK for compiled Custom.
+Export is scoped to the selected source/resource root; registered game assets
+resolve relative to the opened project. Never write inside copied trees or over
+a nonempty destination. Package marker, executable, project and cache paths are
+reserved. A failed Team copy can retain its incomplete destination for diagnosis; it
+must not replace unrelated content. Player uses its separate staged publication
+contract. Only files owned by the operation may be removed.
 
-Export is scoped to the selected Full source/resource root; registered assets are resolved relative to the open JSON. Writing inside copied trees/over a nonempty directory is forbidden. project.json, marker, executable, .sdk and cache paths are reserved. An incomplete result is retained on error for diagnostics.
+Full developers can use the bootstrap environment for explicit native builds.
+Cargo restore requires the source workspace and locked dependencies. Portable
+Rust and the dependency cache are development tools; the bootstrap does not
+install MSVC/Windows SDK or a GPU driver and does not promise a complete offline
+toolchain. Team launch and Player launch do not restore Cargo dependencies.
 
-~~~powershell
-.\scripts\bootstrap.ps1 -Json
-.\scripts\bootstrap.ps1 -Restore
-.\ModuleEngine.exe
-~~~
+## Verification boundary
 
-Restore selects Full Cargo.toml or Team .sdk/Cargo.toml. Portable Rust lives in .tools, and the dependency cache in .work/cargo-home. Host MSVC/Windows SDK and a GPU driver are required; the script does not install them. Restore permits network access; there is no complete offline toolchain SDK.
-
-
-
-
-Historically verified in 0.3: automated Full/Team export with a manifest, relocated Team execution and reading a relative game asset through a working Rust worker; real source/profile cases for complete, modified, missing native/tool, Team policy and blueprint rejection. After the first sandbox DNS failure, a repeated network Restore with authorized access downloaded 13 pinned Cargo dependencies into its own new Team cache. The package then built Custom SDK and rendered the scene with CARGO_HOME/CARGO_TARGET_DIR cleared. This checks dependency downloads with Rust/MSVC/driver already installed, not a cold installation of the whole toolchain or a complete offline SDK. Results of the new 0.4 game stage are published separately in [Player](player.md) and [game verification](game-verification.md).
+Verify source completeness, modified/missing files, exact backend pins, frozen
+blueprint refusal, relocated Team and the selected Player variant. Inspect
+`verify.ps1 -Profile package -Plan` before the relevant queued checks. Native
+source/build tests replace script-runtime tests. Final stage acceptance requires
+full Windows/Linux CI on the actual final stage version; fast PR checks alone
+are not full acceptance. Historical 0.3 Custom/SDK/Restore runs describe only
+their original snapshot and do not verify this native-only distribution.

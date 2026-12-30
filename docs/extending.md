@@ -10,9 +10,10 @@ Team can author permitted Project values against the frozen composition.
 Both export the selected game through the [matching Player variant](engine-profiles.md#windows-player-export).
 
 A compatible HLSL post-effect package can be applied in Full without rebuilding
-the application. Compiled Rust Custom uses its separate [worker contract](custom-rust.md).
-A new native Rust provider, such as Bone sway, needs static registration and an
-application build.
+the application. A native Rust provider, such as Bone sway, needs static
+registration and an application build. Game-owned code uses a separate pinned
+Cargo project; see [native games](native-game.md). No source-backed Custom
+compiler or visual Rust execution path is installed.
 
 ## Where to start
 
@@ -62,7 +63,7 @@ For your own world:
 1. Implement WorldProvider::step(dt, speed) and snapshot(). The provider owns the state and storage model; the renderer receives only a snapshot.
 2. Create a descriptor through world_descriptor(id, label, description) and call registry.register_world(descriptor, factory). The factory receives node.params.
 3. Replace the existing World node's module, preserving its external connections.
-4. To support Custom update, implement WorldObject reading and transactional WorldCommand application. The default implementation explicitly rejects editing while retaining rendering support.
+4. To support native game updates, implement WorldObject reading and transactional WorldCommand application. The default implementation explicitly rejects editing while retaining rendering support.
 5. Assign an implementation version through set_module_version for an independent release and check old projects.
 
 Standard boundary: optional speed:Scalar/commands:WorldCommands → world:World. Object IDs must be stable; their local Transform and parent retain a shared meaning for both world models.
@@ -109,9 +110,15 @@ For a permanent built-in pass, add the source to assets/gpu, the descriptor and 
 
 <a id="новый-вид-визуального-rust"></a>
 
-## A new visual Rust construct
+<a id="a-new-visual-rust-construct"></a>
 
-Add support in module-engine-custom only together with exact source-range mapping, type/allowed-edit checking and preservation of all other text. An unrecognized fragment needs Opaque, not invented execution. The command graph and scalar graph have different limitations; ordinary rustc compilation does not imply visual support for all constructs.
+## Native source changes
+
+Implement new native behavior in its owning Cargo package, register its exact
+system/schema contracts and rebuild the selected application. There is no
+text-to-command-graph editor or hot compiler. Keep authored documents separate
+from code and use explicit compatibility/rebuild decisions when APIs change.
+See [native games](native-game.md).
 
 Useful extension checks: effects on real snapshots/pixels, rejection of an invalid contract before state changes, text/position preservation and export without dependence on the original absolute path. General tests do not replace this verification.
 
@@ -127,8 +134,8 @@ For your own contribution:
 2. Declare requires_modules/components. Do not tie visibility merely to a descriptor's presence in the palette: a field needs an actual active module and participant.
 3. Register the descriptor through register_module; a field-only feature may have empty inputs/outputs. Provide a real implementation for runtime behavior; the descriptor does not create it itself.
 4. Add the feature to engine.enabled_modules or connect an executable module. attach_component(document,registry,object_id,component_id) adds participation; reconcile_properties moves disabled values into the archive and restores compatible ones.
-5. Read ctx.parameter, ctx.property, ctx.component_property or ctx.properties.global/modules. Runtime provides resolved active values/defaults; inactive data is not passed.
-6. For Project renderer control, the Engine author defines ExposedParameter target/range and VariantGroup. Check compiled Rust commands against the same policy, instead of only limiting the widget.
+5. Native applications call `resolved_properties(document, registry, live_ids)` for active values/defaults. Game systems use their registered `SystemContext` component/resource access; inactive archives stay outside the runtime projection.
+6. For Project renderer control, Engine defines ExposedParameter targets/ranges and VariantGroup. Native Host settings requests must pass the same renderer policy; limiting only a widget is insufficient.
 7. Verify the actual gameplay/GPU effect, absence of the field for a nonparticipant, detach/restore, bad value refusal and Team export without inactive data. Rebuild native sources and deliberately update the source manifest/implementation pin.
 
 The dynamic Number/Boolean/Enum/Text UI is shared and needs no separate panel for each field. The Networking descriptor in tests checks participation/dependencies; it is not a networking implementation.

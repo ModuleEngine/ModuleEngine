@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "surfaces": 74,
+  "surfaces": 68,
   "artifacts": [
     {
       "id": "P01",
@@ -207,7 +207,7 @@
       "width": 1280,
       "height": 1024,
       "text_nodes": 37,
-      "sha256": "4bba9b7c72212d5bcd8a09aa00f4edd824cedb1a7154f8173d4a49aa3856bac6"
+      "sha256": "3bf3ebe432a48daacd3d246a6ccc6a51217004162646d6505d007b2d183065ae"
     },
     {
       "id": "P11",
@@ -226,24 +226,6 @@
       "height": 1024,
       "text_nodes": 34,
       "sha256": "cb6f410656bdda21062e083100826d277b6c5202fa8a560199f841dfd5c9691f"
-    },
-    {
-      "id": "P12",
-      "kind": "layout",
-      "file": "p12.svg",
-      "width": 1280,
-      "height": 900,
-      "text_nodes": 42,
-      "sha256": "db2b843dc42d6531f36c61d0041bcb0afad707a91f6d14d573fea1582dad5569"
-    },
-    {
-      "id": "P12",
-      "kind": "states",
-      "file": "p12-states.svg",
-      "width": 1280,
-      "height": 1024,
-      "text_nodes": 34,
-      "sha256": "0299ba70389b70ed4e40ecf2d91a757713de828f4ec6e5c4e2c6a59908ff07d9"
     },
     {
       "id": "P13",
@@ -315,7 +297,7 @@
       "width": 1280,
       "height": 1024,
       "text_nodes": 35,
-      "sha256": "b15f5b807c6f23684f065f1983de33287a1a30e450cb4f95443536365a6c0252"
+      "sha256": "27e11ac6412050c3a89fe51e6cdc06037255879fea3e09db622b5bdebfe4cb05"
     },
     {
       "id": "P17",
@@ -516,78 +498,6 @@
       "sha256": "dde44f69b45c61ee7f11a2ddc86ebd3daef9130178c3f33fa9771ff8d3bedc21"
     },
     {
-      "id": "V06",
-      "kind": "layout",
-      "file": "v06.svg",
-      "width": 1280,
-      "height": 900,
-      "text_nodes": 25,
-      "sha256": "6ca3e97c07766934bbdf968579fc963212ae21a19eaf3faa9b0e51dac109563f"
-    },
-    {
-      "id": "V06",
-      "kind": "states",
-      "file": "v06-states.svg",
-      "width": 1280,
-      "height": 1024,
-      "text_nodes": 34,
-      "sha256": "259fa1a957412ac6cd008027f1fa7a5b9a2f9ba54eb36d5ebed5ee3a7ff69e5a"
-    },
-    {
-      "id": "V07",
-      "kind": "layout",
-      "file": "v07.svg",
-      "width": 1280,
-      "height": 900,
-      "text_nodes": 31,
-      "sha256": "3df8fe1c60b995b9cc7d4f320c289d3f844e1591e567a3d693eef5accec34267"
-    },
-    {
-      "id": "V07",
-      "kind": "states",
-      "file": "v07-states.svg",
-      "width": 1280,
-      "height": 1024,
-      "text_nodes": 34,
-      "sha256": "dfbf25e88f51574f0b57e588c9913b107519fc6de8a959ed110b7e1c2d64ddd5"
-    },
-    {
-      "id": "V08",
-      "kind": "layout",
-      "file": "v08.svg",
-      "width": 1280,
-      "height": 900,
-      "text_nodes": 28,
-      "sha256": "57374182ca17fa2b6484bbb9220335b547dfe499d58563e1ffa6240598df8f85"
-    },
-    {
-      "id": "V08",
-      "kind": "states",
-      "file": "v08-states.svg",
-      "width": 1280,
-      "height": 1024,
-      "text_nodes": 34,
-      "sha256": "f748c792ef2f700dd7061bbfed234943b927da5a46348e80aca0970df931ae3f"
-    },
-    {
-      "id": "V09",
-      "kind": "layout",
-      "file": "v09.svg",
-      "width": 1280,
-      "height": 900,
-      "text_nodes": 31,
-      "sha256": "5b90121e55c04dd820240a6a73cbc3b09eeb0f68a7b65360fa31ca8767859c80"
-    },
-    {
-      "id": "V09",
-      "kind": "states",
-      "file": "v09-states.svg",
-      "width": 1280,
-      "height": 1024,
-      "text_nodes": 34,
-      "sha256": "a206d1ac26ce342c3505b46ba2a34e3d6d80e397062152a780ea354300122077"
-    },
-    {
       "id": "V10",
       "kind": "layout",
       "file": "v10.svg",
@@ -702,7 +612,7 @@
       "width": 1280,
       "height": 900,
       "text_nodes": 31,
-      "sha256": "c71bafd71412de4fc691e25cafeb90c46f9cda8911478c4f5bd7cf5491dbcfc0"
+      "sha256": "4dc742c3b182aab96e49f8f09e27e2a41681d83c427b49fe7f48fc6d9690fed0"
     },
     {
       "id": "N04",
@@ -1062,7 +972,7 @@
       "width": 1280,
       "height": 900,
       "text_nodes": 35,
-      "sha256": "ea2c4c6d43884ed0a1997b8c48bcd36f02013466d5d49f880f9c9c1b11223a2d"
+      "sha256": "236b746cee0195ba4ad612a3bdcbcee72bc5acf68d8266281e626eefd90251a5"
     },
     {
       "id": "M04",
@@ -1290,24 +1200,6 @@
       "sha256": "ede39e018b5ea36a4451079976a197fecff591d42a170b40ce89f0714333f5ed"
     },
     {
-      "id": "V12",
-      "kind": "layout",
-      "file": "v12.svg",
-      "width": 1280,
-      "height": 900,
-      "text_nodes": 30,
-      "sha256": "0cc6f3abe250bc2a21ce1b7d39461d4f34033cdaf3d1ca4e33bebb663f795327"
-    },
-    {
-      "id": "V12",
-      "kind": "states",
-      "file": "v12-states.svg",
-      "width": 1280,
-      "height": 1024,
-      "text_nodes": 34,
-      "sha256": "3b0c8078f0708208e816378d210bf8a3b53d91487a0217cf154a30e174885f72"
-    },
-    {
       "id": "V13",
       "kind": "layout",
       "file": "v13.svg",
@@ -1360,6 +1252,80 @@
       "height": 1024,
       "text_nodes": 34,
       "sha256": "6c289f27bc80245ac5bec43528a281369e8eede0d5dd472d4b2f3313ebc63d00"
+    }
+  ],
+  "retired_artifacts": [
+    {
+      "id": "P12",
+      "file": "p12.svg",
+      "snapshot": "2026-11-14",
+      "sha256": "db2b843dc42d6531f36c61d0041bcb0afad707a91f6d14d573fea1582dad5569"
+    },
+    {
+      "id": "P12",
+      "file": "p12-states.svg",
+      "snapshot": "2026-11-14",
+      "sha256": "0299ba70389b70ed4e40ecf2d91a757713de828f4ec6e5c4e2c6a59908ff07d9"
+    },
+    {
+      "id": "V06",
+      "file": "v06.svg",
+      "snapshot": "2026-11-14",
+      "sha256": "6ca3e97c07766934bbdf968579fc963212ae21a19eaf3faa9b0e51dac109563f"
+    },
+    {
+      "id": "V06",
+      "file": "v06-states.svg",
+      "snapshot": "2026-11-14",
+      "sha256": "259fa1a957412ac6cd008027f1fa7a5b9a2f9ba54eb36d5ebed5ee3a7ff69e5a"
+    },
+    {
+      "id": "V07",
+      "file": "v07.svg",
+      "snapshot": "2026-11-14",
+      "sha256": "3df8fe1c60b995b9cc7d4f320c289d3f844e1591e567a3d693eef5accec34267"
+    },
+    {
+      "id": "V07",
+      "file": "v07-states.svg",
+      "snapshot": "2026-11-14",
+      "sha256": "dfbf25e88f51574f0b57e588c9913b107519fc6de8a959ed110b7e1c2d64ddd5"
+    },
+    {
+      "id": "V08",
+      "file": "v08.svg",
+      "snapshot": "2026-11-14",
+      "sha256": "57374182ca17fa2b6484bbb9220335b547dfe499d58563e1ffa6240598df8f85"
+    },
+    {
+      "id": "V08",
+      "file": "v08-states.svg",
+      "snapshot": "2026-11-14",
+      "sha256": "f748c792ef2f700dd7061bbfed234943b927da5a46348e80aca0970df931ae3f"
+    },
+    {
+      "id": "V09",
+      "file": "v09.svg",
+      "snapshot": "2026-11-14",
+      "sha256": "5b90121e55c04dd820240a6a73cbc3b09eeb0f68a7b65360fa31ca8767859c80"
+    },
+    {
+      "id": "V09",
+      "file": "v09-states.svg",
+      "snapshot": "2026-11-14",
+      "sha256": "a206d1ac26ce342c3505b46ba2a34e3d6d80e397062152a780ea354300122077"
+    },
+    {
+      "id": "V12",
+      "file": "v12.svg",
+      "snapshot": "2026-11-14",
+      "sha256": "0cc6f3abe250bc2a21ce1b7d39461d4f34033cdaf3d1ca4e33bebb663f795327"
+    },
+    {
+      "id": "V12",
+      "file": "v12-states.svg",
+      "snapshot": "2026-11-14",
+      "sha256": "3b0c8078f0708208e816378d210bf8a3b53d91487a0217cf154a30e174885f72"
     }
   ]
 }

@@ -232,17 +232,17 @@ rejected field values, a failed partial write with a successful retry and two
 competing publications.
 On Unix the latter also checks dangling symlinks created before and during export.
 
-The counter selects only the `ui` feature. Its game and packer start with the
-native catalog and register the counter explicitly. The stock `example.spin`
-extension, Custom script nodes, their delivery sources and the precompiled
-worker provider are absent from this catalog. The UI checks the ownership of
-compiled game contributions without installing those stock extensions.
+The counter selects only `ui`. Its game and packer start with the native
+catalog and register the counter explicitly. They omit the stock `example.spin`
+extension. All catalogs omit retired script contracts, worker providers and
+source compilers. The UI validates the exact native game contribution owner.
 
-The stock `composition_at` and `composition_with` entry points keep the example
-and script contracts. Stock packages use only precompiled workers. The Editor
-retains compilation and export. Existing Custom packages may still carry source
-in their manifests. The source SDK is a development input. Registration checks
-do not prove that shared Rust dependencies or their bytes are absent from a binary.
+Stock `composition_at` and `composition_with` retain the native rotation
+example; `native_game_with` omits it. Native systems run linked code and do not
+load Rust from project JSON. The source SDK is a development input for an
+explicit application build, never a Player launch requirement. Registration
+checks do not prove that shared Rust dependency bytes are absent from a binary.
+See [native games](native-game.md).
 
 The [reference delivery check](player.md#reference-delivery) covers both the
 game folder and the comparison ZIP. Run it on the game, including its executable

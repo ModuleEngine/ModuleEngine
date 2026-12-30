@@ -139,19 +139,16 @@ that node, it removes only its emitted `attack`, `hit`, `death` and `victory`
 cue keys, and only from a nonempty schedule consisting exclusively of known
 ARPG systems. The authored project remains unchanged.
 
-The legacy `audio_cues` map has no per-cue owner or consumer declaration. A
-foreign or mixed schedule, including a scheduled Custom system, may use even
-the same cue names; preparation therefore preserves the complete map in those
-cases and in an empty schedule. Unknown cue keys are preserved in all cases.
-This conservative rule does not establish that retained cues or their resources
-are unused. Finer pruning needs an explicit shared ownership/reference contract;
-installation alone cannot grant a module ownership over another consumer's data.
-Selected Player export separately uses active service requests: it removes cue
-data when no contribution requests `audio.wav`, while arbitrary Rust retains
-its declared asset manifest because it may construct references dynamically.
+The legacy `audio_cues` map has no per-cue owner declaration. A foreign, mixed
+or empty schedule preserves the complete map; unknown cue keys survive in every
+case. This does not prove that retained cues are unused. Finer pruning requires
+an explicit ownership/reference contract. Selected Player export follows active
+service requests and registered resource references. Native code that constructs
+resource IDs dynamically must declare the needed assets in its game package;
+there is no retired script-source proof or parser that makes a WAV dispensable.
 
 `GameContribution` supplies `begin_tick`/`validate_state` hooks and pure callbacks for
-initial/follow camera targets, snapshot decoration, script-input adaptation,
+initial/follow camera targets, snapshot decoration,
 event validation and diagnostics.
 One or more scheduled activation modules select the contribution. Installation
 alone does not activate it. These callbacks use core data and have no egui,
@@ -206,13 +203,11 @@ and contains both arenas, the small-monster prefab and placements, boss tuning,
 the explicit victory flag, passage destination and cue paths. The example's
 `ProjectExt::demo()` belongs to this project package.
 
-`module_engine_two_arenas::document(base)` adds the example's concrete model path,
-Custom controller source/state, controller schedule instance and project name to
-a supplied engine document. The application selects the engine graph and its
-renderer/settings before calling this function; the example does not depend on
-Vulkan. It replaces the base demonstration's scalar Custom source and removes
-its speed-generator nodes/edges, while preserving the supplied engine route and
-non-content settings.
+`module_engine_two_arenas::document(base)` adds concrete model references,
+a registered native feedback controller, its schedule instance and the project
+name to a supplied engine document. The application chooses the renderer and
+settings. The example has no Vulkan dependency and preserves the supplied
+engine route and non-content settings; it installs no script source or worker.
 
 ARPG has no production dependency on this example and no production
 `demo_project()` or `ProjectExt::demo()` API. Existing ARPG regressions explicitly

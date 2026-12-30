@@ -15,7 +15,7 @@ Providing the conclusion “everything is correct” instead of these materials 
 ## When and What to Review
 
 Review is mandatory for changes to saving/loading/history/Assets, authored data
-and schemas, the Play/Custom lifecycle, Full/Team/Player delivery, executable selection,
+and schemas, the Play and native host lifecycle, Full/Team/Player delivery, executable selection,
 CI/verification routes, and the acceptance criteria themselves. Other changes need it
 when several contracts are affected or there is a substantial regression risk. A minor
 documentation typo does not require an independent reviewer.

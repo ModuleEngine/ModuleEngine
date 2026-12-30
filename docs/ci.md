@@ -102,7 +102,7 @@ last commit only changed the stage key. They run inside the Linux matrix.
   The default Editor seals a
   Full package with two prebuilt G1 variants, with and without glTF animation.
   Both include audio because Crate Garden requires its eight cues. Full exports
-  a Team package without Custom code. The test verifies both binaries and their
+  a Team package with installed native rules. The test verifies both binaries and their
   hashes. The moved Team must export its pinned
   Player without Cargo on the search path. A second move precedes a 960×540
   offscreen frame on lavapipe, a one-move win and a restart of the process with
@@ -121,32 +121,22 @@ last commit only changed the stage key. They run inside the Linux matrix.
   is built with its own SDK, the current SDK and its original SDK again.
   A stale pin must fail before either switch.
 
-These checks leave out Team consent to run Custom code, actual window input,
+These checks leave out actual window input,
 sound output, GPU hardware and clean Windows acceptance.
 
 Every Rust job fetches locked dependencies. The workspace job runs the regular tests
 with pinned cargo-nextest and the doc-tests with Cargo. It combines Nextest JUnit
 results with doc-test counts and records capability skip reasons for each package.
-Any ordinary test failure or a missing Custom SDK cache fails the job.
-On Linux, the migration and Vulkan allocation-recovery tests and the Editor
-tests for initial Scene preparation and Rust recovery and Apply with Game
-hidden must pass without a skip in the workspace run. The Scene test uses a
-native renderer without compiling gameplay code. The Rust test gives each of
-the three compiler requests its own deadline. The preceding exact Vulkan check
-runs with Mesa and no DXC and requires one test and its explicit DXC skip reason.
-The [worker lifecycle and timeout](game-worker.md) cases must also execute on Linux.
-A capability skip in either case fails the workspace job.
+Any ordinary test failure fails the job. Linux requires the migration, Vulkan allocation recovery, initial Scene preparation and native project identity tests to run. It also requires [slow-client and fault checks](game-worker.md) for the game host. A capability skip in any of these cases fails the job. A separate Vulkan check with Mesa and without DXC requires exactly one test with the explicit DXC skip reason.
 
 In the hosted x64 Linux workspace, [Nextest](https://nexte.st/docs/configuration/env-vars/)
-adds library search paths to the DXC directory set by the job. Custom treats the
-extra paths as an unsupported build environment and compiles in a fresh target.
+adds library search paths to the DXC directory set by the job.
 A [target runner](https://nexte.st/docs/features/target-runners/) restores the original
 DXC-only path for Editor test executions when all additions match the selected
 Rust library paths or Cargo's debug and deps directories. Unknown paths stay
 intact. The job reports counts from JUnit. The runner preserves the binary,
 arguments and exit status. It leaves discovery, other test environments, the
-separate no-DXC check and doc-tests unchanged. All SDK freshness checks and
-the separate export compilation still apply.
+separate no-DXC check and doc-tests unchanged.
 
 The minimal Player is built and tested in separate Cargo invocations with
 `-p module-engine-player --no-default-features`. Its normal and build dependency
@@ -199,13 +189,13 @@ within a job run serially. Windows places Cargo products on a Dev Drive.
 The release job also builds the Editor with `--no-default-features` and rejects game crates in its normal or build dependency tree.
 Top-level workspace builds use rust-lld on Windows and lld on Linux. Release Editor,
 Clippy and minimal Player invocations set the fast linker and `CARGO_PROFILE_DEV_DEBUG=0`.
-The native and Custom SDK proofs retain their audited compiler environment.
+The native checks retain their declared compiler environment.
 Rust version/native target come from the existing Windows/Linux manifests.
 Before the offline launcher, CI explicitly installs pinned Rust with the `rustfmt` and `clippy` components and runs
 `cargo fetch --locked`. The Linux matrix installs system link libraries and Mesa,
 then restores DXC using the archive and file hashes in `scripts/linux-toolchain.json`.
 The test environment uses the pinned DXC library directory as its sole
-`LD_LIBRARY_PATH` entry so the Custom SDK reuse checks can verify its contents.
+`LD_LIBRARY_PATH` entry.
 An installation, fetch, compilation, or test failure fails CI, without a fallback version.
 
 The launcher uses a short checkout-local `.work/v/<run-token>` and records

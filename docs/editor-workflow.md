@@ -31,8 +31,8 @@ Engine-owned labels, help, status, progress, and error messages in Editor, Playe
 1. Choose **File → New Project → Crate Garden**. In the system dialog, select a new or empty project directory. It may be, for example, in `projects/` or `outputs/` of the installed engine, but not inside the resource library being copied. It will contain `project.json`, resources, and a binding to the installed Engine; after successful creation, the editor switches to the new project.
 2. Open **Windows → Authoring → Scene**, **Hierarchy**, **Inspector**, and **Assets**. Import glTF/GLB or PNG/JPEG through **File → Import Asset…** or **Import…** in Assets. Drag a model into Scene to create an object; select it by clicking or through Hierarchy, and change its transform with Move/Rotate/Scale handles. Drag a texture onto an object or assign it through Inspector. WAV import adds an audio file for subsequent use by game events. Keep the Game window for Play.
 3. Press **Ctrl+S**. For a separate copy, choose **File → Save As…**, another directory, and a JSON name. After completion, work continues with the copy. The original stays in place. If an existing destination file is selected, Windows asks for confirmation before replacing it.
-4. Through **File → Open Project…** or **Recent Projects**, reopen the saved JSON. Its scenes, templates, Custom sources, and settings will be read together with resources from that directory.
-5. Run **Tools → Check Project**, then **Tools → Build Windows Player…**. Choose a new or empty build directory. After successful export, launch `Player.exe` from it. Player uses prebuilt Rust workers and SPIR-V; Rust/Cargo/DXC are not needed on the player's machine. Editor and Player present their GUI through the native Vulkan shell and require a compatible Vulkan implementation. The selected Vulkan game renderer uses the same device. Headless contract checks need no native window, while offscreen Vulkan rendering still needs a Vulkan implementation. See [Linux coverage](linux-support.md) for software and physical-device limits.
+4. Through **File → Open Project…** or **Recent Projects**, reopen the saved JSON. Its scenes, templates, native system pins, and settings will be read together with resources from that directory.
+5. Run **Tools → Check Project**, then **Tools → Build Windows Player…**. Choose a new or empty build directory. After successful export, launch `Player.exe` from it. Player uses the native game executable and SPIR-V; Rust/Cargo/DXC are not needed on the player's machine. Editor and Player present their GUI through the native Vulkan shell and require a compatible Vulkan implementation. The selected Vulkan game renderer uses the same device. Headless contract checks need no native window, while offscreen Vulkan rendering still needs a Vulkan implementation. See [Linux coverage](linux-support.md) for software and physical-device limits.
 
 Placement and browser work are described in [Scene and Assets](scene-assets.md), gameplay and Play in the [game editor](editor-game.md); build requirements and design are in [Player](player.md).
 
@@ -56,9 +56,9 @@ Placement and browser work are described in [Scene and Assets](scene-assets.md),
 
 From a checked Full installation, use the Editor CLI command `--new <template> [project.json]` to create a project with the template's declared Engine profile. Run `--help` to see the template IDs installed in this build. `empty` uses the neutral profile. With no destination argument the command creates `project.json` in the working directory. An unavailable template or an existing destination fails before publication. Scripts using `--new-game`, `--new-puzzle` and `--new-g1` retain their existing creation paths.
 
-Both ways of adding an Update system reuse a source when the authored schedule references exactly one existing Update source. For any other schedule, set the new node's `source_id` explicitly in the draft parameters. Apply rejects missing sources and keeps the draft open.
+The palette and graph add only registered installed native systems. Their descriptors define parameters and typed resources. Apply validates the entire candidate; an unknown system ID or incompatible resource preserves the previous schedule and the unpublished draft. An arbitrary `source_id` does not load code.
 
-**New Project** preserves the module graph, source identifiers, HLSL, Engine settings, and system execution graph of the current project. Permitted game Rust `update` sources are replaced with empty logic, and the previous game's object settings are cleared. This allows a new game to start on an already configured engine. If the architecture must change only for the new game, first make a copy and edit Engine in it with Full access.
+**New Project** preserves the selected Engine architecture, bindings, HLSL and native SDK pins. The registered template supplies authored scenes and permitted native execution data. Full may use its published neutral schedule; Team retains its frozen native schedule. An incompatible template is rejected before replacing the open project. This operation does not generate or rewrite native Rust code.
 
 The empty scene uses the current renderer's existing preview camera and lighting. The new stage does not add separate authored Camera/Light components or a lighting-schema editor. Import and geometry creation are described in [editor-game.md](editor-game.md).
 
@@ -68,7 +68,7 @@ Recent is stored separately from JSON, in `.user/editor-recent-projects.json` of
 
 ## Save As: Authored Copy and Installed Engine
 
-When moving to another directory, Save As preserves the entire authored document: scenes, linked templates and individual overrides, graphs, embedded Rust/HLSL, settings, and archived data of disabled modules. It transfers **all `assets/` files**, including unused ones, as well as resources declared in the manifest and scene data, glTF dependencies, and HLSL includes. Disabled data is not discarded for a runtime build.
+When moving to another directory, Save As preserves the entire authored document: scenes, linked templates and individual overrides, graphs, HLSL, settings, and archived data of disabled modules. It transfers **all `assets/` files**, including unused ones, as well as resources declared in the manifest and scene data, glTF dependencies, and HLSL includes. Disabled data is not discarded for a runtime build.
 
 Copying is prepared and checked first; the editor switches to the copy only after a successful write. An existing destination JSON can be replaced after confirmation in the native dialog. Replaced JSON and binding files receive exact backups of their previous bytes beside them, with a `.backup-<id>` suffix. Selecting the currently open JSON performs an ordinary Save.
 
@@ -84,7 +84,7 @@ assets/
 
 The binding contains a version, path to the installed package, and Full / Team profile. Team also preserves the frozen blueprint. Engine permissions are determined by the verified manifest and actual installed-package sources; the binding grants no additional permissions and does not substitute an SDK.
 
-Save As makes an independent **copy of authored game data**, but does not copy the entire installed engine. Opening and execution require an available compatible Engine package with a backend; Rust Custom compilation uses its Full sources or Team SDK and installed tools. HLSL and building also use package and machine tools. When moving to another computer, use **Full source project**, **Team editor**, or **Windows Player**, depending on the required distribution type. Their contents and requirements differ: see [distribution.md](distribution.md) and [player.md](player.md).
+Save As makes an independent **copy of authored game data**, not an Engine installation. Opening and execution require a compatible installed Engine/backend and the selected native game systems. HLSL and asset paths resolve against the copied project; backend tools resolve against the installed package. Native source development uses the separate [native game project](native-game.md). Editor has no snippet compiler or Team `.sdk` route.
 
 <a id="папка-игры-и-папка-инструментов"></a>
 
@@ -92,11 +92,11 @@ Save As makes an independent **copy of authored game data**, but does not copy t
 
 | Path base | What it is used for |
 | --- | --- |
-| Open JSON directory | Game models, textures, audio, and other relative resource paths; the working directory of running Rust Custom. |
+| Open JSON directory | Models, textures, audio and other project-relative resources. |
 | Installed Engine package | Renderer backend, DXC, engine shader includes, and GPU cache. |
-| Full sources or Team `.sdk` of the installed package | Rust Custom compilation with compatible engine contracts. |
+| Separate native Cargo project | Build the game executable against exact SDK pins; no source compilation inside Editor. |
 
-For example, `std::fs::read("assets/config.json")` inside Rust Custom reads a file beside the current game JSON rather than from the original Engine installation. After Save As and during hot apply, Custom's working directory remains the open project's directory. This allows a game with a separate resource library to work correctly even if the engine is installed elsewhere.
+Native game code accesses resources through the game project’s explicit asset-root contract. Save As copies authored resources and updates the project binding; it does not change a script working directory or hot-apply source. Existing projects containing executable native system pins are rejected before publication, migration or export, preserving the original files.
 
 DXC, backend, and GPU cache need not be copied again on every Save As: the editor obtains them from the installed compatible Engine. Authored resource dependencies are transferred with the game. In Team, the project's local `assets/` do not replace the installed backend's frozen shader includes; Engine restrictions continue to be checked.
 
@@ -119,7 +119,7 @@ Apply or Discard before Save/Save As, Check/export, Play or a project transition
 Don't save and Use saved version cannot bypass them. The guard and operation
 report list each tool with `Discard module draft`, which works even when its
 pane is closed or owner inactive. Discard resolves only that tool, preserving
-other tools and JSON/Rust/Gameplay Systems drafts. Cancel returns to authoring so
+other tools and JSON/HLSL/Gameplay Systems drafts. Cancel returns to authoring so
 an available tool can Apply or Discard its own draft. Closing/reopening a tool's
 pane alone retains its pending work.
 
@@ -161,7 +161,7 @@ While the Gameplay Systems draft is unfinished, document Undo/Redo, applying ano
 | Ctrl+Z | Document Undo outside a text field |
 | Ctrl+Y / Ctrl+Shift+Z | Document Redo outside a text field |
 
-When a Rust, HLSL, JSON, or ordinary text field has focus, Ctrl+Z/Redo remain with the text editor and do not undo the entire document. Focus on a viewport, button, or other nontext widget does not disable document Undo/Redo. File commands, including Ctrl+S, are available while typing; Save accounts for the JSON draft and does not bypass an unfinished Gameplay Systems graph.
+When an HLSL, JSON, or ordinary text field has focus, Ctrl+Z/Redo remain with the text editor and do not undo the entire document. Focus on a viewport, button, or other nontext widget does not disable document Undo/Redo. File commands, including Ctrl+S, are available while typing; Save accounts for the JSON draft and does not bypass an unfinished Gameplay Systems graph.
 
 <a id="tools-и-фоновые-операции"></a>
 
@@ -199,7 +199,7 @@ which remains available through Windows.
 
 Selecting an area type through **Windows** searches for it in the current **Engine** or **Project**. If several such areas exist, the most recently used one is activated; if none exist, the active area splits into two adjacent areas and the selected editor opens in the new one. An already open window is not duplicated, and the neighboring area's type is preserved. Clicking an area changes which is active; the active area has a highlighted border.
 
-Available types come from installed active modules and the distribution profile. Engine areas and the Engine tab itself are available only to Full with a complete compatible source inventory. Team stays within Project, permitted parameters, and game Rust; New, Save As, and menus do not unfreeze architecture.
+Available types come from installed active modules and the distribution profile. Engine areas and the Engine tab itself are available only to Full with a complete compatible source inventory. Team stays within Project, permitted parameters and native game data; New, Save As, and menus do not unfreeze architecture.
 
 **Scene**, **Hierarchy**, **Inspector**, and **Assets** are available in both layouts. Scene/Hierarchy/Inspector share authored-object selection; each Scene retains its own viewing camera. Each Assets retains its own directory and filters. These windows can sit beside Game; authored edits are made after Stop. See [scene-assets.md](scene-assets.md) for details. Inspector reuses scene resolution and the source values for its drafts while the authored revision, selected scene and object, and Engine root match. Accepted edits, history restores, and project changes refresh the source values. Personal panel changes are compared in memory and written through the existing layout save.
 
@@ -265,19 +265,18 @@ arrangement and block autosave until repair and reload. None of this enters the
 authored project/history. Under 480 logical points wide or 240 high, **Area →
 Focus area** switches the single visible main area without deleting other areas.
 
-In module, GPU, Rust and Gameplay Systems graphs, ordinary **wheel** zooms about
+In module, GPU and Gameplay Systems graphs, ordinary **wheel** zooms about
 the pointer; **MMB/RMB drag** pans. A RMB click opens compatible node creation on
 empty space and node actions on a node. **Shift+F10** is the focused-canvas menu
 alternative. Double-click opens an existing expandable node, **F** frames the
 selection or graph, and **Alt+LMB** removes a wire. Shift/Ctrl toggles selection;
 **Delete** removes selected nodes/wires together. Root/GPU deletion cleans up
 render settings and is one authored Undo. Gameplay Systems edits remain a local
-draft until Apply; Rust deletion is unavailable where it would require arbitrary
-syntax reconstruction, with a Text-mode explanation. Text fields/popups/modals
+draft until Apply. Text fields/popups/modals
 and area borders own their input first. Ctrl+wheel remains a compatible zoom
 alternative. Navigation, search and selection do not compile or rebuild.
 
-Dragging a node changes its position in the diagram and is saved in the document, history, and export. It must not recreate Game/Scene, the GPU executor, compiled Custom, or game state. For this, `Graph::execution_eq` recursively excludes node coordinates and labels, and for `custom.rust` / `custom.rust.update` also `code_layout` and `code_layout_keys`. All other parameters, connections, order, sources, assets, and scenes continue participating in comparison. Authored-document and background-preview updates use this comparison; ordinary `PartialEq` and serialization still preserve the full layout.
+Dragging a node changes its diagram position and preserves it in the document, history and export. `Graph::execution_eq` excludes node coordinates and labels recursively, so layout-only changes preserve native Game/Scene hosts and GPU execution. Parameters, connections, order, assets and scenes still participate in execution comparison. Serialization and ordinary equality preserve the full authored layout.
 
 The `app::tests::graph_node_drag_preserves_game_and_scene_hosts` regression performs real egui dragging over the external and nested GPU graph with Game and Scene already open. It checks node movement and executor preservation; the frame count can be increased with `MODULE_ENGINE_GRAPH_DRAG_FRAMES` (up to 240). If `MODULE_ENGINE_GRAPH_DRAG_REPORT` is set, the result is written to the specified JSON. The measurement includes graph processing and synchronization of stopped Game/Scene; native presentation and 3D-view rasterization are excluded. Before the fix, this scenario recreated executors and recorded individual delays around 2,3 seconds in a debug build.
 
@@ -324,37 +323,39 @@ For automatic reconnection, the deleted pass must have a single output and exact
 
 Deleting geometry does not create geometry and a G-buffer; deleting the tonemapper does not convert HDR to LDR; deleting encoding does not replace color-space conversion. Such changes require manually connecting compatible stages or installing a suitable replacement. Pin types, formats, and resource meaning continue to be checked; an available default alone does not repair an incompatible render chain. The preparation error remains visible in status, and the previous working version is used until successful application.
 
-Runtime parameter and pass-enable overrides, and resource commands targeting removed destinations, are cleared **after successful application** of the new renderer. A rejected candidate does not change overrides of the previous working configuration. This cleans up existing assignments: a new Custom command targeting an unknown pass or resource is still rejected with an error.
+Runtime parameter and pass-enable overrides, and resource commands targeting removed destinations, are cleared **after successful application** of the new renderer. A rejected candidate does not change overrides of the previous working configuration. This cleans up existing assignments: a new native command targeting an unknown pass or resource is still rejected with an error.
 
-Settings reconciliation processes declared Engine Exposure and ProjectConfiguration references. Settings targets are determined by the renderer connected to Viewport; a same-named pass in an unused alternative renderer does not preserve settings for a deleted active pass. Arbitrary Rust/HLSL sources are not rewritten: the author updates Custom commands, pass names, and resources embedded in code when needed. To check the saved result, run **Tools → Check Project**: current settings and all declared ready variants, including unselected ones, are checked. Parameter and ready-variant design is described in [settings.md](settings.md).
+Settings reconciliation processes declared Engine Exposure and ProjectConfiguration references. Settings targets are determined by the renderer connected to Viewport; a same-named pass in an unused alternative renderer does not preserve settings for a deleted active pass. Native sources and HLSL are not rewritten: the author updates game commands, pass names, and resources embedded in code when needed. To check the saved result, run **Tools → Check Project**: current settings and all declared ready variants, including unselected ones, are checked. Parameter and ready-variant design is described in [settings.md](settings.md).
 
 <a id="подготовка-и-применение-изменений"></a>
 
 ## Preparing and Applying Changes
 
-When the GPU graph changes, for example when switching the **Pass enabled** flag for AA, the bottom bar shows ongoing operations, the current stage, and elapsed time. A spinner indicates work without estimating remaining time. Click the bar or arrow to expand individual Engine, Game, Scene, and Rust tasks; a long error can be read in full and copied. Success and errors remain after the operation ends.
+When the GPU graph changes, for example when switching the **Pass enabled** flag for AA, the bottom bar shows ongoing operations, the current stage, and elapsed time. A spinner indicates work without estimating remaining time. Click the bar or arrow to expand individual Engine, Game and Scene tasks; a long error can be read in full and copied. Success and errors remain after the operation ends.
 
 Vulkan, shader, and new Game/Scene executor preparation runs in the background. While a candidate is prepared, the previous working version or latest frame is used; the first window opening shows a preparation wait. With rapid repeated changes, the current configuration is applied and stale results skipped. For a successful build, **Done** status appears after the editor accepts the result, not immediately after the compiler finishes. Canceled and superseded requests also finish: their details explicitly state cancellation or replacement rather than application.
 
-Replacing only rendering preserves the game session, Rust state, camera, and loaded resources. Changing the world model itself or executable-system graph requires preparing a new executor: Play steps pause temporarily, and accepting the new executor recreates game state. If preparation is rejected, the error remains visible and the previous working version is preserved. Authored edits remain in the document: they can be corrected or undone through Undo. Saving JSON and applying it in preview are separate actions; preparation status remains visible after Save.
+Replacing only rendering preserves the game session, native system state, camera, and loaded resources. Changing the world model itself or executable-system graph requires preparing a new executor: Play steps pause temporarily, and accepting the new executor recreates game state. If preparation is rejected, the error remains visible and the previous working version is preserved. Authored edits remain in the document: they can be corrected or undone through Undo. Saving JSON and applying it in preview are separate actions; preparation status remains visible after Save.
 
 This queue handles graph and embedded HLSL-text changes. Watching external HLSL files during rendering currently uses the previous compilation route; moving it into the background remains a separate task.
 
 After failed Engine, Game, or Scene preparation, correcting an external literal HLSL include permits retry without changing JSON. Dependency state is captured before the task starts and checked after failure no more often than once per 250 ms against the selected backend. This also accounts for a file corrected before the worker error arrives. An unchanged error does not trigger compilation every frame; this is not a general project file watcher.
 
-Regressions check a real AA click while drawing the old GPU during preparation, preservation of the game copy and Rust state, erroneous HLSL, Stop, and stale results. Initial Scene waiting and expansion of a long error were checked separately. Native-window examples: [successful application](media/editor-preparation-ready.png), [HLSL error](media/editor-preparation-error.png).
+Historical verification of the previous snapshot: Regressions check a real AA click while drawing the old GPU during preparation, preservation of the game copy and Rust state, erroneous HLSL, Stop, and stale results. Initial Scene waiting and expansion of a long error were checked separately. Native-window examples: [successful application](media/editor-preparation-ready.png), [HLSL error](media/editor-preparation-error.png).
 
-The shared `activity.rs` model sends worker stages through `BuildProgress`; the UI reads snapshots and continues repainting. `PreviewBuilder`, Rust compilation, and Game/Scene preparation report stages and results through one interface. Ordinary CLI checks retain synchronous behavior and do not depend on the editor window.
+The shared `activity.rs` model sends worker stages through `BuildProgress`; the UI reads snapshots and continues repainting. `PreviewBuilder` and Game/Scene preparation report stages and results through one interface. Ordinary CLI checks retain synchronous behavior and do not depend on the editor window.
 
-In native Editor, after preparation, GameHost is transferred to a persistent game thread. It performs simulation, game Rust application, graphics updates, and Game rendering. The UI sends input and commands without waiting and shows the latest completed frame and state. Slow Custom therefore slows game progression but does not force the window to execute a series of catch-up ticks. The game owner processes commands between individual ticks; running Rust is not interrupted midway through a tick. Pause and Restart take effect at this boundary, Stop detaches the executor, and its processes and GPU resources are released outside the UI. Authored Scene remains a separate preview.
+In native Editor, preparation transfers GameHost to a persistent native game actor. It owns simulation, graphics updates and rendering; UI sends bounded input and reads the latest completed frame without waiting for a tick. A slow native system delays game progression. Commands are applied between ticks: Pause and Restart do not interrupt trusted native code mid-tick; Stop detaches the owner and releases its resources outside UI. Authored Scene remains a separate preview.
 
-Graphics changes are coalesced into the latest pending document: the UI has at most one submitted and one next candidate at a time. The old working frame remains visible until the new one is accepted. Attack/interact/restart presses are preserved separately from the latest held direction; overflow of the bounded input queue produces an explicit error and pauses Play. A hidden Game window stops requesting GPU frames while retaining simulation and Rust-window functionality. Diagnostics separately shows the current state revision and tick/revision of the latest ready pixels: a retained frame on error is not presented as new.
+Graphics changes are coalesced into the latest pending document: the UI has at most one submitted and one next candidate at a time. The old working frame remains visible until the new one is accepted. Attack/interact/restart presses are preserved separately from the latest held direction; overflow of the bounded input queue produces an explicit error and pauses Play. A hidden Game window stops requesting GPU frames while retaining simulation. Diagnostics separately shows the current state revision and tick/revision of the latest ready pixels: a retained frame on error is not presented as new.
 
-This model is enabled by real native Editor and native diagnostics; background preparation mode alone does not change the synchronous headless-check contract. See [GameWorker](game-worker.md) and [Custom state](custom-state.md).
+This model is used by native Editor and native diagnostics. Background preparation does not change the synchronous headless-check contract. See [GameWorker](game-worker.md) and [native game development](native-game.md).
 
 <a id="перерисовка-и-измерение-производительности"></a>
 
 ## Repainting and Performance Measurement
+
+The reports and measurements below describe their stated historical builds. References to the former Custom executor describe those snapshots and do not expose a feature in current Editor.
 
 With a stationary Scene, repeated events in other windows use the ready texture. Camera, size, accepted-scene, resource, or GPU-configuration changes update it immediately; a verification repaint remains every 250 ms for external HLSL files. Object selection and handles are drawn over the image every UI frame. Game separately reads input and draws the HUD. Simulation remains fixed at 60 Hz; the worker schedules eligible presentation samples toward 120 Hz, interpolating supported poses with approximately one fixed tick of visual delay. Static or clamped samples retain the completed frame rather than manufacturing extra frames. This scheduling target does not guarantee measured 120 FPS. Stop/Pause uses the ready image until a change or periodic check. See the [worker contract](game-worker.md) and [Host interpolation boundaries](shared-game-host.md#fixed-simulation-and-interpolated-presentation).
 

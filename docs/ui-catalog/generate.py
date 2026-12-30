@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """Generate bilingual editor documentation and static SVG/HTML design artefacts.
 
 Python 3.9+ standard library only. Run from any directory. No editor, compiler,
@@ -267,9 +268,6 @@ class SVG:
         for gx in range(int(x)+12,int(x+w),24):
             for gy in range(int(y)+12,int(y+h),24):
                 self.parts.append(f'<circle cx="{gx}" cy="{gy}" r=".7" fill="{C["separator"]}"/>')
-        if kind=='rust_graph' and self.entry['id']=='V12':
-            self.scalar_nodes(x,y,w,h,rows)
-            return
         ncols=4 if len(rows)>4 else max(1,len(rows))
         nw=min(220,(w-40-(ncols-1)*28)/ncols)
         positions=[]
@@ -285,15 +283,12 @@ class SVG:
                 color=C['pin_scene']
                 if kind=='gpu_graph':
                     color=C['pin_scene'] if (i==0 or (i==1 and side=='in')) else C['pin_color']
-                elif kind=='rust_graph' and self.entry['id']=='V12':
-                    color=C['pin_scalar']
                 self.parts.append(f'<circle cx="{px}" cy="{gy+80}" r="5" fill="{color}"/>')
             positions.append((gx,gy,nw))
         for i in range(len(positions)-1):
             a,b=positions[i],positions[i+1]
             color=C['pin_scene']
             if kind=='gpu_graph' and i>0:color=C['pin_color']
-            elif kind=='rust_graph' and self.entry['id']=='V12':color=C['pin_scalar']
             sx,sy=a[0]+a[2],a[1]+80
             tx,ty=b[0],b[1]+80
             if i%ncols==ncols-1:
@@ -316,29 +311,6 @@ class SVG:
                     for xx,yy in [(sx,sy),(tx,ty)]:self.parts.append(f'<circle cx="{xx}" cy="{yy}" r="5" fill="{color}"/>')
             self.text(x+16,y+h-48,'SSAO uses color + normals + depth. Deferred lighting also consumes G-buffer resources.',12,C['secondary'],w=w-32)
         self.text(x+16,y+h-24,'Illustrative topology · Actual ports and validation stay authoritative',12,C['secondary'],w=w-32)
-
-    def scalar_nodes(self,x,y,w,h,rows):
-        color=C['pin_scalar'];nw=220
-        positions=[(x+20,y+56),(x+20,y+248),(x+400,y+152),(x+780,y+152)]
-        for i,(gx,gy) in enumerate(positions):
-            cells=rows[i].split('|')
-            self.rect(gx,gy,nw,104,C['panel'],C['boundary'],4)
-            self.rect(gx,gy,nw,28,C['raised'])
-            self.text(gx+8,gy+19,cells[0],14,w=nw-16,weight=600)
-            self.text(gx+12,gy+50,cells[1],12,C['secondary'],w=nw-24)
-            inputs=[64,88] if i==2 else [80] if i==3 else []
-            for j,offset in enumerate(inputs):
-                self.parts.append(f'<circle cx="{gx}" cy="{gy+offset}" r="5" fill="{color}"/>')
-                if i==2:self.text(gx+12,gy+offset+4,'a' if j==0 else 'b',12,C['secondary'],w=20)
-            if i!=3:self.parts.append(f'<circle cx="{gx+nw}" cy="{gy+80}" r="5" fill="{color}"/>')
-        target=positions[2]
-        for i,offset in [(0,64),(1,88)]:
-            sx,sy=positions[i][0]+nw,positions[i][1]+80
-            tx,ty=target[0],target[1]+offset;via=x+300+i*32
-            self.parts.append(f'<path d="M{sx} {sy} H{via} V{ty} H{tx}" fill="none" stroke="{color}" stroke-width="2"/>')
-        self.line(target[0]+nw,target[1]+80,positions[3][0],positions[3][1]+80,color,2)
-        self.text(x+16,y+h-48,'Time and Constant feed separate Multiply inputs. Return has no output.',12,C['secondary'],w=w-32)
-        self.text(x+16,y+h-24,'Illustrative supported scalar expression · Actual ports and validation stay authoritative',12,C['secondary'],w=w-32)
 
     def scene(self,x,y,w,h,game=False,legacy=False):
         self.rect(x,y,w,h,C['canvas'],C['separator'])
@@ -379,7 +351,7 @@ class SVG:
             return
         if template=='root_graph':
             self.graph(x,y,w,h,rows,template); return
-        if template in ('gpu_graph','rust_graph'):
+        if template=='gpu_graph':
             self.toolbar(x,y,w,e['actions'])
             self.graph(x,y+48,w,h-60,rows,template); return
         if template in ('scene','game','legacy_scene'):
@@ -430,27 +402,19 @@ class SVG:
             self.text(x+236,y+387,'assets/models',14,w=640)
             self.text(x+228,y+428,'Read-only selectable text · Escape/blur returns breadcrumbs.',12,C['secondary'],w=664)
             return
-        if template in ('rust_both','rust_text','rust_graph','hlsl','json','state_recovery'):
+        if template in ('hlsl','json'):
             self.toolbar(x,y,w,e['actions'])
-            if template=='rust_both':
-                half=(w-16)/2
-                self.code_box(x,y+52,half,h-156,'Rust source / ScriptContext',e['layout'].get('code',''))
-                self.graph(x+half+16,y+52,half,h-156,['Text fragment|ctx.time.sin()','Set position|object 1','Set render parameter|tonemap.exposure'],'rust_graph')
-            elif template=='hlsl':
+            if template=='hlsl':
                 self.panel(x,y+52,320,h-156,'Pass manifest / resources')
                 self.rows(x+8,y+96,304,['Pass|customAO','Stage|compute','Entry|main','Input|Declared color resource','Output|Declared storage resource'],64)
                 self.code_box(x+336,y+52,w-336,h-156,'HLSL excerpt / match the actual manifest',
                     '[numthreads(8,8,1)]\nvoid main(uint3 id : SV_DispatchThreadID) {\n    // Use the pass-declared bindings.\n    // This is an illustration, not a full shader.\n}')
-            elif template=='state_recovery':
-                self.widgets(x,y+52,w,e['layout']['widgets'])
-                self.text(x+12,y+480,'Keep the working instance until an explicit valid reset/migration succeeds.',14,C['warning'],w=w-24)
             else:
-                code=e['layout'].get('code') or next((row.split('|')[1] for row in rows if row.startswith('JSON|') or row.startswith('Rust source|')), '')
+                code=e['layout'].get('code') or next((row.split('|')[1] for row in rows if row.startswith('JSON|')), '')
                 self.code_box(x,y+52,w,h-156,'Selected source excerpt / full data lives in the document',code)
-            if template!='state_recovery':
-                self.rect(x,y+h-88,w,76,C['raised'],C['boundary'],4)
-                self.text(x+12,y+h-62,'Candidate / working revision and line diagnostics',14,w=w-24,weight=600)
-                self.text(x+12,y+h-36,'Previous working code / renderer is retained if the candidate is rejected.',12,C['secondary'],w=w-24)
+            self.rect(x,y+h-88,w,76,C['raised'],C['boundary'],4)
+            self.text(x+12,y+h-62,'Candidate / working revision and line diagnostics',14,w=w-24,weight=600)
+            self.text(x+12,y+h-36,'Previous working code / renderer is retained if the candidate is rejected.',12,C['secondary'],w=w-24)
             return
         if template=='overview':
             self.toolbar(x,y,w,e['actions'])
@@ -778,6 +742,15 @@ def requirements_page(group,lang):
             variants+=f' · [{"Узкая область" if lang=="ru" else "Compact area"}]({media}{id.lower()}-compact.svg)'
             out += [('**Визуальная иерархия:** [правила и геометрия](editor-ui-hierarchy.md).' if lang=='ru' else '**Visual hierarchy:** [rationale and geometry](editor-ui-hierarchy.md).')]
         out += [('**Макеты:** ' if lang=='ru' else '**Mockups:** ')+variants+'.']
+    for e in DATA.get('retired_surfaces', []):
+        if e['group'] != group:
+            continue
+        media='../media/editor-ui-catalog/' if lang=='ru' else 'media/editor-ui-catalog/'
+        out += [f'<a id="{e["id"].lower()}"></a>', f'## {e["id"]} — {e["label"][lang]}',
+                ('**Удалено из Editor; исторический дизайн.** ' if lang=='ru' else '**Removed from Editor; historical design.** ')+e['reason'][lang],
+                ('Разработка игры: [нативный проект](native-game.md). Старые макеты описывают снимок 14 ноября 2026 и не входят в действующий атлас: ' if lang=='ru' else
+                 'Develop game logic in a [native project](native-game.md). Old mockups describe the 14 November 2026 snapshot and are excluded from the active atlas: ')+
+                f'[SVG]({media}{e["id"].lower()}.svg), [states]({media}{e["id"].lower()}-states.svg).']
     return page,markdown_blocks(out)
 
 def catalogue_page(lang):
@@ -785,10 +758,10 @@ def catalogue_page(lang):
     ru=lang=='ru'; prefix='../' if ru else ''
     out=['# '+('Полный каталог UI редактора' if ru else 'Complete editor UI catalogue'),
          f'[English]({"../" if ru else ""}editor-ui-catalog.md) | [Русский]({"" if ru else "ru/"}editor-ui-catalog.md) | '+('[Документация](README.md)' if ru else '[Documentation](README.md)'),
-         ('**Дизайн-предложение от 14 ноября 2026; реализация редактора не менялась.** Это ограниченный текущими исходниками реестр '+str(len(DATA['entries']))+' элементов: 19 встроенных типов окон, 2 настоящие панели модулей и контракт будущих расширений, 13 вложенных/планируемых видов, 2 элемента каркаса, 7 существующих целей модальных окон приложения и 5 предлагаемых подтверждений/форм, 7 целей системных picker и отдельное подтверждение перезаписи ОС, 11 меню и 4 семейства общих элементов.' if ru else
-          '**Design proposal, 14 November 2026; editor implementation unchanged.** This source-bounded catalogue contains '+str(len(DATA['entries']))+' surfaces: 19 builtin area types, 2 real module panels and a future-extension contract, 13 nested/planned views, 2 shell surfaces, 7 existing app-modal purposes and 5 proposed confirmations/forms, 7 native picker purposes and a separate OS overwrite confirmation, 11 menus and 4 shared-control families.'),
-         ('«Полный» означает покрытие перечисленных нынешних production-регистраций/целей и уже запрошенных направлений UI. Это не все возможные сочетания данных и не дизайн будущего неизвестного плагина. Новая регистрация требует своей записи/макета. Четыре разных контекста графа — root, GPU, Gameplay Systems, Rust — сохраняют разные данные, исполнение и права.' if ru else
-          'Complete means coverage of the listed current production registrations/purposes and already requested UI directions. It is not every possible data combination or a bespoke design for an unknown future plugin. New registrations require a new entry/mockup. Root, GPU, Gameplay Systems and Rust graphs keep different data, execution and access contracts.'),
+         ('**Дизайн от 14 ноября 2026, состав обновлён 30 декабря 2026 для нативного Editor.** В действующем реестре '+str(len(DATA['entries']))+' интерфейсов. Вёрстка остаётся предложением там, где не подтверждена реализацией; удалённые Rust-интерфейсы перечислены отдельно как история.' if ru else
+          '**Design baseline: 14 November 2026; inventory updated 30 December 2026 for native Editor.** The active catalogue contains '+str(len(DATA['entries']))+' surfaces. Layouts remain proposals where implementation is not established; retired Rust surfaces are listed separately as history.'),
+         ('«Полный» означает покрытие перечисленных production-регистраций/целей и согласованных направлений UI, а не все сочетания данных или неизвестные плагины. Новая регистрация требует своей записи. Графы root, GPU и Gameplay Systems имеют отдельные данные, исполнение и права; визуального Rust-графа больше нет.' if ru else
+          'Complete means coverage of listed production registrations/purposes and agreed UI directions, not every data combination or unknown plugin. A new registration needs its own entry. Root, GPU and Gameplay Systems graphs retain distinct data, execution and access contracts; the visual Rust graph is retired.'),
          ('[Атлас макетов](../media/editor-ui-catalog/index.html) позволяет выбрать каждый интерфейс и переключить основной вид/состояния. Это средство чтения документации, его кнопки не управляют движком.' if ru else
           '[Mockup atlas](media/editor-ui-catalog/index.html) lets you select every surface and switch layout/state sheets. It is a documentation viewer; its controls do not operate the engine.'),
          ('[Уточнение визуальной иерархии](editor-ui-hierarchy.md) дорабатывает P01 Engine Overview, P08 Inspector и P09 Assets: группировку, выбор, основные действия и три дополнительных SVG узкой области. В атласе они доступны через Compact area. Остальные компоновки этим уточнением не переработаны.' if ru else
@@ -814,6 +787,11 @@ def catalogue_page(lang):
         id=e['id'].lower(); group=group_for(e); image=prefix+'media/editor-ui-catalog/'+id
         compact=f' / [{"Узкий" if ru else "Compact"}]({image}-compact.svg)' if e['layout'].get('compact_mockup') else ''
         out.append(f'| {e["id"]} | {e["label"][lang]} | {STATUS[e["status"]][ru]} | [→](editor-ui-{group}.md#{id}) | [SVG]({image}.svg) / [SVG]({image}-states.svg){compact} |')
+    out += ['## '+('Удалённые интерфейсы' if ru else 'Retired surfaces'),
+            ('Это исторические якоря и неизменённые макеты, не доступные функции и не запланированные заглушки. Нативный путь: [native-game.md](native-game.md).' if ru else
+             'These are historical anchors and unchanged mockups, not available features or planned placeholders. Use the native path: [native-game.md](native-game.md).')]
+    for e in DATA.get('retired_surfaces', []):
+        out.append(f'- [{e["id"]} — {e["label"][lang]}](editor-ui-{e["group"]}.md#{e["id"].lower()})')
     out += ['## '+('Проверка и воспроизведение' if ru else 'Verification and reproduction'),
             ('Канонические двуязычные данные — [catalog.json](../ui-catalog/catalog.json), генератор — [generate.py](../ui-catalog/generate.py). Генерация не меняет редактор, проекты или личные настройки. Требуется только стандартная библиотека Python 3.9+.' if ru else
              'Canonical bilingual data: [catalog.json](ui-catalog/catalog.json); generator: [generate.py](ui-catalog/generate.py). Generation does not modify the editor, projects or personal settings. Only Python 3.9+ standard library is required.'),
@@ -889,7 +867,13 @@ def generated():
             p,text=requirements_page(group,lang);files[p]=text
         p,text=catalogue_page(lang);files[p]=text
     files[MEDIA/'index.html']=atlas()
-    files[DOCS/'ui-catalog/artifacts.json']=json.dumps(dict(schema_version=1,surfaces=len(DATA['entries']),artifacts=manifest),indent=2)+'\n'
+    retired=[]
+    for entry in DATA.get('retired_surfaces', []):
+        for suffix in ('', '-states'):
+            path=MEDIA/(entry['id'].lower()+suffix+'.svg')
+            if path.is_file():
+                retired.append(dict(id=entry['id'],file=path.name,snapshot='2026-11-14',sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+    files[DOCS/'ui-catalog/artifacts.json']=json.dumps(dict(schema_version=1,surfaces=len(DATA['entries']),artifacts=manifest,retired_artifacts=retired),indent=2)+'\n'
     return files
 
 def main():
@@ -897,6 +881,9 @@ def main():
     parser.add_argument('--check',action='store_true',help='Compare generated bytes without writing')
     args=parser.parse_args()
     ids=[e['id'] for e in DATA['entries']]
+    retired_ids=[e['id'] for e in DATA.get('retired_surfaces', [])]
+    if set(ids).intersection(retired_ids) or len(retired_ids)!=len(set(retired_ids)):
+        raise SystemExit('Retired surfaces must not be active or duplicated')
     if len(ids)!=len(set(ids)) or any(not re.fullmatch(r'[PVSDNMC]\d{2}',i) for i in ids):
         raise SystemExit('Invalid/duplicate surface IDs')
     files=generated()

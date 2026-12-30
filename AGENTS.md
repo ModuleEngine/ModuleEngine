@@ -31,7 +31,7 @@ ModuleEngine is a modular Rust engine and native editor. Core owns shared contra
 - Preserve exact JSON keys, unknown payloads, null, stable IDs, and other namespaces. A no-op Apply must not create local overrides or break prefab inheritance.
 - Distinguish authored values from effective defaults, ComponentSchema from PropertySchema, and unknown live IDs from a known empty set. Use shared Core ownership and availability rules; respect exact owner/schema/SDK pins. See [schemas](docs/component-schemas.md) and the [asset API](docs/asset-workspace-api.md).
 - Do not bypass Full/Team restrictions or source checks to make a test pass. Selected native features, the working graph, and Player assets must match the project; an absent optional module must not activate implicitly.
-- Reusing compiled code does not imply shared state: Custom instances have independent state and workers. Release only processes and files owned by the operation. See the [Custom store](docs/custom-program-store.md).
+- Keep each native system instance’s state in the game session. Test fresh loads, rollback and rejected commands on a [native project](docs/native-game.md). Reject legacy program payloads before publication. Release only processes and files owned by the operation.
 
 <a id="проверки-и-результат"></a>
 

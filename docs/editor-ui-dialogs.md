@@ -218,7 +218,7 @@ Complete EN/RU meaning comes from one bilingual catalogue. All pictures are desi
 
 - Team is not a source-authoring Full build; visible layouts do not unlock architecture or frozen schedules.
 
-- Do not claim all Team packages are compiler-free; game Custom capabilities follow the actual package/SDK contract.
+- Team uses installed native game systems and prebuilt Player variants. It has no Custom compiler SDK or Rust source editor; native SDK development remains a separate Cargo project.
 
 - Cancel, Unicode/long paths and failed publication preserve the previous project and do not change process working directory.
 
@@ -791,7 +791,7 @@ Widget kind describes presentation, not a new serialization type. Example values
 
 - Trim display name, require 1–64 Unicode scalar values and uniqueness under Unicode lowercase comparison; never treat the name as a path.
 
-- Allocate new stable workspace/area identities; copy view arrangement, not Game/Custom runtime state or native windows.
+- Allocate new stable workspace/area identities; copy view arrangement, not native game runtime state or native windows.
 
 **Actions / controls:** `Create workspace`, `Cancel`
 

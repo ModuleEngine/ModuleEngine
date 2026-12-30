@@ -77,13 +77,11 @@ cargo run --locked -p module-engine-editor -- projects/first-game/project.json
 - [История и правила слияния](history-assets.md)
 - [Идентификаторы ассетов и файловые операции](asset-workspace-api.md)
 
-### Рендеринг и скрипты
+### Рендеринг и нативные игры
 
 - [Пути Vulkan и охват устройств](hardware-tiers.md)
-- [Программируемые игровые команды и команды рендера](custom-rust.md)
-- [Состояние Custom и воркеры Player](custom-state.md)
-- [Повторное использование программ Custom](custom-program-store.md)
-- [Сравнение подготовки и исполнения Rust](rust-prototypes.md)
+- [Сборка, регистрация и проверка нативной логики игры](native-game.md)
+- [Эксперименты с нативным исполнением и прежние результаты](rust-prototypes.md)
 - [Подключение редактора к самостоятельной нативной игре](async-game-editor.md)
 
 ### Игровые пакеты

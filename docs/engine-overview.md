@@ -52,7 +52,7 @@ that Play works, a device is ready or a Player contains the capability.
 Use **Technical details and evidence** for the implementation, contract version,
 dependencies, component contracts and reasons behind the reported states.
 Activation alternatives retain their “any of” meaning. Static component
-consumption cannot establish what a particular Custom instance reads.
+consumption cannot establish what a particular native system instance reads.
 
 <a id="saved-pins"></a>
 
@@ -198,7 +198,7 @@ in alternative renderers remain separate targets. A missing pass can lead to the
 active Vulkan graph for placement; missing renderer/source/schedule evidence is
 explained rather than creating a replacement.
 
-Rust/HLSL actions select the assigned source ID. Gameplay Systems, Project Settings,
+HLSL actions select the assigned shader source ID. Gameplay Systems, Project Settings,
 Inspector and registered module tools use their existing availability and editing
 rules. Inspector navigation explicitly requires selecting a scene object; it does
 not guess a component instance. Native-source-only capabilities explain the need
@@ -239,10 +239,12 @@ compile were repeated. Final documentation rebinding and the independent conclus
 the exact final source snapshot. Existing stage-1/prior work and authored data are
 preserved. No commit, publication or later stage is part of this delivery.
 
+The table preserves its original source-bound observations. Rust graph navigation in that snapshot belonged to the retired Custom editor and is not a current tool or acceptance check. Current native source changes use [native game code](native-game.md); HLSL and ordinary graph navigation remain separate capabilities.
+
 | Check | Actual result and scope |
 | --- | --- |
-| Current Windows Overview tests | 7 passed, including actual egui clicks, a real multi-pane `Editor.draw` graph/Rust navigation route, exact nested scope/source targets, repeat reuse, fresh/saved layouts, cache/history/project refresh, unknown evidence and Full/Team/missing-source/draft guards. |
-| Rust navigation consistency | Changing source clears the previous code-node selection/pending state; repeating navigation to the same source preserves its selection. Authored data stays unchanged. |
+| Historical Windows Overview snapshot | 7 passed, including actual egui clicks, a real multi-pane `Editor.draw` graph/Rust navigation route, exact nested scope/source targets, repeat reuse, fresh/saved layouts, cache/history/project refresh, unknown evidence and Full/Team/missing-source/draft guards. |
+| Historical Rust navigation | Changing source clears the previous code-node selection/pending state; repeating navigation to the same source preserves its selection. Authored data stays unchanged. |
 | Broad ordinary Editor run | Initially 243 passed, 20 failed, 6 ignored. Old checkout-root fixtures hit the stale Full inventory; the frozen-template assertion followed its locked inheritance branch. This remains a failed run, not a clean full-suite result. |
 | Recovered scenarios | All 20 original failures passed together on source04 from a normally checked isolated Full fixture as working directory, using existing tools. Three stale FXAA/SSAO test captions were updated to the existing friendly descriptors; add/wire/render/history assertions remain. An intermediate missing-caption panic caused a texture-output destructor panic during unwinding; it was not a demonstrated GPU-driver fault. Original failures/logs are retained. |
 | Static checks and normal build | Formatting and strict Windows workspace/all-target/all-feature Clippy pass; normal `module-engine-editor` build passes. Current EXE SHA-256: `80dd1a8a58ed26be35130c8f6796ece0ad5a5800fe93f065459b79b48ccbe40e`. |

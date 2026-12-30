@@ -181,8 +181,8 @@
         "ru": "Tools → Project Settings или Windows → Project Settings."
       },
       "editing_rights": {
-        "en": "Only Engine-exposed controls and participating owner schemas; same rules apply to scripts.",
-        "ru": "Только разрешённые Engine элементы и схемы участвующих владельцев; скрипты подчиняются тем же правилам."
+        "en": "Only Engine-exposed controls and participating native owner schemas.",
+        "ru": "Только разрешённые Engine элементы и схемы участвующих нативных владельцев."
       },
       "command_routes": [
         "Edit value",
@@ -379,8 +379,8 @@
         "ru": "Windows → Game; общий Play и локальные элементы управляют одной сессией."
       },
       "editing_rights": {
-        "en": "Existing GameHost preparation, source/compiled logic capabilities and bounded worker/input contracts.",
-        "ru": "Существующие подготовка GameHost, права исходников/скомпилированной логики, ограниченные worker/input-контракты."
+        "en": "Native GameHost preparation, installed game systems and bounded actor/input contracts.",
+        "ru": "Подготовка нативного GameHost, установленные игровые системы и ограниченные контракты actor/input."
       },
       "command_routes": [
         "Focus game"
@@ -424,48 +424,6 @@
         "Bind resource",
         "Apply schedule",
         "Discard draft"
-      ],
-      "presentation_owner": "Native editor",
-      "semantic_owner_rule": "Resolve Engine/Gameplay/Project ownership from the selected source descriptor; a workspace name grants no permissions."
-    },
-    {
-      "id": "P12",
-      "label": {
-        "en": "Custom / Rust — side by side",
-        "ru": "Custom / Rust — рядом"
-      },
-      "sources": [
-        "crates/editor/src/panes.rs::rust_area",
-        "crates/editor/src/app.rs::custom_panel",
-        "crates/editor/src/game_ui.rs::custom_editor_ui",
-        "docs/custom-rust.md"
-      ],
-      "coverage": {
-        "editor_type": "RustCustom"
-      },
-      "tasks": [
-        "2A.15"
-      ],
-      "status": "implemented_bounded_verification",
-      "note": "Existing tool/command; preserve owner, rights and data contract.",
-      "evidence": [
-        "editor-ui-rollout.md"
-      ],
-      "entrypoint": {
-        "en": "Windows → Custom / Rust; source picker and Text/Graph/Side by side select local views (V07/V08).",
-        "ru": "Windows → Custom / Rust; выбор исходника и Text/Graph/Side by side меняют вид (V07/V08)."
-      },
-      "editing_rights": {
-        "en": "Use can_edit_source and the real game/non-game slot policies; not all Rust editing is inferred to require Full.",
-        "ru": "Использовать can_edit_source и настоящие правила game/non-game слотов; не объявлять весь Rust доступным только Full."
-      },
-      "command_routes": [
-        "Choose source",
-        "Text",
-        "Graph",
-        "Side by side",
-        "Apply Rust",
-        "Open state recovery"
       ],
       "presentation_owner": "Native editor",
       "semantic_owner_rule": "Resolve Engine/Gameplay/Project ownership from the selected source descriptor; a workspace name grants no permissions."
@@ -1019,147 +977,6 @@
         "Inspect port",
         "Open HLSL",
         "Apply params"
-      ],
-      "presentation_owner": "Native editor",
-      "semantic_owner_rule": "Resolve Engine/Gameplay/Project ownership from the selected source descriptor; a workspace name grants no permissions."
-    },
-    {
-      "id": "V06",
-      "label": {
-        "en": "Rust visual-node inspector",
-        "ru": "Инспектор визуальной ноды Rust"
-      },
-      "sources": [
-        "crates/editor/src/app.rs::code_inspector",
-        "crates/editor/src/panels.rs::command_inspector"
-      ],
-      "coverage": {},
-      "tasks": [
-        "2A.12"
-      ],
-      "status": "implemented_bounded_verification",
-      "note": "Existing tool/command; preserve owner, rights and data contract.",
-      "evidence": [
-        "editor-ui-rollout.md"
-      ],
-      "entrypoint": {
-        "en": "Select a node in the Rust visual graph; the source/slot stays visible.",
-        "ru": "Выбрать ноду графа Rust; исходник/слот видим."
-      },
-      "editing_rights": {
-        "en": "Actual supported parser node and current source policy, never arbitrary full-language AST editing.",
-        "ru": "Настоящая поддержанная нода парсера и правила исходника, не произвольный AST всего языка."
-      },
-      "command_routes": [
-        "Edit supported value",
-        "Open fragment as text"
-      ],
-      "presentation_owner": "Native editor",
-      "semantic_owner_rule": "Resolve Engine/Gameplay/Project ownership from the selected source descriptor; a workspace name grants no permissions."
-    },
-    {
-      "id": "V07",
-      "label": {
-        "en": "Rust / Text mode",
-        "ru": "Rust / текстовый режим"
-      },
-      "sources": [
-        "crates/editor/src/app.rs::code_text",
-        "docs/custom-rust.md"
-      ],
-      "coverage": {},
-      "tasks": [
-        "2A.15"
-      ],
-      "status": "implemented_bounded_verification",
-      "note": "Existing tool/command; preserve owner, rights and data contract.",
-      "evidence": [
-        "editor-ui-rollout.md"
-      ],
-      "entrypoint": {
-        "en": "Custom / Rust → Text; P12 and V08 are other views of the same source.",
-        "ru": "Custom / Rust → Text; P12/V08 — виды того же исходника."
-      },
-      "editing_rights": {
-        "en": "The selected source’s actual editing and state-application policy.",
-        "ru": "Настоящие правила выбранного исходника и применения состояния."
-      },
-      "command_routes": [
-        "Graph",
-        "Side by side",
-        "Apply Rust"
-      ],
-      "presentation_owner": "Native editor",
-      "semantic_owner_rule": "Resolve Engine/Gameplay/Project ownership from the selected source descriptor; a workspace name grants no permissions."
-    },
-    {
-      "id": "V08",
-      "label": {
-        "en": "Rust / Graph mode",
-        "ru": "Rust / графовый режим"
-      },
-      "sources": [
-        "crates/editor/src/app.rs::code_graph",
-        "docs/custom-rust.md"
-      ],
-      "coverage": {},
-      "tasks": [
-        "2A.15"
-      ],
-      "status": "implemented_bounded_verification",
-      "note": "Existing tool/command; preserve owner, rights and data contract.",
-      "evidence": [
-        "editor-ui-rollout.md"
-      ],
-      "entrypoint": {
-        "en": "Custom / Rust → Graph; selecting a visual node opens V06.",
-        "ru": "Custom / Rust → Graph; выбор ноды открывает V06."
-      },
-      "editing_rights": {
-        "en": "Real parser coverage and source/slot availability; graphs are not a replacement game scheduler.",
-        "ru": "Настоящее покрытие парсера и доступность исходника/слота; граф не заменяет игровое расписание."
-      },
-      "command_routes": [
-        "Text",
-        "Side by side",
-        "Inspect node",
-        "Open text fragment"
-      ],
-      "presentation_owner": "Native editor",
-      "semantic_owner_rule": "Resolve Engine/Gameplay/Project ownership from the selected source descriptor; a workspace name grants no permissions."
-    },
-    {
-      "id": "V09",
-      "label": {
-        "en": "Custom state recovery",
-        "ru": "Восстановление состояния Custom"
-      },
-      "sources": [
-        "crates/editor/src/app.rs::custom_panel",
-        "crates/editor/src/game_ui.rs::custom_editor_ui",
-        "docs/custom-state.md"
-      ],
-      "coverage": {},
-      "tasks": [
-        "2A.15"
-      ],
-      "status": "implemented_bounded_verification",
-      "note": "Existing tool/command; preserve owner, rights and data contract.",
-      "evidence": [
-        "editor-ui-rollout.md"
-      ],
-      "entrypoint": {
-        "en": "Rejected Custom candidate → Apply with state reset or Explicit state migration (JSON); embedded in Rust. Game instances use the separate Explicit Game state migration (JSON) worker route.",
-        "ru": "Отклонённый Custom → Apply with state reset либо Explicit state migration (JSON); встроено в Rust. Экземпляры Game используют отдельный путь worker Explicit Game state migration (JSON)."
-      },
-      "editing_rights": {
-        "en": "Candidate must match current source/slot; actual game/non-game reset and migration support are separate.",
-        "ru": "Кандидат совпадает с текущим исходником/слотом; поддержка reset/migration Game и root различается."
-      },
-      "command_routes": [
-        "Keep working version",
-        "Apply with state reset",
-        "Apply with migrated state"
       ],
       "presentation_owner": "Native editor",
       "semantic_owner_rule": "Resolve Engine/Gameplay/Project ownership from the selected source descriptor; a workspace name grants no permissions."
@@ -2612,42 +2429,6 @@
       "semantic_owner_rule": "Resolve Engine/Gameplay/Project ownership from the selected source descriptor; a workspace name grants no permissions."
     },
     {
-      "id": "V12",
-      "label": {
-        "en": "Rust / scalar graph example",
-        "ru": "Rust / пример scalar-графа"
-      },
-      "sources": [
-        "crates/editor/src/app.rs::code_graph",
-        "crates/editor/src/scalar.rs",
-        "docs/custom-rust.md"
-      ],
-      "coverage": {},
-      "tasks": [
-        "2A.15"
-      ],
-      "status": "implemented_bounded_verification",
-      "note": "Existing tool/command; preserve owner, rights and data contract.",
-      "evidence": [
-        "editor-ui-rollout.md"
-      ],
-      "entrypoint": {
-        "en": "Custom / Rust → compatible scalar source → Graph or Side by side.",
-        "ru": "Custom / Rust → совместимый scalar-исходник → Graph или Side by side."
-      },
-      "editing_rights": {
-        "en": "Real parser subset and slot contract only; this is not arbitrary Rust structural editing.",
-        "ru": "Только настоящее подмножество парсера/контракт слота, не структурная правка всего Rust."
-      },
-      "command_routes": [
-        "Open text",
-        "Inspect expression",
-        "Apply Rust"
-      ],
-      "presentation_owner": "Native editor",
-      "semantic_owner_rule": "Resolve Engine/Gameplay/Project ownership from the selected source descriptor; a workspace name grants no permissions."
-    },
-    {
       "id": "V13",
       "label": {
         "en": "Gameplay execution JSON",
@@ -2774,5 +2555,18 @@
       "WSLg software Vulkan is not hardware Linux certification.",
       "Shared regression/native evidence is not every native state of every catalogue row."
     ]
+  },
+  "retired_surface_ids": [
+    "P12",
+    "V06",
+    "V07",
+    "V08",
+    "V09",
+    "V12"
+  ],
+  "native_only_update": {
+    "date": "2026-12-30",
+    "en": "Removed Custom Rust rows are excluded from active coverage. Historical verification below applies only to its recorded snapshot; current native-only stage checks are separate.",
+    "ru": "Удалённые строки Custom Rust исключены из активного покрытия. Исторические проверки ниже относятся только к указанному снимку; нынешний нативный этап проверяется отдельно."
   }
 }

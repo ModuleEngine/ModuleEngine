@@ -271,225 +271,6 @@ Widget kind describes presentation, not a new serialization type. Example values
 
 **Mockups:** [Layout](media/editor-ui-catalog/v05.svg) · [State sheet](media/editor-ui-catalog/v05-states.svg).
 
-<a id="v06"></a>
-
-## V06 — Rust visual-node inspector
-
-**Current surface; proposed layout.**
-
-**Purpose:** Explain and edit supported scalar/command nodes while preserving unsupported text fragments.
-
-**Entry:** Select a node in the Rust visual graph; the source/slot stays visible.
-
-**Access and scope:** Actual supported parser node and current source policy, never arbitrary full-language AST editing.
-
-**Sources:** [crates/editor/src/app.rs::code_inspector](../crates/editor/src/app.rs), [crates/editor/src/panels.rs::command_inspector](../crates/editor/src/panels.rs)
-
-### Requirements
-
-- Show selected operation and editable typed values only where supported.
-
-- Opaque Rust fragments open as text; visual edits update the same source through its existing candidate path.
-
-- Different Custom instances never share mutable runtime state merely because compiled code is reused.
-
-**Actions / controls:** `Edit supported value`, `Open fragment as text`
-
-### Fields and bindings
-
-Widget kind describes presentation, not a new serialization type. Example values are not edits to the user project; readonly is not drawn as a text input.
-
-| UI control | Kind | Example | Contract / binding |
-| --- | --- | --- | --- |
-| Source / slot | `readonly` | game-controller | Selected source/slot cannot be changed by editing a node label. |
-| Selected operation | `readonly` | Supported number parameter | Only an actually supported scalar/command node has a visual editor. |
-| Number value | `number` | 1.0 | Typed supported parameter updates the same Rust source. |
-| Text fragment | `readonly` | Open preserved Rust as text | Unsupported syntax remains text rather than fake editable fields. |
-
-### States
-
-| State | Required behavior |
-| --- | --- |
-| Ready / normal | Selected data and actual command availability are visible. |
-| Empty / no selection | Explain the missing selection or empty collection; offer only a supported creation or navigation route. |
-| Busy / preparing | Show the real pending operation and last-good revision; prevent conflicting edits without blocking navigation. |
-| Draft / modified | Mark local edits separately from saved/applied data; commit only through the existing validated transaction. |
-| Error / rejected | Parser/compilation failure keeps editable source and previous runtime; unsupported structure is not discarded. |
-| Restricted / read-only | A node not visually supported is text-only with an explanation, not a dead editable numeric field. |
-| Missing / stale dependency | Keep stable IDs and missing references inspectable; never silently replace or activate a dependency. |
-| Narrow / short area | Stack secondary sections or use explicit overflow; preserve scope, primary action, error and navigation without shrinking text. |
-
-**Keyboard / focus:** Keyboard focus stays inside the active context; Escape cancels only its uncommitted gesture or popup.
-
-**Data / lifecycle:** Preserve exact authored data, stable IDs and personal view state; use existing validated history/persistence paths.
-
-**Implementation acceptance:**
-
-- Reach the surface through its stated entry; verify normal and every applicable state without changing another scope.
-
-- Check permissions, narrow layout, keyboard focus, Cancel/error preservation and the actual command result.
-
-**Mockups:** [Layout](media/editor-ui-catalog/v06.svg) · [State sheet](media/editor-ui-catalog/v06-states.svg).
-
-<a id="v07"></a>
-
-## V07 — Rust / Text mode
-
-**Current surface; proposed layout.**
-
-**Purpose:** Give ordinary Rust text a full-width editing view without losing its visual-mode context.
-
-**Entry:** Custom / Rust → Text; P12 and V08 are other views of the same source.
-
-**Access and scope:** The selected source’s actual editing and state-application policy.
-
-**Sources:** [crates/editor/src/app.rs::code_text](../crates/editor/src/app.rs), [docs/custom-rust.md](custom-rust.md)
-
-### Requirements
-
-- Keep source selector, Text/Graph/Side by side and compile/working status visible.
-
-- Use line-based diagnostics and text-owned Undo/Redo; file Save remains global and guarded.
-
-- Switching mode never discards text or regenerates unsupported code.
-
-**Actions / controls:** `Graph`, `Side by side`, `Apply Rust`
-
-### States
-
-| State | Required behavior |
-| --- | --- |
-| Ready / normal | Selected data and actual command availability are visible. |
-| Empty / no selection | Empty Rust text is a real source draft to validate, not a request to remove its Custom module. |
-| Busy / preparing | Show the real pending operation and last-good revision; prevent conflicting edits without blocking navigation. |
-| Draft / modified | Mark local edits separately from saved/applied data; commit only through the existing validated transaction. |
-| Error / rejected | Show the rejected candidate and actionable error; retain authored data, draft and last-good runtime as the applicable contract requires. |
-| Restricted / read-only | Show the exact Full/Team/source/Play restriction; no workspace tab grants permission. |
-| Missing / stale dependency | Keep stable IDs and missing references inspectable; never silently replace or activate a dependency. |
-| Narrow / short area | Stack secondary sections or use explicit overflow; preserve scope, primary action, error and navigation without shrinking text. |
-
-**Keyboard / focus:** Keyboard focus stays inside the active context; Escape cancels only its uncommitted gesture or popup.
-
-**Data / lifecycle:** Preserve exact authored data, stable IDs and personal view state; use existing validated history/persistence paths.
-
-**Implementation acceptance:**
-
-- Reach the surface through its stated entry; verify normal and every applicable state without changing another scope.
-
-- Check permissions, narrow layout, keyboard focus, Cancel/error preservation and the actual command result.
-
-**Mockups:** [Layout](media/editor-ui-catalog/v07.svg) · [State sheet](media/editor-ui-catalog/v07-states.svg).
-
-<a id="v08"></a>
-
-## V08 — Rust / Graph mode
-
-**Current surface; proposed layout.**
-
-**Purpose:** Use the supported visual Rust subset with explicit preserved text fragments.
-
-**Entry:** Custom / Rust → Graph; selecting a visual node opens V06.
-
-**Access and scope:** Real parser coverage and source/slot availability; graphs are not a replacement game scheduler.
-
-**Sources:** [crates/editor/src/app.rs::code_graph](../crates/editor/src/app.rs), [docs/custom-rust.md](custom-rust.md)
-
-### Requirements
-
-- Label scalar/command context and incomplete visual coverage.
-
-- Use the proposed pan/zoom/context gestures from the graph-input baseline only where this Rust graph supports the command; preserve unsupported source fragments and do not invent editable connections.
-
-- Graph layout/selection is personal view state, not a new source candidate.
-
-**Actions / controls:** `Text`, `Side by side`, `Inspect node`, `Open text fragment`
-
-### States
-
-| State | Required behavior |
-| --- | --- |
-| Ready / normal | Selected data and actual command availability are visible. |
-| Empty / no selection | No supported visual nodes: show the preserved source fragment and Text route, not a blank lost program. |
-| Busy / preparing | Show the real pending operation and last-good revision; prevent conflicting edits without blocking navigation. |
-| Draft / modified | Mark local edits separately from saved/applied data; commit only through the existing validated transaction. |
-| Error / rejected | Show the rejected candidate and actionable error; retain authored data, draft and last-good runtime as the applicable contract requires. |
-| Restricted / read-only | Show the exact Full/Team/source/Play restriction; no workspace tab grants permission. |
-| Missing / stale dependency | Keep stable IDs and missing references inspectable; never silently replace or activate a dependency. |
-| Narrow / short area | Stack secondary sections or use explicit overflow; preserve scope, primary action, error and navigation without shrinking text. |
-
-**Keyboard / focus:** Keyboard focus stays inside the active context; Escape cancels only its uncommitted gesture or popup.
-
-**Data / lifecycle:** Preserve exact authored data, stable IDs and personal view state; use existing validated history/persistence paths.
-
-**Implementation acceptance:**
-
-- Reach the surface through its stated entry; verify normal and every applicable state without changing another scope.
-
-- Check permissions, narrow layout, keyboard focus, Cancel/error preservation and the actual command result.
-
-**Mockups:** [Layout](media/editor-ui-catalog/v08.svg) · [State sheet](media/editor-ui-catalog/v08-states.svg).
-
-<a id="v09"></a>
-
-## V09 — Custom state recovery
-
-**Current surface; proposed layout.**
-
-**Purpose:** Explicitly resolve incompatible hot-reload state without replacing the working instance accidentally.
-
-**Entry:** Rejected Custom candidate → Apply with state reset or Explicit state migration (JSON); embedded in Rust. Game instances use the separate Explicit Game state migration (JSON) worker route.
-
-**Access and scope:** Candidate must match current source/slot; actual game/non-game reset and migration support are separate.
-
-**Sources:** [crates/editor/src/app.rs::custom_panel](../crates/editor/src/app.rs), [crates/editor/src/game_ui.rs::custom_editor_ui](../crates/editor/src/game_ui.rs), [docs/custom-state.md](custom-state.md)
-
-### Requirements
-
-- Show working/candidate revision and the incompatibility before reset or migration.
-
-- Both current non-game Scripts slots and Game instances expose reset and explicit JSON migration. Bind the actions/text to the selected host/slot and candidate; do not share Game worker state with preview Scripts.
-
-- Invalid migration or stale candidate preserves old state/code and editable migration text.
-
-**Actions / controls:** `Keep working version`, `Apply with state reset`, `Apply with migrated state`
-
-### Fields and bindings
-
-Widget kind describes presentation, not a new serialization type. Example values are not edits to the user project; readonly is not drawn as a text input.
-
-| UI control | Kind | Example | Contract / binding |
-| --- | --- | --- | --- |
-| Selected slot | `readonly` | preview-update · non-game Scripts | Host and instance identity determine the target; Game worker instances are a separate route with independent state. |
-| Working | `readonly` | revision 12 · previous state retained | Read the active slot snapshot; keep it running until the new candidate is explicitly accepted. |
-| Rejected candidate | `readonly` | revision 13 · state shape incompatible | Keep the rejected source and incompatibility visible; a stale candidate cannot replace the current open source. |
-| Explicit migration JSON | `code` | { "timer": 0.0 } | Edit migration JSON for this slot; validate syntax and candidate state shape before replacement. Failure preserves the working code/state and this draft. |
-| Game route | `readonly` | Separate Game instance · reset or explicit JSON migration | Game requests use custom_editor_ui and the Game worker’s request/session checks; non-game requests use Scripts. |
-
-### States
-
-| State | Required behavior |
-| --- | --- |
-| Ready / normal | Selected data and actual command availability are visible. |
-| Empty / no selection | No rejected state candidate: hide recovery actions; ordinary compatible Apply remains the route. |
-| Busy / preparing | Show the real pending operation and last-good revision; prevent conflicting edits without blocking navigation. |
-| Draft / modified | Mark local edits separately from saved/applied data; commit only through the existing validated transaction. |
-| Error / rejected | Migration JSON/ABI/state validation failed: keep the previous running slot and entered migration. |
-| Restricted / read-only | Show the exact Full/Team/source/Play restriction; no workspace tab grants permission. |
-| Missing / stale dependency | Candidate belongs to an older source: require applying current source first; disable reset/migrate for the stale candidate. |
-| Narrow / short area | Stack secondary sections or use explicit overflow; preserve scope, primary action, error and navigation without shrinking text. |
-
-**Keyboard / focus:** Keyboard focus stays inside the active context; Escape cancels only its uncommitted gesture or popup.
-
-**Data / lifecycle:** Preserve exact authored data, stable IDs and personal view state; use existing validated history/persistence paths.
-
-**Implementation acceptance:**
-
-- Reach the surface through its stated entry; verify normal and every applicable state without changing another scope.
-
-- Check permissions, narrow layout, keyboard focus, Cancel/error preservation and the actual command result.
-
-**Mockups:** [Layout](media/editor-ui-catalog/v09.svg) · [State sheet](media/editor-ui-catalog/v09-states.svg).
-
 <a id="v10"></a>
 
 ## V10 — Architecture map
@@ -827,55 +608,6 @@ Widget kind describes presentation, not a new serialization type. Example values
 
 **Mockups:** [Layout](media/editor-ui-catalog/v11.svg) · [State sheet](media/editor-ui-catalog/v11-states.svg).
 
-<a id="v12"></a>
-
-## V12 — Rust / scalar graph example
-
-**Current surface; proposed layout.**
-
-**Purpose:** Distinguish supported scalar expressions from game-command graphs and execution schedules.
-
-**Entry:** Custom / Rust → compatible scalar source → Graph or Side by side.
-
-**Access and scope:** Real parser subset and slot contract only; this is not arbitrary Rust structural editing.
-
-**Sources:** [crates/editor/src/app.rs::code_graph](../crates/editor/src/app.rs), [crates/editor/src/scalar.rs](../crates/editor/src/scalar.rs), [docs/custom-rust.md](custom-rust.md)
-
-### Requirements
-
-- Show typed numeric/time/operator flow and its corresponding preserved source.
-
-- Unrecognized constructs remain text fragments; graph navigation does not create a code candidate.
-
-- Compile/apply follows the selected scalar/update source lifecycle, not Game command/state assumptions.
-
-**Actions / controls:** `Open text`, `Inspect expression`, `Apply Rust`
-
-### States
-
-| State | Required behavior |
-| --- | --- |
-| Ready / normal | Selected data and actual command availability are visible. |
-| Empty / no selection | Source is not visually representable: retain text and explain coverage instead of rendering game-command nodes. |
-| Busy / preparing | Show the real pending operation and last-good revision; prevent conflicting edits without blocking navigation. |
-| Draft / modified | Mark local edits separately from saved/applied data; commit only through the existing validated transaction. |
-| Error / rejected | Show the rejected candidate and actionable error; retain authored data, draft and last-good runtime as the applicable contract requires. |
-| Restricted / read-only | Show the exact Full/Team/source/Play restriction; no workspace tab grants permission. |
-| Missing / stale dependency | Keep stable IDs and missing references inspectable; never silently replace or activate a dependency. |
-| Narrow / short area | Stack secondary sections or use explicit overflow; preserve scope, primary action, error and navigation without shrinking text. |
-
-**Keyboard / focus:** Keyboard focus stays inside the active context; Escape cancels only its uncommitted gesture or popup.
-
-**Data / lifecycle:** Preserve exact authored data, stable IDs and personal view state; use existing validated history/persistence paths.
-
-**Implementation acceptance:**
-
-- Reach the surface through its stated entry; verify normal and every applicable state without changing another scope.
-
-- Check permissions, narrow layout, keyboard focus, Cancel/error preservation and the actual command result.
-
-**Mockups:** [Layout](media/editor-ui-catalog/v12.svg) · [State sheet](media/editor-ui-catalog/v12-states.svg).
-
 <a id="v13"></a>
 
 ## V13 — Gameplay execution JSON
@@ -892,7 +624,7 @@ Widget kind describes presentation, not a new serialization type. Example values
 
 ### Requirements
 
-- Scope is GameProject.execution, not the whole GraphDocument or arbitrary Rust/HLSL.
+- Scope is GameProject.execution, not the whole GraphDocument or native/HLSL source code.
 
 - Show syntax and semantic binding/dependency errors; Apply validates the shared draft, Discard restores authored schedule.
 
@@ -924,3 +656,43 @@ Widget kind describes presentation, not a new serialization type. Example values
 - Check permissions, narrow layout, keyboard focus, Cancel/error preservation and the actual command result.
 
 **Mockups:** [Layout](media/editor-ui-catalog/v13.svg) · [State sheet](media/editor-ui-catalog/v13-states.svg).
+
+<a id="v06"></a>
+
+## V06 — Rust visual-node inspector
+
+**Removed from Editor; historical design.** The Custom Rust editor/runtime route was removed. This ID is historical and has no active controls.
+
+Develop game logic in a [native project](native-game.md). Old mockups describe the 14 November 2026 snapshot and are excluded from the active atlas: [SVG](media/editor-ui-catalog/v06.svg), [states](media/editor-ui-catalog/v06-states.svg).
+
+<a id="v07"></a>
+
+## V07 — Rust / Text mode
+
+**Removed from Editor; historical design.** The Custom Rust editor/runtime route was removed. This ID is historical and has no active controls.
+
+Develop game logic in a [native project](native-game.md). Old mockups describe the 14 November 2026 snapshot and are excluded from the active atlas: [SVG](media/editor-ui-catalog/v07.svg), [states](media/editor-ui-catalog/v07-states.svg).
+
+<a id="v08"></a>
+
+## V08 — Rust / Graph mode
+
+**Removed from Editor; historical design.** The Custom Rust editor/runtime route was removed. This ID is historical and has no active controls.
+
+Develop game logic in a [native project](native-game.md). Old mockups describe the 14 November 2026 snapshot and are excluded from the active atlas: [SVG](media/editor-ui-catalog/v08.svg), [states](media/editor-ui-catalog/v08-states.svg).
+
+<a id="v09"></a>
+
+## V09 — Custom state recovery
+
+**Removed from Editor; historical design.** The Custom Rust editor/runtime route was removed. This ID is historical and has no active controls.
+
+Develop game logic in a [native project](native-game.md). Old mockups describe the 14 November 2026 snapshot and are excluded from the active atlas: [SVG](media/editor-ui-catalog/v09.svg), [states](media/editor-ui-catalog/v09-states.svg).
+
+<a id="v12"></a>
+
+## V12 — Rust / scalar graph example
+
+**Removed from Editor; historical design.** The Custom Rust editor/runtime route was removed. This ID is historical and has no active controls.
+
+Develop game logic in a [native project](native-game.md). Old mockups describe the 14 November 2026 snapshot and are excluded from the active atlas: [SVG](media/editor-ui-catalog/v12.svg), [states](media/editor-ui-catalog/v12-states.svg).

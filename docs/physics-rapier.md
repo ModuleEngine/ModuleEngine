@@ -21,9 +21,8 @@ Rapier declares `physics.step@1` and `physics.queries@1` in its native provider
 registration. The system registry accepts one scheduled step provider per
 graph and validates query publication against the registered capability.
 Scene resolves the scheduled provider in its accepted preview and draws lines
-through the provider's optional `PhysicsDebugDraw` interface. The step's
-saved ID, its component schemas and the Custom Rust query wire format keep
-their existing pins.
+through the provider's optional `PhysicsDebugDraw` interface. The step's saved ID and component schemas retain their exact pins; queries
+use the linked native Core API.
 
 The default Editor includes Rapier. To build Editor with the three games and
 without the provider, use
@@ -166,8 +165,7 @@ insertion order and equal recorded inputs matter for replay. Cross-platform
 agreement of the whole Host requires additional evidence.
 [Rapier determinism](https://rapier.rs/docs/user_guides/rust/determinism/)
 
-Native systems use `SystemContext::query_physics`. Custom Rust uses
-`ScriptContext::query_physics`. Both accept the Core `PhysicsQuery` enum.
+Native systems use `SystemContext::query_physics` with the Core `PhysicsQuery` enum.
 Its `Ray` and `Cast` variants return the first collider as a stable object
 ID, the distance in world units and the query origin advanced to that
 distance. Cast sweeps a ball, box or Y-up capsule at the specified orientation.
@@ -181,16 +179,15 @@ ECS operations after that step enter the solver on the next tick. An object
 removed or replaced between physics and a consumer cannot be hit as its old
 incarnation. Without a preceding physics step, queries return `Unavailable`.
 Use `physics_queries_available()` to check. Native tests that call a system
-directly can construct the context with `SystemContext::new`. Custom queries go through the
-current invocation's worker exchange and share its deadline, up to 64 calls
-per update.
+directly can construct the context with `SystemContext::new`. Queries are
+ordinary linked native calls; the removed worker exchange and its per-call
+script deadline do not apply.
 
 The named `GameEvent` values `physics.collision_started` and
 `physics.collision_stopped` carry `{"a": <u64>, "b": <u64>, "sensor": <bool>}`.
 IDs are ascending. The physics step emits pair edges in ascending pair order
 and keeps Rapier order within a pair. They are facts about the simulated
-contact and can include a removed collider. The same tick's later systems and
-scripts read these events through the existing event stream. A rejected step
+contact and can include a removed collider. The same tick's later native systems read these events through the existing event stream. A rejected step
 publishes no events from the rejected tick. GameHost exposes one-shot events
 from the ticks committed in its current step invocation.
 
@@ -208,20 +205,19 @@ fixture increases player health and runs headless.
 
 ```powershell
 cargo test --locked -p module-engine-physics-rapier --features debug-draw
-cargo test --locked --release -p module-engine-two-arenas acceptance::custom_rust_queries_share_the_physics_step_and_rollback -- --exact --ignored --nocapture --test-threads=1
+cargo test --locked --release -p module-engine-two-arenas acceptance::native_queries_share_the_physics_step_and_rollback -- --exact --nocapture --test-threads=1
 cargo test --locked --release -p module-engine-two-arenas acceptance::release_s2_with_projectiles_stays_within_one_ms_per_tick -- --exact --ignored --nocapture --test-threads=1
 ```
 
-Replay feeds identical recorded input to two fresh sessions and compares full
-ordered traces of poses, events and query results. The GameHost rollback
-check rejects a collision tick at a later commit, compares the accepted state
-and retries against a fresh reference. The explicitly run Custom variant
-uses two actual workers, one before and one after physics. The post-step
-worker writes user stdout before and after a real Rapier query and returns
-the expected hit through the dedicated response channel.
+Replay feeds identical recorded input to fresh native sessions and compares
+ordered poses, events and query results. A later native validation failure must
+roll back a collision tick and let the same input retry against a fresh reference.
+Native query fixtures before and after physics verify provider availability and
+actual Rapier hits through `SystemContext::query_physics`. No compiler, child
+process, stdout transport or script timeout participates in these checks.
 
 The S2 physics measure uses the stock 20-enemy Small monsters encounter and
-its compiled controller in a headless GameHost. Only the fixture adds seven
+its native controller in a headless GameHost. Only the fixture adds seven
 static environment colliders, kinematic actor colliders and 32 active CCD
 projectiles, recycling one stable ID per tick. Every sampled tick must
 retain Playing, 20 living enemies and the projectile load. Each of three

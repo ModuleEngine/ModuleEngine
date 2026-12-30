@@ -4,7 +4,7 @@ use module_engine_core::{
     CompositionContext, GraphDocument, ModuleRegistry, ModuleRole, Node, WorldKind, demo_document,
 };
 use module_engine_vulkan::{PassRole, RenderPath};
-#[cfg(any(test, feature = "verification"))]
+#[cfg(test)]
 use std::collections::BTreeMap;
 
 pub fn registry() -> Result<ModuleRegistry, String> {

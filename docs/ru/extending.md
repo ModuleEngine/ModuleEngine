@@ -8,10 +8,11 @@
 составе. Обе поставки экспортируют выбранную игру через [подходящий вариант
 Player](engine-profiles.md#экспорт-windows-player).
 
-Совместимый пакет постэффекта HLSL можно применить в Full без пересборки
-приложения. Компилируемый Rust Custom работает по отдельному [контракту
-воркера](custom-rust.md). Для нового нативного Rust-провайдера, например
-Bone sway, нужны статическая регистрация и сборка приложения.
+Совместимый пакет HLSL post-effect применяется в Full без пересборки приложения.
+Нативный провайдер Rust, например Bone sway, требует статической регистрации
+и сборки приложения. Игровой код использует отдельный закреплённый Cargo-проект;
+см. [нативные игры](native-game.md). Компилятор Custom с исходниками и путь
+визуального исполнения Rust не устанавливаются.
 
 ## С чего начать
 
@@ -62,7 +63,7 @@ cargo run --locked -p module-engine-core --example third_world
 1. Реализуйте WorldProvider::step(dt, speed) и snapshot(). Провайдеру принадлежат состояние и модель хранения; renderer получает только снимок.
 2. Создайте descriptor через world_descriptor(id, label, description) и вызовите registry.register_world(descriptor, factory). Фабрика получает node.params.
 3. Замените module существующего World-узла, сохранив его внешние связи.
-4. Чтобы поддержать Custom update, реализуйте чтение WorldObject и транзакционное применение WorldCommand. Реализация по умолчанию явно отказывает в редактировании, сохраняя поддержку рендера.
+4. Для нативного обновления игры реализуйте чтение WorldObject и транзакционное применение WorldCommand. Реализация по умолчанию явно отклоняет правки, сохраняя рендеринг.
 5. Назначьте версию реализации через set_module_version при независимом выпуске и проверьте старые проекты.
 
 Стандартная граница: optional speed:Scalar/commands:WorldCommands → world:World. ID объектов должны быть устойчивыми; их локальные Transform и parent сохраняют общий смысл для обеих моделей мира.
@@ -108,9 +109,15 @@ Editor и Player используют [общий каталог](../../crates/p
 
 Для постоянного встроенного прохода добавьте исходник в assets/gpu, descriptor и builtin_manifest/source в module-engine-vulkan, затем исполнение/валидацию планировщика. Изменение контракта без нового ID требует явной миграции графов.
 
-## Новый вид визуального Rust
+<a id="новый-вид-визуального-rust"></a>
 
-Добавляйте поддержку в module-engine-custom только вместе с точным соответствием диапазонам исходника, проверкой типов/допустимых правок и сохранением остального текста. Для непонятного фрагмента нужен Opaque, а не выдуманное исполнение. Командный граф и scalar-граф имеют разные ограничения; возможность обычного rustc compile не означает визуальную поддержку всех конструкций.
+## Изменения нативного исходника
+
+Новая нативная логика реализуется в своём Cargo-пакете с регистрацией точных
+контрактов систем/схем и пересборкой выбранного приложения. Редактора графа команд
+из Rust-текста и горячего компилятора нет. Авторские документы отделены от кода;
+изменения API требуют явного решения о совместимости/пересборке.
+См. [нативные игры](native-game.md).
 
 Полезные проверки расширения: эффект на реальные snapshots/пиксели, отказ неверного контракта до изменения состояния, сохранение текста/позиции и экспорт без зависимости от оригинального абсолютного пути. Общие тесты не заменяют такую проверку.
 
@@ -124,8 +131,8 @@ Editor и Player используют [общий каталог](../../crates/p
 2. Объявите requires_modules/components. Не связывайте видимость с одним присутствием descriptor в palette: field нужен actual active module и participant.
 3. Зарегистрируйте descriptor через register_module; field-only feature может иметь пустые inputs/outputs. Для runtime поведения предоставьте настоящую реализацию, descriptor сам её не создаёт.
 4. Добавьте feature в engine.enabled_modules либо подключите исполняемый модуль. attach_component(document,registry,object_id,component_id) добавляет участие; reconcile_properties переводит отключённые значения в archive и восстанавливает совместимые.
-5. Читайте ctx.parameter, ctx.property, ctx.component_property либо ctx.properties.global/modules. Runtime выдаёт resolved active values/defaults; inactive не передаётся.
-6. Для Project renderer control автор Engine задаёт ExposedParameter target/range и VariantGroup. Проверяйте команды compiled Rust тем же policy, а не только ограничивайте widget.
+5. Нативное приложение вызывает `resolved_properties(document, registry, live_ids)` для активных значений/defaults. Системы используют зарегистрированный доступ `SystemContext` к компонентам/ресурсам; неактивный архив не входит в runtime-проекцию.
+6. Для управления рендером Project автор Engine задаёт цели/диапазоны ExposedParameter и VariantGroup. Нативные запросы Host проходят ту же политику рендера; одного ограничения widget недостаточно.
 7. Проверьте actual gameplay/GPU effect, отсутствие поля у nonparticipant, detach/restore, bad value refusal и Team export без inactive data. Пересоберите native sources и обновите source manifest/implementation pin сознательно.
 
 Динамический UI Number/Boolean/Enum/Text общий и не требует отдельной панели для каждого field. Networking descriptor в тестах проверяет participation/dependencies; он не является сетевой реализацией.

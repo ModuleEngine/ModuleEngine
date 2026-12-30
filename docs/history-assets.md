@@ -8,7 +8,7 @@
 
 ## Undo/redo and checkpoints
 
-The **History / Merge** tab works with GraphDocument snapshots: graph, Rust/HLSL, parameters, layout, manifests and authored game scenes/templates/execution. Undo/Redo and Ctrl+Z/Ctrl+Y restore the document. The editor retains up to 200 changes; a new edit after undo discards the redo branch. Pending File JSON must first be applied or cancelled. A local ExecutionGraph draft is not saved history until Apply succeeds.
+The **History / Merge** tab works with GraphDocument snapshots: graph, HLSL, parameters, layout, manifests and authored game scenes/templates/execution. Undo/Redo and Ctrl+Z/Ctrl+Y restore the document. The editor retains up to 200 changes; a new edit after undo discards the redo branch. Pending File JSON must first be applied or cancelled. A local ExecutionGraph draft is not saved history until Apply succeeds.
 
 For in-memory Undo and Redo, the editor checks the target document and asset references against the current project before moving the history cursor. On rejection it keeps the current revision and displays the validation error. A repeated key in a File JSON draft blocks both Apply and Save, even when two spellings decode to the same key or the last value matches the saved one. Correct the draft or cancel it before navigating history.
 
@@ -26,11 +26,13 @@ reports its rollback result and keeps the pending draft.
 
 Assets-window operations, including import, folder creation, rename, move, file deletion and restoration, have their own history boundary even without a JSON change. Undo/Redo restore files and document together, checking current file contents before rollback; the result is saved. If an external tool changed a file after the operation, the editor refuses to overwrite it through history. A completed Move/Rotate/Scale gesture also creates one entry; Escape cancels an unfinished gesture.
 
-A checkpoint or merge contains the document, not a complete historical snapshot of all files. Asset paths, IDs, hashes and dependencies are checked before application. A version with a missing file, old path after a move or deleted ID is rejected before document and history changes. Restore required files first through file Undo or the Assets trash. Rust/HLSL sources are not overwritten automatically when restoring a version. Details: [Scene and Assets](scene-assets.md) and [file-transaction API](asset-workspace-api.md).
+A checkpoint or merge contains the document, not a complete historical snapshot of all files. Asset paths, IDs, hashes and dependencies are checked before application. A version with a missing file, old path after a move or deleted ID is rejected before document and history changes. Restore required files first through file Undo or the Assets trash. HLSL sources are not overwritten automatically when restoring a version. Details: [Scene and Assets](scene-assets.md) and [file-transaction API](asset-workspace-api.md).
 
-Time, live object state, GPU resources, owned Custom runtime state and worker globals are not recorded. Restoring an authored document does not rewind Play. Legacy compatible edits may preserve an existing world; changing its contract creates a new one. Changing the authored game scene or shared ExecutionGraph requires Stop; compatible Rust/HLSL hot apply has a separate live-state preservation contract.
+Time, live object state, GPU resources, native game-process state and globals are not recorded. Restoring an authored document does not rewind Play. Legacy compatible edits may preserve an existing world; changing its contract creates a new one. Changing the authored game scene or shared ExecutionGraph requires Stop; compatible HLSL Apply has a separate live-state preservation contract. Native Rust changes require an explicit game build and the supported restart/update route; see [native game code](native-game.md).
 
 <a id="diff-и-трёхсторонний-merge"></a>
+
+A checkpoint, merge or file restore containing nonempty retired `custom_sources` or a retired Rust node is refused. The original checkpoint/report/files remain available. Replacing needed behavior in a native project is an explicit authoring action, not a history decoder migration.
 
 ## Diff and three-way merge
 
@@ -38,7 +40,7 @@ In the **History / Merge** tab, specify a common original version (base) and ano
 
 The prepared result belongs to the opened file and its authored revision. A later edit, Undo/Redo, successful Open or Save As to another file requires a new Prepare. Apply also checks the exact source document before changing the document or history. A failed Open or unchanged Save (including Save As to the same file) preserves the current candidate. Starting a new Prepare discards the preceding candidate even if the new preparation fails.
 
-Graph nodes match by ID within their scope and edges by target node and input. Different reconnections of the same input conflict. Nested graphs follow the same rules. Object fields in separate scene or template maps can merge independently. Nonoverlapping Rust/HLSL lines merge. Overlaps produce a source conflict.
+Graph nodes match by ID within their scope and edges by target node and input. Different reconnections of the same input conflict. Nested graphs follow the same rules. Object fields in separate scene or template maps can merge independently. Nonoverlapping HLSL lines merge. Overlaps produce a source conflict.
 
 For concurrent edits to `game.scenes[*].objects`, Merge matches whole objects by unique nonzero ID. Deleting one object can coexist with renaming a different one. An absent name, an explicit null and unknown component data retain their representation. The result must use the order and hierarchy of an input. A conflict covers the whole array if two edits affect the same record differently, including a deletion against an edit, or if choosing an order or links would require guessing.
 
@@ -83,7 +85,7 @@ The full source package contains crates, docs, examples, assets, scripts, tools/
 
 The scoped exporter takes asset_root and package_root separately: registered resources are relative to JSON, native sources/inline HLSL to the selected Full package. Include roots: package/assets/gpu, then package root; a nested quoted include first searches the containing file's directory, while an angle include searches only include roots. Standalone JSON without a package marker does not change compiler context. A source ID is not treated as a filename.
 
-Team export preserves the ready build, allowed gameplay and .sdk Core, removing the inactive archive/unused authored fragments. Backend pins lock Engine HLSL/includes and DXC, leaving ordinary game assets outside the immutable backend inventory. [Distribution](distribution.md) explains the source manifest, profiles and SDK.
+Team export preserves the ready native build and allowed gameplay data, removing the inactive archive/unused authored fragments. Backend pins lock Engine HLSL/includes and DXC, leaving ordinary game assets outside the immutable backend inventory. [Distribution](distribution.md) explains the source manifest, profiles and SDK.
 Export requires a new or empty folder outside every copied tree: crates/docs/examples/assets/scripts/tools/.sdk/.user/.tools. An incomplete result remains on error for diagnostics; retry requires a new folder or one explicitly cleared by the user. Source files are not deleted.
 
 Normal Open rejects legacy schemas; **Migrate copy** explicitly converts versions
@@ -98,13 +100,13 @@ metadata backups preserve their original bytes. Missing module_versions are fill
 
 ## Tools and restoration
 
-toolchain-manifest.json pins Windows x86_64 MSVC, Rust 1.99.0, rustup 1.29.1 and DXC release v1.9.2609 / executable 1.9.2609.5. Cargo.lock pins Rust dependencies, including the worker. The rustup-init hash from the [official release checksum](https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-pc-windows-msvc/rustup-init.exe.sha256), along with DXC archive and component hashes, is pinned in the manifest. Restore checks downloaded bytes before execution/extraction.
+toolchain-manifest.json pins Windows x86_64 MSVC, Rust 1.99.0, rustup 1.29.1 and DXC release v1.9.2609 / executable 1.9.2609.5. Cargo.lock pins the native application's Rust dependencies. The rustup-init hash from the [official release checksum](https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-pc-windows-msvc/rustup-init.exe.sha256), along with DXC archive and component hashes, is pinned in the manifest. Restore checks downloaded bytes before execution/extraction.
 
 ~~~powershell
 .\scripts\bootstrap.ps1 -Json
 .\scripts\bootstrap.ps1 -Restore
 ~~~
 
-The first call is a doctor: it checks versions, DXC hashes and Vulkan loader presence without downloading or installing. A missing tool produces JSON with ok:false and exit 1. The second call explicitly restores pinned Rust/DXC to the project's local .tools/tools and runs cargo fetch --locked for the root Cargo.toml or Team .sdk/Cargo.toml with cache .work/cargo-home. Rust Restore includes rustfmt/clippy; local cargo/rustc shims select the pinned toolchain. If local Rust was created, load . .\.tools\env.ps1 in a new PowerShell session.
+The first call is a doctor: it checks versions, DXC hashes and Vulkan loader presence without downloading or installing. A missing tool produces JSON with ok:false and exit 1. The second call explicitly restores pinned Rust/DXC to the project's local .tools/tools and runs cargo fetch --locked for the source checkout's root Cargo.toml with cache .work/cargo-home. Rust Restore includes rustfmt/clippy; local cargo/rustc shims select the pinned toolchain. If local Rust was created, load . .\.tools\env.ps1 in a new PowerShell session.
 
-MSVC build tools/Windows SDK and a GPU driver are host requirements. The script does not install them or prove adapter operation from the presence of vulkan-1.dll; GPU self-check verifies that. A complete offline SDK is absent. In 0.3, after an initial sandbox DNS failure, an authorized Restore retry downloaded 13 pinned dependencies into a new Team cache; subsequent SDK compile/render passed without external CARGO_HOME/CARGO_TARGET_DIR. This check used existing Rust/MSVC/driver. Doctor was checked with existing tools and with missing DXC; this check does not confirm cold installation of Rust/MSVC/driver. A separate ready Player does not restore tools and runs prebuilt shaders/workers.
+MSVC build tools/Windows SDK and a GPU driver are host requirements. The script does not install them or prove adapter operation from the presence of vulkan-1.dll; GPU self-check verifies that. A complete offline SDK is absent. In 0.3, after an initial sandbox DNS failure, an authorized Restore retry downloaded 13 pinned dependencies into a new Team cache; subsequent SDK compile/render passed without external CARGO_HOME/CARGO_TARGET_DIR. This check used existing Rust/MSVC/driver. Doctor was checked with existing tools and with missing DXC; this check does not confirm cold installation of Rust/MSVC/driver. A separate ready Player does not restore tools and runs prebuilt native game code and shaders.

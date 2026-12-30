@@ -4,15 +4,26 @@
 
 [English](game-worker.md) | [Русский](ru/game-worker.md) | [Documentation](README.md)
 
-Native Editor and Player pass `GameHost` to a persistent background executor, `GameWorker`. It owns the simulation, Rust Custom instances, game audio, rendering and change preparation. The UI receives the latest completed `Arc<GameSnapshot>` and sends commands. Verification CLI scenarios retain a synchronous `GameHost` to reproduce a specified number of actions; a separate `--game-worker-check` tests the asynchronous route itself.
+Native Editor and Player pass `GameHost` to a persistent background thread,
+`GameWorker`. It owns native simulation, game services, rendering and change
+preparation. UI receives the latest completed `Arc<GameSnapshot>` and sends
+bounded commands. Deterministic CLI checks retain synchronous `GameHost`;
+`--game-worker-check` tests the asynchronous owner using a registered native
+fixture. This thread is unrelated to the retired Custom child-process runtime.
 
 <a id="зачем-это-нужно"></a>
 
 ## Why this is needed
 
-Before the move, one UI frame could perform up to 15 catch-up fixed updates. In diagnostics, Custom with an 80 ms delay took about 1.28 seconds in total: the window processed no events during that time. Simply limiting catch-up would have shortened the freeze but left every slow call on the window thread.
+A long native tick must not run on the window thread. Limiting catch-up alone
+would still leave every slow system call in that thread. The persistent owner
+keeps simulation work and its teardown separate from UI mailbox operations.
 
-The UI now performs no `step`, Vulkan readback or Custom state requests. The `latest`, `submit_input`, `try_command` methods use only brief `try_lock` calls on their own mailboxes. If these are busy, reads return the previous snapshot, and sends return the original command for retry. These methods do not wait for a tick to finish or for a ScriptSlot lock.
+The UI performs no `step`, Vulkan readback or live system-state query.
+`latest`, `submit_input` and `try_command` use brief `try_lock` operations on
+owned mailboxes. Busy reads retain the previous snapshot; a busy send returns
+its original command for retry. These methods never wait for a tick or join
+the native game thread.
 
 A slow algorithm still slows down the game. Simulation and game rendering belong to one executor: during a long tick, the window displays the latest completed frame. This keeps the editor responsive but does not turn an 80 ms algorithm into a 60 Hz simulation. Tick cost and accumulated lag are displayed separately.
 
@@ -45,7 +56,7 @@ drain signal the same wake path; a signal before waiting remains pending. Native
 handle/timer/wait failure falls back to bounded standard thread parking without
 claiming high-resolution support. Linux uses standard parking/unparking. An owned
 coalescing notification flag is stored before either native or standard wake;
-blocking libraries such as Custom response channels cannot consume that flag
+blocking libraries cannot consume that flag
 with the thread's shared park token. Standard waiting rechecks it after every
 spurious or stale-token wake against one monotonic elapsed-time budget.
 Snapshots expose `deadline_wait_strategy` and `deadline_wait_error`; Player reports
@@ -67,7 +78,7 @@ shows committed state instead of extrapolating through backlog. Pause/fault uses
 current state without a 120 Hz loop. Host returns `None` for unchanged evaluated
 presentation, preserving the old frame/timestamp. The [Host contract](shared-game-host.md#fixed-simulation-and-interpolated-presentation)
 defines safe interpolation, discontinuities and the roughly one-tick visual delay.
-A slow Custom call still delays this owner; extra presentation never runs game
+A slow native system call still delays this owner; extra presentation never runs game
 ticks or hides simulation lag.
 
 Optional active Core pose projections run on the raw owner snapshots before
@@ -102,17 +113,30 @@ Only the existing grid resets rearm correction: Play/resume, actual valid viewpo
 
 <a id="play-stop-и-custom"></a>
 
-## Play, Stop and Custom
+## Play, Stop and native failures
 
-Pause changes the executor's state after the current operation. The UI keeps running while that operation finishes. Stop detaches the current executor and returns the authored scene; future snapshots from the old executor are no longer accepted. Closing and replacing GameWorker only signal a stop and do not call `join` on the UI. Its owning thread releases its Host, GPU and child processes.
+Pause changes the executor's state after the current operation. The UI keeps running while that operation finishes. Stop detaches the current executor and returns the authored scene; future snapshots from the old executor are no longer accepted. Closing and replacing GameWorker only signal a stop and do not call `join` on the UI. Its owning thread releases its Host, GPU and native resources.
 
-After returning from the window loop, `main` calls `finish_after_ui`: it first signals all surviving owners, then waits for them to finish outside the UI. This prevents the application process from exiting before persistent Rust processes are destroyed. Removing an executor remains nonblocking while the editor is running.
+After the window loop, `finish_after_ui` signals every surviving owner before
+joining outside UI. The application waits for native Host/GPU teardown and
+then drains registered background jobs and artifact cleanup. Removing a game
+owner while the editor runs remains nonblocking.
 
-Host preparation, Custom compilation and the authored preview are registered as cancellable background tasks. After the game owners finish, application shutdown cancels and waits for these tasks, then cleans up their artifacts. On Windows, Cargo and Custom belong to separate Job Objects: cancellation directly terminates the process tree owned by the application and waits for its exit before releasing files. Closing the last handle when an owner exits abnormally also terminates its child processes. `taskkill` is not used for this. This manages process lifetimes; it is not a security sandbox for user code.
+Host preparation and authored preview use cancellable jobs from
+`module-engine-jobs`. Native Cargo builds are explicit development/export
+operations; ordinary Play neither compiles source nor launches a Custom worker.
+The registered game thread is not a sandbox, per-call deadline or protection
+against a hung or aborting native system. See [native games](native-game.md).
 
-Restart uses the shared `GameHost::restart`: it recreates world and Custom state and resets renderer commands, audio and the camera target. It increments the session epoch. Compiled Custom started for an old executor or epoch is rejected. This prevents a late build from being applied after Restart or project replacement.
+Restart uses `GameHost::restart`: it recreates native world/system state,
+resets render commands, services and camera follow, and advances the actor epoch.
+Pending/failed saves can refuse restart while preserving the current game.
+Old pending frames and input acknowledgments retain their existing epoch rules.
 
-Ordinary Apply preserves compatible state. An incompatible candidate stays with the executor; the UI receives the source and rejection reason, and sends Reset/Migration as a separate explicit command. Text edited after rejection is not applied through the old candidate. A tick error stops retries until an explicit Restart or successful Custom apply; window repainting alone does not rerun faulty code.
+Renderer/document candidates still validate before publication and retain
+last-good state on refusal. Runtime hot compilation, rejected Rust candidates
+and Reset/Migration commands are removed. A native tick error latches the fault
+until explicit Restart; repaint or SetPlaying does not rerun a failing tick.
 
 <a id="как-проверять"></a>
 
@@ -123,8 +147,24 @@ Ordinary Apply preserves compatible state. An incompatible candidate stays with 
 .\verify.ps1 -NativeBenchmarks
 ```
 
-Worker acceptance uses real compiled Rust Custom and checks mailboxes while it runs, delivery of presses, session control and stale candidates. Native benchmarks measure the UI and completion of new game frames separately. Displaying the previous `Frame` again does not count as a new game frame. Overall audit results and limitations are in [stability-audit.md](archive/stability-audit.md).
+Worker acceptance uses a registered native `verification.native-worker`
+system. It verifies responsive mailboxes during an in-flight slow tick, ordered
+pressed actions, pause/resume, request replacement, restart, retirement and
+last-good frames. Native benchmarks measure UI and completed new game frames
+separately; redisplaying a previous `Frame` is not a new game frame.
+Historical Custom results in [the audit](archive/stability-audit.md) remain
+bound to their original snapshot and do not accept the native replacement.
 
-The client lifecycle probe arms one initial 80 ms Custom call. During that call the client queues three presses, polls 256 times, submits document updates and requests a pause. The script observes the completion marker before returning. The paused snapshot must show exactly one slow step and no consumed or cancelled press. `actual_worker_step_ms` records that step. After resume, the same script receives the three presses once, in order, without another artificial delay. A terminal fault in the target epoch fails the wait for input immediately.
+The lifecycle fixture arms an initial 80 ms native tick. While it is in
+flight, the client queues three presses, polls 256 times, submits document
+updates and pauses. A marker proves those operations finish before the tick
+returns. The paused snapshot contains one slow step and no consumed/cancelled
+presses; `actual_worker_step_ms` records its measured duration. Resume delivers
+the three presses once in order. A fault in the target epoch fails input waiting.
 
-The probe also keeps an 80 ms delay on the call during which Restart and adjacent presses are submitted, and on the call in flight during Drop. The actor is paused while each phase is armed. Retried input and input accepted after Restart run without an injected delay. The report checks the number of delayed ticks in each epoch. The separate fault probe delays every call by 240 ms and requires the actual 150 ms timeout. The production deadline remains unchanged.
+Restart and Drop are also exercised during an armed 80 ms native tick;
+replayed/accepted input after restart has no extra injected delay. The separate
+fault fixture waits 240 ms and returns its exact native fixture error. The
+check requires that error, not any failure or a former 150 ms script timeout.
+This proves fault latching/recovery for a returning native call, not cancellation
+or deadline enforcement for arbitrary native code.

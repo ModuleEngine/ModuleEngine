@@ -46,7 +46,7 @@
 <text x="40" y="386" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="312">Engine &gt;</text>
 <text x="40" y="406" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#B6C4D5" data-max-width="312">Overview / Blueprint / Library / Exposure</text>
 <text x="40" y="434" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="312">Code and files &gt;</text>
-<text x="40" y="454" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#B6C4D5" data-max-width="312">Rust / HLSL / Project File</text>
+<text x="40" y="454" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#B6C4D5" data-max-width="312">HLSL / Project File</text>
 <text x="40" y="482" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="312">Diagnostics / legacy &gt;</text>
 <text x="40" y="502" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#B6C4D5" data-max-width="312">Diagnostics / old root views</text>
 <text x="40" y="530" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#E6EDF5" data-max-width="312">Module tools &gt;</text>

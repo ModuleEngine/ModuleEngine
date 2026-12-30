@@ -11,15 +11,15 @@ project open/save, or every Cargo build.
 .\scripts\clean-artifacts.ps1 -Json
 
 # Also inspect the two optional local caches; still changes nothing.
-.\scripts\clean-artifacts.ps1 -PruneIncremental -ResetCustomCache -Json
+.\scripts\clean-artifacts.ps1 -PruneIncremental -Json
 
 # After reviewing the dry run and closing all builds/apps/workers, apply the
 # same explicitly selected policy. This command deletes the listed artifacts.
-.\scripts\clean-artifacts.ps1 -Apply -PruneIncremental -ResetCustomCache -Json
+.\scripts\clean-artifacts.ps1 -Apply -PruneIncremental -Json
 
 # Optional: retain targets already blocked in preflight and apply only the
 # planned targets. Retained blockers stay in the report and return exit code 2.
-.\scripts\clean-artifacts.ps1 -Apply -KeepBlocked -PruneIncremental -ResetCustomCache -Json
+.\scripts\clean-artifacts.ps1 -Apply -KeepBlocked -PruneIncremental -Json
 ```
 
 The workspace is the parent of the installed script directory, independent of
@@ -27,29 +27,19 @@ the shell's current directory. There is no arbitrary target-path parameter.
 Default candidates are direct child directories of `.work` with these names:
 
 * `state-test-<PID>[-<number>...]`
-* `script-test-<PID>[-<number>...]`
 * `authoring-state-test-<PID>[-<number>...]`
 * `player-plan-test-<PID>[-<number>...]`
 
 The default also selects only the `target` child inside historical
 `.work/authoring-asset-context-<PID>[-<number>...]` fixtures. These were generated
-by the editor's Custom asset-context relocation test. Their `compile` source,
+by an earlier asset relocation test. Their `compile` source,
 logs, and `first`/`second` test data remain intact; their complete fixture roots
 are never cleanup targets. Current tests use an owned fixture guard instead.
 
-Only numeric suffixes qualify. This covers historical generated fixtures and
-excludes similarly prefixed hand-named directories. Removing these fixtures
-means losing their generated binaries/test data; rerunning the corresponding
-tests reconstructs them. Retain a fixture elsewhere if its failure diagnostics
-are still needed before choosing `-Apply`.
+Only numeric suffixes qualify. Removing these fixtures discards generated data. Keep any evidence still needed for a failure before choosing `-Apply`. Archived fixtures may require the old engine to reproduce.
 
 `-PruneIncremental` additionally selects exactly `target/debug/incremental`.
-`-ResetCustomCache` additionally selects exactly `target/custom-workers`.
-Neither option follows an external `CARGO_TARGET_DIR`, a Team SDK's independent
-target directory, or another installation. The script never selects the entire
-`.work` or `target`, `.work/game-scripts`, Cargo download homes, application
-projects, output reports, exports, asset libraries, backup directories, SDKs or
-installed tools.
+The script never follows an external `CARGO_TARGET_DIR` or sweeps a legacy cache. It excludes whole `.work` and `target` roots, Cargo downloads, projects, reports, exports, assets, backups, SDKs and installed tools.
 
 ## Preflight and failures
 
@@ -60,7 +50,7 @@ session may be required. There is no process-inventory override or fallback to
 an incomplete process list.
 
 Any active Cargo/rustc/rustdoc/Clippy process blocks maintenance, even if its
-workspace cannot be determined. A running Custom worker, editor/Player or
+workspace cannot be determined. A running legacy worker, editor/Player or
 workspace executable also blocks it. A historical fixture whose PID is still
 present is retained; PID reuse can therefore conservatively block an old
 fixture. The script never kills a process. Close it normally and rerun the dry
@@ -113,11 +103,7 @@ Keep Cargo's dependency/download caches and ordinary build outputs between
 development sessions. They avoid repeated offline dependency restoration and
 recompilation. Prune debug incremental state only for an explicit disk-pressure
 or invalid-incremental-cache maintenance operation; the next debug build can be
-slower. Reset the isolated Custom build cache only when its disk use warrants a
-full worker rebuild and all relevant workers/builds have exited. Current Custom
-compilation uses its own target and disables worker incrementality. Its owned
-candidate/test cleanup is separate from this historical maintenance script;
-failed source/log evidence is not swept by `-ResetCustomCache`.
+slower. Keep historical build evidence outside native cleanup targets.
 
 After a completed release audit, an explicit native dev-cache reset can use
 `cargo clean --offline --locked --profile dev --target-dir E:\ModuleEngine\target`.

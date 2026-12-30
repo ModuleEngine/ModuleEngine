@@ -75,13 +75,11 @@ For a packaged Windows Editor, run `ModuleEngine.exe` from its directory. Choose
 - [History and merge behavior](history-assets.md)
 - [Asset identity and file operations](asset-workspace-api.md)
 
-### Rendering and scripting
+### Rendering and native games
 
 - [Vulkan paths and device coverage](hardware-tiers.md)
-- [Programmable gameplay and render commands](custom-rust.md)
-- [Custom state and Player workers](custom-state.md)
-- [Reuse compiled Custom programs](custom-program-store.md)
-- [Compare Rust execution and preparation](rust-prototypes.md)
+- [Build, register and test native game rules](native-game.md)
+- [Native execution experiments and historical results](rust-prototypes.md)
 - [Connect the Editor to an independent native game](async-game-editor.md)
 
 ### Game packages

@@ -100,17 +100,11 @@ share their world's counter through rollback.
 An explicit world clone starts with the current count and tracks later errors
 independently. The counter lives outside saved game data.
 
-GameWorker steps and renders through GameHost. The Host uses the R1.6 retained
-scene path and asks Core to project the current tick's world into
-`ScriptContext` for scheduled Rust. The projection includes stable-ID ordered
-objects, named references, and verbatim fields from active registered
-components. runtime-script transports this owned packet and the returned typed
-commands. The Host prepares the commands against the same staged world before
-the tick publishes. The Object provider remains a compatibility adapter.
+GameWorker steps and renders through GameHost. Native scheduled systems borrow the current staged world through declared ports. Core preserves stable IDs, named references and exact active component JSON; it does not project a whole-world ScriptContext or transport it to a Rust subprocess. Portable command buffers validate against the same staged world before tick publication. The Object provider remains a compatibility adapter.
 
 Check the Windows workspace suites and use the
 [R1.5 replay](module-execution.md#r15-verification),
-[stable ID and Rust IPC fixture](#r12-verification), and
+[stable-ID native fixture](#r12-verification), and
 [R1.6 S3 presentation check](shared-game-host.md#r16-scene-updates) for
 the corresponding integration paths. Run native checks sequentially.
 
@@ -216,8 +210,7 @@ The executor holds the last accepted Bevy rows and JSON columns read-only
 during a fixed tick. The first mutable access to an entity stages its row in
 a journal. Queries see the staged rows, new lifetimes and removals immediately
 in authored system order. A portable command buffer validates as a batch
-before its writes join the journal. Custom Rust still receives a world IPC DTO.
-Its world buffer joins the journal only after its other outputs pass staging.
+before its writes join the journal. Native systems share the staged view; they do not round-trip through a per-node world IPC DTO.
 
 A nested executor checkpoint shares the earlier journal and starts an empty
 layer for its own writes. Success merges that layer, and rejection restores
@@ -232,8 +225,7 @@ On success, the executor validates the candidate, publishes any compatibility
 provider commands, runs system commit hooks, and applies the journal to the
 canonical ECS. On error, it discards the journal and restores the portable
 system state, resources, events and session metadata. Existing rollback hooks
-restore external targets, including published Rust worker state and renderer
-controls. A retry starts from the last accepted tick.
+restore external targets, including module-owned external state and renderer controls. A retry starts from the last accepted tick.
 The checkpoint copies the scene ID and control data. Readers share the
 [module index and immutable records](optional-gameplay.md#module-data).
 Writing to a shared index copies its keys and references. Replacing a
@@ -252,8 +244,7 @@ descendants and validate the final hierarchy. An edited world with active
 schema components still runs full schema validation, including cross-object
 references. Source semantic validators for populated active components also
 run on unchanged worlds because they can consult external state.
-The compatibility provider projection, Custom Rust IPC snapshot and snapshot-only
-presentation paths can still traverse the world. Explicit
+The compatibility provider projection and snapshot-only presentation paths can still traverse the world. Explicit
 clones for lifecycle scratch state and scene operations retain their semantics.
 
 The default ECS session has no secondary provider. Object and explicitly
@@ -289,13 +280,7 @@ See the [renderer synchronization contract and S3 verification](shared-game-host
 
 ## Saved compatibility
 
-The `GameState` wire representation still uses the `entities` map of stable IDs
-to DTOs, emitted in stable ID order. Loading rejects zero, duplicate and
-mismatched IDs, invalid hierarchy, nonfinite transforms and missing named
-targets before returning a world. Authored scene files, prefab instances and
-sealed Player data keep their existing formats. GameHost sends IDs, parents
-and, where present, [named references](custom-rust.md#named-object-references)
-through Rust IPC as exact `u64` values. The portable data omits Bevy handles.
+The `GameState` wire representation uses the `entities` map of stable IDs to DTOs, emitted in stable ID order. Loading rejects zero, duplicate and mismatched IDs, invalid hierarchy, nonfinite transforms and missing named targets before returning a world. Authored scene files, prefab instances and sealed Player data retain portable stable IDs, parents and named references as exact `u64` values. Native systems read the same identities through the ECS; portable data omits Bevy handles.
 
 Objects and ECS require nonzero stable IDs in their constructors, in portable
 command validation and in `Spawn` application. A `Spawn` with ID 0 rejects the
@@ -314,8 +299,7 @@ cargo test --offline --locked --release -p module-engine-host --lib r14_s3_tick_
 The rejection test runs an accepted tick, then a failing tick in which a later
 system reads earlier writes, replaces a subtree root, and returns an error.
 It checks the accepted world and lifetime tokens, state, resources and events,
-then retries the tick without adding time. The Host's compiled Rust tests cover
-rollback of worker state and render controls and publication of committed events.
+then retries the tick without adding time. Native Host tests cover rollback of system state and render controls and publication of committed events.
 
 The timing probe runs the authored schedule in `GameHost` with the neutral CPU
 renderer and canonical `world.ecs`. It reuses S3's IDs, transforms and eight ECS
@@ -354,19 +338,10 @@ python scripts/verify.py --profile contracts --plan
 python scripts/verify.py --profile contracts
 cargo test --offline --locked -p module-engine-editor component_codec_corpus_roundtrips_through_editor_source_files -- --nocapture
 cargo test --offline --locked -p module-engine-editor inspector_noop_apply_respects_sparse_local_values_without_a_prefab
-cargo test --offline --locked -p module-engine-editor stable_ids_survive_authored_save_player_export_and_rust_ipc -- --ignored --nocapture
+cargo test --offline --locked -p module-engine-editor stable_ids_survive_authored_save_and_native_system_execution -- --nocapture
 ```
 
-The corpus performs two fresh Editor source writes in separate temporary
-folders. It compares the parsed JSON, preserving numeric type, signed zero,
-object keys, member presence and array order. It also validates each game
-scene with the installed composition and checks the native ECS reconstruction
-against the resolved DTO. The mini-project with the compiled Rust probe checks
-values against independent literals, including a `u64::MAX` member, a literal
-dotted key, explicit null, absence, signed zero and the schema's effective axis.
-It also exercises rejection of null for an active numeric field during Save.
-A repeat Save tests a change solely from negative to positive zero in both
-the native Transform scene file and the schema JSON in the project file.
+The corpus performs two fresh Editor source writes in separate temporary folders. It compares parsed JSON, preserving numeric type, signed zero, keys, member presence and array order, and validates native ECS reconstruction against the resolved DTO. The native stable-ID mini-project checks independent literals including `u64::MAX`, a dotted key, explicit null, absence and signed zero. It exercises active numeric-field rejection and exact references through a registered native system. The retired Rust IPC/export probe is historical evidence, not a current runtime dependency or a new export result.
 
 The four decoder fixtures in `crates/editor/tests/fixtures/graphs` have no authored scenes. The
 corpus compares their format-4 copies after the explicit migration decoder.
@@ -393,12 +368,12 @@ an empty `overrides` map. Save and reopen, then Play to see the rotation.
 ## R1.2 verification
 
 Run from the Full source checkout with the pinned native dependencies restored.
-Run the Editor checks sequentially because they compile workers and the Player.
+Run native checks sequentially. The old Rust-worker branch is retired; the current stable-ID check uses a native system.
 
 ```sh
 cargo test --offline --locked -p module-engine-core
 cargo test --offline --locked -p module-engine-editor existing_game_project_save_load_save_keeps_exact_bytes -- --ignored --nocapture
-cargo test --offline --locked -p module-engine-editor stable_ids_survive_authored_save_player_export_and_rust_ipc -- --ignored --nocapture
+cargo test --offline --locked -p module-engine-editor stable_ids_survive_authored_save_and_native_system_execution -- --nocapture
 ```
 
 - Core checks structural rejection and real Bevy slot reuse. The deleted
@@ -409,13 +384,7 @@ cargo test --offline --locked -p module-engine-editor stable_ids_survive_authore
   a disposable copy, saves and reloads format 4, then compares the saved project
   and external scene bytes after the second save. It also compares the original
   input bytes.
-- The integration fixture resolves a prefab instance with ID
-  `9007199254740993` and both links to it. It compares two independently written
-  project and external scene copies, exports through Editor, and launches the
-  exported native Player. Its compiled Rust worker reads the parent and named
-  target over IPC and uses the target ID in a returned world command. The
-  Player's state confirms the command and preserves both links. Serializing,
-  reading and reserializing that state gives identical bytes.
+- The native replacement resolves a prefab instance with ID `9007199254740993`, preserves parent/named references across independent authored writes and a state roundtrip, and verifies the effect through a registered native system. The historical R1.2 check additionally exported Player and read the same identities through a compiled Rust worker. That old IPC/export result remains bound to its recorded source; it does not certify a current export.
 
 The native fixture uses the software renderer. The [R1.1 prototype
 measurements](ecs-storage-decision.md#r11) describe their historical snapshot.

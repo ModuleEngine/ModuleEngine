@@ -37,10 +37,9 @@ Paths must be project-relative and cannot traverse above the project. The conten
 loader enriches the provider's snapshot from `GameSession.asset_bindings()`.
 
 Active runtime components come from the installed execution nodes' descriptor
-contributions. Source Custom nodes can additionally declare component names in
-`params.components`. Renderer-neutral `mesh` and `material` remain supported.
+contributions. Renderer-neutral `mesh` and `material` remain supported.
 Inactive values stay in the authored project but are absent from runtime entities
-and script component queries. `prepare_runtime(registry)` strips inactive scene
+and native component queries. `prepare_runtime(registry)` strips inactive scene
 and template components and their overrides for Player/Team data. It also omits
 audio cue paths when the audio module is inactive. Re-enabling an optional module
 in the original author project restores its preserved data; an exported stripped
@@ -86,7 +85,7 @@ back into the authored scene is not implemented implicitly.
 
 During a tick, all systems first stage and validate their changes. The host then
 validates and atomically applies the resulting portable world packet before
-system commit hooks publish script state or other outputs. A failure restores
+system commit hooks publish native system state or other outputs. A failure restores
 the pre-tick owned values and invokes rollback hooks, including an inverse world
 packet if publication was attempted. Third-party providers must supply
 side-effect-free validation and atomic command application; private storage or
@@ -113,7 +112,7 @@ system replacements remain scheduled. Each initialized instance receives one
 stop attempt. If an old instance remains in use, the next step first runs
 `resume_after_stop` against an isolated portable context. Its default implementation
 initializes private resources using a copy of the accepted state. Startup writes
-to the world, shared resources, events or the script state cannot replace gameplay
+to the world, shared resources, events or the native system state cannot replace gameplay
 progress. A failed recovery can be retried. External effects and private state
 are the implementation's responsibility. If a committed tick requested the change,
 that tick and its effects on the source scene remain committed even when the switch fails.

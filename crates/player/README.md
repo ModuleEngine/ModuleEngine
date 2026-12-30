@@ -166,8 +166,8 @@ Native applications can call `GameHost::set_player_menu` for an exact scheduled
 system instance and `GameHost::request_player_settings` for validated local
 choices. Invalid menu descriptions, owners or renderer choices preserve the
 last accepted data. The existing native menu renderer and preference owner
-remain separate from gameplay saves. The former `--settings-check` diagnostic
-for sealed Rust workers is retired. Native controller replay reads ordinary
+remain separate from gameplay saves. Standalone `--settings-check` is a native package diagnostic, not a sealed-worker
+test; see [Player](../../docs/player.md#native-settings-diagnostic). Native controller replay reads ordinary
 system state; its baseline identifies native Two Arenas and does not reuse
 Custom-worker performance measurements.
 

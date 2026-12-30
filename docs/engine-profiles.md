@@ -7,7 +7,7 @@
 An Engine profile defines the published configuration and available module library.
 A format 4 project saves the profile itself and exact contract versions in `engine_lock`:
 module implementations, component-schema owners and structure, system
-state schemas and the Custom SDK identifier. `module_versions` remains the sole map
+state schemas and the native SDK data/API identity. `module_versions` remains the sole map
 of module versions.
 
 In Full, [Saved pins](engine-overview.md#saved-pins) compares these records
@@ -36,8 +36,7 @@ The template contents must be compatible with the selected profile.
 
 In Full, a new Empty uses the profile's saved schedule; stock profiles
 publish an empty schedule without ARPG. Inheritance preserves the current Engine
-graph and its settings. Team preserves the pinned Engine schedule,
-and replaces editable Project Rust code with an empty `update`.
+graph and its settings. Team preserves the pinned native Engine schedule and permits only the supplied Project data. It neither creates nor compiles a Rust `update` node.
 If pinned systems require a particular scene, an incompatible template
 is rejected before the project is created. For example, Team with Puzzle Engine does not create
 an empty scene without the required board/pawn/crate.
@@ -93,7 +92,7 @@ Commands are shown for the repository root; in a Team delivery, the EXE is at it
 ```
 
 Migration compares known source contracts against the shipped snapshot of target
-contracts, checks resources and compiles the Custom code in use before publication.
+contracts, checks resources and validates the selected native composition before publication. Nonempty legacy Custom sources or retired Rust node IDs reject the copy without altering the original.
 The source file is not overwritten. The command prints a report with a hash of the source bytes
 and a list of changes; save it with the project history.
 
@@ -129,13 +128,13 @@ Use **File → Export → Windows Player…** or the command:
 The destination must be a new or empty folder. Full separately builds
 `module-engine-player` with the required native features. Stock Puzzle uses
 `ui,puzzle,vulkan`, and Two Arenas uses `ui,arpg,vulkan,audio`. Owners of
-active schemas declared by Custom are also considered, even without an ARPG/Puzzle schedule. The editor
+active native component schemas are also considered, even without an ARPG/Puzzle schedule. The editor
 exe is not used as Player. Team takes a verified prebuilt variant; when
 `game.audio` is pinned, the delivery contains variants with and without audio so
 allowed changes to sound cues do not require Engine sources.
 
 `player.json` v2 pins the exact native feature set, SDK data/API identifier
-and hashes of resources, Rust workers, SPIR-V and `Player.exe`. Export validates the copied
+and hashes of resources, SPIR-V and `Player.exe`. Export validates the copied
 Player and performs a trial run with rendering before publishing the folder. Running
 the finished game requires no Rust/Cargo, DXC, SDK or source checkout; graphics
 mode requires a compatible GPU driver.
@@ -149,23 +148,17 @@ mode requires a compatible GPU driver.
 the world without creating a GPU or native audio. Choose a report folder separate from the package.
 The Player library with default settings does not depend on UI, Vulkan, ARPG or audio.
 
-Without scheduled arbitrary Rust, export keeps only resources
-used by active schemas and services. Rust can form asset IDs
-dynamically, so the entire declared manifest is retained with it. Without a request for the
-audio service, audio is not created and cue files are not added. A dependency's absence
-from a native build is confirmed by its Cargo features/dependency graph; a hidden
-panel, inactive pin or unscheduled system does not prove it.
+Native export keeps resources required by active schemas and selected services. Native source dependencies must be declared; arbitrary dynamically computed file paths are not discovered by analyzing Rust. Without an audio-service request, audio is not created and cue files are not added. A dependency is absent from a build only when its Cargo features/dependency graph prove it; a hidden panel, inactive pin or unscheduled system is insufficient.
 
 <a id="custom-sdk-и-фоновые-задачи"></a>
 
-## Custom SDK and background tasks
+<a id="custom-sdk-and-background-tasks"></a>
 
-Custom compilation checks `engine-sdk.json` before launching Cargo, then verifies
-the identifier of the SDK actually linked. The same identifier is sent
-in worker packets and prebuilt-code metadata. A mismatch
-rejects the new code and preserves the last working version with its state.
-The data/API fingerprint describes the data and API contract; it does not promise a stable Rust ABI
-or compatible in-memory representation of Rust types.
+## Native SDK and background tasks
+
+The current native SDK data/API identity is `module-engine-data-api/v5`. Removing the old source-backed runtime APIs is a breaking SDK change: stale v4 source consumers require an explicit SDK update and rebuild. Exact SDK source/package and schema pins remain independent checks. The fingerprint does not promise a stable Rust binary ABI. Existing issued packages and historical fixtures retain their recorded identities; opening them does not silently repin. See [native game code](native-game.md).
+
+A clean native Engine profile published with an empty legacy `custom_sources` map may retain its original identity: validation proves the exact old fingerprint with only that empty-map framing reconstructed. Serialization omits the map, and a subsequent reload verifies the same identity. Nonempty source text is always refused. Any actual blueprint change still requires explicit publication and a new fingerprint.
 
 Cancellation of stale preparation or compilation is requested without waiting in the UI.
 Background owners finish and release processes and their temporary files

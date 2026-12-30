@@ -36,31 +36,24 @@ Resolution API:
 ```rust
 let manifest = AssetManifest::from_value(&document.asset_manifest)?;
 let relative_path = manifest.resolve_reference("asset://a-example")?;
-let paths = manifest.asset_paths();
-content_library.set_asset_paths(paths.clone());
-script_context.asset_paths = paths;
+content_library.set_asset_paths(manifest.asset_paths());
 ```
 
 `ContentLibrary` resolves IDs before reading a model or standalone texture. An unknown ID produces an error. Changing the path table clears the decoded-resource cache; setting an unchanged table preserves it. After changing bytes at the same path, call `invalidate()`.
 
-Rust Custom obtains a path through the context:
+Native code resolves an asset ID through the project manifest and validates its path against the selected project root:
 
 ```rust
-fn read_asset(ctx: &ScriptContext) -> Result<Vec<u8>, String> {
-    let path = ctx.asset_path("a-example")
-        .ok_or("Asset is not available")?;
+fn read_asset(root: &std::path::Path, manifest: &AssetManifest, id: &str)
+    -> Result<Vec<u8>, String>
+{
+    let relative = manifest.resolve_reference(id)?;
+    let path = resolve_relative(root, &relative)?;
     std::fs::read(path).map_err(|error| error.to_string())
-}
-
-fn update(ctx: &mut ScriptContext) {
-    match read_asset(ctx) {
-        Ok(bytes) => ctx.state["asset_size"] = serde_json::json!(bytes.len()),
-        Err(error) => ctx.state["asset_error"] = serde_json::json!(error),
-    }
 }
 ```
 
-`update` returns `()`, so `Result` handling remains in the helper and `match`. The example shows ID resolution and reading; in a game, load and cache the resource during initialization rather than reading it again every frame. `asset_path` also accepts `asset://a-example`. The path is relative to the game directory, which is the worker's working directory. The `ScriptContext.asset_paths` field has `serde(default)`: an old packet remains readable and receives an empty table.
+Load and cache required content during initialization rather than reading it every tick. The root is explicit; process working directories are not an ownership check. Native game code lives outside GraphDocument. See [native game code](native-game.md).
 
 <a id="область-владения-и-каталог"></a>
 
@@ -139,7 +132,7 @@ A `.material` file links PNG/JPEG maps by project-relative path. Move and compat
 
 One click on a material opens its editor and sphere in Assets Details. In a compact pane, Details replaces the file list until **Back to files**. The sphere uses fixed studio lighting when the selected Engine has Vulkan Forward. Its background renderer uses the scene's material factors, maps and alpha handling. Inherited fields use the sphere's neutral material in Details and the original model material in the scene. Drafts stay in memory in the Assets pane when selection changes. **Apply** saves the selected shared asset and refreshes its scene users. **Discard draft** restores the saved values. If the file changed while a draft was pending, the editor keeps that draft and requires a reload before the material can be edited again. Protected assets, Play and blocking Project operations prevent edits.
 
-Arbitrary Rust cannot be reliably rewritten through string search. If Custom contains a literal old path or computed file access without `asset_path`, moving/deleting is rejected with Custom identified. Mixed code that uses the ID API while also constructing other paths manually still requires author review: a helper's presence does not turn Rust into a fully analyzable dependency description. The service does not modify program text itself.
+Asset operations do not inspect or rewrite native Cargo source. Native dependencies must be declared through the selected schemas, manifests and content preparation; arbitrary computed paths need author review. The old Custom literal-path scanner is retired with the source-backed runtime. HLSL include and typed resource-dependency checks still apply before file publication.
 
 <a id="документ-файлы-и-undoredo"></a>
 

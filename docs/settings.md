@@ -41,7 +41,16 @@ The [0.4.1 verification record](archive/release-041-verification.md) defines the
 
 ## A setting in the game's menu and local player preferences
 
-A game Custom Rust system binds a control to an Engine-exposed variant-group **setting ID**, such as `antialiasing`. It reads `ctx.setting(id).options` for option IDs and labels, `selected` for the effective option, and `source`, `persistence` and `rejection` for status. It requests a permitted option with `ctx.request_setting(id, option_id)`. The author owns the menu's title, position, labels and order; neither a render-pass ID nor a copied list of options is needed. The [Custom Rust example](custom-rust.md#script-settings-menu) uses `ctx.script_ui` and instance-scoped `ctx.ui_action` input. Team can edit its authorized gameplay source without gaining topology rights.
+A native application binds a menu control to an Engine-exposed variant-group
+**setting ID**, such as `antialiasing`. `GameHost::player_settings_snapshot`
+provides option IDs/labels, the effective `selected` value, `source`,
+`persistence` and `rejection`. The application installs validated descriptions
+with `set_player_menu` for an exact scheduled native instance and can explicitly
+call `request_player_settings`. Ordinary Choice input is scoped to its accepted
+owner/item and publishes only after a native tick commits. The author owns title,
+position, labels and order, without copying renderer pass IDs or option recipes.
+See [native games](native-game.md) and [Host ownership](shared-game-host.md#player-settings).
+Team can edit allowed Project values; changing native Rust requires a source build.
 
 The resolver exposes only bindable persistent parameter/enabled variants. Every option must define the same complete set of targets and differ from the other options. Resource-operation recipes, overlapping targets owned by different groups, repeated target commands within an option, incomplete target sets and identical option commands make a group unavailable for this binding. A removed/unbindable setting hides its Choice control. A bindable group whose effective controls do not identify exactly one option has `selected: None` and is shown as **Runtime controlled**, rather than claiming an arbitrary option.
 
@@ -57,15 +66,11 @@ Without a valid saved local choice, the current authored Project choice/default 
 
 A refused request preserves the previous accepted selection, saved preference and working state and reports **Refused**. A valid accepted choice whose write fails remains active for this session and reports **Not saved / works until exit** with the storage error; this is distinct from refusal. Choosing the current option again can retry saving. An accepted selection and the currently displayed frame are separate: **Applying** remains visible while their setting snapshots differ. Authored Project files and sealed package files are not rewritten by player preference changes. Host transaction, storage ownership and exact SDK rules are in [shared-game-host.md](shared-game-host.md#player-settings).
 
-The controller in the retired demo read `game.motion.speed` for object 1 through the typed `PropertyStore`, as shown below. The current root `project.json` contains a neutral scene without this controller.
+`PropertyStore` remains a typed authored-value store. Native application code
+can call `resolved_properties(document, registry, live_ids)` to obtain only active
+values/defaults for actual participants. Saved scene systems read their registered
+component values through `SystemContext`; no source-runtime context is installed.
 
-~~~rust
-if let Some(speed) = ctx.component_property(1, "game.motion", "game.motion.speed")
-    .and_then(|value| value.as_f64())
-{
-    ctx.set_position(1, [(ctx.time * speed).sin() as f32, 0.4, 0.0]);
-}
-~~~
 
 Other objects do not receive the field merely because a descriptor is installed. Attach adds participation; Detach archives values. Disabling a feature module removes its contribution from active views/runtime while preserving data for restoration. The archive is included in Full save/export and local history, and excluded from a new Team delivery.
 
@@ -73,7 +78,10 @@ In the legacy PropertyStore, persistent values are bound to the demo's initial o
 
 PropertySchema contains a namespaced id, label, scope, value_type, default, requires_modules/components. Scope: Global, Module, Object, Component {component}. Types: finite Number with inclusive min/max, Boolean, Enum and Text with a UTF-8 byte limit. Visibility depends on the actual active modules/component participation.
 
-Global/Module fields are edited in Project Settings; Object/Component fields are filtered by the selected object. resolved_properties supplies defaults; the archive is not passed to ScriptContext. ctx.parameter/property/component_property and ctx.properties.global/modules read active resolved values.
+Global/Module fields are edited in Project Settings; Object/Component fields
+are filtered by the selected object. `resolved_properties` supplies active
+values and defaults to native consumers. Inactive archived values are retained
+in authored storage and excluded from that resolved view.
 
 Engine Exposure binds an exposed numeric scalar to a pass ID/name/range. VariantGroup contains ready variants of allowed RenderCommand. Engine defines the contents/order of variants; Project selects variants/conditions. The current renderer parameter boundary is numeric; Boolean/Enum pipeline choices are represented by ready variants.
 

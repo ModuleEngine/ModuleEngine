@@ -11,15 +11,15 @@
 .\scripts\clean-artifacts.ps1 -Json
 
 # Also inspect the two optional local caches; still changes nothing.
-.\scripts\clean-artifacts.ps1 -PruneIncremental -ResetCustomCache -Json
+.\scripts\clean-artifacts.ps1 -PruneIncremental -Json
 
 # After reviewing the dry run and closing all builds/apps/workers, apply the
 # same explicitly selected policy. This command deletes the listed artifacts.
-.\scripts\clean-artifacts.ps1 -Apply -PruneIncremental -ResetCustomCache -Json
+.\scripts\clean-artifacts.ps1 -Apply -PruneIncremental -Json
 
 # Optional: retain targets already blocked in preflight and apply only the
 # planned targets. Retained blockers stay in the report and return exit code 2.
-.\scripts\clean-artifacts.ps1 -Apply -KeepBlocked -PruneIncremental -ResetCustomCache -Json
+.\scripts\clean-artifacts.ps1 -Apply -KeepBlocked -PruneIncremental -Json
 ```
 
 Workspace — родитель установленного каталога скрипта, независимо от
@@ -27,29 +27,15 @@ Workspace — родитель установленного каталога с�
 Кандидаты по умолчанию — непосредственные дочерние каталоги `.work` с именами:
 
 * `state-test-<PID>[-<number>...]`
-* `script-test-<PID>[-<number>...]`
 * `authoring-state-test-<PID>[-<number>...]`
 * `player-plan-test-<PID>[-<number>...]`
 
-По умолчанию также выбирается только дочерний `target` в исторических fixtures
-`.work/authoring-asset-context-<PID>[-<number>...]`. Их создавал
-тест редактора на перемещение Custom asset-context. Их исходники `compile`,
-логи и тестовые данные `first`/`second` сохраняются; полные корни этих fixtures
-никогда не становятся целями очистки. Текущие тесты вместо этого используют guard собственного fixture.
+По умолчанию выбирается также только дочерний `target` в прежних каталогах `.work/authoring-asset-context-<PID>[-<number>...]` теста переноса ассетов. Исходники `compile`, журналы, данные `first` и `second` и сам корневой каталог остаются на месте. У современных проверок собственная защита временных каталогов.
 
-Подходят только числовые суффиксы. Это охватывает исторические сгенерированные fixtures и
-исключает каталоги с похожим префиксом, названные вручную. Удаление этих fixtures
-означает потерю сгенерированных binaries/тестовых данных; повторный запуск соответствующих
-тестов воссоздаёт их. Сохраните fixture в другом месте, если диагностика его отказа
-ещё нужна, прежде чем выбирать `-Apply`.
+Учитываются только числовые суффиксы. Удаление временных данных необратимо. Сохраните свидетельства нерешённых ошибок до выбора `-Apply`. Для воспроизведения старых проверок может понадобиться архивная версия движка.
 
 `-PruneIncremental` дополнительно выбирает ровно `target/debug/incremental`.
-`-ResetCustomCache` дополнительно выбирает ровно `target/custom-workers`.
-Ни одна опция не следует за внешним `CARGO_TARGET_DIR`, независимым
-target-каталогом Team SDK или другой установкой. Скрипт никогда не выбирает целиком
-`.work` или `target`, `.work/game-scripts`, каталоги загрузок Cargo, проекты
-приложения, выходные отчёты, exports, библиотеки ресурсов, резервные каталоги, SDK или
-установленные инструменты.
+Скрипт не следует за внешним `CARGO_TARGET_DIR` и не очищает устаревшие кеши. Из отбора исключены целиком `.work` и `target`, загрузки Cargo, проекты, отчёты, экспорт, ассеты, резервные копии, SDK и установленные инструменты.
 
 ## Предварительная проверка и отказы
 
@@ -60,7 +46,7 @@ target-каталогом Team SDK или другой установкой. С�
 неполный список процессов.
 
 Любой активный процесс Cargo/rustc/rustdoc/Clippy блокирует обслуживание, даже если
-невозможно определить его workspace. Работающий Custom worker, editor/Player или
+невозможно определить его рабочую область. Работающий старый воркер, Editor, Player или
 workspace executable также блокирует его. Исторический fixture, чей PID ещё
 существует, сохраняется; поэтому повторное использование PID может консервативно заблокировать старый
 fixture. Скрипт никогда не завершает процессы. Закройте процесс обычным способом и повторите dry
@@ -113,11 +99,7 @@ Exit code 0 означает завершение dry-run/apply без блок�
 сессиями разработки. Они избавляют от повторного offline-восстановления зависимостей и
 перекомпиляции. Очищайте debug incremental state только при явной нехватке диска
 или обслуживании некорректного incremental cache; следующая debug-сборка может быть
-медленнее. Сбрасывайте изолированный Custom build cache только когда его расход диска оправдывает
-полную пересборку worker и все соответствующие workers/сборки завершены. Текущая компиляция Custom
-использует собственный target и отключает worker incrementality. Очистка собственных
-кандидатов/тестов отделена от этого исторического скрипта обслуживания;
-свидетельства ошибок в исходниках/логах не удаляются через `-ResetCustomCache`.
+медленнее. Храните свидетельства старых сборок вне каталогов очистки нативных проектов.
 
 После завершённого release-аудита явный сброс native dev-cache может использовать
 `cargo clean --offline --locked --profile dev --target-dir E:\ModuleEngine\target`.

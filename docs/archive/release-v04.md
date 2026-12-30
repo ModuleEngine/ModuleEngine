@@ -36,7 +36,7 @@ The scene is now saved data, and Play works with a copy. Templates propagate sha
 
 The system graph defines order and typed dependencies; the registry connects implementations through factories. Object and ECS really use different storage. The provider instance is retained between frames. World validation happens before system/Custom state publication; rejection rolls the frame back. Stop, scene transition, and closing call lifecycle hooks. [Contracts and extension](../module-execution.md).
 
-Rust Custom runs as a persistent process with explicitly declared state. Compatible application preserves state; an incompatible change requires explicit reset or migration. Export prebuilds workers and GPU SPIR-V so that players need no compilers. [State and errors](../custom-state.md), [resource format](../content.md).
+Rust Custom runs as a persistent process with explicitly declared state. Compatible application preserves state; an incompatible change requires explicit reset or migration. Export prebuilds workers and GPU SPIR-V so that players need no compilers. [State and errors](https://github.com/ModuleEngine/ModuleEngine/blob/6fee91cbedd31c6d5246a7831f1122aed7d4c484/docs/custom-state.md), [resource format](../content.md).
 
 <a id="проверки-14-октября-2026"></a>
 

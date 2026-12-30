@@ -25,7 +25,7 @@
 | Неудачный экспорт Player оставлял частичный пакет и блокировал повтор в ту же папку. | Сборка, проверка пакета и пробный GPU-кадр выполняются в staging. Windows-публикация не заменяет возникшее конкурирующее назначение. Внутренний staging не попадает в индекс Assets. |
 | Старые штатные примеры путали ACES/Reinhard. | Исправлены три файла в `examples`: ACES=1, Reinhard=0. Сохранённые авторские варианты и пользовательский `game-project.json` автоматически не переписываются. |
 
-Точные реализации и ограничения описаны в [GameWorker](../game-worker.md), [workflow](../editor-workflow.md), [Custom state](../custom-state.md), [Assets API](../asset-workspace-api.md), [Vulkan](../gpu-hlsl.md) и [Player](../player.md).
+Точные реализации и ограничения описаны в [GameWorker](../game-worker.md), [workflow](../editor-workflow.md), [Custom state](https://github.com/ModuleEngine/ModuleEngine/blob/6fee91cbedd31c6d5246a7831f1122aed7d4c484/docs/ru/custom-state.md), [Assets API](../asset-workspace-api.md), [Vulkan](../gpu-hlsl.md) и [Player](../player.md).
 
 ## Покрытие
 

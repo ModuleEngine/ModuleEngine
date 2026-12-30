@@ -26,12 +26,12 @@ positions and objects, showing the 3D author preview with `Press Play to run the
 game`. It does not invoke an uninitialized live HUD or run a game tick to prepare
 one.
 
-**Restart** uses the shared `GameHost::restart`: the entry scene and Custom states
+**Restart** uses the shared `GameHost::restart`: the entry scene and native system states
 are restored, accumulated render commands/overrides and asset-operation queues
 are cleared, and current audio stops. A source key such as **R** may select a
 game-owned action instead; follow that game's controls. The Game camera targets
 the installed follow point again even when restarting while paused; its
-yaw/pitch/distance are retained. Rust recompilation and GPU recreation are
+yaw/pitch/distance are retained. Rebuilding the game or recreating the GPU is
 unnecessary. This restart stays inside the game copy; returning to authored
 editing requires **Stop**.
 
@@ -39,7 +39,7 @@ editing requires **Stop**.
 
 ## Component fields and prefabs
 
-The ordinary inspector uses the same installed module and component-schema catalog as project validation, execution, and export. It displays components of active systems, explicitly registered `SystemNode.params.components`, and mesh/material when a renderer with the `Scene3D → Frame3D` contract is connected. Fields of an absent component do not appear as object settings. **+ Component from active modules** creates a draft from its schema defaults, including in an empty scene without examples or prefabs. Change fields and click **Apply fields**.
+The ordinary inspector uses the same installed module and component-schema catalog as project validation, execution, and export. It displays components of active systems, components declared by installed native system descriptors, and mesh/material when a renderer with the `Scene3D → Frame3D` contract is connected. Fields of an absent component do not appear as object settings. **+ Component from active modules** creates a draft from its schema defaults, including in an empty scene without examples or prefabs. Change fields and click **Apply fields**.
 
 The source module's schema defines fields: numbers use its range, bool uses a checkbox, enum uses a list of allowed values, and text uses a length limit. A vector is edited through individual index fields. Object references offer objects in the current scene with required components; asset references offer Assets entries with allowed extensions, including extensions from third-party modules. An optional reference can be cleared to `null`. Fields account for declared dependencies on active modules and attached components. A new schema automatically enters this form; no separate Inspector branch per component is needed. The catalog and forms are created without GPU initialization.
 
@@ -103,7 +103,7 @@ The **Gameplay Systems** window, titled Executable systems, is available to the 
 
 The canvas displays external resources and actual descriptor ports. A connection assigns a named resource to an input. Input reads the latest preceding value of that resource in authored order; ReadWrite then publishes a new one. This is a graph of named resources rather than a separately saved copy for each line. Create different resources for independent values. Incompatible types, missing ports, and attempts to connect an output to an earlier node are rejected.
 
-Custom Rust participates through required world/input/events: GameWorld ReadWrite, GameInput Read, GameEvents ReadWrite. `params.source_id` selects the source; `params.components` adds component names that this source uses. After successful Apply, their saved fields appear in the ordinary inspector. These connections do not mean all Rust code is already represented as visual operations.
+The game schedule executes installed native `ExecutableSystem` implementations. Registered `SystemDescriptor` metadata declares ports, resource access, components and dependencies; an arbitrary `params.source_id` does not load code. Develop and build logic in a [separate native Cargo project](native-game.md); Editor edits permitted data and the schedule. Editor has no visual or text Rust source editor.
 
 The selected node displays its JSON parameters and compatible resources for each
 binding. While editing parameters, the node stays selected, even when following a
@@ -147,27 +147,23 @@ Undo/Redo, JSON application, checkpoints, and merge do not replace the document 
 Canvas coordinates are personal settings, written separately into `.user/full/game-systems-positions.json`; they are not part of the game's ExecutionGraph.
 
 <a id="rust-custom-во-время-play"></a>
+<a id="native-play"></a>
 
-## Rust Custom during Play
+## Native execution during Play
 
-The Game pane shows Rust selection/Apply/preparation controls only when its game
-execution graph actually schedules Custom source IDs. Unused sources or archived
-code do not activate this panel. Hiding it preserves local source, migration and
-execution drafts. The separate Rust editor remains available for authored code.
+Game logic belongs to a [native Cargo project](native-game.md). Editor has no Rust source selector, Apply Rust, Custom compilation consent or script-worker state migration. Projects containing executable legacy Custom Rust are rejected before opening, checking, migration or publication; original data is retained. Updating native code requires an explicit application rebuild and a new launch, rather than an implicit conversion of an old project.
 
-Select a connected `source_id` and click **Apply Rust**, or use **Apply Rust** in the Rust editor. Compilation runs in the background; active instances continue working. Compatible state is retained. For an incompatible schema, use **Apply with state reset**, or enter migrated state in the JSON panel and click **Apply with this state**. Entered state is applied to all instances of the selected source ID after validating the new version; rejection leaves the previous runtime active.
+In interactive Game and Player, one persistent `GameWorker` owns the actual `GameHost`: it runs native systems, commands, render submission and nonblocking GPU polling outside the UI. Editor reads the latest completed `Arc<GameSnapshot>` with game state, camera and `Frame`. Normal Vulkan uses an opaque GPU lease with empty `rgba`; software and explicit diagnostics retain CPU/readback pixels. Pending submission retains the last good image and its metadata but is not a completed frame. UI does not wait for the game tick or substitute an approximate world. The last image’s tick/revision and completion time remain separate from a new render error. The [historical GPU report](archive/gpu-async-20261018.md) applies to its own snapshot and does not establish current acceptance.
 
-In interactive Game and Player, a single persistent `GameWorker` owns the actual `GameHost`: it runs systems, Custom, commands, native render submission and nonblocking GPU completion polling outside the UI. The editor reads only the latest completed `Arc<GameSnapshot>` with game state, the actual completed camera, Custom versions/states and a `Frame`: normal native Vulkan uses an opaque GPU lease with empty `rgba`; CPU/software/explicit diagnostic paths retain CPU pixels/readback. Pending submission preserves the last good image and its submitted metadata; it is not a completed frame. The UI does not lock `ScriptSlot`, wait for update completion, or substitute an approximate copy for game state. The retained last successful image has its tick/revision and completion time recorded separately: a new rendering error does not present old pixels as a new frame. The [async GPU report](archive/gpu-async-20261018.md) supplies separate source-bound verification; these API contracts alone do not certify performance or acceptance.
+The worker checks commands between fixed updates and runs at most one tick per iteration; unprocessed time retains the total 0.25 s cap. A slow native tick slows simulation. Pause, Restart and Stop may await an already started tick on its owner, but UI does not join that thread. A failure retains the last accepted state and stops retries until explicit Restart. The former 150 ms Custom-call limit no longer exists: native code is trusted and does not run in a sandbox.
 
-The 150 ms timeout remains the limit for one Custom call. The worker checks commands between fixed updates, running at most one actual tick per iteration; unprocessed time is retained with the previous total cap of 0.25 s. Slow Custom therefore slows game simulation but not editor window handling. Diagnostics expose tick duration and accumulated time. Pause, Restart, and Stop may wait for an already started worker tick; the UI does not wait for them to finish. A tick error retains the last accepted state and stops retries until Restart or an explicit successful application of corrected Custom.
+The input queue is bounded: movement/aim retain the latest value, while presses receive sequence numbers and are acknowledged after an accepted tick. A full queue returns the unaccepted packet to UI for retry. Restart begins a new epoch and cancels the old press queue. Replacing Game creates a separate actor and snapshot channel; a late result from the previous owner cannot replace the new world. Drop only signals shutdown; the owner retires native resources without a UI join.
 
-The input queue is bounded: movement/aim retain the latest value, while presses receive sequence numbers and are acknowledged after an accepted tick. A full queue returns the unsubmitted packet to the calling UI for retry; it is not considered accepted. Restart begins a new epoch, explicitly cancels the previous press queue, and rejects compilation results from the previous epoch. A complete engine replacement creates a new actor with a separate snapshot channel; a late result from the old one cannot replace its state. Dropping an actor merely signals shutdown: its thread destroys the GPU and processes without a UI join.
+After the window closes, `finish_after_ui` signals live owners and waits for them outside the UI loop without holding the registry lock. Completed owners leave the registry. This manages native game resources, not child compilers or script workers.
 
-After the native window closes, `main` calls `finish_after_ui`: outside the UI loop, it first signals all still-live owners and then waits for them to finish without holding the registry lock. This lets `GameHost` destroy persistent Custom processes before the main process exits; closing the application during a busy tick does not leave a running child Custom without an owner. Completed owners are removed from the registry, so ordinary editor use does not accumulate handles.
+The Windows WAV endpoint has a separate owner ID. Late retirement of the old actor stops only its current voice and does not mute the new Game. Stop also sets an atomic retirement flag: an old tick checks it under the endpoint lock before starting late audio.
 
-The basic WAV endpoint on Windows is process-wide, so audio start/stop is protected by a separate owner ID. Late shutdown of an old actor stops only its own current voice; it does not mute audio already started by a new Game. Ownership checking is serialized with the short asynchronous `PlaySoundW` call. Stop also sets an atomic retirement flag without UI blocking: an old tick that finishes checks it under the endpoint lock and no longer starts a delayed cue over the new actor's audio.
-
-Direct synchronous `GameHost::step` and `GameSession::step` remain for CLI/tests and still allow 15 catch-up updates. The diagnostic `cargo test -p module-engine-editor audit_slow_custom_catchup_wall_time -- --ignored --nocapture` measures this path with 8/80 ms per update at `dt=0.25` and writes `.work/slow-custom-catchup-audit.json`.
+Synchronous `GameHost::step` and `GameSession::step` remain for CLI/tests with up to 15 catch-up updates. `--game-worker-check` uses an isolated registered native system for slow ticks, input ordering, Pause/Restart/Stop and retaining the last good frame on failure. This checks the actor/client contract, not FPS, OS presentation or input latency.
 
 <a id="проверка-авторских-действий"></a>
 

@@ -55,7 +55,7 @@
 <text x="618.4" y="348" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#B6C4D5" data-max-width="473.6">Selected game</text>
 <line x1="388.0" y1="460" x2="1108.0" y2="460" stroke="#334155" stroke-width="1"/>
 <text x="396.0" y="406" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#B6C4D5" data-max-width="214.4">Contents</text>
-<text x="618.4" y="407" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#E6EDF5" data-max-width="473.6">Player + selected assets + precompiled logic</text>
+<text x="618.4" y="407" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#E6EDF5" data-max-width="473.6">Native Player + selected assets</text>
 <line x1="388.0" y1="540" x2="1108.0" y2="540" stroke="#334155" stroke-width="1"/>
 <text x="396.0" y="486" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="400" fill="#B6C4D5" data-max-width="214.4">Destination</text>
 <text x="618.4" y="487" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#E6EDF5" data-max-width="473.6">New or empty folder</text>

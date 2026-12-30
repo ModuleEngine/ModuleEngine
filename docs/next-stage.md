@@ -18,10 +18,10 @@ This page describes the 0.4 game path; subsequent changes extracted the shared H
 | Subsystem execution | [engine-core/src/systems.rs](../crates/engine-core/src/systems.rs) | SystemRegistry, ExecutionGraph, ExecutableSystem |
 | Gameplay rules | [engine-core/src/game.rs](../crates/engine-core/src/game.rs) | GameSession, GameInput, GameEvent; separately registered systems |
 | Static models and images | [engine-content/src/lib.rs](../crates/engine-content/src/lib.rs) | ContentLibrary; renderer-neutral Mesh/Material |
-| Rust Custom | [runtime-script/src/lib.rs](../crates/runtime-script/src/lib.rs) | Persistent worker, ScriptTick, explicitly declared state |
+| Native gameplay | [Two Arenas rule](../crates/gameplay-arpg/src/feedback.rs) | Registered system, per-instance state, typed input and events |
 | Scene and system-graph editor | [editor/src/game_ui.rs](../crates/editor/src/game_ui.rs) | Authored data separated from the Play copy |
 | Shared subsystem composition | [game-host/src/game_host.rs](../crates/game-host/src/game_host.rs) | One GameHost for editor and Player |
-| Standalone game and export | [Player crate](../crates/player/README.md), [game_package.rs](../crates/editor/src/game_package.rs) | player.json package, native Player, assets, and compiled programs |
+| Standalone game and export | [Player crate](../crates/player/README.md), [game_package.rs](../crates/editor/src/game_package.rs) | player.json package, native Player, assets, and compiled shaders |
 
 <a id="проверяемый-результат"></a>
 
@@ -39,19 +39,17 @@ The host gathers input, and simulation uses a 1/60-second step. System order is 
 
 ## State and applying changes
 
-Play actions do not modify the source GameProject. Native-system and Custom state belongs to the live system instance. Scene systems are recreated when a new scene loads. A player with the persistent component carries its component data across; positions are defined by the new scene's entry. Restart creates initial scene states; Stop destroys the Play copy.
-
-Rust Custom declares serializable state with the `module-engine-state` header. Code compiles separately and runs in a persistent process. Compatible application preserves state; an incompatible candidate remains separate until an explicit reset or compatible migration JSON is provided. If commands/state are rejected, the previous working version remains active.
+Play actions do not modify the source GameProject. Each live system instance owns its state. Scene systems are recreated when a new scene loads. A player with the persistent component carries its component data across; positions are defined by the new scene's entry. Restart creates initial scene states; Stop destroys the Play copy.
 
 All systems stage changes, then the executor calls validate_tick on each one. The host transaction validates and applies commands to the selected WorldProvider before system commit_tick. An error invokes rollback_tick on systems that actually entered that step and rolls back the host transaction, restoring game/resources/events/owned state. The provider is retained between fixed ticks and direct commands, and recreated on scene entry, transition, or Restart. Its validate_commands must have no side effects and apply_commands must be atomic; after publication, the host can apply an inverse portable batch. Hidden state and arbitrary external native-code actions require their own transactional hooks; rollback errors are reported explicitly.
 
-The render graph and HLSL can be applied to an existing game. The native gameplay-system graph is edited as a candidate; application requires Stop. Rebuilding ordinary native modules remains a separate operation. Details: [Custom state](custom-state.md), [execution](module-execution.md).
+The render graph and HLSL can be applied to an existing game. The native gameplay-system graph is edited as a candidate; application requires Stop. Rebuilding ordinary native modules remains a separate operation. See [native rules](native-game.md) and [execution](module-execution.md).
 
 <a id="неактивные-возможности"></a>
 
 ## Inactive capabilities
 
-Active components are determined by metadata from connected systems and their explicitly declared extensions, including Custom params.components. The ordinary inspector displays only active fields. Inactive authored data is retained for restoration, while runtime and new deliveries do not receive it. This applies to any module, including potential replication; there is no ready-made networking module here.
+Active components are determined by metadata from connected systems and their explicitly declared extensions. The ordinary inspector displays only active fields. Inactive authored data is retained for restoration, while runtime and new deliveries do not receive it. This applies to any module, including potential replication; there is no ready-made networking module here.
 
 The personal dock layout is stored separately from the project. An initial layout with Game/Scene is created when no saved personal layout exists; an existing layout is not replaced. The window can be selected manually from the area-type list.
 
@@ -59,7 +57,7 @@ The personal dock layout is stored separately from the project. An initial layou
 
 ## Building the game
 
-`--export-game` compiles Rust Custom and every selected GPU stage in advance, copies required assets, and verifies the new package from its own root. `Player.exe` on Windows and `Player` on Linux open the game without editor panels. Players need no Rust/Cargo/DXC or native source code. The selected Vulkan renderer requires a compatible driver; native-service availability depends on the platform.
+`--export-game` selects the native Player, prepares every selected GPU stage in advance, copies required assets, and verifies the new package from its own root. `Player.exe` on Windows and `Player` on Linux open the game without editor panels. Players need no Rust/Cargo/DXC or native source code. The selected Vulkan renderer requires a compatible driver; native-service availability depends on the platform.
 
 Player is built as a separate [package](../crates/player/README.md) without a production dependency on Editor or Two Arenas. Native features are selected explicitly; the shared GameHost was moved out of the editor, and ARPG and audio are optional. Independent Puzzle and portable Player packages were verified in [stages 5–8](archive/modular-runtime-progress.md). Successful checks do not imply that the performance target has been achieved.
 
