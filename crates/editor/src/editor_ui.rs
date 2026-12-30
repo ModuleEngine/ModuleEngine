@@ -120,6 +120,16 @@ pub fn configure_with_body_size(ctx: &egui::Context, body_size: f32) {
     style.spacing.button_padding = Vec2::new(BUTTON_PADDING_X, 2.);
     style.spacing.interact_size.y = BUTTON_HEIGHT;
     style.spacing.menu_spacing = 4.;
+    // Floating handles are transparent at rest by default. Keep the whole
+    // hover target outside the last input even before the pointer arrives.
+    style.spacing.scroll = egui::style::ScrollStyle {
+        bar_width: 8.,
+        floating_allocated_width: 10.,
+        floating_width: 4.,
+        dormant_handle_opacity: 0.55,
+        active_handle_opacity: 0.75,
+        ..egui::style::ScrollStyle::floating()
+    };
     style
         .text_styles
         .insert(TextStyle::Body, FontId::proportional(body_size));

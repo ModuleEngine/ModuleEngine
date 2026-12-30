@@ -301,7 +301,6 @@ impl GameWorkbench {
         }
         egui::ScrollArea::vertical()
             .id_salt("inspector-fields")
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .min_scrolled_height(0.)
             .max_height((ui.available_height() - footer_height).max(0.))
             .show(ui,|ui|{

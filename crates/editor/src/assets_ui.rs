@@ -327,9 +327,6 @@ impl BrowserState {
                     self.trash_ui(ui, trash, &mut actions);
                 } else if self.show_details {
                     egui::ScrollArea::vertical()
-                        .scroll_bar_visibility(
-                            egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
-                        )
                         .min_scrolled_height(0.)
                         .id_salt("short-asset-details")
                         .show(ui, |ui| {
@@ -358,9 +355,6 @@ impl BrowserState {
                 let height = ui.available_height().max(0.0);
                 if !wide && self.show_details && self.selected_material(assets) {
                     egui::ScrollArea::vertical()
-                        .scroll_bar_visibility(
-                            egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
-                        )
                         .min_scrolled_height(0.)
                         .id_salt("asset-material-details")
                         .max_height(height)
@@ -381,9 +375,6 @@ impl BrowserState {
                                 ui.set_width(folder_width);
                                 crate::app::ui_kit::section_strip(ui, "Folders");
                                 egui::ScrollArea::vertical()
-                                    .scroll_bar_visibility(
-                                        egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
-                                    )
                                     .min_scrolled_height(0.)
                                     .id_salt("asset-folders")
                                     .max_height(ui.available_height().max(0.))
@@ -420,8 +411,7 @@ impl BrowserState {
                                         .default_open(true)
                                         .show(ui, |ui| {
                                             egui::ScrollArea::vertical()
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
-            .min_scrolled_height(0.)
+                                                .min_scrolled_height(0.)
                                                 .id_salt("asset-details-medium")
                                                 .max_height(ui.available_height().max(0.))
                                                 .show(ui, |ui| {
@@ -445,9 +435,6 @@ impl BrowserState {
                                     ui.set_width(inspector_width);
                                     crate::app::ui_kit::section_strip(ui, "Details");
                                     egui::ScrollArea::vertical()
-                                        .scroll_bar_visibility(
-                                            egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
-                                        )
                                         .min_scrolled_height(0.)
                                         .id_salt("asset-details")
                                         .max_height(ui.available_height().max(0.))
@@ -491,9 +478,6 @@ impl BrowserState {
                     if self.show_details && !self.selected_material(assets) {
                         ui.separator();
                         egui::ScrollArea::vertical()
-                            .scroll_bar_visibility(
-                                egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
-                            )
                             .min_scrolled_height(0.)
                             .id_salt("asset-details-compact")
                             .max_height((height * 0.4).min(ui.available_height()).max(0.))
@@ -759,7 +743,6 @@ impl BrowserState {
             .min(ui.available_height())
             .max(0.);
         egui::ScrollArea::vertical()
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .min_scrolled_height(0.)
             .id_salt("asset-files")
             .auto_shrink([false, false])
@@ -1268,7 +1251,6 @@ impl BrowserState {
     ) {
         ui.weak("Restore returns the file and its ID. Current project references are preserved; Undo reverses deletion together with its references.");
         egui::ScrollArea::vertical()
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .min_scrolled_height(0.)
             .id_salt("asset-trash")
             .show(ui, |ui| {
@@ -1495,7 +1477,6 @@ impl BrowserState {
 
 fn usage_list(ui: &mut egui::Ui, usages: &[String], height: f32) {
     egui::ScrollArea::vertical()
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .min_scrolled_height(0.)
         .id_salt("asset-usage-list")
         .max_height(height)
@@ -1845,6 +1826,7 @@ mod tests {
         for width in [250., 650.] {
             let ctx = egui::Context::default();
             crate::app::editor_ui::configure(&ctx);
+            ctx.all_styles_mut(|style| style.animation_time = 0.);
             let mut browser = BrowserState {
                 grid: false,
                 ..Default::default()
@@ -1883,6 +1865,18 @@ mod tests {
                         )
                     },
                 );
+                if step == 1 {
+                    assert!(
+                        output.shapes.iter().any(
+                            |shape| matches!(&shape.shape, egui::Shape::Rect(rect)
+                            if rect.rect.right() > width - 12.
+                                && (rect.rect.width() - 4.).abs() < 0.1
+                                && rect.rect.height() >= 10.
+                                && rect.fill.a() > 100)
+                        ),
+                        "No visible scroll handle before pointer input at {width}"
+                    );
+                }
                 if step >= 3 {
                     visible |= output.shapes.iter().any(|shape| {
                         matches!(&shape.shape, egui::Shape::Text(text)
